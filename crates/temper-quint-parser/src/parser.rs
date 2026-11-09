@@ -2259,7 +2259,10 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         Ok(Box::new(self.expression(Binding::Any, follow, below.child())?))
     }
 
-    /// The expression that starts here, before any operator goes on from it.
+    /// The expression that starts here, before any operator goes on from it. Each form that holds more expressions
+    /// is read by a function of its own, so that reading one nested in another holds on the stack only the frames of
+    /// the forms it is in: one function holding every form's locals made a level of `f(f(...))` cost more stack than
+    /// `RECURSION` is sized for.
     fn primary(&mut self, follow: Follow, depth: DepthLeft) -> Result<ExprKind<'text>, Refusal>
 /*@
         requires
@@ -2269,17 +2272,11 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         decreases
             depth.levels(), 0nat,
     @*/ {
-        /*@ let ghost levels = depth.levels(); @*/
         let below = match depth.deeper() {
             Ok(below) => below,
             Err(reached) => return Err(self.too_deep(reached)),
         };
         let token = self.token();
-        let any_expression = |parser: &mut Self| -> Result<Expr<'text>, Refusal> /*@ named out @*/
-        /*@ requires old(parser).well(), ensures keeps_on(*old(parser), *final(parser)), @*/
-        {
-            parser.expression(Binding::Any, Follow::BRACKETS, below.child())
-        };
         let here = token.kind;
         let next = self.next_kind();
         // Quint's grammar lists `match(a)` first, then the match, then `match` as a name, and refuses the first
@@ -2313,180 +2310,24 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         } else if matches!(here, TokenKind::All | TokenKind::Any) {
             self.advance();
             self.require(TokenKind::LeftBrace)?;
-            let items = self.items_until(TokenKind::RightBrace, true, any_expression)?;
-            Ok(if token.kind == TokenKind::All {
-                ExprKind::All(items)
-            } else {
-                ExprKind::Any(items)
-            })
+            self.block(here, below)
         } else if matches!(here, TokenKind::And | TokenKind::Or)
             && next == TokenKind::LeftBrace
             && self.goes_on(after(self.position), follow.owes_body)
         {
             self.advance();
             self.advance();
-            let items = self.items_until(TokenKind::RightBrace, true, any_expression)?;
-            Ok(if token.kind == TokenKind::And {
-                ExprKind::AndBlock(items)
-            } else {
-                ExprKind::OrBlock(items)
-            })
+            self.block(here, below)
         } else if here == TokenKind::If {
-            let mut branches = Vec::new();
-            loop
-            /*@
-                invariant
-                    keeps_on(*old(self), *self),
-                    below.levels() + 1 == levels,
-                    levels == depth.levels(),
-                ensures
-                    keeps_on(*old(self), *self),
-                decreases
-                    self.left(),
-            @*/
-            {
-                self.require(TokenKind::If)?;
-                self.require(TokenKind::LeftParen)?;
-                let condition = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
-                self.require(TokenKind::RightParen)?;
-                let then = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
-                self.require(TokenKind::Else)?;
-                branches.push(IfBranch { condition, then });
-                if self.kind() != TokenKind::If {
-                    break;
-                }
-            }
-            let otherwise = Box::new(self.expression(Binding::Any, follow, below.child())?);
-            Ok(ExprKind::If { branches, otherwise })
+            self.if_chain(follow, below)
         } else if reads_match {
-            self.advance();
-            let scrutinee = Box::new(self.expression(Binding::Any, Follow::SCRUTINEE, below.child())?);
-            self.require(TokenKind::LeftBrace)?;
-            self.accept(TokenKind::Pipe);
-            let mut arms = Vec::new();
-            loop
-            /*@
-                invariant
-                    keeps_on(*old(self), *self),
-                    below.levels() + 1 == levels,
-                    levels == depth.levels(),
-                ensures
-                    keeps_on(*old(self), *self),
-                decreases
-                    self.left(),
-            @*/
-            {
-                let pattern = self.arm_pattern()?;
-                self.require(TokenKind::FatArrow)?;
-                let body = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
-                arms.push(MatchArm { pattern, body });
-                if !self.accept(TokenKind::Pipe) {
-                    break;
-                }
-            }
-            self.require(TokenKind::RightBrace)?;
-            Ok(ExprKind::Match { scrutinee, arms })
+            self.match_expression(below)
         } else if here == TokenKind::LeftParen {
-            let group = token.group;
-            let after_close = match group.close {
-                Some(close) => self.kind_at(after(close)),
-                None => TokenKind::End,
-            };
-            if after_close == TokenKind::FatArrow {
-                let open = self.position;
-                if self.holds_only_binders(open) {
-                    self.advance();
-                    let parameters = self.binders_until_close(false)?;
-                    let body = self.lambda_body(follow, below.child())?;
-                    return Ok(ExprKind::Lambda { parameters, body });
-                }
-                let inner = self.token_at(after(open)).group;
-                let inner_is_all = match inner.close {
-                    Some(close) => after(close) == group.close.unwrap_or(0),
-                    None => false,
-                };
-                if self.kind_at(after(open)) == TokenKind::LeftParen
-                    && inner_is_all
-                    && inner.commas > 0
-                    && self.holds_only_binders(after(open))
-                {
-                    self.advance();
-                    self.advance();
-                    let parameters = self.binders_until_close(false)?;
-                    self.require(TokenKind::RightParen)?;
-                    let body = self.lambda_body(follow, below.child())?;
-                    return Ok(ExprKind::TupleLambda { parameters, body });
-                }
-            }
-            self.advance();
-            if self.accept(TokenKind::RightParen) {
-                return Ok(ExprKind::Unit);
-            }
-            let first = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
-            if self.accept(TokenKind::RightParen) {
-                return Ok(first.kind);
-            }
-            self.require(TokenKind::Comma)?;
-            let mut items = self.items_until(TokenKind::RightParen, true, any_expression)?;
-            items.insert(0, first);
-            Ok(ExprKind::Tuple(items))
+            self.parenthesized(follow, below)
         } else if here == TokenKind::LeftBrace {
-            let is_record = self.opens_record(self.position);
-            self.advance();
-            if !is_record {
-                let inner = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
-                self.require(TokenKind::RightBrace)?;
-                return Ok(inner.kind);
-            }
-            let mut spread = None;
-            let mut fields = Vec::new();
-            let mut seen: BTreeSet<&'text str> = BTreeSet::new();
-            loop
-            /*@
-                invariant
-                    keeps_on(*old(self), *self),
-                    below.levels() + 1 == levels,
-                    levels == depth.levels(),
-                ensures
-                    keeps_on(*old(self), *self),
-                decreases
-                    self.left(),
-            @*/
-            {
-                let at = self.position;
-                if self.accept(TokenKind::Spread) {
-                    let value = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
-                    if spread.is_some() {
-                        self.fault(at, ParseErrorKind::SecondSpread);
-                    }
-                    spread = Some(Box::new(value));
-                } else {
-                    let label = self.plain_name()?;
-                    self.require(TokenKind::Colon)?;
-                    let value = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
-                    if !seen.insert(label.text) {
-                        self.fault(at, ParseErrorKind::RepeatedField);
-                    }
-                    fields.push(RecordField { label, value });
-                }
-                if self.accept(TokenKind::RightBrace) {
-                    break;
-                }
-                self.require(TokenKind::Comma)?;
-                if self.accept(TokenKind::RightBrace) {
-                    break;
-                }
-            }
-            Ok(ExprKind::Record { spread, fields })
+            self.braced(below)
         } else if here == TokenKind::LeftBracket {
-            self.advance();
-            if self.accept_empty(TokenKind::RightBracket) {
-                return Ok(ExprKind::List(Vec::new()));
-            }
-            match self.items_until(TokenKind::RightBracket, true, any_expression) {
-                Ok(items) => Ok(ExprKind::List(items)),
-                Err(why) => Err(why),
-            }
+            self.list(below)
         } else if here == TokenKind::Hole && next == TokenKind::FatArrow {
             let parameter = self.binder()?;
             let body = self.lambda_body(follow, below.child())?;
@@ -2497,35 +2338,306 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         } else if starts_definition(here) {
             self.definitions_then_body(follow, below.child())
         } else if is_name(here) || is_reserved(here) {
-            // `and(a)` is a call to the operator. Read as a name, as `and` is before a body, it is refused.
-            let is_operator = matches!(
-                here,
-                TokenKind::And | TokenKind::Or | TokenKind::Iff | TokenKind::Implies | TokenKind::LeadsTo
-            );
-            if is_operator && next == TokenKind::LeftParen && self.goes_on(after(self.position), follow.owes_body) {
-                let operator = self.operator_name()?;
-                return self.call_expression(operator, any_expression);
-            }
-            let name = self.qualified_name()?;
-            let next = self.kind();
-            if next == TokenKind::FatArrow {
-                let body = self.lambda_body(follow, below.child())?;
-                Ok(ExprKind::Lambda {
-                    parameters: vec![Binder::Named(name)],
-                    body,
-                })
-            } else if next == TokenKind::Prime {
-                self.advance();
-                self.require(TokenKind::Equal)?;
-                let value = Box::new(self.expression(Binding::Comparison, follow, below.child())?);
-                Ok(ExprKind::Assign { variable: name, value })
-            } else if may_call && next == TokenKind::LeftParen && self.goes_on(self.position, follow.owes_body) {
-                self.call_expression(name, any_expression)
-            } else {
-                Ok(ExprKind::Name(name))
-            }
+            self.named(follow, below, may_call)
         } else {
             Err(self.unexpected(Wanted::Expression))
+        }
+    }
+
+    /// The items of `all`, `any`, `and` or `or` after its `{`, up to the `}` that closes them, which is taken too.
+    fn block(&mut self, word: TokenKind, below: Below) -> Result<ExprKind<'text>, Refusal>
+/*@
+        requires
+            old(self).well(),
+        ensures
+            keeps_on(*old(self), *final(self)),
+        decreases
+            below.levels(), 1nat,
+    @*/ {
+        let any_expression = |parser: &mut Self| -> Result<Expr<'text>, Refusal> /*@ named out @*/
+        /*@ requires old(parser).well(), ensures keeps_on(*old(parser), *final(parser)), @*/
+        {
+            parser.expression(Binding::Any, Follow::BRACKETS, below.child())
+        };
+        let items = self.items_until(TokenKind::RightBrace, true, any_expression)?;
+        Ok(if word == TokenKind::All {
+            ExprKind::All(items)
+        } else if word == TokenKind::Any {
+            ExprKind::Any(items)
+        } else if word == TokenKind::And {
+            ExprKind::AndBlock(items)
+        } else {
+            ExprKind::OrBlock(items)
+        })
+    }
+
+    /// `if (a) b else if (c) d else e`, from its first `if`.
+    fn if_chain(&mut self, follow: Follow, below: Below) -> Result<ExprKind<'text>, Refusal>
+/*@
+        requires
+            old(self).well(),
+        ensures
+            keeps_on(*old(self), *final(self)),
+        decreases
+            below.levels(), 1nat,
+    @*/ {
+        /*@ let ghost levels = below.levels(); @*/
+        let mut branches = Vec::new();
+        loop
+        /*@
+            invariant
+                keeps_on(*old(self), *self),
+                levels == below.levels(),
+            ensures
+                keeps_on(*old(self), *self),
+            decreases
+                self.left(),
+        @*/
+        {
+            self.require(TokenKind::If)?;
+            self.require(TokenKind::LeftParen)?;
+            let condition = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
+            self.require(TokenKind::RightParen)?;
+            let then = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
+            self.require(TokenKind::Else)?;
+            branches.push(IfBranch { condition, then });
+            if self.kind() != TokenKind::If {
+                break;
+            }
+        }
+        let otherwise = Box::new(self.expression(Binding::Any, follow, below.child())?);
+        Ok(ExprKind::If { branches, otherwise })
+    }
+
+    /// `match a { | p => b }`, from its `match`.
+    fn match_expression(&mut self, below: Below) -> Result<ExprKind<'text>, Refusal>
+/*@
+        requires
+            old(self).well(),
+        ensures
+            keeps_on(*old(self), *final(self)),
+        decreases
+            below.levels(), 1nat,
+    @*/ {
+        /*@ let ghost levels = below.levels(); @*/
+        self.advance();
+        let scrutinee = Box::new(self.expression(Binding::Any, Follow::SCRUTINEE, below.child())?);
+        self.require(TokenKind::LeftBrace)?;
+        self.accept(TokenKind::Pipe);
+        let mut arms = Vec::new();
+        loop
+        /*@
+            invariant
+                keeps_on(*old(self), *self),
+                levels == below.levels(),
+            ensures
+                keeps_on(*old(self), *self),
+            decreases
+                self.left(),
+        @*/
+        {
+            let pattern = self.arm_pattern()?;
+            self.require(TokenKind::FatArrow)?;
+            let body = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
+            arms.push(MatchArm { pattern, body });
+            if !self.accept(TokenKind::Pipe) {
+                break;
+            }
+        }
+        self.require(TokenKind::RightBrace)?;
+        Ok(ExprKind::Match { scrutinee, arms })
+    }
+
+    /// What a `(` opens here: a lambda's parameters, the unit, an expression in parentheses or a tuple.
+    fn parenthesized(&mut self, follow: Follow, below: Below) -> Result<ExprKind<'text>, Refusal>
+/*@
+        requires
+            old(self).well(),
+        ensures
+            keeps_on(*old(self), *final(self)),
+        decreases
+            below.levels(), 1nat,
+    @*/ {
+        let token = self.token();
+        let group = token.group;
+        let after_close = match group.close {
+            Some(close) => self.kind_at(after(close)),
+            None => TokenKind::End,
+        };
+        if after_close == TokenKind::FatArrow {
+            let open = self.position;
+            if self.holds_only_binders(open) {
+                self.advance();
+                let parameters = self.binders_until_close(false)?;
+                let body = self.lambda_body(follow, below.child())?;
+                return Ok(ExprKind::Lambda { parameters, body });
+            }
+            let inner = self.token_at(after(open)).group;
+            let inner_is_all = match inner.close {
+                Some(close) => after(close) == group.close.unwrap_or(0),
+                None => false,
+            };
+            if self.kind_at(after(open)) == TokenKind::LeftParen
+                && inner_is_all
+                && inner.commas > 0
+                && self.holds_only_binders(after(open))
+            {
+                self.advance();
+                self.advance();
+                let parameters = self.binders_until_close(false)?;
+                self.require(TokenKind::RightParen)?;
+                let body = self.lambda_body(follow, below.child())?;
+                return Ok(ExprKind::TupleLambda { parameters, body });
+            }
+        }
+        let any_expression = |parser: &mut Self| -> Result<Expr<'text>, Refusal> /*@ named out @*/
+        /*@ requires old(parser).well(), ensures keeps_on(*old(parser), *final(parser)), @*/
+        {
+            parser.expression(Binding::Any, Follow::BRACKETS, below.child())
+        };
+        self.advance();
+        if self.accept(TokenKind::RightParen) {
+            return Ok(ExprKind::Unit);
+        }
+        let first = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
+        if self.accept(TokenKind::RightParen) {
+            return Ok(first.kind);
+        }
+        self.require(TokenKind::Comma)?;
+        let mut items = self.items_until(TokenKind::RightParen, true, any_expression)?;
+        items.insert(0, first);
+        Ok(ExprKind::Tuple(items))
+    }
+
+    /// What a `{` opens here: a record, or an expression in braces.
+    fn braced(&mut self, below: Below) -> Result<ExprKind<'text>, Refusal>
+/*@
+        requires
+            old(self).well(),
+        ensures
+            keeps_on(*old(self), *final(self)),
+        decreases
+            below.levels(), 1nat,
+    @*/ {
+        /*@ let ghost levels = below.levels(); @*/
+        let is_record = self.opens_record(self.position);
+        self.advance();
+        if !is_record {
+            let inner = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
+            self.require(TokenKind::RightBrace)?;
+            return Ok(inner.kind);
+        }
+        let mut spread = None;
+        let mut fields = Vec::new();
+        let mut seen: BTreeSet<&'text str> = BTreeSet::new();
+        loop
+        /*@
+            invariant
+                keeps_on(*old(self), *self),
+                levels == below.levels(),
+            ensures
+                keeps_on(*old(self), *self),
+            decreases
+                self.left(),
+        @*/
+        {
+            let at = self.position;
+            if self.accept(TokenKind::Spread) {
+                let value = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
+                if spread.is_some() {
+                    self.fault(at, ParseErrorKind::SecondSpread);
+                }
+                spread = Some(Box::new(value));
+            } else {
+                let label = self.plain_name()?;
+                self.require(TokenKind::Colon)?;
+                let value = self.expression(Binding::Any, Follow::BRACKETS, below.child())?;
+                if !seen.insert(label.text) {
+                    self.fault(at, ParseErrorKind::RepeatedField);
+                }
+                fields.push(RecordField { label, value });
+            }
+            if self.accept(TokenKind::RightBrace) {
+                break;
+            }
+            self.require(TokenKind::Comma)?;
+            if self.accept(TokenKind::RightBrace) {
+                break;
+            }
+        }
+        Ok(ExprKind::Record { spread, fields })
+    }
+
+    /// A list, from its `[`.
+    fn list(&mut self, below: Below) -> Result<ExprKind<'text>, Refusal>
+/*@
+        requires
+            old(self).well(),
+        ensures
+            keeps_on(*old(self), *final(self)),
+        decreases
+            below.levels(), 1nat,
+    @*/ {
+        let any_expression = |parser: &mut Self| -> Result<Expr<'text>, Refusal> /*@ named out @*/
+        /*@ requires old(parser).well(), ensures keeps_on(*old(parser), *final(parser)), @*/
+        {
+            parser.expression(Binding::Any, Follow::BRACKETS, below.child())
+        };
+        self.advance();
+        if self.accept_empty(TokenKind::RightBracket) {
+            return Ok(ExprKind::List(Vec::new()));
+        }
+        match self.items_until(TokenKind::RightBracket, true, any_expression) {
+            Ok(items) => Ok(ExprKind::List(items)),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// What a name starts here: a call, a lambda, an assignment, or the name.
+    fn named(&mut self, follow: Follow, below: Below, may_call: bool) -> Result<ExprKind<'text>, Refusal>
+/*@
+        requires
+            old(self).well(),
+        ensures
+            keeps_on(*old(self), *final(self)),
+        decreases
+            below.levels(), 1nat,
+    @*/ {
+        let any_expression = |parser: &mut Self| -> Result<Expr<'text>, Refusal> /*@ named out @*/
+        /*@ requires old(parser).well(), ensures keeps_on(*old(parser), *final(parser)), @*/
+        {
+            parser.expression(Binding::Any, Follow::BRACKETS, below.child())
+        };
+        let here = self.kind();
+        // `and(a)` is a call to the operator. Read as a name, as `and` is before a body, it is refused.
+        let is_operator = matches!(
+            here,
+            TokenKind::And | TokenKind::Or | TokenKind::Iff | TokenKind::Implies | TokenKind::LeadsTo
+        );
+        if is_operator
+            && self.next_kind() == TokenKind::LeftParen
+            && self.goes_on(after(self.position), follow.owes_body)
+        {
+            let operator = self.operator_name()?;
+            return self.call_expression(operator, any_expression);
+        }
+        let name = self.qualified_name()?;
+        let next = self.kind();
+        if next == TokenKind::FatArrow {
+            let body = self.lambda_body(follow, below.child())?;
+            Ok(ExprKind::Lambda {
+                parameters: vec![Binder::Named(name)],
+                body,
+            })
+        } else if next == TokenKind::Prime {
+            self.advance();
+            self.require(TokenKind::Equal)?;
+            let value = Box::new(self.expression(Binding::Comparison, follow, below.child())?);
+            Ok(ExprKind::Assign { variable: name, value })
+        } else if may_call && next == TokenKind::LeftParen && self.goes_on(self.position, follow.owes_body) {
+            self.call_expression(name, any_expression)
+        } else {
+            Ok(ExprKind::Name(name))
         }
     }
 
