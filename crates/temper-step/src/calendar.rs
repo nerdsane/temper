@@ -33,7 +33,7 @@ const MONTHS: [[i64; 3]; 12] = [
 const WEEKDAYS: [i64; 7] = [0x3, 0x4, 0x5, 0x6, 0x7, 0x1, 0x2];
 
 /// This part of this moment, which a moment too far off to count in milliseconds from its anchor doesn't have.
-pub(crate) fn part_of(part: CalendarPart, moment: &Int) -> Result<i64, StepError> {
+pub fn part_of(part: CalendarPart, moment: &Int) -> Result<i64, StepError> {
     counted_part(part, moment).ok_or(StepError::TimeOffTheCalendar)
 }
 
