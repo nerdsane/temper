@@ -9,11 +9,13 @@
 //! The actor beside it, in its app, serves, the seed's faults run past it, and the app, whose control actor is well,
 //! stands ready.
 use super::starting::{
-    BUNDLE, CONTROL_POSITION, Heard, NODES, PAST_ANY_LEASE_MS, Run, actor_of, app, app_prefix, name,
+    BUNDLE, CONTROL_POSITION, Heard, NODES, PAST_ANY_LEASE_MS, Run, actor_of, app, app_prefix, field_of, name,
     on_the_seam, read_of, scripted, the_agent,
 };
 use crate::Ending;
 use temper_ir::kinds::App;
+use temper_ir::kinds::action::{Effect, Target};
+use temper_ir::kinds::expr::Expr;
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{OpaqueId, Type, Value};
 use temper_kernel::commit::{MachineFrom, MoveRequest, MoveTable, Serving};
@@ -23,9 +25,14 @@ use temper_kernel::start::{AppStatus, StartFailure, StartStatus};
 use temper_sim::{Failure, FaultKind, NodeView, Request, Step};
 use temper_step::TransitionTable;
 
-/// The app these orders serve, whose `Note` takes a text its commit holds.
+/// The app these orders serve, whose `Note` takes a text that its commit holds.
 fn app_with_long_notes() -> App {
     let mut app = app();
+    for record in &mut app.records {
+        let mut note = field_of("note", Type::Text);
+        note.initial = Some(Value::Text(String::new()));
+        record.fields.push(note);
+    }
     for action in &mut app.actions {
         if action.name == name("Note") {
             action.input = InputSchema {
@@ -35,6 +42,11 @@ fn app_with_long_notes() -> App {
                     source: InputSource::Caller,
                 }],
             };
+            action.effects = vec![Effect::Set {
+                on: Target::This,
+                field: name("note"),
+                value: Expr::Input(name("text")),
+            }];
         }
     }
     app

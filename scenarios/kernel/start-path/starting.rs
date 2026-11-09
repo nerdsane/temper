@@ -54,7 +54,7 @@ pub fn actor_of(tenant: u128, app: u128, actor: &str) -> String {
     format!("{}{actor}", app_prefix(tenant, app))
 }
 
-fn field_of(called: &str, ty: Type) -> Field {
+pub fn field_of(called: &str, ty: Type) -> Field {
     Field {
         name: name(called),
         ty,
@@ -477,6 +477,8 @@ pub struct Run<M: MakesMachine> {
     pub heard: Heard,
     pub seed: u64,
     next_key: u64,
+    /// The nodes [`Self::every_node_dies`] took down. A node lost for good is not among them.
+    died: Vec<u64>,
 }
 
 impl<M: MakesMachine> Run<M> {
