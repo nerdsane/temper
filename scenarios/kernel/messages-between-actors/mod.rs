@@ -2,6 +2,7 @@
 //! (S-WORK-15), on the real machine through the simulator.
 use crate::Entry;
 
+mod an_intent_that_cannot_run_yet_is_not_lost;
 mod every_follow_on_ends_once_under_faults;
 mod failed_receiver_is_never_a_refusal;
 mod fan_out_is_not_cut_at_an_invented_limit;
@@ -50,6 +51,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "every_follow_on_ends_once_under_faults",
         run: every_follow_on_ends_once_under_faults::run,
+    },
+    Entry {
+        name: "an_intent_that_cannot_run_yet_is_not_lost",
+        run: an_intent_that_cannot_run_yet_is_not_lost::run,
     },
     Entry {
         name: "messages_land_in_their_senders_log_order",

@@ -145,7 +145,13 @@ fn app() -> App {
         ),
         action("TellJam", "Sender", ready(), vec![], vec![tell("Jam", APART)]),
         action("TellNote", "Sender", ready(), vec![], vec![tell("Note", APART)]),
-        action("TellOpen", "Sender", Sources::Opening(vec![name("Ready")]), to_status("Ready"), vec![tell("Note", OPEN)]),
+        action(
+            "TellOpen",
+            "Sender",
+            Sources::Opening(vec![name("Ready")]),
+            to_status("Ready"),
+            vec![tell("Note", OPEN)],
+        ),
         action(
             "TellOpenTwice",
             "Sender",
@@ -162,6 +168,17 @@ fn app() -> App {
             vec![],
             vec![FollowOn::ArmTimer {
                 timer: name("beyond"),
+                input: BTreeMap::new(),
+            }],
+        ),
+        action(
+            "Hold",
+            "Sink",
+            from(SINK),
+            vec![],
+            vec![FollowOn::Intent {
+                action: name("Jam"),
+                on: Target::This,
                 input: BTreeMap::new(),
             }],
         ),
@@ -216,7 +233,7 @@ fn app() -> App {
 
 /// What the actors serve: this app's table, under this bundle and control position.
 #[derive(Debug)]
-struct RelayApp;
+pub struct RelayApp;
 impl MoveTable for RelayApp {
     fn table() -> TransitionTable {
         TransitionTable::new(app())
@@ -230,9 +247,9 @@ impl MoveTable for RelayApp {
 }
 
 /// The real machine serving that app, as a host makes one.
-type Relay = MachineFrom<RelayApp>;
+pub type Relay = MachineFrom<RelayApp>;
 
-fn stopped(sim: &Sim<Relay>, seed: u64, message: String) -> Failure {
+pub fn stopped(sim: &Sim<Relay>, seed: u64, message: String) -> Failure {
     Failure {
         seed,
         transition: sim.world().transition(),
@@ -242,7 +259,13 @@ fn stopped(sim: &Sim<Relay>, seed: u64, message: String) -> Failure {
 }
 
 /// A move a script needs, which must commit. Returns its position, read from its log.
-fn moved(sim: &mut Sim<Relay>, checks: &mut Watching, seed: u64, actor: &str, called: &str) -> Result<u64, Failure> {
+pub fn moved(
+    sim: &mut Sim<Relay>,
+    checks: &mut Watching,
+    seed: u64,
+    actor: &str,
+    called: &str,
+) -> Result<u64, Failure> {
     let key = checks.next_key();
     sim.send(1, actor, &move_of(called, actor, &key), checks)?;
     sim.drive(checks, |_| true, |_| false)?;
@@ -278,7 +301,10 @@ fn messages_to<'a>(log: &'a [CommitRecord], receiver: &str) -> Result<Vec<(u64, 
                 continue;
             }
             let Some(key) = commit.follow_on_keys.get(at) else {
-                return Err(format!("the commit at {} keeps no key for its message", commit.position));
+                return Err(format!(
+                    "the commit at {} keeps no key for its message",
+                    commit.position
+                ));
             };
             messages.push((commit.position, u64::try_from(at).unwrap_or(u64::MAX), key));
         }
