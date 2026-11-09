@@ -3,6 +3,7 @@
 use super::running::Sample;
 
 mod counter;
+mod errands;
 mod fuses;
 mod parcels;
 mod registry;
@@ -19,6 +20,15 @@ pub const PARCELS: Sample = Sample {
     text: parcels::TEXT,
     modules: &[],
     leaves_its_marked_part: false,
+    permits_every_move: false,
+};
+
+/// An errand that reaches a desk only by a message, whose end comes back on the path it declares.
+pub const ERRANDS: Sample = Sample {
+    path: "errands.qnt",
+    text: errands::TEXT,
+    modules: &[],
+    leaves_its_marked_part: true,
     permits_every_move: false,
 };
 

@@ -87,11 +87,11 @@ impl Canonical for Text {
     }
 
     fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        let (bytes, next) = read_bytes(input, at)?;
-        if !utf8(bytes.as_slice()) {
+        let (read, next) = read_bytes(input, at)?;
+        if !utf8(read.as_slice()) {
             return Err(InputError::Malformed { reading: "text" });
         }
-        Ok((Self { utf8: Arc::new(bytes) }, next))
+        Ok((Self { utf8: Arc::new(read) }, next))
     }
 }
 
@@ -286,6 +286,13 @@ fn name_string(bytes: &[u8]) -> String
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct OpaqueId(Text, usize);
 
+/// A list of bytes with none in it yet.
+fn no_bytes() -> Vec<u8>
+//@ ensures result@ == Seq::<u8>::empty(),
+{
+    Vec::new()
+}
+
 /*~ } ~*/
 
 /// Where the last child part of an id's text stands: the `.` between a parent's id and a child's own part (S-COMMIT-04),
@@ -317,22 +324,22 @@ impl OpaqueId {
         if !id_text(text) {
             return Err(InputError::Malformed { reading: "an id" });
         }
-        let mut utf8 = Vec::new();
+        let mut built = no_bytes();
         let mut done: usize = 0;
         while done < text.len()
         //@ invariant
         //@     done <= text@.len(),
-        //@     utf8@ == text@.take(done as int),
+        //@     built@ == text@.take(done as int),
         //@ decreases text@.len() - done,
         {
             if let Some(byte) = text.get(done) {
-                utf8.push(*byte);
+                built.push(*byte);
             }
-            //@ assert(utf8@ =~= text@.take(done + 1));
+            //@ assert(built@ =~= text@.take(done + 1));
             done = done.saturating_add(1);
         }
-        //@ assert(utf8@ =~= text@);
-        let found = Self(Text { utf8: Arc::new(utf8) }, last_child_part(text));
+        //@ assert(built@ =~= text@);
+        let found = Self(Text { utf8: Arc::new(built) }, last_child_part(text));
         //@ assert(found@ == text@);
         Ok(found)
     }
@@ -354,13 +361,13 @@ impl Canonical for OpaqueId {
     }
 
     fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        let (bytes, next) = read_bytes(input, at)?;
-        if !id_text(bytes.as_slice()) {
+        let (read, next) = read_bytes(input, at)?;
+        if !id_text(read.as_slice()) {
             return Err(InputError::Malformed { reading: "an id" });
         }
-        let part = last_child_part(bytes.as_slice());
-        let found = Self(Text { utf8: Arc::new(bytes) }, part);
-        //@ assert(found@ == bytes@);
+        let part = last_child_part(read.as_slice());
+        let found = Self(Text { utf8: Arc::new(read) }, part);
+        //@ assert(found@ == read@);
         Ok((found, next))
     }
 }
