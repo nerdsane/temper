@@ -445,7 +445,9 @@ fn row_of_the_request(body: &[u8], _: &[u8]) -> Option<String> {
 
 fn commit_of_the_reply(_: &[u8], reply: &[u8]) -> Option<String> {
     match MoveReply::from_bytes(reply).ok()? {
-        MoveReply::Applied { position } => Some(String::from_utf8_lossy(&log_key(position)).into_owned()),
+        MoveReply::Applied { position } | MoveReply::Replayed { position } => {
+            Some(String::from_utf8_lossy(&log_key(position)).into_owned())
+        }
         MoveReply::Refused { .. } => None,
     }
 }

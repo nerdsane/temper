@@ -68,14 +68,6 @@ Each is named by a check, so it stays. A caller would add nothing.
 | `App::final_statuses`, `CheckedInput::keys` | `checks/ir-vocabulary` | ir-vocabulary | yes |
 | `QualifiedName::parts` | `checks/quint-parser` | quint-parser | yes |
 
-## Nothing names them
-
-No check, scenario or SPEC entry names these, and nothing needs them, so they can go.
-
-| Piece | What it is | Unit | Route |
-|---|---|---|---|
-| `Span::location`, `QualifiedName::span` | The parser's accessors, which nothing calls | quint-parser | yes |
-
 ## Can't be wired as the checks stand
 
 | Piece | Why | Unit | Route |
@@ -99,4 +91,12 @@ No check, scenario or SPEC entry names these, and nothing needs them, so they ca
 
 ## Wired
 
-Nothing yet.
+| Piece | Now called by | Held by |
+|---|---|---|
+| `Span::location` | `temper_quint::refusal`, for every refusal's line and column | `checks/49-quint-skin`, which holds each refused file to the line it marks |
+
+## Gone
+
+| Piece | Why |
+|---|---|
+| `QualifiedName::span` | Nothing called it, and no check or SPEC entry named it |
