@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! temper-serve --node <number> --listen <address> --bucket-endpoint <url> --bucket <name> --bucket-keys <file> --data <directory>
-//!     --root-key <file> --platform-issuer <file> [--stores <directory>] [--vault-store <url>]
+//!     --root-key <file> --platform-issuer <file> --messaging <address> --node-authority <file> --node-certificate <file>
+//!     --node-key <file> [--stores <directory>] [--vault-store <url>]
 //!     [--app <app's key prefix> <bundle's hash> <verdicts directory>]...
 //! ```
 //!
@@ -51,7 +52,7 @@ use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport};
 use temperd_runtime::node::{
-    Asked, Confirmed, Latest, Node, NodeSettings, Standing as NodeStanding, file_under, run_here,
+    Asked, Confirmed, Latest, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, file_under, run_here,
 };
 use temperd_s3::PlainSettings;
 
@@ -125,6 +126,10 @@ struct Settings {
     data: String,
     root_key: String,
     platform_issuer: String,
+    messaging: String,
+    node_authority: String,
+    node_certificate: String,
+    node_key: String,
     /// Where admission keeps each app's store, by the app's key prefix.
     stores: Option<String>,
     /// The operator's store that holds the key table and the vault's sealed values. A node told of none keeps neither,
@@ -148,6 +153,10 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
             "--data" => settings.data = next("--data takes a directory")?,
             "--root-key" => settings.root_key = next("--root-key takes a file")?,
             "--platform-issuer" => settings.platform_issuer = next("--platform-issuer takes a file")?,
+            "--messaging" => settings.messaging = next("--messaging takes an address")?,
+            "--node-authority" => settings.node_authority = next("--node-authority takes a file")?,
+            "--node-certificate" => settings.node_certificate = next("--node-certificate takes a file")?,
+            "--node-key" => settings.node_key = next("--node-key takes a file")?,
             "--stores" => settings.stores = Some(next("--stores takes a directory")?),
             "--vault-store" => settings.vault_store = Some(next("--vault-store takes a URL")?),
             "--app" => settings.apps.push(NamedApp {
@@ -174,6 +183,10 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
         &settings.data,
         &settings.root_key,
         &settings.platform_issuer,
+        &settings.messaging,
+        &settings.node_authority,
+        &settings.node_certificate,
+        &settings.node_key,
     ];
     if told.iter().any(|setting| setting.is_empty()) {
         return Err(WillNotServe::Usage(
@@ -477,8 +490,11 @@ struct Shell {
     followed: Vec<FollowedGrants>,
     /// What it follows of the grants of each app it found as it ran.
     learned: Option<LearnedGrants>,
-    /// What makes each request's nonce its own: a digest of the root key's file, this boot, and how many came before it.
+    /// What makes each request's nonce its own: a digest of the root key's file, this node, this boot, and how many came
+    /// before it. Every node of a cluster seals under the same root key, so a nonce that left out which node made it would
+    /// repeat on two nodes that booted in the same millisecond.
     seed: KeyBytes,
+    node_number: u64,
     boot: u64,
     requests: AtomicU64,
 }
@@ -486,7 +502,9 @@ struct Shell {
 impl Shell {
     fn nonce(&self) -> Nonce {
         let count = self.requests.fetch_add(1, Ordering::Relaxed);
-        let mut framed = self.seed.to_vec();
+        let mut framed = b"nonce".to_vec();
+        framed.extend_from_slice(&self.seed);
+        framed.extend_from_slice(&self.node_number.to_be_bytes());
         framed.extend_from_slice(&self.boot.to_be_bytes());
         framed.extend_from_slice(&count.to_be_bytes());
         let mut bytes = NonceBytes::default();
@@ -808,6 +826,12 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         .map_err(|_| WillNotServe::Usage("--node takes a number"))?;
     let bucket_keys = bucket_keys_of(&read("the bucket's keys", &settings.bucket_keys)?)?;
     let issuer = configured_issuer_of(&read("the platform issuer", &settings.platform_issuer)?)?;
+    let messaging = NodeMessaging {
+        listen: settings.messaging.clone(),
+        authority: read("the node's authority", &settings.node_authority)?.into_bytes(),
+        certificate: read("the node's certificate", &settings.node_certificate)?.into_bytes(),
+        key: read("the node's key", &settings.node_key)?.into_bytes(),
+    };
     let mut api = Api::new(KeyMaterial::from_bytes(seed));
     let (bundles, followed) = bundles_of(&settings.apps, &settings.overdue_fires, &mut api)?;
     let mut given = Given::from(bundles);
@@ -831,6 +855,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             bucket_name: settings.bucket.clone(),
             bucket_keys,
             scan_ms: WAKE_SCAN_EVERY.value().0,
+            messaging,
         },
         given,
     )
@@ -847,6 +872,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         followed,
         learned: learned.clone(),
         seed,
+        node_number,
         boot,
         requests: AtomicU64::new(0),
     };
