@@ -227,7 +227,7 @@ module sums_record {
   pure def stamp_guard(t: Row, i: WorkIn, c: Ctx): bool = true
   pure def stamp_apply(t: Row, i: WorkIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: {
-      ...t.with("with_is", 3),
+      ...t,
       said: format("{} and {}", [as_text(t.iadd_call), "b"]),
       mark: digest("abc"),
       due: cron_next("nightly", c.now),
@@ -235,6 +235,7 @@ module sums_record {
       moved: updated_at(t),
       kid: child_id(i.whom, "x"),
       field_is: t.field("iadd_call") + 1,
+      with_is: t.with("with_is", 3).with_is,
     },
     follow: [],
   }
