@@ -116,12 +116,15 @@ fn lacks(app: &App, who: &Who, change: &GrantChange) -> Option<Option<Power>> {
 }
 
 fn grants_of(action: &Action) -> impl Iterator<Item = &GrantChange> {
-    action.follow_ons.iter().filter_map(|one| {
-        if let FollowOn::Grant(change) = one {
-            Some(change)
-        } else {
-            None
-        }
+    action.follow_ons.iter().filter_map(|one| match one {
+        FollowOn::Grant(change) => Some(change),
+        FollowOn::Intent { .. }
+        | FollowOn::Message { .. }
+        | FollowOn::ToOtherApp(_)
+        | FollowOn::ArmTimer { .. }
+        | FollowOn::CancelTimer { .. }
+        | FollowOn::OutsideCall { .. }
+        | FollowOn::ModuleCall { .. } => None,
     })
 }
 

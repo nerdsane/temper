@@ -572,19 +572,19 @@ const GIVE: &str = "Give";
 const TAKE: &str = "Take";
 const ACCEPT_DIFF: &str = "AcceptDiff";
 const HOLDER: &str = "holder";
-const GIVES: &str = "gives";
 const SCOPE: &str = "scope";
 const EXPIRY: &str = "expiry";
-const BUDGET: &str = "budget";
+const USES: &str = "budget";
 const TAKEN: &str = "taken";
 const PERSON: &str = "person";
 const OF_PROPOSAL: &str = "proposal";
 const CONTENT: &str = "content";
-/// What a grant gives, as a row holds it.
+/// What a grant gives, as a row holds it: the one of these it has.
 const GROUP: &str = "group";
 const ROLE: &str = "role";
 const CLASS: &str = "class";
-const KEY_USE: &str = "key_use";
+const KEY_OF_MODULE: &str = "key_of_module";
+const KEY_FOR_DESTINATION: &str = "key_for_destination";
 const OWNERSHIP: &str = "ownership";
 const APPROVER: &str = "approver";
 
@@ -640,58 +640,50 @@ pub struct Grant {
     pub given_at: u64,
 }
 
-fn gives_value(gives: &Grantable) -> Result<Value, MachineError> {
-    let sum = |variant: &str, payload: Option<Value>| {
-        Ok(Value::Sum {
-            variant: name(variant)?,
-            payload: payload.map(Box::new),
-        })
+/// Writes into a grant's row what it gives.
+fn write_gives(gives: &Grantable, fields: &mut BTreeMap<Name, Value>) -> Result<(), MachineError> {
+    let mut named = |word: &str, text: &Name| -> Result<(), MachineError> {
+        fields.insert(name(word)?, Value::Text(String::from(text.as_str())));
+        Ok(())
     };
-    let named = |text: &Name| Value::Text(String::from(text.as_str()));
     match gives {
-        Grantable::Group(GroupRef(group)) => sum(GROUP, Some(named(group))),
-        Grantable::Role(RoleRef(role)) => sum(ROLE, Some(named(role))),
-        Grantable::ConsequenceClass(class) => sum(CLASS, Some(named(class))),
-        Grantable::KeyUse { module, destination } => sum(
-            KEY_USE,
-            Some(Value::List(alloc::vec![named(module), named(destination)])),
-        ),
-        Grantable::Ownership => sum(OWNERSHIP, None),
-        Grantable::Approver => sum(APPROVER, None),
+        Grantable::Group(GroupRef(group)) => named(GROUP, group),
+        Grantable::Role(RoleRef(role)) => named(ROLE, role),
+        Grantable::ConsequenceClass(class) => named(CLASS, class),
+        Grantable::KeyUse { module, destination } => {
+            named(KEY_OF_MODULE, module)?;
+            named(KEY_FOR_DESTINATION, destination)
+        }
+        Grantable::Ownership => {
+            fields.insert(name(OWNERSHIP)?, Value::Bool(true));
+            Ok(())
+        }
+        Grantable::Approver => {
+            fields.insert(name(APPROVER)?, Value::Bool(true));
+            Ok(())
+        }
     }
 }
 
-fn gives_in(value: &Value) -> Option<Grantable> {
-    let Value::Sum { variant, payload } = value else {
-        return None;
-    };
-    let named = |value: &Value| {
-        let Value::Text(text) = value else {
-            return None;
-        };
-        Name::parse(text).ok()
-    };
-    let of_payload = || named(payload.as_deref()?);
-    Some(match variant.as_str() {
-        GROUP => Grantable::Group(GroupRef(of_payload()?)),
-        ROLE => Grantable::Role(RoleRef(of_payload()?)),
-        CLASS => Grantable::ConsequenceClass(of_payload()?),
-        KEY_USE => {
-            let Value::List(both) = payload.as_deref()? else {
-                return None;
-            };
-            let [module, destination] = both.as_slice() else {
-                return None;
-            };
-            Grantable::KeyUse {
-                module: named(module)?,
-                destination: named(destination)?,
-            }
-        }
-        OWNERSHIP => Grantable::Ownership,
-        APPROVER => Grantable::Approver,
-        _ => return None,
-    })
+/// What a grant's row gives.
+fn gives_in(fields: &BTreeMap<Name, Value>) -> Option<Grantable> {
+    let named = |word: &str| text_of(fields, word).and_then(|text| Name::parse(&text).ok());
+    if let Some(group) = named(GROUP) {
+        return Some(Grantable::Group(GroupRef(group)));
+    }
+    if let Some(role) = named(ROLE) {
+        return Some(Grantable::Role(RoleRef(role)));
+    }
+    if let Some(class) = named(CLASS) {
+        return Some(Grantable::ConsequenceClass(class));
+    }
+    if let (Some(module), Some(destination)) = (named(KEY_OF_MODULE), named(KEY_FOR_DESTINATION)) {
+        return Some(Grantable::KeyUse { module, destination });
+    }
+    if field_in(fields, OWNERSHIP).is_some() {
+        return Some(Grantable::Ownership);
+    }
+    field_in(fields, APPROVER).map(|_| Grantable::Approver)
 }
 
 fn user_of(fields: &BTreeMap<Name, Value>, word: &str) -> Option<OpaqueId> {
@@ -705,8 +697,8 @@ fn user_of(fields: &BTreeMap<Name, Value>, word: &str) -> Option<OpaqueId> {
 fn grant_fields(grant: &GrantAsked) -> Result<BTreeMap<Name, Value>, MachineError> {
     let mut fields = BTreeMap::new();
     fields.insert(name(HOLDER)?, Value::User(grant.holder.clone()));
-    fields.insert(name(GIVES)?, gives_value(&grant.gives)?);
-    for (word, value) in [(SCOPE, &grant.scope), (EXPIRY, &grant.expiry), (BUDGET, &grant.budget)] {
+    write_gives(&grant.gives, &mut fields)?;
+    for (word, value) in [(SCOPE, &grant.scope), (EXPIRY, &grant.expiry), (USES, &grant.budget)] {
         if let Some(value) = value {
             fields.insert(name(word)?, value.clone());
         }
@@ -738,8 +730,7 @@ impl Held {
 
     fn apply(&mut self, commit: &CommitRecord, row: &WrittenRecord) {
         let word = |word: &str| Name::parse(word).ok().and_then(|word| row.fields.get(&word).cloned());
-        let (Some(holder), Some(gives)) = (user_of(&row.fields, HOLDER), word(GIVES).as_ref().and_then(gives_in))
-        else {
+        let (Some(holder), Some(gives)) = (user_of(&row.fields, HOLDER), gives_in(&row.fields)) else {
             return;
         };
         let scope = word(SCOPE);
@@ -753,7 +744,7 @@ impl Held {
             gives,
             scope,
             expiry: word(EXPIRY),
-            budget: word(BUDGET),
+            budget: word(USES),
             given_by: commit.principal.clone(),
             given_at: commit.position,
         });
@@ -1103,14 +1094,14 @@ impl Control<'_> {
 
     /// A move a caller asks with these params, under the key it came with.
     fn asked(
-        action: &str,
+        move_name: Name,
         input: Vec<(String, Value)>,
         principal: &Principal,
         key: &str,
     ) -> Result<MoveRequest, MachineError> {
         Ok(MoveRequest {
             input,
-            ..Self::caller_request(name(action)?, principal, key)?
+            ..Self::caller_request(move_name, principal, key)?
         })
     }
 
@@ -1141,7 +1132,7 @@ impl Control<'_> {
     /// send, so a caller's own key can't stand in its way (S-POLICY-09).
     fn platform_move(
         &self,
-        action: &str,
+        move_name: Name,
         (record, fields): (&str, BTreeMap<Name, Value>),
         principal: &Principal,
         key: &str,
@@ -1153,16 +1144,22 @@ impl Control<'_> {
             id: OpaqueId::new(position.to_string()),
             fields,
         };
-        let request = Self::caller_request(name(action)?, principal, key)?;
+        let request = Self::caller_request(move_name, principal, key)?;
         self.append(position, &request, Cause::Message, written, txn)?;
         Ok(ControlReply::Committed { position })
     }
 
     /// What a key the platform came with already comes to.
-    fn known_news(&self, action: &str, row: &str, fields: &BTreeMap<Name, Value>, key: &str) -> Option<ControlReply> {
+    fn known_news(
+        &self,
+        move_name: &Name,
+        row: &str,
+        fields: &BTreeMap<Name, Value>,
+        key: &str,
+    ) -> Option<ControlReply> {
         let key = CommitKey::Kernel(String::from(key).into_bytes());
         let made = self.log.commits.iter().find(|commit| commit.key == key)?;
-        let same = made.action.as_str() == action && written_of(made, row).is_some_and(|one| one.fields == *fields);
+        let same = made.action == *move_name && written_of(made, row).is_some_and(|one| one.fields == *fields);
         Some(if same {
             ControlReply::Committed {
                 position: made.position,
@@ -1188,7 +1185,8 @@ impl Control<'_> {
             return refused(ControlRefusal::Caller);
         }
         let fields = grant_fields(&GrantAsked::of(owner.clone(), Grantable::Ownership))?;
-        if let Some(known) = self.known_news(RECORD_OWNER, GRANT, &fields, key) {
+        let move_name = name(RECORD_OWNER)?;
+        if let Some(known) = self.known_news(&move_name, GRANT, &fields, key) {
             return Ok(known);
         }
         if self.is_erased(owner) {
@@ -1197,7 +1195,7 @@ impl Control<'_> {
         if !owners_in(&self.log.commits).is_empty() {
             return refused(ControlRefusal::HasOwners);
         }
-        self.platform_move(RECORD_OWNER, (GRANT, fields), principal, key, txn)
+        self.platform_move(move_name, (GRANT, fields), principal, key, txn)
     }
 
     /// The tenant's log erased this person: their row stays, and their id counts for nothing here from now on
@@ -1214,13 +1212,14 @@ impl Control<'_> {
             return refused(ControlRefusal::Caller);
         }
         let fields: BTreeMap<Name, Value> = [(name(PERSON)?, Value::User(person.clone()))].into_iter().collect();
-        if let Some(known) = self.known_news(OWNER_ERASED, ERASED, &fields, key) {
+        let move_name = name(OWNER_ERASED)?;
+        if let Some(known) = self.known_news(&move_name, ERASED, &fields, key) {
             return Ok(known);
         }
         if self.is_erased(person) {
             return refused(ControlRefusal::Erased);
         }
-        self.platform_move(OWNER_ERASED, (ERASED, fields), principal, key, txn)
+        self.platform_move(move_name, (ERASED, fields), principal, key, txn)
     }
 
     /// What this grant can be: only what the bundle declares, and an ownership only whole and with no end, so that an
@@ -1271,7 +1270,7 @@ impl Control<'_> {
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
         let refused = |reason| Ok(ControlReply::Refused { reason });
-        let request = Self::asked(GIVE, Self::grant_params(grant)?, principal, key)?;
+        let request = Self::asked(name(GIVE)?, Self::grant_params(grant)?, principal, key)?;
         if let Some(known) = self.known_key(&request)? {
             return Ok(known);
         }
@@ -1296,7 +1295,7 @@ impl Control<'_> {
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
         let refused = |reason| Ok(ControlReply::Refused { reason });
-        let request = Self::asked(TAKE, Self::grant_params(grant)?, principal, key)?;
+        let request = Self::asked(name(TAKE)?, Self::grant_params(grant)?, principal, key)?;
         if let Some(known) = self.known_key(&request)? {
             return Ok(known);
         }
@@ -1334,7 +1333,7 @@ impl Control<'_> {
             (String::from(OF_PROPOSAL), at.clone()),
             (String::from(CONTENT), named.clone())
         ];
-        let request = Self::asked(ACCEPT_DIFF, params, principal, key)?;
+        let request = Self::asked(name(ACCEPT_DIFF)?, params, principal, key)?;
         if let Some(known) = self.known_key(&request)? {
             return Ok(known);
         }
