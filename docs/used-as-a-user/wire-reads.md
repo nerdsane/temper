@@ -133,6 +133,8 @@ The bucket after it, by actor: `Order-o1` 6 objects, `Order-o2` 4, `Order-o3` 5,
 - Two nodes, and a child whose group's actor lives on another node.
 - A role or grant on a child: this app has no roles.
 
-## The same in the simulator, at `56568751`
+## The same in the simulator, at `56568751` and again at `7e4025de`, the merge this pushed
 
 `a_child_is_reached_by_its_id`, `any_id_names_one_actor`, `a_conflict_names_the_child_that_holds_a_value`, `a_message_reaches_a_child_of_another_group`, `a_repeat_must_ask_what_its_first_asked`, `a_read_finds_only_the_record_it_names`, `a_commit_holds_each_follow_on_as_declared` and `a_read_is_decided_for_who_asks`: seeds 0 to 2, each twice, pass. 104 more scenarios of the folders that name a child or a route, seed 1: all pass but `an_app_is_described_from_what_it_serves`, which fails on `POST /apps/{app}/vault/{handle}`, whose `{handle}` it does not fill, a route this work does not touch. It was not run on main without this work. The `entity-groups` model passes at `default`, `small` and `long`, and each of its six rules taken out breaks what it keeps.
+
+At `7e4025de` the eight ran again, seeds 0 to 2 each twice, after their reds were taken again over main's code at `68ed0021`, since main's change to this folder's `world.rs` had `groups.rs` change. They pass, and the 104 give the same answers as at `56568751`. The user's run above was not repeated at `7e4025de`.
