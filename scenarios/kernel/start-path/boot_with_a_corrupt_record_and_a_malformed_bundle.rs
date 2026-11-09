@@ -166,6 +166,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
             "{corrupt} had no files in the bucket to rot, so nothing is tested"
         ));
     }
+    let files_before = run.sim.world().stored_files(&corrupt);
     run.sim.pass(PAST_ANY_LEASE_MS, &[], &mut run.heard)?;
     for node in NODES {
         run.sim.apply(Step::Boot(node), &mut run.heard)?;
@@ -182,6 +183,11 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     serves(run, from, &beside)?;
     serves(run, from, &healthy)?;
     calls_fail(run, from, &corrupt)?;
+    // A failed load deletes nothing: what the record held may still be mended by hand.
+    let files_after = run.sim.world().stored_files(&corrupt);
+    if let Some(gone) = files_before.iter().find(|file| !files_after.contains(file)) {
+        return run.fail(format!("a failed start of {corrupt} took {gone:?} out of the bucket"));
+    }
 
     // What stands beside a failure keeps serving, its timer included, and takes new actors.
     run.pass(PAST_DUE_MS)?;
