@@ -2,10 +2,10 @@ check: a_caller_cannot_take_a_kernel_key
 why: S-COMMIT-03: a caller's key and the kernel's share one space in the dedup index, so a request under the text of a follow-on's digest takes its key, and that follow-on is answered from the request's entry and never applies. Every kernel key lands in that space, an effect journal commit's among them.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index e6e39ebc..426addfc 100644
+index 9a32eb3d4..e6b796b46 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -1049,7 +1049,7 @@ impl LogSoFar {
+@@ -1479,7 +1479,7 @@ impl LogSoFar {
                  log.wrote
                      .insert((written.record.clone(), written.id.clone()), commit.position);
              }
@@ -14,7 +14,7 @@ index e6e39ebc..426addfc 100644
              log.effects.fold(&commit, seam_ms(&commit.commit_time).unwrap_or(0));
              log.last_time = Some(commit.commit_time);
          }
-@@ -1106,7 +1106,7 @@ impl LogSoFar {
+@@ -1562,7 +1562,7 @@ impl LogSoFar {
  
      /// The entry of this key that still answers a move at this time, if one does.
      fn answering(&self, key: &CommitKey, now: &Time) -> Result<Option<&DedupEntry>, MachineError> {
@@ -23,7 +23,7 @@ index e6e39ebc..426addfc 100644
              return Ok(None);
          };
          Ok(entry.answers_at(now)?.then_some(entry))
-@@ -1303,6 +1303,14 @@ impl CommitRecord {
+@@ -1767,6 +1767,14 @@ impl CommitRecord {
  
  /*@ } @*/
  
@@ -38,7 +38,7 @@ index e6e39ebc..426addfc 100644
  /// How many times the host tries a fire again before it gives up on it, as the seam counts them.
  fn fire_retries() -> u32 {
      u32::try_from(TIMER_DELIVERY_RETRIES.value().0).unwrap_or(u32::MAX)
-@@ -2223,6 +2231,10 @@ impl ActorMachine for MoveMachine {
+@@ -3457,6 +3465,10 @@ impl ActorMachine for MoveMachine {
                  .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
              return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
          }
@@ -46,6 +46,6 @@ index e6e39ebc..426addfc 100644
 +        if log.answering(&armed.key, &now)?.is_some() {
 +            return Ok(());
 +        }
+         let log = self.converted_first(log.next_position, log, txn)?;
          self.commit_move(log.next_position, log, &request, Cause::TimerFire, Some(&fired), txn)?;
          Ok(())
-     }

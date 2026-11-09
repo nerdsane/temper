@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Instant;
 
-use crate::dst::{DstLine, twice_first_in};
+use crate::dst::{DstLine, seeds_in, twice_first_in};
 use crate::ledger::Tree;
 use crate::source::is_plain_name;
 use crate::{
@@ -102,7 +102,8 @@ struct Bench {
     worktree: PathBuf,
     target: PathBuf,
     seeds: String,
-    /// The sample `checks/60-dst` asks for at this commit, if it asks for one.
+    /// How many seeds a run must have repeated to answer for a scenario here: the sample `checks/60-dst` asks
+    /// for at this commit, or the seeds it runs twice.
     twice_first: Option<u64>,
 }
 
@@ -130,7 +131,9 @@ impl Bench {
             worktree,
             target: build_output.join("plants").join(slot.to_string()),
             seeds: seeds.trim().to_string(),
-            twice_first: twice_first_in(&script),
+            // What a commit's 60-dst repeats, its sample or its seed count (decision 115). The continuous machine's
+            // run of every seed at this commit repeats as many, and is what answers for a scenario here.
+            twice_first: twice_first_in(&script).or_else(|| seeds_in(&script)),
         })
     }
 

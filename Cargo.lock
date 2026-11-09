@@ -3203,6 +3203,7 @@ dependencies = [
  "temper-ir",
  "temper-kernel",
  "temper-policy",
+ "temper-step",
  "temperd-execution",
  "temperd-ownership",
 ]
