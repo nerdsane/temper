@@ -49,8 +49,9 @@ pub fn bundle_hash(bundle: &[u8]) -> String {
     temper_ir::hash::bundle_hash(bundle)
 }
 
-/// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate.
-fn load_bytes(bundle: &str) -> Result<Admitted, LoadRefusal> {
+/// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate. The seed program
+/// reads a bundle through this too, so the app it runs is the one this judged.
+pub fn load_bytes(bundle: &str) -> Result<Admitted, LoadRefusal> {
     let files = [BundleFile {
         path: THE_SPEC.to_string(),
         text: bundle.to_string(),

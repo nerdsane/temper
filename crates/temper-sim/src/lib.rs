@@ -13,6 +13,7 @@
 //! them to their terms without asking them, and keeps a record of what each really did.
 #![forbid(unsafe_code)]
 
+pub mod admission_seeds;
 pub mod assertions;
 pub mod clients;
 pub mod conformance;
