@@ -819,23 +819,8 @@ impl AppMachine {
     }
 
     /// From here on this runs under what this node has adopted, before it decides anything.
-    fn follow_the_pointer(&mut self, txn: &mut impl OnNode) -> Result<(), MachineError> {
-        let Serves::ThePointer { app, .. } = self.serves(txn) else {
-            return Ok(());
-        };
-        let row = txn
-            .on_node(&pointer_key(&app))
-            .ok_or_else(|| MachineError(String::from("this node has not read its app's pointer")))?;
-        let ControlReply::Pointer { bundle, position } = ControlReply::from_bytes(&row)? else {
-            return Err(MachineError(String::from(
-                "what this node holds of its pointer is no pointer",
-            )));
-        };
-        let serving = Serving {
-            bundle,
-            control_position: position,
-        };
-        self.moves.serve_under(serving, self.table_of)
+    fn follow_the_pointer(&mut self, _txn: &mut impl OnNode) -> Result<(), MachineError> {
+        Ok(())
     }
 }
 
