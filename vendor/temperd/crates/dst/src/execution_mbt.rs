@@ -436,6 +436,7 @@ impl Cluster {
                 self.step(Step::UseEngine(ExecTuning {
                     scanner: false,
                     wake_limit: None,
+                    seam: false,
                     mailbox_limit: MAILBOX_LIMIT,
                     loaded_limit: LOADED_LIMIT,
                     loading_limit: LOADING_LIMIT,
@@ -661,6 +662,7 @@ fn stage_name(v: &View) -> &'static str {
         Stage::Waiting => "waiting",
         Stage::Claiming => "claiming",
         Stage::Restoring => "restoring",
+        Stage::Starting => "starting",
         Stage::Building => "building",
         Stage::Ready => "ready",
         Stage::Rebuilding => "rebuilding",
