@@ -97,6 +97,8 @@ pub enum AppPart {
 
 /*~ } ~*/
 
+//@ } // verus!
+
 impl AppPart {
     /// What a refusal calls this part. Nothing keys on it.
     pub fn name(self) -> Name {
@@ -108,6 +110,8 @@ impl AppPart {
         })
     }
 }
+
+//@ verus! {
 
 /*~ verus! { ~*/
 
