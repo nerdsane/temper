@@ -685,10 +685,11 @@ fn flattened_to_no_new_kind(ir: &App, broken: &mut Vec<String>) {
         broken.push("the statechart has no Lamp".to_string());
         return;
     };
-    let statuses: Vec<&str> = lamp
+    let mut statuses: Vec<&str> = lamp
         .statuses()
         .map(|statuses| statuses.keys().map(Name::as_str).collect())
         .unwrap_or_default();
+    statuses.sort_unstable();
     if statuses != ["Bright", "Dim", "Off"] {
         broken.push(format!("a superstate is no status of its own, and the statuses are {statuses:?}"));
     }

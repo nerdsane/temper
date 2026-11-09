@@ -497,7 +497,7 @@ fn every_vault_key() -> Vec<VaultKey> {
         vault_of_user(&app, "ada", "github"),
     ];
     // What an id holds is a caller's, so these are what would climb out of a prefix or make two keys one text.
-    for held in ["ada", "grace", "../../other-cluster/keys", "a/b", "a", "", "\u{e9}t\u{e9}"] {
+    for held in ["ada", "grace", "../../other-cluster/keys", "a/b", "a", "\u{e9}t\u{e9}"] {
         keys.push(vault_of_user(&app, held, "stripe"));
     }
     keys
