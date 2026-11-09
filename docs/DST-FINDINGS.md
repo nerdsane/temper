@@ -167,6 +167,23 @@ This record starts from what was written down by 9 November, so some details are
 - **Why nothing caught it:** `checks/49-policy-typed`'s one case of it compares two equal times, so the answer is zero either way.
 - **Where:** our code.
 - **Fixed:** in the commit that adds this entry. Cedar reads the later less the earlier.
+
+## 40. A claim that reached another actor ran there
+
+- **Scenario:** `each_value_stays_with_one_record_under_faults`, seeds 782, 799, 813, 839 and 848, among 14 of 1000.
+- **Found at:** 3f671143.
+- **Wrong:** a claim that reached a record's actor took the slot in that record's log, so a value's hold sat where its registry could not see it. A granted move had the same way in, against S-COMMIT-04's "committed in the actor its id names". That one was read from the code, and no run was seen failing on it. The Takeover fault's re-aiming (finding 15) is what sent them there, and a real caller's routing would not.
+- **Where:** our code: `MoveMachine::handle`.
+- **Fixed:** 80be6785, where each runs only on the actor it names.
+
+## 41. After the faults, some actors stay unreachable with a node lost for good
+
+- **Scenario:** `each_value_stays_with_one_record_under_faults` with its reads retried across nodes, as written in that unit's issue to its scenario writer, seeds 94 and 119 of 300.
+- **Found at:** bca5a991, on a scratch copy of the scenario.
+- **Wrong:** with one node lost for good, some actors answer every read with `NeverRan(BudgetUsed)` or `NeverRan(Refused(ShuttingDown))` for over 3,000 simulated seconds, through repeated `Sim::quiet`, with no new claim of the actor, while other actors on the same nodes answer. It may be a node stuck shutting down with work outstanding, which `Cluster::stopped` does not count, so nothing revives it. That is not confirmed.
+- **Where:** not settled: the pinned runtime or the simulator.
+- **Fixed:** open.
+
 ## 32. A copy that outlasted the boots a node keeps ran as a frame never read
 
 - **Scenario:** `a_copy_outlasts_the_boots_a_node_remembers`, every seed tried, at 46c4f525.
@@ -193,6 +210,22 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** a control actor's start read its log and nothing else, so an app whose bundle can't be loaded stood as `Ready`, and what stands for its status said nothing of it.
 - **Where:** our code, `ServedMachine::recovered`.
 - **Fixed:** 5ee99345. The control actor's start loads what its node holds of the bundle first, so the failure stays that app's and shows as its status.
+
+## 40. A disk that failed was reported as a corrupt record
+
+- **Scenario:** `a_read_of_nothing_claims_nothing` seed 0, `ready_means_recovered` seed 1, `a_full_store_reports_failed_and_delays_no_one` seed 0, `a_start_that_panics_stays_in_its_app` seed 0.
+- **Found at:** d6cd195c.
+- **Wrong:** `NodeStarts::store_failed` called anything that was not out of room `CorruptRecord`, so a healthy actor on a disk that failed reported its record corrupt. By the same rule `StartFailure::of_hook` called every error it did not know a panic, a cancelled hook and a store's error among them. That second part was read in the code and not seen failing on its own.
+- **Where:** our code, with what it read from the pinned runtime.
+- **Fixed:** this push. The runtime now says of a stored file that does not read, and of a hook that panicked. Only the first is `CorruptRecord` and only the second `Panicked`. Anything else is `StoreCannotWrite` or `RecoveryFailed`, which say nothing of what the actor holds.
+
+## 41. A door claimed an actor for anything a node's own machine ran
+
+- **Scenario:** `the_door_answers_under_the_apps_own_bundle` seed 0, `a_read_of_no_platform_log_claims_nothing` seed 0.
+- **Found at:** d6cd195c.
+- **Wrong:** `at_the_door` asked `M::machine()` with no scope and no bundle. A `ServedMachine` then had nothing to say and a `PlatformMachine` said nothing of a log's request, so a read of an actor with no files claimed it and stored a first snapshot, against S-CLUSTER-02's default, on every machine a node runs. On a host with two apps it could also have answered from the wrong app's table.
+- **Where:** our code.
+- **Fixed:** this push. The door tells the machine its scope and its app's bundle as a start does, and a platform log answers for itself.
 
 # Part 2: bugs in the DST harness itself
 
@@ -320,6 +353,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Fixed:** in the push that holds this line: the scenario looks at 16 runs for each seed, with the same assertions, under a new red. All 200 seeds pass at fe229fce, each twice. On the rate counted above that is about one gate in 200, an estimate.
 
 # Not sorted
+
+## 42. The simulator's node under the seam served before its first snapshot
+
+- **Scenario:** `ready_means_recovered` seed 0, and every scenario of `scenarios/kernel/start-path`, each by a line saying `is reported ready on node <n> under epoch <e> with no first snapshot stored`.
+- **Found at:** d6cd195c.
+- **Wrong:** `start_after_snapshot: !sim.options.seam` ran a holder's start hook, and then callers' handlers, with its first snapshot still on its way, for any machine on the seam. No node of ours asks for that: S-CLUSTER-03 says the first snapshot comes first. So a run with the seam on never saw what a real machine's start does.
+- **Where:** the simulator.
+- **Fixed:** this push. A machine says what it starts on, `ActorMachine::STARTS_ON_ITS_FIRST_SNAPSHOT`, and all of ours say so. S-LOG-06's kit keeps its sample machine, which does not, since `kit_restore_starts_from_a_first_snapshot` stages that window on purpose. It passes both before and after.
 
 ## Not sure
 

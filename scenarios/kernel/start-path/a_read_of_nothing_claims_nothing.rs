@@ -5,56 +5,36 @@
 //! an unloaded actor first lists that actor's files, read-only, and with none it is answered absent, with no claim,
 //! activation or snapshot. A first move the step refuses on the blank record gets that refusal the same way. A listing
 //! that fails is a typed failure, never absent. A first move that goes through claims as ever, and an unloaded actor
-//! with files loads as ever.
-use super::starting::{Heard, IDLE_MS, NODES, Orders, Run, move_of, read_of, scripted};
+//! with files loads as ever. The door says the same with the seed's faults going on around it.
+use super::starting::{Heard, IDLE_MS, Orders, Run, move_of, on_the_seam, read_of, scripted};
 use crate::Ending;
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
-use temper_sim::{Event, Failure, Options};
+use temper_sim::{Failure, Options, Request};
 
 type Script = Run<Orders>;
 
-/// How a call through the door ended.
-fn through_the_door(run: &mut Script, actor: &str, body: &[u8]) -> Result<Event, Failure> {
-    run.sim.call(NODES[0], actor, body, &mut run.heard)?;
-    run.sim.drive(&mut run.heard, |_| true, |_| false)?;
-    match run.heard_of(body) {
-        Some(event) => Ok(event),
-        None => run.fail(format!("{actor} was asked through the door and said nothing")),
-    }
-}
-
-fn no_trace_of(run: &Script, actor: &str, asked: &str) -> Result<(), Failure> {
-    let world = run.sim.world();
-    let owner = world.owner_epoch(actor);
-    let files = world.stored_files(actor);
-    let claimed = run.heard.claimed.contains(actor);
-    let ran = run.heard.ran.contains(actor);
-    if owner.is_some() || !files.is_empty() || claimed || ran {
-        return run.fail(format!(
-            "{asked} on {actor}, which has no files, left owner epoch {owner:?}, files {files:?}, a claim {claimed}, a handler {ran}"
-        ));
-    }
-    Ok(())
-}
+/// How many times the door is asked of nothing with faults going on, and how long each stretch of them lasts.
+const ROUNDS: usize = 5;
+const STEPS_A_ROUND: usize = 300;
 
 fn script(run: &mut Script) -> Result<(), Failure> {
     let read = "nothing-read";
-    let ended = through_the_door(run, read, &read_of(read))?;
-    no_trace_of(run, read, "a read")?;
+    let ended = run.through_the_door(read, &read_of(read))?;
+    run.left_no_trace(read, "a read")?;
     if !matches!(ended.read_outcome(), Some(ReadOutcome::Absent { .. })) {
         return run.fail(format!("a read of nothing was told {:?}", ended.read_outcome()));
     }
 
     let moved = "nothing-moved";
-    let ended = through_the_door(run, moved, &move_of("Note", moved, "note-nothing"))?;
-    no_trace_of(run, moved, "a move that isn't a first move")?;
+    let ended = run.through_the_door(moved, &move_of("Note", moved, "note-nothing"))?;
+    run.left_no_trace(moved, "a move that isn't a first move")?;
     if !matches!(ended.write_outcome(), Some(WriteOutcome::Refused { .. })) {
         return run.fail(format!("a move on nothing was told {:?}", ended.write_outcome()));
     }
 
     let refused = "nothing-refused";
-    let ended = through_the_door(run, refused, &move_of("Picky", refused, "picky-nothing"))?;
-    no_trace_of(run, refused, "a first move the step refuses")?;
+    let ended = run.through_the_door(refused, &move_of("Picky", refused, "picky-nothing"))?;
+    run.left_no_trace(refused, "a first move the step refuses")?;
     if !matches!(ended.write_outcome(), Some(WriteOutcome::Refused { .. })) {
         return run.fail(format!("a refused first move was told {:?}", ended.write_outcome()));
     }
@@ -62,16 +42,16 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     // A listing that fails says nothing of what is there, so nothing is said to be absent.
     run.sim.fail_listings(true);
     let unlisted = "nothing-unlisted";
-    let ended = through_the_door(run, unlisted, &read_of(unlisted))?;
-    no_trace_of(run, unlisted, "a read whose listing failed")?;
+    let ended = run.through_the_door(unlisted, &read_of(unlisted))?;
+    run.left_no_trace(unlisted, "a read whose listing failed")?;
     if !matches!(ended.read_outcome(), Some(ReadOutcome::Failed { .. })) {
         return run.fail(format!(
             "a read whose listing failed was told {:?}",
             ended.read_outcome()
         ));
     }
-    let ended = through_the_door(run, unlisted, &move_of("Note", unlisted, "note-unlisted"))?;
-    no_trace_of(run, unlisted, "a move whose listing failed")?;
+    let ended = run.through_the_door(unlisted, &move_of("Note", unlisted, "note-unlisted"))?;
+    run.left_no_trace(unlisted, "a move whose listing failed")?;
     if !matches!(ended.write_outcome(), Some(WriteOutcome::Failed { .. })) {
         return run.fail(format!(
             "a move whose listing failed was told {:?}",
@@ -82,7 +62,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
 
     // A first move that goes through makes an actor, and an actor with files loads for whoever asks.
     let real = "real";
-    let ended = through_the_door(run, real, &move_of("Open", real, "open-real"))?;
+    let ended = run.through_the_door(real, &move_of("Open", real, "open-real"))?;
     if !matches!(ended.write_outcome(), Some(WriteOutcome::Committed { .. })) {
         return run.fail(format!("a first move was told {:?}", ended.write_outcome()));
     }
@@ -90,21 +70,43 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     if !run.heard.unloaded.contains(real) {
         return run.fail("an idle actor never unloaded: this says nothing of waking one");
     }
-    let ended = through_the_door(run, real, &read_of(real))?;
+    let ended = run.through_the_door(real, &read_of(real))?;
     if !matches!(ended.read_outcome(), Some(ReadOutcome::Found { .. })) {
         return run.fail(format!(
             "a read of an unloaded actor with files was told {:?}",
             ended.read_outcome()
         ));
     }
+
+    // The same with the seed's faults going on around the door.
+    for at in 0..ROUNDS {
+        run.heard.sends(Request {
+            actor: real.to_owned(),
+            body: move_of("Note", real, &format!("work-{at}")),
+        });
+        run.sim.run(&mut run.heard)?;
+        let read = format!("nothing-read-{at}");
+        let ended = run.through_the_door(&read, &read_of(&read))?;
+        run.left_no_trace(&read, "a read under faults")?;
+        if !matches!(ended.read_outcome(), Some(ReadOutcome::Absent { .. })) {
+            return run.fail(format!(
+                "a read of nothing under faults was told {:?}",
+                ended.read_outcome()
+            ));
+        }
+    }
+    run.sim.quiet(&mut run.heard)?;
+    for at in 0..ROUNDS {
+        run.left_no_trace(&format!("nothing-read-{at}"), "a read under faults")?;
+    }
     Ok(())
 }
 
 pub fn run(seed: u64) -> Ending {
     let options = Options {
-        faults: vec![],
         idle_ms: IDLE_MS,
-        ..Options::default()
+        steps: STEPS_A_ROUND,
+        ..on_the_seam()
     };
-    scripted::<Orders>(seed, options, Heard::default(), script)
+    scripted::<Orders>(seed, options, Heard::holding_ready_to_its_word(), script)
 }

@@ -79,6 +79,8 @@ pub enum RefusedBy {
     Effect { action: Name, effect: Name },
     /// The app declares no such action.
     Undeclared { action: Name },
+    /// Another record holds this value of this unique key, named when the caller may read it (S-COMMIT-04).
+    KeyHeld { key: Name, by: Option<OpaqueId> },
     /// What this action reads could not be evaluated.
     CouldNotRun { action: Name },
     /// What the request carried beside its move: its key or its If-Match.
@@ -101,6 +103,8 @@ pub enum WouldPass {
     Statuses { statuses: Vec<Name> },
     /// The record in a state where what refused holds.
     AnotherState,
+    /// Another value of that unique key.
+    AnotherValueOfTheKey,
     /// The forbid that refused no longer holding, since it has a condition.
     ForbidNoLongerHolding,
     /// A record that isn't there yet.
@@ -262,6 +266,17 @@ impl RefusedBy {
                 out.push(b'u');
                 put_text(action.as_str(), out);
             }
+            Self::KeyHeld { key, by } => {
+                out.push(b'h');
+                put_text(key.as_str(), out);
+                match by {
+                    Some(by) => {
+                        out.push(1);
+                        put_text(by.as_str(), out);
+                    }
+                    None => out.push(0),
+                }
+            }
             Self::CouldNotRun { action } => {
                 out.push(b'c');
                 put_text(action.as_str(), out);
@@ -294,6 +309,10 @@ impl RefusedBy {
                 effect: reader.name()?,
             },
             b'u' => Self::Undeclared { action: reader.name()? },
+            b'h' => Self::KeyHeld {
+                key: reader.name()?,
+                by: if reader.present()? { Some(reader.id()?) } else { None },
+            },
             b'c' => Self::CouldNotRun { action: reader.name()? },
             b'q' => Self::Request,
             _ => return Err(malformed("what refused a request")),
@@ -316,6 +335,10 @@ impl RefusedBy {
                 alloc::format!("what {} does to {}", action.as_str(), effect.as_str())
             }
             Self::Undeclared { action } => alloc::format!("the app, which declares no {}", action.as_str()),
+            Self::KeyHeld { key, by } => match by {
+                Some(by) => alloc::format!("the unique key {}, whose value {} holds", key.as_str(), by.as_str()),
+                None => alloc::format!("the unique key {}, whose value another record holds", key.as_str()),
+            },
             Self::CouldNotRun { action } => {
                 alloc::format!("what {} reads, which could not be evaluated", action.as_str())
             }
@@ -435,6 +458,7 @@ impl WouldPass {
                 put_names(statuses, out);
             }
             Self::AnotherState => out.push(b'o'),
+            Self::AnotherValueOfTheKey => out.push(b'v'),
             Self::ForbidNoLongerHolding => out.push(b'f'),
             Self::AnAbsentRecord => out.push(b'a'),
             Self::ARecordThatExists => out.push(b'e'),
@@ -466,6 +490,7 @@ impl WouldPass {
                 Self::Statuses { statuses }
             }
             b'o' => Self::AnotherState,
+            b'v' => Self::AnotherValueOfTheKey,
             b'f' => Self::ForbidNoLongerHolding,
             b'a' => Self::AnAbsentRecord,
             b'e' => Self::ARecordThatExists,
@@ -489,6 +514,7 @@ impl WouldPass {
                 alloc::format!("a record in {} would pass", joined(&each))
             }
             Self::AnotherState => String::from("the record in a state where that holds would pass"),
+            Self::AnotherValueOfTheKey => String::from("another value of that key would pass"),
             Self::ForbidNoLongerHolding => String::from("it would pass where that statement's condition does not hold"),
             Self::AnAbsentRecord => String::from("a record that is not there yet would pass"),
             Self::ARecordThatExists => String::from("a record that is there would pass"),
@@ -537,6 +563,18 @@ impl HowToAsk {
 }
 
 impl TypedRefusal {
+    /// What a caller reads of a value another record holds, which a machine or a task that claimed it may say.
+    #[must_use]
+    pub fn of_key_held(key: &Name, by: Option<&OpaqueId>) -> Self {
+        by_a_declaration(
+            RefusedBy::KeyHeld {
+                key: key.clone(),
+                by: by.cloned(),
+            },
+            WouldPass::AnotherValueOfTheKey,
+        )
+    }
+
     pub(crate) fn put(&self, out: &mut Vec<u8>) {
         self.refused_by.put(out);
         self.would_pass.put(out);
@@ -745,7 +783,9 @@ pub(crate) fn of_move(
     };
     let sources = || RefusedBy::Sources { action: action.clone() };
     Some(match reason {
-        RefusedFor::EngineError { .. } => return None,
+        // Neither of these refused anything: a task goes on from the one, and the other says to retry.
+        RefusedFor::EngineError { .. } | RefusedFor::NeedsClaims { .. } | RefusedFor::DispatchTransient => return None,
+        RefusedFor::KeyHeld { key, by } => TypedRefusal::of_key_held(key, by.as_ref()),
         RefusedFor::PolicyRefused if said == Some(&DecidedBy::Permit) => {
             on_policy(who_may_read_its_guard(app, declared))
         }

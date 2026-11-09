@@ -127,6 +127,10 @@ fn code_of_move(reason: &RefusedFor) -> (Status, &'static str, Option<&str>) {
         RefusedFor::RecordMoved => (Status::MovedPast, "record_moved", None),
         RefusedFor::PolicyRefused => (Status::NotAllowed, NOT_ALLOWED, None),
         RefusedFor::EngineError { .. } => (Status::Unavailable, "unavailable", None),
+        // A task hears this and goes on, so an answer that says it is a task that could not.
+        RefusedFor::NeedsClaims { .. } => (Status::Unavailable, "unavailable", None),
+        RefusedFor::DispatchTransient => (Status::Unavailable, "DispatchTransient", None),
+        RefusedFor::KeyHeld { .. } => (Status::Conflict, "key_held", None),
     }
 }
 
@@ -145,7 +149,16 @@ pub fn of_move(reason: &RefusedFor, told: Option<&TypedRefusal>) -> ApiAnswer {
     };
     let mut fields = vec![("code", quoted(code))];
     fields.extend(why.map(|why| ("why", quoted(why))));
-    telling(status, fields, told)
+    // The task read the holder under the caller's own door, so it names one only if the caller may read it.
+    let held = match reason {
+        RefusedFor::KeyHeld { key, by } => {
+            fields.push(("key", quoted(key.as_str())));
+            fields.extend(by.as_ref().map(|by| ("by", quoted(by.as_str()))));
+            told.is_none().then(|| TypedRefusal::of_key_held(key, by.as_ref()))
+        }
+        _ => None,
+    };
+    telling(status, fields, told.or(held.as_ref()))
 }
 
 /// What a caller hears of a read the door refused it: that it may not, and what the machine says it may read of that.
@@ -223,6 +236,11 @@ fn refused_by(by: &RefusedBy) -> String {
             of_kind("effect", &[("action", named(action)), ("effect", named(effect))])
         }
         RefusedBy::Undeclared { action } => of_kind("undeclared", &[("action", named(action))]),
+        RefusedBy::KeyHeld { key, by } => {
+            let mut fields = vec![("key", named(key))];
+            fields.extend(by.as_ref().map(|by| ("by", quoted(by.as_str()))));
+            of_kind("key_held", &fields)
+        }
         RefusedBy::CouldNotRun { action } => of_kind("could_not_run", &[("action", named(action))]),
         RefusedBy::Request => of_kind("request", &[]),
     }
@@ -254,6 +272,7 @@ fn would_pass(pass: &WouldPass) -> String {
             of_kind("earlier_state", &[("statuses", written_list(&each))])
         }
         WouldPass::AnotherState => of_kind("another_state", &[]),
+        WouldPass::AnotherValueOfTheKey => of_kind("another_value_of_the_key", &[]),
         WouldPass::ForbidNoLongerHolding => of_kind("forbid_no_longer_holding", &[]),
         WouldPass::AnAbsentRecord => of_kind("an_absent_record", &[]),
         WouldPass::ARecordThatExists => of_kind("a_record_that_exists", &[]),
