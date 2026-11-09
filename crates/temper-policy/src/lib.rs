@@ -19,7 +19,7 @@ use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
-use temper_ir::kinds::record::STAMP_NAMES;
+use temper_ir::kinds::record::Stamp;
 use temper_ir::limits::{Count, DepthLeft, POLICY_REQUEST_DEPTH, POLICY_REQUEST_VALUES, POLICY_WORK};
 use temper_ir::values::{Name, Time, Value};
 use temper_kernel::commit::{MoveMachine, Serving};
@@ -173,7 +173,7 @@ impl Compiled {
 
 /// The fields each record's type declares, its stamps among them, as a read statement covers them.
 fn declared_fields(app: &App) -> BTreeMap<Name, Vec<Name>> {
-    let stamps: Vec<Name> = STAMP_NAMES.iter().filter_map(|stamp| Name::parse(stamp).ok()).collect();
+    let stamps: Vec<Name> = Stamp::BOTH.iter().map(|stamp| stamp.name()).collect();
     let of_each = app.records.iter().map(|record| {
         let declared = record.fields.iter().map(|field| field.name.clone());
         let fields: Vec<Name> = declared.chain(stamps.iter().cloned()).collect();
