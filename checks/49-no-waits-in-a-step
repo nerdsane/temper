@@ -14,7 +14,7 @@ libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
 mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
 cargo run -q --locked -p temper-v2 -- core-build
 # Exit 1 means a rule is broken, so a build that fails has to say something else.
-rustc --edition 2024 -o "$built/structure" checks/one-step/structure.rs || exit 2
+rustc --edition 2024 -C opt-level=2 -C debug-assertions=on -o "$built/structure" checks/one-step/structure.rs || exit 2
 mkdir -p "$libs/no-waits" || exit 2
 "$built/structure" no-waits "$libs/no-waits"
 CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-check || exit 2
