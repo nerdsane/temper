@@ -132,9 +132,11 @@ panic, on any text. What it takes is stated, layer by layer, and `read_question_
   is no `refused_sort_name`, a function's no `reserved_word`, and a constructor's or selector's no
   `refused_datatype_name`. No name of a sort or a function is said twice, and a datatype says each of its constructors
   and selectors once (`says_each_name_once_as_read`), so no selector is read twice. Each refusal function here says
-  exactly what it refuses, and these are one way at the top: a text outside this grammar is refused. A text inside it
-  can still be refused for what only the arena knows: a word that names nothing, a term of the wrong sort, a declaration
-  that clashes with one a lemma's question held, or a limit.
+  exactly what it refuses, and these go both ways at the top: a text outside this grammar is refused, and a text inside it
+  is refused only for what only the arena knows, which `read_question_by` promises: `arena_refusal`, a limit, a map keyed
+  by what holds a map, a datatype with no value or a declaration that clashes with one a lemma's question held, or
+  `blames_command`, a word that names nothing or a part of a term, on what its own parts say, that has no sort by
+  `sort_of`.
 - *What each fact says* (`are_the_facts_of`). `read_question_by`'s facts are the question's `assert`s, one for each and
   in their order, and each is the tree `says_term` says of its text, as Lean's `Term` has it: an operator's word is that
   operator, `(- 5)` is the number, a word is `true`, `false`, a number, then what the innermost binder of its name binds
@@ -383,6 +385,26 @@ Verus can say there are no others.
 - **Lemmas between questions.** Lean checks a cited lemma's proof again under the citing question's
   declarations, taking both questions' together. A lemma proved under other declarations isn't modelled,
   and neither is `Acceptance` or the checker's identity.
+- **That each lemma in `known` was refuted.** Lean's `hknown` asks it, and no Verus proof says it: `GivenLemmas::accepted`
+  counts a lemma only when its `Acceptance` names the hash of its question as read, under this checker, and nothing proved
+  says what an `Acceptance` is of. Three things would close it.
+  1. *An `Acceptance` holds what it names.* Its fields are private and `check_by` alone makes one, so a type invariant on it
+     could say that the question it names, as read, has facts `lean::accepts` took under the table, each lemma it cited
+     holding the same. Verus checks an invariant where a value is made, so `check_by` would have to be read, and it names
+     `RULES`, 160 rows built by `const fn`s outside any mark, and `Hash::of_hex`, in `hash.rs`.
+  2. *One hash, one question.* From "this lemma's question hashes to what its `Acceptance` names" to "this is the question
+     that was accepted" takes SHA-256 having no collision among the texts a run sees. No proof can say that of a hash, so
+     it would be a new row in `docs/TRUSTED-BASE.md`, which is Sesh's to add. The way with no new trust: an `Acceptance`
+     keeps its question's canonical text, and `accepted` compares that text as well as the hash, for one comparison of a
+     question's text per lemma cited. The hash then finds the lemma and proves nothing.
+  3. *`hash.rs` read by Verus*, which only the first way of (2) needs whole. `Hash` is a type Verus reads, and `sha256`
+     isn't: it calls `rotate_right`, `to_be_bytes`, `from_be_bytes` and `as_chunks`, of which the pinned vstd states
+     nothing. It would be written in what vstd does state, shifts, `wrapping_add` and indexing, and proved against a
+     statement of FIPS 180-4 that a person reads, as `Meaning.lean` is read. The second way needs only `hex` and
+     `of_hex`, a loop over a table of digits each way.
+  With (1) and the second way of (2), each lemma in `known` is one `lean::accepts` took, which
+  `accepted_proof_refutes_the_facts` says is refuted, under its own question's declarations: the bullet above says what
+  is not modelled of a lemma cited under others.
 - **The gate's mutation corpus doesn't go through Lean.** Only the corpus above does, and the few broken
   proofs in `Replay/Refused.lean`.
 - **`arith_trichotomy` takes its two literals in one order.** cvc5 writes them in either, and both are sound, but the
