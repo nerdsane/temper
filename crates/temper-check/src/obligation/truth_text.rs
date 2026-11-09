@@ -700,6 +700,7 @@ fn push_decimal(number: u128, out: &mut String)
         rest /= 10;
         /*@
         proof {
+            assert(was >= 10);
             assert((rest as nat) == (was as nat) / 10);
             assert(((was % 10) as nat) == (was as nat) % 10);
             assert(decimal_of(was as nat) == decimal_of(rest as nat).push(digit));
