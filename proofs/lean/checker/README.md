@@ -196,16 +196,17 @@ what has run as Lean's `runCommands` has it. `run_proof` promises, of a proof it
 | `Run::three_words`, `Run::command` | reading one command, which Lean is handed already read | yes |
 | `row_among` | the row of a name, which is one of the rows given | yes |
 | `run_proof` | `accepts` and `isQuestion` on what was read | yes |
-| `check_within`, `check_traced`, `check` | none: one call each, and they make the `Acceptance` | no: Verus reads no `Hash` |
-| `GivenLemmas`, as `Outside` | none: what a stored lemma is | no: Verus reads no `Hash`, as below |
+| `check_within`, `check_traced`, `check` | none: one call each, and they make the `Acceptance` | no: they name SHA-256 and `RULES`, which Verus doesn't read |
+| `GivenLemmas`, as `Outside` | none: what a stored lemma is | yes, as below |
 | `row_named` | none: one call of `row_among` over `RULES`, for what isn't a run | no: `RULES` is built by calls Verus can't read in a `const` |
 
 A lemma's refutation must have been accepted, and that goes as far as this. `hold_lemma` proves a lemma enters `known`
-only when `Outside::accepted` said so, and `GivenLemmas::accepted` is what says: the question as read has the hash the
-`Acceptance` names, under this checker. That is three lines Verus doesn't read, since it has no `Hash`, and no proof
-ties a hash to the facts it was taken from, which is what a hash is for. An `Acceptance`'s fields are private, so only
-`check_within` makes one, and `proof-gate judge-as-another-checker` and the plant `lemma-any-checker` hold the rest.
-So nothing in Verus says the lemmas in `known` are refuted, which is what Lean's `hknown` asks.
+only when `Outside::accepted` said so, and `run_proof` promises that of each. `GivenLemmas::accepted` is proved to say so
+only of a lemma the hash names, whose question as read has the hash its `Acceptance` names, under this checker. What
+SHA-256 computes and which checker this is come through `Hashing`, which takes each to be a function of what it reads,
+and no proof ties a hash to the facts it was taken from, which is what a hash is for. An `Acceptance`'s fields are
+private, so only `check_within` makes one, and `proof-gate judge-as-another-checker` holds the rest. So nothing in Verus
+says the lemmas in `known` are refuted, which is what Lean's `hknown` asks.
 
 Lean has one signature and one `known` for a whole run, each whole before it starts. A run here reads a lemma's question
 when a step first cites it, and may add a map's sort when it reads a term. `grows.rs` proves that changes nothing: a
@@ -218,8 +219,8 @@ command in `lean::Command` because a number is the proof's own: both are compare
 reads to Verus instead of to the cases. `plants_verus.out` is what it found: of 97, 91 fail their proof, and
 `stated-ignored` no longer builds under Verus since its proof names what it took out. Five pass, each for a reason
 a proof of one direction has: three edit a row's text in the table, which a run takes as given and `check.sh` holds to
-Lean through `Rows.lean`; `list-spread-keeps-identity` only refuses more; and `lemma-any-checker` is in `GivenLemmas`,
-which Verus doesn't read. `no-hash-check` passed too until `run_proof` promised what the first line names. The reader's
+Lean through `Rows.lean`; `list-spread-keeps-identity` only refuses more; and `lemma-any-checker` was in code Verus
+didn't read when that was run, and now fails `GivenLemmas`'s proof. `no-hash-check` passed too until `run_proof` promised what the first line names. The reader's
 plants are the reader's, and aren't among these.
 
 **The rows written by hand.** Each function promises that if it gives a conclusion, the rule of the same name in

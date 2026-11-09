@@ -253,7 +253,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-api/src/lib.rs` and `crates/temper-kernel/src/commit.rs`.
 - **Fixed:** open. Which of the route and the machine reads it is more than a small change, so it's reported here and not fixed.
 
-## 47. A bundle's repeated statements spent none of its budget
+## 47. A start's read could answer from what its connection had cached, over a row gone bad on the disk
+
+- **Scenario:** `a_bad_row_fails_its_own_start` seed 3.
+- **Found at:** 540802e3, the first commit where a start reads only the end of its log (S-CLUSTER-06), on the way to main.
+- **Wrong:** the row went bad on the disk while the page that holds it stood in the page cache of the connection a start reads through, left there by the simulator's own look at what a restore gave and, in production, by a restore's check on a short log. So a start reported ready over a row the next reader found bad. It stayed hidden while a start folded the whole log, which read past what the cache could hold.
+- **Where:** the pinned runtime (`vendor/temperd/crates/execution/src/actor.rs`, `crates/storage/src/db.rs`).
+- **Fixed:** in this push. An activation's hook lets go of what its connection has cached before its first read, so it reads the disk.
+
+## 48. A bundle's repeated statements spent none of its budget
 
 - **Scenario:** `a_request_is_weighed_before_it_is_read` seed 1.
 - **Found at:** 7740bb82, on a checkout not on main, with statements named by what they say.
@@ -261,7 +269,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** 1365ff13, on this unit's checkout until it lands: Cedar holds one, and each still weighs what it would.
 
-## 48. The machine a node hosts handed nobody its door
+## 49. The machine a node hosts handed nobody its door
 
 - **Scenario:** `no_statement_permits_no_move` seed 1, and every scenario that moves a record through `MachineFrom`.
 - **Found at:** 7740bb82, on a checkout not on main, once main's `PlatformMachine` wrapped the `MoveMachine` a host hands its door to.

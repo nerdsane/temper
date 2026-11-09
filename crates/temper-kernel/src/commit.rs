@@ -88,15 +88,15 @@ use crate::effects::{
 };
 use crate::history::{HistoryReply, HistoryRequest, history_page};
 use crate::log::{
-    Reader, commit_rows, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
-    read_optional, read_position, read_value, write, write_follow_on, write_optional, write_value,
+    Reader, commit_rows, commit_rows_from, log_key, put_bytes, put_count, put_position, put_schema_version, put_text,
+    read_follow_on, read_optional, read_position, read_value, write, write_follow_on, write_optional, write_value,
 };
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::platform::PlatformMachine;
 use crate::policy::{Authority, DecidedBy, MakesDoors, PolicyDoor, PolicyRequest};
 use crate::read::{AuthorizedRead, GuardRead, Minted, ReadAt, StoredRecord, UnderPolicy, decided_read, guard_may_read};
-use crate::read_models::store_rows_of;
+use crate::read_models::{store_rows_of, tail_from};
 use crate::refusal::{self, TypedRefusal, put_told, read_told};
 use crate::scope::{AppId, RunningScope};
 use crate::served::ServedMachine;
@@ -1386,6 +1386,32 @@ impl LogSoFar {
         Ok(log)
     }
 
+    /// What these commits, the end of the log, say of one record, if any of them wrote it: its last value and where
+    /// the log ends, which is all a read takes. A read is told nothing of a record they don't hold, since only a fold
+    /// of every row can say it is absent (S-COMMIT-02).
+    fn of_one_record(
+        app: &App,
+        tail: &[CommitRecord],
+        record: &Name,
+        id: &OpaqueId,
+    ) -> Result<Option<Self>, MachineError> {
+        let mut log = Self::default();
+        let mut holds_it = false;
+        for commit in tail {
+            log.next_position = commit
+                .position
+                .checked_add(1)
+                .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
+            let of_it = |written: &&WrittenRecord| written.record == *record && written.id == *id;
+            for written in commit.written.iter().filter(of_it) {
+                log.records = log.records.with_stored(record, id, under_this_bundle(app, written));
+                holds_it = true;
+            }
+            log.last_time = Some(commit.commit_time.clone());
+        }
+        Ok(holds_it.then_some(log))
+    }
+
     /// A fire spends its timer's arming before anything its move arms, which may be that timer again. Comes
     /// back with that arming, if the log holds one.
     fn spend_arming(&mut self, fired: Option<&Name>) -> Option<ArmedTimer> {
@@ -2557,12 +2583,21 @@ impl MoveMachine {
         set_wake(Some(log.wake_due.filter(|due| *due > now).unwrap_or(again)), txn)
     }
 
-    /// One read, of the log as this transaction sees it, which it leaves as it found it. Absent comes only from
-    /// a fold that read every row, so no error is ever said as absent (S-COMMIT-02). A record leaves only through the
-    /// one door, decided for this caller on the value this fold holds (S-READ-01), and what a caller it refused reads
-    /// comes from what decided that and what the app declares (S-POLICY-06).
-    fn run_read(&self, request: &ReadRequest, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        let log = LogSoFar::read(self.table.app(), txn)?;
+    /// One read, of the log as this transaction sees it, which it leaves as it found it, and these are the end of that
+    /// log: from them if they hold its record, and otherwise from a fold of every row, so absent comes only from a fold
+    /// that read every row, and no error is ever said as absent (S-COMMIT-02). A record leaves only through the one door,
+    /// decided for this caller on the value this fold holds (S-READ-01), and what a caller it refused reads comes from
+    /// what decided that and what the app declares (S-POLICY-06).
+    fn run_read(
+        &self,
+        request: &ReadRequest,
+        tail: &[CommitRecord],
+        txn: &mut impl Txn,
+    ) -> Result<Vec<u8>, MachineError> {
+        let log = match LogSoFar::of_one_record(self.table.app(), tail, &request.record, &request.id)? {
+            Some(log) => log,
+            None => LogSoFar::read(self.table.app(), txn)?,
+        };
         let now = log.commit_time(txn.now());
         let at = ReadAt {
             cause: Cause::Request,
@@ -2848,6 +2883,14 @@ pub(crate) fn read_that_did_not_answer(
     Err(StartFailure::of_store(&[why]))
 }
 
+/// The commits at the end of this actor's log, from where its read model says a read of them starts, as the transaction
+/// sees them. This is all of its log a start reads (S-CLUSTER-06).
+pub(crate) fn commits_of_the_tail(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, MachineError> {
+    let from = tail_from(txn)?;
+    let rows = commit_rows_from(from, txn)?;
+    rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect()
+}
+
 /// Every commit of this actor's log, as the transaction sees it.
 pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, MachineError> {
     let rows = commit_rows(txn)?;
@@ -2947,7 +2990,9 @@ impl ActorMachine for MoveMachine {
         }
     }
 
-    /// Loads the app's bundle, and reads this actor's own record through the read door, as the platform.
+    /// Loads the app's bundle, and reads through the read door, as the platform: the record the end of its log wrote
+    /// last, or if that wrote none, this actor's own. So a start reads the end of the log, and no more of it or of any
+    /// other record unless no commit there wrote one (S-CLUSTER-06), and any answer shows the door works (S-CLUSTER-03).
     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
         self.load_bundle(running)?;
         let actor = match running {
@@ -2955,15 +3000,26 @@ impl ActorMachine for MoveMachine {
             Some(RunningScope::PlatformLog(_)) | None => None,
         };
         self.own_name = actor.map(|actor| String::from(actor.actor().as_str()));
-        let Some(record) = self.table.app().records.first() else {
+        let Some(first_record) = self.table.app().records.first() else {
             return Ok(());
         };
-        let id = OpaqueId::parse(actor.map_or("", |actor| actor.actor().as_str()));
-        let read = match id {
-            Ok(id) => {
+        let tail = match commits_of_the_tail(txn) {
+            Ok(tail) => tail,
+            Err(why) => {
+                self.read_at_start = read_that_did_not_answer(&why, txn)?;
+                return Ok(());
+            }
+        };
+        let newest = tail.iter().rev().find_map(|commit| commit.written.last());
+        let asked = match newest {
+            Some(written) => Ok((written.record.clone(), written.id.clone())),
+            None => OpaqueId::parse(actor.map_or("", |actor| actor.actor().as_str()))
+                .map(|id| (first_record.name.clone(), id)),
+        };
+        let read = match asked {
+            Ok((record, id)) => {
                 let principal = platform_principal().map_err(|_| StartFailure::RecoveryFailed)?;
-                let record = record.name.clone();
-                self.run_read(&ReadRequest { record, id, principal }, txn)
+                self.run_read(&ReadRequest { record, id, principal }, &tail, txn)
             }
             // An id no record can have is absent, once the log it is absent from has read.
             Err(_) => LogSoFar::read(self.table.app(), txn).and_then(|log| {
@@ -3012,7 +3068,10 @@ impl ActorMachine for MoveMachine {
         match request.first() {
             // An id no record can have is no outage: nothing holds it, and no store is asked (S-IR-05).
             Some(b'r') if names_an_invalid_id(request) => ReadReply::Absent { position: None }.to_bytes(None),
-            Some(b'r') => self.run_read(&ReadRequest::from_bytes(request)?, txn),
+            Some(b'r') => {
+                let tail = commits_of_the_tail(txn)?;
+                self.run_read(&ReadRequest::from_bytes(request)?, &tail, txn)
+            }
             Some(b'a') => self.run_asked(&AskedMove::from_bytes(request)?, txn),
             Some(b'd') => self.receive(request, txn),
             Some(b'o') => self.hear(request, txn),
