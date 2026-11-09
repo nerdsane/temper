@@ -15,11 +15,19 @@ use std::io::Write;
 use std::time::{Duration, Instant};
 
 fn records(records: &[Rec], work: &[(Rec, Op)]) -> ActorSpec {
-    ActorSpec { kind: Kind::Records, records: records.to_vec(), work: work.to_vec() }
+    ActorSpec {
+        kind: Kind::Records,
+        records: records.to_vec(),
+        work: work.to_vec(),
+    }
 }
 
 fn head_only(commits: usize) -> ActorSpec {
-    ActorSpec { kind: Kind::HeadOnly, records: vec![], work: vec![(0, Op::Nop); commits] }
+    ActorSpec {
+        kind: Kind::HeadOnly,
+        records: vec![],
+        work: vec![(0, Op::Nop); commits],
+    }
 }
 
 /// The sizes, one per part of the promises, each small enough to run often. Each has the index actor as well.
@@ -42,21 +50,45 @@ fn size(name: &str) -> Option<Size> {
     Some(match name {
         // A group of two records, one lost tail and one feed that ends unknown: merging, a stale create racing a
         // delete, and a record that did not change answered at its actor's newest feed.
-        "group" => Size { actors: vec![records(&[0, 1], &[(0, Set(1)), (1, Set(1)), (0, Delete)])], losses: 1, unknowns: 1, tamper: true, ..base },
+        "group" => Size {
+            actors: vec![records(&[0, 1], &[(0, Set(1)), (1, Set(1)), (0, Delete)])],
+            losses: 1,
+            unknowns: 1,
+            tamper: true,
+            ..base
+        },
         // Two actors, so one position can't stand for both.
         "actors" => Size {
-            actors: vec![records(&[0], &[(0, Set(1)), (0, Set(2))]), records(&[1], &[(1, Set(1)), (1, Set(2))])],
+            actors: vec![
+                records(&[0], &[(0, Set(1)), (0, Set(2))]),
+                records(&[1], &[(1, Set(1)), (1, Set(2))]),
+            ],
             losses: 1,
             unknowns: 1,
             ..base
         },
         // A group's next due time moves, and with it every row of the group.
-        "due" => Size { actors: vec![records(&[0, 1], &[(0, Set(1)), (1, Set(1)), (0, Arm(1)), (0, Fire)])], unknowns: 1, tamper: true, ..base },
+        "due" => Size {
+            actors: vec![records(&[0, 1], &[(0, Set(1)), (1, Set(1)), (0, Arm(1)), (0, Fire)])],
+            unknowns: 1,
+            tamper: true,
+            ..base
+        },
         // A control or registry actor beside a record, over more periods than it has commits.
-        "heads" => Size { actors: vec![head_only(2), records(&[0], &[(0, Set(1))])], periods: 3, unknowns: 1, tamper: true, ..base },
+        "heads" => Size {
+            actors: vec![head_only(2), records(&[0], &[(0, Set(1))])],
+            periods: 3,
+            unknowns: 1,
+            tamper: true,
+            ..base
+        },
         // A deploy with a converter and a newly declared index, whose first fill fails.
         "deploy" => Size {
-            actors: vec![head_only(0), records(&[0], &[(0, Set(1))]), records(&[1], &[(1, Set(1))])],
+            actors: vec![
+                head_only(0),
+                records(&[0], &[(0, Set(1))]),
+                records(&[1], &[(1, Set(1))]),
+            ],
             periods: 1,
             deploys: 1,
             fill_fails: 1,
@@ -102,7 +134,11 @@ fn set(c: &mut Size, kv: &str) -> Result<(), String> {
 }
 
 fn size_text(c: &Size) -> String {
-    let without: Vec<&str> = RULES.iter().filter(|(_, rule)| c.without.contains(rule)).map(|(name, _)| *name).collect();
+    let without: Vec<&str> = RULES
+        .iter()
+        .filter(|(_, rule)| c.without.contains(rule))
+        .map(|(name, _)| *name)
+        .collect();
     format!(
         "size {} (LOSSES {}, UNKNOWNS {}, PERIODS {}, DEPLOYS {}, FILL_FAILS {}, COMPACTIONS {}, ERASES {}, CAP {}; one index part; one write in flight per actor{})",
         c.name,
@@ -114,7 +150,11 @@ fn size_text(c: &Size) -> String {
         c.compactions,
         c.erases,
         c.cap,
-        if without.is_empty() { String::new() } else { format!("; without {}", without.join(", ")) }
+        if without.is_empty() {
+            String::new()
+        } else {
+            format!("; without {}", without.join(", "))
+        }
     )
 }
 
@@ -124,14 +164,21 @@ fn show_run(steps: &[Step], last: &State) {
     }
     for (a, log) in last.logs.iter().enumerate() {
         let bodies: Vec<_> = log.entries.iter().map(|e| &e.body).collect();
-        println!("    actor {a}: confirmed {} base {}: {bodies:?}", log.confirmed, log.base);
+        println!(
+            "    actor {a}: confirmed {} base {}: {bodies:?}",
+            log.confirmed, log.base
+        );
     }
 }
 
 /// A breadth-first search on one thread that keeps each state's parent and stops at the first state where the
 /// named property fails, or the named witness is reached, so its run is a shortest one.
 fn shortest_run(m: &IndexModel, stop: &str) -> (usize, Option<(Vec<Step>, State)>) {
-    let property = m.properties().into_iter().find(|p| p.name.starts_with(stop)).expect("--stop names a property");
+    let property = m
+        .properties()
+        .into_iter()
+        .find(|p| p.name.starts_with(stop))
+        .expect("--stop names a property");
     let print = |s: &State| {
         let mut h = DefaultHasher::new();
         s.hash(&mut h);
@@ -167,13 +214,22 @@ fn shortest_run(m: &IndexModel, stop: &str) -> (usize, Option<(Vec<Step>, State)
 }
 
 fn utc_now() -> String {
-    let out = std::process::Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).output();
-    out.ok().and_then(|o| String::from_utf8(o.stdout).ok()).unwrap_or_default().trim().to_string()
+    let out = std::process::Command::new("date")
+        .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])
+        .output();
+    out.ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .unwrap_or_default()
+        .trim()
+        .to_string()
 }
 
 fn log_run(results: &str, states: &str, secs: f64, label: &str) {
     let cmd = std::env::var("SM_CMD").unwrap_or_else(|_| std::env::args().skip(1).collect::<Vec<_>>().join(" "));
-    let line = format!("{} | {cmd} | {results} | states {states} | {secs:.1} s | {label}\n", utc_now());
+    let line = format!(
+        "{} | {cmd} | {results} | states {states} | {secs:.1} s | {label}\n",
+        utc_now()
+    );
     if let Ok(path) = std::env::var("SM_LOG") {
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let _ = file.write_all(line.as_bytes());
@@ -185,9 +241,15 @@ fn run_search(m: IndexModel, mode: &str, threads: usize, time: u64) {
     let started = Instant::now();
     let text = size_text(&m.size);
     let properties = m.properties();
-    let builder = IndexModel { size: m.size.clone() }.checker().threads(threads).timeout(Duration::from_secs(time));
-    let mut checker: Box<dyn Checker<IndexModel>> =
-        if mode == "dfs" { Box::new(builder.spawn_dfs()) } else { Box::new(builder.spawn_bfs()) };
+    let builder = IndexModel { size: m.size.clone() }
+        .checker()
+        .threads(threads)
+        .timeout(Duration::from_secs(time));
+    let mut checker: Box<dyn Checker<IndexModel>> = if mode == "dfs" {
+        Box::new(builder.spawn_dfs())
+    } else {
+        Box::new(builder.spawn_bfs())
+    };
     let mut noted = 0;
     while !checker.is_done() {
         std::thread::sleep(Duration::from_millis(100));
@@ -208,7 +270,11 @@ fn run_search(m: IndexModel, mode: &str, threads: usize, time: u64) {
         checker.state_count(),
         checker.max_depth(),
         mode.to_uppercase(),
-        if stopped { format!(", STOPPED at the {time} s limit: no result") } else { ", exhaustive".into() }
+        if stopped {
+            format!(", STOPPED at the {time} s limit: no result")
+        } else {
+            ", exhaustive".into()
+        }
     );
     let mut results = vec![];
     let mut vacuous = false;
@@ -217,7 +283,11 @@ fn run_search(m: IndexModel, mode: &str, threads: usize, time: u64) {
         let id = p.name.split_whitespace().next().unwrap_or(p.name);
         let verdict = match checker.discovery(p.name) {
             Some(path) => {
-                let note = if props::EXPECTED_TO_FAIL.contains(&p.name) { " (a finding, not a promise)" } else { "" };
+                let note = if props::EXPECTED_TO_FAIL.contains(&p.name) {
+                    " (a finding, not a promise)"
+                } else {
+                    ""
+                };
                 println!("  {:<72} FAILS{note}", p.name);
                 let last = path.last_state().clone();
                 show_run(&path.into_actions(), &last);
@@ -264,7 +334,10 @@ fn run_shortest(m: IndexModel, stop: &str) {
     let result = match &found {
         Some((run, last)) => {
             let word = if stop.starts_with("W-") { "reached" } else { "FAILS" };
-            println!("{stop} {word}: shortest run, {} steps; {states} states; {secs:.1} s", run.len());
+            println!(
+                "{stop} {word}: shortest run, {} steps; {states} states; {secs:.1} s",
+                run.len()
+            );
             show_run(run, last);
             format!("{stop}={word}-in-{}-steps", run.len())
         }
@@ -285,8 +358,15 @@ fn main() {
         eprintln!("{usage}");
         std::process::exit(2);
     }
-    let (mut size_name, mut sets, mut without, mut mode, mut stop, mut time, mut threads) =
-        ("group".to_string(), vec![], vec![], "bfs".to_string(), String::new(), 1200, 4);
+    let (mut size_name, mut sets, mut without, mut mode, mut stop, mut time, mut threads) = (
+        "group".to_string(),
+        vec![],
+        vec![],
+        "bfs".to_string(),
+        String::new(),
+        1200,
+        4,
+    );
     let mut rest = args[1..].iter();
     while let Some(a) = rest.next() {
         let value = |prefix: &str| a.strip_prefix(prefix).map(str::to_string);

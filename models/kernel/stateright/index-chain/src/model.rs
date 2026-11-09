@@ -132,17 +132,29 @@ pub struct Feed {
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Body {
-    Move { rec: Rec, op: Op, shape: u8 },
+    Move {
+        rec: Rec,
+        op: Op,
+        shape: u8,
+    },
     /// A record's own conversion after a deploy, made before its next move or by the background pass.
-    Convert { rec: Rec },
+    Convert {
+        rec: Rec,
+    },
     /// A control or registry actor's own commit: a deploy, a grant, a claim.
     Real,
     /// The commit that holds a control or registry actor's period's head feed.
     HeadFeed,
     /// The commit that only journals a feed's outcome.
-    Outcome { id: Pos, known: bool },
+    Outcome {
+        id: Pos,
+        known: bool,
+    },
     /// The index actor's decision on a feed.
-    Applied { from: Actor, feed: Feed },
+    Applied {
+        from: Actor,
+        feed: Feed,
+    },
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -336,7 +348,10 @@ fn seal(pos: usize, body: &Body) -> u64 {
 }
 
 fn mix(prev: Head, sealed: u64) -> Head {
-    (prev ^ sealed).wrapping_mul(0x100000001b3).rotate_left(29).wrapping_add(sealed)
+    (prev ^ sealed)
+        .wrapping_mul(0x100000001b3)
+        .rotate_left(29)
+        .wrapping_add(sealed)
 }
 
 const FORGED: u64 = 0x5a5a_0f0f;
@@ -360,7 +375,11 @@ impl IndexModel {
     }
 
     pub fn owner(&self, rec: Rec) -> Actor {
-        self.size.actors.iter().position(|spec| spec.records.contains(&rec)).expect("a record has an actor")
+        self.size
+            .actors
+            .iter()
+            .position(|spec| spec.records.contains(&rec))
+            .expect("a record has an actor")
     }
 
     pub fn records(&self) -> impl Iterator<Item = Rec> + '_ {
@@ -372,7 +391,11 @@ impl IndexModel {
     }
 
     pub fn head_at(&self, log: &Log, pos: Pos) -> Head {
-        if pos == 0 { 0 } else { self.head_of(&log.entries[pos as usize - 1]) }
+        if pos == 0 {
+            0
+        } else {
+            self.head_of(&log.entries[pos as usize - 1])
+        }
     }
 
     /// The actor's fields at the end of these entries, with no feeds worked out.
@@ -445,9 +468,22 @@ impl IndexModel {
                 out.feeds_made += 1;
                 let row = |rec: &Rec| {
                     let &(value, shape) = content.records.get(rec).expect("a row of a record");
-                    (*rec, Row { pos, value, shape, due: content.due, head })
+                    (
+                        *rec,
+                        Row {
+                            pos,
+                            value,
+                            shape,
+                            due: content.due,
+                            head,
+                        },
+                    )
                 };
-                let new = Feed { id: pos, head, rows: records.iter().map(row).collect() };
+                let new = Feed {
+                    id: pos,
+                    head,
+                    rows: records.iter().map(row).collect(),
+                };
                 self.enqueue(&mut out, new, merge_now);
             }
         }
@@ -483,7 +519,9 @@ impl IndexModel {
     pub fn served_of(&self, entries: &[Entry]) -> Served {
         let mut served = Served::default();
         for e in entries {
-            let Body::Applied { from, feed } = &e.body else { continue };
+            let Body::Applied { from, feed } = &e.body else {
+                continue;
+            };
             served.seen.insert((*from, feed.id));
             for (rec, row) in &feed.rows {
                 let newer = served.rows.get(rec).is_none_or(|old| old.pos < row.pos);
@@ -507,7 +545,11 @@ impl IndexModel {
     /// What a read sees: only what is confirmed, since a reply waits until everything its handler read is durable.
     pub fn served(&self, s: &State) -> Served {
         let log = &s.logs[self.index()];
-        self.served_of(if self.on(Rule::ReadGate) { log.confirmed_entries() } else { &log.entries })
+        self.served_of(if self.on(Rule::ReadGate) {
+            log.confirmed_entries()
+        } else {
+            &log.entries
+        })
     }
 
     /// Whether a read naming this minimum position for this actor is answered, not given a typed retryable
@@ -529,9 +571,18 @@ impl IndexModel {
     /// The records a list filtering on this value holds. It is what a list does, not a reference to compare with.
     pub fn list(&self, s: &State, served: &Served, wanted: u8) -> BTreeSet<Rec> {
         let seen_as = |row: &Row| {
-            if self.on(Rule::Map) { Self::read_as(s.version, row.value, row.shape) } else { row.value }
+            if self.on(Rule::Map) {
+                Self::read_as(s.version, row.value, row.shape)
+            } else {
+                row.value
+            }
         };
-        served.rows.iter().filter(|(_, row)| seen_as(row) == Some(wanted)).map(|(rec, _)| *rec).collect()
+        served
+            .rows
+            .iter()
+            .filter(|(_, row)| seen_as(row) == Some(wanted))
+            .map(|(rec, _)| *rec)
+            .collect()
     }
 
     /// The anchor as it is built now: each head the feeds carried, and the index actor's own as read now.
@@ -541,13 +592,21 @@ impl IndexModel {
             anchor.retain(|a, _| self.kind(*a) != Kind::HeadOnly);
         }
         let index = &s.logs[self.index()];
-        let at = if self.on(Rule::ReadGate) { index.confirmed } else { index.entries.len() as Pos };
+        let at = if self.on(Rule::ReadGate) {
+            index.confirmed
+        } else {
+            index.entries.len() as Pos
+        };
         anchor.insert(self.index(), (at, self.head_at(index, at)));
         anchor
     }
 
     pub fn links(&self, log: &Log) -> Vec<Link> {
-        let entry = |e: &Entry| Link { prev: e.prev, sealed: e.sealed, personal: matches!(e.body, Body::Move { .. }) };
+        let entry = |e: &Entry| Link {
+            prev: e.prev,
+            sealed: e.sealed,
+            personal: matches!(e.body, Body::Move { .. }),
+        };
         log.confirmed_entries().iter().map(entry).collect()
     }
 
@@ -600,7 +659,11 @@ impl IndexModel {
                 return Verdict::BrokenAt(pos - 1);
             }
             let plaintext_gone = erased && link.personal && !self.on(Rule::SealedChain);
-            let sealed = if plaintext_gone { link.sealed ^ PLAINTEXT_GONE } else { link.sealed };
+            let sealed = if plaintext_gone {
+                link.sealed ^ PLAINTEXT_GONE
+            } else {
+                link.sealed
+            };
             hash = mix(if self.on(Rule::ChainPrev) { link.prev } else { 0 }, sealed);
             if kept.iter().any(|&(at, head)| at == pos && head != hash) {
                 return Verdict::HeadDiffersAt(pos);
@@ -615,7 +678,11 @@ impl IndexModel {
     fn stage(&self, s: &mut State, a: Actor, body: Body) {
         let log = &mut s.logs[a];
         let prev = log.entries.last().map_or(0, |e| self.head_of(e));
-        log.entries.push(Entry { prev, sealed: seal(log.entries.len() + 1, &body), body });
+        log.entries.push(Entry {
+            prev,
+            sealed: seal(log.entries.len() + 1, &body),
+            body,
+        });
     }
 
     fn can_commit(&self, s: &State, a: Actor) -> bool {
@@ -626,7 +693,9 @@ impl IndexModel {
     /// The feed with this id that may be sent or may end now.
     fn outstanding(&self, out: Outbox, id: Pos) -> Option<Feed> {
         let waiting = out.waiting.filter(|_| !self.on(Rule::Order));
-        out.pending.filter(|feed| feed.id == id).or(waiting.filter(|feed| feed.id == id))
+        out.pending
+            .filter(|feed| feed.id == id)
+            .or(waiting.filter(|feed| feed.id == id))
     }
 
     fn note_floors(&self, t: &mut State) {
@@ -646,7 +715,12 @@ impl IndexModel {
     /// Nothing left to do. Tails and clients come first, since this runs on every state.
     pub fn at_rest(&self, s: &State) -> bool {
         let quick = |a: Actor, log: &Log| {
-            log.tail_empty() && self.size.actors.get(a).is_none_or(|spec| log.next as usize == spec.work.len())
+            log.tail_empty()
+                && self
+                    .size
+                    .actors
+                    .get(a)
+                    .is_none_or(|spec| log.next as usize == spec.work.len())
         };
         if !s.logs.iter().enumerate().all(|(a, log)| quick(a, log)) {
             return false;
@@ -687,10 +761,21 @@ impl Model for IndexModel {
             out.extend([Step::Move(a), Step::EndUnknown(a), Step::Tick(a)]);
             let log = &s.logs[a];
             let (_, whole) = self.fold(a, &log.entries);
-            let (_, view) = self.fold(a, if self.on(Rule::Confirmed) { log.confirmed_entries() } else { &log.entries });
+            let (_, view) = self.fold(
+                a,
+                if self.on(Rule::Confirmed) {
+                    log.confirmed_entries()
+                } else {
+                    &log.entries
+                },
+            );
             let ids = |o: &Outbox| {
                 let waiting = o.waiting.iter().filter(|_| !self.on(Rule::Order));
-                o.pending.iter().chain(waiting).map(|feed| feed.id).collect::<Vec<Pos>>()
+                o.pending
+                    .iter()
+                    .chain(waiting)
+                    .map(|feed| feed.id)
+                    .collect::<Vec<Pos>>()
             };
             out.extend(ids(&whole).into_iter().map(|id| Step::Reply(a, id)));
             out.extend(ids(&view).into_iter().map(|id| Step::Deliver(a, id)));
@@ -716,7 +801,11 @@ impl Model for IndexModel {
                 }
                 let body = match self.kind(a) {
                     Kind::HeadOnly => Body::Real,
-                    _ => Body::Move { rec, op, shape: s.version },
+                    _ => Body::Move {
+                        rec,
+                        op,
+                        shape: s.version,
+                    },
                 };
                 // A delete of what is not there, its create lost with a tail, is refused and writes nothing.
                 let refused = op == Op::Delete && Self::content(&s.logs[a].entries).live(rec).is_none();
@@ -749,7 +838,11 @@ impl Model for IndexModel {
             }
             Step::Deliver(a, id) => {
                 let log = &s.logs[a];
-                let view = if self.on(Rule::Confirmed) { log.confirmed_entries() } else { &log.entries };
+                let view = if self.on(Rule::Confirmed) {
+                    log.confirmed_entries()
+                } else {
+                    &log.entries
+                };
                 let feed = self.outstanding(self.fold(a, view).1, id)?;
                 if !t.wire.insert((a, feed)) {
                     return None;
@@ -760,7 +853,14 @@ impl Model for IndexModel {
                     return None;
                 }
                 let (_, feed) = s.wire.iter().find(|(from, feed)| *from == a && feed.id == id)?;
-                self.stage(&mut t, index, Body::Applied { from: a, feed: feed.clone() });
+                self.stage(
+                    &mut t,
+                    index,
+                    Body::Applied {
+                        from: a,
+                        feed: feed.clone(),
+                    },
+                );
             }
             Step::Reply(a, id) => {
                 let confirmed = self.served_of(s.logs[index].confirmed_entries());
@@ -775,7 +875,14 @@ impl Model for IndexModel {
                     return None;
                 }
                 let feed = self.fold(a, &s.logs[a].entries).1.pending?;
-                self.stage(&mut t, a, Body::Outcome { id: feed.id, known: false });
+                self.stage(
+                    &mut t,
+                    a,
+                    Body::Outcome {
+                        id: feed.id,
+                        known: false,
+                    },
+                );
                 t.unknowns += 1;
             }
             Step::Tick(a) => {
@@ -783,7 +890,11 @@ impl Model for IndexModel {
                     return None;
                 }
                 let (_, out) = self.fold(a, &s.logs[a].entries);
-                let moved = if self.on(Rule::HeadMoved) { out.head_moved } else { out.moved_at_all };
+                let moved = if self.on(Rule::HeadMoved) {
+                    out.head_moved
+                } else {
+                    out.moved_at_all
+                };
                 if !moved || out.pending.is_some() {
                     return None;
                 }
@@ -819,7 +930,10 @@ impl Model for IndexModel {
             Step::Convert(rec) => {
                 let a = self.owner(rec);
                 let content = Self::content(&s.logs[a].entries);
-                let unconverted = content.records.get(&rec).is_some_and(|row| row.0.is_some() && row.1 < s.version);
+                let unconverted = content
+                    .records
+                    .get(&rec)
+                    .is_some_and(|row| row.0.is_some() && row.1 < s.version);
                 if !unconverted || !self.can_commit(s, a) {
                     return None;
                 }

@@ -27,12 +27,14 @@ fn a_min_position_read_is_at_or_after_it(m: &IndexModel, s: &State) -> bool {
     let served = m.served(s);
     (0..m.index()).filter(|a| m.kind(*a) == Kind::Records).all(|a| {
         let log = &s.logs[a];
-        (1..=log.confirmed).filter(|min| m.answers_min(&served, a, *min)).all(|min| {
-            m.size.actors[a].records.iter().all(|rec| {
-                let found = served.live(*rec);
-                (min..=log.confirmed).any(|at| IndexModel::content(&log.entries[..at as usize]).live(*rec) == found)
+        (1..=log.confirmed)
+            .filter(|min| m.answers_min(&served, a, *min))
+            .all(|min| {
+                m.size.actors[a].records.iter().all(|rec| {
+                    let found = served.live(*rec);
+                    (min..=log.confirmed).any(|at| IndexModel::content(&log.entries[..at as usize]).live(*rec) == found)
+                })
             })
-        })
     })
 }
 
@@ -63,7 +65,10 @@ fn at_rest_the_index_matches_every_log(m: &IndexModel, s: &State) -> bool {
         out.pending.is_none()
             && out.waiting.is_none()
             && (reached == 0 || served.heads.get(&a).is_some_and(|head| head.0 >= reached))
-            && m.size.actors[a].records.iter().all(|rec| content.live(*rec) == served.live(*rec))
+            && m.size.actors[a]
+                .records
+                .iter()
+                .all(|rec| content.live(*rec) == served.live(*rec))
     }) && s.fill.as_ref().is_none_or(|fill| fill.filled)
 }
 
@@ -78,7 +83,11 @@ fn a_list_holds_what_single_reads_return(m: &IndexModel, s: &State) -> bool {
             let (value, shape) = content.records.get(rec).copied().unwrap_or((None, s.version));
             (IndexModel::read_as(s.version, value, shape) == Some(wanted)).then_some(*rec)
         };
-        served.rows.iter().filter_map(single).collect::<std::collections::BTreeSet<_>>()
+        served
+            .rows
+            .iter()
+            .filter_map(single)
+            .collect::<std::collections::BTreeSet<_>>()
             == m.list(s, &served, wanted)
     })
 }
@@ -87,7 +96,9 @@ fn a_list_holds_what_single_reads_return(m: &IndexModel, s: &State) -> bool {
 /// fails publishes nothing, so a filled index misses no row.
 fn a_filled_index_misses_no_row(m: &IndexModel, s: &State) -> bool {
     let served = m.served(s);
-    s.fill.as_ref().is_none_or(|fill| !fill.filled || served.rows.keys().all(|rec| fill.covered.contains(rec)))
+    s.fill
+        .as_ref()
+        .is_none_or(|fill| !fill.filled || served.rows.keys().all(|rec| fill.covered.contains(rec)))
 }
 
 /// S-READ-04: one feed for each commit that changes a row or its actor's next due time and none for any other, a
@@ -98,7 +109,10 @@ fn feeds_come_only_from_changes_and_unknowns(m: &IndexModel, s: &State) -> bool 
         let changes = (1..=entries.len())
             .filter(|at| IndexModel::content(&entries[..*at]) != IndexModel::content(&entries[..*at - 1]))
             .count();
-        let unknowns = entries.iter().filter(|e| matches!(e.body, Body::Outcome { known: false, .. })).count();
+        let unknowns = entries
+            .iter()
+            .filter(|e| matches!(e.body, Body::Outcome { known: false, .. }))
+            .count();
         m.fold(a, entries).1.feeds_made as usize <= changes + unknowns
     })
 }
@@ -117,9 +131,14 @@ fn a_head_feed_follows_the_actors_own_commit(m: &IndexModel, s: &State) -> bool 
 fn each_tamper(m: &IndexModel, log: &Log, mut check: impl FnMut(Pos, Tamper, Vec<Link>) -> bool) -> bool {
     let links = m.links(log);
     (log.base + 1..=log.confirmed).all(|p| {
-        [Tamper::EditInPlace(p), Tamper::EditAndRelink(p), Tamper::Remove(p), Tamper::Swap(p)]
-            .into_iter()
-            .all(|tamper| m.tampered(&links, tamper).is_none_or(|forged| check(p, tamper, forged)))
+        [
+            Tamper::EditInPlace(p),
+            Tamper::EditAndRelink(p),
+            Tamper::Remove(p),
+            Tamper::Swap(p),
+        ]
+        .into_iter()
+        .all(|tamper| m.tampered(&links, tamper).is_none_or(|forged| check(p, tamper, forged)))
     })
 }
 
@@ -127,7 +146,9 @@ fn each_tamper(m: &IndexModel, log: &Log, mut check: impl FnMut(Pos, Tamper, Vec
 /// rewrites nothing, since what the chain covers is sealed.
 fn an_honest_log_verifies(m: &IndexModel, s: &State) -> bool {
     s.logs.iter().all(|log| {
-        let kept: Vec<_> = (log.base + 1..=log.confirmed).map(|at| (at, m.head_at(log, at))).collect();
+        let kept: Vec<_> = (log.base + 1..=log.confirmed)
+            .map(|at| (at, m.head_at(log, at)))
+            .collect();
         m.verify(&m.links(log), log.base, s.erased, &kept) == Verdict::Holds
     })
 }
@@ -212,29 +233,40 @@ fn witnesses(size: &Size) -> Vec<Property<IndexModel>> {
     ];
     if size.tamper {
         // The limit S-LOG-07 states: a relinked edit past the head a tool kept shows nothing to that tool.
-        all.push(sometimes("W-unseen a_tamper_past_every_kept_head_stays_unseen", |m, s| {
-            s.logs.iter().any(|log| {
-                !each_tamper(m, log, |p, tamper, forged| {
-                    !matches!(tamper, Tamper::EditAndRelink(_))
-                        || (log.base + 1..p).all(|q| {
-                            m.verify(&forged, log.base, s.erased, &[(q, m.head_at(log, q))]) != Verdict::Holds
-                        })
+        all.push(sometimes(
+            "W-unseen a_tamper_past_every_kept_head_stays_unseen",
+            |m, s| {
+                s.logs.iter().any(|log| {
+                    !each_tamper(m, log, |p, tamper, forged| {
+                        !matches!(tamper, Tamper::EditAndRelink(_))
+                            || (log.base + 1..p).all(|q| {
+                                m.verify(&forged, log.base, s.erased, &[(q, m.head_at(log, q))]) != Verdict::Holds
+                            })
+                    })
                 })
-            })
-        }));
+            },
+        ));
         // Root rewrote the later hashes, so the tool says which kept head differs, not which entry changed.
-        all.push(sometimes("W-relink a_relinked_edit_is_named_only_by_its_kept_head", |m, s| {
-            s.logs.iter().any(|log| {
-                !each_tamper(m, log, |p, tamper, forged| {
-                    !matches!(tamper, Tamper::EditAndRelink(_))
-                        || (p + 1..=log.confirmed).all(|q| {
-                            m.verify(&forged, log.base, s.erased, &[(q, m.head_at(log, q))]) != Verdict::HeadDiffersAt(q)
-                        })
+        all.push(sometimes(
+            "W-relink a_relinked_edit_is_named_only_by_its_kept_head",
+            |m, s| {
+                s.logs.iter().any(|log| {
+                    !each_tamper(m, log, |p, tamper, forged| {
+                        !matches!(tamper, Tamper::EditAndRelink(_))
+                            || (p + 1..=log.confirmed).all(|q| {
+                                m.verify(&forged, log.base, s.erased, &[(q, m.head_at(log, q))])
+                                    != Verdict::HeadDiffersAt(q)
+                            })
+                    })
                 })
-            })
-        }));
+            },
+        ));
     }
-    if size.actors.iter().any(|spec| spec.work.iter().filter(|(_, op)| *op != Op::Nop).count() >= 3) {
+    if size
+        .actors
+        .iter()
+        .any(|spec| spec.work.iter().filter(|(_, op)| *op != Op::Nop).count() >= 3)
+    {
         // S-READ-04: a later commit's feed merged into what waited.
         all.push(sometimes("W-merge feeds_waiting_behind_another_merged", |m, s| {
             (0..m.index()).any(|a| m.fold(a, &s.logs[a].entries).1.merged)
@@ -259,13 +291,28 @@ fn witnesses(size: &Size) -> Vec<Property<IndexModel>> {
             s.lost.is_some_and(|(a, at)| s.logs[a].confirmed > at)
         }));
     }
-    if size.actors.iter().any(|spec| spec.work.iter().any(|(_, op)| *op == Op::Delete)) {
+    if size
+        .actors
+        .iter()
+        .any(|spec| spec.work.iter().any(|(_, op)| *op == Op::Delete))
+    {
         // L2-019: a stale create racing a delete.
-        all.push(sometimes("W-tomb a_create_copy_is_on_the_wire_behind_a_delete", |m, s| {
-            m.served(s).rows.iter().filter(|(_, row)| row.value.is_none()).any(|(rec, row)| {
-                s.wire.iter().any(|(_, feed)| feed.rows.get(rec).is_some_and(|old| old.pos < row.pos && old.value.is_some()))
-            })
-        }));
+        all.push(sometimes(
+            "W-tomb a_create_copy_is_on_the_wire_behind_a_delete",
+            |m, s| {
+                m.served(s)
+                    .rows
+                    .iter()
+                    .filter(|(_, row)| row.value.is_none())
+                    .any(|(rec, row)| {
+                        s.wire.iter().any(|(_, feed)| {
+                            feed.rows
+                                .get(rec)
+                                .is_some_and(|old| old.pos < row.pos && old.value.is_some())
+                        })
+                    })
+            },
+        ));
     }
     if size.actors.iter().any(|spec| spec.records.len() > 1) {
         // A record of a group is answered at a feed's position past its own row's, since it did not change.
@@ -274,7 +321,10 @@ fn witnesses(size: &Size) -> Vec<Property<IndexModel>> {
             (0..m.index()).any(|a| {
                 (1..=s.logs[a].confirmed).any(|min| {
                     m.answers_min(&served, a, min)
-                        && m.size.actors[a].records.iter().any(|rec| served.rows.get(rec).is_some_and(|row| row.pos < min))
+                        && m.size.actors[a]
+                            .records
+                            .iter()
+                            .any(|rec| served.rows.get(rec).is_some_and(|row| row.pos < min))
                 })
             })
         }));
@@ -287,7 +337,10 @@ fn witnesses(size: &Size) -> Vec<Property<IndexModel>> {
     if size.compactions > 0 {
         // The chain no longer covers what compaction removed, and the row stands.
         all.push(sometimes("W-compact a_row_stands_behind_a_compaction", |m, s| {
-            m.served(s).rows.iter().any(|(rec, row)| row.pos <= s.logs[m.owner(*rec)].base)
+            m.served(s)
+                .rows
+                .iter()
+                .any(|(rec, row)| row.pos <= s.logs[m.owner(*rec)].base)
         }));
     }
     if size.erases > 0 {
@@ -298,35 +351,69 @@ fn witnesses(size: &Size) -> Vec<Property<IndexModel>> {
     if size.deploys > 0 {
         // S-LOG-03: a row not yet converted, read as its converters map it.
         all.push(sometimes("W-map a_row_in_its_old_shape_is_read_as_mapped", |m, s| {
-            m.served(s).rows.values().any(|row| row.shape < s.version && row.value.is_some())
+            m.served(s)
+                .rows
+                .values()
+                .any(|row| row.shape < s.version && row.value.is_some())
         }));
     }
     if size.fill_fails > 0 {
         // S-LOG-03: a rebuild failed and published nothing, and the view before it still serves.
-        all.push(sometimes("W-fillfail a_failed_fill_leaves_the_old_view_serving", |m, s| {
-            s.fill_fails > 0 && s.fill.as_ref().is_some_and(|fill| !fill.filled) && !m.served(s).rows.is_empty()
-        }));
+        all.push(sometimes(
+            "W-fillfail a_failed_fill_leaves_the_old_view_serving",
+            |m, s| s.fill_fails > 0 && s.fill.as_ref().is_some_and(|fill| !fill.filled) && !m.served(s).rows.is_empty(),
+        ));
     }
     all
 }
 
 pub fn all(size: &Size) -> Vec<Property<IndexModel>> {
     let mut properties = vec![
-        Property::always("R-1 each_row_is_its_log_at_its_position", each_row_is_its_log_at_its_position),
+        Property::always(
+            "R-1 each_row_is_its_log_at_its_position",
+            each_row_is_its_log_at_its_position,
+        ),
         Property::always("R-2 positions_only_move_forward", positions_only_move_forward),
-        Property::always("R-3 a_min_position_read_is_at_or_after_it", a_min_position_read_is_at_or_after_it),
-        Property::always("R-4 at_rest_the_index_matches_every_log", at_rest_the_index_matches_every_log),
-        Property::always("R-5 a_list_holds_what_single_reads_return", a_list_holds_what_single_reads_return),
+        Property::always(
+            "R-3 a_min_position_read_is_at_or_after_it",
+            a_min_position_read_is_at_or_after_it,
+        ),
+        Property::always(
+            "R-4 at_rest_the_index_matches_every_log",
+            at_rest_the_index_matches_every_log,
+        ),
+        Property::always(
+            "R-5 a_list_holds_what_single_reads_return",
+            a_list_holds_what_single_reads_return,
+        ),
         Property::always("R-6 a_filled_index_misses_no_row", a_filled_index_misses_no_row),
-        Property::always("F-1 feeds_come_only_from_changes_and_unknowns", feeds_come_only_from_changes_and_unknowns),
-        Property::always("F-2 a_head_feed_follows_the_actors_own_commit", a_head_feed_follows_the_actors_own_commit),
-        Property::always("T-3 the_anchor_names_each_actors_true_head", the_anchor_names_each_actors_true_head),
-        Property::always("X-1 at_rest_a_list_naming_any_receipt_is_answered", at_rest_a_list_naming_any_receipt_is_answered),
+        Property::always(
+            "F-1 feeds_come_only_from_changes_and_unknowns",
+            feeds_come_only_from_changes_and_unknowns,
+        ),
+        Property::always(
+            "F-2 a_head_feed_follows_the_actors_own_commit",
+            a_head_feed_follows_the_actors_own_commit,
+        ),
+        Property::always(
+            "T-3 the_anchor_names_each_actors_true_head",
+            the_anchor_names_each_actors_true_head,
+        ),
+        Property::always(
+            "X-1 at_rest_a_list_naming_any_receipt_is_answered",
+            at_rest_a_list_naming_any_receipt_is_answered,
+        ),
     ];
     if size.tamper {
         properties.extend([
-            Property::always("T-0 an_honest_log_verifies", an_honest_log_verifies as fn(&IndexModel, &State) -> bool),
-            Property::always("T-1 a_tamper_shows_against_a_head_kept_at_or_after_it", a_tamper_shows_against_a_head_kept_at_or_after_it),
+            Property::always(
+                "T-0 an_honest_log_verifies",
+                an_honest_log_verifies as fn(&IndexModel, &State) -> bool,
+            ),
+            Property::always(
+                "T-1 a_tamper_shows_against_a_head_kept_at_or_after_it",
+                a_tamper_shows_against_a_head_kept_at_or_after_it,
+            ),
             Property::always("T-2 an_in_place_edit_is_named", an_in_place_edit_is_named),
         ]);
     }

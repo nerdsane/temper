@@ -41,7 +41,7 @@ Each can be removed with `--without=<rule>`, and each removal breaks a property.
 | Rule | What it says | SPEC |
 |---|---|---|
 | G-CONFIRMED | a feed leaves only from what is confirmed | S-LOG-02 |
-| G-ORDER | an actor's next feed leaves only once the one before has an outcome in its log | S-WORK-05 by protocol 4.3 |
+| G-ORDER | an actor's next feed leaves only once the one before has an outcome in its log | protocol 4.3 |
 | G-POSITION | the index takes a row only if it is newer | S-LOG-03's plant |
 | G-TOMBSTONE | a deleted record's row stays, with its position | L2-019: a stale create racing a delete |
 | G-NEWEST | a merge keeps the newest row per record | S-READ-04 |
@@ -86,7 +86,7 @@ Each is small, and each stands for one part of the promises. See `size` in `src/
 
 ## What is left out, and why
 
-- **Index parts.** One part. Finding F-3's rule holds only per receiver, so a group whose records hash to two parts would keep neither part's newest feed in step with its rows. Splitting by the sending actor keeps one actor's feeds at one part, but that is argued and not run, and neither is an anchor built across parts.
+- **Index parts.** One part. G-ORDER holds per receiver, so if a group's records hash to two parts, R-3's check against the actor's newest feed no longer stands for the rows at the other part, and each part's position stops at the last commit that touched it. Splitting by the sending actor's key keeps one actor's feeds at one part. That is argued and not run, and so is an anchor built across parts.
 - **A feed the index refuses.** S-READ-04 says what follows an unknown, and nothing of a refusal, for example at a size limit. Such a row stays behind until the next feed.
 - **The barrier and G-CP.** A deploy takes effect as it commits here. `../barrier-on-host` owns how nodes adopt it, and when the index may decide a feed under it.
 - **What messages promise on their own.** Dedup past its window, resends and their bound are `../messages`. Here a copy past any bound can still land, which allows more runs, not fewer.
