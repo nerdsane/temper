@@ -102,7 +102,7 @@ def FollowOn.stopsTerm (followOn : FollowOn) (record after : RowTerms) : Questio
     | .timer _ wait => wait.stopsTerm (moveReads after)
     | .intent _ => .const false
     | .message _ to _ => to.stopsTerm (moveReads record)
-    | .call _ => .const false)
+    | .call request _ => request.2.stopsTerm (moveReads record))
 
 /-- Whether anything the move evaluates stops, as a term. -/
 def moveStops (action : Action) : Question :=
@@ -220,26 +220,34 @@ def waiting (whenever eventually : Expr OneRecord .bool) (record : RowTerms) : Q
 
 /-- The action a follow-on's delivery runs on the record that armed it, if it runs one there. A message's
 runs on the record it names, and its outcome returns later, so that is not one hop and is not asked here. -/
-def FollowOnKind.deliveredOnOwn {Wait To : Type} : FollowOnKind Wait To → Option String
+def FollowOnKind.deliveredOnOwn {Wait To Request : Type} : FollowOnKind Wait To Request → Option String
   | .timer fires _ => some fires
   | .intent action => some action
   | .message _ _ _ => none
-  | .call paths => paths.applied
+  | .call _ paths => paths.applied
 
 /-- Does each way this follow-on ends run an action that arrives, on the record that armed it? With
 `everyPath`, that is its delivery and each other outcome (S-VERIFY-03: "on each of those paths"). A timer
 and an intent have no paths, since their give-up writes no record, so they never meet that. Without it, only
 its delivery is asked about. -/
-def FollowOnKind.endsIn {Wait To : Type} (everyPath : Bool) (arrivals : List String)
-    (kind : FollowOnKind Wait To) : Bool :=
+def FollowOnKind.endsIn {Wait To Request : Type} (everyPath : Bool) (arrivals : List String)
+    (kind : FollowOnKind Wait To Request) : Bool :=
   (kind.deliveredOnOwn.any arrivals.contains) &&
     (!everyPath || [Outcome.failed, .unknown, .refused].all fun outcome =>
       (kind.pathOn outcome).any arrivals.contains)
 
-/-- Does this action's commit arm the outline's follow-on, with its ends arriving? -/
+/-- Does this action's commit arm the outline's follow-on, with its ends arriving? Every follow-on it declares
+by that name must end so, since a later one replaces an earlier one if they are timers (`enqueue`). -/
 def Action.arms (everyPath : Bool) (action : Action) (outline : LeadsToOutline) : Bool :=
-  action.followOns.any fun followOn =>
-    followOn.name == outline.followOn && followOn.kind.endsIn everyPath outline.arrivals
+  (action.followOns.any fun followOn =>
+    followOn.name == outline.followOn && followOn.kind.endsIn everyPath outline.arrivals) &&
+  action.followOns.all fun followOn =>
+    followOn.name != outline.followOn || followOn.kind.endsIn everyPath outline.arrivals
+
+/-- Does this action's commit arm the outline's follow-on again, if it is a timer? That replaces the arming a
+waiting record has (`enqueue`). -/
+def Action.rearms (action : Action) (outline : LeadsToOutline) : Bool :=
+  action.followOns.any fun followOn => followOn.kind.isTimer && followOn.name == outline.followOn
 
 /-- No move takes a waiting record anywhere but to waiting or to arrival. -/
 def staysWaitingOrArrives (whenever eventually : Expr OneRecord .bool) (action : Action) :
@@ -261,10 +269,19 @@ def endingArrives (eventually whenever : Expr OneRecord .bool) (action : Action)
   .implies (waiting whenever eventually movedRecord)
     (.conj (moveAllowed action) (factAbout (termsAfter action movedRecord) eventually))
 
+/-- A move that arms the outline's timer again takes a waiting record to arrival. Its commit replaces the arming
+the record waits on, so if it could leave the record waiting, moves like it could put that timer off for ever and
+the rule would be false (`a_timer_armed_again_for_ever_leaves_the_rule_false`). -/
+def rearmingArrives (whenever eventually : Expr OneRecord .bool) (action : Action) : Question :=
+  .implies (.conj (waiting whenever eventually movedRecord) (moveAllowed action))
+    (factAbout (termsAfter action movedRecord) eventually)
+
 /-- What one action must answer for a liveness rule. -/
 def livenessQuestionsOf (everyPath : Bool) (whenever eventually : Expr OneRecord .bool)
     (outline : LeadsToOutline) (action : Action) : List Question :=
   (if action.startsOnExisting then [staysWaitingOrArrives whenever eventually action] else []) ++
+  (if action.startsOnExisting && action.rearms outline then [rearmingArrives whenever eventually action]
+    else []) ++
   (if action.arms everyPath outline then [] else [cannotStartWaiting whenever eventually action])
 
 /-- The questions about one record: the outline's arrivals must be real actions on the type that move

@@ -1221,6 +1221,11 @@ impl<M: MakesMachine> Sim<M> {
     pub const fn plant_fired(&self) -> bool {
         self.plant_fired
     }
+    /// This node has a connection open to that one, for a script to say its peer stopped answering it.
+    #[must_use]
+    pub fn linked(&self, from: u64, to: u64) -> bool {
+        self.cluster.net.peer_of((from, to)).is_some()
+    }
     /// The world as it stands.
     #[must_use]
     pub fn world(&self) -> World<'_> {

@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -367,7 +367,7 @@
+ def EverythingQueuedEnds (app : App) (run : Nat → Step) : Prop :=
+   ∀ n queued, queued ∈ (worldAt app run n).pending →
+     ∃ m, n ≤ m ∧
+-      (Ends (worldAt app run m) (run m) queued ∨ Replaces app (worldAt app run m) (run m) queued)
++      (Ends (worldAt app run m) (run m) queued ∨ False)
+ 
+ /-- No step of this run is a give-up, so every follow-on on it that ends is delivered. S-VERIFY-03 lets a
+ liveness proof assume no such thing. A rule that rests on a timer holds only with it, which is

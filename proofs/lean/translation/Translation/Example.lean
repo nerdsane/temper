@@ -158,6 +158,23 @@ theorem a_move_that_goes_through_keeps_its_count :
     (keepsFact (.atMost (.literal (0 : Int)) (.read .record left)) chargeSpends).Valid := by
   the_answer_is_valid [chargeSpends]
 
+/-- The same charge, whose arriving move makes a call whose request takes 100 from that count. Evaluating the
+request stops the move as an effect would, so the question is just as invalid. -/
+def chargeCallsOn : Action := { chargeDone with
+  followOns := [⟨"receipt", .call ⟨.int, .minusCount (.read .record left) (.literal (100 : Int))⟩
+    ⟨none, none, none, none⟩, []⟩] }
+
+theorem an_arriving_move_whose_request_can_stop_has_an_invalid_question :
+    ¬ (endingArrives isAnswered isAsked chargeCallsOn).Valid := by
+  intro valid
+  have answer := valid fun
+    | .moved => rowWith statusField "Asked"
+    | .other => blankRow
+    | .input => blankRow
+    | .context => blankRow
+  revert answer
+  decide
+
 /-! ## A liveness rule by the expiry timer, and why a timer alone is not enough -/
 
 def isOpen : Expr OneRecord .bool := .equal (.read .record statusField) (.literal "Open")
@@ -203,6 +220,26 @@ theorem the_timer_alone_has_an_invalid_question :
     | .context => blankRow
   revert answer
   decide
+
+/-- A person's move that arms the expiry timer again and leaves the invoice open: its question is not valid, and
+moves like it make the rule false (`a_timer_armed_again_for_ever_leaves_the_rule_false`). -/
+def renewInvoice : Action := { expireInvoice with name := "renew", effects := [], followOns := [expiryTimer] }
+
+theorem a_move_that_arms_the_timer_again_has_an_invalid_question :
+    ¬ (rearmingArrives isOpen isSettled renewInvoice).Valid := by
+  intro valid
+  have answer := valid fun
+    | .moved => rowWith statusField "Open"
+    | .other => blankRow
+    | .input => blankRow
+    | .context => blankRow
+  revert answer
+  decide
+
+/-- A move that arms it again and settles the invoice leaves nothing waiting, and its question is valid. -/
+theorem a_move_that_arrives_may_arm_the_timer_again :
+    (rearmingArrives isOpen isSettled { expireInvoice with followOns := [expiryTimer] }).Valid := by
+  the_answer_is_valid [isOpen, isSettled, expiryTimer]
 
 /-! ## A false rule: why two records matter -/
 

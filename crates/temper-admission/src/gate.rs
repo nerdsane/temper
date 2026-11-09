@@ -11,7 +11,7 @@ use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::verdict_record::{Basis, PinnedTool, RuleVerdict, THIS_RELEASE, VerdictKey, VerdictRecord};
 
 /// Every step, as S-VERIFY-01 lists them.
-const STEPS: &[&str] = &[
+pub const STEPS: &[&str] = &[
     "parse and type-check into canonical IR",
     "a verdict for every rule",
     "the evolution check against stored records",
