@@ -325,6 +325,7 @@ impl World {
             storage: temperd_storage::Config::default(),
             threads: Threads::default(),
             record: false,
+            node_value: std::sync::Arc::new(()),
         };
         let mut runtime = Runtime::start_with_messaging(
             options,

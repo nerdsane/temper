@@ -81,6 +81,9 @@ struct Rows {
 }
 
 impl Txn for Rows {
+    fn held_bundle(&self) -> Option<temper_kernel::served::HeldBundle> {
+        None
+    }
     fn now(&self) -> u64 {
         NOW
     }

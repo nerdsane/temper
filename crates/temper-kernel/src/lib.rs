@@ -29,6 +29,7 @@ pub mod read;
 pub mod read_models;
 pub mod scope;
 pub mod seal;
+pub mod served;
 
 use alloc::{string::String, vec::Vec};
 
@@ -60,6 +61,9 @@ pub trait Txn {
     /// `retries` times.
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError>;
     fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError>;
+    /// The bundle this node holds for the app of the actor this runs in, if it holds one: the node part of the
+    /// seam, outside this transaction.
+    fn held_bundle(&self) -> Option<served::HeldBundle>;
 }
 
 /// A timer that has come due. It may come again after a crash, so a run must cope with a repeat.

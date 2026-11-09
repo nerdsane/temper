@@ -49,6 +49,9 @@ struct Seam {
 }
 
 impl Txn for Seam {
+    fn held_bundle(&self) -> Option<temper_kernel::served::HeldBundle> {
+        None
+    }
     fn now(&self) -> u64 {
         self.now_ms
     }

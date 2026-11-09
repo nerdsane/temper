@@ -555,6 +555,9 @@ struct Rows<'a> {
 }
 
 impl Txn for Rows<'_> {
+    fn held_bundle(&self) -> Option<temper_kernel::served::HeldBundle> {
+        None
+    }
     fn now(&self) -> u64 {
         self.now
     }

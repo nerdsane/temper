@@ -9,6 +9,7 @@ use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
 use temper_kernel::scope::{InputError, RunningScope};
+use temper_kernel::served::{HeldBundle, NodeBundles};
 
 use crate::scope::{name_under, running_scope};
 
@@ -66,6 +67,15 @@ impl Txn for HandlerTxn<'_> {
     }
     fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError> {
         self.ctx.cancel_timer(name).map_err(MachineError)
+    }
+    /// What the node's program holds of the app this move's handle names. A program that holds no [`NodeBundles`]
+    /// holds no app, and a platform log is of none.
+    fn held_bundle(&self) -> Option<HeldBundle> {
+        let Ok(RunningScope::Actor(actor)) = &self.scope else {
+            return None;
+        };
+        let bundles = self.ctx.node_value().downcast_ref::<NodeBundles>()?;
+        bundles.held(&actor.app()).cloned()
     }
 }
 

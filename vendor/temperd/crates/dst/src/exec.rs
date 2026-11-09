@@ -1594,6 +1594,7 @@ impl<A: Actor> Cluster<A> {
                             actor.clone(),
                             activation.epoch,
                             slot.clone(),
+                            h.node_value.clone(),
                         )));
                         h.exec.tasks.insert(
                             work,
@@ -1807,7 +1808,12 @@ impl<A: Actor> Cluster<A> {
             h.exec.report(work, Done::Ended { work });
             return Ok(());
         }
-        let ctx = Ctx::handler(actor.clone(), activation.epoch, slot.clone());
+        let ctx = Ctx::handler(
+            actor.clone(),
+            activation.epoch,
+            slot.clone(),
+            h.node_value.clone(),
+        );
         let future = Box::pin(run::start(instance, message.body, ctx));
         h.exec.tasks.insert(
             work,
@@ -1924,7 +1930,12 @@ impl<A: Actor> Cluster<A> {
                 let future = Box::pin(run::fire(
                     instance,
                     row.clone(),
-                    Ctx::handler(actor.clone(), activation.epoch, slot.clone()),
+                    Ctx::handler(
+                        actor.clone(),
+                        activation.epoch,
+                        slot.clone(),
+                        h.node_value.clone(),
+                    ),
                 ));
                 h.exec.tasks.insert(
                     work,

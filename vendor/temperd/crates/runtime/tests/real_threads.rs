@@ -285,6 +285,7 @@ fn options(node: u64, boot: u64, root: String) -> Options {
         storage: temperd_storage::Config::default(),
         threads: Threads::default(),
         record: false,
+        node_value: std::sync::Arc::new(()),
     }
 }
 
