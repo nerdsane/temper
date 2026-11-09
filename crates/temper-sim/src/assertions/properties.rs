@@ -4,7 +4,7 @@
 //! it shows now, in plain values, so that it reads the same under either backend. It says nothing
 //! of a sighting it has no view on. To add one, write its function and put it on [`PROPERTIES`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// One thing the system under test shows, in plain values no rig owns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,9 +117,10 @@ pub(super) struct Shown {
     /// What every commit for each request made, by actor and request. A repeat of a run whose commit went
     /// in makes nothing new, and what its caller hears still rests on what the first one made.
     made_for: BTreeMap<(String, Vec<u8>), BTreeSet<String>>,
-    /// The writes each request's runs left on a holder, by node, actor, epoch and request, until a check
-    /// lets them go.
-    ended: BTreeMap<(u64, String, u64, Vec<u8>), BTreeSet<String>>,
+    /// The writes each of a request's runs left on a holder, oldest run first, by node, actor, epoch and
+    /// request, until a check lets that run's outcome go. A holder's checks let outcomes go in the order its
+    /// runs ended, and a repeat can run while the run before it waits.
+    ended: BTreeMap<(u64, String, u64, Vec<u8>), VecDeque<BTreeSet<String>>>,
     /// What a check that found its holder the owner let go, by actor and request: each write, and the
     /// first epoch it was let go under. A reply names only its request, so that is all it can be owed.
     let_go: BTreeMap<(String, Vec<u8>), BTreeMap<String, u64>>,
@@ -237,7 +238,8 @@ impl Shown {
                 found_own: true,
             } => {
                 for request in requests {
-                    let own = self.ended.remove(&(node, actor.to_owned(), epoch, request.to_vec()));
+                    let runs = self.ended.get_mut(&(node, actor.to_owned(), epoch, request.to_vec()));
+                    let own = runs.and_then(VecDeque::pop_front);
                     let let_go = self.let_go.entry((actor.to_owned(), request.to_vec())).or_default();
                     for write in own.into_iter().flatten() {
                         let_go.entry(write).or_insert(epoch);
@@ -282,24 +284,26 @@ impl Shown {
     /// this commit still holds is what a check may let go. A failed run has neither.
     fn run_ended(&mut self, node: u64, actor: &str, epoch: u64, request: Option<&[u8]>, replaced: bool) {
         let run = self.running.remove(&(node, actor.to_owned()));
-        let Some(run) = run.filter(|run| run.request.as_deref() == request) else {
-            return;
-        };
-        for (to, message) in run.sends {
-            self.senders.entry((to, message)).or_default().push(Sender {
-                from: actor.to_owned(),
-                current: !replaced,
-                writes: run.made.clone(),
-            });
+        let run = run.filter(|run| run.request.as_deref() == request);
+        let mut own = BTreeSet::new();
+        if let Some(run) = run {
+            for (to, message) in run.sends {
+                self.senders.entry((to, message)).or_default().push(Sender {
+                    from: actor.to_owned(),
+                    current: !replaced,
+                    writes: run.made.clone(),
+                });
+            }
+            if let Some(request) = request {
+                let made_for = self.made_for.get(&(actor.to_owned(), request.to_vec()));
+                let made = made_for.into_iter().flatten();
+                own.extend(made.filter(|write| run.writes.contains(*write)).cloned());
+            }
         }
+        // A failed run's outcome is let go in its turn too, with nothing of its own to say.
         if let Some(request) = request {
-            let made_for = self.made_for.get(&(actor.to_owned(), request.to_vec()));
-            let own = made_for
-                .into_iter()
-                .flatten()
-                .filter(|write| run.writes.contains(*write));
             let ended = self.ended.entry((node, actor.to_owned(), epoch, request.to_vec()));
-            ended.or_default().extend(own.cloned());
+            ended.or_default().push_back(own);
         }
     }
 }
