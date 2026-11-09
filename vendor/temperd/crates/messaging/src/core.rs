@@ -1404,10 +1404,7 @@ impl Messaging {
         Some(a)
     }
     fn arrived(&mut self, now: Now, stream: u64, envelope: Envelope, local: Local) {
-        if let Some(answer) = self.answer_to_a_copy(&envelope) {
-            self.out.push(Effect::Respond { stream, answer });
-            return;
-        }
+        let _ = self.answer_to_a_copy(&envelope);
         // A frame with no body, or a kind this build does not run, ends at once at the sender.
         let Some(payload) = Payload::arrived(envelope.kind, &envelope.actor) else {
             self.reached.hit(Probe::ArrivalWithNoBody);

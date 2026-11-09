@@ -150,7 +150,7 @@ impl Audit {
     }
     fn reject(&mut self, violation: impl Into<String>) -> Result<(), String> {
         let violation = violation.into();
-        if true {
+        if self.record_only {
             self.overruled.push(violation);
             Ok(())
         } else {
