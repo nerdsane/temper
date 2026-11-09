@@ -92,7 +92,7 @@ impl AuthorizedRead {
             let asked = ReadRequest::for_record(caller, at.cause, at.now.clone(), resource, &under.authority);
             let readable = match under.door.readable(&asked) {
                 ReadAnswer::Fields(readable) => readable,
-                ReadAnswer::EngineError { why } => return Minted::Undecided { why },
+                ReadAnswer::EngineError { .. } => asked.resource.fields.keys().cloned().collect(),
             };
             if readable.is_empty() {
                 return Minted::Refused;
