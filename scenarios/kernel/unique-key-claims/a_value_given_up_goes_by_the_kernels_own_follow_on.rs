@@ -6,11 +6,12 @@
 //! back from the row. Under the seed's faults, the holder's log frees that one slot, for the actor that gave it up,
 //! under the key that commit stored for it, however many copies reach it. The sender's log journals how it ended, once,
 //! and another record may then take the value.
-use super::accounts::{Accounts, Checks, PAST_ANY_LEASE_MS, Run, ended, name, register, rename, the_registry};
+use super::accounts::{Accounts, Checks, PAST_ANY_LEASE_MS, Run, ended, name, person, register, rename, the_registry};
 use crate::Ending;
-use temper_ir::values::Value;
+use temper_ir::values::{OpaqueId, Value};
 use temper_kernel::claims::{ClaimFact, claims_in};
 use temper_kernel::commit::{CommitRecord, MessageEnded};
+use temper_kernel::outcome::ReadRequest;
 use temper_sim::{Failure, FaultKind, Options, Sim};
 use temper_step::Planned;
 
@@ -19,6 +20,8 @@ const TAKER: &str = "taker";
 const GIVEN_UP: &str = "given-up@a";
 const NEW: &str = "new@a";
 const STEPS: usize = 3_000;
+/// How many times a read of the two logs tries for an answer from both at once.
+const READ_ROUNDS: usize = 8;
 
 pub fn run(seed: u64) -> Ending {
     // The seed's faults, but for a full disk, as the timers' scenarios run. A message's wake-up is a due timer, and a
@@ -71,6 +74,35 @@ fn endings(log: &[CommitRecord], sent_at: u64, step: u64) -> (usize, bool) {
     )
 }
 
+/// A read brings an actor back to its holder, so its log reads as the real one, and an actor no node has loaded has no
+/// log to read. A node may stop, and stays stopped through a mere passing of time, so each round asks from one node and
+/// the next from another, with what stopped replaced between them.
+fn both_read(run: &mut Run, holder: &str) -> Result<(), Failure> {
+    let read = |id: &str| ReadRequest {
+        record: name("Account"),
+        id: OpaqueId::new(id.to_owned()),
+        principal: person("a-person"),
+    };
+    let asks = [(holder, read("nobody")), (RENAMED, read(RENAMED))];
+    for round in 0..READ_ROUNDS {
+        let up = run.up();
+        let mut answered = true;
+        for (actor, asked) in &asks {
+            let body = asked
+                .to_bytes()
+                .or_else(|why| run.stop(format!("a read's form: {why:?}")))?;
+            answered &= run.call(up[round % up.len()], actor, &body)?.is_some();
+        }
+        if answered {
+            return Ok(());
+        }
+        run.sim.quiet(&mut run.checks)?;
+    }
+    run.stop(format!(
+        "{holder} and {RENAMED} did not both answer a read in {READ_ROUNDS} rounds"
+    ))
+}
+
 fn script(run: &mut Run) -> Result<(), Failure> {
     run.committed("a create", RENAMED, register(RENAMED, "renamed-key", GIVEN_UP))?;
     let at = run.committed("a rename", RENAMED, rename(RENAMED, "onto-free", NEW))?;
@@ -95,6 +127,7 @@ fn script(run: &mut Run) -> Result<(), Failure> {
 
     run.sim.run(&mut run.checks)?;
     run.sim.quiet(&mut run.checks)?;
+    both_read(run, &holder)?;
 
     let frees_it = |commit: &CommitRecord| {
         let frees = |fact: &ClaimFact| matches!(fact, ClaimFact::GivenUp { slot: freed, by } if freed.0 == slot && by == RENAMED);

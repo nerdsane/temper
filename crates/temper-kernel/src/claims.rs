@@ -653,12 +653,14 @@ fn slot_of(alternate: &AlternateId, fields: &BTreeMap<Name, Value>) -> Result<Op
 /// What a commit that gives up this value carries to its holder actor (S-WORK-05): the kernel's own follow-on, no
 /// action of an app's, so it has no path to take and no app can send one.
 pub(crate) fn give_up_message(given: &KeyedSlot) -> Planned<Value> {
-    Planned::GiveUp {
+    Planned::Message {
+        action: given.record.clone(),
         to: Value::Id {
             record: given.record.clone(),
             id: OpaqueId::new(given.holder.clone()),
         },
-        slot: given.slot.0.clone(),
+        input: alloc::collections::BTreeMap::new(),
+        paths: temper_ir::kinds::action::OutcomePaths::default(),
     }
 }
 
