@@ -12,7 +12,7 @@ Can a fresh agent write a v2 app from a plain description? What follows is what 
 | leave | 6, 3 of 3 | 6, 3 of 3 |
 | orders | 13, 1 of 3 (the one that passed took 8) | 2, 3 of 3 |
 
-**With what must always hold in the description, two apps of three did not pass in Quint, in any of these sessions: five of the six ran out of admission's budget at the rules' step, and the sixth never reached it. Nothing here tested whether some bundle of those apps could pass.** The rules get real verdicts from the real explorer, solvers and checker here, and passing means every verdict admits the app and admission stops only at the evolution check, which has not landed.
+**With what must always hold in the description, two apps of three did not pass in Quint, in any of these sessions: five of the six ran out of admission's budget at the rules' step, and the sixth never reached it. Nothing here tested whether some bundle of those apps could pass.** The rules get real verdicts from the real explorer, solvers and checker here, and passing means the file declares a rule, every verdict admits the app and admission stops only at the evolution check, which has not landed. `sessions.py` holds to the first of those only since these sessions ran: read again from their records, each of the three that passed had two rules with verdicts, so no number here came from dropping them.
 
 | App | Quint: median tries, sessions passed | v1 TOML: median tries, sessions passed |
 |---|---|---|
