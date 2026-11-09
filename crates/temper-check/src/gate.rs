@@ -22,13 +22,13 @@ use crate::loader_checks::Ceilings;
 
 pub const PARSE: &str = "parse and type-check into canonical IR";
 pub const RULE_VERDICTS: &str = "a verdict for every rule";
-pub const EVOLUTION: &str = "the evolution check against stored records";
+pub const STORED_RECORDS: &str = "the evolution check against stored records";
 pub const MODULES: &str = "the modules the spec names, each proved and built from its own source";
 const REVIEW: &str = "module review";
 const VACUITY: &str = "the vacuity and seed checks";
 
 /// Every step, as S-VERIFY-01 lists them.
-pub const STEPS: &[&str] = &[PARSE, RULE_VERDICTS, EVOLUTION, MODULES, REVIEW, VACUITY];
+pub const STEPS: &[&str] = &[PARSE, RULE_VERDICTS, STORED_RECORDS, MODULES, REVIEW, VACUITY];
 
 /// The refusal while no solver was found to ask, which counts as the step failing.
 const NO_SOLVER: &str = "a verdict for every rule: no solver was named to run, so this step can't run";
@@ -87,7 +87,7 @@ impl Judged {
             refused_at: None,
             rules: Vec::new(),
             bounds: Vec::new(),
-            steps_not_run: [EVOLUTION, VACUITY].map(ToString::to_string).to_vec(),
+            steps_not_run: [STORED_RECORDS, VACUITY].map(ToString::to_string).to_vec(),
         }
     }
 }

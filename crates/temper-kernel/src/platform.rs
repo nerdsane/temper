@@ -1403,14 +1403,13 @@ fn made_by(action: PlatformAction, commit: &CommitRecord) -> Fields {
 /// nothing to lose: another instance is told the same.
 ///
 /// A node runs one machine for every actor it holds, and this is that machine, since only this says what a name in no
-/// scope is. Given a [`ServedMachine`] with [`Self::beside`], it hands that every actor of an app and holds on to the
-/// platform logs. Given none, an app's actor is no log of its.
+/// scope is. It hands its [`ServedMachine`] every actor of an app and holds on to the platform logs.
 #[derive(Debug)]
 pub struct PlatformMachine {
     running: Option<RunningScope>,
     /// What this holder's start read through its door came to.
     read_at_start: Result<ReadAnswer, StartFailure>,
-    apps: Option<ServedMachine>,
+    apps: ServedMachine,
 }
 
 impl Default for PlatformMachine {
@@ -1418,16 +1417,16 @@ impl Default for PlatformMachine {
         Self {
             running: None,
             read_at_start: Ok(ReadAnswer::Absent),
-            apps: None,
+            apps: ServedMachine::default(),
         }
     }
 }
 
 impl PlatformMachine {
-    /// The machine of a node that also holds apps' actors.
+    /// A node's machine whose actors of apps are served by this, whatever its node was started with.
     pub(crate) fn beside(apps: ServedMachine) -> Self {
         Self {
-            apps: Some(apps),
+            apps,
             ..Self::default()
         }
     }
@@ -1435,7 +1434,7 @@ impl PlatformMachine {
     /// The machine this actor is an app's actor of, if it is one.
     fn of_an_app(&mut self) -> Option<&mut ServedMachine> {
         match self.running {
-            Some(RunningScope::Actor(_)) => self.apps.as_mut(),
+            Some(RunningScope::Actor(_)) => Some(&mut self.apps),
             Some(RunningScope::PlatformLog(_)) | None => None,
         }
     }
@@ -1497,19 +1496,19 @@ impl ActorMachine for PlatformMachine {
     }
 
     fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
-        match (&self.running, &self.apps) {
-            (Some(RunningScope::Actor(_)), Some(app)) => app.read_at_start(),
-            (_, _) => self.read_at_start,
+        match &self.running {
+            Some(RunningScope::Actor(_)) => self.apps.read_at_start(),
+            Some(RunningScope::PlatformLog(_)) | None => self.read_at_start,
         }
     }
 
     /// A platform log's request goes to its log, which is the one place that can say. What the door knows here is the
     /// request alone, and a platform log's reads no other actor.
     fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
-        match &mut self.apps {
-            Some(app) if PlatformRequest::from_bytes(request).is_err() => app.told_on_nothing(request, now_ms),
-            Some(_) | None => Ok(None),
+        if PlatformRequest::from_bytes(request).is_ok() {
+            return Ok(None);
         }
+        self.apps.told_on_nothing(request, now_ms)
     }
 
     fn serves(&mut self, bundle: Option<&HeldBundle>) {

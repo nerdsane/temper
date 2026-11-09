@@ -745,7 +745,7 @@ impl Api {
             if bundle == proposing.hash {
                 return done(Self::bundle_answer(&bundle, position, NOT_YET_CONFIRMED));
             }
-            return done(refused(Status::Refused, "evolution_check_not_landed"));
+            return done(refused(Status::Refused, "new_version_not_checked_yet"));
         }
         proposing.parent = bundle;
         Self::propose(proposing)

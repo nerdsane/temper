@@ -26,7 +26,7 @@ pub enum Status {
 }
 
 impl Status {
-    fn code(self) -> u16 {
+    fn http_status(self) -> u16 {
         let word = match self {
             Self::Done => "200",
             Self::Malformed => "400",
@@ -50,7 +50,7 @@ const JSON_TYPE: (&str, &str) = ("content-type", "application/json");
 /// An answer with these fields.
 pub fn answer(status: Status, fields: &[(&str, String)]) -> ApiAnswer {
     ApiAnswer {
-        status: status.code(),
+        status: status.http_status(),
         headers: vec![(JSON_TYPE.0.to_owned(), JSON_TYPE.1.to_owned())],
         body: object(fields),
     }

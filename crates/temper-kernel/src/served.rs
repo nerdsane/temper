@@ -6,8 +6,8 @@
 //! actor the host makes a [`ServedMachine`] and tells it what the node holds of that actor's app, by the handle it minted
 //! from the name the runtime holds the actor under (S-TENANT-01), so no request picks what serves it. A node that holds
 //! no bundle for an app serves that app's actors nothing, but for its control actor, which is how a bundle gets deployed
-//! ([`control`](crate::control)) and holds no record of the app's. A node hosts a [`NodeMachine`], which is that beside
-//! its platform logs.
+//! ([`control`](crate::control)) and holds no record of the app's. What a node hosts is a
+//! [`PlatformMachine`](crate::platform::PlatformMachine), which hands this every actor of an app.
 //!
 //! This is thin, and `docs/NOT-WIRED.md` says how: a node serves what it was started with, one bundle per app, with no
 //! swap, and takes up no move of its app's pointer (S-VERIFY-02), `HeldBundle::of` takes the `App` itself until the bytes admission stores can be read
@@ -25,9 +25,8 @@ use temper_step::TransitionTable;
 use crate::commit::{MoveMachine, Serving};
 use crate::control::{ControlRequest, NodeHolds, is_control_actor, read_of_its_log, run_control};
 use crate::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
-use crate::platform::PlatformMachine;
 use crate::start::{ReadAnswer, StartFailure};
-use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
+use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
 /// One app's bundle as a node holds it: its table, and what its moves run under.
 #[derive(Clone, Debug)]
@@ -95,18 +94,6 @@ impl NodeBundles {
 
     pub fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
         self.held.get(app)
-    }
-}
-
-/// What a node's program hosts: one machine for every actor it holds, a platform log's or an app's, the actors of an app
-/// served by what the node was started with for that app.
-#[derive(Debug)]
-pub struct NodeMachine;
-
-impl MakesMachine for NodeMachine {
-    type Machine = PlatformMachine;
-    fn machine() -> PlatformMachine {
-        PlatformMachine::beside(ServedMachine::default())
     }
 }
 
