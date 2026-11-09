@@ -123,16 +123,52 @@ pub fn created_id(parent: Option<&OpaqueId>, given: Option<&OpaqueId>, principal
     }
 }
 
-/// The actor a record's id names: the root's id, taken from the right by as many parts as the type's declared
-/// parents say, so a root's id may hold dots and an own part may not.
-pub fn actor_of_record(app: &App, record: &Name, id: &OpaqueId) -> OpaqueId {
-    let mut root = id.clone();
+/// The record at the top of this record's group, and its id, taken from the right by as many parts as the type's
+/// declared parents say, so a root's id may hold dots and an own part may not.
+fn root_of<'a>(app: &'a App, record: &'a Name, id: &OpaqueId) -> (&'a Name, OpaqueId) {
+    let (mut set, mut root) = (record, id.clone());
     let mut parent = app.record(record).and_then(|declared| declared.parent.as_ref());
     while let (Some(above), Some(up)) = (parent, root.parent_of_child()) {
-        root = up;
+        (set, root) = (above, up);
         parent = app.record(above).and_then(|declared| declared.parent.as_ref());
     }
-    root
+    (set, root)
+}
+
+/// The actor a record's id names: the root's id.
+pub fn actor_of_record(app: &App, record: &Name, id: &OpaqueId) -> OpaqueId {
+    root_of(app, record, id).1
+}
+
+/// What the door calls the actor of a root record: its set, which no id holds a name's place in, so no two records of
+/// different sets share an actor and no id names an actor the kernel runs, and then its id.
+pub fn name_at_the_door(set: &Name, id: &str) -> String {
+    format!("{}-{id}", set.as_str())
+}
+
+/// Whether an actor of this bare name is the one this record's id names: by the root's id, or by what the door calls it.
+pub(crate) fn is_actor_of(me: &str, app: &App, record: &Name, id: &OpaqueId) -> bool {
+    let (set, root) = root_of(app, record, id);
+    me == root.as_str() || me == name_at_the_door(set, root.as_str())
+}
+
+/// The bare name a send from an actor of this name reaches this record's actor by. An actor the door named sends to what
+/// the door would ask, and a registry actor is the kernel's, under its one name.
+pub(crate) fn name_to_send_to(me: &str, own_id: &str, app: &App, record: &Name, id: &OpaqueId) -> String {
+    let at_the_door = app.records.iter().any(|one| me == name_at_the_door(&one.name, own_id));
+    let (set, root) = root_of(app, record, id);
+    if at_the_door && !names_a_registry(app, id) {
+        name_at_the_door(set, root.as_str())
+    } else {
+        String::from(root.as_str())
+    }
+}
+
+/// The id of the record of this set that an actor of this bare name holds, whichever way it was named. A conflict asks it
+/// by this id, and names it so.
+fn id_held_by(set: &Name, actor: &str) -> OpaqueId {
+    let door = name_at_the_door(set, "");
+    OpaqueId::new(String::from(actor.strip_prefix(door.as_str()).unwrap_or(actor)))
 }
 
 /// What a claiming task asks a holder actor. Its attempt's number comes back on a taken answer.
@@ -730,7 +766,7 @@ enum Asked {
     Confirming { record: Name, key: Name, by: String },
     /// The actor that holds the value, under the caller's own read door: a conflict names the record holding it only
     /// when the caller may read it (S-READ-01).
-    Naming { key: Name, by: String },
+    Naming { key: Name, by: OpaqueId },
 }
 
 /// The node-local task of one move that may need claims, as a pure step. A shell moves its bytes, so it dies with
@@ -858,22 +894,24 @@ impl ClaimedMove {
                 ) {
                     return Ok(TaskStep::Answer(reply));
                 }
+                let holding = id_held_by(&record, &by);
                 let read = ReadRequest {
                     record,
-                    id: OpaqueId::new(by.clone()),
+                    id: holding.clone(),
                     principal: self.request.principal.clone(),
                 };
                 let step = TaskStep::Ask {
-                    actor: by.clone(),
+                    actor: by,
                     body: read.to_bytes()?,
                     after_ms: 0,
                 };
-                self.asked = Asked::Naming { key, by };
+                self.asked = Asked::Naming { key, by: holding };
                 Ok(step)
             }
             Asked::Naming { key, by } => {
-                let may_read = matches!(read_outcome(&by, CallEnded::Replied(reply)), ReadOutcome::Found { .. });
-                Ok(held(key, may_read.then(|| OpaqueId::new(by))))
+                let ended = read_outcome(by.as_str(), CallEnded::Replied(reply));
+                let may_read = matches!(ended, ReadOutcome::Found { .. });
+                Ok(held(key, may_read.then_some(by)))
             }
         }
     }
