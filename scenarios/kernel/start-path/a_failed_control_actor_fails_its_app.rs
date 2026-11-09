@@ -8,7 +8,7 @@
 //! that came later says how an actor stands, and a node's silence doesn't take that back.
 use super::starting::{
     BUNDLE, CONTROL_POSITION, Heard, NODES, PAST_ANY_LEASE_MS, Run, actor_of, app, app_prefix, move_of, on_the_seam,
-    read_of, scripted,
+    scripted,
 };
 use crate::Ending;
 use temper_kernel::commit::Serving;
@@ -82,7 +82,10 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     let its_failure = StartStatus::Failed {
         why: StartFailure::CorruptRecord,
     };
-    if !on_the_next.iter().any(|(node, status)| *node == NEXT && *status == its_failure) {
+    if !on_the_next
+        .iter()
+        .any(|(node, status)| *node == NEXT && *status == its_failure)
+    {
         return run.fail(format!(
             "{control}'s files rotted and node {NEXT} was told to start it: the nodes say {on_the_next:?}: nothing tested"
         ));
@@ -99,12 +102,14 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     run.under_the_seeds_faults()?;
     let told = run.read(NODES[2], &beside)?;
     if !matches!(told, ReadOutcome::Found { .. }) {
-        return run.fail(format!("{beside} stands beside a failed app, and a read was told {told:?}"));
+        return run.fail(format!(
+            "{beside} stands beside a failed app, and a read was told {told:?}"
+        ));
     }
-    run.ask_once(run.a_node_up(), &control, &read_of(&control))?;
-    run.pass(2 * PAST_ANY_LEASE_MS)?;
+    run.pass(PAST_ANY_LEASE_MS)?;
     let on = run.a_node_up();
     starts(run, on, &control)?;
+    run.pass(PAST_ANY_LEASE_MS)?;
     stands_failed(run, &app, &control)
 }
 

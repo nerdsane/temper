@@ -7,8 +7,8 @@
 //! its own bytes say, which is not what the others' table holds, and goes on serving after a restart and the seed's
 //! faults. The other two fail alone, typed, along with their control actors, and neither holds the first one up.
 use super::starting::{
-    BUNDLE, CONTROL_POSITION, Heard, NODES, Run, actor_of, app, app_prefix, move_of, name, on_the_seam, read_of,
-    scripted,
+    BUNDLE, CONTROL_POSITION, Heard, NODES, PAST_ANY_LEASE_MS, Run, actor_of, app, app_prefix, move_of, name,
+    on_the_seam, read_of, scripted,
 };
 use crate::Ending;
 use temper_ir::encoding::value_to_ir_bytes;
@@ -66,10 +66,11 @@ fn will_fail(run: &mut Script, app_id: u128) -> (String, String) {
 /// Asked for, this actor's start fails as its bundle says, and its app stands so.
 fn fails_alone(run: &mut Script, app_id: u128, order: &str, control: &str) -> Result<(), Failure> {
     run.ask_once(NODES[0], order, &read_of(order))?;
-    let told = run.ask_once(NODES[0], order, &read_of(order))?;
-    let outcome = told.as_ref().and_then(|ended| ended.read_outcome());
+    let outcome = run.ask(NODES[0], order, &read_of(order))?.read_outcome();
     if !matches!(outcome, Some(ReadOutcome::Failed { .. })) {
-        return run.fail(format!("{order}'s bundle can't be read, and a read of it was told {outcome:?}"));
+        return run.fail(format!(
+            "{order}'s bundle can't be read, and a read of it was told {outcome:?}"
+        ));
     }
     let failed = StartStatus::Failed {
         why: StartFailure::MalformedBundle,
@@ -94,6 +95,7 @@ fn stands_as(run: &mut Script, app_id: u128, control: &str, wanted: AppStatus) -
     let on = run.a_node_up();
     run.sim.apply(Step::Load(on, control.to_owned()), &mut run.heard)?;
     run.sim.drive(&mut run.heard, |_| true, |_| false)?;
+    run.pass(2 * PAST_ANY_LEASE_MS)?;
     let got = run.sim.world().app_status(&app_prefix(TENANT, app_id));
     if got != wanted {
         return run.fail(format!(
@@ -164,7 +166,11 @@ pub fn run(seed: u64) -> Ending {
     let options = Options {
         stored_apps: vec![
             (actor_of(TENANT, GOOD_APP, "any"), true_bytes, serving()),
-            (actor_of(TENANT, NOT_A_BUNDLE_APP, "any"), NOT_A_BUNDLE.to_vec(), serving()),
+            (
+                actor_of(TENANT, NOT_A_BUNDLE_APP, "any"),
+                NOT_A_BUNDLE.to_vec(),
+                serving(),
+            ),
             (actor_of(TENANT, ONE_BYTE_OFF_APP, "any"), changed, serving()),
         ],
         ..on_the_seam()

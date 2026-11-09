@@ -8,7 +8,7 @@
 //! is cut off its own door is asked of actors that have no files, then what the seed picks. What it hears is a typed
 //! failure, or nothing until its listing can end. Once the cuts have healed the same door says those actors are absent
 //! and has claimed none of them, so a door that fails everything is no door either.
-use super::starting::{Heard, Orders, Run, move_of, on_the_seam, read_of, scripted};
+use super::starting::{Heard, NODES, Orders, Run, move_of, on_the_seam, read_of, scripted};
 use crate::Ending;
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_sim::{CutShape, Failure, FaultKind, Options, Request, Schedule};
@@ -44,12 +44,15 @@ fn says_nothing_of_it(run: &mut Script, from: u64, actor: &str, body: &[u8]) -> 
     }
     let read = told.as_ref().and_then(|ended| ended.read_outcome());
     let moved = told.as_ref().and_then(|ended| ended.write_outcome());
-    let of_a_read = *body == read_of(actor);
-    if (of_a_read && matches!(read, Some(ReadOutcome::Absent { .. })))
-        || (!of_a_read && matches!(moved, Some(WriteOutcome::Refused { .. })))
-    {
+    if *body == read_of(actor) {
+        if matches!(read, Some(ReadOutcome::Absent { .. })) {
+            return run.fail(format!(
+                "node {from} is cut off from the bucket, so no listing of {actor} can have ended, and its door told a read {read:?}"
+            ));
+        }
+    } else if matches!(moved, Some(WriteOutcome::Refused { .. })) {
         return run.fail(format!(
-            "node {from} is cut off from the bucket, so no listing of {actor} can have ended, and its door said {told:?}"
+            "node {from} is cut off from the bucket, so no listing of {actor} can have ended, and its door told a move {moved:?}"
         ));
     }
     Ok(())
@@ -57,7 +60,7 @@ fn says_nothing_of_it(run: &mut Script, from: u64, actor: &str, body: &[u8]) -> 
 
 fn script(run: &mut Script) -> Result<(), Failure> {
     let real = "real";
-    let position = run.committed(1, real, "Open")?;
+    let position = run.committed(NODES[0], real, "Open")?;
     run.heard.answered(real, position);
     for at in 0..WORKLOAD {
         run.heard.sends(Request {
@@ -90,6 +93,11 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     run.sim.quiet(&mut run.heard)?;
     for nothing in &asked {
         run.left_no_trace(nothing, "a door cut off from the bucket")?;
+        if run.heard_of(&read_of(nothing)).is_none() {
+            return run.fail(format!(
+                "a read of {nothing} through a door cut off never ended, with the cut healed"
+            ));
+        }
         let ended = run.through_the_door(nothing, &read_of(nothing))?;
         run.left_no_trace(nothing, "a door once the cut had healed")?;
         if !matches!(ended.read_outcome(), Some(ReadOutcome::Absent { .. })) {

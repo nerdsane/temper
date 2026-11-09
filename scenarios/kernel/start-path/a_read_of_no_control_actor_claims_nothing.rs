@@ -94,7 +94,12 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     if !matches!(told, ControlReply::Proposed { .. }) {
         return run.fail(format!("a first move of {control} was told {told:?}"));
     }
-    let told = door_answers(run, &control, "a read of its pointer", &body_of(&ControlRequest::Pointer))?;
+    let told = door_answers(
+        run,
+        &control,
+        "a read of its pointer",
+        &body_of(&ControlRequest::Pointer),
+    )?;
     if !matches!(&told, ControlReply::Pointer { bundle, .. } if bundle == BUNDLE) {
         return run.fail(format!("the pointer of {control} reads {told:?}"));
     }

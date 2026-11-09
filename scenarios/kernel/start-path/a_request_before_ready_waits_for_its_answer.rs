@@ -8,7 +8,7 @@
 //! for each order. With no fault there is nothing to fail for, so each waits and gets its answer: the read finds the
 //! order at or past what it answered before the nodes died, and the move commits. A request told its node isn't ready,
 //! or one that stays unanswered, is what this is here to see.
-use super::starting::{Heard, NODES, Orders, PAST_ANY_LEASE_MS, Run, move_of, read_of, scripted};
+use super::starting::{Heard, NODES, Orders, PAST_ANY_LEASE_MS, Run, how_it_ended, move_of, read_of, scripted};
 use crate::Ending;
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_kernel::start::ReadAnswer;
@@ -57,14 +57,16 @@ fn script(run: &mut Script) -> Result<(), Failure> {
         });
         if found_at < Some(*position) {
             return run.fail(format!(
-                "{order} answered {position} before the nodes died, and a read as they came back ended as {read:?}"
+                "{order} answered {position} before the nodes died, and a read as they came back ended {}, found at {found_at:?}",
+                how_it_ended(read.as_ref())
             ));
         }
         let move_ended = run.heard_of(moved);
         let committed = move_ended.as_ref().and_then(|ended| ended.write_outcome());
         if !matches!(committed, Some(WriteOutcome::Committed { .. })) {
             return run.fail(format!(
-                "a move on {order} as the nodes came back ended as {move_ended:?}, with nothing gone wrong"
+                "a move on {order} as the nodes came back ended {}, with nothing gone wrong: {committed:?}",
+                how_it_ended(move_ended.as_ref())
             ));
         }
     }

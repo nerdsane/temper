@@ -496,6 +496,16 @@ impl Scenario for Heard {
     }
 }
 
+/// How a call ended, as its caller hears it, with no body in it.
+pub fn how_it_ended(ended: Option<&Event>) -> String {
+    match ended {
+        Some(Event::Answered { reply, .. }) => format!("answered with {} bytes", reply.len()),
+        Some(Event::NotAnswered { node, told, .. }) => format!("told on node {node} {told:?}"),
+        Some(other) => format!("{other:?}"),
+        None => "with no end yet".to_owned(),
+    }
+}
+
 /// One run of a script.
 #[derive(Debug)]
 pub struct Run<M: MakesMachine> {
