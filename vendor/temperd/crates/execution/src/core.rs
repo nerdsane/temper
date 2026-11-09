@@ -1551,7 +1551,7 @@ impl Execution {
         let mut retire = vec![];
         for id in tickets {
             if let Some(t) = s.tickets.remove(&id) {
-                if self.config.seam {
+                if self.config.seam || self.config.tell_commits {
                     out.push(Effect::Confirmed {
                         activation: a.clone(),
                         seq: t.seq,
