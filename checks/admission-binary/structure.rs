@@ -73,7 +73,7 @@ const EXIT_CODE: &str = "std::process::ExitCode";
 const WALL_CLOCK_OPTIONS: [&str; 4] = ["tlimit", "timeout", "try-for", "-t:"];
 /// What the serving crate may name of it, once it exists. It can read the store. It can't write it, or run a
 /// program.
-const SERVE_MAY_NAME: [&str; 5] = ["arguments", "files_in", "read_text", "say", "IoFailure"];
+const SERVE_MAY_NAME: [&str; 6] = ["arguments", "files_in", "read_text", "say", "IoFailure", "listen"];
 /// What the serving crate must name, once it exists: the one rule for what a serving node loads.
 const DECIDE_LOAD: &str = "temper_kernel::admitted::decide_load";
 /// The parts of `std` that read the machine. The admission crate names none of them itself.

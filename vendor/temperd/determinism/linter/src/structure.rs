@@ -115,6 +115,15 @@ const HOST: &[Rule] = &[
     NoSuppression,
     NoPanic,
 ];
+/// The serving program: it decides nothing, goes out through the I/O crate, and runs a node by what the runtime's
+/// own node part offers a program, on plain settings.
+const SERVE: &[Rule] = &[
+    NoTests,
+    NoWorld(&[IO_FAILURE_KIND]),
+    ListedReach(&[IO_CRATE, "temperd_runtime::node", "temperd_s3::PlainSettings"]),
+    NoSuppression,
+    NoPanic,
+];
 /// The simulator, and what it may call of the runtime, its harness alone among crates.
 /// The runtime holds real clocks and files as well as the seams of its simulation, and
 /// only a list tells them apart. Of the world, hyp's backend writes to any `Write` it is
@@ -213,7 +222,7 @@ static CRATES: &[(&str, &[Rule])] = &[
     ("temper-api", KERNEL),
     ("temper-wasm", MODULE_HOST),
     ("temper-policy", POLICY),
-    ("temper-serve", KERNEL),
+    ("temper-serve", SERVE),
     ("temper-admission", ADMISSION),
     ("temper-bundle", THROUGH_IO),
     ("temper-egress", THROUGH_IO),

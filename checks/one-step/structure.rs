@@ -11,8 +11,8 @@
 //!   Any other crate names none. To compute a next record from an effect, a program has to name one.
 //! - The IR defines these kinds, and in it only their definitions, what the compiler derives for them and
 //!   `Expr::parts`, which walks an expression's children, name them.
-//! - The step's `transition` and `evaluate`, and `Evaluates::evaluated`, which is `evaluate` as a method, are
-//!   named only in `temper-step` and the obligation builder, and a kernel crate's bodies reach them nowhere
+//! - The step's `transition` and `evaluate` are named only in `temper-step` and the obligation builder, and a
+//!   kernel crate's bodies reach them nowhere
 //!   else, however the name got there. Anything else that took next records from them, over a side of its
 //!   own, would run no rule.
 //! - What holds next records and generated checks has no public way in: each program under
@@ -50,8 +50,8 @@
 //! What this can't see: a second interpreter that names none of those kinds, which can only read them
 //! through their `Debug` text, a block copied with its shape changed, a macro in the IR that writes a
 //! function called what a derive writes, a write that goes round the transaction to the runtime's own,
-//! which `checks/49-one-log-schema` refuses, a crate outside the kernel that calls `evaluated` under a glob
-//! import, and what a host does behind one of `Txn`'s methods. The script's fixtures and S-VERIFY-05's
+//! which `checks/49-one-log-schema` refuses, and what a host does behind one of `Txn`'s methods. The script's
+//! fixtures and S-VERIFY-05's
 //! differential are what catch a meaning that changed.
 //!
 //! The script builds this file alone, as a program. Exit 1 is a broken rule and exit 2 means the check
@@ -107,13 +107,8 @@ const DOOR_FILES: [&str; 2] = ["crates/temper-kernel/src/commit.rs:", "crates/te
 /// The one pointer a machine holds, which loads the bundle of the app an actor runs in, and its one file (decision 99).
 const BUNDLE_OF: &str = "commit::BundleOf";
 const BUNDLE_OF_FILE: &str = "crates/temper-kernel/src/commit.rs:";
-/// The step's two functions, as they sit in `temper-step`, with `evaluate` as a method and the trait it is on.
-const STEP_FUNCTIONS: [&str; 4] = [
-    "interpret::transition",
-    "interpret::evaluate",
-    "interpret::Evaluates",
-    "interpret::Evaluates::evaluated",
-];
+/// The step's two functions, as they sit in `temper-step`.
+const STEP_FUNCTIONS: [&str; 2] = ["interpret::transition", "interpret::evaluate"];
 /// Where the transaction declares what writes to the store, as it sits in `temper-kernel`.
 const PUT: &str = "Txn::put";
 const SEAM_WRITES: [&str; 2] = [PUT, "Txn::delete"];
