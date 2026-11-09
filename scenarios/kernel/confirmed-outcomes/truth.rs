@@ -5,16 +5,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Value};
+use temper_ir::verdict_record::THIS_RELEASE;
 use temper_kernel::Row;
 use temper_kernel::commit::{CommitCause, CommitRecord, MoveRequest, RefusedFor};
+use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{ReadOutcome, ReadRequest, Receipt, Reflects, WriteOutcome};
 use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World};
 use temper_step::Planned;
 
 use super::shipping::{
-    FAR_REACH_MS, PRIORITY, Shipping, declared_by_the_second_alone, deploy_the_second_bundle, name_of,
-    start_on_the_first_bundle,
+    FAR_REACH_MS, FIRST_BUNDLE, PRIORITY, SECOND_BUNDLE, Shipping, both_bundles, declared_by_the_second_alone, name_of,
 };
 use crate::Ending;
 use crate::workload::folded;
@@ -27,6 +28,12 @@ pub const PAST_ANY_LEASE_MS: u64 = 25_000;
 const FIRST_DRAWN: i128 = 1_000_000;
 /// How many times a read goes around the nodes up once the faults have ended.
 const LOOK_AROUND_ASKS: usize = 4;
+/// How long a script waits for a deploy's answer, a little at a time.
+const DEPLOY_WAITS: usize = 240;
+const DEPLOY_WAIT_MS: u64 = 1_000;
+/// How many draws a workload's step of a deploy waits for its answer, or a deploy's answer that is not ready waits,
+/// before that step is asked again.
+const DEPLOY_ASK_AGAIN_DRAWS: u64 = 8;
 /// How long a timer due soon may take to fire, in waits of this length.
 const FIRE_WAITS: usize = 30;
 const FIRE_WAIT_MS: u64 = 5_000;
@@ -38,6 +45,121 @@ const READS_GO_WRONG_WITHIN: usize = 200;
 const NOTE_THAT_FILLS_THE_CACHE: usize = 512 * 1024;
 /// The pause that has `far` come due twenty seconds on, which the seam can hold.
 pub const PAUSE_THAT_FITS_MS: i128 = FAR_REACH_MS / 20_000;
+
+/// One step of the second bundle's deploy, each one request of the app's control actor: the proposal, the end of its
+/// admission with the verdict admission's tools wrote of it, made beforehand and read as a store holds it, the move
+/// of the pointer, and the ask for the deploy's answer. Each may be asked again as it was: a proposal and a deploy go
+/// by their keys, an admission that has ended says how, and an ask for an answer writes nothing. An admission that
+/// began under a holder since replaced never ends, which refuses its proposal, so the deploy proposes again, under a
+/// key of that attempt's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeployStep {
+    Propose { attempt: u64 },
+    EndAdmission { attempt: u64, proposal: u64 },
+    Deploy { attempt: u64, proposal: u64 },
+    AnswerOf { deploy: u64 },
+}
+
+/// The key a step of this attempt goes by: the first attempt's is the name alone.
+fn key_of_attempt(name: &str, attempt: u64) -> String {
+    if attempt == 0 {
+        name.to_owned()
+    } else {
+        format!("{name}-{attempt}")
+    }
+}
+
+/// What one step's answer comes to.
+#[derive(Debug, PartialEq, Eq)]
+enum DeployHeard {
+    Next(DeployStep),
+    Answered,
+    /// The pointer has moved and the deploy is not answered yet, so its answer is asked for again.
+    Waiting,
+    /// No deploy of an admitted bundle answers so.
+    Wrong(String),
+}
+
+impl DeployStep {
+    fn deployer() -> Principal {
+        Principal::verified(
+            CallerKind::Person,
+            OpaqueId::new("deployer".to_owned()),
+            Some(OpaqueId::new("deployer".to_owned())),
+        )
+    }
+
+    pub fn request(self) -> ControlRequest {
+        match self {
+            Self::Propose { attempt } => ControlRequest::Propose {
+                bundle: SECOND_BUNDLE.to_owned(),
+                parent: FIRST_BUNDLE.to_owned(),
+                principal: Self::deployer(),
+                key: key_of_attempt("propose-the-second", attempt),
+            },
+            Self::EndAdmission { proposal, .. } => {
+                let versions = THIS_RELEASE;
+                let bundle = SECOND_BUNDLE;
+                let verdict = format!(
+                    "temper-verdict\nbundle {bundle}\nkernel {}\nverifier {}\nproof-checker {}\nreviewer {}\nbudget {}\n\
+         tool z3 4.13.0 0000000000000000000000000000000000000000000000000000000000000000\ntrusted-base rustc\nnot-yet-proven the-step\nend\n",
+                    versions.kernel, versions.verifier, versions.proof_checker, versions.reviewer, versions.calibration
+                );
+                ControlRequest::EndAdmission { proposal, verdict }
+            }
+            Self::Deploy { attempt, proposal } => ControlRequest::Deploy {
+                proposal,
+                principal: Self::deployer(),
+                key: key_of_attempt("deploy-the-second", attempt),
+            },
+            Self::AnswerOf { deploy } => ControlRequest::AnswerOf { deploy },
+        }
+    }
+
+    fn heard(self, reply: &ControlReply) -> DeployHeard {
+        match (self, reply) {
+            (Self::Propose { attempt }, ControlReply::Proposed { position }) => DeployHeard::Next(Self::EndAdmission {
+                attempt,
+                proposal: *position,
+            }),
+            (
+                Self::EndAdmission { attempt, proposal },
+                ControlReply::Admission {
+                    outcome: AdmissionOutcome::Admitted,
+                },
+            ) => DeployHeard::Next(Self::Deploy { attempt, proposal }),
+            (
+                Self::EndAdmission { attempt, .. },
+                ControlReply::Admission {
+                    outcome: AdmissionOutcome::Unknown,
+                },
+            ) => DeployHeard::Next(Self::Propose {
+                attempt: attempt.saturating_add(1),
+            }),
+            (Self::Deploy { .. }, ControlReply::Committed { position }) => {
+                DeployHeard::Next(Self::AnswerOf { deploy: *position })
+            }
+            (Self::AnswerOf { .. }, ControlReply::Answered { .. }) => DeployHeard::Answered,
+            (Self::AnswerOf { .. }, ControlReply::Waiting { .. }) => DeployHeard::Waiting,
+            (step, other) => DeployHeard::Wrong(format!(
+                "{step:?} of the second bundle was asked of the app's control actor, and it answered {other:?}"
+            )),
+        }
+    }
+}
+
+/// Whether this event is of the app's control actor, whose log is the app's and no order's.
+fn of_the_control_actor(event: &Event) -> bool {
+    match event {
+        Event::Called { actor, .. }
+        | Event::Started { actor, .. }
+        | Event::Finished { actor, .. }
+        | Event::Restored { actor, .. }
+        | Event::Answered { actor, .. }
+        | Event::NotAnswered { actor, .. } => actor == CONTROL_ACTOR,
+        _ => false,
+    }
+}
 
 pub fn the_agent() -> Principal {
     Principal::verified(
@@ -245,7 +367,6 @@ pub struct Run<S> {
 
 impl<S: Hears> Run<S> {
     pub fn start(seed: u64, options: Options, mut checks: S) -> Result<Self, Failure> {
-        start_on_the_first_bundle();
         let sim = Sim::<Shipping>::start(seed, options, &mut checks)?;
         Ok(Self { sim, checks, seed })
     }
@@ -258,6 +379,62 @@ impl<S: Hears> Run<S> {
             message: message.into(),
             trace: self.sim.trace_hash(),
         })
+    }
+
+    /// One request of the app's control actor, and what it answered. A call that ends with no answer is asked again
+    /// as it was, from the next node up, as its caller would ask on, a few times and no more.
+    fn of_control(&mut self, from: u64, request: &ControlRequest) -> Result<ControlReply, Failure> {
+        let Ok(body) = request.to_bytes() else {
+            return self.fail("a control request has no form");
+        };
+        let mut asking = from;
+        let mut ended = None;
+        for _ in 0..LOOK_AROUND_ASKS {
+            match self.ask(asking, CONTROL_ACTOR, &body)? {
+                Event::Answered { reply, .. } => {
+                    return match ControlReply::from_bytes(&reply) {
+                        Ok(reply) => Ok(reply),
+                        Err(why) => self.fail(format!("a control actor's reply does not read: {why:?}")),
+                    };
+                }
+                other => ended = Some(other),
+            }
+            let up = self.up();
+            asking = up
+                .iter()
+                .copied()
+                .find(|node| *node > asking)
+                .or(up.first().copied())
+                .unwrap_or(from);
+        }
+        self.fail(format!(
+            "{request:?} was asked {LOOK_AROUND_ASKS} times and last came to {ended:?}"
+        ))
+    }
+
+    /// The deploy of the second bundle, through the app's control actor as far as its answer, each step asked from
+    /// this node and the answer waited for a little at a time.
+    pub fn deploys_the_second_bundle(&mut self, from: u64) -> Result<(), Failure> {
+        self.deploy_from(from, DeployStep::Propose { attempt: 0 })
+    }
+
+    /// That deploy from this step on.
+    fn deploy_from(&mut self, from: u64, mut step: DeployStep) -> Result<(), Failure> {
+        let mut waits = 0;
+        loop {
+            let reply = self.of_control(from, &step.request())?;
+            match step.heard(&reply) {
+                DeployHeard::Next(next) => step = next,
+                DeployHeard::Answered => return Ok(()),
+                DeployHeard::Waiting if waits < DEPLOY_WAITS => {
+                    waits += 1;
+                    let up = self.up();
+                    self.pass(DEPLOY_WAIT_MS, &up)?;
+                }
+                DeployHeard::Waiting => return self.fail("the deploy of the second bundle was never answered"),
+                DeployHeard::Wrong(said) => return self.fail(said),
+            }
+        }
     }
 
     pub fn up(&self) -> Vec<u64> {
@@ -396,8 +573,9 @@ pub fn scripted<S: Hears>(seed: u64, options: Options, checks: S, script: Script
     }
 }
 
-/// The seed's faults, a frame arriving twice among them. A frame is one try and runs once, so its copy can
-/// commit nothing its caller was told refused or failed (S-COMMIT-02).
+/// The seed's faults, every one `Options::default` draws, a frame arriving twice among them. A copy of a frame its
+/// node has read runs nothing (DST findings 20 and 32), so a caller told refused can rely on it, and these rules hold
+/// of what a copy does too.
 pub fn under_faults() -> Options {
     Options::default()
 }
@@ -414,6 +592,16 @@ pub fn after_a_script() -> Options {
 /// last look at the same. The script itself draws no fault, so what it sets out to test is always there.
 pub fn script_then_faults(seed: u64, script: Script<Truth>) -> Ending {
     scripted(seed, after_a_script(), Truth::working(), script)
+}
+
+/// The same, on nodes that hold both bundles and serve the first until a script deploys the second through the
+/// app's control actor.
+pub fn script_then_faults_on_both_bundles(seed: u64, script: Script<Truth>) -> Ending {
+    let options = Options {
+        bundle: Some(both_bundles()),
+        ..after_a_script()
+    };
+    scripted(seed, options, Truth::working(), script)
 }
 
 /// Several runs under [`Truth`], each driven this way, and what callers heard over all of them must be enough to
@@ -569,8 +757,12 @@ pub struct Truth {
     drawing: bool,
     /// The workload arms timers.
     arming: bool,
-    /// How many draws go by before the second bundle is deployed, if a run deploys it.
+    /// How many draws go by before the second bundle's deploy begins, if a run deploys it.
     deploy_after: Option<u64>,
+    /// The step of that deploy now, once it has begun and until it is answered.
+    deploying: Option<DeployStep>,
+    /// The draw that step was last asked at, while its answer is awaited.
+    deploy_asked_at: Option<u64>,
     drawn: u64,
     /// Stop the seed's schedule from this transition, whatever it is doing.
     stop_at: Option<usize>,
@@ -788,6 +980,44 @@ impl Truth {
         }
         self.told.folds_checked += folds;
         self.told.defaults_read += defaults;
+        Ok(())
+    }
+
+    /// What the app's control actor answered. A script's own deploy holds its own answers, and only keeps what it
+    /// heard. A workload's deploy goes on to its next step on the answer to the step it asked, asks that step again
+    /// when the call ended with no answer, and fails on an answer no deploy of an admitted bundle gives.
+    fn deploy_heard(&mut self, event: &Event) -> Result<(), String> {
+        let (body, reply) = match event {
+            Event::Answered { body, reply, .. } => (body, Some(reply)),
+            Event::NotAnswered { body, .. } => (body, None),
+            _ => return Ok(()),
+        };
+        self.calls.push(event.clone());
+        let Some(step) = self.deploying else {
+            return Ok(());
+        };
+        if step.request().to_bytes().ok().as_ref() != Some(body) {
+            return Ok(());
+        }
+        let Some(reply) = reply else {
+            self.deploy_asked_at = None;
+            return Ok(());
+        };
+        let reply = ControlReply::from_bytes(reply)
+            .map_err(|why| format!("the control actor's answer to {step:?} does not read: {why:?}"))?;
+        match step.heard(&reply) {
+            DeployHeard::Next(next) => {
+                self.deploying = Some(next);
+                self.deploy_asked_at = None;
+            }
+            DeployHeard::Answered => {
+                self.deploying = None;
+                self.deploy_asked_at = None;
+                self.told.deployed += 1;
+            }
+            DeployHeard::Waiting => self.deploy_asked_at = Some(self.drawn),
+            DeployHeard::Wrong(said) => return Err(said),
+        }
         Ok(())
     }
 
@@ -1011,9 +1241,20 @@ impl Scenario for Truth {
         self.drawing = true;
         self.drawn += 1;
         if self.deploy_after.is_some_and(|draws| self.drawn > draws) {
-            deploy_the_second_bundle();
             self.deploy_after = None;
-            self.told.deployed += 1;
+            self.deploying = Some(DeployStep::Propose { attempt: 0 });
+        }
+        if let Some(step) = self.deploying
+            && self
+                .deploy_asked_at
+                .is_none_or(|at| self.drawn > at.saturating_add(DEPLOY_ASK_AGAIN_DRAWS))
+            && let Ok(body) = step.request().to_bytes()
+        {
+            self.deploy_asked_at = Some(self.drawn);
+            return Some(Request {
+                actor: CONTROL_ACTOR.to_owned(),
+                body,
+            });
         }
         let body = self.draw(rng);
         let request = if let Ok(asked) = MoveRequest::from_bytes(&body) {
@@ -1026,6 +1267,9 @@ impl Scenario for Truth {
     }
 
     fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
+        if of_the_control_actor(event) {
+            return self.deploy_heard(event);
+        }
         match event {
             Event::Called { actor, .. } if !self.drawing => {
                 self.asked_by_a_script.insert(actor.clone());
@@ -1150,6 +1394,22 @@ impl Run<Truth> {
         self.sim.apply(fault(node, false), &mut self.checks)?;
         self.checks.reads_wrong_on = None;
         self.checks.told.reads_gone_wrong += landed(self) - before;
+        Ok(())
+    }
+
+    /// A deploy the workload began and the faults left under way goes on from where it stands to its answer, from
+    /// a node up, once they have ended and what they held back has come, as its caller would ask on.
+    pub fn deploy_goes_on(&mut self) -> Result<(), Failure> {
+        let Some(step) = self.checks.deploying.take() else {
+            return Ok(());
+        };
+        self.checks.deploy_asked_at = None;
+        self.sim.quiet(&mut self.checks)?;
+        let Some(from) = self.up().first().copied() else {
+            return self.fail("no node is up to go on with the deploy of the second bundle");
+        };
+        self.deploy_from(from, step)?;
+        self.checks.told.deployed += 1;
         Ok(())
     }
 

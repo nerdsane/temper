@@ -7,8 +7,8 @@
 //! compares against it, an effect copies it, and an order made under the second bundle has the same. It reads so
 //! on each new holder the second bundle reaches, and the stored rows have not been rewritten to say it. The run
 //! then goes on under the seed's faults, and each read and each copy under them reads it the same way.
-use super::shipping::{PRIORITY, deploy_the_second_bundle, name_of};
-use super::truth::{Run, Truth, number_of, read, script_then_faults, write};
+use super::shipping::{PRIORITY, name_of};
+use super::truth::{Run, Truth, number_of, read, script_then_faults_on_both_bundles, write};
 use crate::Ending;
 use temper_sim::{Failure, Step};
 
@@ -32,7 +32,7 @@ fn priority_reads(run: &mut Run<Truth>, node: u64, order: &str) -> Result<(), Fa
 fn script(run: &mut Run<Truth>) -> Result<(), Failure> {
     let opened = run.committed(1, STORED, &write("Open", STORED, 1))?;
     let stored = run.log_on(1, STORED)?;
-    deploy_the_second_bundle();
+    run.deploys_the_second_bundle(1)?;
 
     run.sim.apply(Step::Crash(1), &mut run.checks)?;
     run.pass(LEASE_PASSED_MS, &[2, 3])?;
@@ -62,5 +62,5 @@ fn script(run: &mut Run<Truth>) -> Result<(), Failure> {
 }
 
 pub fn run(seed: u64) -> Ending {
-    script_then_faults(seed, script)
+    script_then_faults_on_both_bundles(seed, script)
 }

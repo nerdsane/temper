@@ -1,6 +1,5 @@
 //! The shipping app these scenarios run, and the real machine serving it, as a host makes one.
 use std::slice;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use temper_ir::kinds::action::{Action, Effect, FollowOn, Require, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, Expr};
@@ -13,12 +12,13 @@ use temper_ir::kinds::{App, Sentence};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, Type, Value};
 use temper_kernel::commit::{MachineFrom, MoveTable, Serving};
+use temper_kernel::served::HeldBundle;
 use temper_step::TransitionTable;
 
 /// The hash of the bundle an actor serves until it is deployed to the second.
-pub const FIRST_BUNDLE: &str = "shipping-first";
+pub const FIRST_BUNDLE: &str = "3c2b1a09f8e7d6c5b4a3928170f6e5d43c2b1a09f8e7d6c5b4a3928170f6e5d4";
 /// The hash of the second.
-pub const SECOND_BUNDLE: &str = "shipping-second";
+pub const SECOND_BUNDLE: &str = "4d3c2b1a09f8e7d6c5b4a3928170f6e54d3c2b1a09f8e7d6c5b4a3928170f6e5";
 /// What an order starts with in its `total`.
 pub const TOTAL: i128 = 10;
 /// What the second bundle declares an order's `priority` starts as.
@@ -28,18 +28,13 @@ pub const SOON_MS: i128 = 2_000;
 /// What `Postpone`'s pause divides into, for how long `far` waits: past all a seam's deadline can hold.
 pub const FAR_REACH_MS: i128 = 1 << 64;
 
-/// Which bundle the app's pointer names, standing in for that pointer, which nothing here has yet. A host reads
-/// it when it makes a machine, so a holder keeps the bundle it started on and a new holder takes this one.
-static SECOND_IS_DEPLOYED: AtomicBool = AtomicBool::new(false);
-
-/// A run starts on the first bundle, whatever a run before it in this process deployed.
-pub fn start_on_the_first_bundle() {
-    SECOND_IS_DEPLOYED.store(false, Ordering::Relaxed);
-}
-
-/// From now on, a machine a host makes serves the second bundle.
-pub fn deploy_the_second_bundle() {
-    SECOND_IS_DEPLOYED.store(true, Ordering::Relaxed);
+/// What a node holds of this app in a run that deploys: both bundles, serving the first until its pointer moves.
+pub fn both_bundles() -> HeldBundle {
+    let serving = Serving {
+        bundle: FIRST_BUNDLE.to_owned(),
+        control_position: 0,
+    };
+    HeldBundle::of(shipping_app(false), serving).also_holds(SECOND_BUNDLE, shipping_app(true))
 }
 
 /// The value a field reads as when no commit stored it, for the fields only the second bundle declares.
@@ -425,23 +420,18 @@ pub fn shipping_app(second: bool) -> App {
     }
 }
 
-/// What these orders' actors serve: the bundle the app's pointer names as a host makes their machine.
+/// What these orders' actors serve, in a run that deploys nothing.
 #[derive(Debug)]
 pub struct ShippingApp;
 
 impl MoveTable for ShippingApp {
     fn table() -> TransitionTable {
-        TransitionTable::new(shipping_app(SECOND_IS_DEPLOYED.load(Ordering::Relaxed)))
+        TransitionTable::new(shipping_app(false))
     }
     fn serving() -> Serving {
-        let (bundle, control_position) = if SECOND_IS_DEPLOYED.load(Ordering::Relaxed) {
-            (SECOND_BUNDLE, 2)
-        } else {
-            (FIRST_BUNDLE, 1)
-        };
         Serving {
-            bundle: bundle.to_owned(),
-            control_position,
+            bundle: FIRST_BUNDLE.to_owned(),
+            control_position: 1,
         }
     }
 }

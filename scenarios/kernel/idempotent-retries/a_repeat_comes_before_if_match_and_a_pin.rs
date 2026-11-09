@@ -11,8 +11,8 @@
 //!
 //! The deploy comes last, since a node takes the version after it only by starting again.
 use super::accounts::{
-    BUNDLE_BEFORE, FirstReceipts, LogView, Rule, Script, Writes, asked_write, body_of, conditional_body, int, money,
-    plain, script_faults_last_look,
+    BUNDLE_BEFORE, FirstReceipts, LogView, Rule, Script, Writes, asked_write, body_of, both_versions, conditional_body,
+    holding_script_faults_last_look, int, money, plain,
 };
 use crate::Ending;
 use std::collections::BTreeMap;
@@ -165,5 +165,11 @@ fn last_look(run: &mut Script<'_, AnsweredFirst>) -> Result<(), Failure> {
 }
 
 pub fn run(seed: u64) -> Ending {
-    script_faults_last_look(seed, AnsweredFirst::default(), script, Some(last_look))
+    holding_script_faults_last_look(
+        seed,
+        Some(both_versions()),
+        AnsweredFirst::default(),
+        script,
+        Some(last_look),
+    )
 }

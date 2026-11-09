@@ -8,8 +8,10 @@
 //! on a new holder after a crash, and on another after a node is lost with its disk. Each time the records read
 //! as they were stored, the log is what it was, row for row, and no label has appeared. The run then goes on
 //! under the seed's faults, on the same two orders, with what a later restore holds kept to what was read here.
-use super::shipping::{deploy_the_second_bundle, name_of};
-use super::truth::{Run, Truth, note, number_of, read, read_of, script_then_faults, status_is, until_it_fires, write};
+use super::shipping::name_of;
+use super::truth::{
+    Run, Truth, note, number_of, read, read_of, script_then_faults_on_both_bundles, status_is, until_it_fires, write,
+};
 use crate::Ending;
 use temper_kernel::commit::{CommitRecord, RefusedFor};
 use temper_sim::{Failure, Step};
@@ -85,7 +87,7 @@ fn script(run: &mut Run<Truth>) -> Result<(), Failure> {
         ));
     }
 
-    deploy_the_second_bundle();
+    run.deploys_the_second_bundle(1)?;
     let log_before = run.log_on(1, ORDER)?;
     reads_as_stored(run, 1, shipped.position, &closed_log)?;
 
@@ -110,5 +112,5 @@ fn script(run: &mut Run<Truth>) -> Result<(), Failure> {
 }
 
 pub fn run(seed: u64) -> Ending {
-    script_then_faults(seed, script)
+    script_then_faults_on_both_bundles(seed, script)
 }

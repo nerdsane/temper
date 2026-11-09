@@ -56,6 +56,9 @@ pub struct DstLine {
     pub assertion: Vec<u64>,
     pub crash: Vec<u64>,
     pub mismatch: Vec<u64>,
+    /// Each seed that did not pass, by its scenario, its seed and why, which is no part of this line: a run's record keeps
+    /// it beside these, in `dst-why`.
+    pub why: Vec<String>,
 }
 
 impl DstLine {
@@ -96,6 +99,7 @@ impl DstLine {
             assertion: seeds("assertion"),
             crash: seeds("crash"),
             mismatch: seeds("mismatch"),
+            why: Vec::new(),
         })
     }
 
@@ -122,6 +126,14 @@ pub fn twice_first_in(script: &str) -> Option<u64> {
     let lines = script.lines().filter(|line| !line.trim_start().starts_with('#'));
     let mut words = lines.flat_map(str::split_whitespace);
     words.find(|word| *word == "--twice-first")?;
+    words.next()?.parse().ok()
+}
+
+/// The seed count a script asks `dst` for, if a line of it, and not a comment, says `--seeds N` with a number.
+pub fn seeds_in(script: &str) -> Option<u64> {
+    let lines = script.lines().filter(|line| !line.trim_start().starts_with('#'));
+    let mut words = lines.flat_map(str::split_whitespace);
+    words.find(|word| *word == "--seeds")?;
     words.next()?.parse().ok()
 }
 
@@ -256,6 +268,26 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     };
     let mut crashed = false;
     let mut assertion = false;
+    // One binary and one seed give one trace, so a binary byte for byte the same as one that passed these seeds
+    // answers as that run did: Sesh, decision 115. A plant's own run never takes one, and a failure is never kept.
+    let reuse = (clean_tree && env::var_os(IN_PLANT).is_none() && env::var_os("TEMPER_V2_FRESH").is_none())
+        .then(|| passed_before(&root, &state, &binary, &scenarios, &run))
+        .flatten();
+    if let Some(reuse) = &reuse
+        && let Some((at, kept)) = &reuse.passed
+    {
+        for line in kept.lines() {
+            if let Some(line) = DstLine::parse(line) {
+                record(&state, &commit, &line)?;
+            }
+        }
+        println!("dst: {} scenario(s), {} seed(s) each", scenarios.len(), run.count);
+        println!(
+            "dst: this scenarios binary passed these seeds at {}, byte for byte the same, so that answer stands",
+            &at[..at.len().min(12)]
+        );
+        return Ok(ok);
+    }
     let lines = run_scenarios(&bench, &scenarios, &run, &commit, clean_tree);
     // A run stopped at a seed that failed did not try the others, so it is no result.
     let finished = !run.stop_at_red || lines.iter().all(DstLine::clean);
@@ -277,11 +309,56 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     if let Some(sample) = run.twice_first {
         println!("dst: each seed ran once, and only the first {sample} and each seed RED.md names ran twice");
     }
+    if let Some(reuse) = &reuse
+        && ok
+        && finished
+    {
+        let text: String = lines.iter().map(|line| line.write(now())).collect();
+        fs::create_dir_all(reuse.file.parent().unwrap_or(&state)).ok();
+        fs::write(&reuse.file, format!("{commit}\n{text}")).ok();
+    }
     // Which seed a run stops at is a race, and any assertion is an answer: the crash beside it is no less wrong.
     if crashed && !(run.stop_at_red && assertion) {
         return Err("a scenario crashed instead of finishing or failing an assertion".to_string());
     }
     Ok(ok)
+}
+
+/// Where a binary's pass on these seeds is kept, and that pass, if there is one: the commit and its lines.
+struct Reuse {
+    file: PathBuf,
+    passed: Option<(String, String)>,
+}
+
+/// The binary's bytes, the scenarios, and every seed each runs and repeats name a pass.
+fn passed_before(root: &Path, state: &Path, binary: &Path, scenarios: &[String], run: &SeedRun) -> Option<Reuse> {
+    let bytes = git(root, &["hash-object", "--no-filters", &binary.to_string_lossy()]).ok()?;
+    let mut text = format!(
+        "{bytes}\nfirst={} count={} twice={} twice_first={:?}\n",
+        run.first, run.count, run.twice, run.twice_first
+    );
+    for scenario in scenarios {
+        let reds: Vec<String> = run
+            .reds
+            .iter()
+            .filter(|(name, _)| name == scenario)
+            .map(|(_, seed)| seed.to_string())
+            .collect();
+        text.push_str(&format!("{scenario} {}\n", reds.join(",")));
+    }
+    let dir = state.join("dst-passed");
+    fs::create_dir_all(&dir).ok()?;
+    let key_file = dir.join(format!("key-{}", std::process::id()));
+    fs::write(&key_file, &text).ok()?;
+    let key = git(root, &["hash-object", "--no-filters", &key_file.to_string_lossy()]);
+    fs::remove_file(&key_file).ok();
+    let key = key.ok()?;
+    let file = dir.join(key);
+    let passed = fs::read_to_string(&file).ok().and_then(|kept| {
+        let (at, lines) = kept.split_once('\n')?;
+        Some((at.to_string(), lines.to_string()))
+    });
+    Some(Reuse { file, passed })
 }
 
 /// `i/n`, from 1, as the place in the list it starts from and how many shards there are.
@@ -545,6 +622,7 @@ fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &st
             assertion: Vec::new(),
             crash: Vec::new(),
             mismatch: Vec::new(),
+            why: Vec::new(),
         };
         for (_, seed, one) in done.iter().filter(|(of, ..)| *of == scenario.as_str()) {
             line.repeated = line.repeated.saturating_add(u64::from(run.repeats(scenario, *seed)));
@@ -554,6 +632,8 @@ fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &st
                 Outcome::Assertion(text) => {
                     say(format!("{scenario} seed {seed} trace {hash} FAILED: {text}"));
                     line.assertion.push(*seed);
+                    line.why
+                        .push(format!("scenario={scenario} seed={seed} assertion={text}"));
                     if clean_tree {
                         say(format!(
                             "  RED.md line: scenario={scenario} seed={seed} commit={commit} assertion={text}"
@@ -563,12 +643,16 @@ fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &st
                 Outcome::Crash(text) => {
                     say(format!("{scenario} seed {seed} CRASHED, which is not red: {text}"));
                     line.crash.push(*seed);
+                    line.why.push(format!("scenario={scenario} seed={seed} crash={text}"));
                 }
                 Outcome::Mismatch(a, b) => {
                     say(format!(
                         "{scenario} seed {seed} NOT DETERMINISTIC: trace {a} then trace {b}"
                     ));
                     line.mismatch.push(*seed);
+                    line.why.push(format!(
+                        "scenario={scenario} seed={seed} mismatch=trace {a} then trace {b}"
+                    ));
                 }
             }
         }
@@ -585,7 +669,26 @@ fn record(state: &Path, commit: &str, line: &DstLine) -> Result<()> {
         .append(true)
         .open(dir.join(commit))
         .map_err(|e| e.to_string())?;
-    file.write_all(line.write(now()).as_bytes()).map_err(|e| e.to_string())
+    file.write_all(line.write(now()).as_bytes())
+        .map_err(|e| e.to_string())?;
+    // What failed and why, one line each, in a directory of its own: the one above holds a line for each scenario, and
+    // nothing here is a result to read as one.
+    if line.why.is_empty() {
+        return Ok(());
+    }
+    let dir = state.join("dst-why");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(commit))
+        .map_err(|e| e.to_string())?;
+    let said: String = line
+        .why
+        .iter()
+        .map(|why| format!("{}\n", why.replace('\n', " ")))
+        .collect();
+    file.write_all(said.as_bytes()).map_err(|e| e.to_string())
 }
 
 // ---- what a sample still catches, on a program of its own ----

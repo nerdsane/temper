@@ -1,17 +1,20 @@
 //! covers = ["S-COMMIT-05"]
 //! route = "dst"
 //!
-//! Replay under a workload from the seed and the seed's faults, recovery included, with the second bundle deployed at
-//! a point the seed picks, so that some holders rebuild under a newer bundle what an older one stored, and timers
-//! armed under one fire under the other. Each restore and each node's view keeps [`Truth`]'s rules: a fire takes who
-//! it acts as and what it carries from the commit that armed it, under a cause of its own that names that commit, and
-//! what a read found is what the commits of every later restore stored, up to the position it names, with what none
-//! of them stored read as its declared default, one way, whichever bundle served it (L2-080, L2-081, L2-089). Once
-//! the faults end, each order is rebuilt twice more, so what the second bundle's machine read is held to a restore.
+//! Replay under a workload from the seed and the seed's faults, recovery included, with the second bundle deployed at a
+//! point the seed picks, through the app's control actor, each step of it one of the workload's requests, so that some
+//! holders rebuild under a newer bundle what an older one stored, and timers armed under one fire under the other. Each
+//! restore and each node's view keeps [`Truth`]'s rules: a fire takes who it acts as and what it carries from the
+//! commit that armed it, under a cause of its own that names that commit, and what a read found is what the commits of
+//! every later restore stored, up to the position it names, with what none of them stored read as its declared default,
+//! one way, whichever bundle served it (L2-080, L2-081, L2-089). Once the faults end, a deploy they left under way goes
+//! on to its answer, and each order is rebuilt twice more, so what the second bundle's machine read is held to a
+//! restore.
 //!
 //! Before the faults, one order arms a timer, so that a fire comes whatever the workload manages, and one is opened,
 //! shipped and left alone, so that what the first bundle stored meets the second bundle's machine with nothing written
 //! since, and the second bundle would end that move elsewhere.
+use super::shipping::both_bundles;
 use super::truth::{Run, Tally, Truth, over_runs, under_faults, write};
 use crate::Ending;
 use temper_sim::{Failure, Options, Schedule};
@@ -33,6 +36,7 @@ fn drive(run: &mut Run<Truth>) -> Result<(), Failure> {
     run.checks.draws_on_the_orders_too();
     run.checks.leaves_alone(KEPT);
     run.under_the_seeds_faults(STEPS)?;
+    run.deploy_goes_on()?;
     run.last_look()?;
     run.rebuilt_twice()
 }
@@ -60,6 +64,7 @@ fn deploying(seed: u64) -> Truth {
 pub fn run(seed: u64) -> Ending {
     let options = Options {
         steps: STEPS,
+        bundle: Some(both_bundles()),
         ..under_faults()
     };
     over_runs(seed, RUNS, &options, deploying, drive, enough)
