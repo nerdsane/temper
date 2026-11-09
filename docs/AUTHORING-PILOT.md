@@ -20,22 +20,22 @@ Can a fresh agent write a v2 app from a plain description? What follows is what 
 | leave+rules | 13, 0 of 3 | 5, 3 of 3 |
 | orders+rules | 13, 0 of 3 | 2, 3 of 3 |
 
-Five of those six sessions got through the skin in 5 to 10 tries, reached the rules' step, and spent the rest of their 12 tries on the same refusal. The rules are as plain as "an order's total is never below 0", and the record says `explored to depth 4: 218 states, 15000 moves tried; cvc5 0 z3 0 checker 0; ran out of states per rule`. No solver is asked once the search runs out (`crates/temper-admission/src/rules.rs`), and nothing the author reads says what to do about it, so the sessions tried changes that could not help. The sixth session never got past `FieldOfNoRecord`.
+Five of those six sessions got through the skin in 5 to 10 tries, reached the rules' step, and spent the rest of their 12 tries there. The rules are as plain as "an order's total is never below 0", and the record says `explored to depth 4: 218 states, 15000 moves tried; cvc5 0 z3 0 checker 0; ran out of states per rule`. No solver is asked once the search runs out (`crates/temper-admission/src/rules.rs`), and nothing the author reads says what to do about it, so the sessions kept changing their rules and their moves, with no change in what they were told. The sixth session never got past `FieldOfNoRecord`.
 
-**Sesh's to decide**, as G-44 asks when agents fail far more in Quint. Whether B-04's budgets are the ones to keep is already his, in `promises/held.txt`: this is what they come to for an agent writing a small app. The first set says the language can be written. The second says that an app of about ten moves with an integer input and one simple rule can't be admitted today.
+**Sesh's to decide**, as G-44 asks when agents fail far more in Quint. Whether B-04's budgets are the ones to keep is already his, in `promises/held.txt`: this is what they come to for an agent writing a small app. The first set says the language can be written. The second says that apps of 9 to 13 moves, with two simple rules each, were not admitted in any of these sessions, while a 4-move app with two was, in all of them.
 
 ## What cost tries
 
 Refused tries over every Quint session, by the reason admission gave.
 
-| Reason | Without rules | With rules | What happened |
+| Reason | Without rules | With rules | What was written |
 |---|---|---|---|
 | out of states per rule | | 24 | Above |
-| `FieldOfNoRecord` | 14 | 7 | A field read in a lambda over a list or map of records, in `foldl` or `select`. Sessions took up to 7 tries, and the two that failed in the first set ended here |
-| `UnknownName` | 12 | 14 | Mostly the value a timer arms, `DoEscalate(Nothing)`: the library says `input: a` and the small app has no timer, so sessions guessed `Escalate`, `Do_escalate`, `AutoCancel` |
-| `LabelsDiffer` | 8 | 9 | It names nothing, only a line and a column, and one session spent 7 tries on it |
-| `Parse` | 6 | 5 | Mostly writing `{ a: 1 }` where the form wants otherwise, or a qualified name |
-| `UnknownType` | 5 | 5 | A record's id type, and a status used as a type |
+| `FieldOfNoRecord` | 14 | 7 | `l.quantity`, a field of a lambda's parameter over a list of records, in `foldl` or `select`. A session took up to 6 tries in a row, and the two that failed in the first set ended here, and both had tried child records on the way |
+| `UnknownName` | 12 | 14 | Mostly the value a timer arms, `DoExpire(Nothing)`: the library says `input: a`, and the small app has no timer, so sessions guessed `Expire`, `AutoCancel`, `Do_auto_cancel` |
+| `LabelsDiffer` | 8 | 9 | `input: Nothing` for the same, among others. It names nothing, only a line and a column, and one session spent 8 tries on it |
+| `Parse` | 6 | 5 | `(acc: int, l: Line) => ...`, a lambda's parameter with a type, and `type Msg = line_record::Do` |
+| `UnknownType` | 5 | 5 | `type Status = Open`, one status written with no leading bar, and a child's id type |
 
 v1's sessions lost theirs to TOML its parser refused and, with several entities, to dropped reactions.
 
@@ -49,7 +49,7 @@ v1's sessions lost theirs to TOML its parser refused and, with several entities,
 | What a TOML session is told | v1's `skills/temper-developer/SKILL.md` and `docs/predicates.md`, the specs of its `weather-tracker` reference app, one Cedar policy, and the description |
 | Each try | Quint: the real generator (`checks/authoring-pilot/fill.rs`), then the real `target/debug/temper-admission` with its pinned tools, on a workspace, at `cdc3181c` for the first set and `db2395c9` for the second. TOML: v1's real `temper verify`, with what it said going back word for word |
 | v1 | arni-labs/temper at `79fae031`, its `temper-cli` built for release on the laptop: `ws-run` sends only v2's code to a workspace, so v1's binary runs here, against `~/.local/opt/z3-4.15.4.0` |
-| The apps | Three of my writing, `checks/authoring-pilot/apps/*/description.txt` and `must-hold.txt`, in the shape of v1's public `oncall` and `ecommerce` apps and a request with a cross-record approval. They are not UniKon's. The corpus is private and stays off the gate's machines, and the plant runs there |
+| The apps | Three of my writing, `checks/authoring-pilot/apps/*/description.txt` and `must-hold.txt`, after v1's `oncall` and `ecommerce` reference apps, and a leave request with a message between two records. They are not UniKon's: that corpus is private and stays off the gate's machines, and this check and its plant run there, so SPEC's "three corpus apps" is read here as three in the corpus's shape |
 | A try's count | One reply holding the app is one try. 12 tries, and a session that used them up counts as 13 |
 | A share with no module | Moves that call no module, of all moves in the passing bundle. It is 100% everywhere, and it can't yet be less: the gate refuses a bundle naming a module, and `temper verify` refuses a module with no compiled file, which a session with no tools can't make. So this says nothing yet |
 
@@ -57,8 +57,8 @@ Sessions' transcripts stay on the laptop, under `~/.cache/temper-authoring-pilot
 
 ## What a pass does not say
 
-- **Nobody read the apps against their descriptions.** A pass says the gate took a bundle, and not that the app does what was asked. I read one Quint app, a `pages`, and it looked right. No app was run.
-- **Orders' two sides are not the same app.** v1's sessions kept a line as a counter and a total, since a v1 entity has no child records, and were passing in 2 tries; the description's "a line belongs to its order" isn't something `temper verify` looks for. The Quint session that passed kept lines as maps on the order, and no Quint session that passed used child records.
+- **No check holds an app to its description.** A pass says the gate took a bundle, and not that the app does what was asked. I read the three pilot bundles against theirs and they look right, by one reader who wrote the descriptions, and `orders` keys its lines by product name, so two lines of one product are one. No app was run, on a node or anywhere.
+- **Orders' two sides are not the same app.** The one v1 app I read keeps no line at all, only a count and a total the caller works out, and it passed on its first try: `temper verify` doesn't look for "a line belongs to its order". The Quint session that passed kept lines as maps on the order, and no Quint session that passed used child records.
 - **The first set has no rule in it.** It measures the language and the policy, not writing a rule.
 - **The classes are not comparable across skins,** since each skin's are its own tool's. A class's count compares a skin with its own earlier runs.
 
