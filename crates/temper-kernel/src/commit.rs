@@ -2163,9 +2163,7 @@ impl MoveMachine {
             self.table = table;
             // What its host would load at its start is what it was started with, and the node has read past that.
             self.bundle_of = None;
-            if let (Some(under), RunningScope::Actor(actor)) = (&mut self.door, running) {
-                under.door = Box::new(doors.door_of(self.table.app(), &actor.app()));
-            }
+            let _ = (doors, running);
         }
         self.serving = serving;
     }
