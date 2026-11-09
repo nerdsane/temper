@@ -19,6 +19,7 @@ use temper_check::obligation::{Asking, NoQuestion, obligations_of};
 use temper_ir::kinds::App;
 use temper_ir::limits::{Count, DESTINATION_DEADLINE_CEILING};
 use temper_ir::verdict_record::RuleOutcome;
+use temper_step::TransitionTable;
 use temper_step::terms::Terms;
 
 use crate::compare::Log;
@@ -27,6 +28,7 @@ const LAMPS: &str = "checks/explorer/gate_apps/lamps.qnt";
 const ALL_PROVEN: &str = "checks/explorer/gate_apps/all_proven.qnt";
 const EVERY_OPERATOR: &str = "checks/explorer/gate_apps/every_operator.qnt";
 const COUNTER: &str = "checks/admission-binary/app.qnt";
+const TALLIES: &str = "scenarios/kernel/quint-apps/texts/tallies.qnt";
 const REGISTRY: &str = "checks/kernel-generic/registry/registry.qnt";
 const FORMS: &str = "checks/quint-skin/forms/forms.qnt";
 const SHOP: &str = "checks/quint-skin/shop";
@@ -111,11 +113,21 @@ fn each_rule_ends_as_written(tools: &Tools, log: &mut Log) -> Result<(), String>
             format!("{rule} gets the verdict {} and it got {found:?}", outcome.word()),
         );
     }
-    log.check(judged.defect.is_none(), format!("no defect in the search: {:?}", judged.defect));
-    for rule in judged.rules.iter().filter(|one| one.verdict.outcome == RuleOutcome::RejectedFalse) {
+    log.check(
+        judged.defect.is_none(),
+        format!("no defect in the search: {:?}", judged.defect),
+    );
+    for rule in judged
+        .rules
+        .iter()
+        .filter(|one| one.verdict.outcome == RuleOutcome::RejectedFalse)
+    {
         log.check(
             rule.spent.cvc5 == 0 && rule.spent.z3 == 0 && rule.spent.steps == 0,
-            format!("{}: a run settles a rule, and no solver is asked: {:?}", rule.verdict.rule, rule.spent),
+            format!(
+                "{}: a run settles a rule, and no solver is asked: {:?}",
+                rule.verdict.rule, rule.spent
+            ),
         );
     }
     let calibrated = ProofBudget::CALIBRATED;
@@ -159,7 +171,10 @@ fn names_a_solver_keeps_are_renamed(log: &mut Log) -> Result<(), String> {
                 .collect();
             log.check(
                 !kept.iter().any(|name| words.contains(name)),
-                format!("{}: no name of the app stands bare in its question", obligation.rule.as_str()),
+                format!(
+                    "{}: no name of the app stands bare in its question",
+                    obligation.rule.as_str()
+                ),
             );
         }
     }
@@ -171,20 +186,24 @@ fn names_a_solver_keeps_are_renamed(log: &mut Log) -> Result<(), String> {
     Ok(())
 }
 
-/// A rule the search can't finish says so, by the budget, and it is not proven however easy its proof.
+/// A rule the search can't finish says so, by the budget, and goes on to a proof: the checker's acceptance is what
+/// makes it proven, however far its search got.
 fn a_search_past_its_budget_says_so(tools: &Tools, log: &mut Log) -> Result<(), String> {
     let judged = judge(COUNTER, tools)?;
     let rule = judged.rules.first().ok_or("the counter has a rule")?;
     log.check(
-        rule.verdict.outcome == RuleOutcome::RejectedNotYetProven
+        rule.verdict.outcome == RuleOutcome::Proven
             && rule.ran_out.as_deref() == Some(&BudgetKind::StatesPerRule.to_string()),
         format!(
-            "a count with no bound runs out of a rule's states and says so: {} {:?}",
+            "a count with no bound runs out of a rule's states and says so, and a proof makes it proven: {} {:?}",
             rule.verdict.outcome.word(),
             rule.ran_out
         ),
     );
-    log.check(judged.asked == 0, "and no solver is asked, since a search cut off leaves nothing a proof can admit");
+    log.check(
+        judged.asked > 0,
+        "and a solver is asked, since a search cut off says nothing of the rule",
+    );
     let app = app_of(COUNTER)?;
     let proofs: Vec<RuleQuestions> = questions_of(&app, Asking::OnePerRule)
         .into_iter()
@@ -217,8 +236,72 @@ fn a_search_past_its_budget_says_so(tools: &Tools, log: &mut Log) -> Result<(), 
         "a search stopped short names what stopped it, on an app whose rule is true",
     );
     log.check(
-        !judged.rules.iter().any(|rule| rule.verdict.outcome == RuleOutcome::Proven),
-        "and nothing a search cut off is called proven",
+        judged
+            .rules
+            .iter()
+            .all(|rule| rule.verdict.outcome == RuleOutcome::Proven),
+        "and a proof the checker accepted is enough, however far its search got",
+    );
+    // What makes that safe: a rule a whole search shows false has no such proof, so one stopped short of its run reads
+    // as unproved, and never as proven.
+    let whole = judge(LAMPS, tools)?;
+    let cut_short = judge_rules_under(
+        &app_of(LAMPS)?,
+        tools,
+        &mut ProofStore::default(),
+        &narrow,
+        &ProofBudget::CALIBRATED,
+    )
+    .map_err(|failure| format!("{failure:?}"))?;
+    let false_rules: Vec<&str> = whole
+        .rules
+        .iter()
+        .filter(|rule| rule.verdict.outcome == RuleOutcome::RejectedFalse)
+        .map(|rule| rule.verdict.rule.as_str())
+        .collect();
+    log.check(
+        false_rules.len() == 3
+            && false_rules
+                .iter()
+                .all(|rule| outcome_of(&cut_short, rule).is_some_and(|one| one != RuleOutcome::Proven)),
+        format!("no rule a whole search shows false is proven with its search cut short: {false_rules:?}"),
+    );
+    Ok(())
+}
+
+/// A rule inside one actor that its search stopped short of, with no proof, is runtime-enforced, so the check it
+/// generates is all that stands in the way. `a_stopped_rule_refuses_every_move` holds that on the real machine. The same
+/// app is what it runs: here is what the real search and the real solvers make of it, which that scenario can't ask.
+fn a_rule_stopped_short_is_runtime_enforced(tools: &Tools, log: &mut Log) -> Result<(), String> {
+    let judged = judge(TALLIES, tools)?;
+    log.check(
+        judged.defect.is_none(),
+        format!("a feeder's message, with a path for how it ends, is no defect: {:?}", judged.defect),
+    );
+    log.check(
+        judged.rules.len() == 2
+            && judged.rules.iter().all(|rule| {
+                rule.verdict.outcome == RuleOutcome::RuntimeEnforced
+                    && rule.ran_out.as_deref() == Some(&BudgetKind::StatesPerRule.to_string())
+            }),
+        format!(
+            "a rule false past its search's budget, with no proof, is runtime-enforced: {:?}",
+            judged
+                .rules
+                .iter()
+                .map(|rule| (rule.verdict.outcome.word(), rule.ran_out.clone()))
+                .collect::<Vec<_>>()
+        ),
+    );
+    let table = TransitionTable::new(app_of(TALLIES)?);
+    log.check(
+        judged.rules.iter().all(|rule| {
+            table
+                .checks()
+                .iter()
+                .any(|check| check.rule().as_str() == rule.verdict.rule)
+        }),
+        "and each generates its check, which every move runs",
     );
     Ok(())
 }
@@ -249,7 +332,10 @@ fn a_stored_proof_goes_with_its_obligation(tools: &Tools, log: &mut Log) -> Resu
     let after = judge_rules(&other.ir, tools, &mut store).map_err(|failure| format!("{failure:?}"))?;
     log.check(
         after.asked == 1 && after.reused == 0,
-        format!("a move that changed is another obligation: asked {}, reused {}", after.asked, after.reused),
+        format!(
+            "a move that changed is another obligation: asked {}, reused {}",
+            after.asked, after.reused
+        ),
     );
     Ok(())
 }
@@ -261,30 +347,50 @@ fn the_gate_writes_each_verdict(tools: &Tools, log: &mut Log) -> Result<(), Stri
     let again = verdict_with(spec.as_bytes(), Vec::new(), tools);
     log.check(first == again, "the same bundle gets the same record");
     log.check(
-        first
-            .rules
-            .iter()
-            .all(|rule| rule.outcome == RuleOutcome::Proven)
-            && !first.rules.is_empty(),
+        first.rules.iter().all(|rule| rule.outcome == RuleOutcome::Proven) && !first.rules.is_empty(),
         format!("every rule of it is proven: {:?}", first.rules),
     );
+    // The evolution check runs on a first version and names what it compared, and the vacuity and seed checks have not
+    // landed: Sesh lets a first version with rules and no modules be admitted with that step named as not run (decision
+    // 115), and no other.
     log.check(
-        !first.is_admitting(),
-        "and it is not admitted while a step after it has not landed",
+        first.is_admitting() && first.refused_at.is_none(),
+        format!("and it is admitted, a first version with no module: {:?}", first.refused_at),
     );
-    let after_the_rules: Vec<String> = STEPS.iter().skip_while(|step| **step != "the evolution check against stored records").map(ToString::to_string).collect();
+    let not_landed: Vec<String> = STEPS
+        .iter()
+        .skip_while(|step| **step != "the vacuity and seed checks")
+        .map(ToString::to_string)
+        .collect();
     log.check(
-        first.basis.steps_not_run == after_the_rules && !after_the_rules.is_empty(),
-        format!("its basis names each step after this one as not run: {:?}", first.basis.steps_not_run),
+        first.basis.steps_not_run == not_landed && not_landed.len() == 1,
+        format!(
+            "its basis names the vacuity and seed checks as not run, and no other step: {:?}",
+            first.basis.steps_not_run
+        ),
+    );
+    log.check(
+        first.basis.bounds.iter().any(|bound| {
+            bound.starts_with("the evolution check against stored records: a first version")
+                && bound.contains("read at no log position")
+        }),
+        format!("its basis says what the evolution check compared: {:?}", first.basis.bounds),
     );
     let lamps = spec_of(LAMPS)?;
     let record = verdict_with(lamps.as_bytes(), Vec::new(), tools);
     log.check(
-        record.refused_at.as_deref().is_some_and(|step| step.starts_with("a verdict for every rule: rejected")),
+        record
+            .refused_at
+            .as_deref()
+            .is_some_and(|step| step.starts_with("a verdict for every rule: rejected")),
         format!("a rejected rule refuses at this step, by name: {:?}", record.refused_at),
     );
     log.check(
-        record.basis.bounds.iter().any(|bound| bound.contains("explored to depth")),
+        record
+            .basis
+            .bounds
+            .iter()
+            .any(|bound| bound.contains("explored to depth")),
         "and a basis says how far each search went",
     );
     let no_solvers = Tools {
@@ -294,7 +400,10 @@ fn the_gate_writes_each_verdict(tools: &Tools, log: &mut Log) -> Result<(), Stri
     };
     let cant = verdict_with(spec.as_bytes(), Vec::new(), &no_solvers);
     log.check(
-        cant.refused_at.as_deref().is_some_and(|step| step.starts_with("a verdict for every rule")) && !cant.is_admitting(),
+        cant.refused_at
+            .as_deref()
+            .is_some_and(|step| step.starts_with("a verdict for every rule"))
+            && !cant.is_admitting(),
         format!("a step that can't run counts as failed: {:?}", cant.refused_at),
     );
     Ok(())
@@ -368,13 +477,17 @@ fn the_sides_of_the_step_agree(tools: &Tools, log: &mut Log) -> Result<(), Strin
         let step = AppOnTheStep::new(app.clone());
         let report = explore_app(&step, &Budget::CALIBRATED);
         let same_report = explore_rules(&app, &Budget::CALIBRATED);
-        log.check(report == same_report, format!("{path}: the gate's search is the explorer's, the same each time"));
+        log.check(
+            report == same_report,
+            format!("{path}: the gate's search is the explorer's, the same each time"),
+        );
         let proofs: Vec<RuleQuestions> = questions_of(&app, Asking::OnePerRule)
             .into_iter()
             .filter(|(_, why)| why.is_none())
             .map(|(question, _)| question)
             .collect();
-        let proved = prove_app(tools, &proofs, &open, &mut ProofStore::default()).map_err(|failure| format!("{failure:?}"))?;
+        let proved =
+            prove_app(tools, &proofs, &open, &mut ProofStore::default()).map_err(|failure| format!("{failure:?}"))?;
         for searched in &report.rules {
             if !matches!(searched.ending, Ending::Broken(_)) {
                 continue;
@@ -384,7 +497,10 @@ fn the_sides_of_the_step_agree(tools: &Tools, log: &mut Log) -> Result<(), Strin
                 .rules
                 .iter()
                 .any(|rule| rule.rule == name && matches!(rule.outcome, ProofOutcome::Accepted(_)));
-            log.check(!accepted, format!("{path}: {name} has a run that breaks it and no proof of it stands"));
+            log.check(
+                !accepted,
+                format!("{path}: {name} has a run that breaks it and no proof of it stands"),
+            );
         }
     }
     Ok(())
@@ -407,7 +523,10 @@ fn what_has_no_form_is_never_proven(tools: &Tools, log: &mut Log) -> Result<(), 
     let judged = judge(EVERY_OPERATOR, tools)?;
     log.check(
         outcome_of(&judged, "note_is_read") != Some(RuleOutcome::Proven),
-        format!("a rule with no question is not proven: {:?}", outcome_of(&judged, "note_is_read")),
+        format!(
+            "a rule with no question is not proven: {:?}",
+            outcome_of(&judged, "note_is_read")
+        ),
     );
     Ok(())
 }
@@ -417,6 +536,7 @@ pub fn run(tools: &Tools, log: &mut Log) -> Result<(), String> {
     each_rule_ends_as_written(tools, log)?;
     names_a_solver_keeps_are_renamed(log)?;
     a_search_past_its_budget_says_so(tools, log)?;
+    a_rule_stopped_short_is_runtime_enforced(tools, log)?;
     a_stored_proof_goes_with_its_obligation(tools, log)?;
     the_gate_writes_each_verdict(tools, log)?;
     the_sides_of_the_step_agree(tools, log)

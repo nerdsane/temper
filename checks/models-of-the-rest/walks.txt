@@ -5,3 +5,4 @@
 # docs/MODELS.md counts the rules walked from here.
 board-tie | board | only_an_admitted_bundle_deploys a_deploy_commits_only_from_its_parent a_start_with_no_end_ends_unknown
 platform-tie | platform | a_pair_is_claimed_from_the_clusters_log a_decision_names_what_it_read an_id_is_never_reused a_first_start_records_once a_vault_key_is_written_by_compare_and_set
+grants-tie | grants | only_an_owner_changes_the_owners no_kernel_rule_keys_on_a_role_called_owner the_last_owner_is_never_taken the_platform_records_an_owner_only_then a_role_is_given_only_by_who_may_give_it a_node_keeps_the_newest_it_heard

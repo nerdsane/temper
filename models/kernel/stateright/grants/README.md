@@ -48,7 +48,9 @@ An early draft let a read begun before a lease was lost renew that lease: its po
 
 ## How the code is tied
 
-`crates/temper-kernel/src/control.rs` on the `grants-and-owners` unit's branch holds the same moves: `grants_in`, `owners_in`, `give`, `take`, `record_owner`, `owner_erased`, `accept_diff`, `ask_decision`, and `crates/temper-kernel/src/grants.rs` holds `FollowedGrants`, whose `heard` is `a_node_keeps_the_newest_it_heard`. `approvals` is its own unit. Scenarios named for those rows hold them on the real machine as each lands. No check walks this model against that code. `docs/MODELS.md` says the same for each model.
+`models/grants-tie` compiles this model's own source and walks it against the code on `main`, in `checks/79-models-of-the-rest`: the control actor's `give`, `take`, `record_owner` and `ask_decision` in `crates/temper-kernel/src/control.rs`, read back by `owners_in`, `grants_in` and `pending_decisions`, and `FollowedGrants` in `crates/temper-kernel/src/grants.rs`, whose `heard` is `a_node_keeps_the_newest_it_heard`. It holds the code to six rules: `only_an_owner_changes_the_owners`, `no_kernel_rule_keys_on_a_role_called_owner`, `the_last_owner_is_never_taken`, `the_platform_records_an_owner_only_then`, `a_role_is_given_only_by_who_may_give_it` and `a_node_keeps_the_newest_it_heard`. Each taken out of this model, and each guard taken out of the code, fails it. Its README says what it doesn't reach and why.
+
+Of the other 13, 12 stand on code that isn't on `main`: `owner_erased` and `accept_diff` are on `work/grants-route` (`docs/NOT-WIRED.md`), nothing answers a pending decision yet and `approvals` is its own unit, no grant is a link's yet, and the barrier and a node's lease are `cluster-and-barrier`'s. The 13th, `only_what_is_in_the_log_decides`, is the host's fence at the reply, which no guard of ours makes. No scenario names a rule of this model. `docs/MODELS.md` says the same for each model.
 
 ## Runs
 
