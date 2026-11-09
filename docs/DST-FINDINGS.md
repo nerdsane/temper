@@ -455,6 +455,14 @@ This record starts from what was written down by 9 November, so some details are
 
 # Part 2: bugs in the DST harness itself
 
+## 73. The simulator's node asks its grants again only on a clock, where a real node asks on each control commit
+
+- **Scenario:** `a_role_given_lets_its_first_move_through` seeds 0 to 4, red on main: "Zoe holds the filer role, and her File on filed-814 at the door was told Refused { reason: PolicyRefused }" at b5e932b4. The trace has moved since its red at a8f6680d, since the door now reads the node's own life (`Cluster::given_of`).
+- **Found at:** b5e932b4, on `work/deploy-board`.
+- **Wrong:** `temper-serve`'s `follow_grants` asks an app's control actor for its grants again on each commit of it that the node confirms. The simulator's grants turn (`a_grants_turn_on_each_node`) asks only on `FollowedGrants::next_ask`, once `GRANTS_ASK_AGAIN` has passed, so at the door a role given since is read under the grants from before it. The simulator's start and grants turns are a copy of what serve does, as are `LearnedGrants` in both, which follow the grants of an app a node found in its store as it ran.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs`. A fix that asks again on each confirmed control commit was written (e5c89821, on `work/deploy-board`) and not landed, since it grows the copy. dst-fix-prod is replacing the copy with serve's own shell, and this goes with it.
+- **Fixed:** open, until the simulator's node runs serve's grants code.
+
 ## 66. The scenarios of unique keys and of the route never went through a node's door
 
 - **Scenario:** every scenario in `scenarios/kernel/unique-key-claims` and `scenarios/read/real-app-inputs`.
