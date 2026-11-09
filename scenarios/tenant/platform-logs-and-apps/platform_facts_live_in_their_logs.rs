@@ -26,6 +26,9 @@ const NODE: &str = "node-4";
 const FIRST_ISSUER: &str = "https://operator.example/first";
 const AN_IDENTITY: &str = "ann-principal";
 
+/// What happens to a log's holder before a look at what the log still holds.
+type Look = fn(&mut Script, &str) -> Result<(), Stop>;
+
 /// The cluster's log: the platform issuer once, node joins, tenants and claims.
 fn cluster_facts(script: &mut Script) -> Result<(), Stop> {
     let issuer = input([(field::ISSUER, text(FIRST_ISSUER)), (field::KEYS, keys(1))]);
@@ -215,7 +218,7 @@ fn tenant_facts(script: &mut Script, tenant: &TenantMade) -> Result<(), Stop> {
         }
         Ok(())
     };
-    let looks: [fn(&mut Script, &str) -> Result<(), Stop>; 3] = [
+    let looks: [Look; 3] = [
         |script, log| script.holder_dies(log),
         |script, log| script.holder_stalls(log),
         |script, _| script.every_node_dies(),
