@@ -11,7 +11,6 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::task::Context;
 
 use temper_egress::door::EgressDoor;
@@ -28,8 +27,10 @@ pub type Asking<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>, AskFailed>> + 
 /// A wait still under way.
 pub type Waiting<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 
-/// What a node's outside work needs of the node it runs on, past the door. Each is at the I/O boundary.
+/// What a node's outside work needs of the node it runs on. Each is at the I/O boundary.
 pub trait NodeSeam: Send + Sync {
+    /// The door its calls go out by.
+    fn door(&self) -> &EgressDoor;
     /// Asks any actor, held here or not, through the transaction, and gets its reply past the gate (section 0's way
     /// for a node-local task to ask).
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a>;
@@ -46,24 +47,22 @@ struct Going {
 }
 
 /// A node's outside work. It dies with its node, and what its passes left in the logs is what the next one reads.
-pub struct NodeWork {
-    seam: Arc<dyn NodeSeam>,
-    door: Arc<EgressDoor>,
+pub struct NodeWork<S> {
+    seam: S,
     going: BTreeMap<String, Going>,
 }
 
-impl NodeWork {
-    pub fn new(seam: Arc<dyn NodeSeam>, door: Arc<EgressDoor>) -> Self {
+impl<S: NodeSeam + Clone + 'static> NodeWork<S> {
+    pub fn new(seam: S) -> Self {
         Self {
             seam,
-            door,
             going: BTreeMap::new(),
         }
     }
 
     fn pass_of(&self, actor: &str, epoch: u64) -> Pin<Box<dyn Future<Output = ()> + Send>> {
-        let (seam, door, actor) = (self.seam.clone(), self.door.clone(), actor.to_owned());
-        Box::pin(async move { one_pass(&*seam, &door, &actor, epoch).await })
+        let (seam, actor) = (self.seam.clone(), actor.to_owned());
+        Box::pin(async move { one_pass(&seam, seam.door(), &actor, epoch).await })
     }
 
     /// A commit of this actor, which this node holds under this epoch, is confirmed (section 0's way for a node-local
