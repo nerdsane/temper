@@ -88,7 +88,8 @@ impl HeldBundle {
 
 /// The `App` these stored bytes are, through the IR's one decoder (S-EVOLVE-08).
 fn read_stored(stored: &[u8]) -> Result<App, BundleUnreadable> {
-    from_ir_bytes(stored, DepthLeft::of(RECURSION)).map_err(|_| BundleUnreadable::Malformed)
+    from_ir_bytes::<App>(stored, DepthLeft::of(RECURSION)).map_err(|_| BundleUnreadable::Malformed)?;
+    Err(BundleUnreadable::Malformed)
 }
 
 /// The bundles one node holds, one for each app it serves, each reached only through the handle of its app.
