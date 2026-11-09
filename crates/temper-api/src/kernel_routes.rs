@@ -37,7 +37,7 @@ impl KernelRoute {
     }
 }
 
-use crate::described::WAIT_HEADER;
+use crate::described::BUDGET_HEADER;
 pub use crate::described::{VAULT_EXPECTED_HEADER, VAULT_USER_HEADER};
 use crate::query::CHECK_ONLY;
 
@@ -94,7 +94,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         takes_key: true,
         body: RouteBody::Bytes,
         options: &[CHECK_ONLY],
-        headers: &[WAIT_HEADER],
+        headers: &[BUDGET_HEADER],
         outcomes: &[
             "bundle",
             "admission_running",
