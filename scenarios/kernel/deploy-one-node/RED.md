@@ -28,6 +28,18 @@ These lines hold only while `main.rs` stays as it is at that commit up to the fi
 
 These say less than each scenario holds. The body refuses everything, so eight of the nine stop at their first proposal, and the ninth at its first read of the pointer after a crash. No assertion past those has run, so a builder may find a script wrong and can say so.
 
+The nine ran again below, since `deploying.rs` changed. Main's verdict reader now takes a record only with a basis that holds its tools, its trusted base and what is not yet proven, so a scripted verdict gained those two lines, and no assertion changed. Those lines above also stopped applying when main changed `crates/temper-scenarios/src/workload.rs`.
+
+These go further than the lines above, each to an assertion its scenario is about, on the machine as it is built and with one behaviour taken out at a time. Each was taken with `temper-v2 dst <names> --seed 1` through `ws-run`, on a commit that exists only for it, and the commit after them restores the code exactly.
+
+With no move reading its app's pointer, what a deploy promises of the moves after it is what fails:
+
+scenario=moves_run_under_the_hash_their_position_named seed=1 commit=d4f04850b518020f4d27aa3c836cfca4ea643b67 assertion=transition 153: a move on t00000000000000000000000000000007-a00000000000000000000000000000001-first ran under bundle-first with the table of Some("bundle-first"), and it must run under bundle-second
+scenario=the_old_hash_serves_through_admission_and_the_flip seed=1 commit=d4f04850b518020f4d27aa3c836cfca4ea643b67 assertion=transition 457: a move on t00000000000000000000000000000007-a00000000000000000000000000000001-o0 ran under bundle-first with the table of Some("bundle-first"), and it must run under bundle-second
+scenario=a_deploy_survives_a_restart seed=1 commit=d4f04850b518020f4d27aa3c836cfca4ea643b67 assertion=transition 252: a move on t00000000000000000000000000000007-a00000000000000000000000000000001-old ran under bundle-first with the table of Some("bundle-first"), and it must run under bundle-second
+scenario=a_deploy_answers_after_moves_already_sent seed=1 commit=d4f04850b518020f4d27aa3c836cfca4ea643b67 assertion=transition 546: a caller heard of t00000000000000000000000000000007-a00000000000000000000000000000001-o1 at position 6 after the deploy at 2 was answered, and that move ran under position 0
+scenario=converted_records_move_by_their_own_commits seed=1 commit=d4f04850b518020f4d27aa3c836cfca4ea643b67 assertion=transition 175: a read of t00000000000000000000000000000007-a00000000000000000000000000000001-moved must see its label as converted, and it reads {Name("created"): Time(Time(Int { negative: false, magnitude: [] })), Name("label"): Text("plain"), Name("served_by"): Text("bundle-first"), Name("status"): Sum { variant: Name("Open"), payload: None }, Name("updated"): Time(Time(Int { negative: false, magnitude: [] }))}
+
 ## What the scenarios need of the machine
 
 - `MachineFrom<T>` is one machine for every actor. It tells a control actor from the others by the name the runtime holds it under, `t<tenant>-a<app>-control`, which reaches it through `runs_in`.
