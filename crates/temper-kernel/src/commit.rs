@@ -2221,7 +2221,9 @@ impl MoveMachine {
     fn may_hold(&self, declared: &Action, request: &MoveRequest, log: &LogSoFar) -> bool {
         self.own_name.as_deref().is_none_or(|me| {
             is_actor_of(me, self.table.app(), &declared.record, &request.record)
-                || log.wrote.contains_key(&(declared.record.clone(), request.record.clone()))
+                || log
+                    .wrote
+                    .contains_key(&(declared.record.clone(), request.record.clone()))
         })
     }
 
