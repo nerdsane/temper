@@ -21,6 +21,8 @@ use temperd_storage::node::IoId;
 const DELIVERY_CALLS: u64 = 1 << 63;
 /// The same for what a start hook asks of an app's control actor.
 const HOOK_CALLS: u64 = 1 << 62;
+/// The same for what carries a wake to the node that owns the actor. Nobody waits for it.
+const WAKE_CALLS: u64 = 1 << 61;
 
 #[derive(Clone, Debug)]
 pub enum Input {
@@ -115,6 +117,7 @@ pub struct Router {
     next_hook: u64,
     /// How long a start hook's read may take.
     hook_limit_ms: u64,
+    next_wake: u64,
     todo: VecDeque<Todo>,
     out: Vec<Output>,
 }
@@ -138,6 +141,7 @@ impl Router {
             next_delivery: 0,
             hooks: BTreeMap::new(),
             next_hook: 0,
+            next_wake: 0,
             hook_limit_ms: execution.hook_limit_ms,
             todo: VecDeque::new(),
             out: vec![],
@@ -297,6 +301,9 @@ impl Router {
                     .push_back(Todo::Engine(EngineInput::Receive(message)));
             }
             Effect::Finish { call, result } => {
+                if call & WAKE_CALLS != 0 {
+                    return;
+                }
                 if let Some(activation) = self.hooks.remove(&call) {
                     let pointer = match result {
                         Ok(bytes) => Ok((!bytes.is_empty()).then_some(bytes)),
@@ -360,6 +367,17 @@ impl Router {
                 self.todo.push_back(Todo::AskPointer {
                     call,
                     actor: control.clone(),
+                });
+            }
+            // A wake for an actor another node owns goes there as a message that only reads, so it
+            // takes a message's route and that node's load finds the timers due. If it is lost, the
+            // entry stays and a later scan sends the wake again.
+            EngineOutput::WakeMoved { actor, .. } => {
+                self.next_wake += 1;
+                self.todo.push_back(Todo::Deliver {
+                    call: WAKE_CALLS | self.next_wake,
+                    actor: actor.clone(),
+                    body: READ_POINTER.to_vec(),
                 });
             }
             EngineOutput::Owner(OwnerEffect::Stopped(_)) => {

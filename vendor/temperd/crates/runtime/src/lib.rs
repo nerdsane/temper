@@ -718,8 +718,8 @@ impl<A: Actor> Executor<A> {
             Output::Owner(temperd_ownership::Effect::HandedOff(activation)) => {
                 let _ = self.to_owner.send(Event::HandedOff(activation.actor));
             }
-            // A wake loops back: this node loads the actor itself, and a route from a refused load
-            // reaches nobody yet. The entry stays, so a later scan sends the wake again.
+            // A wake loops back: this node loads the actor itself, and if another node owns it the
+            // router sends it there. The entry stays, so a later scan sends the wake again.
             Output::Wake { actor, entry } => {
                 let _ = self.to_core.send(Msg::Input(Input::Wake { actor, entry }));
             }
