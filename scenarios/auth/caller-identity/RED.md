@@ -44,3 +44,9 @@ scenario=a_pair_is_bound_in_one_tenant seed=1 commit=e4cd92381dc6c2f55c0db2b7391
 scenario=platform_names_stay_out_of_tenant_reach seed=1 commit=e4cd92381dc6c2f55c0db2b7391786a8f2f615e9 assertion=an action named GenerateCedarPolicy should have been refused for naming the platform, and got Ok(())
 scenario=kinds_come_from_the_binding_alone seed=1 commit=e4cd92381dc6c2f55c0db2b7391786a8f2f615e9 assertion=bind_issuer on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "this move takes other inputs" }, read: [] }
 scenario=policy_sees_the_kind seed=1 commit=e4cd92381dc6c2f55c0db2b7391786a8f2f615e9 assertion=bind_issuer on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "this move takes other inputs" }, read: [] }
+
+## A verifier the kernel ships
+
+`platform_names_stay_out_of_tenant_reach` named a route's verifier `hmac_sha256`, and `SHIPPED_VERIFIERS` lists only `hmac`, so the loader refused the bundle it must admit. It now names `hmac`. Editing a scenario needs a new red, so the commit named below took out the refusal of a bundle that names the platform, and the scenario failed on its own assertion. The commit after this line puts the code back byte for byte.
+
+scenario=platform_names_stay_out_of_tenant_reach seed=0 commit=f31ef6bdf38cab301895718f9d97637412760852 assertion=an action named GenerateCedarPolicy should have been refused for naming the platform, and got Ok(())

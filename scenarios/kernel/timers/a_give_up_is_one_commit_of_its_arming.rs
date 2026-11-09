@@ -54,6 +54,7 @@ fn app() -> App {
         action("Soon", "Account", from(&["Active"]), vec![], vec![arm("soon", none())]),
         action("Soonest", "Account", from(&["Active"]), vec![], vec![]),
     ]);
+    app.policy = books::everyone_moves(&app.actions);
     app.timers.extend([
         timer("doom", "Account", DUE_IN_MS, "Fall"),
         timer("doom_too", "Account", DUE_IN_MS, "Fall"),

@@ -291,6 +291,7 @@ fn app() -> App {
     }
     app.actions
         .push(action("Everything", "Account", from(&["Active"]), effects, follow_ons));
+    app.policy = books::everyone_moves(&app.actions);
     app
 }
 

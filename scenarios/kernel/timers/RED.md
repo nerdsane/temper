@@ -87,3 +87,15 @@ scenario=log_with_a_live_arming_has_its_timer seed=0 commit=485191b8242aec18c771
 scenario=timer_out_of_retries_ends_in_a_journaled_give_up seed=0 commit=485191b8242aec18c771ac05a6ef7a563e48af83 assertion=transition 58499: 3 deliveries of doomed's timer failed, and in 14944010 ms no view of its log held a give-up
 scenario=actor_that_cannot_run_delays_only_its_own_timers seed=0 commit=485191b8242aec18c771ac05a6ef7a563e48af83 assertion=transition 1499: h1 was due at 30000 ms beside an actor the machine can't run, and at 330000 ms had not fired
 scenario=a_delivery_fires_only_a_live_due_arming seed=0 commit=485191b8242aec18c771ac05a6ef7a563e48af83 assertion=transition 170: the fire at 2 committed at Time(Int { negative: false, magnitude: [46, 224] }), before its arming's due time Time(Int { negative: false, magnitude: [117, 48] })
+
+## Under the door
+
+These two add actions to the books' app, and now give those actions `books::everyone_moves`' permits, so they run under a real default deny and each asserts what it did. Editing a scenario needs a new red, so the commit named below took out what each tests, on a tree with no door and main merged in. Each failed on its own assertion. The commit after these lines puts the code back byte for byte.
+
+A delivery before its time puts its timer back with no retries left.
+
+scenario=an_early_delivery_keeps_the_timers_retries seed=0 commit=f31ef6bdf38cab301895718f9d97637412760852 assertion=transition 420: a timer delivered early was given up after 2 runs in all, with 8 retries owed
+
+A give-up's commit leaves the host's record of it behind.
+
+scenario=a_give_up_is_one_commit_of_its_arming seed=0 commit=f31ef6bdf38cab301895718f9d97637412760852 assertion=transition 2174: the actor's commits hold the give-ups, and the host still keeps ["gave-up/doom", "gave-up/doom_too"]
