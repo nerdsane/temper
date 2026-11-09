@@ -31,6 +31,7 @@ try shelf "$authored"
 # A rule gets real verdicts, and admission stops a bundle with one at the step that has not landed, so it is tried and not served.
 [ -n "$with_rule" ] && try shelf-rules "$with_rule"
 try pages checks/authoring-pilot/apps/pages/spec.qnt
+try pages-readable docs/used-as-a-user/authoring-pilot/pages-readable.qnt
 
 # ---- the bucket, as checks/44-serve-runs and docs/FIRST-RUN.md make one ----
 (umask 077
@@ -171,28 +172,40 @@ call una POST "$(book nowhere)/App.borrow" '{}'
 call none GET "$(book dune)"
 call none POST "$(book dune)/App.borrow" '{}'
 
-echo "==== the pilot's bundle, pages ===="
+echo "==== the pilot's bundle, pages, and the same with a read statement added, as a second app ===="
 deploy pages "$base/apps/pages.qnt"
 pages=$app
+deploy pages-readable "$base/apps/pages-readable.qnt"
+readable=$app
 page() { echo "/apps/$pages/tdata/Page('$1')"; }
+rpage() { echo "/apps/$readable/tdata/Page('$1')"; }
 call una POST "$(page db)/App.raise" '{"service":"db","summary":"the database is down"}'
+call una POST "$(rpage db)/App.raise" '{"service":"db","summary":"the database is down"}'
 raised=$(date -u +%s)
-call agent POST "$(page web)/App.raise" '{"service":"web","summary":"the site is slow"}'
 call una GET "$(page db)"
+call una GET "$(rpage db)"
+call agent POST "$(page web)/App.raise" '{"service":"web","summary":"the site is slow"}'
 call agent POST "$(page web)/App.acknowledge" '{}'
-call una GET "$(page web)"
 call agent POST "$(page web)/App.resolve" '{"note":"an agent may not"}'
 call ben POST "$(page web)/App.resolve" '{"note":"not the handler"}'
 call una POST "$(page web)/App.resolve" '{"note":"restarted the web tier"}'
-call una GET "$(page web)"
+call una POST "$(page web)/App.acknowledge" '{}'
 call none POST "$(page db)/App.acknowledge" '{}'
-left=$((raised + escalation_wait - $(date -u +%s)))
-echo "\$ sleep $left   # page db was raised $escalation_wait s before the read below, and escalates after 300 s with nobody acknowledging"
-[ "$left" -gt 0 ] && sleep "$left"
-call una GET "$(page db)"
+call una POST "$(rpage db)/App.escalate" '{}'
+call platform POST "$(rpage db)/App.escalate" '{}'
+for at in $escalation_wait $((escalation_wait + 300)); do
+    left=$((raised + at - $(date -u +%s)))
+    echo "\$ sleep $left   # both pages db were raised $at s before the reads below; each escalates after 300 s with nobody acknowledging"
+    [ "$left" -gt 0 ] && sleep "$left"
+    call una GET "$(page db)"
+    call una GET "$(rpage db)"
+done
 call una POST "$(page db)/App.acknowledge" '{}'
-call una GET "$(page db)"
+call una POST "$(rpage db)/App.acknowledge" '{}'
+call una GET "$(rpage db)"
 
 echo "---- the node's log, serve: lines, ids shortened"
 sed 's/t[0-9a-f]\{32\}-a[0-9a-f]\{32\}-/t…-a…-/g; s/[0-9a-f]\{64\}/<hash>/g' "$base/out/node.log" | grep -E '^(serve|node):'
+echo "---- what the gate prints of the pilot's numbers"
+python3 -I checks/authoring-pilot/sessions.py report
 echo "run directory kept: $base"
