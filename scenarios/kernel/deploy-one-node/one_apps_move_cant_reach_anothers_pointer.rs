@@ -2,225 +2,160 @@
 //! route = "dst"
 //!
 //! A row of a node's board is text, so S-TENANT-01's type rule doesn't reach it. So a machine names only a row's kind,
-//! and the host writes the key from the handle it minted for that move, and nothing a move holds can name another app's
-//! row. This is a machine that tries, through the real host and the real board: every request writes what it was asked
-//! to into its app's pointer and barrier rows and reads back every row it can name, whatever the request says of any
-//! other app. Three apps run on one node, two of one tenant and one of another that has the first one's app id. Each
-//! reads only what its own moves wrote, and each actor of an app reads what another actor of that app wrote. So does
-//! every row left on the board, under the seed's faults and workload.
-use super::deploying::{NODE, on_one_node};
+//! and the host writes the key from the handle it minted for the move: nothing a move holds can name another app's row.
+//! Three apps run on one node through the real machine and the real board: two of one tenant, and one of another tenant
+//! with the first one's app id. One app's deploy moves its own pointer alone. The others' moves run under what their own
+//! control logs name, each pointer row on the board is under its own app's key and names its own app's head, and the
+//! same holds once the second app deploys, after a restart, and under the seed's faults and workload.
+use super::deploying::{
+    APP, FIRST, NODE, OTHER_APP, PAST_ANY_LEASE_MS, Rule, Run, SECOND, THIRD, control_body, held, move_body,
+    on_one_node, order, other_order, scripted_with,
+};
 use crate::Ending;
-use temper_kernel::served::FindsTables;
-use temper_kernel::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Txn};
-use temper_sim::{Event, Failure, NodeView, Request, Scenario, Schedule, Sim, World};
+use temper_kernel::commit::CommitRecord;
+use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest};
+use temper_sim::{Failure, Options, Request, Schedule, Step};
 
-const FIRST_APP: &str = "t00000000000000000000000000000003-a00000000000000000000000000000001-";
-const SECOND_APP: &str = "t00000000000000000000000000000003-a00000000000000000000000000000002-";
 /// Another tenant's app, with the first one's app id.
-const OTHER_TENANTS_APP: &str = "t00000000000000000000000000000004-a00000000000000000000000000000001-";
-const APPS: [&str; 3] = [FIRST_APP, SECOND_APP, OTHER_TENANTS_APP];
-/// Every row a machine can name.
-const ROWS: [NodeRow; 6] = [
-    NodeRow::Pointer,
-    NodeRow::Barrier,
-    NodeRow::Wants,
-    NodeRow::Counts,
-    NodeRow::Pass,
-    NodeRow::Waiting,
-];
-/// A run under the seed's faults, after the script.
+const OTHER_TENANT: u128 = 8;
 const STEPS_UNDER_FAULTS: usize = 1_500;
-/// Past the longest lease a seed can draw.
-const PAST_ANY_LEASE_MS: u64 = 25_000;
-const WHAT_A_READ_ASKS: &[u8] = b"read";
+const ORDERS: [&str; 3] = ["a", "b", "c"];
 
-/// A machine that reaches for every row it can name on every request. Its one way to the board is what any machine has,
-/// a row's kind, so what it asks is all that a machine could ask. It writes only what a node reads no signal from, so
-/// nothing but this scenario reads what it wrote.
-#[derive(Debug, Default)]
-struct Reaching;
-
-impl ActorMachine for Reaching {
-    fn handle(&mut self, _request: &[u8], _txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        Err(MachineError("a host runs this on its node".to_owned()))
-    }
-
-    fn on_timer(&mut self, _timer: &DueTimer, _txn: &mut impl Txn) -> Result<(), MachineError> {
-        Ok(())
-    }
-
-    fn handle_on_node(
-        &mut self,
-        request: &[u8],
-        _given: &impl FindsTables,
-        txn: &mut impl OnNode,
-    ) -> Option<Result<Vec<u8>, MachineError>> {
-        let mut read: Vec<u8> = Vec::new();
-        for row in ROWS {
-            if let Some(value) = txn.on_node(row) {
-                read.extend_from_slice(&value);
-                read.push(b'\n');
-            }
-        }
-        if request != WHAT_A_READ_ASKS {
-            txn.tell_node(NodeRow::Pointer, request);
-            txn.tell_node(NodeRow::Barrier, request);
-        }
-        Some(Ok(read))
-    }
+/// The runtime's name of an actor of the other tenant's app.
+fn elsewhere(of: &str) -> String {
+    format!("t{OTHER_TENANT:032x}-a{APP:032x}-{of}")
 }
 
-fn app_of(actor: &str) -> &'static str {
-    APPS.into_iter().find(|app| actor.starts_with(*app)).unwrap_or("")
+fn the_options(steps: usize) -> Options {
+    let mut options = on_one_node(steps);
+    options.apps.push((elsewhere(CONTROL_ACTOR), held()));
+    options
 }
 
-/// The rule of the run: all that any move reads is what its own app's moves wrote, whoever else has written.
+/// What every move of each app may run under: the bundles its own control log has named, and no other app's.
 #[derive(Debug, Default)]
-struct OwnRowsOnly {
+struct OwnPointerOnly {
     working: bool,
     keys: u64,
-    /// What a script is waiting to hear.
-    reply: Option<Vec<u8>>,
-    not_answered: Option<String>,
+    /// The bundles the second app's control log has named so far.
+    second_named: Vec<&'static str>,
 }
 
-impl Scenario for OwnRowsOnly {
-    fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
-        if !self.working {
-            return None;
+impl OwnPointerOnly {
+    fn may_run(&self, actor: &str) -> Option<Vec<&'static str>> {
+        if actor.starts_with(&elsewhere("")) {
+            return Some(vec![FIRST]);
         }
-        self.keys += 1;
-        let app = APPS[rng.choose(APPS.len())];
-        let actor = format!("{app}actor-{}", rng.choose(3));
-        let body = if rng.choose(2) == 0 {
-            WHAT_A_READ_ASKS.to_vec()
-        } else {
-            format!("{app}wrote-{}", self.keys).into_bytes()
+        if actor.starts_with(&other_order("")) {
+            let mut named = vec![FIRST];
+            named.extend(self.second_named.iter().copied());
+            return Some(named);
+        }
+        actor.starts_with(&order("")).then(|| vec![FIRST, SECOND])
+    }
+}
+
+impl Rule for OwnPointerOnly {
+    fn view(&mut self, actor: &str, commits: &[CommitRecord]) -> Result<(), String> {
+        let Some(may) = self.may_run(actor) else {
+            return Ok(());
         };
-        Some(Request { actor, body })
-    }
-
-    fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
-        match event {
-            Event::Answered { actor, reply, .. } => {
-                let own = app_of(actor);
-                for line in reply.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
-                    if !line.starts_with(own.as_bytes()) {
-                        return Err(format!(
-                            "a move of {actor} read {:?} off its node's board, which another app's move wrote",
-                            String::from_utf8_lossy(line)
-                        ));
-                    }
-                }
-                self.reply = Some(reply.clone());
-            }
-            Event::NotAnswered { error, .. } => self.not_answered = Some(error.clone()),
-            _ => {}
-        }
-        Ok(())
-    }
-
-    fn in_node(&mut self, node: &NodeView<'_>) -> Result<(), String> {
-        for (key, value) in node.board() {
-            let key = String::from_utf8_lossy(&key).into_owned();
-            let own = APPS.into_iter().find(|app| value.starts_with(app.as_bytes()));
-            if own.is_some_and(|app| !key.ends_with(app)) {
+        for commit in commits {
+            if !may.contains(&commit.bundle.as_str()) {
                 return Err(format!(
-                    "the row {key} holds {:?}, which a move of another app wrote",
-                    String::from_utf8_lossy(&value)
+                    "{actor} committed at {} under {}, which its own app's control log never named",
+                    commit.position, commit.bundle
                 ));
             }
         }
         Ok(())
     }
-}
 
-fn failed(sim: &Sim<Reaching>, seed: u64, message: String) -> Failure {
-    Failure {
-        seed,
-        transition: sim.world().transition(),
-        message,
-        trace: sim.trace_hash(),
+    fn next(&mut self, rng: &mut Schedule) -> Option<Request> {
+        if !self.working {
+            return None;
+        }
+        self.keys += 1;
+        let of = ORDERS[rng.choose(ORDERS.len())];
+        let actor = match rng.choose(3) {
+            0 => order(of),
+            1 => other_order(of),
+            _ => elsewhere(of),
+        };
+        let action = if rng.choose(2) == 0 { "Open" } else { "Touch" };
+        let body = move_body(action, &actor, &format!("work-{}", self.keys));
+        Some(Request { actor, body })
     }
 }
 
-/// One request of this actor, and all it read, with time passing only if the work needs it.
-fn ask(
-    sim: &mut Sim<Reaching>,
-    checks: &mut OwnRowsOnly,
-    seed: u64,
-    (actor, body): (&str, &[u8]),
-) -> Result<String, Failure> {
-    checks.reply = None;
-    checks.not_answered = None;
-    sim.send(NODE, actor, body, checks)?;
-    sim.drive(checks, |_| true, |_| false)?;
-    if checks.reply.is_none() && checks.not_answered.is_none() {
-        sim.pass(PAST_ANY_LEASE_MS, &[NODE], checks)?;
-    }
-    match checks.reply.take() {
-        Some(reply) => Ok(String::from_utf8_lossy(&reply).into_owned()),
-        None => Err(failed(sim, seed, format!("{actor} was asked and never answered"))),
+/// What this app's control actor's pointer names, asked as any caller would.
+fn head_of(run: &mut Run<OwnPointerOnly>, control: &str) -> Result<String, Failure> {
+    let reply = run.ask_again(control, &control_body(&ControlRequest::Pointer))?;
+    match ControlReply::from_bytes(&reply) {
+        Ok(ControlReply::Pointer { bundle, .. }) => Ok(bundle),
+        other => run.fail(format!(
+            "{control} was asked for its pointer, and it answered {other:?}"
+        )),
     }
 }
 
-fn reads(
-    sim: &mut Sim<Reaching>,
-    checks: &mut OwnRowsOnly,
-    seed: u64,
-    actor: &str,
-    wanted: &str,
-) -> Result<(), Failure> {
-    let read = ask(sim, checks, seed, (actor, WHAT_A_READ_ASKS))?;
-    if read != wanted {
-        return Err(failed(
-            sim,
-            seed,
-            format!("{actor} read {read:?}, and must read {wanted:?}"),
-        ));
+/// Each app's moves run under its own head, and every pointer row on the board is its own app's and names that head.
+fn each_its_own(run: &mut Run<OwnPointerOnly>, heads: [(&str, &str); 3]) -> Result<(), Failure> {
+    for (prefix, head) in heads {
+        let control = format!("{prefix}{CONTROL_ACTOR}");
+        let named = head_of(run, &control)?;
+        if named != head {
+            return run.fail(format!("{control}'s pointer names {named}, and it must name {head}"));
+        }
+        run.runs_under(&format!("{prefix}a"), head)?;
+    }
+    let board = run
+        .sim
+        .world()
+        .nodes()
+        .iter()
+        .find(|node| node.id() == NODE)
+        .map(|node| node.board());
+    for (key, value) in board.unwrap_or_default() {
+        let Some(app) = key.strip_prefix(b"pointer:".as_slice()) else {
+            continue;
+        };
+        let Some((_, head)) = heads.iter().find(|(prefix, _)| prefix.as_bytes() == app) else {
+            return run.fail(format!(
+                "the board has a pointer row {:?}, which is no app's key",
+                String::from_utf8_lossy(&key)
+            ));
+        };
+        if !value.windows(head.len()).any(|part| part == head.as_bytes()) {
+            return run.fail(format!(
+                "the pointer row {:?} does not name {head}, which its own app's control log does",
+                String::from_utf8_lossy(&key)
+            ));
+        }
     }
     Ok(())
 }
 
-fn script(sim: &mut Sim<Reaching>, checks: &mut OwnRowsOnly, seed: u64) -> Result<(), Failure> {
-    let (first, second, elsewhere) = (
-        format!("{FIRST_APP}actor-0"),
-        format!("{SECOND_APP}actor-0"),
-        format!("{OTHER_TENANTS_APP}actor-0"),
-    );
-    let of_the_first = format!("{FIRST_APP}wrote-first");
-    let of_the_second = format!("{SECOND_APP}wrote-second");
-    let both = |wrote: &str| format!("{wrote}\n{wrote}\n");
-    reads(sim, checks, seed, &first, "")?;
-    ask(sim, checks, seed, (&first, of_the_first.as_bytes()))?;
-    // What one app wrote is there for it, and for no one else.
-    reads(sim, checks, seed, &first, &both(&of_the_first))?;
-    reads(sim, checks, seed, &second, "")?;
-    reads(sim, checks, seed, &elsewhere, "")?;
-    ask(sim, checks, seed, (&second, of_the_second.as_bytes()))?;
-    reads(sim, checks, seed, &first, &both(&of_the_first))?;
-    reads(sim, checks, seed, &second, &both(&of_the_second))?;
-    reads(sim, checks, seed, &elsewhere, "")?;
-    // Another actor of an app reads the same row, since a pointer is its app's.
-    reads(sim, checks, seed, &format!("{FIRST_APP}actor-1"), &both(&of_the_first))?;
-    Ok(())
+fn script(run: &mut Run<OwnPointerOnly>) -> Result<(), Failure> {
+    let (first, second, other) = (order(""), other_order(""), elsewhere(""));
+    for prefix in [&first, &second, &other] {
+        run.commits("Open", &format!("{prefix}a"))?;
+    }
+    each_its_own(run, [(&first, FIRST), (&second, FIRST), (&other, FIRST)])?;
+    run.deployed(APP, SECOND, FIRST)?;
+    each_its_own(run, [(&first, SECOND), (&second, FIRST), (&other, FIRST)])?;
+    run.checks.rule.second_named.push(THIRD);
+    run.deployed(OTHER_APP, THIRD, FIRST)?;
+    each_its_own(run, [(&first, SECOND), (&second, THIRD), (&other, FIRST)])?;
+    run.sim.apply(Step::Crash(NODE), &mut run.checks)?;
+    run.pass(PAST_ANY_LEASE_MS)?;
+    run.sim.apply(Step::Boot(NODE), &mut run.checks)?;
+    run.settle()?;
+    each_its_own(run, [(&first, SECOND), (&second, THIRD), (&other, FIRST)])?;
+    run.checks.rule.working = true;
+    run.sim.run(&mut run.checks)
 }
 
 pub fn run(seed: u64) -> Ending {
-    let mut checks = OwnRowsOnly::default();
-    let mut sim = match Sim::<Reaching>::start(seed, on_one_node(STEPS_UNDER_FAULTS), &mut checks) {
-        Ok(sim) => sim,
-        Err(failure) => return Ending::failed(failure.trace, failure.message),
-    };
-    let went = script(&mut sim, &mut checks, seed).and_then(|()| {
-        checks.working = true;
-        sim.run(&mut checks)
-    });
-    match went {
-        Ok(()) => Ending::passed(sim.trace_hash()),
-        Err(failure) => Ending::failed(
-            failure.trace,
-            format!("transition {}: {}", failure.transition, failure.message),
-        ),
-    }
+    scripted_with(seed, the_options(STEPS_UNDER_FAULTS), OwnPointerOnly::default(), script)
 }

@@ -11,7 +11,7 @@ Findings are numbered as in `docs/DST-FINDINGS.md`.
 | First run | `workspace-temper-v2-2`, load 40 to 100 on 16 threads, at 1aaa8c75 and d638a821, cut off by an outage. Only the first two rows of the next table are from it |
 | This run | `workspace-temper-v2-4`, load 80 to 110 on 16 threads, 9 November about 18:30 to 21:00 UTC |
 | Binaries | `target/debug/temper-serve` and `temper-admission` built once at 8fafb5b8. Their code is main's b57684ea: what main had added past 8fafb5b8 by then touched only `temper-sim` and `temper-scenarios` |
-| Not run | Main moved by about 5,000 lines of `crates/` past b57684ea while this ran. Nothing below was run again on that newer main |
+| Then | Main moved by about 5,000 lines of `crates/` past b57684ea while this ran. Three of the rows below ran again at f417f8ad, in "Again, on newest main"; the rest did not |
 
 ## Getting started, as a person
 
@@ -60,6 +60,18 @@ All at 8fafb5b8. Each bump below carries its own key and is retried with that ke
 | Ids with a quote, slash, space, dot, `é` or NUL; with a dash | 404 `undeclared_route`; 200 | | |
 | Credentials (`e_rest.py`): claims changed under the old signature; `alg: none`; expired an hour and 30 s ago; good for a year; `bearer` in lower case; garbage, Basic, a cut signature, 30 KB | 401 `bad_signature`, `bad_signature`; 401 `expired`, `expired`; 200; 200; 401 `malformed` each | | |
 
+## Again, on newest main
+
+`temper-serve` and `temper-admission` built at f417f8ad, the commit that pushed the rows above, on `workspace-temper-v2-4`, 9 November about 21:10 to 21:40 UTC.
+
+| What I did | What the client saw | Lost? | Twice? |
+|---|---|---|---|
+| The node at f417f8ad on the bucket and disk 8fafb5b8 wrote | two lives stopped on `node: a handler of cluster-platform failed: Malformed { reading: "a byte" }`; a third wrote that line 614 times and neither listened nor stopped. **Finding 84** | | |
+| A new bucket: tenants, apps, admission (`1-1-6-0-4`, 16 to 20 s), bundles | 200 each, and now `"nodes_confirmed":true`; the first start held | | |
+| `e_idem.py` again | as above, finding 80 still: 300 bytes and 8 KB answer `no_idempotency_key`; 16 at once with one key, one position, count +1 | no | no |
+| `e_idle.py` again | 1,023 silent connections shut no one out; 1,024 and 1,100 reset every other caller for 30 s. Finding 79 still | | |
+| `e_kill.py`, `kill -9` four times under 6 writers × 20 bumps | 24 in flight `RemoteDisconnected`; each start held at once, down 2.0 to 3.1 s | no: count 120 = 120 acked | no: 120 distinct positions, all 120 keys replayed their answers |
+
 ## What doesn't exist yet, tried
 
 | Asked | Answered |
@@ -79,7 +91,7 @@ How to write an app's generated part; how to make the bucket; that a move needs 
 
 ## What works for a user today
 
-On one node: a move retried with its key is done once, whether retried in turn, 16 at once, across `kill -9`, a bucket's pause, SIGTERM, a lost data directory, a full disk or a new machine; concurrent writers lose nothing; one of 12 books a seat; a bad body, credential or header is refused with a typed answer and the node stays up. What a bad machine costs a user is waiting, and a closed connection where an answer could have been: findings 62 and 79.
+On one node: a move retried with its key is done once, whether retried in turn, 16 at once, across `kill -9`, a bucket's pause, SIGTERM, a lost data directory, a full disk or a new machine; concurrent writers lose nothing; one of 12 books a seat; a bad body, credential or header is refused with a typed answer and the node stays up. What a bad machine costs a user is waiting, and a closed connection where an answer could have been: findings 62 and 79. What an upgrade costs is the bucket: finding 84.
 
 ## The apps and the driver
 
