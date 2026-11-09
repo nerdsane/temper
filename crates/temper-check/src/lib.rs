@@ -7,6 +7,7 @@ extern crate alloc;
 pub mod checker;
 pub mod evaluator;
 pub mod explorer;
+pub mod gate;
 pub mod loader;
 pub mod loader_checks;
 pub mod obligation;
