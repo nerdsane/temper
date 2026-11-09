@@ -568,7 +568,26 @@ impl PartialEq<str> for Name {
     }
 }
 
+/// What stands between a parent's id and a child's own part.
+const CHILD_PART: char = '.';
+
 impl OpaqueId {
+    /// A child's id: its parent's, then its own part, as a request names it (S-COMMIT-04). This and the next are the
+    /// wire's one form of a child's id, and the only reading of an id.
+    pub fn of_child(parent: &Self, own: &str) -> Self {
+        let mut text = String::from(parent.0.as_str());
+        text.push(CHILD_PART);
+        text.push_str(own);
+        Self(Text::from(text))
+    }
+
+    /// The id of the parent this child's id names, read from the right, so a root's id may hold what stands between
+    /// the parts and an own part may not. An id with no parts names none.
+    pub fn parent_of_child(&self) -> Option<Self> {
+        let at = self.0.as_str().rfind(CHILD_PART)?;
+        self.0.as_str().get(..at).map(|parent| Self(Text::from(parent)))
+    }
+
     /// An id with no rule read, for a scenario's own fixed ids. `checks/48-typed-ids` refuses it in kernel code,
     /// where an id comes through `parse` or the decoder, and an invalid one built here gets no bytes.
     pub fn new(id: String) -> Self {

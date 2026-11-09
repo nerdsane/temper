@@ -123,5 +123,16 @@ pub fn of_move(reason: &RefusedFor) -> ApiAnswer {
         RefusedFor::RecordMoved => refused(Status::MovedPast, "record_moved"),
         RefusedFor::PolicyRefused => refused(Status::NotAllowed, "not_allowed"),
         RefusedFor::EngineError { .. } => refused(Status::Unavailable, "unavailable"),
+        // A task hears this and goes on, so an answer that says it is a task that could not.
+        RefusedFor::NeedsClaims { .. } => refused(Status::Unavailable, "unavailable"),
+        RefusedFor::DispatchTransient => refused(Status::Unavailable, "DispatchTransient"),
+        // The task read the holder under the caller's own door, so it names one only if the caller may read it.
+        RefusedFor::KeyHeld { key, by } => {
+            let mut fields = vec![("code", quoted("key_held")), ("key", quoted(key.as_str()))];
+            if let Some(by) = by {
+                fields.push(("by", quoted(by.as_str())));
+            }
+            answer(Status::Conflict, &fields)
+        }
     }
 }

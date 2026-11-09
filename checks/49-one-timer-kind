@@ -13,7 +13,9 @@
 # ended.
 #
 # Not yet: that wake-up counts in the actor's next due time, which S-WORK-01 asks and every commit's next due time here
-# leaves out, since the scenarios that read it hold it to the soonest arming (docs/NOT-WIRED.md).
+# leaves out, since the scenarios that read it hold it to the soonest arming (docs/NOT-WIRED.md). A claim's wake-up is
+# the machine's other own one (S-COMMIT-04): it decides nothing, adds no row, and is in no next due time either, and
+# the unit that adds the next adds it here.
 #
 # Exit 1 means a rule is broken, and anything else that stops this is no finding, and exits 2.
 # covers = ["S-WORK-01"]

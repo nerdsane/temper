@@ -36,6 +36,7 @@ use super::{
     Carried, CommitCause, CommitKey, CommitRecord, KernelCause, LogSoFar, MessageEnded, MessageOutcome, MoveMachine,
     MoveReply, MoveRequest, Stored, kernel_request, seam_ms, set_wake,
 };
+use crate::claims::{ClaimFact, given_up};
 use crate::dedup::{Settled, outcome_key};
 use crate::log::{Reader, put_bytes, put_text, read_value, write_value};
 use crate::{MachineError, Txn};
@@ -458,18 +459,28 @@ impl MoveMachine {
                 Settled::Applied => MessageEnded::Applied,
                 Settled::Refused(reason) => MessageEnded::Refused { reason: reason.clone() },
             },
-            None => {
-                let carried = Carried {
-                    key: copy.key.clone(),
-                    message_outcome: None,
-                };
-                let asked = (&copy.request, Cause::Message, None, Some(carried));
-                let position = log.next_position;
-                match self.commit_journaling(position, log, asked, None, Vec::new(), txn)?.0 {
-                    MoveReply::Refused { reason } => MessageEnded::Refused { reason },
-                    MoveReply::Applied { .. } | MoveReply::Replayed { .. } => MessageEnded::Applied,
+            None => match given_up(&copy.request) {
+                // The kernel's own message: a value given up (S-COMMIT-04), which runs no action of the app's. It frees
+                // the slot only if the hold still names the actor that gave it up, which the fold says (L-9).
+                Some(slot) => {
+                    let how = (copy.key.clone(), CommitCause::Move(Cause::Message));
+                    let by = copy.from.clone();
+                    self.commit_claim_fact(&log, how, ClaimFact::GivenUp { slot, by }, txn)?;
+                    MessageEnded::Applied
                 }
-            }
+                None => {
+                    let carried = Carried {
+                        key: copy.key.clone(),
+                        message_outcome: None,
+                    };
+                    let asked = (&copy.request, Cause::Message, None, Some(carried));
+                    let position = log.next_position;
+                    match self.commit_journaling(position, log, asked, None, Vec::new(), txn)?.0 {
+                        MoveReply::Refused { reason } => MessageEnded::Refused { reason },
+                        MoveReply::Applied { .. } | MoveReply::Replayed { .. } => MessageEnded::Applied,
+                    }
+                }
+            },
         };
         let outcome = MessageOutcome {
             sent_at: copy.sent_at,

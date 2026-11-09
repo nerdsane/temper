@@ -647,6 +647,22 @@ pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
     Reason::Resource("less than any question costs a solver, so that its budget always runs out"),
 );
 
+/// How many attempts a move that needs claims gets as its position keeps moving, before it is refused with a typed
+/// retryable outcome. Each is authorized afresh and keeps the request's key and caller.
+pub const MOVE_ATTEMPTS: Limit<Count> = Limit::new(
+    "attempts of a move that needs claims",
+    Count(5),
+    Reason::Spec("S-COMMIT-04: a busy record's move ends in a 503 its caller retries, and no task runs for good"),
+);
+
+/// How long a claim waits before its holder actor asks its claiming actor whether it can still commit, and then how
+/// long between asks. A task has this long to finish, and one cut short only runs again.
+pub const CLAIM_CHECK_AFTER: Limit<Milliseconds> = Limit::new(
+    "time from a claim to its holder asking about it",
+    Milliseconds(60_000),
+    Reason::Spec("S-COMMIT-04: a move's task ends well before its claim is asked about, and one cut short runs again"),
+);
+
 /// How far apart two nodes' clocks may be, the one thing a message's at most once rests on.
 pub const ALLOWED_CLOCK_SKEW: Limit<Milliseconds> = Limit::new(
     "skew allowed between two nodes' clocks",

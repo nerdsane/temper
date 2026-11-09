@@ -36,6 +36,8 @@ mod kernel_quint_apps;
 mod kernel_start_path;
 #[path = "../../../scenarios/kernel/timers/mod.rs"]
 mod kernel_timers;
+#[path = "../../../scenarios/kernel/unique-key-claims/mod.rs"]
+mod kernel_unique_key_claims;
 #[path = "../../../scenarios/policy/policy-engine/mod.rs"]
 mod policy_policy_engine;
 #[path = "../../../scenarios/read/first-path/mod.rs"]
@@ -100,6 +102,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_outside_effects::SCENARIOS)
         .chain(kernel_timers::SCENARIOS)
         .chain(kernel_messages_between_actors::SCENARIOS)
+        .chain(kernel_unique_key_claims::SCENARIOS)
         .chain(read_first_path::SCENARIOS)
         .chain(kernel_start_path::SCENARIOS)
         .chain(auth_agent_kind::SCENARIOS)
