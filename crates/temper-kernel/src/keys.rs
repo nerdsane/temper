@@ -72,7 +72,7 @@ pub(crate) fn hex_of(bytes: &[u8]) -> String {
 }
 
 /// The bytes [`hex_of`] wrote this from, only from the one text that writes them.
-fn bytes_of_hex(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn bytes_of_hex(text: &str) -> Option<Vec<u8>> {
     let (pairs, odd) = text.as_bytes().as_chunks::<{ size_of::<u16>() }>();
     let mut bytes = Vec::new();
     for pair in pairs {
