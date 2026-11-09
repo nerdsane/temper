@@ -113,11 +113,11 @@ fn move_route(id_of_app: &str, record_segment: &str, action_segment: &str) -> Op
 }
 
 /// A read's route, whose actor is named as a move's is.
-fn read_route(app: &str, record: &str) -> Option<Route> {
-    let (set, id) = record_of(&decoded(record)?)?;
+fn read_route(id_of_app: &str, record_segment: &str) -> Option<Route> {
+    let (set, id) = record_of(&decoded(record_segment)?)?;
     let actor = ActorId::new(&format!("{}-{id}", set.as_str())).ok()?;
     Some(Route::Read {
-        app: app_id(app)?,
+        app: app_named(id_of_app)?,
         set,
         record: id,
         actor,
