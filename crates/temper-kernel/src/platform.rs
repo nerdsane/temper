@@ -43,7 +43,7 @@ use crate::commit::{
     read_that_did_not_answer,
 };
 use crate::keys::{KeyId, TenantKey, VaultKey};
-use crate::log::{Reader, commit_rows, put_count, put_text, read_value, write_value};
+use crate::log::{Reader, commit_rows, feed, put_count, put_text, read_value, write_value};
 use crate::outside::OutsideChange;
 use crate::presentation::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
@@ -502,17 +502,17 @@ fn pair_id(issuer: &str, audience: &str) -> Result<OpaqueId, PlatformRefusal> {
 /// A new id's bits: a digest of the one place in the one log it is drawn at, which no two commits an answer can
 /// name ever share, and in which no caller's text has any part (S-TENANT-09). The epoch keeps a holder from
 /// drawing what a replaced holder drew at that position and never answered.
-fn drawn_bits(kind: &str, log: &str, position: u64, epoch: u64) -> Result<u128, PlatformRefusal> {
+fn drawn_bits(kind: &str, log: &str, position: u64, epoch: u64) -> u128 {
     let mut seed = Vec::new();
-    put_text(kind, &mut seed).map_err(|_| bad_input("a kind that is no text"))?;
-    put_text(log, &mut seed).map_err(|_| bad_input("a log's name that is no text"))?;
+    feed(kind.as_bytes(), &mut seed);
+    feed(log.as_bytes(), &mut seed);
     write_u64(position, &mut seed);
     write_u64(epoch, &mut seed);
     let mut bits = [0; size_of::<u128>()];
     for (to, from) in bits.iter_mut().zip(sha256(&seed).0) {
         *to = from;
     }
-    Ok(u128::from_be_bytes(bits))
+    u128::from_be_bytes(bits)
 }
 
 /// Which log a machine runs, as the host minted it.
@@ -949,7 +949,7 @@ impl Asked<'_> {
     /// Draws a tenant's id, in the cluster's log, and names its log and makes its keys from that id alone.
     fn create_tenant(&self) -> Result<Decided, PlatformRefusal> {
         taken(self.request, [])?;
-        let drawn = drawn_bits(fact::TENANT, &self.log.name(), self.facts.next_position, self.epoch)?;
+        let drawn = drawn_bits(fact::TENANT, &self.log.name(), self.facts.next_position, self.epoch);
         let tenant = TenantId::new(drawn);
         let handle = mint_drawn_tenant(tenant);
         let made = fields_of([
@@ -1199,7 +1199,7 @@ impl Asked<'_> {
             return Err(PlatformRefusal::NameTaken);
         }
         let tenant = self.tenant_handle()?;
-        let drawn = drawn_bits(fact::APP, &self.log.name(), self.facts.next_position, self.epoch)?;
+        let drawn = drawn_bits(fact::APP, &self.log.name(), self.facts.next_position, self.epoch);
         let app = AppId::new(drawn);
         let key = KeyId::of_app(&mint_drawn_app(tenant, app));
         let fields = fields_of([

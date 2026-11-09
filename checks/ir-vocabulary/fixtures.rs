@@ -734,7 +734,7 @@ fn whole_app() -> App {
             }),
             Door::Route(Route {
                 name: name("closing_hook"),
-                path: "/hooks/close".to_string(),
+                path: "/hooks/close".into(),
                 verifier: Verifier {
                     name: name("hmac"),
                     key: name("hook_key"),
@@ -2760,61 +2760,61 @@ fn other_kind_breaks() -> Vec<Break> {
         },
         Break {
             what: "a route's path with no slash at its start",
-            change: |app| the_route(app).path = "no/slash".to_string(),
+            change: |app| the_route(app).path = "no/slash".into(),
             kind: Kind::Door,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "a route's path that goes up",
-            change: |app| the_route(app).path = "/hooks/../pay".to_string(),
+            change: |app| the_route(app).path = "/hooks/../pay".into(),
             kind: Kind::Door,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "a route's path that stays where it is",
-            change: |app| the_route(app).path = "/hooks/./pay".to_string(),
+            change: |app| the_route(app).path = "/hooks/./pay".into(),
             kind: Kind::Door,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "a route's path with a query",
-            change: |app| the_route(app).path = "/hooks/pay?q=1".to_string(),
+            change: |app| the_route(app).path = "/hooks/pay?q=1".into(),
             kind: Kind::Door,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "a route's path with a fragment",
-            change: |app| the_route(app).path = "/hooks/pay#x".to_string(),
+            change: |app| the_route(app).path = "/hooks/pay#x".into(),
             kind: Kind::Door,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "a route's path with a backslash",
-            change: |app| the_route(app).path = "/hooks\\pay".to_string(),
+            change: |app| the_route(app).path = "/hooks\\pay".into(),
             kind: Kind::Door,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "every shape of a route's path at once",
-            change: |app| the_route(app).path = "no/slash/../?q=1#x".to_string(),
+            change: |app| the_route(app).path = "no/slash/../?q=1#x".into(),
             kind: Kind::Door,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "no route's path at all",
-            change: |app| the_route(app).path = String::new(),
+            change: |app| the_route(app).path = String::new().into(),
             kind: Kind::Door,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "two routes on one path, running two actions",
-            change: |app| the_route(app).path = "/hooks/close".to_string(),
+            change: |app| the_route(app).path = "/hooks/close".into(),
             kind: Kind::Door,
             problem: Problem::TwoRoutesOnOnePath(name("hook")),
         },
         Break {
             what: "two routes on two spellings of one path",
-            change: |app| the_route(app).path = "/hooks//close/".to_string(),
+            change: |app| the_route(app).path = "/hooks//close/".into(),
             kind: Kind::Door,
             problem: Problem::TwoRoutesOnOnePath(name("hook")),
         },
@@ -5336,7 +5336,7 @@ fn same_as_written<T: PartialEq + std::fmt::Debug>(what: &str, lowered: &T, writ
 fn hook_door() -> Door {
     Door::Route(Route {
         name: name("paid_hook"),
-        path: "/hooks/paid".to_string(),
+        path: "/hooks/paid".into(),
         verifier: Verifier {
             name: name("hmac"),
             key: name("hook_key"),
@@ -5357,9 +5357,9 @@ fn stream_out() -> Destination {
         at_most_once: true,
         reach: Reach::Endpoint(Endpoint {
             scheme: Scheme::Http,
-            host: "local.example.com".to_string(),
+            host: "local.example.com".into(),
             port: 8080,
-            path_prefix: "/".to_string(),
+            path_prefix: "/".into(),
             streamed: Some(StreamDecoder::TextDeltasInNewlineDelimitedJson),
         }),
     }
@@ -5379,38 +5379,38 @@ fn pay_follow_ons(paths: &OutcomePaths, gives: Grantable, scope: Option<Expr>) -
     let amount_key = || -> BTreeMap<Name, Expr> { [(name("amount"), input("amount"))].into() };
     let asks = |variant: &str, fields: BTreeMap<Name, Expr>| Expr::Variant {
         name: name(variant),
-        payload: Some(Box::new(Expr::MakeRecord(fields))),
+        payload: Some(Box::new(Expr::MakeRecord(fields.into()))),
     };
     vec![
         FollowOn::Intent {
             action: name("close"),
             on: Target::This,
-            input: BTreeMap::new(),
+            input: Default::default(),
         },
         FollowOn::Intent {
             action: name("change_item"),
             on: Target::Child {
                 record: name("Item"),
-                id: binary(BinaryOp::ChildId, Expr::This, Expr::Literal(Value::Text("first".to_string()))),
+                id: binary(BinaryOp::ChildId, Expr::This, Expr::Literal(Value::Text("first".into()))),
             },
             input: [(name("quantity"), number(1))].into(),
         },
         FollowOn::Message {
             action: name("greet"),
             to: this_field("Order", "customer"),
-            input: [(name("note"), Expr::Literal(Value::Text("thanks".to_string())))].into(),
+            input: [(name("note"), Expr::Literal(Value::Text("thanks".into())))].into(),
             paths: paths.clone(),
         },
         FollowOn::ToOtherApp(AppMessage {
             alias: name("billing"),
             action: name("invoice"),
             foreign_id: None,
-            input: amount_key(),
+            input: amount_key().into(),
             paths: paths.clone(),
         }),
         FollowOn::ArmTimer {
             timer: name("by_field"),
-            input: BTreeMap::new(),
+            input: Default::default(),
         },
         FollowOn::CancelTimer { timer: name("nightly") },
         FollowOn::OutsideCall {
@@ -5575,7 +5575,7 @@ fn statements_as_written() -> Vec<Statement> {
 
 /// What `shop.qnt`'s `order_from_old` writes, field by field.
 fn converter_fields_as_written() -> BTreeMap<Name, Expr> {
-    let nothing = || Expr::Literal(Value::Text(String::new()));
+    let nothing = || Expr::Literal(Value::Text(String::new().into()));
     let of_the_old = |field: &str| this_field("Order", field);
     [
         ("status", status("Opened")),
@@ -5609,11 +5609,11 @@ fn as_the_file_writes(ir: &App, broken: &mut Vec<String>) {
     let doors = [
         Door::KeyHandle(KeyHandle {
             name: name("hook_key"),
-            place: KeyPlace::Header("x-signature".to_string()),
+            place: KeyPlace::Header("x-signature".into()),
         }),
         Door::KeyHandle(KeyHandle {
             name: name("query_key"),
-            place: KeyPlace::QueryParameter("key".to_string()),
+            place: KeyPlace::QueryParameter("key".into()),
         }),
         hook_door(),
         Door::Destination(Destination {
@@ -5623,14 +5623,14 @@ fn as_the_file_writes(ir: &App, broken: &mut Vec<String>) {
             may_carry_personal_data: false,
             keeps_keys_for: Some(Milliseconds(86_400_000)),
             status_query: Some(StatusQuery {
-                path: "/v1/status".to_string(),
+                path: "/v1/status".into(),
             }),
             at_most_once: false,
             reach: Reach::Endpoint(Endpoint {
                 scheme: Scheme::Https,
-                host: "pay.example.com".to_string(),
+                host: "pay.example.com".into(),
                 port: 443,
-                path_prefix: "/v1/".to_string(),
+                path_prefix: "/v1/".into(),
                 streamed: None,
             }),
         }),
@@ -5689,7 +5689,7 @@ fn as_the_file_writes(ir: &App, broken: &mut Vec<String>) {
         &vec![Converter {
             record: name("Order"),
             from_version: vec![0x00, 0xff],
-            fields: converter_fields_as_written(),
+            fields: converter_fields_as_written().into(),
         }],
         broken,
     );
@@ -5827,9 +5827,9 @@ fn as_each_form_writes(spec: &str, score: &str, charge: &str, broken: &mut Vec<S
             let stream = Door::Destination(Destination {
                 reach: Reach::Endpoint(Endpoint {
                     scheme: Scheme::Http,
-                    host: "local.example.com".to_string(),
+                    host: "local.example.com".into(),
                     port: 8080,
-                    path_prefix: "/".to_string(),
+                    path_prefix: "/".into(),
                     streamed: Some(StreamDecoder::TextDeltasInServerSentEvents),
                 }),
                 ..stream_out()

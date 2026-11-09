@@ -19,7 +19,7 @@ use temper_step::integers::add;
 use crate::MachineError;
 use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply, RefusedFor};
 pub use crate::log::DEDUP_PREFIX;
-use crate::log::{put_bytes, put_count, put_text, write};
+use crate::log::{feed, put_bytes, put_count, put_text, write};
 
 /// What a record settled, which an entry keeps so a holder whose view starts past the record can answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,12 +100,6 @@ pub(crate) fn params_digest(record: &OpaqueId, input: &[(String, Value)]) -> Res
         write(value, &mut fed)?;
     }
     Ok(sha256(&fed).0.to_vec())
-}
-
-/// What goes into a digest, framed by its count so that two parts can't read as one. A digest is never read back.
-fn feed(bytes: &[u8], fed: &mut Vec<u8>) {
-    write_u64(u64::try_from(bytes.len()).unwrap_or(u64::MAX), fed);
-    fed.extend_from_slice(bytes);
 }
 
 /// What a repeat is compared by: the action, the digest of the params and the principal.

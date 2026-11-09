@@ -62,6 +62,12 @@ pub(crate) fn put_bytes(bytes: &[u8], out: &mut Vec<u8>) -> Result<(), InputErro
     write(&bytes.to_vec(), out)
 }
 
+/// What goes into a digest, framed by its count so that two parts can't read as one. A digest is never read back.
+pub(crate) fn feed(bytes: &[u8], fed: &mut Vec<u8>) {
+    write_u64(u64::try_from(bytes.len()).unwrap_or(u64::MAX), fed);
+    fed.extend_from_slice(bytes);
+}
+
 /// What a commit row starts with.
 pub(crate) fn put_schema_version(out: &mut Vec<u8>) -> Result<(), InputError> {
     put_bytes(LOG_SCHEMA_VERSION, out)
