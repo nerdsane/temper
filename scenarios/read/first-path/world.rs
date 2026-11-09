@@ -325,14 +325,14 @@ impl Shell {
         Ok(())
     }
 
-    fn waiting_on(&self, body: &[u8]) -> Option<usize> {
-        self.out
-            .iter()
-            .position(|exchange| matches!(&exchange.at, At::Asking { asking, out: true } if asking.body == body))
+    fn waiting_on(&self, actor: &str, body: &[u8]) -> Option<usize> {
+        self.out.iter().position(
+            |exchange| matches!(&exchange.at, At::Asking { asking, out: true } if asking.actor == actor && asking.body == body),
+        )
     }
 
-    fn reply_came(&mut self, body: &[u8], reply: Option<&[u8]>, now_ms: u64) -> Result<(), String> {
-        let Some(index) = self.waiting_on(body) else {
+    fn reply_came(&mut self, actor: &str, body: &[u8], reply: Option<&[u8]>, now_ms: u64) -> Result<(), String> {
+        let Some(index) = self.waiting_on(actor, body) else {
             return Ok(());
         };
         if let At::Asking { asking, .. } = mem::replace(&mut self.out[index].at, At::Abandoned) {
@@ -494,12 +494,12 @@ impl Scenario for Shell {
     fn heard(&mut self, event: &Event, world: &SimWorld<'_>) -> Result<(), String> {
         let now_ms = world.elapsed_ms();
         match event {
-            Event::Answered { body, reply, .. } => {
+            Event::Answered { actor, body, reply, .. } => {
                 self.raw.insert(body.clone(), reply.clone());
-                self.reply_came(body, Some(reply), now_ms)?;
+                self.reply_came(actor, body, Some(reply), now_ms)?;
             }
-            Event::NotAnswered { body, .. } => {
-                if let Some(index) = self.waiting_on(body) {
+            Event::NotAnswered { actor, body, .. } => {
+                if let Some(index) = self.waiting_on(actor, body) {
                     self.no_reply(index, now_ms)?;
                 }
             }
