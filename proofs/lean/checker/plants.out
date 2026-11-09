@@ -106,6 +106,6 @@ caught  evaluate-knows-less-of-xor: disagrees with the Rust checker in Replay.St
 caught  scaled-difference-knows-less-of-a-last-factor: disagrees with the Rust checker in Replay.Steps
 caught  resolution-on-a-pivot-that-is-no-formula: disagrees with the Rust checker in Replay.Steps
 caught  a-reading-of-a-witness-of-an-open-formula: disagrees with the Rust checker in Replay.Steps
-NOT CAUGHT  a-binder-may-repeat-a-variable: it broke ['Checker/Rules/Quantifiers.lean'] and not only Replay/Steps.lean
+caught  a-binder-may-repeat-a-variable: breaks quantMergePrenex_is_sound
 caught  cong-on-a-purified-term: disagrees with the Rust checker in Replay.Steps
-109 of 110 plants caught
+110 of 110 plants caught

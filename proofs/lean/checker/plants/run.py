@@ -353,7 +353,7 @@ PLANTS = [
           ("""        if bindsWell sig vs ∧ sortOf sig body = some .bool ∧
             (Term.freeVars (.quant .forall_ vs body)).isEmpty then""",
            "        if bindsWell sig vs ∧ sortOf sig body = some .bool then")),
-    plant("a-binder-may-repeat-a-variable", "Checker/Sorts.lean", "Replay.Steps",
+    plant("a-binder-may-repeat-a-variable", "Checker/Sorts.lean", "quantMergePrenex_is_sound",
           ("!vs.isEmpty && distinctVars vs && vs.all (sig.declared ·.ty)",
            "!vs.isEmpty && vs.all (sig.declared ·.ty)")),
     plant("cong-on-a-purified-term", RULES + "Equality.lean", "Replay.Steps",
