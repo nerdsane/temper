@@ -119,6 +119,8 @@ pub enum Event {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
+    /// A timer's wait has ended. It comes back as [`Event::TimerDue`], behind whatever this tick told the node.
+    TimerWaitEnded(Activation),
     // To Node.
     Claim(String),
     Close(Activation),
@@ -1803,8 +1805,9 @@ impl Execution {
         }
         if s.timer_held_until_ms.is_some_and(|at| now_ms >= at) {
             s.timer_held_until_ms = None;
-            s.timer_due = true;
-            self.try_start(now_ms, actor);
+            if let Some(activation) = s.activation.clone() {
+                self.out.push(Effect::TimerWaitEnded(activation));
+            }
         }
         let Some(s) = self.actors.get_mut(actor) else {
             return;

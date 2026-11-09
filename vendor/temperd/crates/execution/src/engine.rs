@@ -637,6 +637,7 @@ impl Engine {
                 change,
                 moving,
             }),
+            Effect::TimerWaitEnded(activation) => self.tell_core(Event::TimerDue(activation)),
             Effect::TimersCommitted { activation, change } => {
                 self.tell_timers(TimerEvent::Committed { activation, change });
             }
