@@ -96,14 +96,6 @@ impl<'text> QualifiedName<'text> {
     pub fn parts(&self) -> impl Iterator<Item = &Name<'text>> {
         iter::once(&self.first).chain(self.rest.iter())
     }
-
-    /// The whole, from the first part to the last.
-    pub fn span(&self) -> Span {
-        Span {
-            start: self.first.span.start,
-            end: self.last().span.end,
-        }
-    }
 }
 
 /*@ data { @*/

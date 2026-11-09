@@ -18,7 +18,7 @@ impl Refusal {
     /// A refusal at this stretch of this file, about this name, if it is one a name can hold.
     pub fn at(text: &str, span: Span, reason: Reason, named: &str) -> Self {
         Self {
-            location: Location::of(text, span.start),
+            location: span.location(text),
             reason,
             naming: Name::parse(named).ok(),
         }
@@ -27,7 +27,7 @@ impl Refusal {
     /// A refusal at this stretch of this file, about no name.
     pub fn plain(text: &str, span: Span, reason: Reason) -> Self {
         Self {
-            location: Location::of(text, span.start),
+            location: span.location(text),
             reason,
             naming: None,
         }
