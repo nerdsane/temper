@@ -15,6 +15,7 @@
 //! Tests pass an in-memory disk.
 use crate::{
     Config,
+    failure::Failure,
     ltx::{ChangeFile, PAGE_SIZE, PageSums, image_pages, rebuild},
     wal::Wal,
 };
@@ -36,7 +37,7 @@ use std::{
     time::Duration,
 };
 
-type Result<T = ()> = std::result::Result<T, String>;
+type Result<T = ()> = std::result::Result<T, Failure>;
 const RESERVED: &str = "_temperd_";
 const SCHEMA: &str = "BEGIN;
     CREATE TABLE IF NOT EXISTS _temperd_kv(key BLOB PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
@@ -69,8 +70,8 @@ const FORBIDDEN_PRAGMAS: &[&str] = &[
     "mmap_size",
 ];
 
-fn text(e: impl std::fmt::Display) -> String {
-    e.to_string()
+fn text(e: impl Into<Failure>) -> Failure {
+    e.into()
 }
 
 thread_local! {
@@ -235,7 +236,7 @@ impl ActorDb {
             .query_row("PRAGMA quick_check", [], |r| r.get(0))
             .map_err(text)?;
         if check != "ok" {
-            return Err(format!("restored database failed its check: {check}"));
+            return Err(format!("restored database failed its check: {check}").into());
         }
         Ok(db)
     }
@@ -259,7 +260,7 @@ impl ActorDb {
             .query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))
             .map_err(text)?;
         if mode != "wal" {
-            return Err(format!("could not enter WAL mode: {mode}"));
+            return Err(format!("could not enter WAL mode: {mode}").into());
         }
         writer.execute_batch(SCHEMA).map_err(text)?;
         let seq = writer
@@ -546,7 +547,8 @@ impl Capturer {
                     return Err(format!(
                         "the files through TXID {} do not add up to the database",
                         txid - 1
-                    ));
+                    )
+                    .into());
                 }
             }
             let post_apply = sums.rolling();
@@ -573,7 +575,8 @@ impl Capturer {
             if let Some(number) = pages.keys().next_back().filter(|n| **n > db_pages) {
                 return Err(format!(
                     "page {number} is past the end of a database of {db_pages} pages"
-                ));
+                )
+                .into());
             }
             let sums = self
                 .sums
@@ -673,7 +676,7 @@ pub fn open_image(mut image: Vec<u8>) -> Result<Connection> {
         .query_row("PRAGMA quick_check", [], |r| r.get(0))
         .map_err(text)?;
     if check != "ok" {
-        return Err(format!("stored database failed its check: {check}"));
+        return Err(format!("stored database failed its check: {check}").into());
     }
     Ok(c)
 }

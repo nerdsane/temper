@@ -1,0 +1,3 @@
+; `bool-or-taut`: no list under an `or` is `true`, which would say it holds nothing.
+(proves @this)
+(step @s bool-or-taut () (true p false false))

@@ -11,6 +11,7 @@ use temperd_ownership::{Activation, Process};
 use temperd_simdisk::{RunGuard, SimDisk, begin_run};
 use temperd_storage::Config;
 use temperd_storage::db::{ActorDb, Capture, LocalDisk, image_kv, image_timers, open_image};
+use temperd_storage::failure::Failure;
 use temperd_storage::local::LocalActors;
 use temperd_storage::ltx::{ChangeFile, PageSums, image_pages, rebuild};
 
@@ -68,7 +69,7 @@ impl Bed {
     fn fresh(&self) -> ActorDb {
         ActorDb::install(&self.disk, &self.dir("a"), &[], &Config::default()).unwrap()
     }
-    fn restored(&self, files: &[ChangeFile]) -> Result<ActorDb, String> {
+    fn restored(&self, files: &[ChangeFile]) -> Result<ActorDb, Failure> {
         ActorDb::install(&self.disk, &self.dir("b"), files, &Config::default())
     }
 }
@@ -126,9 +127,9 @@ fn a_handler_that_outlives_its_actor_can_no_longer_touch_the_database() {
         held.call(false, |txn| txn.put(b"k", b"before")).unwrap();
         local.close("a");
         let late = held.call(false, |txn| txn.put(b"k", b"after"));
-        assert_eq!(late, Err("this actor has left the node".to_owned()));
+        assert_eq!(late, Err("this actor has left the node".into()));
         let late_read = held.call(true, |txn| txn.get(b"k"));
-        assert_eq!(late_read, Err("this actor has left the node".to_owned()));
+        assert_eq!(late_read, Err("this actor has left the node".into()));
     });
 }
 
@@ -265,8 +266,18 @@ fn a_plain_file_needs_a_snapshot_before_it() {
         write(&mut db, "a", b"1");
         db.release().unwrap();
         db.acquire().unwrap();
-        assert!(db.pass(1, false, WHEN).unwrap_err().contains("snapshot"));
-        assert!(db.pass(2, false, WHEN).unwrap_err().contains("snapshot"));
+        assert!(
+            db.pass(1, false, WHEN)
+                .unwrap_err()
+                .said
+                .contains("snapshot")
+        );
+        assert!(
+            db.pass(2, false, WHEN)
+                .unwrap_err()
+                .said
+                .contains("snapshot")
+        );
         let snapshot = db.pass(1, true, WHEN).unwrap().unwrap();
         assert!(snapshot.file.snapshot());
     });
@@ -599,6 +610,7 @@ fn a_restore_refuses_a_damaged_image() {
         assert!(
             bed.restored(&[snapshot.clone()])
                 .unwrap_err()
+                .said
                 .contains("post-apply")
         );
 
@@ -610,7 +622,7 @@ fn a_restore_refuses_a_damaged_image() {
         let bytes = snapshot.encode();
         let decoded = ChangeFile::decode(&bytes).unwrap();
         let error = bed.restored(&[decoded]).unwrap_err();
-        assert!(!error.contains("checksum"), "{error}");
+        assert!(!error.said.contains("checksum"), "{error}");
     });
 }
 
@@ -691,7 +703,7 @@ fn power_loss_keeps_commits_and_the_sequence_number_together() {
 
 fn in_handler<T>(
     db: &mut ActorDb,
-    f: impl FnOnce(&mut temperd_storage::db::Txn<'_>) -> Result<T, String>,
+    f: impl FnOnce(&mut temperd_storage::db::Txn<'_>) -> Result<T, Failure>,
 ) -> T {
     db.begin().unwrap();
     let out = f(&mut db.txn().unwrap()).unwrap();

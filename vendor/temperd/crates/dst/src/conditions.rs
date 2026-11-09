@@ -296,8 +296,9 @@ impl<A: SimActor> Cluster<A> {
             return Ok(None);
         }
         let slot = h.local.slot(actor)?;
-        slot.call(true, |txn| txn.list_page(prefix, start, limit))
-            .map(Some)
+        Ok(Some(
+            slot.call(true, |txn| txn.list_page(prefix, start, limit))?,
+        ))
     }
     /// This node's clocks now.
     #[must_use]

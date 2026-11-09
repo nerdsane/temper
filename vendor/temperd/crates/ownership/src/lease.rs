@@ -52,9 +52,11 @@ impl Ownership {
                     Pending::LeaseRead,
                 );
             }
-            _ => {
+            (p, r) => {
                 self.hit(P::StartupProbeFailed);
-                self.stop("S3 startup conditional-write probe failed");
+                self.stop(format!(
+                    "S3 startup conditional-write probe failed: {p:?} was told {r:?}"
+                ));
             }
         }
     }

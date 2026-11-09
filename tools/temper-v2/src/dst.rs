@@ -152,6 +152,7 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     let mut first = None;
     let mut twice = false;
     let mut twice_first = None;
+    let mut shard = None;
     let mut flags = args.iter();
     while let Some(arg) = flags.next() {
         let mut number = |name: &str| -> Result<u64> {
@@ -163,6 +164,7 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
             "--seed" => first = Some(number("--seed")?),
             "--twice" => twice = true,
             "--twice-first" => twice_first = Some(number("--twice-first")?),
+            "--shard" => shard = Some(parse_shard(flags.next().map_or("", String::as_str))?),
             other if !other.starts_with("--") => target = Some(other.to_string()),
             other => return Err(format!("dst: unknown flag {other}")),
         }
@@ -176,6 +178,9 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     }
     if twice && twice_first.is_some() {
         return Err("--twice repeats every seed and --twice-first only some, so ask for one".to_string());
+    }
+    if shard.is_some() && target != "all" {
+        return Err("--shard splits `dst all`, and a scenario named here runs whole".to_string());
     }
     run_in_box()?;
 
@@ -215,7 +220,10 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
             println!("dst: {BINARY} lists {name}, but no file under scenarios/ declares a covers line for it");
             ok = false;
         }
-        listed
+        match shard {
+            Some(shard) => in_shard(listed, shard),
+            None => listed,
+        }
     } else {
         let asked: Vec<String> = target.split(',').map(str::to_string).collect();
         if let Some(name) = asked.iter().find(|name| !listed.contains(name)) {
@@ -260,6 +268,12 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
         }
     }
     println!("dst: {} scenario(s), {} seed(s) each", scenarios.len(), run.count);
+    if let Some((index, shards)) = shard {
+        println!(
+            "dst: shard {} of {shards}: the other shards' scenarios did not run here",
+            index + 1
+        );
+    }
     if let Some(sample) = run.twice_first {
         println!("dst: each seed ran once, and only the first {sample} and each seed RED.md names ran twice");
     }
@@ -270,9 +284,36 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     Ok(ok)
 }
 
+/// `i/n`, from 1, as the place in the list it starts from and how many shards there are.
+fn parse_shard(value: &str) -> Result<(usize, usize)> {
+    let parsed = value
+        .split_once('/')
+        .and_then(|(index, shards)| Some((index.parse::<usize>().ok()?, shards.parse::<usize>().ok()?)));
+    match parsed {
+        Some((index, shards)) if index >= 1 && index <= shards => Ok((index - 1, shards)),
+        _ => Err(format!("--shard: {value:?} is not i/n with i from 1 to n")),
+    }
+}
+
+/// Every nth scenario, whole. A scenario never splits across shards, so a line in the results is still one
+/// scenario on all its seeds, and the shards of one commit together are every scenario once.
+fn in_shard(listed: Vec<String>, (index, shards): (usize, usize)) -> Vec<String> {
+    let in_it = |(at, _): &(usize, String)| at % shards == index;
+    listed
+        .into_iter()
+        .enumerate()
+        .filter(in_it)
+        .map(|(_, name)| name)
+        .collect()
+}
+
+/// Sesh: "building same stuff many times". `-p` alone settles features for this crate's tree, so its
+/// dependencies come out unlike those `cargo build --workspace` made, and every crate above them builds
+/// a second time in the same directory. `--workspace --bin` settles them as that build does and still
+/// builds only this program and what it links.
 fn build(root: &Path) -> Result<()> {
     let out = cargo()
-        .args(["build", "-q", "--locked", "-p", BINARY])
+        .args(["build", "-q", "--locked", "--workspace", "--bin", BINARY])
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
