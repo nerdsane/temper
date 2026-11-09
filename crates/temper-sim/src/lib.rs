@@ -1681,7 +1681,11 @@ impl<M: MakesMachine> Sim<M> {
         }
         let name = runtime_name(actor);
         let has_files = self.door_lists(from, &name, scenario)?;
-        let now_ms = self.cluster.elapsed_ms();
+        // The door reads its node's own clock, as a real node's reads `Node::now_ms` and a handler here reads its node's.
+        let now_ms = self
+            .cluster
+            .now_on(from)
+            .map_or_else(|| self.cluster.elapsed_ms(), |now| now.wall_ms);
         let on_board = |key: &[u8]| self.cluster.board_get(from, key);
         let told = match at_the_door::<M>(
             self.bundles.as_ref(),
