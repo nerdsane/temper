@@ -15,8 +15,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
-use temperd_execution::actor::Actor;
 use temperd_execution::Config;
+use temperd_execution::actor::Actor;
 use temperd_messaging::SendError;
 use temperd_messaging::retry::send_with_budget;
 use temperd_ownership::store::{Operation, Response};
@@ -265,8 +265,12 @@ impl<A: Actor> Node<A> {
                 key: settings.messaging.key,
             },
         );
-        let mut runtime =
-            Runtime::start_with_given_and_messaging(options, bucket.clone(), given.clone(), messaging)?;
+        let mut runtime = Runtime::start_with_given_and_messaging(
+            options,
+            bucket.clone(),
+            given.clone(),
+            messaging,
+        )?;
         let events = runtime
             .take_events()
             .ok_or_else(|| io::Error::other("a new node's events were taken"))?;

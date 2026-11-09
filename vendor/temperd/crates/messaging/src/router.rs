@@ -407,8 +407,16 @@ impl Router {
                     result: *result,
                 }));
             }
-            // Red: a node's sends go nowhere, as a node with no Messaging's do. The next commit puts this back.
-            EngineOutput::Deliver { .. } => {}
+            EngineOutput::Deliver { from, message } => {
+                self.next_delivery += 1;
+                let call = DELIVERY_CALLS | self.next_delivery;
+                self.deliveries.insert(call, (from.clone(), message.id));
+                self.todo.push_back(Todo::Deliver {
+                    call,
+                    actor: message.to.clone(),
+                    body: message.body.clone(),
+                });
+            }
             EngineOutput::PointerWanted {
                 activation,
                 control,
