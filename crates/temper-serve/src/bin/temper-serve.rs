@@ -432,6 +432,7 @@ fn bundles_of(
             match AppModules::load(host, &decoded, &artefacts_named(app, &verdict)?) {
                 Ok(modules) => outside_work.push(AppHeld {
                     prefix: app.prefix.clone(),
+                    app: control.app(),
                     doors: decoded.doors.clone(),
                     modules,
                 }),
@@ -454,6 +455,14 @@ fn bundles_of(
         ));
     }
     Ok((bundles, followed, outside_work))
+}
+
+/// The app an actor's name is of, as the one door reads a name, so a module call reaches only its own app's modules.
+fn app_of(actor: &str) -> Option<ScopeHandle<AppScope>> {
+    match mint_running(actor) {
+        Ok(RunningScope::Actor(held)) => Some(held.app()),
+        Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
+    }
 }
 
 /// Asks a control actor what its log holds of its app's grants, and adopts the answer.
@@ -898,7 +907,13 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let hear_grants = follow_grants(&shell.node, &shell.followed, (told, learned));
     // What each effect's jitter draws from: this boot, under what only this operator's root key says.
     let jitter = sha256(&[seed.as_slice(), boot.to_be_bytes().as_slice()].concat()).0;
-    outside::start(&shell.node, outside_work, host.deadline_clock(), jitter, hear_grants)?;
+    outside::start(
+        &shell.node,
+        (outside_work, app_of),
+        host.deadline_clock(),
+        jitter,
+        hear_grants,
+    )?;
     say(&format!("serve: listening on {}", settings.listen));
     let reading = |held: &[u8]| match frame(held) {
         Framing::More => Reading::More,
