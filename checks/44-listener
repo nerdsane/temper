@@ -73,6 +73,12 @@ if [ $((SECONDS - started)) -ge 40 ]; then
     wrong "a request that stopped sending was not let go at its deadline"
 fi
 
+# It ends as a program does, so what it ran counts, and no socket of it is left to the trap.
+curl -sS --max-time 5 "$url/last" >/dev/null 2>&1
+wait "$listener" 2>/dev/null
+[ "$?" = 0 ] || wrong "the listener did not end when asked"
+listener=""
+
 if [ "$broken" = 0 ]; then
     echo "listener: ok"
 fi
