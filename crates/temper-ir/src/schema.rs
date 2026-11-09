@@ -78,7 +78,7 @@ impl ServerSource {
     fn value(&self, server: &ServerValues) -> Option<Value> {
         match self {
             ServerSource::Principal => Some(Value::Principal(server.principal.clone())),
-            ServerSource::ActingFor => server.principal.acting_for().cloned().map(Value::User),
+            ServerSource::ActingFor => server.principal.person().cloned().map(Value::User),
             ServerSource::CommitTime => Some(Value::Time(server.commit_time.clone())),
             ServerSource::Spec(value) => Some(value.clone()),
             ServerSource::StoredBytes => server.stored_bytes.clone().map(Value::Blob),
