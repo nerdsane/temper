@@ -24,7 +24,7 @@ use temper_ir::limits::{BOOT_ASK_AGAIN, DepthLeft, RECURSION};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load, verdicts_among};
-use temper_kernel::commit::{MoveReply, MoveRequest, Serving};
+use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, Serving};
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine};
 use temper_kernel::scope::{RunningScope, mint_running};
@@ -268,7 +268,7 @@ impl Shell {
                 Turn::Done(answer) => return answer,
                 Turn::Ask(asking) => {
                     let reply = reply_of(self.node.ask(&asking.actor, &asking.body));
-                    if MoveRequest::from_bytes(&asking.body).is_ok() {
+                    if Conditional::from_bytes(&asking.body).is_ok() || MoveRequest::from_bytes(&asking.body).is_ok() {
                         tell_a_moves_end(&asking.actor, reply.as_deref());
                     }
                     turn = self
