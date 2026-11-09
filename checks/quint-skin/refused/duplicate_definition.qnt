@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  pure val record: RecordDecl = { name: "Other", status: "status" } // here
+  pure val record: RecordDecl = { name: "Other", status: "status" } // here 3 naming record
 }
 
 module app {

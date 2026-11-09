@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  pure val max_fires: int = 3 // here
+  pure val max_fires: int = 3 // here 3 naming max_fires
 }
 
 module app {
