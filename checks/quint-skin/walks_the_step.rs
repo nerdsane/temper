@@ -323,8 +323,11 @@ fn wires_of(text: &str) -> Wires {
     let quoted = |rest: &str| rest.split('"').next().unwrap_or_default().to_string();
     let mut wires = Wires::new();
     for line in text.lines() {
-        if let Some((quint, wire)) = line.split_once("quint: \"").and_then(|(_, rest)| rest.split_once("wire: \"")) {
-            wires.insert(quoted(quint), quoted(wire));
+        // A spec may list several on one line.
+        for entry in line.split("quint: \"").skip(1) {
+            if let Some((quint, wire)) = entry.split_once("wire: \"") {
+                wires.insert(quoted(quint), quoted(wire));
+            }
         }
     }
     wires
