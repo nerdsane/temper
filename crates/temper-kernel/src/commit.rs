@@ -198,7 +198,7 @@ impl KernelCause {
             }
             Self::GiveUp { arming } => {
                 out.push(b'g');
-                write_u64(*arming, out);
+                write_u64(arming, out);
             }
         }
     }

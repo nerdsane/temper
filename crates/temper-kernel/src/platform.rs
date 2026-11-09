@@ -26,7 +26,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::mem::size_of;
 
-use temper_ir::encoding::Canonical;
+use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
 pub use temper_ir::kinds::principal::{CallerKind, Principal};
@@ -585,7 +585,7 @@ impl Facts {
     }
 
     fn binding(&self, pair: &IssuerAudience) -> Option<&Fields> {
-        self.fact(fact::BINDING, &pair_id(&pair.issuer, &pair.audience))
+        self.fact(fact::BINDING, &pair_id(&pair.issuer, &pair.audience).ok()?)
     }
 
     /// Every fact of this kind, each with its id.
@@ -895,7 +895,7 @@ impl Asked<'_> {
     /// Claims a pair for a tenant this log made, in the one log every claim on a pair is in (S-AUTH-02).
     fn claim_pair(&self) -> Result<Decided, PlatformRefusal> {
         let [issuer, audience, tenant] = taken(self.request, [field::ISSUER, field::AUDIENCE, field::TENANT])?;
-        let id = pair_id(some_text(issuer)?, some_text(audience)?);
+        let id = pair_id(some_text(issuer)?, some_text(audience)?)?;
         let tenant_id = tenant_in(tenant).ok_or_else(|| bad_input("this input must be a tenant's id"))?;
         let known = id_of(&tenant_id.as_value_text())?;
         if self.facts.fact(fact::TENANT, &known).is_none() {
@@ -924,7 +924,7 @@ impl Asked<'_> {
                 field::CLAIM_POSITION,
             ],
         )?;
-        let id = pair_id(some_text(issuer)?, some_text(audience)?);
+        let id = pair_id(some_text(issuer)?, some_text(audience)?)?;
         a_key_set(keys)?;
         let (Value::Bool(_), Value::Bool(_)) = (signs, manages) else {
             return Err(bad_input("a binding's marks are each yes or no"));
@@ -951,7 +951,7 @@ impl Asked<'_> {
     }
 
     fn the_binding(&self, issuer: &Value, audience: &Value) -> Result<(OpaqueId, &Fields), PlatformRefusal> {
-        let id = pair_id(some_text(issuer)?, some_text(audience)?);
+        let id = pair_id(some_text(issuer)?, some_text(audience)?)?;
         let fields = self.facts.fact(fact::BINDING, &id).ok_or(PlatformRefusal::NoSuch)?;
         Ok((id, fields))
     }
