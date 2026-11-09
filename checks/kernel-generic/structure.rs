@@ -238,6 +238,9 @@ const CONVERSIONS: [&str; 18] = [
 
 /// The runtime's crates a kernel crate may depend on: what runs a handler, and the name of what it holds.
 const RUNTIME_CRATES: [&str; 2] = ["temperd-execution", "temperd-ownership"];
+/// The serving program, which starts a real node on a real bucket, and the two crates of the runtime that takes beside
+/// those (Sesh, decision 109: "all yes"). Every other kernel crate stays with those two.
+const RUNS_A_NODE: (&str, [&str; 2]) = ("temper-serve", ["temperd-runtime", "temperd-s3"]);
 /// What of the runtime's handler context reads, and is `Txn`'s to call with the key it was handed.
 const RUNTIME_READS: [&str; 2] = ["get", "list_page"];
 /// What else of it could read: a read that takes no key from `Txn`, or a way round `Txn` itself.
@@ -691,7 +694,8 @@ fn ways_into_the_runtime(ws: &Workspace, kernel: &[&Crate]) -> Result<Vec<String
         }
         for dependency in package.get("dependencies").arr() {
             let depends_on = dependency.get("name").str().unwrap_or_default();
-            if depends_on.starts_with("temperd") && !RUNTIME_CRATES.contains(&depends_on) {
+            let runs_a_node = name == RUNS_A_NODE.0 && RUNS_A_NODE.1.contains(&depends_on);
+            if depends_on.starts_with("temperd") && !RUNTIME_CRATES.contains(&depends_on) && !runs_a_node {
                 broken.push(format!(
                     "{name} depends on {depends_on}: a kernel crate reaches what the runtime stores only through a handler"
                 ));
