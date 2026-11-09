@@ -54,6 +54,7 @@ use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 use core::marker::PhantomData;
 
 use temper_ir::encoding::write_u64;
@@ -66,6 +67,7 @@ use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::{CLAIM_CHECK_AFTER, EFFECT_WAKE_AFTER, IDEMPOTENCY_KEY, TIMER_DELIVERY_RETRIES};
 use temper_ir::schema::{InputRefusal, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
+/*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
 use temper_step::authorized::{
     Authorized, AuthorizedMove, NotAuthorized, PolicySide, WriteAsked, WriteRecord, through_the_door,
 };
@@ -1134,17 +1136,96 @@ enum TimerChange<'a> {
 /*@ verus! { @*/
 
 /// A time in the seam's milliseconds, if the seam can say it.
-pub(crate) fn seam_ms(time: &Time) -> Option<u64> {
+pub(crate) fn seam_ms(time: &Time) -> Option<u64> /*@ named ms @*/
+/*@ ensures ms matches Some(ms) ==> time.0.number() == ms as int, @*/
+{
     let magnitude = time.0.magnitude();
+    /*@
+    proof {
+        broadcast use vstd::layout::layout_of_primitives;
+        assert(size_of::<u64>() == 8);
+        time.0.sign_and_magnitude_say_the_number_of_any();
+    }
+    @*/
     if time.0.is_negative() || magnitude.len() > size_of::<u64>() {
         return None;
     }
     let mut total = 0_u64;
-    for byte in magnitude.iter() {
+    /*@ proof { assert(magnitude@.take(0).len() == 0); assert(magnitude_of(magnitude@.take(0)) == 0); assert(place(0) == 1); } @*/
+    for byte in /*@ it: @*/ magnitude.iter()
+    /*@
+        invariant
+            magnitude@.len() <= 8,
+            total as int == magnitude_of(magnitude@.take(it.index@ as int)),
+            total as int <= 0xffff_ffff_ffff_ffff,
+            magnitude_of(magnitude@.take(it.index@ as int)) < place(it.index@ as nat),
+    @*/
+    {
+        /*@ let ghost at = it.index@ as int; @*/
+        /*@ let ghost was = total; @*/
+        /*@ proof { lemma_eighth_place(); lemma_place_grows(at as nat, 7); assert(was as int <= 0xff_ffff_ffff_ffff); assert(magnitude@[at] == *byte); } @*/
         total = total.wrapping_shl(u8::BITS) | u64::from(*byte);
+        /*@
+        proof {
+            let b = *byte as u64;
+            assert(u8::BITS == 8);
+            assert(b <= 255);
+            assert(was << 8u32 | b == was * 256 + b) by (bit_vector)
+                requires was <= 0xff_ffff_ffff_ffffu64, b <= 255u64;
+            assert(total == was << 8u32 | b);
+            let upto = magnitude@.take(at + 1);
+            assert(upto.drop_last() =~= magnitude@.take(at));
+            assert(upto.last() == *byte);
+            let held = magnitude_of(magnitude@.take(at));
+            assert(place(at as nat + 1) == 256 * place(at as nat));
+            assert(held * 256 + (*byte as nat) < 256 * place(at as nat)) by (nonlinear_arith)
+                requires held < place(at as nat), *byte <= 255u8;
+        }
+        @*/
     }
+    /*@ proof { assert(magnitude@.take(magnitude@.len() as int) =~= magnitude@); } @*/
     Some(total)
 }
+
+/// A commit's time: the later of the holder's clock and the actor's last commit time, so that it never goes back
+/// behind the last commit, whatever the holder's clock says (S-COMMIT-01).
+pub(crate) fn commit_time_after(last: Option<&Time>, clock_ms: u64) -> Time /*@ named time @*/
+/*@
+    requires
+        last matches Some(last) ==> last.0.is_well(),
+    ensures
+        time.0.is_well(),
+        time.0.number() >= clock_ms as int,
+        last matches Some(last) ==> time.0.number() >= last.0.number(),
+        time.0.number() == clock_ms as int || (last matches Some(last) && time.0.number() == last.0.number()),
+@*/
+{
+    let clock = Int::of_count(clock_ms);
+    let Some(last) = last else {
+        return Time(clock);
+    };
+    match last.0.compared(&clock) {
+        Ordering::Greater => Time(last.0.copied()),
+        Ordering::Less | Ordering::Equal => Time(clock),
+    }
+}
+
+/*@
+/// The place eight bytes fill.
+proof fn lemma_eighth_place()
+    ensures
+        place(7) == 0x100_0000_0000_0000,
+{
+    assert(place(0) == 1);
+    assert(place(1) == 0x100);
+    assert(place(2) == 0x1_0000);
+    assert(place(3) == 0x100_0000);
+    assert(place(4) == 0x1_0000_0000);
+    assert(place(5) == 0x100_0000_0000);
+    assert(place(6) == 0x1_0000_0000_0000);
+    assert(place(7) == 0x100_0000_0000_0000);
+}
+@*/
 
 /*@
 /// The timers these follow-ons change, in order: whether each is set, and which.
@@ -1268,15 +1349,6 @@ fn under_this_bundle(app: &App, written: &WrittenRecord) -> BTreeMap<Name, Value
         }
     }
     fields
-}
-
-/// A commit's time: the later of the holder's clock and the actor's last commit time.
-pub(crate) fn commit_time_after(last: Option<&Time>, clock_ms: u64) -> Time {
-    let clock = Time(Int::from_i128(i128::from(clock_ms)));
-    match last {
-        Some(last) if *last > clock => last.clone(),
-        Some(_) | None => clock,
-    }
 }
 
 impl LogSoFar {
