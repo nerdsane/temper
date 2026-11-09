@@ -76,8 +76,7 @@ pub fn apply_proved(
         Computed::ArithSumUb => arith::arith_sum_ub(terms, premises),
         Computed::ArithMultPos => arith::arith_multiply(terms, args, true),
         Computed::ArithMultNeg => arith::arith_multiply(terms, args, false),
-        // `Judge::by_normal_form` takes this one, whose proof doesn't stand yet.
-        Computed::ArithPolyNorm => Err(Why::UnknownRule),
+        Computed::ArithPolyNorm => arith::arith_poly_norm(terms, args),
         Computed::ArithPolyNormRel => arith::arith_poly_norm_rel(terms, premises, args),
         Computed::IntTightUb => arith::int_tighten(terms, premises, true),
         Computed::IntTightLb => arith::int_tighten(terms, premises, false),
