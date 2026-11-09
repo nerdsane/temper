@@ -39,7 +39,7 @@ use runs::Runs;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::node_task;
-use temper_kernel::commit::MoveRequest;
+use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, read_outcome, write_outcome};
 use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{RunningScope, mint_running};
@@ -369,6 +369,9 @@ pub struct Options {
     pub bundle: Option<HeldBundle>,
     /// What every node is started with for each app named here by one of its actors, for a run of several apps.
     pub apps: Vec<(String, HeldBundle)>,
+    /// What each node's program finds in its store for each app named here by one of its actors, as bytes, and what
+    /// that app runs under. These are read as stored IR is, so they may not read at all (S-TENANT-05).
+    pub stored_apps: Vec<(String, Vec<u8>, Serving)>,
     /// What the operator's configuration names, as each node reads it when it boots.
     pub operator: OperatorConfig,
     /// The bucket answers a door's listings with a failure.
@@ -417,6 +420,7 @@ impl Default for Options {
             outside: None,
             bundle: None,
             apps: vec![],
+            stored_apps: vec![],
             operator: OperatorConfig::default(),
             listings_fail: false,
             seam: false,
@@ -747,6 +751,13 @@ impl NodeView<'_> {
         starts.map_or(StartStatus::Starting, |starts| {
             starts.status(&runtime_name(actor), holding)
         })
+    }
+    /// This actor's start hook is what runs next here: its first snapshot, if it stores one first, has been stored.
+    #[must_use]
+    pub fn in_its_hook(&self, actor: &str) -> bool {
+        let engine = self.cluster.engine(self.id);
+        let view = engine.and_then(|e| e.execution().view(&runtime_name(actor)));
+        view.is_some_and(|view| view.in_its_hook())
     }
     /// What this life of this node's starts have said of its configuration (S-CLUSTER-02).
     #[must_use]
@@ -1123,6 +1134,12 @@ impl<M: MakesMachine> Sim<M> {
         for (named, bundle) in apps {
             if let Ok(RunningScope::Actor(actor)) = mint_running(&named) {
                 held.hold(&actor.app(), bundle);
+                holds_any = true;
+            }
+        }
+        for (named, stored, serving) in sim.options.stored_apps.clone() {
+            if let Ok(RunningScope::Actor(actor)) = mint_running(&named) {
+                held.hold_stored(&actor.app(), &stored, serving);
                 holds_any = true;
             }
         }

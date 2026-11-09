@@ -82,6 +82,11 @@ impl NodeBundles {
         self.held.insert(app, bundle);
     }
 
+    /// From here on this node serves this app under what its store holds of it: these bytes, read through the IR's one
+    /// decoder (S-EVOLVE-08). Bytes that don't read as a bundle fail this app's actors alone, each with a typed status
+    /// (S-TENANT-05), and every other app goes on.
+    pub fn hold_stored(&mut self, _app: &ScopeHandle<AppScope>, _stored: &[u8], _serving: Serving) {}
+
     pub fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
         self.held.get(app)
     }

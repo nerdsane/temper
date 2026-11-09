@@ -4,12 +4,13 @@
 //! An actor whose store cannot write reports failed with a typed reason, and delays no other (L2-188). One node's disk
 //! fills and it is asked for an actor it has to start there. Another node goes on making and serving its own actors
 //! with no wait. The actor on the full disk ends with a typed status, failed for its store on that node or ready on
-//! another that took it. When the disk has room again, the actor serves.
-use super::starting::{Heard, Orders, Run, move_of, scripted};
+//! another that took it. The seed's faults then run with that disk still full, and nothing says more of a start than
+//! a fault can. When the disk has room again, the actor serves.
+use super::starting::{Heard, Orders, Run, move_of, on_the_seam, scripted};
 use crate::Ending;
 use temper_kernel::outcome::WriteOutcome;
 use temper_kernel::start::{StartFailure, StartStatus};
-use temper_sim::{Failure, Options, Step};
+use temper_sim::{Failure, Request, Step};
 
 type Script = Run<Orders>;
 
@@ -23,6 +24,8 @@ const NO_ROOM: u64 = 0;
 const FULL_FOR_MS: u64 = 81_000;
 /// As long as a healthy actor's first move may take beside a node in trouble: a start, with no time waited.
 const MOST_LATE_MS: u64 = 30_000;
+/// How many moves the seed's workload asks for under its faults.
+const WORKLOAD: usize = 20;
 
 fn script(run: &mut Script) -> Result<(), Failure> {
     run.sim
@@ -59,6 +62,15 @@ fn script(run: &mut Script) -> Result<(), Failure> {
         ));
     }
 
+    for at in 0..WORKLOAD {
+        run.heard.sends(Request {
+            actor: BESIDE.to_owned(),
+            body: move_of("Note", BESIDE, &format!("work-{at}")),
+        });
+    }
+    run.under_the_seeds_faults()?;
+    run.committed(OTHER_NODE, BESIDE, "Note")?;
+
     run.pass(FULL_FOR_MS)?;
     run.sim.apply(Step::FillDisk(FULL_NODE, None), &mut run.heard)?;
     let ended = run.ask(FULL_NODE, ON_THE_FULL_DISK, &body)?;
@@ -78,9 +90,5 @@ fn script(run: &mut Script) -> Result<(), Failure> {
 }
 
 pub fn run(seed: u64) -> Ending {
-    let options = Options {
-        faults: vec![],
-        ..Options::default()
-    };
-    scripted::<Orders>(seed, options, Heard::default(), script)
+    scripted::<Orders>(seed, on_the_seam(), Heard::holding_ready_to_its_word(), script)
 }
