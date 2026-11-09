@@ -26,7 +26,7 @@ none Substitution.lean:valuesOf what a substitution means, for Lean's soundness 
 41ba51c29ad4ac93cc237eacfec6aca6c8d9dd2986d50dd345fe7ea5e328d9bc Proof.lean:Command,checkCommand,checkedConclusion <= Rule,Command,check_plain,check_command,checked_conclusion
 3b4523d541ba78c2d80c24de1493f320d5ab9e88c858f2945fe43a16b37cd943 Proof.lean:congUnderQuantifier,stepConclusion <= cong_under_quantifier,cong_step,computed_conclude,lemma_step,lemma_conclusion,step_conclusion
 ee45b63cea8ab1468ca9a96e73acc4d7c08f38ee44f5568077525936eb558137 Proof.lean:argumentExists <= argument_exists,arg_tree,arg_trees,args_held,may_run,gives
-02b47fde101ef4ef8e13db0e8a27641de500f236515e6a13bfd0c2eaad4110e2 Proof.lean:runCommands,accepts <= Ran,run_commands,accepts,ends_as_a_proof_must
+7604868079a667058e50c29113cd796edd9a9ff419a9f108ca6b25f3c7bfbf91 Proof.lean:runCommands,accepts <= run_commands,accepts,ends_as_a_proof_must
 none Proof.lean:firstRefused which command a refusal names, which promises nothing
 none Proof.lean:isQuestion what the reader asks of a question, which the reader's proof holds
 none Proof.lean:Refuted what a proof means, for Lean's soundness proof
@@ -42,7 +42,7 @@ f07646735e493c5cff0b656ea1bbd5d3fab5a55495b3b3fc38073c79c20e3f7c Rules/Common.le
 5468c40c78fd37d79933fc6793cb54abc8fa3ccd49bdaa19bb0c44a598723924 Rules/Boolean.lean:cnfAndPos,cnfAndNeg,cnfOrPos,cnfOrNeg <= cnf_and_pos,cnf_and_neg,cnf_or_pos,cnf_or_neg
 ad59ff162e38f40c571ef8476cb059c537ff1ca0869ca84c50ea6703064fe93a Rules/Boolean.lean:antecedents,antecedentsOfArgs,antecedentsOfRest,conjunctionOf,processScope <= antecedents,conjunction_of,process_scope
 c1b885aa263250f2baa1424d030b18941e8e981eb7d7b8e2a244337cea8f6068 Rules/Clauses.lean:literalsOf,clauseOf,withoutLiteral,pivotSides,resolution <= literals_of,clause_of,erase,without_literal,pivot_sides,resolution
-b3a3d4a2c737b600e2f4a7d835218870430f2e79ae87ed3784d78eca5ae75543 Rules/Clauses.lean:readClause,chainStep,chainLeft,chainMResolution <= read_clause,other_than,chain_step,chain_left,chain_m_resolution
+ea6ab10397518288d1a36e48352671b600e814e6148620decc6276a18a27ed0c Rules/Clauses.lean:readClause,chainStep,chainLeft,chainMResolution <= read_clause,other_than,chain_step,chain_left,chain_ends_in,chain_m_resolution
 ea65a74d763513808c08ae624fc5912dc1d538ac97ddd1bc163ce83550eab447 Rules/Clauses.lean:factoring,reordering <= factoring,erase_dups,reordering
 cc6244381aa68bbb07ca11890824e81608168b0cb62422a3c9ab16c6cd40c71b Rules/Clauses.lean:flattenOr,flattenOrList,flattenAnd,flattenAndList,sameMembers,Term.isApp,sameUnderAci,aciNorm <= flatten,flatten_list,same_under_aci,aci_norm
 e58d5669eabc2b3a7f81277ac370aba4958a61e0589aa66fe4a4f3f5ffcde69b Rules/Equality.lean:symm,endOfChain,trans <= symm,end_of_chain,trans

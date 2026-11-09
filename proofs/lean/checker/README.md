@@ -170,9 +170,10 @@ earns no token.
 
 **A whole proof, `Run` and `run_proof` in `mod.rs`.** `Run` reads each command and calls those, and `ledger.rs` keeps
 what has run as Lean's `runCommands` has it. `run_proof` promises, of a proof it takes: the question's text is in the
-reader's grammar, its facts are the terms that text says (`are_the_facts_of`), `lean::accepts` holds of those facts and
-the commands it ran, every step is a row of the table it was given as that row's text reads (`each_rule_is_a_row`), and
-every lemma a step cited is one it was told counts (`each_lemma_was_told`). `check_within` calls it with `RULES`.
+reader's grammar, its facts are the terms that text says (`are_the_facts_of`) and are Bool-sorted, the signature it read
+them into is one Lean takes (`says_only_what_lean_can`), `lean::accepts` holds of the signature and lemmas the run ended
+with and the commands it ran, every step is a row of the table it was given as that row's text reads
+(`each_rule_is_a_row`), and every lemma known is one it was told counts. `check_within` calls it with `RULES`.
 
 | Rust | Lean | proved |
 |---|---|---|
@@ -194,13 +195,14 @@ only when `Outside::accepted` said so, and `GivenLemmas::accepted` is what says:
 `Acceptance` names, under this checker. That is three lines Verus doesn't read, since it has no `Hash`, and no proof
 ties a hash to the facts it was taken from, which is what a hash is for. An `Acceptance`'s fields are private, so only
 `check_within` makes one, and `proof-gate judge-as-another-checker` and the plant `lemma-any-checker` hold the rest.
+So nothing in Verus says the lemmas in `known` are refuted, which is what Lean's `hknown` asks.
 
-Where a run differs from Lean's, by reading. Lean has one signature and one `known` for a whole run, each given before
-it starts. A run here reads a lemma's question when a step first cites it and may add a map's sort when it reads a
-term, so each command in `lean::Ran` says the signature and the lemmas it ran under. That a command Lean's checks
-under a smaller signature checks the same under a larger one isn't proved: `sortOf` keeps what it said, and `isKey`
-searches for a fixed point. Lean's `.lemma` is a step of the row `lemma` here, cited by hash where Lean has a place in
-`known`, and a `let` is no command in `lean::Ran` because a number is the proof's own.
+Lean has one signature and one `known` for a whole run, each whole before it starts. A run here reads a lemma's question
+when a step first cites it, and may add a map's sort when it reads a term. `grows.rs` proves that changes nothing: a
+command that checks under a signature checks the same under one grown from it, rule by rule, and `is_key_grows` in
+`terms.rs` shows a key stays a key. So what `accepts` holds of is the signature the run ended with, as Lean has it.
+Lean's `.lemma` is a step of the row `lemma` here, cited by hash where Lean has a place in `known`, and a `let` is no
+command in `lean::Command` because a number is the proof's own: both are compared by reading.
 
 **The rows written by hand.** Each function promises that if it gives a conclusion, the rule of the same name in
 `lean.rs` gives the same term, and `lean.rs` says what the Lean of that name says:
@@ -353,8 +355,7 @@ Verus can say there are no others.
   and `check.sh` fails if they are stale. The by-hand rows in Lean follow what `lean.rs` says, as read.
 - **Lemmas between questions.** Lean checks a cited lemma's proof again under the citing question's
   declarations, taking both questions' together. A lemma proved under other declarations isn't modelled,
-  and neither is `Acceptance` or the checker's identity. And `lean::Ran` says the signature each command ran under,
-  where `accepts` has one: "A whole proof" above says what that leaves.
+  and neither is `Acceptance` or the checker's identity.
 - **The gate's mutation corpus doesn't go through Lean.** Only the corpus above does, and the few broken
   proofs in `Replay/Refused.lean`.
 - **The questions are the gate's, written by the kinds SPEC names**, since no app's questions exist yet. A

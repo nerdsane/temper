@@ -2394,7 +2394,7 @@ pub open spec fn holds_only(keys: ISet<Name>, ty: Ty) -> bool {
 // ---- how Lean's sort check carries on as a signature grows ----
 
 /// What this signature held, that one holds as it was.
-spec fn sig_extends(more: Sig, sig: Sig) -> bool {
+pub open spec fn sig_extends(more: Sig, sig: Sig) -> bool {
     &&& sig.sorts.len() <= more.sorts.len()
     &&& forall|at: int| 0 <= at < sig.sorts.len() ==> #[trigger] more.sorts[at] == sig.sorts[at]
     &&& forall|name: NameId| #[trigger] sig.symbols.contains_key(name)
@@ -2404,14 +2404,14 @@ spec fn sig_extends(more: Sig, sig: Sig) -> bool {
 }
 
 /// Each map in the table is keyed by a key, as `sig_right` asks.
-spec fn maps_are_keyed(sig: Sig) -> bool {
+pub open spec fn maps_are_keyed(sig: Sig) -> bool {
     forall|s: int| 0 <= s < sig.sorts.len() ==> match #[trigger] sig.sorts[s] {
         SortNode::Array { index, .. } => is_key(sig, index),
         _ => true,
     }
 }
 
-proof fn declared_grows(sig: Sig, more: Sig, s: SortId)
+pub proof fn declared_grows(sig: Sig, more: Sig, s: SortId)
     requires
         sig_extends(more, sig),
         maps_are_keyed(more),
@@ -2478,7 +2478,7 @@ proof fn binds_well_grows(sig: Sig, more: Sig, vs: Seq<V>)
     }
 }
 
-proof fn sort_of_grows(sig: Sig, more: Sig, t: Tm)
+pub proof fn sort_of_grows(sig: Sig, more: Sig, t: Tm)
     requires
         sig_extends(more, sig),
         maps_are_keyed(more),
@@ -2509,7 +2509,7 @@ proof fn sort_of_grows(sig: Sig, more: Sig, t: Tm)
     }
 }
 
-proof fn sorts_of_grows(sig: Sig, more: Sig, ts: Seq<Tm>)
+pub proof fn sorts_of_grows(sig: Sig, more: Sig, ts: Seq<Tm>)
     requires
         sig_extends(more, sig),
         maps_are_keyed(more),
@@ -2521,6 +2521,190 @@ proof fn sorts_of_grows(sig: Sig, more: Sig, ts: Seq<Tm>)
     if ts.len() > 0 {
         sort_of_grows(sig, more, ts[0]);
         sorts_of_grows(sig, more, ts.drop_first());
+    }
+}
+
+// ---- a signature growing keeps what it said ----
+
+/// What a signature names sits in its own table, and each datatype in it has its constructors.
+pub open spec fn sig_fits(sig: Sig) -> bool {
+    &&& sig.sorts.len() >= 2
+    &&& sig.sorts[0] == SortNode::Bool
+    &&& sig.sorts[1] == SortNode::Int
+    &&& forall|s: int| 0 <= s < sig.sorts.len() ==> match #[trigger] sig.sorts[s] {
+        SortNode::Array { index, element } => 0 <= index.at() < s && 0 <= element.at() < s,
+        _ => true,
+    }
+    &&& forall|d: SortId| 0 <= d.at() < sig.sorts.len() && #[trigger] sig.sorts[d.at()] is Datatype
+        ==> sig.constructors.contains_key(d)
+    &&& forall|name: NameId| #[trigger] sig.symbols.contains_key(name) ==> match sig.symbols[name] {
+        Symbol::Function { result, .. } => 0 <= result.at() < sig.sorts.len(),
+        Symbol::Constructor { datatype, fields, .. } => 0 <= datatype.at() < sig.sorts.len()
+            && forall|f: int| 0 <= f < fields@.len() ==> 0 <= #[trigger] fields@[f].at() < sig.sorts.len(),
+        Symbol::Selector { field, .. } => 0 <= field.at() < sig.sorts.len(),
+    }
+    &&& forall|d: SortId, c: int| #[trigger] sig.constructors.contains_key(d) && 0 <= c < sig.constructors[d]@.len()
+        ==> sig.symbols.contains_key(#[trigger] sig.constructors[d]@[c]) && sig.symbols[sig.constructors[d]@[c]] is Constructor
+}
+
+/// That signature grew from this one, and keeps all this one says.
+pub open spec fn sig_grows(sig: Sig, more: Sig) -> bool {
+    &&& sig_extends(more, sig)
+    &&& maps_are_keyed(more)
+    &&& sig_fits(sig)
+}
+
+/// A sort a term has is in the table.
+pub proof fn sort_is_in_the_table(sig: Sig, t: Tm)
+    requires
+        sig_fits(sig),
+        sort_of(sig, t) is Some,
+    ensures
+        0 <= sort_of(sig, t)->0.at() < sig.sorts.len(),
+    decreases t,
+{
+    term_ids_read_as_numbers();
+    match t {
+        Tm::Var(v) => {
+            declared_is_in_the_table(sig, v.sort);
+        }
+        Tm::Bool(_) | Tm::Int(_) => {}
+        Tm::App(head, args) => {
+            let tys = sorts_of(sig, args)->0;
+            lemma_parts_sorted(sig, head, args);
+            assert forall|i: int| 0 <= i < tys.len() implies 0 <= #[trigger] tys[i].at() < sig.sorts.len() by {
+                assert(sort_of(sig, args[i]) == Some(tys[i]));
+                sort_is_in_the_table(sig, args[i]);
+            }
+            match head {
+                Head::Op(Op::Select) => {
+                    assert(0 <= tys[0].at() < sig.sorts.len());
+                    assert(sig.sorts[tys[0].at()] == sort_node_of(sig, tys[0])->0);
+                }
+                Head::Op(Op::Ite) => {
+                    assert(0 <= tys[1].at() < sig.sorts.len());
+                }
+                Head::Op(Op::Store) | Head::Purify => {
+                    assert(0 <= tys[0].at() < sig.sorts.len());
+                }
+                Head::Symbol(name) => {
+                    assert(sig.symbols.contains_key(name));
+                    if let Symbol::Selector { field, .. } = sig.symbols[name] {
+                        declared_is_in_the_table(sig, field);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Tm::Quant(_, _, _) => {}
+        Tm::Witness(of, index) => {
+            if let Tm::Quant(Quantifier::Forall, vs, _) = *of {
+                assert(declared(sig, vs[index as int].sort));
+                declared_is_in_the_table(sig, vs[index as int].sort);
+            }
+        }
+    }
+}
+
+proof fn declared_is_in_the_table(sig: Sig, s: SortId)
+    requires
+        declared(sig, s),
+    ensures
+        0 <= s.at() < sig.sorts.len(),
+{
+}
+
+/// What is in a round of the search is one of the signature's datatypes.
+proof fn search_is_of_datatypes(sig: Sig, n: nat)
+    ensures
+        key_search(sig, n).subset_of(sig.constructors.dom()),
+    decreases n,
+{
+    if n > 0 {
+        let m = (n - 1) as nat;
+        search_is_of_datatypes(sig, m);
+        still_no_map_only_takes_out(sig, key_search(sig, m));
+    }
+}
+
+/// A set of datatypes each of whose fields needs only the set stays through every round of the search.
+proof fn closed_stays_in_the_search(sig: Sig, keys: Set<SortId>, n: nat)
+    requires
+        keys.subset_of(sig.constructors.dom()),
+        forall|d: SortId, c: int, f: int|
+            keys.contains(d) && 0 <= c < ctors_of(sig, d).len()
+                && #[trigger] fields_of(sig, ctors_of(sig, d)[c]) is Some
+                && 0 <= f < fields_of(sig, ctors_of(sig, d)[c])->0.len()
+                ==> no_map_given(sig, keys, #[trigger] fields_of(sig, ctors_of(sig, d)[c])->0[f]),
+    ensures
+        keys.subset_of(key_search(sig, n)),
+    decreases n,
+{
+    if n > 0 {
+        let m = (n - 1) as nat;
+        closed_stays_in_the_search(sig, keys, m);
+        let before = key_search(sig, m);
+        assert forall|d: SortId| keys.contains(d) implies #[trigger] key_search(sig, n).contains(d) by {
+            assert(before.contains(d));
+            assert forall|c: int, f: int|
+                0 <= c < ctors_of(sig, d).len()
+                    && #[trigger] fields_of(sig, ctors_of(sig, d)[c]) is Some
+                    && 0 <= f < fields_of(sig, ctors_of(sig, d)[c])->0.len()
+                implies no_map_given(sig, before, #[trigger] fields_of(sig, ctors_of(sig, d)[c])->0[f]) by {
+                assert(no_map_given(sig, keys, fields_of(sig, ctors_of(sig, d)[c])->0[f]));
+            }
+            assert(still_no_map(sig, before).contains(d));
+        }
+    }
+}
+
+/// A sort that is a key stays one.
+pub proof fn is_key_grows(sig: Sig, more: Sig, s: SortId)
+    requires
+        sig_grows(sig, more),
+        is_key(sig, s),
+        0 <= s.at() < sig.sorts.len(),
+    ensures
+        is_key(more, s),
+{
+    assert(more.sorts[s.at()] == sig.sorts[s.at()]);
+    if sig.sorts[s.at()] is Datatype {
+        let keys = key_datatypes(sig);
+        let last = sig.constructors.dom().len();
+        sig_key_search_settles(sig);
+        search_is_of_datatypes(sig, last);
+        assert(keys == key_search(sig, last));
+        assert(still_no_map(sig, keys) == keys);
+        assert(keys.subset_of(more.constructors.dom())) by {
+            assert forall|d: SortId| keys.contains(d) implies more.constructors.dom().contains(d) by {
+                assert(sig.constructors.dom().contains(d));
+            }
+        }
+        assert forall|d: SortId, c: int, f: int|
+            keys.contains(d) && 0 <= c < ctors_of(more, d).len()
+                && #[trigger] fields_of(more, ctors_of(more, d)[c]) is Some
+                && 0 <= f < fields_of(more, ctors_of(more, d)[c])->0.len()
+            implies no_map_given(more, keys, #[trigger] fields_of(more, ctors_of(more, d)[c])->0[f]) by {
+            assert(sig.constructors.dom().contains(d));
+            assert(ctors_of(more, d) == ctors_of(sig, d));
+            let name = ctors_of(sig, d)[c];
+            assert(sig.constructors[d]@[c] == name);
+            assert(sig.symbols.contains_key(name));
+            assert(more.symbols[name] == sig.symbols[name]);
+            assert(fields_of(more, name) == fields_of(sig, name));
+            let field = fields_of(sig, name)->0[f];
+            assert(still_no_map(sig, keys).contains(d));
+            assert(no_map_given(sig, keys, fields_of(sig, ctors_of(sig, d)[c])->0[f]));
+            assert(sig.symbols[name]->fields@[f] == field);
+            assert(0 <= field.at() < sig.sorts.len());
+            assert(more.sorts[field.at()] == sig.sorts[field.at()]);
+            assert(sort_node_of(more, field) == sort_node_of(sig, field));
+        }
+        let most = more.constructors.dom().len();
+        closed_stays_in_the_search(more, keys, most);
+        sig_key_search_settles(more);
+        assert(key_datatypes(more) == key_search(more, most));
+        assert(key_search(more, most).contains(s));
     }
 }
 
@@ -6357,6 +6541,61 @@ impl Terms {
     }
 
     /// Each map here is keyed by a key, by what `array_sort` asked of it.
+    /// A ready arena's signature names only what is in its table.
+    pub proof fn ready_sig_fits(&self)
+        requires
+            self.ready(),
+        ensures
+            sig_fits(self.sig()),
+    {
+        let sig = self.sig();
+        assert forall|s: int| 0 <= s < sig.sorts.len() implies match #[trigger] sig.sorts[s] {
+            SortNode::Array { index, element } => 0 <= index.at() < s && 0 <= element.at() < s,
+            _ => true,
+        } by {
+            assert(self.node_fits(self.sorts@[s], s));
+        }
+        assert forall|d: SortId| 0 <= d.at() < sig.sorts.len() && #[trigger] sig.sorts[d.at()] is Datatype
+            implies sig.constructors.contains_key(d) by {
+            assert(SortId(d.at() as usize) == d);
+        }
+        assert forall|name: NameId| #[trigger] sig.symbols.contains_key(name) implies match sig.symbols[name] {
+            Symbol::Function { result, .. } => 0 <= result.at() < sig.sorts.len(),
+            Symbol::Constructor { datatype, fields, .. } => 0 <= datatype.at() < sig.sorts.len()
+                && forall|f: int| 0 <= f < fields@.len() ==> 0 <= #[trigger] fields@[f].at() < sig.sorts.len(),
+            Symbol::Selector { field, .. } => 0 <= field.at() < sig.sorts.len(),
+        } by {
+            assert(self.symbol_fits(symbol_view(self.symbols@[name])));
+            if let Symbol::Constructor { fields, .. } = sig.symbols[name] {
+                let view = symbol_view(self.symbols@[name]);
+                assert(view->fields == fields@);
+                assert forall|f: int| 0 <= f < fields@.len() implies 0 <= #[trigger] fields@[f].at() < sig.sorts.len() by {
+                    assert(view->fields[f] == fields@[f]);
+                    assert(self.holds_sort(view->fields[f]));
+                }
+            }
+        }
+        assert forall|d: SortId, c: int| #[trigger] sig.constructors.contains_key(d) && 0 <= c < sig.constructors[d]@.len()
+            implies sig.symbols.contains_key(#[trigger] sig.constructors[d]@[c]) && sig.symbols[sig.constructors[d]@[c]] is Constructor by {
+            assert(self.is_closed(d));
+            assert(self.is_constructor_of(self.constructors@[d]@[c], d));
+        }
+    }
+
+    /// This arena's signature grew from that one's.
+    pub proof fn sig_grew_from(&self, before: &Terms)
+        requires
+            before.ready(),
+            self.reads_well(),
+            self.extends(before),
+        ensures
+            sig_grows(before.sig(), self.sig()),
+    {
+        self.these_maps_are_keyed();
+        self.sig_extends_with_it(before);
+        before.ready_sig_fits();
+    }
+
     proof fn these_maps_are_keyed(&self)
         requires
             self.reads_well(),

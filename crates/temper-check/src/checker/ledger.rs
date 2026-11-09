@@ -5,6 +5,7 @@
 
 /*@
 use alloc::string::String;
+use super::grows::*;
 use super::lean::*;
 use super::table::{Form, Row};
 use super::text::{Sexp, all_at, shapes};
@@ -14,7 +15,7 @@ use vstd::string::*;
 /// The commands a run has run, on these facts, and the lemmas it was told count.
 pub ghost struct Ledger {
     pub said: Set<Tm>,
-    pub commands: Seq<Ran<'static>>,
+    pub commands: Seq<Command<'static>>,
     pub told: Set<String>,
 }
 
@@ -36,114 +37,107 @@ pub open spec fn row_says(row: Row, rule: Rule<'static>, top: nat) -> bool {
 }
 
 /// This command, if it is a step, is a row of this table.
-pub open spec fn rule_of_table(one: Ran<'static>, rows: Seq<Row>, top: nat) -> bool {
-    one.command is Step ==> exists|at: int| 0 <= at < rows.len() && #[trigger] row_says(rows[at], one.command->rule, top)
+pub open spec fn rule_of_table(one: Command<'static>, rows: Seq<Row>, top: nat) -> bool {
+    one is Step ==> exists|at: int| 0 <= at < rows.len() && #[trigger] row_says(rows[at], one->rule, top)
 }
 
 /// Each step of these commands is a row of this table.
-pub open spec fn each_rule_is_a_row(commands: Seq<Ran<'static>>, rows: Seq<Row>, top: nat) -> bool {
+pub open spec fn each_rule_is_a_row(commands: Seq<Command<'static>>, rows: Seq<Row>, top: nat) -> bool {
     forall|i: int| 0 <= i < commands.len() ==> #[trigger] rule_of_table(commands[i], rows, top)
 }
 
-/// Each lemma these commands ran with is one the world said was accepted.
-pub open spec fn each_lemma_was_told(commands: Seq<Ran<'static>>, told: Set<String>) -> bool {
-    forall|i: int| 0 <= i < commands.len() ==> #[trigger] commands[i].known.dom().subset_of(told)
-}
-
 /// What `checkCommand` does with this step, whatever it states: it concludes this.
-pub open spec fn step_gives(one: Ran<'static>, s: State, c: Tm) -> bool {
-    &&& one.command is Step
-    &&& premises_of(s, one.command->premises) is Some
-    &&& forall|i: int| 0 <= i < one.command->args.len() ==> argument_exists(one.sig, #[trigger] one.command->args[i])
-    &&& step_conclusion(one.command->rule, one.sig, opens(s), one.known, premises_of(s, one.command->premises)->0,
-            one.command->given, one.command->args) == Some(c)
-    &&& sort_of(one.sig, c) == Some(BOOL)
+pub open spec fn step_gives(one: Command<'static>, sig: Sig, known: Map<String, Seq<Tm>>, s: State, c: Tm) -> bool {
+    &&& one is Step
+    &&& premises_of(s, one->premises) is Some
+    &&& forall|i: int| 0 <= i < one->args.len() ==> argument_exists(sig, #[trigger] one->args[i])
+    &&& step_conclusion(one->rule, sig, opens(s), known, premises_of(s, one->premises)->0, one->given, one->args) == Some(c)
+    &&& sort_of(sig, c) == Some(BOOL)
 }
 
 /// The step as it states this, or as it states nothing.
-pub open spec fn stating(one: Ran<'static>, stated: Option<Tm>) -> Ran<'static> {
-    Ran {
-        command: Command::Step {
-            rule: one.command->rule,
-            premises: one.command->premises,
-            given: one.command->given,
-            args: one.command->args,
-            stated,
-        },
-        ..one
-    }
+pub open spec fn stating(one: Command<'static>, stated: Option<Tm>) -> Command<'static> {
+    Command::Step { rule: one->rule, premises: one->premises, given: one->given, args: one->args, stated }
 }
 
 /// What a step that gives this does, if it states nothing else.
-pub proof fn lemma_step_checks(one: Ran<'static>, known_facts: Set<Tm>, s: State, c: Tm, stated: Option<Tm>)
+pub proof fn lemma_step_checks(one: Command<'static>, sig: Sig, known: Map<String, Seq<Tm>>, facts: Set<Tm>, s: State, c: Tm, stated: Option<Tm>)
     requires
-        step_gives(one, s, c),
+        step_gives(one, sig, known, s, c),
         stated is None || stated == Some(c),
     ensures
-        check_command(one.sig, one.known, known_facts, s, stating(one, stated).command) == Some(conclude(s, c)),
+        check_command(sig, known, facts, s, stating(one, stated)) == Some(conclude(s, c)),
 {
 }
 
-/// The run on these facts got to this state, through these commands, each from the table and with lemmas it was told of.
-pub closed spec fn ledger_holds(ledger: Ledger, rows: Seq<Row>, top: nat, s: State) -> bool {
-    &&& run_commands(ledger.said, state_start(), ledger.commands) == Some(s)
+/// A step that gives this goes on giving it as the signature grows.
+pub proof fn lemma_step_gives_grows(one: Command<'static>, sig: Sig, more: Sig, known: Map<String, Seq<Tm>>, known_more: Map<String, Seq<Tm>>, s: State, c: Tm)
+    requires
+        sig_grows(sig, more),
+        known_grows(known, known_more),
+        step_gives(one, sig, known, s, c),
+    ensures
+        step_gives(one, more, known_more, s, c),
+{
+    let command = stating(one, None);
+    lemma_step_checks(one, sig, known, Set::empty(), s, c, None);
+    check_command_grows(sig, more, known, known_more, Set::empty(), s, command);
+    sort_of_grows(sig, more, c);
+    let ps = premises_of(s, one->premises)->0;
+    step_conclusion_grows(one->rule, sig, more, opens(s), known, known_more, ps, one->given, one->args);
+}
+
+/// The run on these facts got to this state, through these commands, each from the table.
+pub closed spec fn ledger_holds(ledger: Ledger, sig: Sig, known: Map<String, Seq<Tm>>, rows: Seq<Row>, top: nat, s: State) -> bool {
+    &&& run_commands(sig, known, ledger.said, state_start(), ledger.commands) == Some(s)
     &&& each_rule_is_a_row(ledger.commands, rows, top)
-    &&& each_lemma_was_told(ledger.commands, ledger.told)
 }
 
 /// Nothing has run yet.
-pub proof fn lemma_ledger_starts(said: Set<Tm>, rows: Seq<Row>, top: nat)
+pub proof fn lemma_ledger_starts(said: Set<Tm>, sig: Sig, known: Map<String, Seq<Tm>>, rows: Seq<Row>, top: nat)
     ensures
-        ledger_holds(Ledger { said, commands: Seq::empty(), told: Set::empty() }, rows, top, state_start()),
+        ledger_holds(Ledger { said, commands: Seq::empty(), told: Set::empty() }, sig, known, rows, top, state_start()),
 {
 }
 
 /// One more command.
-pub proof fn lemma_ledger_one_more(ledger: Ledger, rows: Seq<Row>, top: nat, s: State, one: Ran<'static>, next: State)
+pub proof fn lemma_ledger_one_more(ledger: Ledger, sig: Sig, known: Map<String, Seq<Tm>>, rows: Seq<Row>, top: nat, s: State, one: Command<'static>, next: State)
     requires
-        ledger_holds(ledger, rows, top, s),
-        check_command(one.sig, one.known, ledger.said, s, one.command) == Some(next),
+        ledger_holds(ledger, sig, known, rows, top, s),
+        check_command(sig, known, ledger.said, s, one) == Some(next),
         rule_of_table(one, rows, top),
-        one.known.dom().subset_of(ledger.told),
     ensures
-        ledger_holds(Ledger { commands: ledger.commands.push(one), ..ledger }, rows, top, next),
+        ledger_holds(Ledger { commands: ledger.commands.push(one), ..ledger }, sig, known, rows, top, next),
 {
-    lemma_run_one_more(ledger.said, state_start(), ledger.commands, one, s);
+    lemma_run_one_more(sig, known, ledger.said, state_start(), ledger.commands, one, s);
     let now = ledger.commands.push(one);
     assert forall|i: int| 0 <= i < now.len() implies #[trigger] rule_of_table(now[i], rows, top) by {
         if i < ledger.commands.len() {
             assert(now[i] == ledger.commands[i]);
         }
     }
-    assert forall|i: int| 0 <= i < now.len() implies #[trigger] now[i].known.dom().subset_of(ledger.told) by {
-        if i < ledger.commands.len() {
-            assert(now[i] == ledger.commands[i]);
-        }
-    }
 }
 
-/// Being told of more lemmas changes nothing that has run.
-pub proof fn lemma_ledger_told_more(ledger: Ledger, rows: Seq<Row>, top: nat, s: State, more: Set<String>)
+/// What has run goes on checking as the signature grows and more lemmas are known, whatever else the ledger says.
+pub proof fn lemma_ledger_grows(ledger: Ledger, told: Set<String>, sig: Sig, more: Sig, known: Map<String, Seq<Tm>>, known_more: Map<String, Seq<Tm>>, rows: Seq<Row>, top: nat, s: State)
     requires
-        ledger_holds(ledger, rows, top, s),
-        ledger.told.subset_of(more),
+        ledger_holds(ledger, sig, known, rows, top, s),
+        sig_grows(sig, more),
+        known_grows(known, known_more),
     ensures
-        ledger_holds(Ledger { told: more, ..ledger }, rows, top, s),
+        ledger_holds(Ledger { told, ..ledger }, more, known_more, rows, top, s),
 {
-    assert forall|i: int| 0 <= i < ledger.commands.len() implies #[trigger] ledger.commands[i].known.dom().subset_of(more) by {
-        assert(ledger.commands[i].known.dom().subset_of(ledger.told));
-    }
+    run_commands_grows(sig, more, known, known_more, ledger.said, state_start(), ledger.commands);
 }
 
 /// What a run that ends as a proof must comes to.
-pub proof fn lemma_ledger_accepts(ledger: Ledger, rows: Seq<Row>, top: nat, s: State)
+pub proof fn lemma_ledger_accepts(ledger: Ledger, sig: Sig, known: Map<String, Seq<Tm>>, rows: Seq<Row>, top: nat, s: State)
     requires
-        ledger_holds(ledger, rows, top, s),
+        ledger_holds(ledger, sig, known, rows, top, s),
         ends_as_a_proof_must(s),
     ensures
-        accepts(ledger.said, ledger.commands),
+        accepts(sig, known, ledger.said, ledger.commands),
         each_rule_is_a_row(ledger.commands, rows, top),
-        each_lemma_was_told(ledger.commands, ledger.told),
 {
 }
 @*/
