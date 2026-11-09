@@ -40,7 +40,11 @@ use temper_step::integers::decimal;
 use temper_step::interpret::Tables;
 use temper_step::value_side::{Step, StepError, ValueSide};
 
-use super::truth_text::{all_of, any_of, as_texts, choose_truth, implies_text, not_text};
+use super::truth_text::{
+    all_of, any_of, arithmetic_text, as_texts, at_least_none_text, between_text, bound_text, call_text_of,
+    choose_truth, comparison_text, equal_words, implies_text, ite_text, not_text, one_call_text, tester_text,
+    two_call_text,
+};
 
 /// What a word of the proof language says of a term's values.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -555,11 +559,7 @@ impl<'a> OnSortedTerms<'a> {
         };
         let declared = self.declared.add(name, declaration, needs, false);
         let texts: Vec<&str> = args.iter().map(|arg| &*arg.text).collect();
-        let text = if args.is_empty() {
-            declared
-        } else {
-            format!("({declared} {})", texts.join(" "))
-        };
+        let text = call_text_of(&declared, &texts);
         Written {
             text,
             sort: sort.clone(),
@@ -689,7 +689,7 @@ impl<'a> OnSortedTerms<'a> {
                 let text = if then.sort == Sort::Bool {
                     choose_truth(condition, &then.text, &otherwise.text)
                 } else {
-                    format!("(ite {condition} {} {})", then.text, otherwise.text)
+                    ite_text(condition, &then.text, &otherwise.text)
                 };
                 Term::Written(Written { text, sort: then.sort })
             }
@@ -754,7 +754,7 @@ impl<'a> OnSortedTerms<'a> {
                 let Some(inner) = self.written_as(payload, &payload_sort, below.child())? else {
                     return Ok(None);
                 };
-                format!("({constructor} {})", inner.text)
+                one_call_text(&constructor, &inner.text)
             }
             (None, Some(_)) | (Some(_), None) => return Ok(None),
         };
@@ -783,7 +783,7 @@ impl<'a> OnSortedTerms<'a> {
                         sort: sort.clone(),
                     }),
                     (Some(then), Some(otherwise)) => Some(Written {
-                        text: format!("(ite {condition} {} {})", then.text, otherwise.text),
+                        text: ite_text(condition, &then.text, &otherwise.text),
                         sort: sort.clone(),
                     }),
                     _ => None,
@@ -794,7 +794,7 @@ impl<'a> OnSortedTerms<'a> {
                     return Ok(None);
                 };
                 let hash = sort_name(sort).strip_prefix("s_r").unwrap_or_default().to_string();
-                let mut parts = format!("(n_{hash}");
+                let mut parts = Vec::new();
                 for (field, ty) in &types {
                     let field_sort = self.sort_of(ty, below.child())?;
                     let Some(value) = fields.get(field) else {
@@ -803,12 +803,10 @@ impl<'a> OnSortedTerms<'a> {
                     let Some(written) = self.written_as(value, &field_sort, below.child())? else {
                         return Ok(None);
                     };
-                    parts.push(' ');
-                    parts.push_str(&written.text);
+                    parts.push(written.text);
                 }
-                parts.push(')');
                 Some(Written {
-                    text: parts,
+                    text: call_text_of(&format!("n_{hash}"), &as_texts(&parts)),
                     sort: sort.clone(),
                 })
             }
@@ -987,33 +985,18 @@ impl<'a> OnSortedTerms<'a> {
         let Some((first, second)) = Self::two_numbers(one, two) else {
             return Term::Unknown;
         };
-        let worked_out = literal_number(&first.text)
-            .zip(literal_number(&second.text))
-            .and_then(|(a, b)| match word {
-                "+" => a.checked_add(b),
-                "-" => a.checked_sub(b),
-                "*" => a.checked_mul(b),
-                _ => None,
-            });
-        let text = match worked_out {
-            Some(number) => number_text(number),
-            None => format!("({word} {} {})", first.text, second.text),
-        };
         Term::Written(Written {
-            text,
+            text: arithmetic_text(word, &first.text, &second.text),
             sort: first.sort.clone(),
         })
     }
 
     /// A comparison of two numbers, settled here when both are literals.
-    fn comparison(one: &Term, two: &Term, word: &str) -> Term {
+    fn comparison(one: &Term, two: &Term, less: bool) -> Term {
         let Some((first, second)) = Self::two_numbers(one, two) else {
             return Term::Unknown;
         };
-        if let (Some(a), Some(b)) = (literal_number(&first.text), literal_number(&second.text)) {
-            return truth(if word == "<" { a < b } else { a <= b });
-        }
-        boolean(&format!("({word} {} {})", first.text, second.text))
+        boolean(&comparison_text(less, &first.text, &second.text))
     }
 
     /// One bind over a table's ids or over known items: `forall` or `exists`.
@@ -1041,12 +1024,12 @@ impl<'a> OnSortedTerms<'a> {
                 let Some(held) = self.truth_text(&held?) else {
                     return Ok(Term::Unknown);
                 };
-                let binder = format!("(({name} {}))", sort.word());
-                Ok(boolean(&if every {
-                    format!("(forall {binder} {})", implies_text(&there, &held))
+                let body = if every {
+                    implies_text(&there, &held)
                 } else {
-                    format!("(exists {binder} {})", all_of(&[&*there, &*held]))
-                }))
+                    all_of(&[&*there, &*held])
+                };
+                Ok(boolean(&bound_text(every, &name, sort.word(), &body)))
             }
             Term::Items(items) => {
                 let mut said = Vec::new();
@@ -1088,47 +1071,7 @@ fn sort_name(sort: &Sort) -> &str {
 }
 
 fn equal_texts(one: &Written, two: &Written) -> String {
-    if one.text == two.text {
-        return TRUE.to_string();
-    }
-    if let (Some(first), Some(second)) = (literal_number(&one.text), literal_number(&two.text)) {
-        return (if first == second { TRUE } else { FALSE }).to_string();
-    }
-    if is_a_distinct_literal(&one.text) && is_a_distinct_literal(&two.text) {
-        return FALSE.to_string();
-    }
-    // Two different literals of a number, or of a truth value, are decided here, as they would be at once.
-    if one.sort == Sort::Bool {
-        if is_true(&one.text) {
-            return two.text.to_string();
-        }
-        if is_true(&two.text) {
-            return one.text.to_string();
-        }
-    }
-    format!("(= {} {})", one.text, two.text)
-}
-
-/// The number this text is, if it is a literal.
-fn literal_number(text: &str) -> Option<i128> {
-    if let Some(negative) = text.strip_prefix("(- ").and_then(|rest| rest.strip_suffix(')')) {
-        return negative.parse::<i128>().ok()?.checked_neg();
-    }
-    text.parse().ok()
-}
-
-/// A number as the text of a literal.
-fn number_text(number: i128) -> String {
-    if number < 0 {
-        format!("(- {})", number.unsigned_abs())
-    } else {
-        number.to_string()
-    }
-}
-
-/// Is this text one literal of a sum with no payload or a text's, each of which differs from any other of its sort?
-fn is_a_distinct_literal(text: &str) -> bool {
-    !text.contains(' ') && (text.starts_with("c_") || text.starts_with("t_"))
+    equal_words(&one.text, &two.text, one.sort == Sort::Bool)
 }
 
 fn number_literal(number: &temper_ir::values::Int) -> String {
@@ -1277,7 +1220,7 @@ impl ValueSide for OnSortedTerms<'_> {
     fn negate(&mut self, one: &Term) -> Step<Term> {
         Ok(match Self::number_of(one) {
             Some(number) => Term::Written(Written {
-                text: format!("(- {})", number.text),
+                text: one_call_text("-", &number.text),
                 sort: number.sort.clone(),
             }),
             None => Term::Unknown,
@@ -1295,11 +1238,7 @@ impl ValueSide for OnSortedTerms<'_> {
             sort: Sort::Count,
         }) = &made
         {
-            let at_least_none = match literal_number(text) {
-                Some(number) => (if number < 0 { FALSE } else { TRUE }).to_string(),
-                None => format!("(>= {text} 0)"),
-            };
-            self.goes_through_only_if(&at_least_none);
+            self.goes_through_only_if(&at_least_none_text(text));
         }
         Ok(made)
     }
@@ -1317,11 +1256,11 @@ impl ValueSide for OnSortedTerms<'_> {
     }
 
     fn less(&mut self, one: &Term, two: &Term) -> Step<Term> {
-        Ok(Self::comparison(one, two, "<"))
+        Ok(Self::comparison(one, two, true))
     }
 
     fn less_or_equal(&mut self, one: &Term, two: &Term) -> Step<Term> {
-        Ok(Self::comparison(one, two, "<="))
+        Ok(Self::comparison(one, two, false))
     }
 
     fn time_plus(&mut self, time: &Term, count: &Term) -> Step<Term> {
@@ -1329,7 +1268,7 @@ impl ValueSide for OnSortedTerms<'_> {
             return Ok(Term::Unknown);
         };
         Ok(Term::Written(Written {
-            text: format!("(+ {} {})", moment.text, amount.text),
+            text: two_call_text("+", &moment.text, &amount.text),
             sort: Sort::Time,
         }))
     }
@@ -1339,11 +1278,7 @@ impl ValueSide for OnSortedTerms<'_> {
             return Ok(Term::Unknown);
         };
         Ok(Term::Written(Written {
-            text: format!(
-                "(ite (< {a} {b}) (- {b} {a}) (- {a} {b}))",
-                a = first.text,
-                b = second.text
-            ),
+            text: between_text(&first.text, &second.text),
             sort: Sort::Count,
         }))
     }
@@ -1601,7 +1536,7 @@ fn field_of(side: &mut OnSortedTerms<'_>, of: &Term, field: &Name, depth: DepthL
             let sort = side.sort_of(ty, below.child())?;
             let hash = sort_name(&written.sort).strip_prefix("s_r").unwrap_or_default();
             Ok(Term::Written(Written {
-                text: format!("(r_{hash}_{} {})", field.as_str(), written.text),
+                text: one_call_text(&format!("r_{hash}_{}", field.as_str()), &written.text),
                 sort,
             }))
         }
@@ -1651,8 +1586,8 @@ fn is_variant_within(side: &mut OnSortedTerms<'_>, on: &Term, name: &Name, depth
             };
             let constructor = side.constructor_of(&written.sort, name);
             Ok(boolean(&match payload {
-                Some(_) => format!("((_ is {constructor}) {})", written.text),
-                None => format!("(= {} {constructor})", written.text),
+                Some(_) => tester_text(&constructor, &written.text),
+                None => two_call_text("=", &written.text, &constructor),
             }))
         }
         Term::Choice {
@@ -1684,7 +1619,7 @@ fn payload_within(side: &mut OnSortedTerms<'_>, on: &Term, name: &Name, depth: D
             let sort = side.sort_of(&ty, below.child())?;
             let hash = sort_name(&written.sort).strip_prefix("s_u").unwrap_or_default();
             Ok(Term::Written(Written {
-                text: format!("(d_{hash}_{} {})", name.as_str(), written.text),
+                text: one_call_text(&format!("d_{hash}_{}", name.as_str()), &written.text),
                 sort,
             }))
         }
