@@ -34,11 +34,13 @@ approval_waits_for_a_person           unsat   accepts  liveness one-actor      s
 induction_does_not_go_through         sat     none     safety   one-actor      only-the-kernel  runtime-enforced
 cross_record_with_no_cover            sat     none     safety   uncovered      only-the-kernel  rejected:needs-coordination
 claim_holder_with_no_proof            sat     none     safety   under-a-claim  only-the-kernel  rejected:not-yet-proven
+three_is_enough_to_double_past_six    sat     none     safety   one-actor      only-the-kernel  rejected:not-yet-proven
 descending_forever_says_unknown       unknown none     liveness one-actor      only-the-kernel  rejected:not-yet-proven
 unknown_on_an_uncovered_rule          unknown none     safety   uncovered      only-the-kernel  rejected:needs-coordination
 budget_runs_out                       budget  none     liveness one-actor      only-the-kernel  rejected:not-yet-proven
 uses_a_real_number                    unsat   none     liveness one-actor      only-the-kernel  rejected:not-yet-proven
-budget_with_multiplication            unsat   not-yet  safety   one-actor      only-the-kernel  runtime-enforced
+budget_with_multiplication            unsat   accepts  safety   one-actor      only-the-kernel  proven
+square_is_never_negative              unsat   not-yet  safety   one-actor      only-the-kernel  runtime-enforced
 agent no_number_is_both
 agent cites_a_lemma no_number_is_both
 agent every_row_no_solver_reaches
@@ -47,6 +49,7 @@ agent three_truths_cannot_differ
 refused supposes_all_it_needs                         two_choices         NoRefutation
 refused a_binders_name_taken_for_its_variable         a_binders_name_after_its_body SideConditionFails
 refused names_a_closed_scopes_step                    two_choices         UnknownStep
+refused a_bound_tightened_past_the_least              three_is_enough_to_double_past_six SideConditionFails
 refused assumes_what_is_no_fact                       two_choices         AssumptionNotInQuestion
 refused states_what_the_rule_does_not_give            two_choices         ConclusionDiffers
 refused equality_under_a_binder_rests_on_an_assumption one_value_of_many  SideConditionFails

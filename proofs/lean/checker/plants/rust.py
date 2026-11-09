@@ -38,6 +38,10 @@ TB = "crates/temper-check/src/checker/table.rs"
 GENERATED_ROWS = ("Checker/Rules/Rows.lean", "Checker/RuleTable.lean", "Axioms.lean")
 
 PLANTS = [
+    ("int-geq-any-coefficient",AR,"    if *coefficient <= 0 || *times != *variable || terms.sort_of(*times)? != INT {","    if *times != *variable || terms.sort_of(*times)? != INT {"),
+    ("int-geq-any-variable",AR,"    if *coefficient <= 0 || *times != *variable || terms.sort_of(*times)? != INT {","    if *coefficient <= 0 || terms.sort_of(*times)? != INT {"),
+    ("int-geq-bound-too-low",AR,"    if reached < *bound || short >= *bound {","    if short >= *bound {"),
+    ("int-geq-bound-too-high",AR,"    if reached < *bound || short >= *bound {","    if reached < *bound {"),
     ("trans-no-middle",A,"        if left != end {\n            return Err(Why::SideConditionFails);\n        }\n","        let _ = left;\n"),
     ("cong-no-left-check",A,"        if left != id_at(children, place) {\n            return Err(Why::SideConditionFails);\n        }\n","        let _ = (left, place);\n"),
     ("cong-ignores-open-scopes",A,"                    if terms.is_free_in(id_at(vars.as_slice(), at_var), id_at(context.open_assumptions, at_open))? {\n                        return Err(Why::SideConditionFails);\n                    }\n",""),

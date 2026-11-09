@@ -268,6 +268,7 @@ plants are the reader's, and aren't among these.
 | `arith_poly_norm` | `arithPolyNorm` | `arith::arith_poly_norm` | yes, as below |
 | `arith_poly_norm_rel` | `arithPolyNormRel` | `arith::arith_poly_norm_rel` | yes |
 | `int_tight_ub`, `int_tight_lb` | `intTightUb`, `intTightLb` | `arith::int_tighten` | yes |
+| `int_geq_scaled` | `intGeqScaled` | `arith::int_geq_scaled` | yes |
 | the four rows whose variable spreads into a list | `Checker/Rules/Lists.lean` | `schema::apply_row` | yes, as below |
 
 `arith_poly_norm` is one rule in two programs over different data: Lean's normal form is a list that folds a product
