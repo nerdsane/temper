@@ -47,7 +47,7 @@ PHASES = [
      # Each has its own build folder, because cargo lets one build at a time use a folder.
      ("clippy", CLIPPY, "clippy"), ("determinism", ["bash", "-c", LINTS], "lints"),
      ("build", ["bash", "-c", f"cargo test {' '.join(CRATES)} --locked --no-run && cargo build --locked -p temperd-dst --bins"]),
-     ("build_timed", ["cargo", "test", "-p", "temperd-runtime", "--test", "real_threads", "--test", "messaging", "--test", "tonic_behaviour",
+     ("build_timed", ["cargo", "test", "-p", "temperd-runtime", "--test", "real_threads", "--test", "messaging", "--test", "tonic_behaviour", "--test", "node_start",
                       "--profile", "timed", "--locked", "--no-run"])],
     [("cargo_test_free", ["python3", "scripts/run_tests.py", "--lane", "free", "--json", "{out}/tests_free.json", "--output-dir", "{out}/test-output"]),
      ("conformance", ["python3", "scripts/conformance.py", "check"]),
