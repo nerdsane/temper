@@ -928,7 +928,7 @@ pub open spec fn has_type(value: Value, expected: Type, levels: nat) -> bool
             Type::Principal => value is Principal,
             Type::Record(fields) => value matches Value::Record(values) && {
                 &&& values@.len() == fields@.len()
-                &&& forall|at: int| #![trigger fields@[at]] 0 <= at < fields@.len() ==> exists|place: int| {
+                &&& forall|at: int| 0 <= at < fields@.len() ==> exists|place: int| {
                     &&& 0 <= place < values@.len()
                     &&& (#[trigger] values@[place]).0@ == fields@[at].0@
                     &&& has_type(values@[place].1, fields@[at].1, below)
@@ -939,8 +939,8 @@ pub open spec fn has_type(value: Value, expected: Type, levels: nat) -> bool
             Type::Set(item) => value matches Value::Set(values) && forall|at: int|
                 0 <= at < values@.len() ==> has_type(#[trigger] values@[at], *item, below),
             Type::Map(key_type, value_type) => value matches Value::Map(entries) && forall|at: int|
-                #![trigger entries@[at]] 0 <= at < entries@.len() ==> {
-                    &&& has_type(entries@[at].0, *key_type, below)
+                0 <= at < entries@.len() ==> {
+                    &&& has_type((#[trigger] entries@[at]).0, *key_type, below)
                     &&& has_type(entries@[at].1, *value_type, below)
                 },
             Type::Sum(variants) => value matches Value::Sum { variant, payload } && exists|place: int| {
@@ -1038,7 +1038,7 @@ impl Value {
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
                         entries@ == fields@,
-                        forall|at: int| #![trigger fields@[at]] 0 <= at < it.index@ ==> exists|place: int| {
+                        forall|at: int| 0 <= at < it.index@ ==> exists|place: int| {
                             &&& 0 <= place < values@.len()
                             &&& (#[trigger] values@[place]).0@ == fields@[at].0@
                             &&& has_type(values@[place].1, fields@[at].1, below.levels())
@@ -1109,8 +1109,8 @@ impl Value {
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
                         held@ == entries@,
-                        forall|at: int| #![trigger entries@[at]] 0 <= at < it.index@ ==> {
-                            &&& has_type(entries@[at].0, **key_type, below.levels())
+                        forall|at: int| 0 <= at < it.index@ ==> {
+                            &&& has_type((#[trigger] entries@[at]).0, **key_type, below.levels())
                             &&& has_type(entries@[at].1, **value_type, below.levels())
                         },
                 ~*/
