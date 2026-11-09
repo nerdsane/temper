@@ -53,3 +53,11 @@ Each of these at a commit that takes its behaviour out: a control actor needs a 
 
 scenario=a_node_with_no_bundle_serves_only_the_control_actor seed=1 commit=10dfb7256d2045293c04ac88e7c5a9f36c6f915c assertion=transition 802: t00000000000000000000000000000007-a00000000000000000000000000000002-control was asked 10 times and never answered
 scenario=an_admission_ends_once_by_its_verdict seed=1 commit=10dfb7256d2045293c04ac88e7c5a9f36c6f915c assertion=transition 154: an admission that ended Refused { why: "its verdict does not admit it" } ended again as Admitted
+
+## What a caller sends stops at its type
+
+S-DOOR-09 and C-03, on the real machine, before `crates/temper-kernel/src/facts.rs`: a control actor journals any text as a bundle or a parent, and a verdict's text as why it refused.
+
+scenario=a_proposal_holds_only_bundle_hashes seed=1 commit=4a47a5001c757537229857031c279fc19c659a7c assertion=transition 60: a proposal of "sk-live-mark" on "e38146216231136647cbf1da85df830a3d89a8af4165054ff5b6e82e0826404f" answered Proposed { position: 0 }
+scenario=a_proposal_holds_only_bundle_hashes seed=2 commit=4a47a5001c757537229857031c279fc19c659a7c assertion=transition 60: a proposal of "sk-live-mark" on "e38146216231136647cbf1da85df830a3d89a8af4165054ff5b6e82e0826404f" answered Proposed { position: 0 }
+scenario=a_proposal_holds_only_bundle_hashes seed=3 commit=4a47a5001c757537229857031c279fc19c659a7c assertion=transition 60: a proposal of "sk-live-mark" on "e38146216231136647cbf1da85df830a3d89a8af4165054ff5b6e82e0826404f" answered Proposed { position: 0 }
