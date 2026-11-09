@@ -217,6 +217,34 @@ pub const ASKS_FOR_A_DEPLOYS_ANSWER: Limit<Count> = Limit::new(
     Reason::Resource("each is one read of the control actor, and a node adopts a deploy within its next few turns"),
 );
 
+/// How long a request's head may be, read before anything else it says counts (S-DOOR-06).
+pub const REQUEST_HEAD: Limit<Bytes> = Limit::new(
+    "a request's head",
+    Bytes(65_536),
+    Reason::Attack("headers sent long so that reading them holds a node's memory"),
+);
+
+/// How long a listener gives a whole request to arrive, from its first byte on (S-DOOR-06).
+pub const REQUEST_READ_WITHIN: Limit<Milliseconds> = Limit::new(
+    "the time a listener waits for a whole request",
+    Milliseconds(30_000),
+    Reason::Attack("a request sent a byte at a time so that it holds its connection for good"),
+);
+
+/// How long a listener gives its answer to leave, each write of it (S-DOOR-06).
+pub const REQUEST_ANSWER_WITHIN: Limit<Milliseconds> = Limit::new(
+    "the time a listener waits for an answer to leave",
+    Milliseconds(30_000),
+    Reason::Attack("a caller that stops reading so that its answer holds its connection for good"),
+);
+
+/// How many requests a listener takes at once (S-DOOR-06). Past it a connection is closed and costs only itself.
+pub const REQUESTS_AT_ONCE: Limit<Count> = Limit::new(
+    "requests a listener takes at once",
+    Count(1_024),
+    Reason::Resource("a thread each, which a node's memory holds this many of"),
+);
+
 /// How many keys one issuer's set may hold: its current key and those on their way in or out (S-AUTH-02). Every
 /// verification looks in the set, and every fold of its log reads it.
 pub const ISSUER_KEYS: Limit<Count> = Limit::new(

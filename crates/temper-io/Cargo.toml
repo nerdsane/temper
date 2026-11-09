@@ -10,4 +10,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 temper-ir = { path = "../temper-ir" }
