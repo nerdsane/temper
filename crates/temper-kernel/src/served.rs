@@ -8,8 +8,9 @@
 //! no bundle for an app serves that app's actors nothing.
 //!
 //! This is thin, and `docs/NOT-WIRED.md` says how: a node serves what it was started with, one bundle per app, with no
-//! swap and no pointer (S-VERIFY-02), and `HeldBundle::of` takes the `App` itself until the bytes admission stores can be
-//! read through the IR's one decoder (S-EVOLVE-08).
+//! swap and no pointer (S-VERIFY-02), `HeldBundle::of` takes the `App` itself until the bytes admission stores can be read
+//! through the IR's one decoder (S-EVOLVE-08), and a door has no bundle to answer from, so a request for an actor with no
+//! files goes to the actor, which claims it (S-CLUSTER-02).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -19,7 +20,8 @@ use temper_ir::kinds::App;
 use temper_step::TransitionTable;
 
 use crate::commit::{MoveMachine, Serving};
-use crate::scope::{AppScope, ScopeHandle, Scoped, ScopedMap};
+use crate::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
+use crate::start::{ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
 /// One app's bundle as a node holds it: its table, and what its moves run under.
@@ -93,6 +95,20 @@ impl ActorMachine for ServedMachine {
 
     fn start(&mut self, _txn: &mut impl Txn) -> Result<(), MachineError> {
         self.moves().map(drop)
+    }
+
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+        match &mut self.moves {
+            Some(moves) => moves.recovered(running, txn),
+            None => Err(StartFailure::RecoveryFailed),
+        }
+    }
+
+    fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
+        match &self.moves {
+            Some(moves) => moves.read_at_start(),
+            None => Err(StartFailure::RecoveryFailed),
+        }
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
