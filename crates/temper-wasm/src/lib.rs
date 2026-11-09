@@ -15,7 +15,7 @@ pub mod values;
 
 use std::collections::BTreeMap;
 
-use temper_ir::hash::HashBytes;
+use temper_ir::hash::Hash;
 use temper_ir::kinds::App;
 use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{
@@ -234,7 +234,7 @@ impl ModuleHost {
         &self,
         app: &App,
         contract: &ModuleContract,
-        named: &HashBytes,
+        named: &Hash,
         artefact: &[u8],
     ) -> Result<LoadedModule, LoadRefused> {
         let read = load_what_was_named(&self.engine, named, artefact).map_err(|not_loaded| match not_loaded {
@@ -321,7 +321,8 @@ impl LoadedModule {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedArtefact {
     pub module: Name,
-    pub named: HashBytes,
+    /// A hash's bytes, as a scenario or a verdict spells them.
+    pub named: [u8; size_of::<Hash>()],
     pub bytes: Vec<u8>,
 }
 
@@ -353,7 +354,7 @@ impl AppModules {
             let artefact = artefacts.iter().find(|one| one.module == contract.name);
             let artefact = artefact.ok_or_else(|| refused(LoadRefused::NotWhatWasNamed))?;
             let module = host
-                .load(app, contract, &artefact.named, &artefact.bytes)
+                .load(app, contract, &Hash(artefact.named), &artefact.bytes)
                 .map_err(refused)?;
             loaded.insert(contract.name.clone(), (contract.clone(), module));
         }

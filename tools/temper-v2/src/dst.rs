@@ -56,6 +56,9 @@ pub struct DstLine {
     pub assertion: Vec<u64>,
     pub crash: Vec<u64>,
     pub mismatch: Vec<u64>,
+    /// Each seed that did not pass, by its scenario, its seed and why, which is no part of this line: a run's record keeps
+    /// it beside these, in `dst-why`.
+    pub why: Vec<String>,
 }
 
 impl DstLine {
@@ -96,6 +99,7 @@ impl DstLine {
             assertion: seeds("assertion"),
             crash: seeds("crash"),
             mismatch: seeds("mismatch"),
+            why: Vec::new(),
         })
     }
 
@@ -209,9 +213,13 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     if let Some(why) = structure::scenarios_miss_the_simulator(&root, BINARY)? {
         return Err(format!("{why}, so what it runs is not a simulation"));
     }
-    let binary = target_dir.join("debug").join(BINARY);
     build(&root)?;
     let state = state_dir(&root)?;
+    // The run is of a copy of what this build left, so a build beside it that links the program anew cannot change
+    // the bytes between one seed and the next: the checks below 60 run beside it.
+    let own = Nowhere::make_named(&state, "dst-binary")?;
+    let binary = own.0.join(BINARY);
+    fs::copy(target_dir.join("debug").join(BINARY), &binary).map_err(|e| format!("a copy of {BINARY}: {e}"))?;
     let nowhere = Nowhere::make(&state)?;
     let listed = list(&binary, &nowhere.0)?;
 
@@ -400,12 +408,16 @@ fn build(root: &Path) -> Result<()> {
     ))
 }
 
-/// An empty directory the binary runs in, gone when the run ends.
+/// A directory of this run's own, empty for the binary to run in, gone when the run ends.
 struct Nowhere(PathBuf);
 
 impl Nowhere {
     fn make(state: &Path) -> Result<Nowhere> {
-        let dir = state.join(format!("dst-nowhere-{}", std::process::id()));
+        Nowhere::make_named(state, "dst-nowhere")
+    }
+
+    fn make_named(state: &Path, name: &str) -> Result<Nowhere> {
+        let dir = state.join(format!("{name}-{}", std::process::id()));
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         Ok(Nowhere(dir))
     }
@@ -618,6 +630,7 @@ fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &st
             assertion: Vec::new(),
             crash: Vec::new(),
             mismatch: Vec::new(),
+            why: Vec::new(),
         };
         for (_, seed, one) in done.iter().filter(|(of, ..)| *of == scenario.as_str()) {
             line.repeated = line.repeated.saturating_add(u64::from(run.repeats(scenario, *seed)));
@@ -627,6 +640,8 @@ fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &st
                 Outcome::Assertion(text) => {
                     say(format!("{scenario} seed {seed} trace {hash} FAILED: {text}"));
                     line.assertion.push(*seed);
+                    line.why
+                        .push(format!("scenario={scenario} seed={seed} assertion={text}"));
                     if clean_tree {
                         say(format!(
                             "  RED.md line: scenario={scenario} seed={seed} commit={commit} assertion={text}"
@@ -636,12 +651,16 @@ fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &st
                 Outcome::Crash(text) => {
                     say(format!("{scenario} seed {seed} CRASHED, which is not red: {text}"));
                     line.crash.push(*seed);
+                    line.why.push(format!("scenario={scenario} seed={seed} crash={text}"));
                 }
                 Outcome::Mismatch(a, b) => {
                     say(format!(
                         "{scenario} seed {seed} NOT DETERMINISTIC: trace {a} then trace {b}"
                     ));
                     line.mismatch.push(*seed);
+                    line.why.push(format!(
+                        "scenario={scenario} seed={seed} mismatch=trace {a} then trace {b}"
+                    ));
                 }
             }
         }
@@ -658,7 +677,26 @@ fn record(state: &Path, commit: &str, line: &DstLine) -> Result<()> {
         .append(true)
         .open(dir.join(commit))
         .map_err(|e| e.to_string())?;
-    file.write_all(line.write(now()).as_bytes()).map_err(|e| e.to_string())
+    file.write_all(line.write(now()).as_bytes())
+        .map_err(|e| e.to_string())?;
+    // What failed and why, one line each, in a directory of its own: the one above holds a line for each scenario, and
+    // nothing here is a result to read as one.
+    if line.why.is_empty() {
+        return Ok(());
+    }
+    let dir = state.join("dst-why");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(commit))
+        .map_err(|e| e.to_string())?;
+    let said: String = line
+        .why
+        .iter()
+        .map(|why| format!("{}\n", why.replace('\n', " ")))
+        .collect();
+    file.write_all(said.as_bytes()).map_err(|e| e.to_string())
 }
 
 // ---- what a sample still catches, on a program of its own ----

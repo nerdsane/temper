@@ -13,7 +13,7 @@
 //! the code was compiled for. `checks/49-one-unsafe-call` holds this file and its manifest as they are, and fails on
 //! `unsafe` anywhere else.
 
-use temper_ir::hash::{HashBytes, sha256};
+use temper_ir::hash::{Hash, sha256};
 use wasmtime::Engine;
 use wasmtime::component::Component;
 
@@ -27,8 +27,8 @@ pub enum NotLoaded {
 }
 
 /// A precompiled module, if these bytes are exactly what `named` names and this engine can run them.
-pub fn load_what_was_named(engine: &Engine, named: &HashBytes, artefact: &[u8]) -> Result<Component, NotLoaded> {
-    if sha256(artefact).0 != *named {
+pub fn load_what_was_named(engine: &Engine, named: &Hash, artefact: &[u8]) -> Result<Component, NotLoaded> {
+    if sha256(artefact) != *named {
         return Err(NotLoaded::NotWhatWasNamed);
     }
     // SAFETY: `deserialize` needs bytes that a compatible engine's compiler made and nothing has changed since. These

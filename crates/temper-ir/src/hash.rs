@@ -48,9 +48,6 @@ pub struct Hash(pub [u8; START.len() * size_of::<u32>()]);
 
 /*~ } ~*/
 
-/// What a hash holds, as a caller that names one by its bytes writes its type.
-pub type HashBytes = [u8; START.len() * size_of::<u32>()];
-
 /// These bytes in lower-case hex.
 pub(crate) fn hex_of(bytes: &[u8]) -> String {
     let mut text = String::new();
