@@ -1,0 +1,219 @@
+# Against the bar: the checker and the explorer, measured
+
+Sesh's bar, in his words: "prove checker and stateexplorer (with cross entitiy inv) needs to be as accurate as most
+accurate existing ones, and faster than fastest existing", and "needs to win across ... board and ... single core and
+multi core. And obviously they need to be correct first and then fast". He named the tools to beat: Bend for the proof
+checker, and Stateright and TLC, "the typescript version" (`tla-ts`), for the explorer.
+
+**Where it stands: not met.** On accuracy nothing here found a wrong answer from ours. On speed ours wins some rows on one
+core and loses others, and it has no multi-core search yet, so it loses every many-core row.
+
+This file holds public results only. The private ports were measured on the laptop, by app id and counts, and those stay
+under `work/`. Every number here is from a run on the laptop, under `nice -n 5`, on a machine other agents were loading, so
+a wall time is the least of its runs and two rows from different hours can differ by more than the tools do. Instructions
+do not move with load. A row that did not run says so.
+
+To run them again:
+
+- `explorer-check bar <shape> <rule> <ours|ours-renaming|stateright|hand> <threads>`, in `checks/explorer/src/bar.rs`. With
+  `BAR_CLOCK=1` it counts no heap, as what admission runs has no counter on its heap: only those runs are quoted as wall time.
+- `explorer-check bar-cfg <shape> <rule>` prints the model for TLC, tpp and tla-ts on the same instance.
+- `explorer-check bar-phases <shape> <rule> <none|renaming>` says which part of a search spent its instructions.
+- `explorer-check bar-app <app> <most moves>` sets the explorer beside Stateright on each safety rule of an app.
+- `explorer-check proof-bar <solvers> <scratch> <out> <question or app>..` sets the checker beside Ethos and Logos.
+
+## The explorer
+
+### What ran, on one core and on eight
+
+Each row is one search under one rule across records, all reaching the same number of distinct states, by the same depth.
+`shop` runs through the real step, with the rule read by the real interpreter, and `registry` and `calls` are step functions
+written by hand. TLC, tpp and tla-ts read a TLA+ module of their own, and `shop` is read from `shop_exact.tla`.
+Stateright drives the same step through the same `offered_moves`. `hand` is Stateright on a model written for it. Ours has no
+many-core search yet, so that column is empty, which is a loss on every row.
+
+| Shape | States | Ours | ours, renaming | Stateright | hand | tpp | tla-ts | TLC |
+|---|---|---|---|---|---|---|---|---|
+| `registry:8`, one core | 76,544 | 0.19 s | 0.24 s | 0.32 s | 0.16 s | 0.37 s | 1.20 s | 1.84 s |
+| `registry:8`, 8 | | none | none | 0.19 s | 0.12 s | 0.08 s | 0.84 s | 0.97 s |
+| `shop:3:3`, one core | 82,240 | 0.93 s | 0.41 s | 0.96 s | not written | 0.22 s | 0.83 s | 1.21 s |
+| `shop:3:3`, 8 | | none | none | 0.52 s | | 0.07 s | 1.03 s | 1.35 s |
+| `shop:4:2`, one core | 315,900 | 4.81 s | 1.42 s | 5.11 s | not written | 0.79 s | 2.76 s | 2.77 s |
+| `shop:4:2`, 8 | | none | none | 1.78 s | | 0.22 s | 1.44 s | 1.42 s |
+| `calls:3:3`, one core | 1,291,266 | 8.80 s | 1.14 s | 2.73 s | not written | 3.55 s | 13.40 s | 11.22 s |
+| `calls:3:3`, 8 | | none | none | 3.32 s | | 1.18 s | 4.49 s | 4.73 s |
+
+Those are the build that landed with this file, one after the other within minutes, the least of 2 or 3 runs. Ours on `shop:3:3` peaked
+at 69 MB against Stateright's 42 MB, TLC's 381 MB and tpp's 23 MB, and ours on `calls:3:3` at 606 MB against 154 MB, 2,331 MB and
+512 MB.
+
+Ours with the renaming shortcut, which is what admission runs, reaches fewer states: 3,486 of `shop:3:3`, 9,400 of `shop:4:2`
+and 49,970 of `calls:3:3`. On `registry:8` it can't rename 8 records within its limit, so it reaches them all. No other tool here
+ran with symmetry, so that column compares no like with like, and it gave the same answer as ours without it on every rule that
+finished on both. On `calls` ours also builds and replays a run for each refused send it keeps, 233,497 of them on `calls:3:2`,
+which no other tool does. On `calls:3:2` the search's own code is 53% of its instructions, against 33% on `registry:8`, and that
+cost was not separated further.
+
+Read by row, on one core and with no renaming:
+
+| Against | Ours wins | Ours loses |
+|---|---|---|
+| Stateright on the same step | `registry:8`, `shop:4:2` by 6%, `shop:3:3` by 3%, which is noise | `calls:3:3`, 3.2 times |
+| Stateright on a hand model | | `registry:8`, by 3 hundredths |
+| TLC | `registry:8`, `shop:3:3`, `calls:3:3` | `shop:4:2`, 1.7 times |
+| tla-ts | `registry:8`, `calls:3:3` | `shop:3:3` by 12%, `shop:4:2` 1.7 times |
+| tpp | `registry:8` | `shop:3:3` 4.2 times, `shop:4:2` 6.1 times, `calls:3:3` 2.5 times |
+
+| Shape | Ours, instructions per generated state | Stateright on the same step | Ours, bytes of heap per state |
+|---|---|---|---|
+| `registry:8` | 4,308 | 5,279 | 84 |
+| `shop:3:3` | 18,629 | 20,440 | 921 |
+| `shop:4:2` | 20,140 | 21,443 | 1,113 |
+| `calls:3:3` | 14,807 | 5,359 | 440 |
+
+Stateright on the same step is the same step, so it gains by what follows as much as ours does.
+
+### D64, a model of a log and its failover
+
+Rust's D64 model, wrapped as an `ExploreStep` outside this repo, with every property as one rule. With the fill time of each
+log position kept, as the TLA+ keeps it, it reaches TLC's and tpp's 15,034,557 distinct states at depth 28. Without that, which
+is what the earlier 9.5M numbers ran, it reaches 9,500,997. TLC and tpp count 105,395,774 generated states where the Rust
+counts 50,625,079. The Rust model doesn't count a step that changes nothing, which is part of that, and how much of it was not
+measured.
+
+| 15,034,557 states | Wall | CPU | Peak memory | Instructions per generated state |
+|---|---|---|---|---|
+| ours, one core | 84.7 s | 82.6 s | 2.9 GB | 17,842 |
+| Stateright, one thread | 153.4 s | 136.5 s | 4.0 GB | 11,705 |
+| Stateright, 8 | 60.3 s | 371.7 s | 4.0 GB | 11,695 |
+| tpp, 8 workers | 206.0 s | 1,060.2 s | 29.4 GB | |
+| TLC, 8 workers | 529.5 s | 2,655.9 s | 5.2 GB | |
+| tla-ts, 8 workers | did not finish in 1,800 s | 6,295 s by then | 9.8 GB by then | |
+
+All in one hour on the loaded laptop, one after the other, but for tla-ts, an hour before. On the same model on 7 November, on
+an emptier machine: TLC 213.9 s and tpp 92.6 s, at 8 workers. tpp ended twice on SIGTERM under a 22 GB memory cap, and with
+no cap it peaked at 29.4 GB.
+
+The first bad run of plant P6, rule SC-4: ours 0.31 s and 28 MB, Stateright 0.50 s on one thread and 136 MB, 0.12 s on 8, and all
+at the same 9 moves. By TLA+, with 136,858 distinct states before it stops: tpp 0.86 s, TLC 3.4 s, and tla-ts 3.9 s, 10 states
+in each trace. To run tla-ts, `Repeat` comes out of `Apalache.tla`, which `B2` doesn't call, as tla-ts refuses an operator
+passed on as a parameter. Ours and Stateright search the Rust model and stop at another count: 203,160 and about 207,150.
+
+### Accuracy
+
+- **The same states.** `same_states.rs`, on every gate run: the real step reaches TLC's count of states and depth on
+  `shop_exact.tla`, at 2 and 2, 3 and 2, and 2 and 3 records, and each rule's first bad run is as long as TLC's. By hand on
+  `shop:3:3`, `shop:4:2`, `calls` up to 1,291,266 and `registry:8`, all six tools count the same distinct states, but for
+  ours with renaming and the first-bad-run stops.
+- **`shop.tla` did not show this before.** `checks/explorer/src/compare.rs` compares the search's states with TLC's after
+  reading each down to the module's variables, and `shop.tla` leaves out which invoice a refusal came from. So the two
+  "agreed" at 1,144 and 664 states. That is no bug in the search, but it was no check of the count either, and `shop_exact.tla` is.
+- **Apalache**, 0.62.4, on `registry` with 3 records, with type annotations: `nobody_is_denied` false at 4 moves, as ours says,
+  in 3 s. `one_holder_at_most` holds to length 6 in 4.6 s, and length 12 did not finish in 400 s. Ours searches all 134 states
+  in a third of a millisecond. It is bounded and symbolic, so this is a check of an answer and no race.
+- **Where another tool finds what ours misses.** A search holds 2 records of a type a rule names and 3 of one it compares. A rule
+  "at most two lamps are lit", written with `filter(..).size() <= 2`, goes through its table once, so it gets 2 records and its
+  search exhausts them finding nothing, though 3 lamps break it. TLC on 3 records finds that, and on 2 it doesn't. Ours claims no
+  more than it did: it prints 2 records and "explored to depth 10", and the rule's verdict on that sample, run through the second
+  step, is `rejected-needs-coordination`, never proven. **That is the one case found where another tool does better**, and its
+  fix lands next.
+- **Not exercised:** TLC or tla-ts on a real app's rule. No tool here reads an app but through the one step, so what holds real
+  rules to an outside reading is Stateright on the same step, which shares that step's meaning, and the small apps above.
+  The tools not run: Spin, Alloy, FizzBee and P, none pinned here.
+
+### Where the real step's instructions went
+
+`shop:3:2`, instructions per generated state, by the same search and the same states throughout:
+
+| After | Per generated state, no renaming | With renaming |
+|---|---|---|
+| where it stood | 277,676 | 879,189 |
+| a state shared until written, bytes with no copy, refusal at the source | 158,115 | 435,231 |
+| a rule's reading kept for a set of records | 139,503 | |
+| names and text shared, not copied (`temper-ir`) | 75,354 | |
+| what an instance offers, names read once | 61,033 | |
+| what the step said of a move on its actor's records kept | 46,254 | 202,296 |
+| each row with its bytes | 33,457 | 140,824 |
+| each part of a state with its bytes, under each renaming | 33,403 | 69,601 |
+| what a move leaves worked out once for each part | 20,146 | 58,046 |
+
+What is left, on `shop:3:2` with no renaming, of 20,146 a generated state: the step 12,600, at 4.55 moves tried for each generated;
+the search's own code 4,700; offering moves 1,300; reading a rule 400; reading a state 400; writing one 400.
+
+Those tables are one search's working, in `AppOnTheStep`, kept per search and forgotten past a size. They hold only what can be
+worked out again. `checks/47-determinism` allows this crate no thread-local, no hash map from `std`, no pointer's value and no lock
+of its own, so the tables hash the same on every run and the locks are `temper_io::shared`.
+
+The step reads the move and the records of its own actor and nothing else, and each move of a search has one time and one
+principal, so what it said it says again, and that is the one thing that makes a real move cheap. It runs no second meaning:
+the step still decides each first time, and `same_states.rs` holds each saved refusal to the step.
+
+## The proof checker
+
+On the public questions in `proofs/checker/questions`, by `proof-bar`, each proof as cvc5 1.4.2 wrote it, with Ethos under
+`--require-proof-of-false`, since without it Ethos says correct of a proof cut short.
+
+| 25 questions | |
+|---|---|
+| cvc5 said unsat, sat, unknown | 20, 3, 2 |
+| ours accepted, of the 19 it could read | 18 |
+| Ethos and Logos accepted | 19 of 19 |
+| accepted by ours and not by Ethos | 0 |
+| Z3 on what ours accepted | agrees on all 18 |
+
+The one gap in that table is `budget_with_multiplication`, refused at a `let`, whose proof uses `to_int` and rationals, which
+the small checker's arithmetic doesn't hold. It is written down as expected in `proofs/checker/manifest.txt`. Of the private
+ports, the same comparison and its counts are in `work/`.
+
+On the seven public sample apps that load (`checks/explorer/gate_apps`, `checks/quint-skin/apps`, `docs/first-run` and the
+others), 17 questions: cvc5 proved 7, ours accepted 5, and Ethos and Logos accepted all 7. The two ours refuses are both gaps:
+`quant-merge-prenex` on `lamps`, which has no row, and an `aci_norm` step that fails its side condition. Ours accepted none that
+Ethos refused.
+
+Broken proofs: 4,510 mutants of the 18 accepted proofs, every one refused by ours. Of 239 of those handed to Ethos, Ethos also
+refused all of them.
+
+| Per accepted proof, public | p50 | p95 | largest |
+|---|---|---|---|
+| ours, translate and check | 0.43 ms | 2.86 ms | 2.86 ms |
+| ours, instructions | 4.2 M | 13.2 M | 13.2 M |
+| Ethos, own process | 42.2 ms | 125.5 ms | 125.5 ms |
+| Ethos, instructions | 212 M | 251 M | 251 M |
+| Logos, own process | 5.8 ms | 87.8 ms | 87.8 ms |
+| Logos, instructions | 9.9 M | 86.7 M | 86.7 M |
+
+Of the mutants of the sample apps' proofs, 1,041 of them, ours accepted 2. Both are proofs cut down to a question's own fact
+`false`, as `mutation.rs` doesn't expect, and that refutes the question: nothing false was accepted. On the private ports it found
+the same kind, and one more: a step of `arith-elim-leq` under the next row's name, `arith-leq-norm`, where the same conclusion
+follows and Z3 agrees with each step. So those are faults in what the mutants assume, as `mutation.rs` says such a one would be.
+
+Ours runs in process and each of those starts a process. Ethos reads cvc5's rule files each run, and no proof took it under about
+200 M instructions. The largest proof here is 528 commands.
+
+**Bend: no number on the same work yet.** Bend's own benches are inductive proofs over data types that Bend checks by
+reduction, and the small checker has no induction and no function that reduces. So a like-for-like needs one claim stated in
+both, which `checker-accuracy` has now. The bench alone, on this laptop today, for scale and no comparison: `proofs_3200`, 8.3 MB
+of kernel input, BendTT's kernel 1.54 s and Bend's fast checker 4.5 s, on a loaded machine.
+
+## What a verdict says is not yet proven
+
+`NOT_YET_PROVEN` in `crates/temper-check/src/checker/basis.rs` is what a verdict's basis prints. `checks/43-small-checker` pins it,
+and its comment says it changes only with Sesh's approval: he gave it (decision 101, item 17). What each line can say today, by
+what ran:
+
+- **That the checker's Rust applies exactly the rule table.** `checks/49-core-proofs` proves one way, that a proof it accepts Lean's
+  checker accepts. Left: that `lean.rs` says what Lean says, compared only by reading, that the reader takes all its grammar and
+  reads it as cvc5 and Z3 do, and the calls around `run_proof` that name SHA-256 and the table.
+- **That the table's rules are sound.** `checks/49-lean-checker` proves it of the rules as Lean states them, so the line goes.
+  What that rests on is in the trusted base.
+- **The translation.** `checks/49-lean-translation` proves valid questions mean the rule holds in Lean's model of the IR,
+  `checks/49-lean-link` that an accepted proof makes a question valid, and `checks/49-core-proofs` which moves each question asks
+  about and what it asks. Left: that `sorted_terms.rs` writes each operation's meaning as its text, and that Lean's model is the
+  Rust step, which `checks/49-lean-meaning` only samples.
+- **The step.** `checks/49-core-proofs` proves what one action decides and what each check reads, in terms of its operations, and
+  `integers.rs`'s arithmetic. Left: what each other operation gives, in `on_values.rs`, `on_terms.rs` and `sorted_terms.rs`.
+- **The explorer's search.** `checks/49-lean-explorer` proves the search and its shortcuts for any step function, and
+  `checks/49-core-proofs` that the Rust does it as far as its reported runs, what it covers, what its reports hold, what a liveness
+  search that finds no run has missed, what one search runs over, what each is left of the app's budget and that it renames only
+  by renamings. Left: how a report prints what it holds, `Setting::of` and `OnThisApp`, and `explore_app`, which tells the search
+  what an app's moves, states and rules are and which `checks/explorer` holds to TLC on small apps, and no further.
