@@ -26,7 +26,7 @@ use alloc::vec::Vec;
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::{Cause, Principal};
-use temper_ir::limits::{MESSAGE_RESEND_BOUND, MESSAGE_RESEND_WAIT, message_ends_unknown_after};
+use temper_ir::limits::{MESSAGE_COPY_WAIT, MESSAGE_RESEND_BOUND, message_ends_unknown_after};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_step::Planned;
 use temper_step::explore::{FollowOn, PendingRow, may_go_next};
@@ -283,7 +283,7 @@ impl LogSoFar {
     /// When a run that sent what it could comes back: after the wait between two copies, and no later than when the
     /// first of them ends. So a message nobody answers costs one send per wait.
     fn next_wake_ms(&self, now_ms: u64) -> Result<u64, MachineError> {
-        let mut next = now_ms.saturating_add(MESSAGE_RESEND_WAIT.value().0);
+        let mut next = now_ms.saturating_add(MESSAGE_COPY_WAIT.value().0);
         for one in self.pending.values() {
             next = next.min(ms_of(&one.at)?.saturating_add(message_ends_unknown_after().0));
         }
@@ -348,7 +348,7 @@ impl MoveMachine {
             return Ok(());
         }
         let now_ms = ms_of(&log.commit_time(txn.now()))?;
-        wake_for_work(now_ms.saturating_add(MESSAGE_RESEND_WAIT.value().0), txn)
+        wake_for_work(now_ms.saturating_add(MESSAGE_COPY_WAIT.value().0), txn)
     }
 
     /// One intent, as a move of this actor under the key its commit stored. A refused one commits its cause and why.
