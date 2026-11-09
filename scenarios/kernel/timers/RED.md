@@ -122,3 +122,8 @@ Main's merge changed `crates/temper-scenarios/src/heavy.rs`, so the lines at `f3
 
 scenario=a_give_up_is_one_commit_of_its_arming seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 76: Open on doomed should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
 scenario=an_early_delivery_keeps_the_timers_retries seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 76: Open on early should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+
+These two passed before their last red lines reached the first parent, so each took a line of comment and a new red. Here no host hands a machine its door, so no move commits, on seed 1, through `ws-run`.
+
+scenario=a_give_up_is_one_commit_of_its_arming seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on doomed should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=an_early_delivery_keeps_the_timers_retries seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on early should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })

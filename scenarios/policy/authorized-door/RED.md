@@ -34,6 +34,10 @@ scenario=a_fire_no_statement_permits_changes_nothing seed=1 commit=33062c555bedb
 
 scenario=another_apps_statements_decide_nothing seed=1 commit=728e31ebea5f1e2b5210ed4b2d7b3ca408c46699 assertion=transition 102: t00000000000000000000000000000009-a00000000000000000000000000000001-note-script on node 1 at position 2: Person moving NotePin wrote a record, and its own app's statements do not permit it
 
+`another_apps_statements_decide_nothing` passed before its line above reached the first parent, so it took a change of comment and this new red, at a commit where no host hands a machine its door, on seed 1, through `ws-run`. Its first move is refused, where its own app permits it.
+
+scenario=another_apps_statements_decide_nothing seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: NoteOpen on t00000000000000000000000000000009-a00000000000000000000000000000001-note-script is what its own app permits, and it answered Refused { reason: EngineError { why: "no host has handed this machine a policy door" } }
+
 These lines hold only while nothing shared changes between them and the first green commit: under `scenarios/` and `crates/temper-scenarios/`, a new file, a `RED.md`, another scenario's own file or a line added to a `main.rs`, a `mod.rs` or a `Cargo.toml` is fine, and anything else, such as `workload.rs` or `orders.rs`, needs a new red.
 
 These say less than each scenario holds. Each stopped at the first move it must refuse, so no later line of a script has run, and no seed reached its faults or its workload. A builder may find a script wrong and can say so.

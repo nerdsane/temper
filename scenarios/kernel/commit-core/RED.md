@@ -185,3 +185,11 @@ scenario=a_rule_refuses_what_would_break_it seed=0 commit=10b5c801ccad54c18bbc27
 What a guard says, at a commit that takes its behaviour out: a quotient takes its dividend's sign. The next commit but one puts it back.
 
 scenario=a_guard_means_what_it_says seed=1 commit=d2dd0d4b79b3abab41765c2afd59c8ab6ce95e79 assertion=transition 118: DivideDivisorNegative by ann must end as Holds, and it answered Refused { reason: Guard { sentence: Sentence("says no") } }
+
+Under a real default deny, `a_guard_means_what_it_says` now gives its app the permits its callers need, and asserts what it did. The other four passed before their last red lines reached the first parent, so each took a line of comment and a new red. Here no host hands a machine its door, so no move commits, on seed 1, through `ws-run`.
+
+scenario=a_guard_means_what_it_says seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 84: DivideDown by ann must end as Holds, and it answered Refused { reason: NoSuchRecord }
+scenario=a_fire_that_arms_itself_keeps_firing seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on keeps should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=a_row_reads_back_as_it_was_written seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on kinds should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=a_time_off_the_calendar_is_no_effects_fault seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on dated should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=an_action_takes_only_its_closed_input seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on signed should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })

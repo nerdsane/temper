@@ -56,3 +56,7 @@ scenario=a_quint_shop_runs_under_faults seed=1 commit=33062c555bedbaba1c33aa5f6c
 A Quint app holds to what its text says, at a commit that takes its behaviour out: a Quint `<` reads as at most. The next commit but one puts it back.
 
 scenario=a_quint_app_does_what_its_text_says seed=1 commit=08f982056db071831b3539ad5ffbecb70b5f2720 assertion=transition 364: is_less on guards answered Applied { position: 13 }
+
+`a_quint_app_does_what_its_text_says` now says its statements already permit its moves, which the sample's new field asks, and asserts what it did. Here no host hands a machine its door, so no move commits, on seed 1, through `ws-run`.
+
+scenario=a_quint_app_does_what_its_text_says seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: guards: open was refused for EngineError { why: "no host has handed this machine a policy door" } on the log at None, and the step says otherwise
