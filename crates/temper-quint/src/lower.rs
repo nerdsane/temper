@@ -554,7 +554,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
             BinaryOperator::Add => BinaryOp::Add,
             BinaryOperator::Subtract => BinaryOp::Subtract,
             BinaryOperator::Greater => BinaryOp::Greater,
-            BinaryOperator::Less => BinaryOp::LessOrEqual,
+            BinaryOperator::Less => BinaryOp::Less,
             BinaryOperator::GreaterOrEqual => BinaryOp::GreaterOrEqual,
             BinaryOperator::LessOrEqual => BinaryOp::LessOrEqual,
             BinaryOperator::NotEqual => return self.equality(module, span, BinaryOp::NotEqual, left, right),
