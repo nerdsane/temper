@@ -44,9 +44,17 @@ pub enum DoorMark {
 /*~ } ~*/
 //@ } // verus!
 
-/// The verifiers the kernel ships. A route that names any other would be declared and then run by nothing
-/// (S-IR-02).
-pub const SHIPPED_VERIFIERS: [&str; 1] = ["hmac"];
+impl VerifierKind {
+    /// Every verifier the kernel ships.
+    pub const SHIPPED: [Self; 1] = [Self::RequestSignature];
+
+    /// What a spec and the sheet call this one.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::RequestSignature => "hmac",
+        }
+    }
+}
 
 impl Door {
     /// What a route, a key handle or a destination is called. A mark is none of them, and has no name.
@@ -100,12 +108,19 @@ pub struct Route {
     pub action: Name,
 }
 
-/// What checks a route's caller: a verifier the kernel ships, by name, and the key handle it checks
-/// with. The loader refuses any name [`SHIPPED_VERIFIERS`] does not list.
+/// What checks a route's caller: a verifier the kernel ships, and the key handle it checks with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verifier {
-    pub name: Name,
+    pub kind: VerifierKind,
     pub key: Name,
+}
+
+/// The closed set of verifiers the kernel ships. No app declares one, and a route can say no other, since it would be
+/// declared and then run by nothing (S-IR-02).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VerifierKind {
+    /// A signature of the request, under the route's key handle, which a spec calls `hmac`.
+    RequestSignature,
 }
 
 /// A secret by its handle, and where it goes.

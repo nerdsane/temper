@@ -340,6 +340,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** c900235f, on that branch: the first answer says it too.
 
+## 57. Admission refused every bundle: this release's key named a checker that no longer ran
+
+- **Scenario:** none: this is the admission program itself, which the simulator doesn't run. Used as a user, `temper-admission --bundle docs/first-run/spec.qnt --store <dir>` with its pinned tools, `docs/used-as-a-user/user-breaker.md`.
+- **Found at:** 1aaa8c75.
+- **Wrong:** it said `admission: will not run: the proof checker is not the one this release's key names`, of every bundle, `docs/first-run/spec.qnt` among them, so no new app could be served on main. `checks/44-serve-runs` and `tools/first-run/run.sh` stop here too. The checker moved to `small-checker-4` (074c4c924) and `small-checker-5` (7cf0dd7fb) with new rules, while `THIS_RELEASE` stayed at 3 and the table's old hash. FIRST-RUN's run at 9f228485 has neither move. `checks/44-admission-no-modes` holds the pair, but `checks/admission-binary/fixtures.rs` adds what it finds to a check already red on another line, and the gate that runs it was hours behind.
+- **Where:** our code: `PROOF_CHECKER_VERSION` in `crates/temper-ir/src/limits.rs` and `PROOF_CHECKER_TABLE` in `crates/temper-ir/src/verdict_record.rs`.
+- **Fixed:** this push: the key names `small-checker-5` and its table, and `CHECKER_RELEASES` has the new row. The next rule added to the table stops admission again until its author moves the key with it.
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1

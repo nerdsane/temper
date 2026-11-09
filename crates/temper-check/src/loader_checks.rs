@@ -18,7 +18,7 @@ use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePat
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Reach,
-    Route, SHIPPED_VERIFIERS,
+    Route,
 };
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::message::AppMessage;
@@ -148,8 +148,6 @@ pub enum Problem {
     HostNotFixed,
     /// A destination's path prefix is not a plain absolute path.
     PathPrefixNotFixed,
-    /// A route names a verifier the kernel does not ship.
-    VerifierNotShipped(Name),
     /// A route's path is not a plain absolute path.
     RoutePathNotPlain,
     /// Two routes share one path, so what reaches it could run under either's verifier and action. This names
@@ -1512,12 +1510,6 @@ fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
         kind,
         &route.name,
         Problem::RoutePathNotPlain,
-    )?;
-    refuse_if(
-        !SHIPPED_VERIFIERS.contains(&route.verifier.name.as_str()),
-        kind,
-        &route.name,
-        Problem::VerifierNotShipped(route.verifier.name.clone()),
     )?;
     match app.door(&route.verifier.key) {
         None => refuse(kind, &route.name, Problem::Undeclared(route.verifier.key.clone())),

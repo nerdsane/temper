@@ -12,7 +12,7 @@ use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePat
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
-    Verifier,
+    Verifier, VerifierKind,
 };
 use temper_ir::kinds::expr::{BinaryOp, BindOp, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
@@ -2412,7 +2412,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     name: self.literal_name(index, payload, "name")?,
                     path: (self.literal_text(index, payload, "path")?.to_string()).into(),
                     verifier: Verifier {
-                        name: self.literal_name(index, payload, "verifier")?,
+                        kind: self.read_verifier_kind(index, payload)?,
                         key: self.literal_name(index, payload, "key")?,
                     },
                     action: self.move_named(index, self.literal_text(index, payload, "move")?, payload.span)?,
@@ -2426,6 +2426,19 @@ impl<'p, 'a> Reading<'p, 'a> {
             });
         }
         Ok(made)
+    }
+
+    /// The verifier a route says, which is one the kernel ships.
+    fn read_verifier_kind(&self, index: usize, payload: &'a Expr<'a>) -> Result<VerifierKind, Refusal> {
+        let word = self.literal_text(index, payload, "verifier")?;
+        match VerifierKind::SHIPPED.into_iter().find(|kind| kind.word() == word) {
+            Some(kind) => Ok(kind),
+            None => {
+                let said = self.literal_field(index, payload, "verifier")?;
+                self.lowering
+                    .refuse_named(index, said.span, Reason::VerifierNotShipped, word)
+            }
+        }
     }
 
     /// Which of this record type's fields keep a text form, each a mark among the app's doors.
