@@ -51,6 +51,7 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | Piece | What it is | What should call it | Unit | Route |
 |---|---|---|---|---|
 | `NodeWork`, `NodeSeam`, `EgressDoor`, `Client::on_this_host`, `OsNetwork`, `OsStream` | A node's outside work over the one way out (S-WORK-07). Only the simulator runs a `NodeWork`, over its own `NodeSeam` and network. A node's `main` builds one from `Client::on_this_host` and answers `NodeSeam` from the runtime: `ask` by `Runtime::call` and `Event::Finished`, `after` by a sleep, and `NodeWork::heard` from each commit the runtime confirms. The engine says so in `Output::Confirmed`, and `Runtime` does not pass that on to its owner yet, so a node's `main` needs that one line in `vendor/temperd/crates/runtime` | a node's `main`, `crates/temper-serve` | start-path, deploy-one-node | yes |
+| A real `NodeSeam`, and whose door each pass uses | No real `NodeSeam` exists: only the simulator's, in `crates/temper-sim/src/node_work.rs`. `EgressDoor` is one app's door and `NodeWork` is one per node, so a real seam has to choose each pass's door by app. `checks/48-scope` doesn't read the simulator's, so it has not answered this: `NodeWork` being generic over its seam only keeps the sharing out of what it reads | a node's `main`, `crates/temper-serve` | start-path, deploy-one-node | yes |
 | `Refused`, `RefusedFor::word` | The door's typed refusal. Only `temper-egress/src/effects.rs` reads one, for the `refused` path's move | the same node's `main` | start-path | yes |
 | `Destination::may_repeat` on the sheet | The "may repeat" label (S-DOOR-12). A commit stores it. The policy sheet does not show it yet, and nothing counts it as irreversible yet | the sheet, the consequence class | policy-sheet | no |
 | An effect's budget, a contract's key from named input fields, and a bound on one node's attempts in flight | S-WORK-09 charges each effect to its app's budget, S-WORK-07's default lets a contract declare a key, and each node takes effects in turn across destinations. No effect is charged yet, no contract declares a key, and one attempt per actor with an effect waiting goes at once, so nothing delays anything but its own actor | the follow-on budget, calling modules | typed-refusals, the module units | no |
@@ -124,7 +125,7 @@ Every read of a machine goes through `AuthorizedRead::mint`, and a move's answer
 | S-IR-02, `checks/49-quint-forms` | `cron_next`'s answer through the step, which gives `NoCronFunction` until the cron function lands, so only its lowering is held | S-WORK-10's unit | no |
 | S-WORK-02, `checks/49-a-fire-applies-once` | follow-on delivery | messages-between-actors | yes |
 | S-WORK-01, `checks/49-one-timer-kind` | the machine's own wake-ups | timers, pending-work | yes; no |
-| S-VERIFY-05, `checks/49-one-meaning` | what that check prints as waiting: Cedar's side, corpus apps and stored proofs | one-meaning-cross-checks | no |
+| S-VERIFY-05, `checks/49-one-meaning` | what that check prints as waiting: the prover's encoding of policy, corpus apps and stored proofs | one-meaning-cross-checks | no |
 | C-06, C-07, C-11, C-12, C-17, S-WORK-03, `checks/49-core-proofs`, `checks/43-small-checker` | plants, proofs, coverage and a scenario left out, not wiring | core-proofs, kernel-models-on-host, timers | no; S-WORK-03's yes |
 
 ## Wired

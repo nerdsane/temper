@@ -554,7 +554,7 @@ fn main() -> ExitCode {
         Ok(broken) if broken.is_empty() => {
             println!("one-meaning: ok");
             println!(
-                "one-meaning: not yet: the policy encoding against Cedar, on the policy engine's unit; a path admission reports as a Quint test, Stateright and TLC on the corpus apps and Ethos and Logos on stored proofs, on admission's explorer and proofs for an app"
+                "one-meaning: not yet: the policy encoding against Cedar, on the prover's encoding of policy, which isn't built; a path admission reports as a Quint test, Stateright and TLC on the corpus apps and Ethos and Logos on stored proofs, on admission's explorer and proofs for an app"
             );
             ExitCode::SUCCESS
         }
