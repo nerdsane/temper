@@ -60,3 +60,9 @@ scenario=a_path_names_the_record_it_moves seed=1 commit=d12ffc164c6d475281dfc4dd
 Again beside main as it stood before this landed, since the Rust these scenarios share moved under the reds above: at a commit that takes the behaviour out. The commit after next puts it back.
 
 scenario=a_path_names_the_record_it_moves seed=1 commit=2de9acf12874aa3942c7bab2c97298db3fc38865 assertion=a path naming a set no app declares made a second note n1, at Some("teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Elsewhere-n1") beside Some("teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Note-n1"): {"actor":"teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Elsewhere-n1","position":0,"chain_head":"","bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","mark":"recorded"}
+
+## Red of a commit that failed
+
+The API heard a reply or none, so a call that failed was said as unknown, which is for what the kernel can't tell, and no answer held what failed.
+
+scenario=a_failed_commit_says_what_failed seed=0 commit=cfe28386685879c13b4596348f14c97b1f49e199 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}

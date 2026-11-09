@@ -80,3 +80,9 @@ scenario=an_admitting_verdict_holds_what_a_node_serves seed=1 commit=bb684bd937d
 `an_admitting_verdict_holds_what_a_node_serves` now says its statements already permit its moves, which the sample's new field asks, and asserts what it did. Here no host hands a machine its door, on seed 1, through `ws-run`.
 
 scenario=an_admitting_verdict_holds_what_a_node_serves seed=1 commit=96fd03c18c56677eb6afbbbbb331ceb04d100b8d assertion=transition 90: note-1: write was refused for EngineError { why: "no host has handed this machine a policy door" } on the log at None, and the step says otherwise
+
+## Red of a personal value by an undeclared door
+
+The sheet showed the flow as not declared, and nothing refused it.
+
+scenario=a_personal_value_leaves_only_by_a_declared_door seed=0 commit=cfe28386685879c13b4596348f14c97b1f49e199 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
