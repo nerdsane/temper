@@ -163,6 +163,11 @@ pub struct VerdictRecord {
     /// What the evolution result also depends on: one position per actor it read.
     pub log_positions: Vec<LogPosition>,
     pub basis: Basis,
+    /// The app's policy sheet (S-POLICY-08), line by line, as admission rendered it from the bundle's IR. A bundle the
+    /// loader refused has none.
+    pub sheet: Vec<String>,
+    /// What anyone holding the app's id may read of its sheet: each action it publishes, with its shape (S-TENANT-02).
+    pub published: Vec<String>,
 }
 
 /// `value` from `<word> <value>`.
@@ -236,6 +241,8 @@ impl VerdictRecord {
             ("kernel-fact", &basis.kernel_facts),
             ("bound", &basis.bounds),
             ("step-not-run", &basis.steps_not_run),
+            ("sheet", &self.sheet),
+            ("published", &self.published),
         ];
         for (word, values) in lists {
             for value in values {
@@ -281,6 +288,8 @@ impl VerdictRecord {
             rules: Vec::new(),
             log_positions: Vec::new(),
             basis: Basis::default(),
+            sheet: Vec::new(),
+            published: Vec::new(),
         };
         let mut whole = false;
         for line in lines {
@@ -316,6 +325,8 @@ impl VerdictRecord {
                 "kernel-fact" => basis.kernel_facts.push(value.to_string()),
                 "bound" => basis.bounds.push(value.to_string()),
                 "step-not-run" => basis.steps_not_run.push(value.to_string()),
+                "sheet" => record.sheet.push(value.to_string()),
+                "published" => record.published.push(value.to_string()),
                 _ => return None,
             }
         }

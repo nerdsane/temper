@@ -17,8 +17,9 @@ use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::verdict_record::{Basis, PinnedTool, RuleVerdict, THIS_RELEASE, VerdictKey, VerdictRecord};
 
 use crate::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
-use crate::loader::{BundleFile, LoadRefusal, load};
+use crate::loader::{Admitted, BundleFile, LoadRefusal, load};
 use crate::loader_checks::Ceilings;
+use crate::sheet::{OffPathFindings, SheetFacts, policy_sheet};
 
 pub const PARSE: &str = "parse and type-check into canonical IR";
 pub const RULE_VERDICTS: &str = "a verdict for every rule";
@@ -45,7 +46,7 @@ pub fn bundle_hash(bundle: &[u8]) -> String {
 }
 
 /// These bytes through the one loader, which turns a skin into IR and runs only here and in the gate.
-fn load_bytes(bundle: &str) -> Result<App, LoadRefusal> {
+fn load_bytes(bundle: &str) -> Result<Admitted, LoadRefusal> {
     let files = [BundleFile {
         path: THE_SPEC.to_string(),
         text: bundle.to_string(),
@@ -53,7 +54,7 @@ fn load_bytes(bundle: &str) -> Result<App, LoadRefusal> {
     let ceilings = Ceilings {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
-    load(&files, &ceilings).map(|admitted| admitted.ir)
+    load(&files, &ceilings)
 }
 
 /// What the steps made of these bytes.
@@ -62,6 +63,8 @@ pub struct Judged {
     pub rules: Vec<RuleVerdict>,
     pub bounds: Vec<String>,
     pub steps_not_run: Vec<String>,
+    /// What the loader took, if it took these bytes, which its policy sheet is rendered from.
+    pub admitted: Option<Admitted>,
 }
 
 impl Judged {
@@ -76,6 +79,7 @@ impl Judged {
                 .skip_while(|listed| **listed != step)
                 .map(ToString::to_string)
                 .collect(),
+            admitted: None,
         }
     }
 
@@ -88,6 +92,7 @@ impl Judged {
             rules: Vec::new(),
             bounds: Vec::new(),
             steps_not_run: [STORED_RECORDS, VACUITY].map(ToString::to_string).to_vec(),
+            admitted: None,
         }
     }
 }
@@ -108,7 +113,13 @@ pub fn judge(bundle: &[u8], rule_step: impl FnOnce(&App) -> Judged) -> Judged {
     match core::str::from_utf8(bundle).map(load_bytes) {
         Err(_) => Judged::stopped_at(PARSE, NOT_TEXT.to_string()),
         Ok(Err(refusal)) => Judged::stopped_at(PARSE, format!("{PARSE}: {refusal:?}")),
-        Ok(Ok(app)) => judge_loaded(&app, rule_step),
+        Ok(Ok(admitted)) => {
+            let judged = judge_loaded(&admitted.ir, rule_step);
+            Judged {
+                admitted: Some(admitted),
+                ..judged
+            }
+        }
     }
 }
 
@@ -119,10 +130,12 @@ pub fn verdict_on(bundle: &[u8], pinned_tools: Vec<PinnedTool>) -> VerdictRecord
     record_of(bundle, judged, pinned_tools)
 }
 
-/// The record of what the gate made of a bundle. It reads no clock, variable or machine.
+/// The record of what the gate made of a bundle, with the policy sheet of one the loader took (S-POLICY-08), which shows
+/// every verdict and what it rests on. No check off the admission path has run on a bundle still here. It reads no
+/// clock, variable or machine.
 pub fn record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<PinnedTool>) -> VerdictRecord {
     let list = |lines: &[&str]| lines.iter().map(ToString::to_string).collect();
-    VerdictRecord {
+    let mut record = VerdictRecord {
         key: VerdictKey {
             bundle: bundle_hash(bundle),
             versions: THIS_RELEASE,
@@ -138,5 +151,18 @@ pub fn record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<PinnedTool>) -
             bounds: judged.bounds,
             steps_not_run: judged.steps_not_run,
         },
+        sheet: Vec::new(),
+        published: Vec::new(),
+    };
+    if let Some(admitted) = &judged.admitted {
+        let sheet = policy_sheet(&SheetFacts {
+            app: &admitted.ir,
+            templates: &admitted.templates,
+            record: &record,
+            off_path: &OffPathFindings::default(),
+        });
+        record.sheet = sheet.lines();
+        record.published = sheet.published_lines();
     }
+    record
 }

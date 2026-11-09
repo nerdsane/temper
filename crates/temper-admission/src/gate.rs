@@ -79,6 +79,7 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
             .skip_while(|step| **step != STORED_RECORDS)
             .map(ToString::to_string)
             .collect(),
+        admitted: None,
     }
 }
 
