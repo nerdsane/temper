@@ -1072,7 +1072,7 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
         }
         Expr::Format { template, values } => {
             let made = values_of(side, values.as_slice(), frame, &below)?;
-            side.format(template.as_str(), made)
+            side.format(template, made)
         }
         Expr::CronNext { timer, after } => {
             let after = eval(side, after, frame, below.child())?;
