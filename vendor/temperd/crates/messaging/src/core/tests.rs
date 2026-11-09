@@ -109,10 +109,14 @@ impl Rig {
             answer: reason.into(),
         })
     }
+    /// A frame of its own, its stream standing for its sequence.
     fn arrive(&mut self, stream: u64, actor: &str, local: Local) -> Vec<Effect> {
         self.step(Event::Arrived {
             stream,
-            envelope: envelope(actor, false),
+            envelope: Envelope {
+                sequence: stream,
+                ..envelope(actor, false)
+            },
             local,
         })
     }
@@ -128,6 +132,7 @@ fn envelope(actor: &str, may_wait_for_room: bool) -> Envelope {
         limit_ms: None,
         may_wait_for_room,
         kind: Some(envelope::Kind::Body(b"body".to_vec())),
+        attempt: 0,
     }
 }
 fn owner(node: Option<u64>) -> Response {
@@ -1278,6 +1283,105 @@ fn a_frame_with_no_body_is_refused() {
         responded(&out).unwrap().1.refuse_reason(),
         RefuseReason::LoadFailed
     );
+}
+
+// ---- A frame that arrives twice ----
+
+fn read_frame(r: &mut Rig, stream: u64, sequence: u64, attempt: u32) -> Vec<Effect> {
+    r.step(Event::Arrived {
+        stream,
+        envelope: Envelope {
+            sequence,
+            attempt,
+            ..envelope("a", false)
+        },
+        local: HOLDS,
+    })
+}
+
+#[test]
+fn a_copy_of_a_frame_runs_nothing_and_says_nothing_of_the_first() {
+    let mut r = Rig::new();
+    assert!(received(&read_frame(&mut r, 1, 7, 0)).is_some());
+    let out = read_frame(&mut r, 2, 7, 0);
+    assert!(received(&out).is_none());
+    let answered = out.iter().find_map(|e| match e {
+        Effect::Respond { stream: 2, answer } => answer.kind.clone(),
+        _ => None,
+    });
+    assert!(matches!(answered, Some(answer::Kind::Copy(_))));
+}
+
+#[test]
+fn a_copy_of_a_frame_refused_for_a_lack_of_room_runs_nothing_either() {
+    let mut r = Rig::with(Config {
+        arrival_limit: 0,
+        ..Config::default()
+    });
+    let refused = r.step(Event::Arrived {
+        stream: 1,
+        envelope: envelope("a", false),
+        local: NONE,
+    });
+    assert_eq!(
+        responded(&refused).unwrap().1.refuse_reason(),
+        RefuseReason::Overloaded
+    );
+    assert!(received(&read_frame(&mut r, 2, 1, 0)).is_none());
+}
+
+#[test]
+fn a_new_try_at_a_send_and_another_process_are_new_frames() {
+    let mut r = Rig::new();
+    assert!(received(&read_frame(&mut r, 1, 7, 0)).is_some());
+    assert!(received(&read_frame(&mut r, 2, 7, 1)).is_some());
+    let reborn = r.step(Event::Arrived {
+        stream: 3,
+        envelope: Envelope {
+            sequence: 7,
+            sender_boot: 2,
+            ..envelope("a", false)
+        },
+        local: HOLDS,
+    });
+    assert!(received(&reborn).is_some());
+}
+
+#[test]
+fn a_frame_too_old_to_tell_from_a_copy_runs_nothing_and_is_unknown() {
+    let mut r = Rig::with(Config {
+        frames_remembered: 2,
+        ..Config::default()
+    });
+    for sequence in 5..8 {
+        assert!(received(&read_frame(&mut r, sequence, sequence, 0)).is_some());
+    }
+    let out = read_frame(&mut r, 9, 4, 0);
+    assert!(received(&out).is_none());
+    let answered = out.iter().find_map(|e| match e {
+        Effect::Respond { stream: 9, answer } => answer.kind.clone(),
+        _ => None,
+    });
+    assert!(matches!(answered, Some(answer::Kind::Unknown(_))));
+}
+
+#[test]
+fn a_node_remembers_a_few_boots_of_another_only() {
+    let mut r = Rig::new();
+    let frame_of = |sender_boot| Envelope {
+        sender_boot,
+        ..envelope("a", false)
+    };
+    for boot in 1..=u64::try_from(BOOTS_REMEMBERED + 1).unwrap() {
+        let out = r.step(Event::Arrived {
+            stream: boot,
+            envelope: frame_of(boot),
+            local: HOLDS,
+        });
+        assert!(received(&out).is_some());
+    }
+    assert_eq!(r.m.frames_read.len(), BOOTS_REMEMBERED);
+    assert!(!r.m.frames_read.contains_key(&Process { node: 2, boot: 1 }));
 }
 
 // ---- The limits ----
