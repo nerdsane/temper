@@ -221,6 +221,7 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
                 from,
                 message,
                 result: Err(why),
+                ..
             } => eprintln!("node: message {message} from {from} ended: {why:?}"),
             Event::Stopped(reason) => {
                 eprintln!("node: stopped: {reason}");
