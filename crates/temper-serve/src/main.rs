@@ -268,7 +268,14 @@ impl Shell {
         match at_the_door::<PlatformMachine>(self.node.given(), mint_running(actor), listed, body, now_ms) {
             AtTheDoor::ToTheActor => reply_of(self.node.ask(actor, body)),
             AtTheDoor::Answered(reply) => Some(reply),
-            AtTheDoor::ListingFailed | AtTheDoor::Unreadable(_) => None,
+            AtTheDoor::ListingFailed => {
+                say(&format!("serve: a listing of {actor} failed"));
+                None
+            }
+            AtTheDoor::Unreadable(why) => {
+                say(&format!("serve: the door of {actor} could not read what it was asked: {why:?}"));
+                None
+            }
         }
     }
 
