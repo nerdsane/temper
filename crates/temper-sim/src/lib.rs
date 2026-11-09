@@ -51,7 +51,7 @@ use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::SendError;
 use temperd_messaging::router::Output;
 use temperd_ownership::store::Operation;
-use temperd_ownership::{Effect, Process, Timing, actor_prefix};
+use temperd_ownership::{Effect, Process, Timing};
 use temperd_storage::node::Notice;
 pub use watch::{
     BootSeen, CutSeen, CutShape, ENDED_EARLY, FullBootSeen, FullSeen, HeldBack, InstallSeen, LossSeen, RollSeen,
@@ -825,10 +825,7 @@ impl<A: Actor> NodeFacts for OnThisNode<'_, A> {
             .collect()
     }
     fn stored_under(&self, prefix: &str) -> Vec<String> {
-        let start = actor_prefix(prefix);
-        let keys = self.cluster.stored_objects(&start).map(|(key, _)| key);
-        let actors = keys.filter_map(|key| key.strip_prefix("actors/")?.strip_suffix("/owner.json"));
-        actors.map(str::to_owned).collect()
+        self.cluster.actors_under(prefix)
     }
     fn standing(&self, actor: &str) -> Standing {
         let Some(owner) = self.cluster.owner_of(actor).filter(|owner| owner.holder.is_some()) else {

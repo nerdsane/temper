@@ -110,7 +110,8 @@ struct Pass {
     due_ms: u64,
     /// Who it has yet to reach, once it has begun.
     left: Option<Vec<String>>,
-    asking: bool,
+    /// When its asking of the last one began, while that is out.
+    asking_since_ms: Option<u64>,
 }
 
 /// What one life of a node knows of one app.
@@ -172,7 +173,7 @@ impl Pointers {
                         deploy,
                         due_ms: facts.now_ms().saturating_add(PASS_AFTER_MS),
                         left: None,
-                        asking: false,
+                        asking_since_ms: None,
                     });
                 }
             } else {
@@ -215,7 +216,7 @@ impl Pointers {
             Asked::Conversion { app } => {
                 let on = self.apps.entry(app).or_default();
                 if let Some(pass) = &mut on.pass {
-                    pass.asking = false;
+                    pass.asking_since_ms = None;
                 }
             }
         }
@@ -286,7 +287,7 @@ impl OnNode {
 
     fn ask_for_the_pointer(&mut self, app: &str, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
         let now_ms = facts.now_ms();
-        let behind = self.wants > self.adopted || (self.adopted.is_none() && self.wants.is_some());
+        let behind = self.wants > self.adopted;
         let asked_lately = self
             .asking_since_ms
             .is_some_and(|since| now_ms < since.saturating_add(ASK_LASTS_MS));
@@ -329,7 +330,11 @@ impl OnNode {
         let Some(pass) = &mut self.pass else {
             return Ok(());
         };
-        if pass.asking || facts.now_ms() < pass.due_ms || self.adopted.is_none_or(|adopted| adopted < pass.deploy) {
+        let now_ms = facts.now_ms();
+        let asked_lately = pass
+            .asking_since_ms
+            .is_some_and(|since| now_ms < since.saturating_add(ASK_LASTS_MS));
+        if asked_lately || now_ms < pass.due_ms || self.adopted.is_none_or(|adopted| adopted < pass.deploy) {
             return Ok(());
         }
         let control = format!("{app}{CONTROL_ACTOR}");
@@ -342,7 +347,7 @@ impl OnNode {
             self.pass = None;
             return Ok(());
         };
-        pass.asking = true;
+        pass.asking_since_ms = Some(now_ms);
         let cause = KernelCause::Conversion { deploy: pass.deploy };
         work.push(NodeWork::Ask {
             asked: Asked::Conversion { app: app.to_owned() },

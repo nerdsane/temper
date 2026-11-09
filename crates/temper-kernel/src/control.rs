@@ -38,8 +38,7 @@ use crate::{ActorMachine, DueTimer, MachineError, Txn};
 /// What an app's control actor is called, under the app's prefix.
 pub const CONTROL_ACTOR: &str = "control";
 
-/// What a caller, or the outside work of an admission, asks of an app's control actor. Its form starts with `c`,
-/// which tells it from every other request a machine takes.
+/// What a caller, or the outside work of an admission, asks of an app's control actor, which takes nothing else.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ControlRequest {
     /// Journal a proposal of this bundle, built on this parent, and begin its admission.
@@ -742,7 +741,6 @@ enum Serves {
 
 /// The one machine of every actor of an app (S-VERIFY-02). It tells the app's control actor from the others by the
 /// name the runtime holds it under, and a [`MoveMachine`] decides every move.
-#[derive(Debug)]
 pub struct AppMachine {
     moves: MoveMachine,
     table_of: fn(&str) -> Option<TransitionTable>,
