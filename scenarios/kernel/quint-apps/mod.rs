@@ -14,9 +14,11 @@ mod a_quint_apps_answers_survive_recovery;
 mod a_quint_apps_rules_hold_on_every_commit;
 mod a_quint_counter_runs_under_faults;
 mod a_quint_fuse_past_any_deadline_gives_up;
+mod a_quint_guard_finds_a_child_by_its_id;
 mod a_quint_move_is_what_the_step_says;
 mod a_quint_registry_runs_under_faults;
 mod a_quint_repeat_gets_its_first_receipt;
+mod a_quint_rule_compares_rows_by_their_fields;
 mod a_quint_shop_runs_under_faults;
 mod a_quint_timer_fires_on_its_own;
 
@@ -52,6 +54,14 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_quint_registry_runs_under_faults",
         run: a_quint_registry_runs_under_faults::run,
+    },
+    Entry {
+        name: "a_quint_guard_finds_a_child_by_its_id",
+        run: a_quint_guard_finds_a_child_by_its_id::run,
+    },
+    Entry {
+        name: "a_quint_rule_compares_rows_by_their_fields",
+        run: a_quint_rule_compares_rows_by_their_fields::run,
     },
     Entry {
         name: "a_quint_shop_runs_under_faults",
