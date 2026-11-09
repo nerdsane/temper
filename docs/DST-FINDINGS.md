@@ -186,6 +186,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-kernel/src/control.rs`.
 - **Fixed:** in the commit that adds this entry. A key answers only the move it made: its kind, its caller and what it wrote. Anything else is `ControlRefusal::KeyConflict`, which the route answers as `key_conflict`.
 
+## 36. An app's control actor stopped loading its app's bundle at its start
+
+- **Scenario:** `boot_with_a_corrupt_record_and_a_malformed_bundle` seeds 1 and 2, when `MachineFrom` began making the machine a node runs.
+- **Found at:** 7c0d9693, on `work/first-path`, before it reached main.
+- **Wrong:** a control actor's start read its log and nothing else, so an app whose bundle can't be loaded stood as `Ready`, and what stands for its status said nothing of it.
+- **Where:** our code, `ServedMachine::recovered`.
+- **Fixed:** 5ee99345. The control actor's start loads what its node holds of the bundle first, so the failure stays that app's and shows as its status.
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1
