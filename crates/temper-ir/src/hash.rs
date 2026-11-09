@@ -118,7 +118,7 @@ pub fn sha256(bytes: &[u8]) -> Hash {
     for (place, byte) in last.iter_mut().skip(length_at).zip(bits.to_be_bytes()) {
         *place = byte;
     }
-    for block in last.as_chunks::<{ PADDING.len() }>().0.iter().take(end / PADDING.len()) {
+    for block in last.get(..end).unwrap_or(&last).as_chunks::<{ PADDING.len() }>().0 {
         state = one_block(state, block);
     }
     let mut hash = [0u8; START.len() * size_of::<u32>()];
