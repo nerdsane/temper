@@ -1197,12 +1197,12 @@ const MOST_STEPS_BETWEEN_A_TURN: usize = 16;
 /// What a node's turn at its apps' pointers reads of the simulated node and bucket, by the same reads as the checks
 /// here. A listing and an owner read therefore take no step of their own and can't fail here. They only say when an
 /// answer may come, and nothing in them can make one come too soon but a read that says what the bucket does not hold.
-struct OnThisNode<'a, A: Actor> {
+struct OnThisNode<'a, A: SimActor> {
     cluster: &'a Cluster<A>,
     node: u64,
 }
 
-impl<A: Actor> NodeFacts for OnThisNode<'_, A> {
+impl<A: SimActor> NodeFacts for OnThisNode<'_, A> {
     fn now_ms(&self) -> u64 {
         self.cluster.elapsed_ms()
     }

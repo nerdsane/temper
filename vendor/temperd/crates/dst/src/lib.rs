@@ -48,7 +48,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use temper_sdk::determinism::{Clock, Config, scope};
-use temperd_execution::actor::{Actor, BoardRow, NodeBoard, Shared};
+use temperd_execution::actor::{BoardRow, NodeBoard, Shared};
 use temperd_execution::engine::{Engine, Input as EngineInput};
 use temperd_messaging::router::{Input as RouterInput, Router};
 use temperd_ownership::store::{Operation, Response};
