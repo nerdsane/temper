@@ -27,6 +27,7 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | Who may propose is the installing owner and an agent for them under a managing binding: the owners in the control actor's grants, and a caller the served policy permits, have no read here | `Asked::owner_of`, `read_app_to_change` | policy grants |
 | Admission's store is named per app (`Admitting::store`), and nothing reads it, since no program runs admission for a node yet | `heard_proposed` | start-path, admission-binary |
 | An identity record comes with a person's first app, and not with a first move on an app another made | `heard_app` | caller-identity |
+| TLS: `temper_io::listen` hands over a socket under its deadlines and caps, and nothing wraps it yet. It can't be in the I/O crate, since admission links that and `checks/44-admission-no-modes` holds what admission links. It waits on a `uses` line in `checks/crates.txt` and a row of the linter's `structure.rs` for the crate that holds it, and on `SERVE_MAY_NAME` in `checks/admission-binary/structure.rs` if that crate is `temper-serve` | no program yet | Sesh's words, then start-path |
 
 ## On a node
 
