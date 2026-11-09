@@ -166,7 +166,27 @@ impl<A: Asks, S> Clients<A, S> {
 
     /// The next attempt of an ask already begun, if one is due. A client whose attempts have all ended waits out
     /// its backoff, and one with an attempt out waits out its patience.
-    fn next_attempt(&mut self, _rng: &mut Schedule) -> Option<Request> {
+    fn next_attempt(&mut self, rng: &mut Schedule) -> Option<Request> {
+        let start = rng.choose(self.clients.len().max(1));
+        for at in 0..self.clients.len() {
+            let at = (start + at) % self.clients.len();
+            let Some(asking) = &mut self.clients[at] else {
+                continue;
+            };
+            let due_ms = if asking.out == 0 {
+                asking.again_ms
+            } else {
+                asking.sent_ms + self.shape.patience_ms
+            };
+            if due_ms <= self.now_ms {
+                self.tally.out_of_patience += u64::from(asking.out > 0);
+                self.tally.attempts += 1;
+                asking.attempts += 1;
+                asking.out += 1;
+                asking.sent_ms = self.now_ms;
+                return Some(asking.request.clone());
+            }
+        }
         None
     }
 
@@ -230,8 +250,9 @@ impl<A: Asks, S> Clients<A, S> {
                 self.asks.settled(at, &asked, reply);
             }
             _ => {
-                self.asked_by.remove(body);
-                self.clients[at] = None;
+                let doublings = asking.attempts.saturating_sub(1).min(16);
+                let wait_ms = self.shape.first_wait_ms.saturating_mul(1 << doublings);
+                asking.again_ms = self.now_ms + wait_ms.min(self.shape.most_wait_ms);
             }
         }
     }
