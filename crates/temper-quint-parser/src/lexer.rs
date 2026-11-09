@@ -403,13 +403,13 @@ proof fn ends_go_on(ends: Ends, bytes: Seq<u8>, at: int, later: int)
 fn byte_is_digit(byte: u8) -> bool /*@ named holds @*/
 /*@ ensures holds == is_digit(byte), @*/
 {
-    b'0' <= byte && byte <= b'9'
+    matches!(byte, b'0'..=b'9')
 }
 
 fn byte_is_letter(byte: u8) -> bool /*@ named holds @*/
 /*@ ensures holds == is_letter(byte), @*/
 {
-    (b'a' <= byte && byte <= b'z') || (b'A' <= byte && byte <= b'Z')
+    matches!(byte, b'a'..=b'z' | b'A'..=b'Z')
 }
 
 fn byte_is_word_part(byte: u8) -> bool /*@ named holds @*/
@@ -422,7 +422,7 @@ fn byte_is_digit_of(byte: u8, hexadecimal: bool) -> bool /*@ named holds @*/
 /*@ ensures holds == digit_of(byte, hexadecimal), @*/
 {
     if hexadecimal {
-        byte_is_digit(byte) || (b'a' <= byte && byte <= b'f') || (b'A' <= byte && byte <= b'F')
+        matches!(byte, b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F')
     } else {
         byte_is_digit(byte)
     }
@@ -692,30 +692,36 @@ fn next_token<L: Letters>(
             None => Err(ParseErrorKind::UnknownCharacter),
         };
     }
-    if first == b'/' && holds(bytes, next, b'/') {
-        if let Some(newline) = first_newline(bytes, at, ends) {
-            let kind = if holds(bytes, one_past(bytes, next), b'/') {
-                Some(TokenKind::DocComment)
-            } else {
-                None
-            };
-            let length = one_past(bytes, newline).wrapping_sub(at);
-            /*@ proof { assert(at + length - 1 == newline); assert(!none_of(bytes@, at as int, b'\n')); } @*/
-            return Ok((kind, length));
-        }
+    let line_end = if first == b'/' && holds(bytes, next, b'/') {
+        first_newline(bytes, at, ends)
+    } else {
+        None
+    };
+    if let Some(newline) = line_end {
+        let kind = if holds(bytes, one_past(bytes, next), b'/') {
+            Some(TokenKind::DocComment)
+        } else {
+            None
+        };
+        let length = one_past(bytes, newline).wrapping_sub(at);
+        /*@ proof { assert(at + length - 1 == newline); assert(!none_of(bytes@, at as int, b'\n')); } @*/
+        return Ok((kind, length));
     }
-    if first == b'/' && holds(bytes, next, b'*') {
-        /*@ proof { assert(at + 2 <= bytes@.len()); } @*/
-        if let Some(end) = first_end_of_block(bytes, one_past(bytes, next), ends) {
-            let length = one_past(bytes, one_past(bytes, end)).wrapping_sub(at);
-            /*@
-            proof {
-                assert(at + length - 2 == end);
-                assert(!no_block_end(bytes@, at + 2));
-            }
-            @*/
-            return Ok((None, length));
+    /*@ proof { assert(first == b'/' && next < bytes@.len() && bytes@[next as int] == b'*' ==> at + 2 <= bytes@.len()); } @*/
+    let block_end = if first == b'/' && holds(bytes, next, b'*') {
+        first_end_of_block(bytes, one_past(bytes, next), ends)
+    } else {
+        None
+    };
+    if let Some(end) = block_end {
+        let length = one_past(bytes, one_past(bytes, end)).wrapping_sub(at);
+        /*@
+        proof {
+            assert(at + length - 2 == end);
+            assert(!no_block_end(bytes@, at + 2));
         }
+        @*/
+        return Ok((None, length));
     }
     match letters.punctuation_at(text, at) {
         Some((kind, length)) => Ok((Some(kind), length)),

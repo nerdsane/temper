@@ -666,6 +666,14 @@ spec fn region_reads<S: ExploreStep>(
     }
 }
 
+/// What each state's part is, by number, and past any number for a state that is in none.
+spec fn numbers_of(part_of: Seq<Option<u32>>) -> Seq<u32> {
+    Seq::new(part_of.len(), |at: int| match part_of[at] {
+        Some(number) => number,
+        None => u32::MAX,
+    })
+}
+
 /// What each state's part is holds it.
 spec fn parts_hold(parts: Seq<Vec<u32>>, part_of: Seq<u32>, upto: int) -> bool {
     forall|at: int| 0 <= at < part_of.len() && #[trigger] part_of[at] != u32::MAX ==> {
@@ -1513,32 +1521,45 @@ fn misses_none<S: ExploreStep>(
         }
         @*/
     }
-    let mut part_of = Vec::new();
+    if parts.len() > count {
+        return Ok(false);
+    }
+    let mut part_of: Vec<Option<u32>> = Vec::new();
     while part_of.len() < count
     /*@
         invariant
-            forall|at: int| 0 <= at < part_of@.len() ==> #[trigger] part_of@[at] == u32::MAX,
+            forall|at: int| 0 <= at < part_of@.len() ==> #[trigger] part_of@[at] == None::<u32>,
             part_of@.len() <= count,
         decreases count - part_of@.len(),
     @*/
     {
-        part_of.push(u32::MAX);
+        part_of.push(None);
     }
+    /*@
+    proof {
+        assert forall|at: int| 0 <= at < numbers_of(part_of@).len() && #[trigger] numbers_of(part_of@)[at] != u32::MAX implies {
+            &&& numbers_of(part_of@)[at] < 0
+            &&& parts@[numbers_of(part_of@)[at] as int]@.contains(at as u32)
+        } by {
+            assert(part_of@[at] == None::<u32>);
+        }
+    }
+    @*/
     for number in 0..parts.len()
     /*@
         invariant
             part_of@.len() == count,
             count == held,
             held == walk.store.held(),
-            parts_hold(parts@, part_of@, number as int),
+            parts@.len() <= count,
+            held <= u32::MAX,
+            parts_hold(parts@, numbers_of(part_of@), number as int),
+            forall|at: int| 0 <= at < part_of@.len() ==> #[trigger] numbers_of(part_of@)[at] != u32::MAX || part_of@[at] is None,
     @*/
     {
         let Some(name) = u32::try_from(number).ok() else {
             return Ok(false);
         };
-        if name == u32::MAX {
-            return Ok(false);
-        }
         let Some(part) = parts.get(number) else {
             return Ok(false);
         };
@@ -1550,28 +1571,36 @@ fn misses_none<S: ExploreStep>(
                 count == held,
                 held == walk.store.held(),
                 name == number,
-                name != u32::MAX,
+                name < u32::MAX,
                 number < parts@.len(),
                 parts@[number as int] == *part,
-                parts_hold(parts@, part_of@, number + 1),
+                parts_hold(parts@, numbers_of(part_of@), number + 1),
+                forall|at: int| 0 <= at < part_of@.len() ==> #[trigger] numbers_of(part_of@)[at] != u32::MAX || part_of@[at] is None,
         @*/
         {
             /*@ let ghost before = part_of@; @*/
             /*@ proof { assert(part@[it.index@ as int] == *member); } @*/
             if let Some(slot) = part_of.get_mut(place_of(*member)) {
-                *slot = name;
+                *slot = Some(name);
             }
             /*@
             proof {
-                assert forall|at: int| 0 <= at < part_of@.len() && #[trigger] part_of@[at] != u32::MAX implies {
-                    &&& part_of@[at] < number + 1
-                    &&& parts@[part_of@[at] as int]@.contains(at as u32)
+                assert forall|at: int| 0 <= at < numbers_of(part_of@).len() && #[trigger] numbers_of(part_of@)[at] != u32::MAX implies {
+                    &&& numbers_of(part_of@)[at] < number + 1
+                    &&& parts@[numbers_of(part_of@)[at] as int]@.contains(at as u32)
                 } by {
                     if at == *member as int {
                         assert((at as u32) == *member);
                         assert(part@.contains(*member));
                     } else {
                         assert(part_of@[at] == before[at]);
+                        assert(numbers_of(part_of@)[at] == numbers_of(before)[at]);
+                    }
+                }
+                assert forall|at: int| 0 <= at < part_of@.len() implies #[trigger] numbers_of(part_of@)[at] != u32::MAX || part_of@[at] is None by {
+                    if at != *member as int {
+                        assert(part_of@[at] == before[at]);
+                        assert(numbers_of(before)[at] != u32::MAX || before[at] is None);
                     }
                 }
             }
@@ -1589,14 +1618,15 @@ fn misses_none<S: ExploreStep>(
             open@.len() == count,
             count == held,
             held == walk.store.held(),
-            ways_stay(*graph, open@, answered@, part_of@, index as int),
+            ways_stay(*graph, open@, answered@, numbers_of(part_of@), index as int),
+            forall|at: int| 0 <= at < part_of@.len() ==> #[trigger] numbers_of(part_of@)[at] != u32::MAX || part_of@[at] is None,
     @*/
     {
         if is_set(open, index) {
-            let here = part_of.get(place_of(index)).copied().unwrap_or(u32::MAX);
-            if here == u32::MAX {
+            let Some(Some(here)) = part_of.get(place_of(index)).copied() else {
                 return Ok(false);
-            }
+            };
+            /*@ proof { assert(numbers_of(part_of@)[index as int] == here); assert(here != u32::MAX); } @*/
             let (start, end) = graph.ways_from(index);
             let mut place = start;
             while place < end
@@ -1606,9 +1636,9 @@ fn misses_none<S: ExploreStep>(
                     start <= place,
                     end <= graph.ways_held(),
                     forall|one: int| start <= one < end <==> #[trigger] graph.goes_from(index as int, one),
-                    here == part_of@[index as int],
+                    here == numbers_of(part_of@)[index as int],
                     open@[index as int],
-                    forall|earlier: int| start <= earlier < place ==> way_stays(*graph, open@, answered@, part_of@, index as int, earlier),
+                    forall|earlier: int| start <= earlier < place ==> way_stays(*graph, open@, answered@, numbers_of(part_of@), index as int, earlier),
                     part_of@.len() == count,
                     answered@.len() == count,
                     open@.len() == count,
@@ -1623,7 +1653,11 @@ fn misses_none<S: ExploreStep>(
                     return Ok(false);
                 }
                 if is_set(open, target) {
-                    if part_of.get(place_of(target)).copied().unwrap_or(u32::MAX) > here {
+                    let Some(Some(there)) = part_of.get(place_of(target)).copied() else {
+                        return Ok(false);
+                    };
+                    /*@ proof { assert(numbers_of(part_of@)[target as int] == there); } @*/
+                    if there > here {
                         return Ok(false);
                     }
                 } else if !is_set(answered.as_slice(), target) {
@@ -1635,8 +1669,8 @@ fn misses_none<S: ExploreStep>(
         /*@
         proof {
             assert forall|at: int| 0 <= at < index + 1 && #[trigger] open@[at] implies {
-                &&& part_of@[at] != u32::MAX
-                &&& forall|one: int| #[trigger] graph.goes_from(at, one) ==> way_stays(*graph, open@, answered@, part_of@, at, one)
+                &&& numbers_of(part_of@)[at] != u32::MAX
+                &&& forall|one: int| #[trigger] graph.goes_from(at, one) ==> way_stays(*graph, open@, answered@, numbers_of(part_of@), at, one)
             } by {}
         }
         @*/
@@ -1680,7 +1714,7 @@ fn misses_none<S: ExploreStep>(
         let renamings = walk.renamings.all@;
         if renamings_are_lawful(*walk.step, *walk.instance, renamings) && moves_and_bytes_are_as_they_are(*walk.step) {
             assert(renamings[0] == *only);
-            no_run_is_missed(*walk.step, *walk.instance, rule, walk.store, *graph, renamings, open@, answered@, part_of@, parts@);
+            no_run_is_missed(*walk.step, *walk.instance, rule, walk.store, *graph, renamings, open@, answered@, numbers_of(part_of@), parts@);
         }
     }
     @*/
