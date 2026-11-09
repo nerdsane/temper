@@ -6,11 +6,17 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "temper-seeds"
+path = "src/bin/temper-seeds.rs"
+
 [dependencies]
+temper-check = { path = "../temper-check" }
 temper-egress = { path = "../temper-egress" }
 temper-io = { path = "../temper-io" }
 temper-ir = { path = "../temper-ir" }
 temper-kernel = { path = "../temper-kernel" }
+temper-policy = { path = "../temper-policy" }
 temper-host = { path = "../temper-host" }
 temper-step = { path = "../temper-step" }
 temper-wasm = { path = "../temper-wasm" }

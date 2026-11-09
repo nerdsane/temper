@@ -118,9 +118,15 @@ const NOT_READ_FOR_PUBLISHING: [&str; 7] = [
     "AGENTS.md",
 ];
 
-/// The kernel binaries that ship, each its own package's program of that name.
+/// The kernel binaries that ship, each its own package's program of that name, and the seed program admission runs as one
+/// of its tools, which the lock pins by admission's own source tree, so it ships from the same release (decision 122).
 const ADMISSION: &str = "temper-admission";
-const SHIPPED: [&str; 2] = [ADMISSION, "temper-serve"];
+const SEEDS: &str = "temper-seeds";
+const SHIPPED: [(&str, &str); 3] = [
+    (ADMISSION, ADMISSION),
+    ("temper-serve", "temper-serve"),
+    ("temper-sim", SEEDS),
+];
 const STAMP_MARK: &[u8] = b"TEMPER-V2-BUILT-FROM:";
 const STAMP_ROOM: usize = 146;
 /// What admission must have to judge a bundle, and the app `checks/44-admission-no-modes` tries it on.
@@ -874,8 +880,8 @@ fn build(tree: &Path, target: &Path) -> Result<()> {
         .collect();
     let mut command = Command::new("cargo");
     command.args(["build", "-q", "--release", "--locked"]);
-    for program in SHIPPED {
-        command.args(["-p", program, "--bin", program]);
+    for (package, program) in SHIPPED {
+        command.args(["-p", package, "--bin", program]);
     }
     command.current_dir(tree).env_clear();
     for name in [
@@ -984,8 +990,16 @@ fn a_bundle_the_loader_takes(root: &Path, target: &Path, work: &Path) -> Result<
 
 /// The built program tried as it will ship: admission judges a bundle the loader takes, with no environment, in an empty
 /// directory, and comes past the first step.
-fn try_admission(root: &Path, program: &Path, target: &Path, work: &Path, broken: &mut Vec<String>) -> Result<()> {
+fn try_admission(
+    root: &Path,
+    program: &Path,
+    seeds: &Path,
+    target: &Path,
+    work: &Path,
+    broken: &mut Vec<String>,
+) -> Result<()> {
     let tools = tools_for_admission(work)?;
+    symlink(seeds, tools.join(SEEDS)).map_err(|e| e.to_string())?;
     let empty = fresh_dir(&work.join("empty"))?;
     let bundle = a_bundle_the_loader_takes(root, target, work)?;
     let store = work.join("store");
@@ -1045,7 +1059,7 @@ fn build_stamp_and_try(root: &Path, commit: &str, content: &str, broken: &mut Ve
     }
     let out = fresh_dir(&work.join("out"))?;
     let mut built = Vec::new();
-    for program in SHIPPED {
+    for (_, program) in SHIPPED {
         let one = places[0].1.join("release").join(program);
         let other = places[1].1.join("release").join(program);
         let bytes = fs::read(&one).map_err(|e| format!("{}: {e}", one.display()))?;
@@ -1093,15 +1107,17 @@ fn build_stamp_and_try(root: &Path, commit: &str, content: &str, broken: &mut Ve
         if told.lines().next().is_none_or(|first| !first.contains(&said)) {
             broken.push(format!("{program} was stamped and does not say so: {told}"));
         }
-        if program == ADMISSION {
-            try_admission(root, &path, &places[0].1, &work, broken)?;
-        }
         built.push(Built {
             program: program.to_string(),
             build: build_hash,
             shipped: sha256_of(&path)?,
             path,
         });
+    }
+    // Admission runs the seed program as one of its tools, so it is tried once both are stamped.
+    let stamped = |name: &str| built.iter().find(|one| one.program == name).map(|one| one.path.clone());
+    if let (Some(admission), Some(seeds)) = (stamped(ADMISSION), stamped(SEEDS)) {
+        try_admission(root, &admission, &seeds, &places[0].1, &work, broken)?;
     }
     Ok(built)
 }
