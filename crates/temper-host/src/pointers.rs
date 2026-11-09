@@ -46,10 +46,6 @@ const fn kind_of(row: NodeRow) -> &'static str {
 }
 
 fn key_of(row: NodeRow, under: &str) -> Vec<u8> {
-    let under = match row {
-        NodeRow::Pointer => under.split_once('-').map_or(under, |(_, app)| app),
-        _ => under,
-    };
     format!("{}{under}", kind_of(row)).into_bytes()
 }
 
