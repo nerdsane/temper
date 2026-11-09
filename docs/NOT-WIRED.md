@@ -20,6 +20,7 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | `PlatformMachine`, `PlatformRequest::to_bytes`, `PlatformReply::from_bytes` | The platform logs, and how a caller speaks to them | `temper-host/src/platform.rs`, `temper-serve/src/tenants.rs` | platform-logs-and-apps | yes |
 | `write_outcome`, `read_outcome`, `CallEnded`, `MoveReply::from_bytes`, `MoveReply::reflecting`, `FailureCode::sentence` | What a caller hears of a call. Only `temper_sim::Event` reads one, which also holds the only mapping of the runtime's `SendError` to `CallEnded`. The determinism linter's `HOST` row allows `SendError` and `NeverRan` since `1fef088b`, so that mapping can move to `temper-host/src/confirm.rs` with its caller | the action routes and the read door, by way of `temper-host/src/confirm.rs` | first-path, read-door | yes |
 | `ReadRequest::to_bytes` | Asks an actor for a record | the read door | read-door | yes |
+| `ClaimedMove`, `created_id`, `actor_of_record` | A move that needs claims as a node-local task's pure step, the id a create with none gets, and the actor an id names. Only scenarios call them. A move that gives a value of a declared unique key answers `NeedsClaims` to a bare request, so until the action route runs this task such a move commits for no caller | the action route's move, in `temper-api` on branch `work/first-path`, and the shell that carries a step and waits its `after_ms` | first-path | yes |
 | `to_json`, `from_json`, `field_to_json`, `field_from_json`, `Int::from_decimal`, `App::keeps_text_form`, `Conditional::to_bytes` | A value's JSON form both ways (S-IR-06), and a conditional request. Only checks and scenarios use them | the action and read routes | first-path, read-door | yes |
 | `DedupEntry::from_row` | A log row's dedup entry, as scenarios read it | the receipts' reader, which reads the fold today | history-reads | no |
 | `ScopeHandle::runtime_name`, `actor_key_prefix`, `ActorScope::app_scope` | The name a door addresses an actor by | the action and read routes | first-path | yes |
@@ -108,6 +109,20 @@ Delivery is on the real path: a commit's intents and messages go from the log, t
 | An outcome's path takes no input, since `OutcomePaths` names only an action. Its values come to the record through a later read | a path's form with the message's result | none names it; the nearest is S-MODULE-06's handlers | no |
 | No row is ever held: a quarantined record's work goes like any other (S-EVOLVE-15) | quarantine | quarantine | no |
 | A message's receiver refuses by the step alone, with no policy (S-AUTH-07) until the door is on `decide` | the door | policy-engine, authorized-door | yes |
+
+## Thin on the way to a unique value
+
+A registry actor holds each value, a move commits only while holding its claim, and a claim that waits is settled by its claiming actor's own log, on the real machine (S-COMMIT-04). What it does not do yet:
+
+| What is thin | What it waits for | Unit | Route |
+|---|---|---|---|
+| A conflict names the holder to any caller, since no read decision reaches the machine (S-READ-01), and it names the holder's actor, which is the record's id only for a root | the read door | read-door | no |
+| Each attempt of a re-run move is not authorized afresh, since no policy reaches the machine | the door | policy-engine, authorized-door | yes |
+| A slot is a plain digest of the value, not a keyed digest under the app's data key, so whoever reads a registry row can test a guess. A value sealed under an erased user's key still counts as held (S-LOG-08) | the app's data key reaching the machine, then erasure | log-schema-and-key-table, erasure | yes; no |
+| A move the kernel makes on its own that would give a value has no task to claim for it, so it commits its refusal, `NeedsClaims`. Nothing at admission refuses such an action | a rule at admission, or a task for kernel moves | none names it; the nearest is S-WORK-09's | no |
+| An If-Match or a pin is read at a write's first ask only, since `GrantedMove` holds a plain `MoveRequest` | conditional writes at the door | read-door | no |
+| `actor_of_record` reads the door's `<parent>.<own>`, and `BinaryOp::ChildId` still makes `<length>:<parent><part>`, so it does not read a spawned child's id. A root's id with a dot names no actor, since `ActorId::new` refuses a dot. A child of exactly one per parent has no mark in the IR, so it is read as any other | child ids at the door, with S-IR-02's form | first-path | yes |
+| A value given up stays held for good if its release message ends unknown unapplied, as SPEC says, and no scenario takes a message's whole bound to show it | a scenario over the bound | unique-key-claims | no |
 
 ## Wired
 

@@ -106,6 +106,22 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-kernel`.
 - **Fixed:** open. No scenario on main holds it, since one would fail.
 
+## 21. A claim or a granted move that reached another actor ran there
+
+- **Scenario:** `each_value_stays_with_one_record_under_faults`, seeds 782, 787, 799, 813, 839 and 848 among 23 of 1000.
+- **Found at:** 3f671143.
+- **Wrong:** a claim that reached a record's actor took the slot in that record's log, and a granted move committed its record in the log of an actor its id does not name, against S-COMMIT-04's "committed in the actor its id names". The Takeover fault's re-aiming (finding 15) is what sent them there, and a real caller's routing would not.
+- **Where:** our code: `MoveMachine::handle`.
+- **Fixed:** 80be6785, where each runs only on the actor it names.
+
+## 22. After the faults, some actors stay unreachable with a node lost for good
+
+- **Scenario:** `each_value_stays_with_one_record_under_faults` with its reads retried across nodes, as written in that unit's issue to its scenario writer, seeds 94 and 119 of 300.
+- **Found at:** bca5a991, on a scratch copy of the scenario.
+- **Wrong:** with one node lost for good, some actors answer every read with `NeverRan(BudgetUsed)` or `NeverRan(Refused(ShuttingDown))` for over 3,000 simulated seconds, through repeated `Sim::quiet`, with no new claim of the actor, while other actors on the same nodes answer. It may be a node stuck shutting down with work outstanding, which `Cluster::stopped` does not count, so nothing revives it. That is not confirmed.
+- **Where:** not settled: the pinned runtime or the simulator.
+- **Fixed:** open.
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1
