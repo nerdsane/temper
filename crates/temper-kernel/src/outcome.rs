@@ -126,14 +126,16 @@ pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
                 MoveReply::Refused {
                     reason: RefusedFor::EngineError { .. },
                 },
-                position,
+                _,
             )) => WriteOutcome::Failed {
                 code: FailureCode::PolicyEngine,
-                reflects: reflects(position),
+                reflects: reflects(None),
             },
+            // A caller the policy stopped hears what the policy says, and nothing of how far the log has come
+            // (Sesh, decision 99). The reply keeps it, for what checks a node.
             Ok((MoveReply::Refused { reason }, position)) => WriteOutcome::Refused {
+                reflects: reflects(position.filter(|_| reason.says_how_far_its_log_is())),
                 reason,
-                reflects: reflects(position),
             },
             // A handler ran, and what it did can't be read from this.
             Err(_) => WriteOutcome::Unknown {
