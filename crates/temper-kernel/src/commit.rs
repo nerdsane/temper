@@ -1301,7 +1301,8 @@ impl MoveMachine {
     /// record of the app (S-AUTH-07).
     fn run_kernel_move(&self, asked: KernelMove, txn: &mut impl Txn) -> Result<MoveReply, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
-        let stored = Stored::at(log.commit_time(txn.now()), log.next_due());
+        // Taken out on purpose, to see a scenario fail: a kernel commit keeps its holder's clock alone.
+        let stored = Stored::at(Time(Int::from_i128(i128::from(txn.now()))), log.next_due());
         let request = kernel_request(String::new(), Vec::new())?;
         Self::append_commit(
             &self.serving,
