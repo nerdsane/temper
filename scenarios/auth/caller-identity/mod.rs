@@ -18,6 +18,11 @@ mod two_principals_forge_nothing;
 mod verification_answers_three_ways;
 mod world;
 
+pub use world::{
+    Claims, Issuer, Marks, Stop, Tenant, World, asked_move, door_of, ended, in_a_world, input, name, note_touch,
+    pair_of, presenting, text, with_faults, with_header,
+};
+
 pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "two_principals_forge_nothing",
