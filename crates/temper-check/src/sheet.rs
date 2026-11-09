@@ -719,6 +719,20 @@ fn secrets_shown(app: &App) -> Vec<SecretShown> {
             place: match &handle.place {
                 KeyPlace::Header(header) => format!("header {header}"),
                 KeyPlace::QueryParameter(parameter) => format!("query parameter {parameter}"),
+                KeyPlace::HeaderOf {
+                    destination,
+                    header,
+                    prefix,
+                } => format!("header {header} of {}, behind \"{prefix}\"", destination.as_str()),
+                KeyPlace::BasicPasswordOf { destination, user } => {
+                    format!("basic-auth password of {}, as {user}", destination.as_str())
+                }
+                KeyPlace::JsonFieldOf { destination, field } => {
+                    format!("JSON field {field} of {}", destination.as_str())
+                }
+                KeyPlace::FormFieldOf { destination, field } => {
+                    format!("form field {field} of {}", destination.as_str())
+                }
             },
         }),
         Door::Route(_) | Door::Destination(_) | Door::Mark(_) => None,
