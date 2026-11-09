@@ -1535,6 +1535,14 @@ impl ActorMachine for PlatformMachine {
         if let Some(app) = self.of_an_app() {
             return app.handle(request, txn);
         }
+        // Unfinished, for a new red: no platform log answers but with a refusal.
+        if !request.is_empty() {
+            return PlatformReply::Refused {
+                reason: PlatformRefusal::NoSuch,
+                read: Vec::new(),
+            }
+            .to_bytes();
+        }
         let request = PlatformRequest::from_bytes(request)?;
         let log = self.log()?;
         let key = format!("{}", request.key);
