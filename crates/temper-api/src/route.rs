@@ -93,6 +93,11 @@ pub enum Route {
         app: AppId,
         what: Describing,
     },
+    /// A range of one record's commits, its actor's, for an owner's tool (S-LOG-07).
+    Commits {
+        app: AppId,
+        actor: ActorId,
+    },
     /// One set's records.
     List {
         app: AppId,
@@ -149,6 +154,7 @@ impl Route {
             | Self::ProposalOf { app, .. }
             | Self::Move { app, .. }
             | Self::Read { app, .. }
+            | Self::Commits { app, .. }
             | Self::History { app, .. }
             | Self::Described { app, .. }
             | Self::List { app, .. }
@@ -268,7 +274,6 @@ fn get_route(segments: &[&str]) -> Option<Route> {
                 [OPENAPI] => described(Describing::OpenApi),
                 [CLIENT] => described(Describing::Client),
                 [SHEET] => described(Describing::Sheet),
-                [COMMITS] => not_yet("a range of commits"),
                 [BUNDLES, proposal] => Some(Route::ProposalOf {
                     app,
                     proposal: proposal.parse().ok()?,
@@ -283,6 +288,11 @@ fn get_route(segments: &[&str]) -> Option<Route> {
                         app,
                         set: Name::parse(&one).ok()?,
                     })
+                }
+                [RECORDS, record, COMMITS] => {
+                    let (set, id) = record_of(&decoded(record)?)?;
+                    let actor = actor_of(&set, &id)?;
+                    Some(Route::Commits { app, actor })
                 }
                 [RECORDS, record, what] if what.eq_ignore_ascii_case(HISTORY) => {
                     let (set, id) = record_of(&decoded(record)?)?;
