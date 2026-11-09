@@ -273,7 +273,9 @@ impl Shell {
                 None
             }
             AtTheDoor::Unreadable(why) => {
-                say(&format!("serve: the door of {actor} could not read what it was asked: {why:?}"));
+                say(&format!(
+                    "serve: the door of {actor} could not read what it was asked: {why:?}"
+                ));
                 None
             }
         }
