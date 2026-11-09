@@ -47,8 +47,8 @@ exit 0
 //!   A changed tag or field order fails it too, whatever `IR_VERSION` says.
 //! - What gets bytes reads back as a value, and that is a theorem, so bytes that no decoder takes can't come
 //!   from how a value was built: not `SortedMap::insert`, not `Int::from_i128`, which no proof reads.
-//! - The Temper library for Quint has the digest this file states for version 1. It is the text the compiler
-//!   reads out of its own file. A new library takes a new `IR_VERSION`, and a new row here.
+//! - The Temper library for Quint has the digest this file states for this version. It is the text the compiler
+//!   reads out of its own file. A new library takes a new `IR_ENCODING_NUMBER`, and a new row here.
 //!
 //! Exit 1 is a failed proof or a broken rule. A crate Verus refuses before verifying anything is exit 2,
 //! as a build that fails, since a plant that only stops the verifier reading the crate shows nothing.
@@ -232,7 +232,7 @@ fn prove(source: &Path, target: &Path) -> Result<Vec<String>, String> {
             let name = &impl_for[2];
             if !THEOREMS.contains(&format!("fn pins_of_{name}(")) && !THEOREMS.contains(&format!("fn pins_of_{name}<")) {
                 broken.push(format!(
-                    "impl Canonical for {name} and no pins_of_{name} in the theorems, so nothing says what version 1 of it is"
+                    "impl Canonical for {name} and no pins_of_{name} in the theorems, so nothing says what this version of it is"
                 ));
             }
         }
@@ -533,8 +533,8 @@ pub mod encoding_theorems {
     /// else: the version of the encoding, and of the library it versions, is inside every bundle hash.
     fn a_bundles_form_is_its_version_its_count_and_its_bytes(bundle: &Vec<u8>) {
         let bytes = to_ir_bytes(bundle);
-        assert(bytes.view() =~= highest_first(1) + highest_first(bundle@.len() as u64) + bundle@) by {
-            assert(IR_VERSION.0 == 1);
+        assert(bytes.view() =~= highest_first(2) + highest_first(bundle@.len() as u64) + bundle@) by {
+            assert(IR_VERSION.0 == 2);
         }
     }
 
@@ -551,15 +551,15 @@ pub mod encoding_theorems {
         }
     }
 
-    // ---- what version 1 is ----
+    // ---- what version 2 is ----
     //
     // A form written here can't change while the version stands: a new form takes a new `IR_VERSION`, and a
     // new version adds its own forms here. Each kind is named with all its fields, so a field added to a kind
     // and left out here stops Verus reading this at all, and one left out of the encoder fails the proof.
 
-    /// This file states version 1.
-    proof fn the_version_is_one()
-        ensures IR_VERSION.0 == 1,
+    /// This file states version 2.
+    proof fn the_version_is_two()
+        ensures IR_VERSION.0 == 2,
     {
     }
 

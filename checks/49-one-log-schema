@@ -2,8 +2,8 @@
 # Every fact about an app enters through its actors' logs, in one versioned schema, and everything else is a
 # read model or one of the stores the entry lists. From the compiler: nothing in a core or kernel crate writes
 # an actor's rows but the commit line and the read models' one line, which stores what folding a commit gives,
-# no second journal among them, and only admission's verdict store and its solvers' scratch and an author's
-# bundle tool write a file. From the real machine, on an app the real loader admits:
+# no second journal among them, and only admission's verdict store and its solvers' scratch write a file. From
+# the real machine, on an app the real loader admits:
 # every row is a commit in that schema or what folding the log gives, a row of another version is refused, and
 # a move that changes the key table, the vault or the blob bytes is one commit that names the key or the hash.
 # From the real key table: one object per key under the cluster's prefix, wrapped by the root key or a plugin,
@@ -15,10 +15,13 @@
 set -uo pipefail
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
 # Exit 1 means a rule is broken, so a build that fails has to say something else.
 rustc --edition 2024 --cap-lints allow -o "$built/structure" checks/log-schema/structure.rs || exit 2
 "$built/structure" "$built" || exit
-CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-ir -p temper-step -p temper-check -p temper-kernel || exit 2
+CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-check -p temper-kernel || exit 2
 debug="$built/target/debug"
 compile() {
     rustc --edition 2024 --cap-lints allow -o "$built/$1" -L "dependency=$debug/deps" \

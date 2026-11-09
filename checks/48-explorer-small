@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# The explorer in the workspace's own profile, where its arithmetic is checked: on one small system, the store
+# holds what went in and counts its bytes, a state seen again spends nothing, a liveness rule holds or has its
+# cycle, a refused send has its run, and the branch and action no move reached are named. It is hand-worked and
+# small, since 48-explorer-search compares the release build with Stateright and TLC on many larger ones.
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["S-VERIFY-04"]
+# route = "budget"
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-check -p temper-step -p temper-ir || exit 2
+rustc --edition 2024 -o "$built/small" -L "dependency=$built/target/debug/deps" \
+    --extern "temper_check=$built/target/debug/libtemper_check.rlib" \
+    --extern "temper_step=$built/target/debug/libtemper_step.rlib" \
+    --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
+    checks/explorer-small/small.rs || exit 2
+"$built/small"

@@ -189,7 +189,7 @@ pub trait ValueSide {
     fn person_of(&mut self, principal: &Self::Term) -> Step<Self::Term>;
 
     // The library's opaque functions, which the checker reads as opaque.
-    fn format(&mut self, template: &str, values: Vec<Self::Term>) -> Step<Self::Term>;
+    fn format(&mut self, template: &Text, values: Vec<Self::Term>) -> Step<Self::Term>;
     fn cron_next(&mut self, schedule: &Text, zone: &Text, after: &Self::Term) -> Step<Self::Term>;
     fn digest(&mut self, text: &Self::Term) -> Step<Self::Term>;
     fn calendar(&mut self, part: CalendarPart, time: &Self::Term) -> Step<Self::Term>;

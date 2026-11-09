@@ -11,6 +11,10 @@
 //! about whether the kernel will do that. What a row holds comes from the real step, and so does each move it
 //! leads to.
 //!
+//! The commit's rows are the step's too, and two things about them are read from the kernel and written once more
+//! here, since `temper-kernel` is not linked: a record holds one arming per timer, so a timer armed again replaces
+//! its row (`follow_timers`, S-WORK-02), and a call's row holds the request the step evaluated.
+//!
 //! A message's outcome carries no values, and the real input check has no lenient mode (S-IR-06). So what a
 //! message's paths name is an action with no input keys, the `heard` moves. A path whose action needs keys is
 //! outside this sample: the loader admits one, the real check refuses its move as `Missing`, and Lean's model
@@ -379,7 +383,14 @@ enum Kind {
     Timer { name: String, fires: String, wait: E },
     Intent { action: String },
     Message { action: String, to: E, paths: Paths },
-    Call { paths: Paths },
+    Call { request: Request, paths: Paths },
+}
+
+/// A call's request: its Lean type and one expression of that type.
+#[derive(Clone, Debug)]
+struct Request {
+    ty: &'static str,
+    value: E,
 }
 
 #[derive(Clone, Debug)]
@@ -422,33 +433,61 @@ fn random_paths(rng: &mut Rng, moves: &[String]) -> Paths {
     Paths(path(75), path(75), path(75), path(75))
 }
 
-fn random_plan(rng: &mut Rng, record: &str, reads: Reads, counter: &mut usize) -> Plan {
+/// A record type's timers. Actions share them, so a move can arm one that another move armed, or arm one twice.
+fn random_timers(rng: &mut Rng, record: &str) -> Vec<Kind> {
+    let moves = later_moves(record);
+    (0..3)
+        .map(|number| Kind::Timer {
+            name: format!("{record}_timer{number}"),
+            fires: moves[rng.below(moves.len())].clone(),
+            // Often the field itself, so a move that changes it shows which record the wait reads, and then
+            // whether what it stops on is that record too.
+            wait: match rng.below(4) {
+                0 | 1 => E::Field("wait"),
+                2 => E::MinusCount(boxed(E::Field("wait")), boxed(E::Millis(rng.below(12) as i128))),
+                _ => millis_expr(
+                    rng,
+                    Reads {
+                        record: true,
+                        input: false,
+                    },
+                ),
+            },
+        })
+        .collect()
+}
+
+/// A request of any type, read as the other values a move fixes are. Often one that can stop the move.
+fn random_request(rng: &mut Rng, reads: Reads) -> Request {
+    match rng.below(4) {
+        0 => Request {
+            ty: ".text",
+            value: E::Text("ask"),
+        },
+        1 => Request {
+            ty: ".int",
+            value: int_expr(rng, 1, reads),
+        },
+        2 => Request {
+            ty: ".bool",
+            value: second_side(rng, 1, reads),
+        },
+        _ => Request {
+            ty: ".int",
+            value: E::MinusCount(boxed(millis_expr(rng, reads)), boxed(E::Millis(rng.natural()))),
+        },
+    }
+}
+
+fn random_plan(rng: &mut Rng, record: &str, reads: Reads, timers: &[Kind]) -> Plan {
     let input = armed_input(rng, reads);
     let moves = later_moves(record);
-    let kind = match rng.below(4) {
-        0 => {
-            *counter += 1;
-            Kind::Timer {
-                name: format!("{record}_timer{counter}"),
-                fires: moves[rng.below(moves.len())].clone(),
-                // Often the field itself, so a move that changes it shows which record the wait reads.
-                wait: if rng.chance(50) {
-                    E::Field("wait")
-                } else {
-                    millis_expr(
-                        rng,
-                        Reads {
-                            record: true,
-                            input: false,
-                        },
-                    )
-                },
-            }
-        }
-        1 => Kind::Intent {
+    let kind = match rng.below(6) {
+        0..=2 => timers[rng.below(timers.len())].clone(),
+        3 => Kind::Intent {
             action: moves[rng.below(moves.len())].clone(),
         },
-        2 => {
+        4 => {
             let receivers: Vec<String> = later_moves(RECEIVER).into_iter().chain(first_moves(RECEIVER)).collect();
             Kind::Message {
                 action: receivers[rng.below(receivers.len())].clone(),
@@ -457,6 +496,7 @@ fn random_plan(rng: &mut Rng, record: &str, reads: Reads, counter: &mut usize) -
             }
         }
         _ => Kind::Call {
+            request: random_request(rng, reads),
             paths: random_paths(rng, &moves),
         },
     };
@@ -465,8 +505,8 @@ fn random_plan(rng: &mut Rng, record: &str, reads: Reads, counter: &mut usize) -
 
 fn random_app(rng: &mut Rng) -> Vec<Act> {
     let mut acts = Vec::new();
-    let mut counter = 0;
     for record in TYPES {
+        let timers = random_timers(rng, record);
         for action in first_moves(record) {
             let reads = Reads {
                 record: false,
@@ -482,7 +522,7 @@ fn random_app(rng: &mut Rng) -> Vec<Act> {
                 }
             }
             let plans = (0..rng.below(3))
-                .map(|_| random_plan(rng, record, reads, &mut counter))
+                .map(|_| random_plan(rng, record, reads, &timers))
                 .collect();
             acts.push(Act {
                 name: action,
@@ -511,7 +551,7 @@ fn random_app(rng: &mut Rng) -> Vec<Act> {
                 }
             }
             let plans = (0..rng.below(3))
-                .map(|_| random_plan(rng, record, reads, &mut counter))
+                .map(|_| random_plan(rng, record, reads, &timers))
                 .collect();
             acts.push(Act {
                 name: action,
@@ -601,12 +641,14 @@ fn ir_app(acts: &[Act]) -> App {
                         fires,
                         wait,
                     } => {
-                        timers.push(Timer {
-                            name: name(timer),
-                            record: name(act.record),
-                            when: TimerWhen::Wait { after: wait.ir(act.record) },
-                            fires: name(fires),
-                        });
+                        if !timers.iter().any(|declared: &Timer| declared.name == name(timer)) {
+                            timers.push(Timer {
+                                name: name(timer),
+                                record: name(act.record),
+                                when: TimerWhen::Wait { after: wait.ir(act.record) },
+                                fires: name(fires),
+                            });
+                        }
                         FollowOn::ArmTimer {
                             timer: name(timer),
                             input: input_map(&plan.input, act.record).into(),
@@ -623,9 +665,9 @@ fn ir_app(acts: &[Act]) -> App {
                         input: input_map(&plan.input, act.record).into(),
                         paths: paths.ir(),
                     },
-                    Kind::Call { paths } => FollowOn::OutsideCall {
+                    Kind::Call { request, paths } => FollowOn::OutsideCall {
                         destination: name("outside"),
-                        request: Expr::Literal(Value::Text("ask".to_string().into())),
+                        request: request.value.ir(act.record),
                         paths: paths.ir(),
                     },
                 })
@@ -720,7 +762,12 @@ fn lean_app(acts: &[Act]) -> String {
                         Kind::Message { action, to, paths } => {
                             format!("⟨\"message\", .message \"{action}\" {} {}, {input}⟩", to.lean(), paths.lean())
                         }
-                        Kind::Call { paths } => format!("⟨\"call\", .call {}, []⟩", paths.lean()),
+                        Kind::Call { request, paths } => format!(
+                            "⟨\"call\", .call ⟨{}, {}⟩ {}, []⟩",
+                            request.ty,
+                            request.value.lean(),
+                            paths.lean()
+                        ),
                     }
                 })
                 .collect();
@@ -848,23 +895,47 @@ fn random_step(rng: &mut Rng, acts: &[Act], queued: usize) -> Sampled {
 
 #[derive(Clone, Debug)]
 enum RowKind {
-    Timer { fires: Name, due: i128 },
+    Timer { timer: Name, fires: Name, due: i128 },
     Intent { action: Name },
     Message { action: Name, to: String, paths: OutcomePaths },
-    Call { paths: OutcomePaths },
+    Call { request: String, paths: OutcomePaths },
 }
 
 #[derive(Clone, Debug)]
 struct Row {
     kind: RowKind,
+    /// The record whose commit armed it: its type and its id.
+    record: Name,
     sender: String,
     input: BTreeMap<Name, Value>,
+}
+
+impl Row {
+    /// This row is a new arming of the timer that row holds, on the same record.
+    fn replaces(&self, older: &Row) -> bool {
+        let (RowKind::Timer { timer, .. }, RowKind::Timer { timer: other, .. }) = (&self.kind, &older.kind) else {
+            return false;
+        };
+        timer == other && self.record == older.record && self.sender == older.sender
+    }
 }
 
 #[derive(Default)]
 struct World {
     records: BTreeMap<(String, String), BTreeMap<Name, Value>>,
     pending: Vec<Row>,
+    /// How many armings a later arming has replaced.
+    replaced: usize,
+}
+
+impl World {
+    /// One commit's row joins the queue. A record holds one arming per timer (`follow_timers`, S-WORK-02).
+    fn queue(&mut self, row: Row) {
+        let before = self.pending.len();
+        self.pending.retain(|older| !row.replaces(older));
+        self.replaced += before - self.pending.len();
+        self.pending.push(row);
+    }
 }
 
 fn number_of(number: &Int) -> i128 {
@@ -922,14 +993,14 @@ fn show_row(row: &Row) -> String {
     let holds = if row.input.is_empty() { &blank } else { &row.input };
     let input = show_values(INPUTS.iter().map(|entry| entry.0), holds);
     match &row.kind {
-        RowKind::Timer { fires, due } => format!("timer fires={} due={due} {sender} {input}", fires.as_str()),
+        RowKind::Timer { fires, due, .. } => format!("timer fires={} due={due} {sender} {input}", fires.as_str()),
         RowKind::Intent { action } => format!("intent action={} {sender} {input}", action.as_str()),
         RowKind::Message { action, to, paths } => format!(
             "message action={} to={to} paths={} {sender} {input}",
             action.as_str(),
             show_paths(paths)
         ),
-        RowKind::Call { paths } => format!("call paths={} {sender}", show_paths(paths)),
+        RowKind::Call { request, paths } => format!("call request={request} paths={} {sender}", show_paths(paths)),
     }
 }
 
@@ -943,9 +1014,10 @@ fn show_world(world: &World, out: &mut String) {
     }
 }
 
-fn row_of(table: &TransitionTable, planned: &Planned<Value>, sender: &str) -> Row {
+fn row_of(table: &TransitionTable, planned: &Planned<Value>, record: &Name, sender: &str) -> Row {
     let row = |kind, input: &BTreeMap<Name, Value>| Row {
         kind,
+        record: record.clone(),
         sender: sender.to_string(),
         input: input.clone(),
     };
@@ -955,7 +1027,14 @@ fn row_of(table: &TransitionTable, planned: &Planned<Value>, sender: &str) -> Ro
             let Value::Time(Time(due)) = at else {
                 panic!("a timer's time is a time");
             };
-            row(RowKind::Timer { fires, due: number_of(due) }, input)
+            row(
+                RowKind::Timer {
+                    timer: timer.clone(),
+                    fires,
+                    due: number_of(due),
+                },
+                input,
+            )
         }
         Planned::Intent { action, input, .. } => row(RowKind::Intent { action: action.clone() }, input),
         Planned::Message { action, to, input, paths } => row(
@@ -966,7 +1045,13 @@ fn row_of(table: &TransitionTable, planned: &Planned<Value>, sender: &str) -> Ro
             },
             input,
         ),
-        Planned::OutsideCall { paths, .. } => row(RowKind::Call { paths: paths.clone() }, &BTreeMap::new()),
+        Planned::OutsideCall { request, paths, .. } => row(
+            RowKind::Call {
+                request: show_value(request),
+                paths: paths.clone(),
+            },
+            &BTreeMap::new(),
+        ),
         other => panic!("a sample plans only these: {other:?}"),
     }
 }
@@ -1022,7 +1107,7 @@ fn run_move(
             let after = moved.next_records().record(&record, &opaque).expect("the move's own record");
             world.records.insert(key, after.clone());
             for planned in moved.follow_ons() {
-                world.pending.push(row_of(table, planned, id));
+                world.queue(row_of(table, planned, &record, id));
             }
             Result_::Applied
         }
@@ -1085,15 +1170,16 @@ fn take_step(table: &TransitionTable, world: &mut World, sampled: &Sampled, out:
                     let result = run_move(table, world, action, to, &row.input, *now, out);
                     let path = if result == Result_::Applied { &paths.applied } else { &paths.refused };
                     if let Some(path) = path {
-                        world.pending.push(Row {
+                        world.queue(Row {
                             kind: RowKind::Intent { action: path.clone() },
+                            record: row.record.clone(),
                             sender: row.sender.clone(),
                             input: BTreeMap::new(),
                         });
                     }
                     result
                 }
-                RowKind::Call { paths } => match &paths.applied {
+                RowKind::Call { paths, .. } => match &paths.applied {
                     Some(path) => {
                         let input = input_for(table, path, answer);
                         run_move(table, world, path, &row.sender, &input, *now, out)
@@ -1119,7 +1205,7 @@ fn take_step(table: &TransitionTable, world: &mut World, sampled: &Sampled, out:
             world.pending.remove(*position);
             let path = match &row.kind {
                 RowKind::Timer { .. } | RowKind::Intent { .. } => None,
-                RowKind::Message { paths, .. } | RowKind::Call { paths } => path_of(paths, *ended),
+                RowKind::Message { paths, .. } | RowKind::Call { paths, .. } => path_of(paths, *ended),
             };
             match path {
                 Some(path) => {
@@ -1176,7 +1262,7 @@ fn main() -> ExitCode {
     let ceilings = Ceilings {
         destination_deadline: Milliseconds(1),
     };
-    let (mut applied, mut refused, mut nothing, mut stopped) = (0, 0, 0, 0);
+    let (mut applied, mut refused, mut nothing, mut stopped, mut replaced) = (0, 0, 0, 0, 0);
     let mut shown_rows = [0_usize; 4];
     for sample in 0..samples {
         let acts = random_app(&mut rng);
@@ -1218,6 +1304,7 @@ fn main() -> ExitCode {
             }
             sampled.push(one.lean());
         }
+        replaced += world.replaced;
         write!(
             lean,
             "def app{sample} : App := {}\n\ndef steps{sample} : List Step := [{}]\n\n",
@@ -1231,16 +1318,16 @@ fn main() -> ExitCode {
     }
     write!(lean, "def main : IO Unit := do\n{}", main_lines.concat()).expect("writing to a string");
     // A comparison that exercised nothing proves nothing.
-    if applied == 0 || refused == 0 || stopped == 0 || shown_rows.contains(&0) {
+    if applied == 0 || refused == 0 || stopped == 0 || replaced == 0 || shown_rows.contains(&0) {
         eprintln!(
-            "the sample exercised too little: {applied} applied, {refused} refused, {stopped} stopped, rows {shown_rows:?}"
+            "the sample exercised too little: {applied} applied, {refused} refused, {stopped} stopped, {replaced} armings replaced, rows {shown_rows:?}"
         );
         return ExitCode::from(2);
     }
     std::fs::write(format!("{out_dir}/Sample.lean"), lean).expect("writing the Lean file");
     std::fs::write(format!("{out_dir}/rust.trace"), trace).expect("writing the Rust side's trace");
     println!(
-        "{samples} apps, {} steps: {applied} moves applied, {refused} refused of which {stopped} stopped, {nothing} with no move",
+        "{samples} apps, {} steps: {applied} moves applied, {refused} refused of which {stopped} stopped, {nothing} with no move, {replaced} armings replaced",
         samples * steps
     );
     ExitCode::SUCCESS

@@ -21,7 +21,9 @@ use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Grantable, ReadFields, Statement, What, Who};
-use temper_ir::kinds::record::{Field, OUTSIDE_CHANGE_RECORD, Record, STAMP_NAMES};
+use temper_ir::kinds::record::{
+    Field, KERNEL_COMMIT_ACTION, OUTSIDE_BLOB_FIELD, OUTSIDE_CHANGE_FIELD, OUTSIDE_CHANGE_RECORD, Record, STAMP_NAMES,
+};
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, KINDS, Kind};
@@ -56,10 +58,14 @@ pub enum Problem {
     FieldTakesStampName(Name),
     /// A record takes the name of the type the kernel journals its outside changes under.
     RecordTakesKernelName(Name),
+    /// A declaration takes a name only the kernel writes or knows.
+    DeclaresKernelName(Name),
     /// A record's status mark names a field that is not a payload-free sum.
     StatusNotPayloadFree(Name),
     /// A personal field names an owner that is not a user field.
     PersonalOwnerNotAUser(Name),
+    /// A statement about a part of the app holds a condition, and it has no record to read one against.
+    ConditionOnAppPart,
     /// A list's element owners are not a list of users, or the field they own is no list.
     ElementOwnersNotListsOfUsers(Name),
     /// A sealed field names nothing that can destroy its key.
@@ -151,7 +157,10 @@ fn check_kind(app: &App, kind: Kind, ceilings: &Ceilings) -> Result<(), LoaderRe
         Kind::ModuleContract => check_module_contracts(app),
         Kind::Converter => check_converters(app),
         Kind::Policy => check_policy(app),
-        Kind::PrincipalAndCause => check_no_kernel_value_in_spec(app),
+        Kind::PrincipalAndCause => {
+            check_no_kernel_name(app)?;
+            check_no_kernel_value_in_spec(app)
+        }
     }
 }
 
@@ -433,19 +442,19 @@ fn every_expression(app: &App) -> Vec<(&Name, &Expr)> {
         found.extend(converter.fields.values().map(|value| (&converter.record, value)));
     }
     for statement in &app.policy.statements {
-        found.extend(
-            statement
-                .condition
-                .iter()
-                .map(|condition| (statement_record(statement), condition)),
-        );
+        let Some(record) = statement_record(statement) else {
+            continue;
+        };
+        found.extend(statement.condition.iter().map(|condition| (record, condition)));
     }
     found
 }
 
-fn statement_record(statement: &Statement) -> &Name {
+/// The record a statement is about, if it is about one: only such a statement can hold a condition.
+fn statement_record(statement: &Statement) -> Option<&Name> {
     match &statement.what {
-        What::Moves { record, .. } | What::Reads { record, .. } => &record.0,
+        What::Moves { record, .. } | What::Reads { record, .. } => Some(&record.0),
+        What::ReadsOfApp(_) => None,
     }
 }
 
@@ -1488,6 +1497,7 @@ fn check_policy(app: &App) -> Result<(), LoaderRefusal> {
 /// A statement that names anything the bundle does not declare is refused (S-POLICY-02).
 fn check_statement(app: &App, statement: &Statement) -> Result<(), LoaderRefusal> {
     let kind = Kind::Policy;
+    let part_named;
     let record = match &statement.what {
         What::Moves { record, actions } => {
             must_declare(app.record(&record.0).is_some(), kind, &record.0, &record.0)?;
@@ -1518,25 +1528,145 @@ fn check_statement(app: &App, statement: &Statement) -> Result<(), LoaderRefusal
             }
             &record.0
         }
+        What::ReadsOfApp(part) => {
+            part_named = part.name();
+            refuse_if(
+                statement.condition.is_some(),
+                kind,
+                &part_named,
+                Problem::ConditionOnAppPart,
+            )?;
+            &part_named
+        }
     };
     match &statement.who {
-        Who::Caller(_) => {}
+        Who::Caller(_) | Who::Owners => {}
         Who::Group(group) => must_declare(app.policy.groups.contains(&group.0), kind, record, &group.0)?,
         Who::Role(role) => must_declare(app.policy.roles.contains(&role.0), kind, record, &role.0)?,
         Who::ImportedApp(alias) => must_declare(app.import(alias).is_some(), kind, record, alias)?,
     }
     if let Some(condition) = &statement.condition {
-        let site = Site {
-            this: Some(record),
-            context: true,
-            ..Site::new(app, kind, record)
-        };
-        site.check(condition)?;
+        check_statement_condition(app, statement, record, condition)?;
+    }
+    Ok(())
+}
+
+/// A statement's condition reads the record and the move, and the input of each action it covers, so a key it
+/// reads must be declared on every one of them (S-POLICY-02, S-AUTH-04).
+fn check_statement_condition(
+    app: &App,
+    statement: &Statement,
+    record: &Name,
+    condition: &Expr,
+) -> Result<(), LoaderRefusal> {
+    let site = Site {
+        this: Some(record),
+        context: true,
+        ..Site::new(app, Kind::Policy, record)
+    };
+    let What::Moves { actions, .. } = &statement.what else {
+        return site.check(condition);
+    };
+    for action in actions {
+        let input = app.action(&action.0).map(|declared| &declared.input);
+        Site { input, ..site }.check(condition)?;
     }
     Ok(())
 }
 
 // ---- Principal and cause ----
+
+/// The names only the kernel writes or knows, so that nothing an app declares can read as the kernel's own: what
+/// a kernel commit's action says, the type its outside changes go under and that type's two fields, each record's
+/// two times, and the two variants of the library's optional type. `checks/49-kernel-generic` holds this list as
+/// `NO_APP_DECLARES`.
+const NO_APP_DECLARES: [&str; 8] = [
+    KERNEL_COMMIT_ACTION,
+    OUTSIDE_CHANGE_RECORD,
+    OUTSIDE_CHANGE_FIELD,
+    OUTSIDE_BLOB_FIELD,
+    STAMP_NAMES[0],
+    STAMP_NAMES[1],
+    "None",
+    "Some",
+];
+
+/// Every name inside a type: a record's fields and a sum's variants, but for the library's optional type, whose
+/// two variants are the library's and no app's.
+fn names_in_type(ty: &Type) -> Vec<&Name> {
+    let mut names = Vec::new();
+    for part in ty.with_every_part() {
+        match part {
+            Type::Record(fields) => names.extend(fields.keys()),
+            Type::Sum(variants) if part.left_out_value().is_none() => names.extend(variants.keys()),
+            Type::Sum(_)
+            | Type::Bool
+            | Type::Int
+            | Type::Text
+            | Type::Time
+            | Type::Milliseconds
+            | Type::Blob
+            | Type::List(_)
+            | Type::Set(_)
+            | Type::Map(..)
+            | Type::Id(_)
+            | Type::ForeignId(_)
+            | Type::User
+            | Type::Principal => {}
+        }
+    }
+    names
+}
+
+/// Every name this app declares, with the kind that declares it, and none it only refers to.
+fn declared_names(app: &App) -> Vec<(Kind, &Name)> {
+    let mut found: Vec<(Kind, &Name)> = Vec::new();
+    for record in &app.records {
+        let mut names = alloc::vec![&record.name];
+        for field in &record.fields {
+            names.push(&field.name);
+            names.extend(names_in_type(&field.ty));
+        }
+        names.extend(record.superstates.iter().map(|superstate| &superstate.name));
+        names.extend(record.alternate_ids.iter().map(|alternate| &alternate.name));
+        found.extend(names.into_iter().map(|name| (Kind::Record, name)));
+    }
+    for action in &app.actions {
+        found.push((Kind::Action, &action.name));
+        for key in &action.input.keys {
+            found.push((Kind::Action, &key.name));
+            found.extend(names_in_type(&key.ty).into_iter().map(|name| (Kind::Action, name)));
+        }
+    }
+    for rule in &app.rules {
+        found.push((Kind::Rule, &rule.name));
+        found.extend(rule.helper_facts.iter().map(|fact| (Kind::Rule, &fact.name)));
+    }
+    found.extend(app.timers.iter().map(|timer| (Kind::Timer, &timer.name)));
+    found.extend(app.imports.iter().map(|import| (Kind::Message, &import.alias)));
+    found.extend(app.doors.iter().map(|door| (Kind::Door, door.name())));
+    found.extend(
+        app.module_contracts
+            .iter()
+            .map(|contract| (Kind::ModuleContract, &contract.name)),
+    );
+    let policy = app.policy.groups.iter().chain(&app.policy.roles);
+    found.extend(policy.map(|name| (Kind::Policy, name)));
+    found
+}
+
+/// No app declares a name only the kernel writes or knows (C-05).
+fn check_no_kernel_name(app: &App) -> Result<(), LoaderRefusal> {
+    for (kind, name) in declared_names(app) {
+        refuse_if(
+            NO_APP_DECLARES.contains(&name.as_str()),
+            kind,
+            name,
+            Problem::DeclaresKernelName(name.clone()),
+        )?;
+    }
+    Ok(())
+}
 
 /// Only the kernel builds a principal, a user, stored bytes' hash and size or an id in another app, so
 /// no literal, initial value or spec-given key in a bundle may hold one (S-IR-04, S-IR-06).

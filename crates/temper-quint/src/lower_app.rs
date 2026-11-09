@@ -17,7 +17,7 @@ use temper_ir::kinds::expr::{BinaryOp, BindOp, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{
-    ActionRef, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+    ActionRef, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
 };
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::kinds::record::{AlternateId, Field, Record, ShortLived, Superstate, ThirdParty};
@@ -2586,10 +2586,10 @@ impl<'p, 'a> Reading<'p, 'a> {
         let condition = match constructor_of(when) {
             Some(("Always", None)) => None,
             Some(("WhenHolds", Some(named))) => {
-                let Some(named) = text_of(named) else {
+                let (Some(named), Some(record)) = (text_of(named), &record) else {
                     return self.not_literal(index, when.span, "when");
                 };
-                Some(self.read_policy_condition(index, &record, named, when.span)?)
+                Some(self.read_policy_condition(index, record, named, when.span)?)
             }
             _ => return self.not_literal(index, when.span, "when"),
         };
@@ -2645,14 +2645,19 @@ impl<'p, 'a> Reading<'p, 'a> {
             "InGroup" => Who::Group(GroupRef(named()?)),
             "HasRole" => Who::Role(RoleRef(named()?)),
             "ImportedApp" => Who::ImportedApp(named()?),
+            "AppOwners" => Who::Owners,
             _ => return self.not_literal(index, who.span, form),
         })
     }
 
-    fn read_what(&self, index: usize, what: &'a Expr<'a>) -> Result<(What, Name), Refusal> {
+    /// What a statement is about, and the record whose module holds its condition, if it is about a record.
+    fn read_what(&self, index: usize, what: &'a Expr<'a>) -> Result<(What, Option<Name>), Refusal> {
         let Some((form, Some(payload))) = constructor_of(what) else {
             return self.not_literal(index, what.span, "what");
         };
+        if form == "ReadsOfApp" {
+            return Ok((What::ReadsOfApp(self.read_app_part(index, payload)?), None));
+        }
         let record = self.literal_name(index, payload, "record")?;
         let owner = self.record_module(&record).unwrap_or(index);
         match form {
@@ -2670,7 +2675,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         record: RecordRef(record.clone()),
                         actions,
                     },
-                    record,
+                    Some(record),
                 ))
             }
             "ReadsOf" => {
@@ -2694,10 +2699,20 @@ impl<'p, 'a> Reading<'p, 'a> {
                         record: RecordRef(record.clone()),
                         fields,
                     },
-                    record,
+                    Some(record),
                 ))
             }
             _ => self.not_literal(index, what.span, form),
+        }
+    }
+
+    fn read_app_part(&self, index: usize, part: &'a Expr<'a>) -> Result<AppPart, Refusal> {
+        match constructor_of(part) {
+            Some(("AppGrants", None)) => Ok(AppPart::Grants),
+            Some(("AppEventStream", None)) => Ok(AppPart::EventStream),
+            Some(("AppPendingWork", None)) => Ok(AppPart::PendingWork),
+            Some(("AppVaultKeys", None)) => Ok(AppPart::VaultKeys),
+            _ => self.not_literal(index, part.span, "ReadsOfApp"),
         }
     }
 

@@ -11,21 +11,35 @@
 //!
 //! The rest is clippy's, at forbid level in the root manifest, which this holds there and whose refusals
 //! it reports as its own: `as`, arithmetic that can overflow, `let _ =` over a result and a wildcard arm
-//! over an enum. The release build keeps overflow checks on, so it and the simulator's agree.
+//! over an enum. clippy skips a wildcard arm a macro wrote, so this refuses a catch-all arm in a kernel
+//! `macro_rules!` itself, from its tokens. The release build keeps overflow checks on, and no profile or
+//! package in the manifest turns them off, so it and the simulator's agree.
 //!
 //! A failure dropped on its way back from the store is read from the MIR too, whatever it was written as:
-//! `.ok()`, `drop(..)`, `let _unused = ..` or `.unwrap_or_default()`. What counts is that it was never read,
-//! or was read by a call that puts a value in its place. Any other failure is clippy's, as above.
+//! `.ok()`, `.is_err()`, `drop(..)`, `let _unused = ..`, `.unwrap_or_default()`, `if let Ok(v) = txn.get(k)` or
+//! `Err(_) => {}`. What counts is that its `Err` was never read, or was read by a call that puts a value in its
+//! place. A match that asks only which side it holds reads nothing, whatever its arms then do, and this can't
+//! tell an arm that acts from one that doesn't, so `Err(_) => return Err(Fixed)` goes too: `Err(why) =>` hands
+//! on why. It comes from the store's transaction or a function that returns what that returned, of this crate
+//! or of a crate this one stands on, a method of a trait on a type parameter included. A failure read and then
+//! thrown away by a call of ours is for a reader to see. Any other failure is clippy's, as above.
 //!
 //! What this can't see: a call through a function pointer kept in data, recursion through another
-//! crate, recursion in code the compiler writes, such as `drop` and derived traits, a depth or text kept
-//! in a struct's field and read back through another function, a number a function made from text it read
-//! for itself and returned, text made in another crate, keys joined from bytes that were never text, a
-//! store failure handed back by a function of another crate, a store failure a match looks at and then
-//! ignores, as `if let Ok(v) = txn.get(k)` does with no `else`, and a panic inside a call to `std` that has
-//! no checked form, such as `Vec::remove`, `Vec::resize`, `str::repeat` or `chunks(0)`. C-03's simulator
-//! run with bad bundles, corrupt rows and deep inputs is what catches those. That run needs a kernel that
-//! reads them, so `promises/held.txt` holds C-03 until it lands.
+//! crate, recursion in code the compiler writes, such as `drop` and derived traits, or through a blanket
+//! impl of `core` past the ones read here, such as `to_owned` to `Clone`, `<` to `partial_cmp` or the `From`
+//! that `?` calls, a depth kept in a struct's field and read back through another function, and a panic inside
+//! a call to `std` that has no checked form, such as `Vec::remove`, `Vec::resize`, `str::repeat` or `chunks(0)`.
+//! C-03's simulator run with bad bundles, corrupt rows and deep inputs is what catches those. That run needs a
+//! kernel that reads them, so `promises/held.txt` holds C-03 until it lands.
+//!
+//! What this can't see of text on its way to the store, which no run catches either, since a key two records
+//! share crashes nothing, so it is for a reader to see: bytes made from text, kept in a struct's field and read
+//! back through another function (`JournalWriter::at` is read as a door for this reason; a `String` there is
+//! text by its type wherever it is read), a number a function made from text it read for itself and returned,
+//! a typed value another crate made from text, until it lets that text out as text or bytes, keys joined from
+//! bytes that were never text, what an `async` body captures, a closure with no capture that makes its own
+//! text, handed to a function that stores what it returns, text a function hands to a closure it was given, and
+//! a function of this crate that writes its own text unframed into a buffer that becomes a row's value.
 //!
 //! Neither this nor that run sees a wildcard arm over a tuple or an `Option` of kinds, `(Kind::A, Kind::B)
 //! => .., _ => ..` or `Some(Kind::A) => .., _ => ..`: clippy's `wildcard_enum_match_arm` reads only a match
@@ -34,6 +48,7 @@
 //!
 //! The script builds this file alone, as a program (see `reading.rs`).
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -119,14 +134,19 @@ const CHECKED_FORMS: [(&str, &str, &str); 36] = [
     ("num", "next_power_of_two", "checked_next_power_of_two"),
 ];
 /// The seam's doors to the store (`crates/temper-kernel/src/lib.rs`), and those of the pinned runtime that
-/// a crate on it holds: its handler context and the transaction that opens onto. All of a door's arguments
-/// but the transaction are the key, the value or the page.
+/// a crate on it holds: its handler context and the transaction that opens onto. A timer of one name
+/// replaces any other, so its name is a key as a row's is, and `DoorPart` says what each argument past the
+/// transaction is for. `JournalWriter::at` keeps the key it is given for a later write, so it is a door too.
 const STORE_TRAIT: &str = "Txn";
 const RUNTIME_STORE_TYPES: [&str; 2] = ["Ctx", "Txn"];
-const STORE_DOORS: [&str; 5] = ["get", "put", "delete", "list", "list_page"];
-/// What `Result` does to put a value in a failure's place, so that no one hears of it.
-const DROPS_A_FAILURE: [&str; 10] = [
+const STORE_DOORS: [&str; 7] = ["get", "put", "delete", "list", "list_page", "set_timer", "cancel_timer"];
+const JOURNAL_DOOR: [&str; 2] = ["JournalWriter", "at"];
+/// What `Result` does to put a value in a failure's place, so that no one hears of it. Which side it holds says
+/// nothing of what failed.
+const DROPS_A_FAILURE: [&str; 12] = [
+    "is_err",
     "is_err_and",
+    "is_ok",
     "is_ok_and",
     "iter",
     "map_or",
@@ -138,15 +158,13 @@ const DROPS_A_FAILURE: [&str; 10] = [
     "unwrap_or_else",
 ];
 /// What `Result` does that leaves the failure in what it returns.
-const KEEPS_A_FAILURE: [&str; 11] = [
+const KEEPS_A_FAILURE: [&str; 9] = [
     "and_then",
     "as_mut",
     "as_ref",
     "err",
     "inspect",
     "inspect_err",
-    "is_err",
-    "is_ok",
     "map",
     "map_err",
     "or_else",
@@ -154,6 +172,8 @@ const KEEPS_A_FAILURE: [&str; 11] = [
 /// The types that hold text. A `&str` stands only as a literal.
 const TEXT_TYPE: &str = "String";
 const TEXT_SLICE: &str = "str";
+/// The type of a name an app declared (`crates/temper-ir/src/values.rs`).
+const NAME_TYPE: &str = "Name";
 /// Calls that read their first argument as a query. Only a literal or a named constant may go there,
 /// with the data beside it as bound values. A typed kernel function picks another name.
 const QUERY_DOORS: [&str; 9] = [
@@ -199,6 +219,11 @@ const FORMAT_ARGUMENTS: [(&str, &str); 9] = [
     ("new_upper_exp", "UpperExp"),
     ("new_upper_hex", "UpperHex"),
 ];
+/// What `Result` and `Option` do that hands a closure's result on only as the failure, which no key or value
+/// is made from unless a body reads it back as the text it is.
+const ONLY_THE_FAILURE: [(&str, &str); 2] = [("Result", "map_err"), ("Option", "ok_or_else")];
+/// The crate that proves the form `Canonical` writes, as a path prints it.
+const TYPED_FORM_CRATE: &str = "temper_ir";
 /// What the type that limits recursion is called (`crates/temper-ir/src/limits.rs`).
 const DEPTH: &str = "DepthLeft";
 /// What builds a workspace crate with its MIR.
@@ -253,25 +278,48 @@ fn check() -> Result<Vec<String>> {
                 .map(|(_, line)| line),
         );
         found.extend(text_doors(&scanned.tokens));
+        found.extend(macro_wildcards(&scanned.tokens));
         found.extend(query_text(source, &scanned.tokens));
         found.extend(query_constants_used(source, &scanned.tokens, &query_constants));
         broken.extend(found.into_iter().map(|line| format!("{file}: {line}")));
     }
     let mut functions_read = 0;
-    for (name, mir) in compile_to_mir(root, &kernel)? {
+    let mut crossing = Crossing::default();
+    for (name, mir) in in_dependency_order(&kernel, compile_to_mir(root, &kernel)?) {
         let text = fs::read_to_string(&mir).map_err(|e| format!("{}: {e}", mir.display()))?;
         let functions = read_functions(root, &text)?;
         functions_read += functions.len();
-        broken.extend(
-            judge_functions(&functions)
-                .into_iter()
-                .map(|line| format!("{name}: {line}")),
-        );
+        let mut found = judge_functions(&functions);
+        found.extend(dropped_store_failures(&name, &functions, &mut crossing.store_failures));
+        found.extend(text_to_the_store(&name, &functions, &mut crossing));
+        broken.extend(found.into_iter().map(|line| format!("{name}: {line}")));
     }
     if functions_read == 0 {
         return Err("the compiler's output held no function, so its form has changed".to_string());
     }
     Ok(broken)
+}
+
+/// Each crate's MIR after that of the crates it depends on, whatever order the build finished them in, so
+/// that what a call into another crate does is known by the time it is read.
+fn in_dependency_order(kernel: &[&Crate], files: Vec<(String, PathBuf)>) -> Vec<(String, PathBuf)> {
+    let waits_on = |name: &str, pending: &[(String, PathBuf)]| {
+        let member = kernel.iter().find(|member| member.name == name);
+        let deps = member.map_or(&[][..], |member| &member.dependencies[..]);
+        deps.iter().any(|dep| pending.iter().any(|(other, _)| other == dep))
+    };
+    let mut ordered = Vec::new();
+    let mut pending = files;
+    while !pending.is_empty() {
+        let (ready, later): (Vec<_>, Vec<_>) = pending.iter().cloned().partition(|(name, _)| !waits_on(name, &pending));
+        if ready.is_empty() {
+            ordered.extend(later);
+            break;
+        }
+        ordered.extend(ready);
+        pending = later;
+    }
+    ordered
 }
 
 /// Every kernel file with its crate, its tokens and its text.
@@ -306,9 +354,13 @@ fn manifest_rules(root: &Path) -> Result<Vec<String>> {
             "Cargo.toml: the release profile does not set overflow-checks = true, so an overflow would wrap there and panic in the simulator".to_string(),
         );
     }
-    // This reads a shift's check from the build it makes, in the dev profile. With no check, no shift shows.
-    if is_set("profile.dev.overflow-checks", "false") {
-        broken.push("Cargo.toml: the dev profile sets overflow-checks = false, so the simulator's profile would wrap".to_string());
+    // Any profile or package can turn them off for what it builds, and it would wrap there. This reads a shift's
+    // check from the build it makes, in the dev profile, so with no check there no shift shows either.
+    let turned_off = |(key, value): &&(String, String)| {
+        key.starts_with("profile.") && key.ends_with(".overflow-checks") && value == "false"
+    };
+    for (key, _) in entries.iter().filter(turned_off) {
+        broken.push(format!("Cargo.toml: {key} = false, so an overflow would wrap there and panic in the simulator"));
     }
     Ok(broken)
 }
@@ -394,6 +446,31 @@ fn crashes(scanned: &Scan) -> Vec<String> {
     for path in std_uses(tokens) {
         if ENDS_THE_PROCESS.iter().any(|ending| path.starts_with(ending)) {
             found.push(format!("std::{path} ends the process for every tenant on it"));
+        }
+    }
+    found
+}
+
+/// A catch-all arm in a `macro_rules!` of a kernel crate. clippy's `wildcard_enum_match_arm` skips a match a
+/// macro wrote, and nothing in the macro's text says what its match is over, so a macro's arms are all named.
+fn macro_wildcards(tokens: &[String]) -> Vec<String> {
+    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let mut found = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        if token != "macro_rules" || word(i + 1) != "!" {
+            continue;
+        }
+        let name = word(i + 2);
+        let Some(close) = closer(tokens, i + 3) else { continue };
+        for at in i + 4..close {
+            let is_binding = word(at).starts_with(|c: char| c.is_lowercase() || c == '_');
+            let heads_an_arm = at.checked_sub(1).is_some_and(|j| matches!(word(j), "{" | "," | "}" | "|"));
+            if is_binding && heads_an_arm && word(at + 1) == "=" && word(at + 2) == ">" {
+                found.push(format!(
+                    "the macro {name} writes a catch-all arm, `{} =>`, which clippy does not read in what a macro wrote: name each kind, or match outside the macro",
+                    word(at)
+                ));
+            }
         }
     }
     found
@@ -785,6 +862,8 @@ struct Function {
 #[derive(Default)]
 struct Body {
     is_closure: bool,
+    /// A closure's type as it prints, `{closure@src/lib.rs:7:1: 7:10}`, which the body that makes it names.
+    closure: Option<String>,
     /// The locals its signature takes, in order.
     parameters: Vec<usize>,
     /// Each local's type, as the compiler prints it.
@@ -801,6 +880,17 @@ struct Statement {
     /// The locals the value reads, argument by argument for a call.
     reads: Vec<Vec<usize>>,
     call: Option<Callee>,
+    /// The functions it names without calling them.
+    named: Vec<Callee>,
+    /// The functions of this crate its call can reach, once something has asked.
+    reaches: OnceCell<Vec<usize>>,
+}
+
+impl Statement {
+    fn reaches(&self, functions: &[Function]) -> &[usize] {
+        self.reaches
+            .get_or_init(|| self.call.as_ref().map_or_else(Vec::new, |call| targets(functions, call)))
+    }
 }
 
 /// What a call names.
@@ -814,6 +904,8 @@ enum Callee {
         type_text: String,
         trait_name: String,
         method: String,
+        /// What it makes, as `Into<_>`, `TryInto<_>` or `collect::<_>` says.
+        made: Option<String>,
     },
 }
 
@@ -878,6 +970,7 @@ fn read_functions(root: &Path, mir: &str) -> Result<Vec<Function>> {
 fn read_signature(parameters: &str, is_closure: bool) -> Body {
     let mut body = Body {
         is_closure,
+        closure: closure_type(parameters).filter(|_| is_closure),
         ..Body::default()
     };
     let mut rest = parameters.trim_start_matches('(');
@@ -892,6 +985,15 @@ fn read_signature(parameters: &str, is_closure: bool) -> Body {
         rest = rest.get(end + ", ".len()..).unwrap_or_default();
     }
     body
+}
+
+/// The closure type that a closure's first parameter holds.
+fn closure_type(parameters: &str) -> Option<String> {
+    let first = parameters.trim_start_matches('(');
+    let first = &first[..at_top_level(first, ", ").unwrap_or(first.len())];
+    let start = first.find("{closure@")?;
+    let end = first[start..].find('}')?;
+    Some(first[start..=start + end].to_string())
 }
 
 /// What a line of a body says: `let mut _3: T;` or `_3 = ...;`. A place on the left writes to its local.
@@ -916,6 +1018,7 @@ fn read_line(body: &mut Body, line: &str) {
         return;
     };
     let call = callee_of(line);
+    let named = named_as_values(line);
     let reads = if call.is_some() {
         let open = opening_paren(value).map_or(0, |at| at + 1);
         let close = value.rfind(") -> ").unwrap_or(value.len());
@@ -935,6 +1038,8 @@ fn read_line(body: &mut Body, line: &str) {
         value: value.to_string(),
         reads,
         call,
+        named,
+        reaches: OnceCell::new(),
     });
 }
 
@@ -1135,14 +1240,77 @@ fn parse_callee(name: &str) -> Callee {
         && let Some(at) = top_level_as(&name[1..close])
     {
         let inner = &name[1..close];
+        let of_trait = &inner[at + " as ".len()..];
+        let method = &name[close + 1..];
+        let trait_name = last_segment(of_trait);
+        let says_what_it_makes = if trait_name == "Iterator" { method } else { of_trait };
         return Callee::Through {
             type_name: last_segment(&inner[..at]),
             type_text: inner[..at].to_string(),
-            trait_name: last_segment(&inner[at + " as ".len()..]),
-            method: split_path(&name[close + 1..]).pop().unwrap_or_default(),
+            trait_name,
+            method: split_path(method).pop().unwrap_or_default(),
+            made: inside_generics(says_what_it_makes).map(str::to_string),
         };
     }
-    Callee::Path(split_path(name))
+    let path = split_path(name);
+    // `t.parse()` calls one thing: the `from_str` of what it makes.
+    if let [.., owner, method] = &path[..]
+        && owner == TEXT_SLICE
+        && method == "parse"
+        && let Some((_, made)) = name.rsplit_once("::<")
+    {
+        let made = made.strip_suffix('>').unwrap_or(made);
+        return Callee::Through {
+            type_name: last_segment(made),
+            type_text: made.to_string(),
+            trait_name: "FromStr".to_string(),
+            method: "from_str".to_string(),
+            made: None,
+        };
+    }
+    Callee::Path(path)
+}
+
+/// `Filter` in `Into<Filter>` or `::collect::<Filter>`.
+fn inside_generics(text: &str) -> Option<&str> {
+    let open = text.find('<')?;
+    text[open + 1..].strip_suffix('>')
+}
+
+/// Where `core` hands this call on, in a blanket impl that no MIR of this crate shows: `x.into()` to the
+/// `From` of what it makes, `x.try_into()` to the `TryFrom`, and `i.collect()` to the `FromIterator`, through
+/// a `Result` or an `Option`, which collect into what they hold. A type from outside holds nothing it could
+/// hand back, whatever its generics say.
+fn handed_on(callee: &Callee) -> Option<Callee> {
+    let Callee::Through {
+        trait_name,
+        method,
+        made: Some(made),
+        ..
+    } = callee
+    else {
+        return None;
+    };
+    let (to_trait, to_method) = match (trait_name.as_str(), method.as_str()) {
+        ("Into", "into") => ("From", "from"),
+        ("TryInto", "try_into") => ("TryFrom", "try_from"),
+        ("Iterator", "collect") => ("FromIterator", "from_iter"),
+        _ => return None,
+    };
+    let mut made = made.as_str();
+    while to_trait == "FromIterator" && matches!(last_segment(made).as_str(), "Result" | "Option") {
+        let inner = inside_generics(made)?;
+        made = &inner[..at_top_level(inner, ", ").unwrap_or(inner.len())];
+    }
+    let type_name = last_segment(made);
+    let type_text = if OUTSIDE_TYPES.contains(&type_name.as_str()) { type_name.clone() } else { made.to_string() };
+    Some(Callee::Through {
+        type_name,
+        type_text,
+        trait_name: to_trait.to_string(),
+        method: to_method.to_string(),
+        made: None,
+    })
 }
 
 /// The segments of a path, with its generics gone.
@@ -1317,8 +1485,6 @@ fn judge_functions(functions: &[Function]) -> Vec<String> {
         found.extend(depth_handed_on(functions, &edges, index));
     }
     found.extend(policy_text_parsed(functions));
-    found.extend(text_to_the_store(functions));
-    found.extend(dropped_store_failures(functions));
     found
 }
 
@@ -1428,17 +1594,23 @@ fn depth_handed_on(functions: &[Function], edges: &[Vec<usize>], index: usize) -
     found
 }
 
-/// What a door's argument is for. `put`'s second past the transaction is the row's value, and all the
-/// others say which rows.
+/// What a door's argument is for. `put`'s second past the transaction is the row's value and so is a timer's
+/// payload, a timer's deadline and retries are numbers no two rows can share, and all the others say which
+/// rows or which timer.
 #[derive(Clone, Copy, PartialEq)]
 enum DoorPart {
     Key,
     Value,
+    Number,
 }
 
 impl DoorPart {
     fn of(door: &str, at: usize) -> Self {
-        if door == "put" && at == 2 { Self::Value } else { Self::Key }
+        match (door, at) {
+            ("put", 2) | ("set_timer", 3) => Self::Value,
+            ("set_timer", 2 | 4) => Self::Number,
+            _ => Self::Key,
+        }
     }
 }
 
@@ -1457,18 +1629,30 @@ fn store_method<'a>(functions: &[Function], statement: &'a Statement) -> Option<
 
 /// The door of the store this statement calls.
 fn door_called<'a>(functions: &[Function], statement: &'a Statement) -> Option<&'a str> {
+    if let Some(Callee::Path(path)) = &statement.call
+        && let [.., owner, method] = &path[..]
+        && [owner.as_str(), method.as_str()] == JOURNAL_DOOR
+    {
+        return Some(method);
+    }
     store_method(functions, statement).filter(|method| STORE_DOORS.contains(method))
 }
 
 /// A failure of the store that nobody hears of. It comes from a call to the store's transaction, or to a
-/// function here that returns what such a call returned.
-fn dropped_store_failures(functions: &[Function]) -> Vec<String> {
+/// function, here or in a crate this one stands on, that returns what such a call returned. What this crate's
+/// functions return goes on to the crates built on it.
+fn dropped_store_failures(name: &str, functions: &[Function], below: &mut Vec<Exported>) -> Vec<String> {
     let is_result = |body: &Body, local: usize| {
         body.types.get(&local).is_some_and(|kind| last_segment(kind) == "Result")
     };
+    let from_below = |call: &Callee| {
+        let handed = handed_on(call);
+        let mut calls = std::iter::once(call).chain(&handed);
+        calls.any(|call| below.iter().any(|exported| exported.is_called_by(call) || exported.may_be_called_by(call)))
+    };
     let fails = |body: &Body, statement: &Statement, returns_failure: &[bool]| {
         let from_here = statement.call.as_ref().is_some_and(|call| {
-            targets(functions, call).into_iter().any(|target| returns_failure[target])
+            from_below(call) || targets(functions, call).into_iter().any(|target| returns_failure[target])
         });
         is_result(body, statement.target) && (from_here || store_method(functions, statement).is_some())
     };
@@ -1495,19 +1679,41 @@ fn dropped_store_failures(functions: &[Function]) -> Vec<String> {
             for statement in body.statements.iter().filter(|s| fails(body, s, &returns_failure)) {
                 if let Some(how) = how_it_is_dropped(body, statement.target) {
                     found.insert(format!(
-                        "{} drops a store failure {how}: hand it on, or match it and act on it",
+                        "{} drops a store failure {how}: hand it on, or match it and read what it says",
                         function.name
                     ));
                 }
             }
         }
     }
+    let krate = name.replace('-', "_");
+    let exported: Vec<Exported> = functions
+        .iter()
+        .zip(&returns_failure)
+        .filter(|(_, returns)| **returns)
+        .map(|(function, _)| Exported {
+            krate: krate.clone(),
+            path: function.identity.path.clone(),
+            implements: function.identity.implements.clone(),
+            ..Exported::default()
+        })
+        .collect();
+    below.extend(exported);
     found.into_iter().collect()
+}
+
+/// The variant of this local a place in this value reads, as `((_3 as Err).0: E)` and `(((*_7) as Err).0: E)` do.
+fn variant_read(value: &str, local: usize) -> Option<&str> {
+    [format!("(_{local} as "), format!("((*_{local}) as ")].iter().find_map(|opens| {
+        let at = value.find(opens.as_str())? + opens.len();
+        value[at..].split(')').next()
+    })
 }
 
 /// How the failure in this local goes unheard: it goes to a call that puts a value in its place or throws
 /// it away, or nothing ever reads it. Whatever else reads it is someone hearing of it. A `Result` of its
-/// own methods that keeps the failure is followed, as is a plain move or borrow.
+/// own methods that keeps the failure is followed, as is a plain move or borrow, and the `Err` taken out of it.
+/// Which side it holds and what its working side holds say nothing of the failure.
 fn how_it_is_dropped(body: &Body, start: usize) -> Option<String> {
     let mut held = BTreeSet::from([start]);
     let mut pending = vec![start];
@@ -1537,10 +1743,14 @@ fn how_it_is_dropped(body: &Body, start: usize) -> Option<String> {
                 Some(Callee::Through { .. }) => false,
                 None => {
                     let value = statement.value.trim_end_matches(';');
+                    let variant = variant_read(value, local);
+                    if value.starts_with("discriminant(") || variant == Some("Ok") {
+                        continue;
+                    }
                     let place = ["move ", "copy ", "&mut ", "&"]
                         .iter()
                         .find_map(|form| value.strip_prefix(form));
-                    place.is_some_and(|place| local_number(place).is_some())
+                    place.is_some_and(|place| local_number(place).is_some() || variant.is_some())
                 }
             };
             if !follows {
@@ -1553,86 +1763,257 @@ fn how_it_is_dropped(body: &Body, start: usize) -> Option<String> {
     (!heard && !held.contains(&0)).then(|| "by never reading it".to_string())
 }
 
+/// What a crate's functions do with text and the store's failures, for the calls into them from the crates
+/// built on it.
+#[derive(Default)]
+struct Crossing {
+    key: Vec<Exported>,
+    value: Vec<Exported>,
+    store_failures: Vec<Exported>,
+}
+
+/// One function of a crate already read: which of its parameters reach a door, and what text it lets out.
+#[derive(Default)]
+struct Exported {
+    krate: String,
+    path: Vec<String>,
+    implements: Option<(String, String)>,
+    door_parameters: BTreeSet<usize>,
+    /// What it returns when it works is text or bytes, made from text it read for itself. Failing, it hands
+    /// back only a failure, and a typed value lets its text out only as text or bytes, which this reads then.
+    returns_text: bool,
+    /// It leaves text it read for itself in a buffer it was handed.
+    fills_a_buffer: bool,
+}
+
+impl Callee {
+    /// The last part of what it names, the one a function of that name can be told by before anything longer.
+    fn name(&self) -> &str {
+        match self {
+            Self::Path(path) => path.last().map_or("", String::as_str),
+            Self::Through { method, .. } => method,
+        }
+    }
+}
+
+impl Exported {
+    /// Does this call, from another crate, name this function? The compiler prints a path as short as it can
+    /// tell apart, so it can be all of it, from the crate on, or a part of it, and through what the crate
+    /// re-exports it as when the module it sits in is private.
+    fn is_called_by(&self, call: &Callee) -> bool {
+        match call {
+            Callee::Path(path) => {
+                let from_the_crate = path.first() == Some(&self.krate);
+                let inside = if from_the_crate { &path[1..] } else { &path[..] };
+                let shorter = inside.len().min(self.path.len());
+                self.implements.is_none()
+                    && shorter > 0
+                    && inside[inside.len() - shorter..] == self.path[self.path.len() - shorter..]
+                    && (inside.len() <= self.path.len() || from_the_crate)
+            }
+            Callee::Through {
+                type_name,
+                trait_name,
+                method,
+                ..
+            } => {
+                let implemented = self.implements.as_ref();
+                let is_impl = implemented.is_some_and(|(name, of_type)| name == trait_name && of_type == type_name);
+                let is_default = implemented.is_none() && self.path.iter().rev().nth(1) == Some(trait_name);
+                self.path.last() == Some(method) && (is_impl || is_default)
+            }
+        }
+    }
+
+    /// Can this call, through a trait on a type parameter or a type its crate didn't name, reach this impl?
+    /// On a type that holds nothing of ours it can't, as in `named_targets`.
+    fn may_be_called_by(&self, call: &Callee) -> bool {
+        let Callee::Through {
+            type_text,
+            trait_name,
+            method,
+            ..
+        } = call
+        else {
+            return false;
+        };
+        let of_this_trait = self.implements.as_ref().is_some_and(|(name, _)| name == trait_name);
+        of_this_trait
+            && self.path.last() == Some(method)
+            && !type_words(type_text).all(|word| OUTSIDE_TYPES.contains(&word))
+    }
+}
+
 /// Text built from data, on its way to the store. Two rows can't be told apart once a record `a/b` with
-/// a field `c` and a record `a` with a field `b/c` make one key, so no key holds text in any form. A
-/// row's value carries its records' text by right, but only as a typed value: in the form `Canonical`
-/// writes, which says where each piece ends. Any other text in a value runs together the same way.
-fn text_to_the_store(functions: &[Function]) -> Vec<String> {
+/// a field `c` and a record `a` with a field `b/c` make one key, so no key holds text in any form, and two
+/// timers whose names run together are one timer, of which one setting is lost. A row's value carries its
+/// records' text by right, but only as a typed value: in the form `Canonical` writes, which says where each
+/// piece ends. Any other text in a value runs together the same way, and so does a timer's payload. A crate
+/// that reaches no door, itself or through a crate it stands on, has nothing to find, but what it returns goes
+/// on to the crates built on it.
+fn text_to_the_store(name: &str, functions: &[Function], crossing: &mut Crossing) -> Vec<String> {
+    let krate = name.replace('-', "_");
     let reach_a_door = functions.iter().any(|f| {
         let mut statements = f.bodies.iter().flat_map(|b| &b.statements);
-        statements.any(|s| door_called(functions, s).is_some())
+        statements.any(|s| {
+            let into_a_crate_with_one = |call: &Callee| {
+                let mut exported = crossing.key.iter().chain(&crossing.value);
+                exported.any(|e| !e.door_parameters.is_empty() && e.is_called_by(call))
+            };
+            door_called(functions, s).is_some() || s.call.as_ref().is_some_and(into_a_crate_with_one)
+        })
     });
-    if !reach_a_door {
-        return Vec::new();
-    }
-    let mut found = text_at_a_door(functions, DoorPart::Key);
-    found.extend(text_at_a_door(functions, DoorPart::Value));
+    let (mut found, key) = text_at_a_door(&krate, functions, DoorPart::Key, &crossing.key, reach_a_door);
+    let (more, value) = text_at_a_door(&krate, functions, DoorPart::Value, &crossing.value, reach_a_door);
+    found.extend(more);
+    crossing.key.extend(key);
+    crossing.value.extend(value);
     found
 }
 
-/// Text at this part of a door. It gets there from a local that holds it, from a function of this crate
-/// that returns it, and through one that hands its parameter on.
-fn text_at_a_door(functions: &[Function], part: DoorPart) -> Vec<String> {
+/// Text at this part of a door. It gets there from a local that holds it, from a function that returns it,
+/// through one that hands its parameter on, in a buffer a function fills, and across a closure of the body that
+/// holds it. The functions of this crate are read together, and those of a crate this one stands on from what
+/// that crate's reading left.
+fn text_at_a_door(
+    krate: &str,
+    functions: &[Function],
+    part: DoorPart,
+    imported: &[Exported],
+    reach_a_door: bool,
+) -> (Vec<String>, Vec<Exported>) {
     let mut returns_text = vec![false; functions.len()];
     let mut lets_text_out = vec![false; functions.len()];
+    let mut fills_a_buffer = vec![false; functions.len()];
     let mut door_parameters: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); functions.len()];
+    let mut imported_named: BTreeMap<&str, Vec<&Exported>> = BTreeMap::new();
+    for exported in imported {
+        if let Some(name) = exported.path.last() {
+            imported_named.entry(name).or_default().push(exported);
+        }
+    }
+    let imported_by = |call: &Callee| -> Vec<&Exported> {
+        let handed = handed_on(call);
+        let mut found = Vec::new();
+        for call in std::iter::once(call).chain(&handed) {
+            let named = imported_named.get(call.name()).map_or(&[][..], |named| &named[..]);
+            found.extend(named.iter().copied().filter(|exported| exported.is_called_by(call)));
+        }
+        found
+    };
     // A door's first argument is the transaction.
-    let into_a_door = |statement: &Statement, door_parameters: &[BTreeSet<usize>], held: &BTreeSet<usize>| {
+    let into_a_door = |statement: &Statement,
+                       body: &Body,
+                       door_parameters: &[BTreeSet<usize>],
+                       held: &BTreeSet<usize>| {
         let holds = |reads: &[usize]| reads.iter().any(|local| held.contains(local));
+        let holds_at = |at: &usize| statement.reads.get(*at).is_some_and(|reads| holds(reads));
         if let Some(door) = door_called(functions, statement) {
+            let is_timer = door.ends_with("_timer");
+            let is_named_whole = |at: usize, reads: &[usize]| {
+                is_timer && at == 1 && reads.iter().all(|local| is_whole_name(body, *local, held))
+            };
             let mut judged = statement.reads.iter().enumerate().skip(1);
-            return judged.any(|(at, reads)| DoorPart::of(door, at) == part && holds(reads));
+            let is_text_here = |at: usize, reads: &Vec<usize>| holds(reads) && !is_named_whole(at, reads);
+            return judged.any(|(at, reads)| DoorPart::of(door, at) == part && is_text_here(at, reads));
         }
         let Some(call) = &statement.call else { return false };
-        targets(functions, call).into_iter().any(|target| {
-            door_parameters[target]
-                .iter()
-                .any(|at| statement.reads.get(*at).is_some_and(|reads| holds(reads)))
-        })
+        let here = statement.reaches(functions);
+        if here.is_empty() {
+            return imported_by(call).iter().any(|exported| exported.door_parameters.iter().any(holds_at));
+        }
+        here.iter().any(|target| door_parameters[*target].iter().any(holds_at))
     };
     let typed = |statement: &Statement, lets_text_out: &[bool]| {
-        part == DoorPart::Value && writes_typed_form(functions, statement, lets_text_out)
+        part == DoorPart::Value && writes_typed_form(krate, functions, statement, lets_text_out)
     };
     // What a function returned stays text, past a number read out of it. Text this body holds or was
-    // handed stays text even there, since it may be what the number was made from.
-    let text_in = |body: &Body, handed: BTreeSet<usize>, returns_text: &[bool], lets_text_out: &[bool]| {
+    // handed stays text even there, since it may be what the number was made from. A method of the store's
+    // own trait takes the `name: &str` the seam gives it, which its caller answers for at the door.
+    let text_in = |function: &Function,
+                   body: &Body,
+                   handed: BTreeSet<usize>,
+                   returns_text: &[bool],
+                   fills_a_buffer: &[bool],
+                   lets_text_out: &[bool]| {
         let mut starts = text_locals(body);
+        if function.identity.implements.as_ref().is_some_and(|(name, _)| name == STORE_TRAIT) {
+            starts.retain(|local| !body.parameters.contains(local));
+        }
         starts.extend(handed);
         let mut held = flows(body, starts, true, &|s| typed(s, lets_text_out));
-        let is_returned = |s: &&Statement| {
-            let reached = s.call.as_ref().map(|call| targets(functions, call)).unwrap_or_default();
-            reached.into_iter().any(|target| returns_text[target])
-        };
-        let returned = body.statements.iter().filter(is_returned).map(|s| s.target).collect();
+        let mut returned = BTreeSet::new();
+        for s in body.statements.iter().filter(|s| !typed(s, lets_text_out)) {
+            let from_here = s.reaches(functions).iter().any(|target| returns_text[*target]);
+            let named_here = s.named.iter().any(|named| targets(functions, named).iter().any(|target| returns_text[*target]));
+            let from_outside: Vec<&Exported> = s.call.iter().chain(&s.named).flat_map(|call| imported_by(call)).collect();
+            if from_here || named_here || from_outside.iter().any(|exported| exported.returns_text) {
+                returned.insert(s.target);
+            }
+            // In a row's value this is what a body's own writing says, as a tag beside text reads like the text.
+            let fills_here = part == DoorPart::Key && s.reaches(functions).iter().any(|target| fills_a_buffer[*target]);
+            if fills_here || from_outside.iter().any(|exported| exported.fills_a_buffer) {
+                returned.extend(s.reads.iter().flatten().filter(|local| is_buffer(body, **local)));
+            }
+        }
         held.extend(flows(body, returned, true, &|s| typed(s, lets_text_out) || is_number_field(s)));
         held
+    };
+    let reaches_a_door = |function: &Function, held: &[BTreeSet<usize>], door_parameters: &[BTreeSet<usize>]| {
+        function.bodies.iter().zip(held).any(|(body, held)| {
+            body.statements.iter().any(|statement| into_a_door(statement, body, door_parameters, held))
+        })
     };
     loop {
         let mut changed = false;
         for (index, function) in functions.iter().enumerate() {
-            for body in function.bodies.iter().filter(|body| !body.is_closure) {
-                let held = text_in(body, BTreeSet::new(), &returns_text, &lets_text_out);
-                if !returns_text[index] && held.contains(&0) {
-                    returns_text[index] = true;
-                    changed = true;
-                }
-                // Bytes it was handed, or read out of what it was handed, may be text, which only its
-                // caller can tell.
+            let nothing = vec![BTreeSet::new(); function.bodies.len()];
+            let own_bodies = |held: Vec<BTreeSet<usize>>| {
+                let bodies = function.bodies.iter().zip(held);
+                bodies.filter(|(body, _)| !body.is_closure).collect::<Vec<_>>()
+            };
+            let text_through = |handed: Vec<BTreeSet<usize>>| {
+                across_closures(function, handed, &|body, start| {
+                    text_in(function, body, start, &returns_text, &fills_a_buffer, &lets_text_out)
+                })
+            };
+            let own_text = own_bodies(text_through(nothing.clone()));
+            let returns = own_text.iter().any(|(_, held)| held.contains(&0));
+            let fills = own_text.iter().any(|(body, held)| {
+                body.parameters.iter().any(|p| is_buffer(body, *p) && held.contains(p))
+            });
+            // Bytes it was handed, or read out of what it was handed, may be text, which only its
+            // caller can tell.
+            let handed = function.bodies.iter().map(|body| {
                 let handed = body.parameters.iter().copied().filter(|p| holds_bytes(body, *p));
                 let read = body.statements.iter().filter(|s| reads_bytes_field(s)).map(|s| s.target);
-                let through = text_in(body, handed.chain(read).collect(), &returns_text, &lets_text_out);
-                let in_a_buffer = body.parameters.iter().any(|p| is_buffer(body, *p) && through.contains(p));
-                if !lets_text_out[index] && (through.contains(&0) || in_a_buffer) {
-                    lets_text_out[index] = true;
-                    changed = true;
-                }
+                handed.chain(read).collect()
+            });
+            let through = own_bodies(text_through(handed.collect()));
+            let lets_out = through.iter().any(|(body, held)| {
+                held.contains(&0) || body.parameters.iter().any(|p| is_buffer(body, *p) && held.contains(p))
+            });
+            if returns && !returns_text[index] {
+                returns_text[index] = true;
+                changed = true;
+            }
+            if fills && !fills_a_buffer[index] {
+                fills_a_buffer[index] = true;
+                changed = true;
+            }
+            if lets_out && !lets_text_out[index] {
+                lets_text_out[index] = true;
+                changed = true;
+            }
+            let own_bodies_at = function.bodies.iter().enumerate().filter(|(_, body)| reach_a_door && !body.is_closure);
+            for (body_at, body) in own_bodies_at {
                 for (at, parameter) in body.parameters.iter().enumerate() {
-                    let held = flows(body, BTreeSet::from([*parameter]), true, &|s| typed(s, &lets_text_out));
-                    let reaches = body
-                        .statements
-                        .iter()
-                        .any(|statement| into_a_door(statement, &door_parameters, &held));
-                    if reaches && door_parameters[index].insert(at) {
+                    let mut starts = nothing.clone();
+                    starts[body_at].insert(*parameter);
+                    let held = across_closures(function, starts, &|body, start| {
+                        flows(body, start, true, &|s| typed(s, &lets_text_out))
+                    });
+                    if reaches_a_door(function, &held, &door_parameters) && door_parameters[index].insert(at) {
                         changed = true;
                     }
                 }
@@ -1644,23 +2025,179 @@ fn text_at_a_door(functions: &[Function], part: DoorPart) -> Vec<String> {
     }
     let mut found = BTreeSet::new();
     for function in functions {
-        for body in &function.bodies {
-            let held = text_in(body, BTreeSet::new(), &returns_text, &lets_text_out);
-            if body.statements.iter().any(|s| into_a_door(s, &door_parameters, &held)) {
-                found.insert(match part {
-                    DoorPart::Key => format!(
-                        "{} hands text to the store, where two values can make one row: build the key from typed values",
-                        function.name
-                    ),
-                    DoorPart::Value => format!(
-                        "{} hands text to the store in a row's value, where two values can read as one: write it with Canonical",
-                        function.name
-                    ),
-                });
+        let nothing = vec![BTreeSet::new(); function.bodies.len()];
+        let held = across_closures(function, nothing, &|body, start| {
+            text_in(function, body, start, &returns_text, &fills_a_buffer, &lets_text_out)
+        });
+        if reaches_a_door(function, &held, &door_parameters) {
+            found.insert(if part == DoorPart::Key {
+                format!(
+                    "{} hands text to the store, where two values can make one row or one timer: build the key from typed values",
+                    function.name
+                )
+            } else {
+                format!(
+                    "{} hands text to the store in a row's value or a timer's payload, where two values can read as one: write it with Canonical",
+                    function.name
+                )
+            });
+        }
+    }
+    let exported = functions.iter().enumerate().map(|(index, function)| Exported {
+        krate: krate.to_string(),
+        path: function.identity.path.clone(),
+        implements: function.identity.implements.clone(),
+        door_parameters: door_parameters[index].clone(),
+        returns_text: returns_text[index] && comes_out_as_text(function),
+        fills_a_buffer: fills_a_buffer[index],
+    });
+    let exported = exported.filter(|e| e.returns_text || e.fills_a_buffer || !e.door_parameters.is_empty());
+    (found.into_iter().collect(), exported.collect())
+}
+
+/// Is what this function hands back, when it works, text or bytes? `T` in `Result<T, E>`, since an error is no
+/// key, and a type past that says nothing until it hands out text or bytes of its own.
+fn comes_out_as_text(function: &Function) -> bool {
+    let own_body = function.bodies.iter().find(|body| !body.is_closure);
+    let Some(kind) = own_body.and_then(|body| body.types.get(&0)) else { return false };
+    let works = match inside_generics(kind).filter(|_| last_segment(kind) == "Result") {
+        Some(inner) => &inner[..at_top_level(inner, ", ").unwrap_or(inner.len())],
+        None => kind,
+    };
+    is_bytes(works) || type_words(works).any(|word| word == TEXT_TYPE || word == TEXT_SLICE)
+}
+
+/// What each of a function's bodies holds, since `flow` reads one at a time and a closure is a body of its
+/// own. A closure holds what the body that makes it has in the fields it captures, and in its parameters what
+/// a call takes beside it, as `try_for_each` does an iterator. That body holds what the closure returns, from
+/// each statement that names it, unless all it makes is a failure, and what it left in a buffer it captured.
+fn across_closures(
+    function: &Function,
+    starts: Vec<BTreeSet<usize>>,
+    flow: &dyn Fn(&Body, BTreeSet<usize>) -> BTreeSet<usize>,
+) -> Vec<BTreeSet<usize>> {
+    let bodies = &function.bodies;
+    let run_all = |starts: &[BTreeSet<usize>]| -> Vec<BTreeSet<usize>> {
+        bodies.iter().zip(starts).map(|(body, start)| flow(body, start.clone())).collect()
+    };
+    let mut starts = starts;
+    let mut held = run_all(&starts);
+    if !bodies.iter().any(|body| body.closure.is_some()) {
+        return held;
+    }
+    // Only what a closure carried is handed in again: what `flow` found by itself keeps what stopped it there.
+    loop {
+        let mut grown = starts.clone();
+        for (at, body) in bodies.iter().enumerate() {
+            for (inner_at, inner) in bodies.iter().enumerate() {
+                let Some(closure) = &inner.closure else { continue };
+                let naming = body.statements.iter().filter(|s| s.value.contains(closure.as_str()));
+                let naming: Vec<&Statement> = naming.collect();
+                let only_a_failure = naming.iter().any(|s| makes_only_a_failure(s));
+                for statement in naming {
+                    if held[inner_at].contains(&0) && !only_a_failure {
+                        grown[at].insert(statement.target);
+                    }
+                    let names_it = |local: &&usize| {
+                        let kind = body.types.get(*local);
+                        kind.is_some_and(|kind| kind.contains(closure.as_str()))
+                    };
+                    let mut beside = statement.reads.iter().flatten().filter(|local| !names_it(local));
+                    if statement.call.is_some() && beside.any(|local| held[at].contains(local)) {
+                        grown[inner_at].extend(inner.parameters.iter().skip(1));
+                    }
+                    for (field, reads) in captures(statement, closure).iter().enumerate() {
+                        let taken = inner.statements.iter().filter(|s| takes_capture(s, field));
+                        let taken: Vec<usize> = taken.map(|s| s.target).collect();
+                        if reads.iter().any(|local| held[at].contains(local)) {
+                            grown[inner_at].extend(&taken);
+                        }
+                        if taken.iter().any(|local| is_buffer(inner, *local) && held[inner_at].contains(local)) {
+                            grown[at].extend(reads);
+                        }
+                    }
+                }
+            }
+        }
+        if grown == starts {
+            return held;
+        }
+        starts = grown;
+        held = run_all(&starts);
+    }
+}
+
+/// Is this local one `Name` whole, `name.as_str()`, of a name this body did not make from text? An app declares
+/// a name and it is parsed once as it enters, so it runs into no other, and the seam can take no type but
+/// `&str` for a timer's name. `Name::parse(&format!(..))` is text like any other.
+fn is_whole_name(body: &Body, local: usize, held: &BTreeSet<usize>) -> bool {
+    let writes_of = |local: usize| body.statements.iter().filter(move |s| s.target == local);
+    let is_as_str = |s: &Statement| {
+        let Some(Callee::Path(path)) = &s.call else { return false };
+        matches!(&path[..], [.., owner, method] if owner == NAME_TYPE && method == "as_str")
+    };
+    // Back to each `as_str`, past plain moves and borrows. Anything else that writes it, or a parameter, is text.
+    let mut names = Vec::new();
+    let mut pending = vec![local];
+    let mut seen = BTreeSet::new();
+    while let Some(at) = pending.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        if writes_of(at).next().is_none() {
+            return false;
+        }
+        for write in writes_of(at) {
+            if is_as_str(write) {
+                names.extend(write.reads.iter().flatten());
+            } else if write.call.is_none() {
+                pending.extend(write.reads.iter().flatten());
+            } else {
+                return false;
             }
         }
     }
-    found.into_iter().collect()
+    // Back from each name to the call that made it, which text may have gone into.
+    while let Some(at) = names.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        for write in writes_of(at) {
+            let is_a_name = body.types.get(&at).is_some_and(|kind| type_words(kind).any(|word| word == NAME_TYPE));
+            if write.call.is_none() {
+                names.extend(write.reads.iter().flatten());
+            } else if held.contains(&at) && is_a_name {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn makes_only_a_failure(statement: &Statement) -> bool {
+    let Some(Callee::Path(path)) = &statement.call else { return false };
+    let [.., owner, method] = &path[..] else { return false };
+    ONLY_THE_FAILURE.iter().any(|(a, b)| a == owner && b == method)
+}
+
+/// What each capture reads, where this statement makes the closure: `{closure@..} { txn: copy _1, key: move _17 }`.
+fn captures(statement: &Statement, closure: &str) -> Vec<Vec<usize>> {
+    let Some(fields) = statement.value.strip_prefix(closure) else { return Vec::new() };
+    let fields = fields.trim_start().trim_start_matches('{');
+    let mut rest = fields.trim_end_matches(';').trim_end_matches('}').trim();
+    let mut reads = Vec::new();
+    while !rest.is_empty() {
+        let end = at_top_level(rest, ", ").unwrap_or(rest.len());
+        reads.push(locals_in(&rest[..end]));
+        rest = rest.get(end + ", ".len()..).unwrap_or_default();
+    }
+    reads
+}
+
+/// Does this statement read that field of its closure, `((*_1).0: &T)` or `(_1.0: T)`?
+fn takes_capture(statement: &Statement, field: usize) -> bool {
+    let value = &statement.value;
+    value.contains(&format!("(*_1).{field}: ")) || value.contains(&format!("(_1.{field}: "))
 }
 
 /// `_4 = copy (_3.1: u64)`: a number read out of a field, which is a number whatever sat beside it, as in
@@ -1673,15 +2210,17 @@ fn is_number_field(statement: &Statement) -> bool {
     kind.is_some_and(|kind| NUMBERS.contains(&kind))
 }
 
-/// A call that leaves text in no form but a typed one: `Canonical::encode`, whose form `temper-ir` proves,
-/// or a function of this crate that lets none out any other way, as its own body says.
-fn writes_typed_form(functions: &[Function], statement: &Statement, lets_text_out: &[bool]) -> bool {
+/// A call that leaves text in no form but a typed one: `Canonical::encode`, whose form `temper-ir` proves, so
+/// that crate's own impls stand and another crate's answer for themselves, or a function of this crate that
+/// lets none out any other way, as its own body says.
+fn writes_typed_form(krate: &str, functions: &[Function], statement: &Statement, lets_text_out: &[bool]) -> bool {
     let Some(call) = &statement.call else { return false };
-    let reached = targets(functions, call);
-    if reached.is_empty() {
-        return matches!(call, Callee::Through { trait_name, method, .. } if trait_name == "Canonical" && method == "encode");
+    let reached = statement.reaches(functions);
+    let is_encode = matches!(call, Callee::Through { trait_name, method, .. } if trait_name == "Canonical" && method == "encode");
+    if is_encode && (reached.is_empty() || krate == TYPED_FORM_CRATE) {
+        return true;
     }
-    reached.iter().all(|target| !lets_text_out[*target])
+    !reached.is_empty() && reached.iter().all(|target| !lets_text_out[*target])
 }
 
 fn is_bytes(kind: &str) -> bool {
@@ -1729,6 +2268,10 @@ fn formats_one_number(body: &Body, local: usize) -> bool {
         for statement in body.statements.iter().filter(|s| s.target == at) {
             let path: &[String] = match &statement.call {
                 Some(Callee::Path(path)) => path,
+                // `&format!(..)`, handed on as the `&str` it derefs to.
+                Some(Callee::Through {
+                    type_name, trait_name, ..
+                }) if type_name == TEXT_TYPE && trait_name == "Deref" => &[],
                 Some(Callee::Through { .. }) => return false,
                 None => &[],
             };
@@ -1847,6 +2390,15 @@ fn format_targets(functions: &[Function], trait_name: &str, kind: &str) -> Vec<u
 /// nothing of this crate, such as `usize` or `[u8]`, it can reach only a default body or an impl over a
 /// type parameter: the orphan rule leaves nothing else that a type from outside could be.
 fn targets(functions: &[Function], callee: &Callee) -> Vec<usize> {
+    let mut found = named_targets(functions, callee);
+    if let Some(handed) = handed_on(callee) {
+        found.extend(named_targets(functions, &handed));
+    }
+    found
+}
+
+/// The functions of this crate a call names, by its path or through a trait.
+fn named_targets(functions: &[Function], callee: &Callee) -> Vec<usize> {
     let indexed = functions.iter().enumerate();
     match callee {
         Callee::Path(path) => indexed
@@ -1858,6 +2410,7 @@ fn targets(functions: &[Function], callee: &Callee) -> Vec<usize> {
             type_text,
             trait_name,
             method,
+            ..
         } => {
             let of_trait: Vec<(usize, &Function)> = indexed
                 .filter(|(_, f)| !f.identity.derived && f.identity.path.last() == Some(method))

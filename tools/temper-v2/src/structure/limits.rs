@@ -6,15 +6,26 @@
 //! a number, a match arm's range of hex values, or its exact value beside another arm's, an enum's
 //! discriminant, what a call such as `rotate_left` takes, and a table of hex values with its length.
 //! Anything else moves to that file with a reason, or goes away. A decimal range in a match arm is a
-//! limit like any other: `0..=8 =>`. So is the one number a match looks for: `8 => stop, _ => go`.
+//! limit like any other: `0..=8 =>`. So is the one number a match looks for: `8 => stop, _ => go`. So is what
+//! a closure returns, whose closing bar is no bit-or: `.unwrap_or_else(|_| 120_000)`.
+//!
+//! A reason is said in words, and a SPEC entry's names an ID as well: one whose promise sets the number, so
+//! not C-03 or C-04 alone, which only ask for a limit and a reason.
+//!
+//! A type's width is a number with no digits. `n > u64::from(u16::MAX)` and `.min(u32::MAX.into())` cut work
+//! at 65,535 and 4,294,967,295 for no reason but what a type holds, and so does any other use of `T::MAX` or
+//! `T::MIN`, whatever `T` is called. What stands is the fallback of a conversion that can't fit,
+//! `.unwrap_or(u64::MAX)`, and a type's own top as an amount, `Count(u64::MAX)`, or as a page's size, which
+//! says there is no cut at all.
 //!
 //! Two entries are one resource when, in one unit, what one says it is holds nothing the other doesn't,
 //! by its resource or by its name. Words differ, so this can't see two names for one thing.
 //!
 //! A limit turned into a setting is a parameter, a field or a binding named for a limit whose type holds
 //! text or a bare number anywhere in it, which is how one read at run time gets in: `work: &str`,
-//! `max_spawns: u64`, `max_retries: Option<u32>`, `max_nonzero: NonZeroU64`. It takes the `Limit` or an
-//! amount instead. A setting under another name is for a reader to see.
+//! `max_spawns: u64`, `max_retries: Option<u32>`, `max_nonzero: NonZeroU64`, `retry_bound: u32`. It takes the
+//! `Limit` or an amount instead. Alone `bound` is another word, what a seal binds or a variable a binder holds,
+//! and so it is first in a name: `bound_name`. A setting under another name is for a reader to see.
 //!
 //! In the other layers (the simulator, the scenarios, the models and the proofs) a model's own search sizes
 //! are not limits, but they can't borrow a limit's name. A copy there is what defines a limit's own name, a
@@ -59,8 +70,14 @@ const NUMBER_TYPES: [&str; 19] = [
     "Count",
     "Levels",
 ];
+/// How a type says how much it holds.
+const WIDTHS: [&str; 4] = ["MAX", "MIN", "max_value", "min_value"];
+/// What a type's top may be handed to, whole: what falls back on it, an amount, and a page's most rows.
+const WIDTH_STANDS_IN: [&str; 7] = ["unwrap_or", "map_or", "Bytes", "Milliseconds", "Count", "Levels", "list"];
 /// Words of a name that say it holds a limit.
 const LIMIT_WORDS: [&str; 6] = ["budget", "cap", "ceiling", "limit", "max", "maximum"];
+/// A word that says a name holds a limit only when it ends a longer name: `retry_bound`.
+const LIMIT_WORD_LAST: &str = "bound";
 /// A word that is also a run's running count, unless it is text.
 const LIMIT_WORD_IN_TEXT: &str = "work";
 /// The types of text.
@@ -111,8 +128,12 @@ const NOT_THE_RESOURCE: [&str; 33] = [
     "in", "kernel", "length", "limit", "max", "maximum", "module", "most", "number", "of", "on", "per", "size", "the",
     "to", "total", "value", "vault", "with",
 ];
-/// A reason needs this many words to say anything.
+/// Words that a value follows, and which end none: `move |_| 15`.
+const BEFORE_A_VALUE: [&str; 9] = ["async", "break", "if", "in", "match", "move", "return", "static", "while"];
+/// A reason needs this many words to say anything, past the IDs it names.
 const FEWEST_WORDS: usize = 3;
+/// The entries that ask for a limit and a reason, and whose promise sets no number.
+const SET_NO_NUMBER: [&str; 2] = ["C-03", "C-04"];
 /// Words that say a number has no reason.
 const NO_REASON: [&str; 7] = [
     "arbitrary",
@@ -151,7 +172,7 @@ fn check() -> Result<Vec<String>> {
     for entry in &entries {
         in_an_entry[entry.span.clone()].fill(true);
     }
-    for line in bare_numbers(&tokens, &in_an_entry) {
+    for line in bare_numbers(&tokens, &in_an_entry).into_iter().chain(widths(&tokens, &in_an_entry)) {
         broken.push(format!("{LIMITS_FILE}: {line}, outside any limit"));
     }
     let outside_entries: Vec<String> = tokens
@@ -175,6 +196,7 @@ fn check() -> Result<Vec<String>> {
             let found = bare_constants(tokens, &names)
                 .into_iter()
                 .chain(bare_numbers(tokens, &vec![false; tokens.len()]))
+                .chain(widths(tokens, &vec![false; tokens.len()]))
                 .chain(made_here(tokens))
                 .chain(settings(tokens).into_iter().filter(|_| file != REFUSAL_FILE));
             broken.extend(found.map(|line| format!("{file}: {line}")));
@@ -393,24 +415,27 @@ fn judge_entries(entries: &[Entry], ids: &BTreeSet<&str>) -> Vec<String> {
     broken
 }
 
-/// A provider or resource limit and a named attack are said in words. A SPEC entry is named by an ID
-/// that exists.
+/// A reason is said in words, and those that say there is none don't count. A SPEC entry is named too, by an
+/// ID that exists and whose promise sets a number.
 fn judge_reason(kind: &str, reason: &str, ids: &BTreeSet<&str>) -> std::result::Result<(), String> {
+    let is_part = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-';
+    let is_named = |word: &&str| word.contains('-') && word.ends_with(|c: char| c.is_ascii_digit());
+    let named: Vec<&str> = reason.split(|c: char| !is_part(c)).filter(is_named).collect();
     if kind == "Spec" {
-        let is_part = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-';
-        let named: Vec<&str> = reason
-            .split(|c: char| !is_part(c))
-            .filter(|word| word.contains('-') && word.ends_with(|c: char| c.is_ascii_digit()))
-            .collect();
         if named.is_empty() {
             return Err(format!("its reason names no SPEC entry: {reason:?}"));
         }
         if let Some(unknown) = named.iter().find(|id| !ids.contains(**id)) {
             return Err(format!("its reason names {unknown}, which SPEC does not have"));
         }
-        return Ok(());
+        if named.iter().all(|id| SET_NO_NUMBER.contains(id)) {
+            return Err(format!(
+                "its reason names only {named:?}, which ask for a reason and set no number: name the entry whose promise sets it"
+            ));
+        }
     }
-    if reason.split_whitespace().count() < FEWEST_WORDS {
+    let is_an_id = |word: &&str| named.iter().any(|id| word.trim_matches(|c: char| !is_part(c)) == *id);
+    if reason.split_whitespace().filter(|word| !is_an_id(word)).count() < FEWEST_WORDS {
         return Err(format!("its reason says too little: {reason:?}"));
     }
     let lower = reason.to_lowercase();
@@ -540,10 +565,55 @@ fn table_lengths(tokens: &[String]) -> Vec<bool> {
     lengths
 }
 
+/// Which bars close a closure's parameters, so that what follows is its result and no bit-or's right side:
+/// `|_| 15`. A bar opens them where no value stands before it to be or-ed, and the next bar at its own depth
+/// closes them, with nothing between that parameters can't hold. Doubled, a bar is `||`, which holds none.
+fn closing_bars(tokens: &[String]) -> Vec<bool> {
+    let mut closing = vec![false; tokens.len()];
+    let mut i = 0;
+    while i < tokens.len() {
+        if tokens[i] != "|" {
+            i += 1;
+        } else if tokens.get(i + 1).is_some_and(|next| next == "|") {
+            i += 2;
+        } else if let Some(close) = closing_bar(tokens, i).filter(|_| i == 0 || !ends_a_value(tokens, i - 1)) {
+            closing[close] = true;
+            i = close + 1;
+        } else {
+            i += 1;
+        }
+    }
+    closing
+}
+
+/// The next bar at this one's depth, if nothing before it says these are no parameters.
+fn closing_bar(tokens: &[String], open: usize) -> Option<usize> {
+    let mut depth = 0;
+    for (at, token) in tokens.iter().enumerate().skip(open + 1) {
+        match token.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" | "=" | ";" if depth == 0 => return None,
+            ")" | "]" | "}" => depth -= 1,
+            "|" if depth == 0 => return Some(at),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Can a value end at this token, for a bar after it to or? `scan` leaves no literal to see. A block may be one,
+/// but a closure can follow one too, and that closure's result must not pass for a bit pattern, so it is none here.
+fn ends_a_value(tokens: &[String], at: usize) -> bool {
+    let token = tokens[at].as_str();
+    let is_word = token.starts_with(|c: char| c.is_alphanumeric() || c == '_');
+    (is_word && !BEFORE_A_VALUE.contains(&token)) || matches!(token, ")" | "]" | "?")
+}
+
 /// Every number that may be a limit, unless `skip` marks it.
 fn bare_numbers(tokens: &[String], skip: &[bool]) -> Vec<String> {
     let (attributes, enums) = marked_spans(tokens);
     let tables = table_lengths(tokens);
+    let closing = closing_bars(tokens);
     let mut found = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
         let Some(value) = number(token) else { continue };
@@ -554,7 +624,8 @@ fn bare_numbers(tokens: &[String], skip: &[bool]) -> Vec<String> {
             .filter(|&open| tokens[open] == "(" && open > 0)
             .map_or("", |open| tokens[open - 1].as_str());
         let is_clock = CLOCK_CALLS.contains(&call);
-        if !is_clock && (value <= 1 || ARITHMETIC_CALLS.contains(&call) || stands(tokens, i, enums[i])) {
+        let is_a_result = i > 0 && closing[i - 1];
+        if !is_clock && (value <= 1 || ARITHMETIC_CALLS.contains(&call) || stands(tokens, i, enums[i], is_a_result)) {
             continue;
         }
         let from = i.saturating_sub(3);
@@ -566,8 +637,32 @@ fn bare_numbers(tokens: &[String], skip: &[bool]) -> Vec<String> {
     found
 }
 
+/// `T::MAX` or `T::MIN`, whatever `T` is called here, anywhere but handed whole to what `WIDTH_STANDS_IN` names.
+fn widths(tokens: &[String], skip: &[bool]) -> Vec<String> {
+    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let mut found = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        if token != "::" || !WIDTHS.contains(&word(i + 1)) || skip[i] {
+            continue;
+        }
+        let owner = i.checked_sub(1).map_or("", |j| tokens[j].as_str());
+        let before = i.checked_sub(2).map_or("", |j| tokens[j].as_str());
+        let is_whole = matches!(before, "(" | ",") && matches!(word(i + 2), ")" | ",");
+        let call = opener(tokens, i).filter(|&open| tokens[open] == "(" && open > 0);
+        let call = call.map_or("", |open| tokens[open - 1].as_str());
+        if !(is_whole && WIDTH_STANDS_IN.contains(&call)) {
+            let shown = tokens[i.saturating_sub(4)..tokens.len().min(i + 6)].join(" ");
+            found.push(format!(
+                "the width {owner}::{}, in `{shown}`, is a limit with no reason: define it in {LIMITS_FILE} with its unit and reason, or remove it",
+                word(i + 1)
+            ));
+        }
+    }
+    found
+}
+
 /// Does this number's shape say it is not a limit?
-fn stands(tokens: &[String], i: usize, in_enum: bool) -> bool {
+fn stands(tokens: &[String], i: usize, in_enum: bool, is_a_result: bool) -> bool {
     let before = |n: usize| i.checked_sub(n).map_or("", |j| tokens[j].as_str());
     let after = |n: usize| tokens.get(i + n).map_or("", String::as_str);
     let is_number = |word: &str| number(word).is_some();
@@ -599,7 +694,7 @@ fn stands(tokens: &[String], i: usize, in_enum: bool) -> bool {
     }
     // A bit pattern. Doubled, these are `&&` and `||`, and a lone `&` after no operand is a reference.
     let doubled_before = before(1) == before(2);
-    if matches!(before(1), "&" | "|" | "^") && !doubled_before && is_operand(before(2)) {
+    if matches!(before(1), "&" | "|" | "^") && !doubled_before && !is_a_result && is_operand(before(2)) {
         return true;
     }
     if matches!(after(1), "&" | "|" | "^") && after(1) != after(2) {
@@ -636,8 +731,9 @@ fn is_arm_pattern(tokens: &[String], i: usize) -> bool {
     }
 }
 
-/// How many numbers head an arm of the match around token `i`. A match with one of them is `n == 8`
-/// written another way, while a match that takes several apart is reading a tag or a length.
+/// How many arms of the match around token `i` a number heads. A match with one of them is `n == 8`
+/// written another way, and `0 | 1 | 2 =>` is `n < 3`, while a match that takes several apart is reading a tag
+/// or a length. A number after a bar, or at the end of a range, sits in an arm another number already heads.
 fn numbered_arms(tokens: &[String], i: usize) -> usize {
     let Some(open) = opener(tokens, i) else { return 0 };
     let Some(close) = closer(tokens, open) else { return 0 };
@@ -647,7 +743,12 @@ fn numbered_arms(tokens: &[String], i: usize) -> usize {
         match tokens[j].as_str() {
             "(" | "[" | "{" => depth += 1,
             ")" | "]" | "}" => depth -= 1,
-            token if depth == 0 && number(token).is_some() && is_arm_pattern(tokens, j) => arms += 1,
+            token if depth == 0 && number(token).is_some() && is_arm_pattern(tokens, j) => {
+                let goes_on_an_arm = matches!(tokens[j - 1].as_str(), "|" | "." | "=");
+                if !goes_on_an_arm {
+                    arms += 1;
+                }
+            }
             _ => {}
         }
     }
@@ -665,7 +766,8 @@ fn settings(tokens: &[String]) -> Vec<String> {
         let kind = type_at(tokens, i + 2);
         let holds = |is_it: &dyn Fn(&str) -> bool| kind.iter().any(|word| is_it(word));
         let words = name_words(token);
-        let names_a_limit = words.iter().any(|word| LIMIT_WORDS.contains(&word.as_str()));
+        let ends_in_a_bound = words.len() > 1 && words.last().is_some_and(|word| word == LIMIT_WORD_LAST);
+        let names_a_limit = ends_in_a_bound || words.iter().any(|word| LIMIT_WORDS.contains(&word.as_str()));
         let is_text = holds(&|word| TEXT_TYPES.contains(&word));
         let is_plain_number = holds(&|word| {
             let is_plain = NUMBER_TYPES.contains(&word) && word.starts_with(['u', 'i', 'f']);

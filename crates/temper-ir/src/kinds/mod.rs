@@ -181,14 +181,70 @@ pub enum BundleLimit {
 
 /*~ verus! { ~*/
 
+/*~
+/// The first of these record types with this name.
+pub open spec fn first_record(records: Seq<Record>, name: Name) -> Option<Record>
+    decreases records.len(),
+{
+    if records.len() == 0 {
+        None
+    } else if first_record(records.drop_last(), name) is Some {
+        first_record(records.drop_last(), name)
+    } else if records.last().name@ == name@ {
+        Some(records.last())
+    } else {
+        None
+    }
+}
+
+/// Where going up from this record type stands after this many parents, staying at a type that has none.
+pub open spec fn gone_up(app: App, record: Name, steps: nat) -> Name
+    decreases steps,
+{
+    if steps == 0 {
+        record
+    } else {
+        match first_record(app.records@, gone_up(app, record, (steps - 1) as nat)) {
+            Some(Record { parent: Some(parent), .. }) => parent,
+            _ => gone_up(app, record, (steps - 1) as nat),
+        }
+    }
+}
+
+/// The type at the top of a record type's entity group.
+pub open spec fn group_top(app: App, record: Name) -> Name {
+    gone_up(app, record, app.records@.len())
+}
+~*/
+
 impl App {
-    pub fn record(&self, name: &Name) -> Option<&Record> {
-        let mut found = None;
-        for record in &self.records {
+    pub fn record(&self, name: &Name) -> Option<&Record> /*~ named found ~*/
+    /*~
+        ensures
+            found is Some == first_record(self.records@, *name) is Some,
+            found matches Some(record) ==> *record == first_record(self.records@, *name).unwrap(),
+    ~*/ {
+        let mut found: Option<&Record> = None;
+        for record in /*~ it: ~*/ self.records.iter()
+        /*~
+            invariant
+                found is Some == first_record(self.records@.take(it.index@ as int), *name) is Some,
+                found matches Some(record) ==> *record == first_record(self.records@.take(it.index@ as int), *name).unwrap(),
+        ~*/
+        {
             if found.is_none() && record.name.same(name) {
                 found = Some(record);
             }
+            /*~
+            proof {
+                let at = it.index@ as int;
+                let upto = self.records@.take(at + 1);
+                assert(upto.drop_last() =~= self.records@.take(at));
+                assert(upto.last() == *record);
+            }
+            ~*/
         }
+        /*~ proof { assert(self.records@.take(self.records@.len() as int) =~= self.records@); } ~*/
         found
     }
 
@@ -201,39 +257,63 @@ impl App {
         }
         found
     }
-}
 
-/*~ } ~*/
-
-impl App {
-    pub fn action(&self, name: &Name) -> Option<&Action> {
-        self.actions.iter().find(|action| action.name == *name)
+    /*~
+    /// This is the action this app declares under this name.
+    pub open spec fn declares(&self, name: Name, action: Action) -> bool {
+        &&& self.actions@.contains(action)
+        &&& action.name@ == name@
     }
+    ~*/
 
-    pub fn import(&self, alias: &Name) -> Option<&Import> {
-        self.imports.iter().find(|import| import.alias == *alias)
-    }
-
-    pub fn door(&self, name: &Name) -> Option<&Door> {
-        self.doors.iter().find(|door| door.name() == name)
+    pub fn action(&self, name: &Name) -> Option<&Action> /*~ named found ~*/
+    /*~ ensures found matches Some(action) ==> self.declares(*name, *action), ~*/ {
+        let mut found: Option<&Action> = None;
+        for action in /*~ it: ~*/ self.actions.iter()
+        /*~ invariant found matches Some(action) ==> self.declares(*name, *action), ~*/
+        {
+            if found.is_none() && action.name.same(name) {
+                found = Some(action);
+                /*~ proof { assert(self.actions@[it.index@ as int] == *action); } ~*/
+            }
+        }
+        found
     }
 
     /// The type at the top of a record type's entity group: its furthest owner, or itself. A list that
     /// names a cycle ends after one walk through every type, and the loader refuses it.
-    pub fn group_root<'a>(&'a self, record: &'a Name) -> &'a Name {
+    pub fn group_root<'a>(&'a self, record: &'a Name) -> &'a Name /*~ named top ~*/
+    /*~ ensures *top == group_top(*self, *record), ~*/ {
         let mut current = record;
-        for _ in &self.records {
-            match self.record(current).and_then(|found| found.parent.as_ref()) {
-                Some(parent) => current = parent,
-                None => break,
+        for _ in /*~ it: ~*/ self.records.iter()
+        /*~ invariant *current == gone_up(*self, *record, it.index@ as nat), ~*/
+        {
+            if let Some(Record {
+                parent: Some(parent), ..
+            }) = self.record(current)
+            {
+                current = parent;
             }
         }
         current
     }
 
     /// Do records of these two types live in one entity group, and so one actor?
-    pub fn same_group(&self, one: &Name, other: &Name) -> bool {
-        self.group_root(one) == self.group_root(other)
+    pub fn same_group(&self, one: &Name, other: &Name) -> bool /*~ named same ~*/
+    /*~ ensures same == (group_top(*self, *one)@ == group_top(*self, *other)@), ~*/ {
+        self.group_root(one).same(self.group_root(other))
+    }
+}
+
+/*~ } ~*/
+
+impl App {
+    pub fn import(&self, alias: &Name) -> Option<&Import> {
+        self.imports.iter().find(|import| import.alias == *alias)
+    }
+
+    pub fn door(&self, name: &Name) -> Option<&Door> {
+        self.doors.iter().find(|door| door.name() == name)
     }
 
     /// A record type's final statuses: those no action leaves (S-IR-04).

@@ -263,11 +263,12 @@ pub enum Output {
     WakeRefused {
         actor: String,
     },
-    /// Ownership names this node for an actor a wake could not load. Messaging will use this as
-    /// it uses a route for a message.
+    /// Ownership names this node for an actor a wake could not load, and these wakes belong there.
     WakeMoved {
         actor: String,
         node: u64,
+        address: String,
+        entries: Vec<String>,
     },
     /// For observers: this run took this entry's name, and its commit waits for the bucket.
     EntryTaken {
@@ -587,8 +588,18 @@ impl Engine {
                 self.tell_timers(TimerEvent::Abandoned { activation, work });
             }
             Effect::Retire(entries) => self.tell_timers(TimerEvent::Retire(entries)),
-            Effect::WakeMoved { actor, node } => {
-                self.out.push(Output::WakeMoved { actor, node });
+            Effect::WakeMoved {
+                actor,
+                node,
+                address,
+            } => {
+                let entries = self.timers.waiting_wakes(&actor).to_vec();
+                self.out.push(Output::WakeMoved {
+                    actor,
+                    node,
+                    address,
+                    entries,
+                });
             }
             Effect::WakeRefused(actor) => {
                 self.out.push(Output::WakeRefused {

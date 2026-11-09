@@ -17,11 +17,15 @@ use temper_ir::schema::CheckedInput;
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 
-use crate::calendar::part_of;
 use crate::interpret::{Decided, Planned, Refusal, Tables, transition};
 use crate::on_values::{MoveFacts, OnValues};
 use crate::rule_checks::{GeneratedCheck, generate_checks};
-use crate::value_side::StepError;
+use crate::value_side::{StepError, ValueSide};
+/*@ use crate::interpret::{names_are_ordered, plans}; @*/
+/*@ use crate::rule_checks::{all_passed, passed}; @*/
+/*@ use temper_ir::kinds::action::Action; @*/
+
+/*@ data { @*/
 
 /// One app's transition table with the rule checks generated from it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,14 +34,12 @@ pub struct TransitionTable {
     checks: Vec<GeneratedCheck>,
 }
 
+/*@ } @*/
+
 impl TransitionTable {
     pub fn new(app: App) -> Self {
         let checks = generate_checks(&app);
         Self { app, checks }
-    }
-
-    pub fn app(&self) -> &App {
-        &self.app
     }
 
     pub fn checks(&self) -> &[GeneratedCheck] {
@@ -45,11 +47,38 @@ impl TransitionTable {
     }
 }
 
+/*@ verus! { @*/
+
+impl TransitionTable {
+    /*@
+    pub closed spec fn the_app(&self) -> App {
+        self.app
+    }
+
+    pub closed spec fn the_checks(&self) -> Seq<GeneratedCheck> {
+        self.checks@
+    }
+    @*/
+
+    pub fn app(&self) -> &App /*@ named it @*/
+    /*@ ensures *it == self.the_app(), @*/ {
+        &self.app
+    }
+}
+
+/*@ } @*/
+
+/*@ data { @*/
+
 /// One actor's records as the store gave them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ActorRecords {
     tables: Tables<Value>,
 }
+
+/*@ } @*/
+
+/*@ verus! { @*/
 
 fn id_value(record: &Name, id: &OpaqueId) -> Value {
     Value::Id {
@@ -57,6 +86,22 @@ fn id_value(record: &Name, id: &OpaqueId) -> Value {
         id: id.clone(),
     }
 }
+
+impl ActorRecords {
+    /// These tables with an empty one for each type of this entity group that has no record yet.
+    fn tables_for_group(&self, app: &App, record: &Name) -> Tables<Value>
+/*@ requires names_are_ordered(), @*/ {
+        let mut tables = self.tables.clone();
+        for declared in app.records.iter() {
+            if app.same_group(&declared.name, record) && !tables.contains_key(&declared.name) {
+                tables.insert(declared.name.clone(), Value::Map(BTreeMap::new()));
+            }
+        }
+        tables
+    }
+}
+
+/*@ } @*/
 
 impl ActorRecords {
     pub fn new() -> Self {
@@ -90,22 +135,9 @@ impl ActorRecords {
                 .collect(),
         )
     }
-
-    /// These tables with an empty one for each type of this entity group that has no record yet.
-    fn tables_for_group(&self, app: &App, record: &Name) -> Tables<Value> {
-        let mut tables = self.tables.clone();
-        for declared in app
-            .records
-            .iter()
-            .filter(|declared| app.same_group(&declared.name, record))
-        {
-            tables
-                .entry(declared.name.clone())
-                .or_insert_with(|| Value::Map(SortedMap::new()));
-        }
-        tables
-    }
 }
+
+/*@ data { @*/
 
 /// One move, whatever caused it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,20 +160,52 @@ pub struct Moved {
     follow_ons: Vec<Planned<Value>>,
 }
 
+/*@ } @*/
+
+/*@ verus! { @*/
+
 impl Moved {
+    /*@
+    /// What this move left for after its commit, which only [`step`] can say.
+    pub closed spec fn planned(&self) -> Seq<Planned<Value>> {
+        self.follow_ons@
+    }
+
+    /// The actor's records as this move leaves them.
+    pub closed spec fn next_tables(&self) -> Tables<Value> {
+        self.next.tables
+    }
+
+    /// Each record this move wrote.
+    pub closed spec fn wrote(&self) -> Seq<(Name, Value)> {
+        self.written@
+    }
+    @*/
+
     pub fn next_records(&self) -> &ActorRecords {
         &self.next
     }
 
     /// Each record the move wrote, by type and id.
     pub fn written(&self) -> &[(Name, Value)] {
-        &self.written
+        self.written.as_slice()
     }
 
-    pub fn follow_ons(&self) -> &[Planned<Value>] {
-        &self.follow_ons
+    pub fn follow_ons(&self) -> &[Planned<Value>] /*@ named them @*/
+    /*@ ensures them@ == self.planned(), @*/ {
+        self.follow_ons.as_slice()
+    }
+
+    /// The same, for what keeps them: a commit stores what the move left, not a copy of it.
+    pub fn into_follow_ons(self) -> Vec<Planned<Value>> /*@ named them @*/
+    /*@ ensures them@ == self.planned(), @*/ {
+        self.follow_ons
     }
 }
+
+/*@ } @*/
+
+/*@ data { @*/
 
 /// A move that did not happen, with its cause and its typed reason. A refused request answers its caller.
 /// A refused kernel move has no caller to answer, so this is what S-WORK-09 journals with its cause.
@@ -152,6 +216,8 @@ pub struct RefusedMove {
     pub refusal: Refusal,
 }
 
+/*@ } @*/
+
 impl RefusedMove {
     /// Did the kernel start this move, so that only the journal can say what became of it?
     pub fn is_kernel_move(&self) -> bool {
@@ -159,25 +225,73 @@ impl RefusedMove {
     }
 }
 
+/*@ data { @*/
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StepOutcome {
     Applied(Moved),
     Refused(RefusedMove),
 }
 
+/*@ } @*/
+
+/*@ verus! { @*/
+
+fn refused(one: &Move, refusal: Refusal) -> StepOutcome /*@ named outcome @*/
+/*@ ensures outcome is Refused, @*/
+{
+    StepOutcome::Refused(RefusedMove {
+        action: one.action.clone(),
+        cause: one.cause,
+        refusal,
+    })
+}
+
+/*@
+/// What a move that happened left, as its action declares: every follow-on, in order and no other, so no
+/// timer of a move is lost on its way to the commit (S-COMMIT-01, S-WORK-08).
+pub open spec fn leaves_what_it_declares(action: Action, planned: Seq<Planned<Value>>) -> bool {
+    &&& planned.len() == action.follow_ons@.len()
+    &&& forall|at: int| 0 <= at < planned.len() ==> plans(action.follow_ons@[at], #[trigger] planned[at])
+}
+@*/
+
+/// Does this move's time have no calendar date?
+fn now_is_off_the_calendar<S: ValueSide>(side: &mut S) -> bool {
+    match side.now() {
+        Ok(now) => matches!(
+            side.calendar(CalendarPart::Year, &now),
+            Err(StepError::TimeOffTheCalendar)
+        ),
+        Err(_) => false,
+    }
+}
+
+/*@
+/// A move that happened is a declared action's, it left what that action declares, and every rule check
+/// held on the records it left (S-VERIFY-06).
+pub open spec fn applied_as_declared(table: TransitionTable, one: Move, moved: Moved) -> bool {
+    exists|action: Action, before: Tables<Value>| {
+        &&& table.the_app().declares(one.action, action)
+        &&& leaves_what_it_declares(action, moved.planned())
+        &&& #[trigger] all_passed::<OnValues>(table.the_checks(), table.the_app(), action, before, moved.next_tables(), moved.wrote())
+    }
+}
+@*/
+
 /// One move: the one step, then every generated rule check on the records it computed. A refused move
 /// changes nothing, and what could not be read refuses too, so this has no error to return.
-pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOutcome {
-    let refused = |refusal| {
-        StepOutcome::Refused(RefusedMove {
-            action: one.action.clone(),
-            cause: one.cause,
-            refusal,
-        })
-    };
+pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOutcome /*@ named outcome @*/
+/*@
+    requires
+        names_are_ordered(),
+    ensures
+        outcome matches StepOutcome::Applied(moved) ==> applied_as_declared(*table, *one, moved),
+@*/
+{
     let app = table.app();
     let Some(action) = app.action(&one.action) else {
-        return refused(Refusal::UndeclaredAction);
+        return refused(one, Refusal::UndeclaredAction);
     };
     let before = actor.tables_for_group(app, &action.record);
     let mut side = OnValues::new(MoveFacts {
@@ -188,23 +302,49 @@ pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOu
     });
     let id = id_value(&action.record, &one.record);
     let moved = match transition(&mut side, app, action, &before, &id) {
-        Ok(Decided::Applied(moved)) => moved,
-        Ok(Decided::Refused(refusal)) => return refused(refusal),
+        Ok(Decided::Applied(moved)) => {
+            /*@ proof { assert(leaves_what_it_declares(*action, moved.follow_ons@)); } @*/
+            moved
+        }
+        Ok(Decided::Refused(refusal)) => return refused(one, refusal),
         // A time the calendar can't say is the move's and no effect's.
-        Err(StepError::EffectCannotApply { .. }) if part_of(CalendarPart::Year, &one.now.0).is_err() => {
-            return refused(Refusal::CouldNotRun(StepError::TimeOffTheCalendar));
+        Err(StepError::EffectCannotApply { .. }) if now_is_off_the_calendar(&mut side) => {
+            return refused(one, Refusal::CouldNotRun(StepError::TimeOffTheCalendar));
         }
-        Err(StepError::EffectCannotApply { effect }) => return refused(Refusal::EffectCannotApply { effect }),
-        Err(why) => return refused(Refusal::CouldNotRun(why)),
+        Err(StepError::EffectCannotApply { effect }) => return refused(one, Refusal::EffectCannotApply { effect }),
+        Err(why) => return refused(one, Refusal::CouldNotRun(why)),
     };
-    for check in table.checks() {
+    for check in /*@ it: @*/ table.checks.iter()
+    /*@
+        invariant
+            names_are_ordered(),
+            *app == table.app,
+            app.declares(one.action, *action),
+            leaves_what_it_declares(*action, moved.follow_ons@),
+            forall|at: int| 0 <= at < it.index@ ==> passed::<OnValues>(
+                #[trigger] table.checks@[at], table.app, *action, before, moved.next, moved.written@,
+            ),
+    @*/
+    {
         if let Some(refusal) = check.run(&mut side, app, action, &before, &moved) {
-            return refused(refusal);
+            return refused(one, refusal);
         }
+        /*@ proof { assert(table.checks@[it.index@ as int] == *check); } @*/
     }
-    StepOutcome::Applied(Moved {
+    let left = Moved {
         next: ActorRecords { tables: moved.next },
         written: moved.written,
         follow_ons: moved.follow_ons,
-    })
+    };
+    /*@
+    proof {
+        assert(all_passed::<OnValues>(table.the_checks(), table.the_app(), *action, before, left.next_tables(), left.wrote()));
+        assert(leaves_what_it_declares(*action, left.planned()));
+        assert(table.the_app().declares(one.action, *action));
+        assert(applied_as_declared(*table, *one, left));
+    }
+    @*/
+    StepOutcome::Applied(left)
 }
+
+/*@ } @*/

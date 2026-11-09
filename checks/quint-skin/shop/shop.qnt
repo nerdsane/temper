@@ -775,6 +775,10 @@ module shop {
     { decide: Forbid, who: CallerAnonymous, what: MovesOf({ record: "Order", moves: ["close"] }), when: Always },
     { decide: Permit, who: CallerApp, what: MovesOf({ record: "Customer", moves: ["greet"] }), when: Always },
     { decide: Permit, who: CallerPlatform, what: MovesOf({ record: "Customer", moves: ["join"] }), when: Always },
+    { decide: Permit, who: AppOwners, what: ReadsOfApp(AppGrants), when: Always },
+    { decide: Permit, who: InGroup("staff"), what: ReadsOfApp(AppEventStream), when: Always },
+    { decide: Permit, who: HasRole("manager"), what: ReadsOfApp(AppPendingWork), when: Always },
+    { decide: Permit, who: AppOwners, what: ReadsOfApp(AppVaultKeys), when: Always },
   ]
   pure val limits: List[LimitDecl] = [
     ModuleFuelLimit({ mod: "score", fuel: 1000 }),

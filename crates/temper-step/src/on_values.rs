@@ -24,6 +24,8 @@ use temper_ir::values::{Int, Name, Text, Time, Value};
 use crate::value_side::{Step, StepError, ValueSide};
 use crate::{calendar, integers};
 
+/*@ verus! { @*/
+
 /// What the kernel hands one move, the move's input among it.
 #[derive(Clone, Copy, Debug)]
 pub struct MoveFacts<'a> {
@@ -38,6 +40,14 @@ pub struct OnValues<'a> {
     facts: MoveFacts<'a>,
     work: u64,
 }
+
+impl<'a> OnValues<'a> {
+    pub fn new(facts: MoveFacts<'a>) -> Self {
+        Self { facts, work: 0 }
+    }
+}
+
+/*@ } @*/
 
 fn wrong_type<T>(operation: &'static str) -> Step<T> {
     Err(StepError::WrongType { operation })
@@ -162,11 +172,7 @@ fn plain_text(value: &Value) -> String {
     }
 }
 
-impl<'a> OnValues<'a> {
-    pub fn new(facts: MoveFacts<'a>) -> Self {
-        Self { facts, work: 0 }
-    }
-
+impl OnValues<'_> {
     /// One operation's cost: the number of things it touched.
     fn charge(&mut self, amount: usize) -> Step<()> {
         let amount = u64::try_from(amount).unwrap_or(u64::MAX);
@@ -628,7 +634,7 @@ impl ValueSide for OnValues<'_> {
         person.cloned().map(Value::User).ok_or(StepError::NoPerson)
     }
 
-    fn format(&mut self, template: &str, values: Vec<Value>) -> Step<Value> {
+    fn format(&mut self, template: &Text, values: Vec<Value>) -> Step<Value> {
         let mut pieces = template.split("{}");
         let mut text = String::from(pieces.next().unwrap_or_default());
         let mut values = values.iter();

@@ -39,6 +39,7 @@ use temper_kernel::keys::{KeyId, KeyTable, KeyTableError, KeyWrapper, ObjectStep
 use temper_kernel::scope::{RunningScope, ScopeHandle, mint_running};
 use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_VERSION, log_key};
 use temper_kernel::outside::{Journaled, OutsideChange};
+use temper_kernel::platform::PlatformMachine;
 use temper_kernel::read_models;
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, open, seal};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
@@ -472,6 +473,14 @@ fn each_change_holds_only_what_names_it(rows: &mut Rows, broken: &mut Vec<String
         (hash.as_str(), [word("blob_removed"), held].into()),
     ];
     let commit = journaled(rows, &every_change(), broken)?;
+    if commit.written.len() != wanted.len() {
+        broken.push(format!(
+            "{} changes wrote {} records, so a commit holds what names no change: {:?}",
+            wanted.len(),
+            commit.written.len(),
+            commit.written
+        ));
+    }
     let all = commit.written.iter().zip(wanted);
     for (written, (id, fields)) in all {
         if written.record != *OUTSIDE_CHANGE_RECORD || written.id.as_str() != id || written.fields != fields {
@@ -479,6 +488,11 @@ fn each_change_holds_only_what_names_it(rows: &mut Rows, broken: &mut Vec<String
         }
     }
     Ok(())
+}
+
+/// How many commits the log holds. Any other row is `every_row_is_the_log_or_folds_from_it`'s to judge.
+fn commit_rows(rows: &Rows) -> usize {
+    rows.rows.keys().filter(|key| key.starts_with(LOG_PREFIX)).count()
 }
 
 fn holds_a_run_of(row: &[u8], secret: &[u8]) -> bool {
@@ -490,10 +504,17 @@ fn a_change_is_one_commit_that_names_it(mut rows: Rows, broken: &mut Vec<String>
     let mut asks: Vec<Vec<OutsideChange>> = every_change().into_iter().map(|change| vec![change]).collect();
     asks.push(every_change());
     for changes in asks {
-        let (rows_before, left_before) = (rows.rows.len(), rows.left);
+        let (commits_before, left_before) = (commit_rows(&rows), rows.left);
         let commit = journaled(&mut rows, &changes, broken)?;
-        if rows.rows.len() != rows_before + 1 || rows.left != left_before {
+        if commit_rows(&rows) != commits_before + 1 || rows.left != left_before {
             broken.push(format!("journaling {changes:?} did more than append one commit"));
+        }
+        // What `outside_changes` reads filters by record type, so a record of another type shows only here.
+        if commit.written.len() != changes.len() {
+            broken.push(format!(
+                "journaling {changes:?} wrote {} records, so its commit holds what names no change",
+                commit.written.len()
+            ));
         }
         let read: Vec<OutsideChange> = commit.outside_changes()?.iter().map(|one| one.change().clone()).collect();
         if read != changes {
@@ -524,8 +545,7 @@ fn a_change_is_one_commit_that_names_it(mut rows: Rows, broken: &mut Vec<String>
 
     // A later move decides as it would have, and lands after them.
     let mut machine = MoveMachine::new(TransitionTable::new(orders()), serving());
-    let commits = rows.rows.keys().filter(|key| key.starts_with(LOG_PREFIX)).count();
-    let next = u64::try_from(commits).unwrap_or(u64::MAX);
+    let next = u64::try_from(commit_rows(&rows)).unwrap_or(u64::MAX);
     let said = asked(&mut machine, &request("Open", "third"), &mut rows)?;
     if said != (MoveReply::Applied { position: next }) {
         broken.push(format!("a move after a journaled change answered {said:?}"));
@@ -843,8 +863,28 @@ fn sealing_keeps_to_the_rfc(broken: &mut Vec<String>) {
     }
 }
 
+/// A platform log arms no timer, so nothing a simulator runs fires one. One that came anyway writes no row.
+fn a_platform_log_writes_nothing_for_a_timer(broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let mut rows = Rows {
+        rows: BTreeMap::new(),
+        left: 0,
+    };
+    let timer = DueTimer {
+        name: "stray".to_string(),
+        deadline_ms: NOW,
+        attempt: 0,
+        payload: Vec::new(),
+    };
+    PlatformMachine::default().on_timer(&timer, &mut rows)?;
+    if !rows.rows.is_empty() || rows.left != 0 {
+        broken.push("a platform log wrote or sent something for a timer it never armed".to_string());
+    }
+    Ok(())
+}
+
 fn run(broken: &mut Vec<String>) -> Result<(), MachineError> {
     sealing_keeps_to_the_rfc(broken);
+    a_platform_log_writes_nothing_for_a_timer(broken)?;
     let mut rows = moves_leave_only_the_log(broken)?;
     the_schema_is_versioned(&rows, broken);
     no_app_declares_that_record(broken);

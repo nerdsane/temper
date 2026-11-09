@@ -28,7 +28,7 @@ pub(crate) mod values;
 use alloc::vec::Vec;
 
 use crate::errors::{InputError, LimitReached};
-use crate::limits::DepthLeft;
+use crate::limits::{DepthLeft, IR_ENCODING_NUMBER};
 //@ use vstd::prelude::*;
 
 //@ verus! {
@@ -40,7 +40,7 @@ pub struct IrVersion(pub u64);
 /// The version of this encoding, the first thing in every `IrBytes`, so inside every hash taken over
 /// them. It also versions the Temper library for Quint that ships with the kernel, so that library
 /// can't change outside a bundle's hash.
-pub const IR_VERSION: IrVersion = IrVersion(1);
+pub const IR_VERSION: IrVersion = IrVersion(IR_ENCODING_NUMBER);
 
 //@ /// `bytes` sit in `input` from `at` on, whatever comes after them.
 //@ pub open spec fn holds_at(input: Seq<u8>, at: int, bytes: Seq<u8>) -> bool {

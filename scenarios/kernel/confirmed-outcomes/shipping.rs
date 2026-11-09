@@ -1,4 +1,7 @@
-//! The shipping app these scenarios run, and the real machine serving it, as a host makes one by `Default`.
+//! The shipping app these scenarios run, and the real machine serving it, as a host makes one.
+use std::collections::BTreeMap;
+use std::slice;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use temper_ir::kinds::action::{Action, Effect, FollowOn, Require, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, Expr};
@@ -10,19 +13,13 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, Sentence};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, Type, Value};
-use temper_kernel::commit::{MoveMachine, Serving};
-use temper_kernel::log::{LOG_PREFIX, log_key};
-use temper_kernel::{ActorMachine, DueTimer, MachineError, Txn};
+use temper_kernel::commit::{MachineFrom, MoveTable, Serving};
 use temper_step::TransitionTable;
 
 /// The hash of the bundle an actor serves until it is deployed to the second.
 pub const FIRST_BUNDLE: &str = "shipping-first";
 /// The hash of the second.
 pub const SECOND_BUNDLE: &str = "shipping-second";
-/// The request that moves an actor to the second bundle, standing in for the app's pointer.
-pub const DEPLOY: &[u8] = b"deploy the second bundle";
-/// The request that puts a row in the actor's log that no commit wrote.
-pub const DAMAGE: &[u8] = b"damage the next row of the log";
 /// What an order starts with in its `total`.
 pub const TOTAL: i128 = 10;
 /// What the second bundle declares an order's `priority` starts as.
@@ -30,7 +27,19 @@ pub const PRIORITY: i128 = 7;
 /// How long after the move that arms it `soon` comes due.
 pub const SOON_MS: i128 = 2_000;
 
-const BUNDLE_ROW: &[u8] = b"bundle";
+/// Which bundle the app's pointer names, standing in for that pointer, which nothing here has yet. A host reads
+/// it when it makes a machine, so a holder keeps the bundle it started on and a new holder takes this one.
+static SECOND_IS_DEPLOYED: AtomicBool = AtomicBool::new(false);
+
+/// A run starts on the first bundle, whatever a run before it in this process deployed.
+pub fn start_on_the_first_bundle() {
+    SECOND_IS_DEPLOYED.store(false, Ordering::Relaxed);
+}
+
+/// From now on, a machine a host makes serves the second bundle.
+pub fn deploy_the_second_bundle() {
+    SECOND_IS_DEPLOYED.store(true, Ordering::Relaxed);
+}
 
 pub fn name_of(text: &str) -> Name {
     Name::parse(text).expect("a name in the shipping app is a name")
@@ -186,7 +195,7 @@ pub fn shipping_app(second: bool) -> App {
     let mut ship = action(
         "Ship",
         from(&["Planned"]),
-        &[value.clone()],
+        slice::from_ref(&value),
         vec![
             set("last", input("value")),
             set("status", status("Shipped")),
@@ -199,7 +208,12 @@ pub fn shipping_app(second: bool) -> App {
         &[("mark", Type::Int)],
         vec![set("mark", input("mark"))],
     );
-    let mut arm = action("Arm", from(OPEN), &[value.clone()], vec![set("last", input("value"))]);
+    let mut arm = action(
+        "Arm",
+        from(OPEN),
+        slice::from_ref(&value),
+        vec![set("last", input("value"))],
+    );
     arm.follow_ons = vec![FollowOn::ArmTimer {
         timer: name_of("soon"),
         input: [(name_of("mark"), own("last"))].into(),
@@ -247,7 +261,7 @@ pub fn shipping_app(second: bool) -> App {
             action(
                 "UsePriority",
                 from(ANY),
-                &[value.clone()],
+                slice::from_ref(&value),
                 vec![set("last", input("value")), set("copied", own("priority"))],
             ),
             binary(BinaryOp::Equal, own("priority"), Expr::Literal(int_value(PRIORITY))),
@@ -258,7 +272,7 @@ pub fn shipping_app(second: bool) -> App {
         action(
             "Open",
             Sources::Absent,
-            &[value.clone()],
+            slice::from_ref(&value),
             vec![set("last", input("value")), set("status", status("Planned"))],
         ),
         note,
@@ -266,7 +280,7 @@ pub fn shipping_app(second: bool) -> App {
         action(
             "Close",
             from(OPEN),
-            &[value.clone()],
+            slice::from_ref(&value),
             vec![set("last", input("value")), set("status", status("Closed"))],
         ),
         action(
@@ -330,52 +344,26 @@ pub fn shipping_app(second: bool) -> App {
     }
 }
 
-/// The real machine, as a host makes one by `Default`, serving the bundle the actor's own row names, which it
-/// reads as it starts, so that a request's own reads are the machine's. That row, and [`DAMAGE`], are all this
-/// adds to it.
-#[derive(Debug, Default)]
-pub struct Shipping {
-    second: bool,
-}
+/// What these orders' actors serve: the bundle the app's pointer names as a host makes their machine.
+#[derive(Debug)]
+pub struct ShippingApp;
 
-impl Shipping {
-    fn machine(&self) -> MoveMachine {
-        let (bundle, control_position) = if self.second {
+impl MoveTable for ShippingApp {
+    fn table() -> TransitionTable {
+        TransitionTable::new(shipping_app(SECOND_IS_DEPLOYED.load(Ordering::Relaxed)))
+    }
+    fn serving() -> Serving {
+        let (bundle, control_position) = if SECOND_IS_DEPLOYED.load(Ordering::Relaxed) {
             (SECOND_BUNDLE, 2)
         } else {
             (FIRST_BUNDLE, 1)
         };
-        MoveMachine::new(
-            TransitionTable::new(shipping_app(self.second)),
-            Serving {
-                bundle: bundle.to_owned(),
-                control_position,
-            },
-        )
+        Serving {
+            bundle: bundle.to_owned(),
+            control_position,
+        }
     }
 }
 
-impl ActorMachine for Shipping {
-    fn start(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
-        // A new actor has no table to read yet, and so no bundle but the first.
-        self.second = matches!(txn.get(BUNDLE_ROW), Ok(Some(_)));
-        Ok(())
-    }
-    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        if request == DEPLOY {
-            txn.put(BUNDLE_ROW, SECOND_BUNDLE.as_bytes())?;
-            self.second = true;
-            return Ok(DEPLOY.to_vec());
-        }
-        if request == DAMAGE {
-            let next = txn.list(LOG_PREFIX, b"", usize::MAX)?.len();
-            let at = u64::try_from(next).map_err(|_| MachineError("too long a log".to_owned()))?;
-            txn.put(&log_key(at), b"no commit wrote this")?;
-            return Ok(DAMAGE.to_vec());
-        }
-        self.machine().handle(request, txn)
-    }
-    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.machine().on_timer(timer, txn)
-    }
-}
+/// The real machine serving that app, as a host makes one.
+pub type Shipping = MachineFrom<ShippingApp>;

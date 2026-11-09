@@ -11,17 +11,12 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::errors::InputError;
-use temper_ir::kinds::record::OUTSIDE_CHANGE_RECORD;
+use temper_ir::kinds::record::{OUTSIDE_BLOB_FIELD, OUTSIDE_CHANGE_FIELD, OUTSIDE_CHANGE_RECORD};
 use temper_ir::values::{Blob, Name, OpaqueId, Value};
 
 use crate::MachineError;
 use crate::commit::{CommitRecord, WrittenRecord};
 use crate::keys::{KeyId, hex_of};
-
-/// The field that says which change a written record is.
-const CHANGE_FIELD: &str = "change";
-/// The field that holds a blob's hash and size.
-const BLOB_FIELD: &str = "blob";
 
 const KEY_MADE: &str = "key_made";
 const KEY_DESTROYED: &str = "key_destroyed";
@@ -56,7 +51,7 @@ pub enum OutsideChange {
 }
 
 fn fields_with_word(word: &str) -> Result<BTreeMap<Name, Value>, InputError> {
-    Ok(BTreeMap::from([(Name::parse(CHANGE_FIELD)?, Value::Text(word.into()))]))
+    Ok(BTreeMap::from([(Name::parse(OUTSIDE_CHANGE_FIELD)?, Value::Text(word.into()))]))
 }
 
 impl OutsideChange {
@@ -77,7 +72,7 @@ impl OutsideChange {
         let (word, named) = self.word_and_name();
         let mut fields = fields_with_word(word)?;
         if let Self::BlobStored { blob } | Self::BlobRemoved { blob } = self {
-            fields.insert(Name::parse(BLOB_FIELD)?, Value::Blob(blob.clone()));
+            fields.insert(Name::parse(OUTSIDE_BLOB_FIELD)?, Value::Blob(blob.clone()));
         }
         Ok(WrittenRecord {
             record: Name::parse(OUTSIDE_CHANGE_RECORD)?,
@@ -92,12 +87,12 @@ impl OutsideChange {
             reading: "a change to a store outside every actor",
         };
         let field = |name: &str| Ok::<_, InputError>(written.fields.get(&Name::parse(name)?));
-        let Some(Value::Text(word)) = field(CHANGE_FIELD)? else {
+        let Some(Value::Text(word)) = field(OUTSIDE_CHANGE_FIELD)? else {
             return Err(misread);
         };
         let named = written.id.to_string();
         let named = named.as_str();
-        let blob = || match field(BLOB_FIELD)? {
+        let blob = || match field(OUTSIDE_BLOB_FIELD)? {
             Some(Value::Blob(blob)) if hex_of(&blob.hash) == named => Ok(blob.clone()),
             Some(_) | None => Err(misread),
         };

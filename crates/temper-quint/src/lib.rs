@@ -25,7 +25,6 @@ pub mod types;
 
 use alloc::collections::BTreeSet;
 use alloc::string::String;
-use alloc::vec;
 
 use temper_quint_parser::{DeclarationKind, Definition, Location, Spec, parse};
 
@@ -93,7 +92,24 @@ pub fn write_generated(text: &str) -> Result<String, Refusal> {
     let (builtin_spec, library_spec) = (builtin_tree()?, parse(library::TEXT)?);
     let file_spec = parse(text)?;
     let program = index_with_library(&builtin_spec, &library_spec, &file_spec, text)?;
+    must_have_a_record(&program)?;
     with_generated_parts(text, &program)
+}
+
+/// A spec holds at least one record module, and the generator has no tables or moves to write without one.
+fn must_have_a_record(program: &Program<'_>) -> Result<(), Refusal> {
+    let has_a_record = program
+        .modules
+        .iter()
+        .any(|module| !module.is_library && record_of(module).is_some());
+    if has_a_record {
+        return Ok(());
+    }
+    Err(Refusal {
+        location: Location { line: 1, column: 1 },
+        reason: Reason::MissingDeclaration,
+        naming: None,
+    })
 }
 
 /// Reads one spec file into the IR, or refuses it at its first error. Nothing here evaluates anything.
@@ -130,28 +146,6 @@ pub fn read_spec(text: &str) -> Result<SpecRead, Refusal> {
     if let Some(refusal) = typed.first_refusal(authored) {
         return Err(refusal);
     }
-    let has_a_record = program
-        .modules
-        .iter()
-        .any(|module| !module.is_library && record_of(module).is_some());
-    if !has_a_record {
-        return Err(Refusal {
-            location: Location { line: 1, column: 1 },
-            reason: Reason::MissingDeclaration,
-            naming: None,
-        });
-    }
+    must_have_a_record(&program)?;
     lower_spec(&program)
-}
-
-/// The sources a file imports, the builtins first: what a caller outside a loader, the gate's comparison with
-/// Quint, types a file and its library with.
-pub fn sources_with_builtins<'a>(builtin_spec: &'a Spec<'a>, rest: &[Source<'a>]) -> alloc::vec::Vec<Source<'a>> {
-    let mut sources = vec![Source {
-        text: builtins::SIGNATURES,
-        spec: builtin_spec,
-        is_library: true,
-    }];
-    sources.extend_from_slice(rest);
-    sources
 }
