@@ -532,8 +532,11 @@ struct Shell {
     followed: Vec<FollowedGrants>,
     /// What it follows of the grants of each app it found as it ran.
     learned: Option<LearnedGrants>,
-    /// What makes each request's nonce its own: a digest of the root key's file, this boot, and how many came before it.
+    /// What makes each request's nonce its own: a digest of the root key's file, this node, this boot, and how many came
+    /// before it. Every node of a cluster seals under the same root key, so a nonce that left out which node made it would
+    /// repeat on two nodes that booted in the same millisecond.
     seed: KeyBytes,
+    node_number: u64,
     boot: u64,
     requests: AtomicU64,
 }
@@ -541,7 +544,9 @@ struct Shell {
 impl Shell {
     fn nonce(&self) -> Nonce {
         let count = self.requests.fetch_add(1, Ordering::Relaxed);
-        let mut framed = self.seed.to_vec();
+        let mut framed = b"nonce".to_vec();
+        framed.extend_from_slice(&self.seed);
+        framed.extend_from_slice(&self.node_number.to_be_bytes());
         framed.extend_from_slice(&self.boot.to_be_bytes());
         framed.extend_from_slice(&count.to_be_bytes());
         let mut bytes = NonceBytes::default();
@@ -910,6 +915,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         followed,
         learned: learned.clone(),
         seed,
+        node_number,
         boot,
         requests: AtomicU64::new(0),
     };
