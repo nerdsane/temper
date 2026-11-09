@@ -31,7 +31,7 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
     let ann_token = site.signed(&Claims::of("records", ANN, now));
     let ann = world.verified(door, &presenting(&ann_token), "ann")?;
     let ann_id = ann.principal.id().clone();
-    opaque(&ann_id, &[ANN, site_name, "acme"])?;
+    opaque(&ann_id, &[ANN, site_name])?;
 
     // The same however often and whoever holds the log.
     world.holder_dies(&tenant.log)?;
@@ -57,7 +57,7 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
     if *agent.principal.id() == ann_id {
         return Err("an agent for ann has ann's own id".into());
     }
-    opaque(agent.principal.id(), &[ANN, "control", site_name])?;
+    opaque(agent.principal.id(), &[ANN, site_name])?;
 
     // Another subject, and the same subject under another issuer, each someone else.
     let bob = world.verified(door, &presenting(&site.signed(&Claims::of("records", BOB, now))), "bob")?;

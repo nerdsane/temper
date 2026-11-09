@@ -28,7 +28,9 @@ fn ceilings() -> Ceilings {
 
 fn with_action_called(called: &str) -> App {
     let mut app = notes();
-    app.actions[4].name = name(called);
+    let mut action = app.actions[4].clone();
+    action.name = name(called);
+    app.actions.push(action);
     app
 }
 
@@ -42,7 +44,9 @@ fn with_record_called(called: &str) -> App {
 
 fn with_timer_called(called: &str) -> App {
     let mut app = notes();
-    app.timers[0].name = name(called);
+    let mut timer = app.timers[0].clone();
+    timer.name = name(called);
+    app.timers.push(timer);
     app
 }
 

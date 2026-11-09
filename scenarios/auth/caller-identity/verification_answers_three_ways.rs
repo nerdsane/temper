@@ -153,6 +153,7 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
     }
 
     // A revoked identity is refused as that, and nothing else says so.
+    world.first_write(door, &same)?;
     let revoke = input([(field::USER, user(same.principal.id()))]);
     world.platform(&tenant.log, PlatformAction::RevokeIdentity, revoke)?;
     world.refused(door, &presenting(&fresh), "a revoked identity", CallerRefusal::Revoked)?;
