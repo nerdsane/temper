@@ -57,6 +57,8 @@ impl Budget {
     };
 }
 
+/*@ data { @*/
+
 /// One report per rule, in the app's order, one for each set of types that send and that no rule's search
 /// holds, and what no search ever reached.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +69,15 @@ pub struct AppReport<M> {
     pub never_enabled: Vec<String>,
     pub never_taken: Vec<String>,
 }
+
+/// Which list of a report a total reads.
+#[derive(Clone, Copy)]
+enum Listed {
+    NeverEnabled,
+    NeverTaken,
+}
+
+/*@ } @*/
 
 impl<M> AppReport<M> {
     /// The first search that ran out of a budget, by the name of its rule or its sends, with that budget.
@@ -115,20 +126,194 @@ pub fn explore_app<S: ExploreStep>(step: &S, budget: &Budget) -> AppReport<S::Mo
         left = left.saturating_sub(report.spent());
         sends.push(report);
     }
-    let reached_by_none = |list: fn(&Report<S::Move>) -> &Vec<String>, names: &Vec<String>| -> Vec<String> {
-        let never = names
-            .iter()
-            .filter(|name| rules.iter().chain(&sends).all(|report| list(report).contains(name)));
-        never.cloned().collect()
-    };
+    app_report_of(rules, sends, facts.actions.as_slice(), facts.branches.as_slice())
+}
+
+/*@ verus! { @*/
+
+/*@
+/// This text is one of these.
+pub open spec fn has_text(list: Seq<String>, text: Seq<char>) -> bool {
+    exists|at: int| 0 <= at < list.len() && #[trigger] list[at]@ == text
+}
+
+spec fn listed<M>(report: Report<M>, which: Listed) -> Seq<String> {
+    match which {
+        Listed::NeverEnabled => report.never_enabled@,
+        Listed::NeverTaken => report.never_taken@,
+    }
+}
+
+/// Every one of these reports lists this text.
+spec fn each_lists<M>(reports: Seq<Report<M>>, which: Listed, text: Seq<char>) -> bool {
+    forall|at: int| 0 <= at < reports.len() ==> has_text(listed(#[trigger] reports[at], which), text)
+}
+
+/// These are exactly the names every report lists.
+spec fn are_what_all_list<M>(rules: Seq<Report<M>>, sends: Seq<Report<M>>, which: Listed, names: Seq<String>, kept: Seq<String>) -> bool {
+    &&& forall|place: int| 0 <= place < kept.len() ==> {
+        &&& has_text(names, #[trigger] kept[place]@)
+        &&& each_lists(rules, which, kept[place]@)
+        &&& each_lists(sends, which, kept[place]@)
+    }
+    &&& forall|at: int| 0 <= at < names.len() && each_lists(rules, which, #[trigger] names[at]@) && each_lists(sends, which, names[at]@)
+        ==> has_text(kept, names[at]@)
+}
+
+/// What these reports' states come to, a total past what a `u64` holds being that much.
+pub open spec fn states_of<M>(reports: Seq<Report<M>>) -> nat
+    decreases reports.len(),
+{
+    if reports.len() == 0 {
+        0
+    } else {
+        (states_of(reports.drop_last()) + reports.last().states) as nat
+    }
+}
+
+spec fn most_of_a_u64(total: int) -> u64 {
+    if total > u64::MAX { u64::MAX } else { total as u64 }
+}
+@*/
+
+fn is_one_of(list: &[String], text: &str) -> bool /*@ named found @*/
+/*@ ensures found == has_text(list@, text@), @*/
+{
+    for one in /*@ it: @*/ list.iter()
+    /*@ invariant forall|at: int| 0 <= at < it.index@ ==> #[trigger] list@[at]@ != text@, @*/
+    {
+        /*@ proof { assert(list@[it.index@ as int] == *one); } @*/
+        if one.as_str() == text {
+            return true;
+        }
+    }
+    false
+}
+
+fn each_lists_it<M>(reports: &[Report<M>], which: Listed, text: &str) -> bool /*@ named all @*/
+/*@ ensures all == each_lists(reports@, which, text@), @*/
+{
+    for report in /*@ it: @*/ reports.iter()
+    /*@ invariant forall|at: int| 0 <= at < it.index@ ==> has_text(listed(#[trigger] reports@[at], which), text@), @*/
+    {
+        /*@ proof { assert(reports@[it.index@ as int] == *report); } @*/
+        let list = match which {
+            Listed::NeverEnabled => report.never_enabled.as_slice(),
+            Listed::NeverTaken => report.never_taken.as_slice(),
+        };
+        if !is_one_of(list, text) {
+            return false;
+        }
+    }
+    true
+}
+
+fn what_all_list<M>(rules: &[Report<M>], sends: &[Report<M>], which: Listed, names: &[String]) -> Vec<String> /*@ named kept @*/
+/*@ ensures are_what_all_list(rules@, sends@, which, names@, kept@), @*/
+{
+    let mut kept: Vec<String> = Vec::new();
+    for name in /*@ it: @*/ names.iter()
+    /*@
+        invariant
+            forall|place: int| 0 <= place < kept@.len() ==> {
+                &&& has_text(names@, #[trigger] kept@[place]@)
+                &&& each_lists(rules@, which, kept@[place]@)
+                &&& each_lists(sends@, which, kept@[place]@)
+            },
+            forall|at: int| 0 <= at < it.index@ && each_lists(rules@, which, #[trigger] names@[at]@) && each_lists(sends@, which, names@[at]@)
+                ==> has_text(kept@, names@[at]@),
+    @*/
+    {
+        /*@ let ghost before = kept@; @*/
+        /*@ proof { assert(names@[it.index@ as int] == *name); assert(has_text(names@, name@)); } @*/
+        if each_lists_it(rules, which, name.as_str()) && each_lists_it(sends, which, name.as_str()) {
+            let copy = name.clone();
+            /*@ proof { assert(copy@ == name@); } @*/
+            kept.push(copy);
+            /*@
+            proof {
+                assert forall|place: int| 0 <= place < kept@.len() implies {
+                    &&& has_text(names@, #[trigger] kept@[place]@)
+                    &&& each_lists(rules@, which, kept@[place]@)
+                    &&& each_lists(sends@, which, kept@[place]@)
+                } by {
+                    if place < before.len() {
+                        assert(kept@[place] == before[place]);
+                    } else {
+                        assert(kept@[place] == copy);
+                    }
+                }
+                assert forall|at: int| 0 <= at < it.index@ + 1 && each_lists(rules@, which, #[trigger] names@[at]@) && each_lists(sends@, which, names@[at]@)
+                    implies has_text(kept@, names@[at]@) by {
+                    if at < it.index@ {
+                        assert(has_text(before, names@[at]@));
+                        let place = choose|place: int| 0 <= place < before.len() && #[trigger] before[place]@ == names@[at]@;
+                        assert(kept@[place] == before[place]);
+                    } else {
+                        assert(kept@[before.len() as int]@ == names@[at]@);
+                    }
+                }
+            }
+            @*/
+        }
+    }
+    kept
+}
+
+fn states_in<M>(reports: &[Report<M>], total: u64) -> u64 /*@ named made @*/
+/*@ ensures made == most_of_a_u64(total as int + states_of(reports@) as int), @*/
+{
+    let mut made = total;
+    for report in /*@ it: @*/ reports.iter()
+    /*@ invariant made == most_of_a_u64(total as int + states_of(reports@.take(it.index@ as int)) as int), @*/
+    {
+        /*@ let ghost at = it.index@ as int; @*/
+        made = made.saturating_add(report.states);
+        /*@
+        proof {
+            let upto = reports@.take(at + 1);
+            assert(upto.drop_last() =~= reports@.take(at));
+            assert(upto.last() == *report);
+        }
+        @*/
+    }
+    /*@ proof { assert(reports@.take(reports@.len() as int) =~= reports@); } @*/
+    made
+}
+
+/// What a whole app's searches add up to: how many states they claim, and what none of them ever reached.
+fn app_report_of<M>(
+    rules: Vec<Report<M>>,
+    sends: Vec<Report<M>>,
+    actions: &[String],
+    branches: &[String],
+) -> AppReport<M> /*@ named made @*/
+/*@
+    ensures
+        made.rules@ == rules@,
+        made.sends@ == sends@,
+        made.states == most_of_a_u64(states_of(rules@) as int + states_of(sends@) as int),
+        are_what_all_list(rules@, sends@, Listed::NeverEnabled, actions@, made.never_enabled@),
+        are_what_all_list(rules@, sends@, Listed::NeverTaken, branches@, made.never_taken@),
+@*/
+{
+    let in_rules = states_in(rules.as_slice(), 0);
+    let states = states_in(sends.as_slice(), in_rules);
+    /*@
+    proof {
+        let (one, two) = (states_of(rules@) as int, states_of(sends@) as int);
+        assert(most_of_a_u64(most_of_a_u64(one) as int + two) == most_of_a_u64(one + two));
+    }
+    @*/
+    let never_enabled = what_all_list(rules.as_slice(), sends.as_slice(), Listed::NeverEnabled, actions);
+    let never_taken = what_all_list(rules.as_slice(), sends.as_slice(), Listed::NeverTaken, branches);
     AppReport {
-        states: rules
-            .iter()
-            .chain(&sends)
-            .fold(0, |total, report| total.saturating_add(report.states)),
-        never_enabled: reached_by_none(|rule| &rule.never_enabled, &facts.actions),
-        never_taken: reached_by_none(|rule| &rule.never_taken, &facts.branches),
+        states,
+        never_enabled,
+        never_taken,
         rules,
         sends,
     }
 }
+
+/*@ } @*/
