@@ -44,6 +44,8 @@ mod kernel_unique_key_claims;
 mod policy_authorized_door;
 #[path = "../../../scenarios/policy/policy-engine/mod.rs"]
 mod policy_policy_engine;
+#[path = "../../../scenarios/policy/policy-first/mod.rs"]
+mod policy_policy_first;
 #[path = "../../../scenarios/policy/typed-refusals/mod.rs"]
 mod policy_typed_refusals;
 #[path = "../../../scenarios/read/api-and-install/mod.rs"]
@@ -99,6 +101,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(door_declared_destinations::SCENARIOS)
         .chain(policy_policy_engine::SCENARIOS)
         .chain(policy_typed_refusals::SCENARIOS)
+        .chain(policy_policy_first::SCENARIOS)
         .chain(read_read_door::SCENARIOS)
         .chain(read_history_reads::SCENARIOS)
         .chain(kernel_app_input::SCENARIOS)

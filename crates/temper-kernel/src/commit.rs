@@ -60,7 +60,7 @@ use core::marker::PhantomData;
 use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::json::as_its_type;
-use temper_ir::kinds::action::Action;
+use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::door::Destination;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
@@ -1855,6 +1855,42 @@ impl<T: MoveTable> MakesMachine for MachineFrom<T> {
     }
 }
 
+/// What the app's policy says of this move before any of it runs, asked with `ask`, whose answer `goes_on` says is a
+/// permit: of a record that stands at these fields, or of nothing. A statement reads the record as it stands (S-AUTH-05),
+/// so this can be asked first, and one that reads a record that isn't there holds nothing ([`PolicyDoor::of_nothing`]). A
+/// first move is about what it would make, so what's asked of it never looks at whether something is there: nothing, and
+/// only if that lets no one through, what the step makes of it as if nothing were, or if the step refuses that, nothing
+/// still. So a statement of a first move reads what it would make, as it did after the step, and its answer says nothing of
+/// the record.
+pub fn asked_first<R>(
+    table: &TransitionTable,
+    (door, authority): (&dyn PolicyDoor, &Authority),
+    (declared, one, records, stands): (&Action, &Move, &ActorRecords, Option<&BTreeMap<Name, Value>>),
+    ask: impl Fn(&dyn PolicyDoor, &PolicyRequest) -> R,
+    goes_on: impl Fn(&R) -> bool,
+) -> R {
+    let stands = stands.filter(|_| !matches!(declared.sources, Sources::Absent));
+    if let Some(fields) = stands {
+        return ask(
+            door,
+            &PolicyRequest::before_its_step(one, declared, Some(fields), authority),
+        );
+    }
+    let of_nothing = PolicyRequest::before_its_step(one, declared, None, authority);
+    let said = ask(door.of_nothing(), &of_nothing);
+    if matches!(declared.sources, Sources::Statuses(_)) || goes_on(&said) {
+        return said;
+    }
+    let without = records.without(&declared.record, &one.record);
+    match step(table, &without, one) {
+        StepOutcome::Applied(moved) => ask(
+            door,
+            &PolicyRequest::for_move(one, declared, &without, &moved, authority),
+        ),
+        StepOutcome::Refused(_) => said,
+    }
+}
+
 /// The move this request asks of this action, if its action's closed schema takes its input.
 fn move_of(request: &MoveRequest, declared: &Action, cause: Cause, now: &Time) -> Result<Move, InputRefusal> {
     let server = ServerValues {
@@ -2635,7 +2671,7 @@ impl MoveMachine {
             StepOutcome::Refused(_) => {
                 let stands = log.stored(&declared.record, &one.record);
                 let fields = stands.as_ref().map(|stored| &stored.fields);
-                PolicyRequest::for_refused_move(one, declared, fields, &under.authority)
+                PolicyRequest::before_its_step(one, declared, fields, &under.authority)
             }
         };
         Some(under.door.decided_by(&request))

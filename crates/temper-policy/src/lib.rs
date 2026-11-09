@@ -18,6 +18,7 @@ use cedar_policy_core::extensions::Extensions;
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Cause};
+use temper_ir::kinds::record::STAMP_NAMES;
 use temper_ir::limits::{Count, DepthLeft, POLICY_REQUEST_DEPTH, POLICY_REQUEST_VALUES, POLICY_WORK};
 use temper_ir::values::{Name, Time, Value};
 use temper_kernel::commit::{MoveMachine, Serving};
@@ -30,7 +31,7 @@ use temper_step::TransitionTable;
 use temper_step::authorized::{Authorized, NotAuthorized, WriteRecord};
 use temper_step::interpret::cedar_form::{ACTING_FOR, CAUSE, INPUT, NOW, PERSON, RESOURCE};
 
-use statements::{Types, Weight, attributes, policy_of, record_of, statement_name, value_of};
+use statements::{Types, Weight, attributes, of_the_record, policy_of, record_of, statement_name, value_of};
 
 /// Why the app's policy reached no decision. Each is an answer of its own, never a permit, and holds no value of
 /// the request, since a caller may hear it (C-03).
@@ -83,20 +84,43 @@ struct Compiled {
     weights: Vec<Weight>,
     /// The name of each statement with a condition.
     on_condition: BTreeSet<String>,
+    /// The name of each statement whose condition reads the record it is asked of.
+    reads_the_record: BTreeSet<String>,
+    /// If this is a policy as it is asked of a record that isn't there, the fields each record's type declares, which
+    /// are all a read of it can be asked about.
+    declared: Option<BTreeMap<Name, Vec<Name>>>,
+}
+
+/// Which record a [`Compiled`] policy is asked of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AskedOf {
+    /// A record that is there, or what a move would make.
+    ARecord,
+    /// A record that isn't there. A statement that reads one holds nothing, and stays out. One with a part that has no
+    /// form stays in, since that is an error whatever it reads and it is never dropped.
+    Nothing,
 }
 
 impl Compiled {
     /// Each statement of the bundle under the name what it says gives it in this scope, so two that say the same
     /// thing are one to Cedar (S-POLICY-01). Each still weighs what it would, so a bundle's repeats spend its budget
     /// and can't carry a request past the ceiling.
-    fn of(app: &App, serving_in: &str) -> Result<Self, Undecided> {
+    fn of(app: &App, serving_in: &str, asked_of: AskedOf) -> Result<Self, Undecided> {
         let types = Types::new().ok_or(Undecided::TypesUnread)?;
         let mut set = cedar::PolicySet::new();
         let mut weights = Vec::new();
         let mut named = BTreeSet::new();
         let mut on_condition = BTreeSet::new();
+        let mut reads_the_record = BTreeSet::new();
         for statement in &app.policy.statements {
+            let of_it = statement.condition.as_ref().map(of_the_record);
+            if asked_of == AskedOf::Nothing && of_it.is_some_and(|of_it| of_it.reads_it && !of_it.has_no_form) {
+                continue;
+            }
             let name = statement_name(serving_in, statement);
+            if of_it.is_some_and(|of_it| of_it.reads_it) {
+                reads_the_record.insert(name.clone());
+            }
             let unbuilt = |_| Undecided::StatementUnbuilt { name: name.clone() };
             let (policy, weight) = policy_of(&types, app, &name, statement).map_err(unbuilt)?;
             weights.push(weight);
@@ -108,11 +132,14 @@ impl Compiled {
                 on_condition.insert(name);
             }
         }
+        let declared = (asked_of == AskedOf::Nothing).then(|| declared_fields(app));
         Ok(Self {
             types,
             set,
             weights,
             on_condition,
+            reads_the_record,
+            declared,
         })
     }
 
@@ -143,12 +170,25 @@ impl Compiled {
     }
 }
 
+/// The fields each record's type declares, its stamps among them, as a read statement covers them.
+fn declared_fields(app: &App) -> BTreeMap<Name, Vec<Name>> {
+    let stamps: Vec<Name> = STAMP_NAMES.iter().filter_map(|stamp| Name::parse(stamp).ok()).collect();
+    let of_each = app.records.iter().map(|record| {
+        let declared = record.fields.iter().map(|field| field.name.clone());
+        let fields: Vec<Name> = declared.chain(stamps.iter().cloned()).collect();
+        (record.name.clone(), fields)
+    });
+    of_each.collect()
+}
+
 /// One app's typed policy, and the work one evaluation of it may spend: at the least one for each value in
 /// the request, and never past the ceiling, `temper_ir::limits::POLICY_WORK`.
 #[derive(Debug)]
 pub struct CedarDoor {
     compiled: Result<Compiled, Undecided>,
     budget: Count,
+    /// This policy as it is asked of a record that isn't there. It is itself none only in the door that is that.
+    of_nothing: Option<Box<Self>>,
 }
 
 /// What a request holds that Cedar reads.
@@ -265,17 +305,24 @@ fn count_values(value: &Value, depth: DepthLeft, counted: &mut u64) -> Result<()
 
 impl CedarDoor {
     pub fn new(app: &App, budget: Count) -> Self {
-        Self {
-            compiled: Compiled::of(app, ""),
-            budget,
-        }
+        Self::named_in(app, budget, "")
     }
 
     /// The door of an app a host serves: its statements are named as this tenant's and this app's.
     pub fn serving(app: &App, budget: Count, serving_in: &ScopeHandle<AppScope>) -> Self {
-        Self {
-            compiled: Compiled::of(app, &serving_in.app_key_prefix()),
+        Self::named_in(app, budget, &serving_in.app_key_prefix())
+    }
+
+    fn named_in(app: &App, budget: Count, serving_in: &str) -> Self {
+        let of_nothing = Self {
+            compiled: Compiled::of(app, serving_in, AskedOf::Nothing),
             budget,
+            of_nothing: None,
+        };
+        Self {
+            compiled: Compiled::of(app, serving_in, AskedOf::ARecord),
+            budget,
+            of_nothing: Some(Box::new(of_nothing)),
         }
     }
 
@@ -353,8 +400,12 @@ impl CedarDoor {
         };
         let values = asked.values()?;
         let record = &request.resource.record;
-        let each_field = request.resource.fields.keys();
+        let each_field: Vec<&Name> = match &compiled.declared {
+            Some(declared) => declared.get(record).into_iter().flatten().collect(),
+            None => request.resource.fields.keys().collect(),
+        };
         let reads: Vec<(&Name, cedar::EntityUID)> = each_field
+            .into_iter()
             .map(|field| (field, compiled.types.read_of(record, field.as_str())))
             .collect();
         let work = reads.iter().fold(0_u64, |total, (_, read)| {
@@ -404,7 +455,9 @@ fn permitted(
     Ok(reached(compiled, parts, context, entities)?.allowed)
 }
 
-/// The same, with the statements that decided it. A deny that names none is one no statement permits.
+/// The same, with the statements that decided it. A deny that names none is one no statement permits. A forbid that
+/// reads the record says what the record holds, so it is named only to a caller a permit here lets through but for it,
+/// and to anyone else it decided nothing they hadn't heard (Sesh, decision 99).
 fn reached(
     compiled: &Compiled,
     (principal, action, resource): (cedar::EntityUID, cedar::EntityUID, cedar::EntityUID),
@@ -413,7 +466,9 @@ fn reached(
 ) -> Result<Reached, Undecided> {
     let known = |uid| cedar::EntityUIDEntry::known(uid, None);
     let request = cedar::Request::new_unchecked(known(principal), known(action), known(resource), Some(context));
-    let response = Authorizer::new().is_authorized(request, &compiled.set, entities);
+    let evaluated = Authorizer::new().is_authorized_core(request, &compiled.set, entities);
+    let holds_a_permit = !evaluated.satisfied_permits.is_empty();
+    let response = evaluated.concretize();
     if let Some(AuthorizationError::PolicyEvaluationError { id, .. }) = response.diagnostics.errors.first() {
         return Err(Undecided::Evaluation(id.clone()));
     }
@@ -424,9 +479,10 @@ fn reached(
         },
         Decision::Deny => {
             let by_name: BTreeSet<String> = response.diagnostics.reason.iter().map(ToString::to_string).collect();
+            let named = |statement: &String| holds_a_permit || !compiled.reads_the_record.contains(statement);
             Reached {
                 allowed: false,
-                forbids: by_name.into_iter().collect(),
+                forbids: by_name.into_iter().filter(named).collect(),
             }
         }
     })
@@ -441,8 +497,14 @@ impl PolicyDoor for CedarDoor {
         }
     }
 
-    /// The one place an [`Authorized`] value is made: when Cedar has permitted the write it names.
+    /// The one place an [`Authorized`] value is made: when Cedar has permitted the write it names. A policy that has left
+    /// out what reads a record lets nothing be written.
     fn authorize(&self, request: &PolicyRequest, position: u64) -> Result<Authorized<WriteRecord>, NotAuthorized> {
+        if self.of_nothing.is_none() {
+            return Err(NotAuthorized::Undecided {
+                why: "what is asked of a record that isn't there writes nothing".to_owned(),
+            });
+        }
         match self.decide_move(request) {
             Ok(true) => Ok(Authorized::mint(
                 request.resource.record.clone(),
@@ -477,6 +539,13 @@ impl PolicyDoor for CedarDoor {
             Ok(true) => PolicyAnswer::Permit,
             Ok(false) => PolicyAnswer::Refuse,
             Err(undecided) => PolicyAnswer::EngineError { why: undecided.why() },
+        }
+    }
+
+    fn of_nothing(&self) -> &dyn PolicyDoor {
+        match &self.of_nothing {
+            Some(door) => door.as_ref(),
+            None => self,
         }
     }
 }
