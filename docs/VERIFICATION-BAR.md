@@ -70,9 +70,11 @@ finished on both.
 `calls` is where ours loses most to Stateright, and most of that is work no other tool does: a report keeps a run for each refused send,
 790,560 of them on `calls:3:3`, and shows each real by replaying every move of it through the step. A scratch build with that loop
 skipped took 3,244 instructions per generated state against Stateright's 5,359, and 3.2 s against 4.4 s in the same minutes, so the
-search itself is not what loses there. The loop stays, as a report's run must be real. What changed is that each run now reads what it
-shares with the last one instead of working it out again, 1.67 levels a run instead of 9: 14,807 instructions per generated state to
-9,781. The replay of every move is as it was, and the Verus proof of it is unchanged. A scratch build held each run to one worked out
+search itself is not what loses there. The loop stays, as a report's run must be real. First each run read what it shares with the
+last one instead of working it out again, 1.67 levels a run instead of 9: 14,807 instructions per generated state to 9,781, with
+every move still replayed. Then, by Sesh's "3 yes" (decision 116), a prefix two runs share replays once, and a run is shown real as
+a copy of a move is that move, which `renamings_are_lawful` asks: 9,781 to 7,186, against Stateright's 5,577. Every one of the
+15,942 refused runs of the search suite and the 9,311 of the follow-ons came out the same, in order, as did each checker defect. A scratch build held each run to one worked out
 from nothing, on at least 15,948 runs of the search suite and 9,311 of the follow-ons, and none differed. The wall times in the table
 above are from before that; on the build after it, in the same minutes on the loaded laptop, ours took 6.8 to 10.9 s and Stateright
 3.3 to 5.8 s on one core.

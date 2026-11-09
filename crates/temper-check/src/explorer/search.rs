@@ -14,7 +14,7 @@ use temper_step::explore::{AppFacts, ExploreStep, Instance, Renaming, RuleAt, Ta
 /*@ use super::coverage::*; @*/
 
 use super::bounds::{Renamings, renamings};
-use super::replay::{replay, replay_taking, run_that_breaks_the_rule};
+use super::replay::{replay_taking, run_that_breaks_the_rule};
 /*@ use super::replay::{is_a_bug, is_among, is_real_run}; @*/
 use super::report::{Bounds, BrokenRun, BudgetKind, Defect, Ending, RefusedSend, Report};
 use super::store::{Inserted, StateStore, copied, filled, place_of, same_bytes};
@@ -990,14 +990,18 @@ pub fn search_sends<S: ExploreStep>(
 /*@ data { @*/
 
 /// What the last run worked back went through, from a start state: each stored state, read, with what renames to it from
-/// the real state there, and the real moves between them. Neighbouring refused sends share most of their way, so the next
-/// reads what it shares from here. It only says what to try: `refused_run` still replays every move of every run.
+/// the real state there, the real moves between them, and the real state each of those moves gave, replayed through the
+/// step. Neighbouring refused sends share most of their way, so the next reads what it shares from here and replays only
+/// the rest. That a run built on these moves is real rests on a copy of a move being the move, which is part of
+/// `renamings_are_lawful`, by Sesh's "3 yes" (decision 116).
 struct RunSoFar<S: ExploreStep> {
     start_place: usize,
     chain: Vec<u32>,
     read: Vec<S::State>,
     to_canonical: Vec<Renaming>,
     moves: Vec<S::Move>,
+    /// What each of `moves` gave, from the start state at `start_place`.
+    replayed: Vec<S::State>,
     /// What a run holds of that start state.
     start_bytes: Option<Vec<u8>>,
 }
@@ -1007,17 +1011,72 @@ struct RunSoFar<S: ExploreStep> {
 /*@ verus! { @*/
 
 impl<S: ExploreStep> RunSoFar<S> {
-    fn none() -> Self {
+    fn none() -> Self /*@ named made @*/
+    /*@ ensures made.moves@.len() == 0, made.replayed@.len() == 0, @*/
+    {
         RunSoFar {
             start_place: 0,
             chain: Vec::new(),
             read: Vec::new(),
             to_canonical: Vec::new(),
             moves: Vec::new(),
+            replayed: Vec::new(),
             start_bytes: None,
         }
     }
 }
+
+impl<S: ExploreStep> RunSoFar<S> {
+    /// Forgets all of it, as after a run that went wrong, so the next starts from nothing.
+    fn forget(&mut self)
+    /*@ ensures final(self).moves@.len() == 0, final(self).replayed@.len() == 0, @*/
+    {
+        self.chain.clear();
+        self.read.clear();
+        self.to_canonical.clear();
+        self.moves.clear();
+        self.replayed.clear();
+        self.start_bytes = None;
+    }
+}
+
+/*@
+impl<S: ExploreStep> RunSoFar<S> {
+    /// Its moves are a real run from its start state, through the states it holds for them.
+    spec fn replays(&self, step: S, instance: Instance<S::Value>) -> bool {
+        is_real_run(step, instance, step.starts_at(instance)[self.start_place as int], self.moves@, self.replayed@)
+    }
+}
+
+/// What a real run's first moves give is a real run.
+proof fn first_of_a_real_run<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    start: S::State,
+    moves: Seq<S::Move>,
+    states: Seq<S::State>,
+    count: int,
+)
+    requires
+        is_real_run(step, instance, start, moves, states),
+        0 <= count <= moves.len(),
+    ensures
+        is_real_run(step, instance, start, moves.subrange(0, count), states.subrange(0, count)),
+{
+    let (first_moves, first_states) = (moves.subrange(0, count), states.subrange(0, count));
+    assert forall|at: int| 0 <= at < first_moves.len() implies {
+        let before = if at == 0 { start } else { first_states[at - 1] };
+        &&& step.gives(before, first_moves[at], #[trigger] first_states[at])
+        &&& is_among(step, instance, before, first_moves[at])
+    } by {
+        assert(first_moves[at] == moves[at]);
+        assert(first_states[at] == states[at]);
+        if at > 0 {
+            assert(first_states[at - 1] == states[at - 1]);
+        }
+    }
+}
+@*/
 
 /*@ } @*/
 
@@ -1220,7 +1279,8 @@ pub open spec fn report_is_so<S: ExploreStep>(
     &&& ending_is_so(step, instance, renamings, rule, report.ending, store, report.depth_reached, states)
     &&& never_enabled_is_so(step, instance, actions, report.never_enabled@, store, expanded)
     &&& never_taken_is_so(step, instance, branches, report.never_taken@, store, expanded)
-    &&& forall|at: int| 0 <= at < report.refused_sends@.len() ==> is_a_run_from_a_start(step, instance, #[trigger] report.refused_sends@[at].run.moves@)
+    &&& renamings_are_lawful(step, instance, renamings) ==> forall|at: int| 0 <= at < report.refused_sends@.len()
+        ==> is_a_run_from_a_start(step, instance, #[trigger] report.refused_sends@[at].run.moves@)
     &&& report.bounds.max_depth == limits.max_depth
     &&& report.bounds.max_states == limits.max_states
     &&& report.bounds.bytes_per_state == limits.bytes_per_state
@@ -1320,12 +1380,14 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         let mut refused_sends: Vec<RefusedSend<S::Move>> = Vec::new();
         let mut claim_false: Option<BrokenRun<S::Move>> = None;
         let mut so_far = RunSoFar::none();
+        /*@ proof { assert(so_far.replays(*self.step, *self.instance)); } @*/
         for refused in /*@ it: @*/ self.refused_sends.iter()
         /*@
             invariant
                 ending_is_so(*self.step, *self.instance, self.renamings.all@, rule, ending, self.store, self.depth, self.level_end),
                 ending == given || ending is CheckerDefect,
-                forall|at: int| 0 <= at < refused_sends@.len()
+                so_far.replays(*self.step, *self.instance),
+                renamings_are_lawful(*self.step, *self.instance, self.renamings.all@) ==> forall|at: int| 0 <= at < refused_sends@.len()
                     ==> is_a_run_from_a_start(*self.step, *self.instance, #[trigger] refused_sends@[at].run.moves@),
                 claim_false matches Some(run) ==> (
                     renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
@@ -1363,10 +1425,12 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                     });
                     /*@
                     proof {
-                        assert forall|at: int| 0 <= at < refused_sends@.len()
-                            implies is_a_run_from_a_start(*self.step, *self.instance, #[trigger] refused_sends@[at].run.moves@) by {
-                            if at < kept.len() {
-                                assert(refused_sends@[at] == kept[at]);
+                        if renamings_are_lawful(*self.step, *self.instance, self.renamings.all@) {
+                            assert forall|at: int| 0 <= at < refused_sends@.len()
+                                implies is_a_run_from_a_start(*self.step, *self.instance, #[trigger] refused_sends@[at].run.moves@) by {
+                                if at < kept.len() {
+                                    assert(refused_sends@[at] == kept[at]);
+                                }
                             }
                         }
                     }
@@ -1484,18 +1548,63 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     /// The real run to a stored state. The search stepped through canonical states, each renamed from
     /// what the step gave. So this works back to the moves that run without any renaming, from a start
     /// state as `start` gives it, and past the stored state to the move offered there as `then`, if any. What it shares
-    /// with the last run `so_far` went through, it reads from there. Nothing that calls this takes these moves for real:
-    /// each run goes through `replay` whole.
+    /// with the last run `so_far` went through, it reads from there, and each move it adds it replays through the step
+    /// from the real start, so `so_far` stays a real run. The run it gives is a copy of that one, and the move `then`.
     fn real_run(
         &self,
         index: u32,
         then: Option<u32>,
         so_far: &mut RunSoFar<S>,
-    ) -> Result<(usize, Vec<S::Move>), Defect> {
+    ) -> Result<(usize, Vec<S::Move>), Defect> /*@ named made @*/
+    /*@
+        requires
+            old(so_far).replays(*self.step, *self.instance),
+        ensures
+            final(so_far).replays(*self.step, *self.instance),
+            made matches Ok((start, moves)) ==> {
+                &&& start == final(so_far).start_place
+                &&& moves@.len() == final(so_far).moves@.len() + if then is Some { 1int } else { 0int }
+                &&& forall|at: int| 0 <= at < final(so_far).moves@.len()
+                    ==> vstd::pervasive::cloned(final(so_far).moves@[at], #[trigger] moves@[at])
+            },
+    @*/
+    {
+        let made = self.real_run_from(index, then, so_far);
+        // What it went through no longer lines up with its moves once a run went wrong part way.
+        if made.is_err() {
+            so_far.forget();
+        }
+        made
+    }
+
+    /// `real_run`, but for what it leaves of `so_far` when it goes wrong.
+    fn real_run_from(
+        &self,
+        index: u32,
+        then: Option<u32>,
+        so_far: &mut RunSoFar<S>,
+    ) -> Result<(usize, Vec<S::Move>), Defect> /*@ named made @*/
+    /*@
+        requires
+            old(so_far).replays(*self.step, *self.instance),
+        ensures
+            made is Ok ==> final(so_far).replays(*self.step, *self.instance),
+            made matches Ok((start, moves)) ==> {
+                &&& start == final(so_far).start_place
+                &&& moves@.len() == final(so_far).moves@.len() + if then is Some { 1int } else { 0int }
+                &&& forall|at: int| 0 <= at < final(so_far).moves@.len()
+                    ==> vstd::pervasive::cloned(final(so_far).moves@[at], #[trigger] moves@[at])
+            },
+    @*/
+    {
         let chain = self.chain_to(index)?;
         let mut shared = 0_usize;
         while shared < chain.len()
-        /*@ decreases chain@.len() - shared, @*/
+        /*@
+            invariant
+                so_far.replays(*self.step, *self.instance),
+            decreases chain@.len() - shared,
+        @*/
         {
             let (Some(here), Some(there)) = (chain.get(shared), so_far.chain.get(shared)) else {
                 break;
@@ -1508,7 +1617,24 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         so_far.chain.truncate(shared);
         so_far.read.truncate(shared);
         so_far.to_canonical.truncate(shared);
-        so_far.moves.truncate(shared.saturating_sub(1));
+        let keep = shared.saturating_sub(1);
+        /*@ let ghost (moves_before, states_before) = (so_far.moves@, so_far.replayed@); @*/
+        so_far.moves.truncate(keep);
+        so_far.replayed.truncate(keep);
+        /*@
+        proof {
+            if keep <= moves_before.len() {
+                first_of_a_real_run(
+                    *self.step,
+                    *self.instance,
+                    self.step.starts_at(*self.instance)[so_far.start_place as int],
+                    moves_before,
+                    states_before,
+                    keep as int,
+                );
+            }
+        }
+        @*/
         if shared == 0 {
             let Some(root) = chain.first() else {
                 return Err(Defect::StateNotStored);
@@ -1528,12 +1654,18 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             so_far.chain.push(*root);
             so_far.read.push(state);
             so_far.to_canonical.push(to_canonical);
+            /*@ proof { assert(so_far.moves@.len() == 0 && so_far.replayed@.len() == 0); } @*/
         }
         let mut offered = Vec::new();
         let mut taken = Taken::none_of(self.facts.branches.len());
+        let mut fresh: Vec<S::Move> = Vec::new();
         let mut place = so_far.chain.len();
         while place < chain.len()
-        /*@ decreases chain@.len() - place, @*/
+        /*@
+            invariant
+                so_far.replays(*self.step, *self.instance),
+            decreases chain@.len() - place,
+        @*/
         {
             let Some(next) = chain.get(place) else {
                 return Err(Defect::StateNotStored);
@@ -1546,7 +1678,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             };
             offered_moves(self.step, self.instance, state, &mut offered);
             let does_not_replay = Defect::DoesNotReplay {
-                move_number: count_of(so_far.moves.len()),
+                move_number: count_of(so_far.moves.len().saturating_add(fresh.len())),
             };
             let Some(one_move) = offered.get(place_of(ordinal)) else {
                 return Err(does_not_replay);
@@ -1557,13 +1689,14 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             };
             let next_to_canonical = to_canonical.then(self.renaming_to(&after, *next)?);
             let next_state = self.decode(*next)?;
-            so_far.moves.push(real_move);
+            fresh.push(real_move);
             so_far.chain.push(*next);
             so_far.read.push(next_state);
             so_far.to_canonical.push(next_to_canonical);
             place = place.wrapping_add(1);
         }
-        let mut moves = so_far.moves.clone();
+        // The last move's error comes before any of the replay's, as when the whole run replayed after it was made.
+        let mut last_move = None;
         if let Some(ordinal) = then {
             let (Some(state), Some(to_canonical)) = (so_far.read.last(), so_far.to_canonical.last()) else {
                 return Err(Defect::StateNotStored);
@@ -1571,10 +1704,49 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             offered_moves(self.step, self.instance, state, &mut offered);
             let Some(one_move) = offered.get(place_of(ordinal)) else {
                 return Err(Defect::DoesNotReplay {
-                    move_number: count_of(moves.len()),
+                    move_number: count_of(so_far.moves.len().saturating_add(fresh.len())),
                 });
             };
-            moves.push(self.step.rename_move(one_move, &to_canonical.inverse()));
+            last_move = Some(self.step.rename_move(one_move, &to_canonical.inverse()));
+        }
+        if !fresh.is_empty() {
+            let starts = self.step.start(self.instance);
+            let Some(start) = starts.get(so_far.start_place) else {
+                return Err(Defect::StateNotStored);
+            };
+            let from = match so_far.replayed.last() {
+                Some(state) => state,
+                None => start,
+            };
+            let mut replay_taken = Taken::none_of(self.facts.branches.len());
+            let mut later = match replay_taking(self.step, self.instance, from, fresh.as_slice(), &mut replay_taken) {
+                Ok(later) => later,
+                Err(Defect::DoesNotReplay { move_number }) => {
+                    return Err(Defect::DoesNotReplay {
+                        move_number: move_number.saturating_add(count_of(so_far.moves.len())),
+                    });
+                }
+                Err(defect) => return Err(defect),
+            };
+            /*@
+            proof {
+                runs_join(
+                    *self.step,
+                    *self.instance,
+                    self.step.starts_at(*self.instance)[so_far.start_place as int],
+                    so_far.moves@,
+                    so_far.replayed@,
+                    fresh@,
+                    later@,
+                );
+            }
+            @*/
+            so_far.moves.append(&mut fresh);
+            so_far.replayed.append(&mut later);
+        }
+        let mut moves = so_far.moves.clone();
+        if let Some(one_move) = last_move {
+            moves.push(one_move);
         }
         Ok((so_far.start_place, moves))
     }
@@ -1601,7 +1773,9 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         ensures
             run matches Ok(run) ==> breaks_it_from_some_start(*self.step, *self.instance, rule, run.moves@),
     @*/ {
-        let (start, moves) = self.real_run(index, None, &mut RunSoFar::none())?;
+        let mut so_far = RunSoFar::none();
+        /*@ proof { assert(so_far.replays(*self.step, *self.instance)); } @*/
+        let (start, moves) = self.real_run(index, None, &mut so_far)?;
         let mut taken = Taken::none_of(self.facts.branches.len());
         let start = run_that_breaks_the_rule(self.step, self.instance, rule, start, moves.as_slice(), &mut taken)?;
         let run = BrokenRun {
@@ -1617,11 +1791,18 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         Ok(run)
     }
 
-    /// The real run that ends in a refused send, once it has replayed and shown that.
+    /// The real run that ends in a refused send, once it has replayed and shown that. All but its last move are a copy
+    /// of `so_far`'s, which `real_run` replayed, so the run is real as a copy of a move is that move, which is what
+    /// `renamings_are_lawful` asks first, by Sesh's "3 yes" (decision 116): "the explorer shows a refused run as real by
+    /// `renamings_are_lawful`, so a shared prefix replays once, the same runs shown."
     fn refused_run(&self, index: u32, ordinal: u32, so_far: &mut RunSoFar<S>) -> Result<BrokenRun<S::Move>, Defect> /*@ named run @*/
     /*@
+        requires
+            old(so_far).replays(*self.step, *self.instance),
         ensures
-            run matches Ok(run) ==> is_a_run_from_a_start(*self.step, *self.instance, run.moves@),
+            final(so_far).replays(*self.step, *self.instance),
+            run matches Ok(run) ==> (renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
+                ==> is_a_run_from_a_start(*self.step, *self.instance, run.moves@)),
     @*/ {
         let (start, mut moves) = self.real_run(index, Some(ordinal), so_far)?;
         let starts = self.step.start(self.instance);
@@ -1635,8 +1816,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         /*@ let ghost starts_at = *start; @*/
         let mut last = moves.split_off(last_place);
         /*@ let ghost before = moves@; let ghost final_move = last@; @*/
-        let states = replay(self.step, self.instance, start, moves.as_slice())?;
-        let state = match states.last() {
+        let state = match so_far.replayed.last() {
             Some(state) => state,
             None => start,
         };
@@ -1653,10 +1833,20 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             assert(self.step.starts_at(*self.instance).contains(starts_at)) by {
                 assert(starts@[start_place_of as int] == starts_at);
             }
-            let later = at_the_last->Ok_0@;
-            runs_join(*self.step, *self.instance, starts_at, before, states@, final_move, later);
-            assert(moves@ =~= before + final_move);
-            assert(is_real_run(*self.step, *self.instance, starts_at, moves@, states@ + later));
+            if renamings_are_lawful(*self.step, *self.instance, self.renamings.all@) {
+                assert forall|one: int| 0 <= one < before.len() implies #[trigger] before[one] == so_far.moves@[one] by {
+                    assert(vstd::pervasive::cloned(so_far.moves@[one], before[one]));
+                    if before[one] != so_far.moves@[one] {
+                        assert(vstd::pervasive::strictly_cloned(so_far.moves@[one], before[one]));
+                        copy_is_the_move(*self.step, *self.instance, self.renamings.all@, so_far.moves@[one], before[one]);
+                    }
+                }
+                assert(before =~= so_far.moves@);
+                let later = at_the_last->Ok_0@;
+                runs_join(*self.step, *self.instance, starts_at, before, so_far.replayed@, final_move, later);
+                assert(moves@ =~= before + final_move);
+                assert(is_real_run(*self.step, *self.instance, starts_at, moves@, so_far.replayed@ + later));
+            }
         }
         @*/
         let start_bytes = match &so_far.start_bytes {
@@ -1671,7 +1861,15 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             start: start_bytes,
             moves,
         };
-        /*@ proof { assert(is_a_run_from_a_start(*self.step, *self.instance, run.moves@)) by { assert(is_real_run(*self.step, *self.instance, starts_at, run.moves@, states@ + at_the_last->Ok_0@)); } } @*/
+        /*@
+        proof {
+            if renamings_are_lawful(*self.step, *self.instance, self.renamings.all@) {
+                assert(is_a_run_from_a_start(*self.step, *self.instance, run.moves@)) by {
+                    assert(is_real_run(*self.step, *self.instance, starts_at, run.moves@, so_far.replayed@ + at_the_last->Ok_0@));
+                }
+            }
+        }
+        @*/
         Ok(run)
     }
 
