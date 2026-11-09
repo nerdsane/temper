@@ -125,6 +125,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-kernel/src/commit/delivery.rs`.
 - **Fixed:** 625316a3, as a bookkeeping commit about the move that sent the message, with the message's place in its `message_outcome`.
 
+## 34. A commit's row read its message outcome and its outside effects in the other order from how it wrote them
+
+- **Scenario:** `effect_key_is_stored_and_kept_on_every_attempt` seed 0, with 12 others of `every_asked_effect_reaches_the_door`'s unit and every scenario here, on the way to main.
+- **Found at:** 45f65740, a merge of main's outside effects into delivery that was never pushed.
+- **Wrong:** `CommitRecord::to_row` wrote the effects and then the outcome, and `from_row` read the outcome first, so a row with either read as "Malformed { reading: \"a byte\" }" and the log stopped there.
+- **Where:** our code, `crates/temper-kernel/src/commit.rs`.
+- **Fixed:** a167780b, reading them in the order they are written.
+
 ## 22. A rule that compared two rows whole refused every move once the clock had moved
 
 - **Scenario:** `a_quint_rule_compares_rows_by_their_fields` seed 1. First seen in 6 of 280 runs of private ports through the same path, on 3 apps, whose ids are in `work/`.
