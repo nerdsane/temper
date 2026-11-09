@@ -105,3 +105,6 @@ index-chain | check --size=chain --without=G-PREV-IN-READ | 45646 | R-1=holds R-
 index-chain | check --size=chain --without=G-SEALED-CHAIN | 45646 | R-1=holds R-2=holds R-3=holds R-4=holds R-5=holds R-6=holds F-1=holds F-2=holds T-3=holds X-1=FAILS T-0=FAILS T-1=holds T-2=FAILS W-retry=reached W-behind=reached W-unseen=reached W-relink=reached W-head=reached W-compact=reached W-erase=reached
 ../isolation | check 3 | 27538 | passes
 ../isolation | races 3 | 58 | as required
+entity-groups | check --size=default | 296 | what_the_step_made_is_reached_by_its_id=holds a_record_is_in_one_log=holds an_actor_holds_one_group=holds no_two_makings_give_one_id=holds a_message_lands_where_its_record_is=holds a_conflict_names_who_holds_the_value=holds a_child_moves=reached a_root_with_a_dot_has_a_child=reached a_conflict_is_named=reached
+entity-groups | check --size=small | 30 | what_the_step_made_is_reached_by_its_id=holds a_record_is_in_one_log=holds an_actor_holds_one_group=holds no_two_makings_give_one_id=holds a_message_lands_where_its_record_is=holds a_conflict_names_who_holds_the_value=holds a_child_moves=reached a_root_with_a_dot_has_a_child=reached a_conflict_is_named=not-reached
+entity-groups | races | 6 | as required
