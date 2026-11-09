@@ -1928,8 +1928,22 @@ fn names_in_type(ty: &Type) -> Vec<&Name> {
 
 /// The shape of the library's `Personal[a]`: a value that holds something, or the erased value, which holds nothing.
 fn is_personal(ty: &Type) -> bool {
-    let Type::Sum(variants) = ty else {
-        return false;
+    let variants = match ty {
+        Type::Sum(variants) => variants,
+        Type::Bool
+        | Type::Int
+        | Type::Text
+        | Type::Time
+        | Type::Milliseconds
+        | Type::Blob
+        | Type::Record(_)
+        | Type::List(_)
+        | Type::Set(_)
+        | Type::Map(..)
+        | Type::Id(_)
+        | Type::ForeignId(_)
+        | Type::User
+        | Type::Principal => return false,
     };
     let mut others = variants.iter().filter(|(name, _)| name.as_str() != ERASED_VALUE);
     let holds_something = others.next().is_some_and(|(_, payload)| payload.is_some());
