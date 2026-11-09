@@ -1,0 +1,131 @@
+bucket up on http://127.0.0.1:19733
+read EC key
+writing EC key
+read EC key
+writing EC key
+the node's start 1 ended after 2.83s: node: stopped: S3 startup conditional-write probe failed: Create was told Failed("deadline elapsed")
+node life 1 up in 4.38s, pid 4138122
+$ POST /tenants  # as platform body {}
+200 (0.13s) {"tenant":"eaca29d548843eae4646f3be4859ff31","log":"teaca29d548843eae4646f3be4859ff31-platform"}
+$ POST /tenants/eaca29d548843eae4646f3be4859ff31/issuers  # as platform body {"issuer":"https://site.shop.invalid/","audience":"shop","keys":[{"kid":"k1","crv":"P-256","x":"e863cd969e294923199f9413f00e6daac52b1bd8fdc3a2033257261ec25f778c","y":"233c12f5c006f475f33f6ae2381f5057963f781f56a5ba88f777efb512eeb06e"}],"signs_people_in":true}
+200 (2.82s) {"position":0}
+$ POST /apps  # as owner body {"readable_name":"spoke and chain"}
+200 (0.88s) {"app":"6f975a03c365100fee98037f396bc42","position":1}
+admission: admitted 9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575: /home/user/user-big-app/runs/r6/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575/1-1-6-0-3.verdict
+admission took 8.22s
+node life 2 up in 4.23s, pid 4139806
+$ POST /apps/6f975a03c365100fee98037f396bc42/bundles  # as owner, the file shop-no-rules.qnt
+200 (2.96s) {"bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","position":3,"nodes_confirmed":false}
+---- a customer
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha')/App.sign_up  # as owner body {"email":"asha@shop.invalid","name":"Asha"}
+503 (1.45s) {"code":"DispatchTransient"}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha')  # as owner 
+404 (0.28s) {"code":"no_such_record"}
+---- the same email again, under another id: the unique key
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha2')/App.sign_up  # as owner body {"email":"asha@shop.invalid","name":"Asha again"}
+409 (0.62s) {"code":"key_held","key":"email","refused_by":{"kind":"key_held","key":"email"},"would_pass":{"kind":"another_value_of_the_key"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the unique key email, whose value another record holds; another value of that key would pass. No decision would change this."}
+---- a customer by the key
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Customer(email='asha@shop.invalid')  # as owner 
+404 (0.10s) {"code":"undeclared_route","names":"GET /apps/6f975a03c365100fee98037f396bc42/tdata/Customer(email='asha@shop.invalid')"}
+---- a list
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Customer  # as owner 
+503 (0.75s) {"code":"list_not_served","names":"Customer"}
+---- a guard refuses, in its own words
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('blank')/App.sign_up  # as owner body {"email":"","name":"No email"}
+422 (0.18s) {"code":"guard","why":"A customer has an email.","refused_by":{"kind":"guard","action":"sign_up","sentence":"A customer has an email.","printed":"(input email != )"},"would_pass":{"kind":"another_state"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the guard of sign_up, which says: A customer has an email.; the record in a state where that holds would pass. No decision would change this."}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha')/App.settle  # as owner body {"amount":50}
+404 (0.19s) {"code":"no_such_record","refused_by":{"kind":"sources","action":"settle"},"would_pass":{"kind":"a_record_that_exists"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by where settle may start; a record that is there would pass. No decision would change this."}
+---- a bad input: a missing key, a wrong type, an extra key, a move that isn't
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('c3')/App.sign_up  # as owner body {"name":"No email key"}
+400 (0.19s) {"code":"bad_input","why":"InputRefusal { key: \"email\", reason: Missing }","refused_by":{"kind":"input","action":"sign_up","key":"email","problem":"missing"},"would_pass":{"kind":"input_its_schema_takes"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the input of sign_up at email: it was left out; input its schema takes would pass. No decision would change this."}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha')/App.owe  # as owner body {"amount":"lots"}
+400 (0.30s) {"code":"bad_input","why":"InputRefusal { key: \"amount\", reason: WrongType }","refused_by":{"kind":"input","action":"owe","key":"amount","problem":"wrong_type"},"would_pass":{"kind":"input_its_schema_takes"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the input of owe at amount: its value is not of the key's type; input its schema takes would pass. No decision would change this."}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha')/App.owe  # as owner body {"amount":5,"tip":1}
+400 (0.33s) {"code":"bad_input","why":"InputRefusal { key: \"tip\", reason: Undeclared }","refused_by":{"kind":"input","action":"owe","key":"tip","problem":"undeclared"},"would_pass":{"kind":"input_its_schema_takes"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the input of owe at tip: it declares no such key; input its schema takes would pass. No decision would change this."}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha')/App.no_such_move  # as owner body {}
+404 (0.46s) {"code":"undeclared_action","names":"no_such_move","refused_by":{"kind":"undeclared","action":"no_such_move"},"would_pass":{"kind":"nothing"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the app, which declares no no_such_move; nothing in this version would pass. No decision would change this."}
+---- a move on nothing, and a read of nothing
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('nobody')/App.owe  # as owner body {"amount":5}
+404 (0.22s) {"code":"no_such_record","refused_by":{"kind":"sources","action":"owe"},"would_pass":{"kind":"a_record_that_exists"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by where owe may start; a record that is there would pass. No decision would change this."}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('nobody')  # as owner 
+404 (0.29s) {"code":"no_such_record"}
+---- a move from the wrong status
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Part('brake')/App.list_part  # as owner body {"sku":"BRK-1","price":1200}
+503 (3.10s) {"code":"DispatchTransient"}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Part('brake')/App.receive  # as owner body {"count":3}
+404 (0.13s) {"code":"no_such_record","refused_by":{"kind":"sources","action":"receive"},"would_pass":{"kind":"a_record_that_exists"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by where receive may start; a record that is there would pass. No decision would change this."}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Part('brake')/App.discontinue  # as owner body {}
+404 (0.19s) {"code":"no_such_record","refused_by":{"kind":"sources","action":"discontinue"},"would_pass":{"kind":"a_record_that_exists"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by where discontinue may start; a record that is there would pass. No decision would change this."}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Part('brake')/App.receive  # as owner body {"count":3}
+404 (0.38s) {"code":"no_such_record","refused_by":{"kind":"sources","action":"receive"},"would_pass":{"kind":"a_record_that_exists"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by where receive may start; a record that is there would pass. No decision would change this."}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Part('brake')  # as owner 
+404 (0.38s) {"code":"no_such_record"}
+---- the same sku under another id
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Part('brake2')/App.list_part  # as owner body {"sku":"BRK-1","price":1300}
+409 (0.40s) {"code":"key_held","key":"sku","refused_by":{"kind":"key_held","key":"sku"},"would_pass":{"kind":"another_value_of_the_key"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the unique key sku, whose value another record holds; another value of that key would pass. No decision would change this."}
+---- stock, a mechanic, and a job whose accept sends a message to the part
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Part('chain')/App.list_part  # as owner body {"sku":"CHN-9","price":2500}
+503 (0.61s) {"code":"DispatchTransient"}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Part('chain')/App.receive  # as owner body {"count":2}
+404 (0.46s) {"code":"no_such_record","refused_by":{"kind":"sources","action":"receive"},"would_pass":{"kind":"a_record_that_exists"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by where receive may start; a record that is there would pass. No decision would change this."}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Mechanic('mo')/App.hire  # as owner body {"name":"Mo"}
+200 (0.33s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Mechanic-mo","position":0,"chain_head":"","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","mark":"recorded"}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Job('j1')/App.quote  # as owner body {"customer":"asha","part":"chain","mechanic":"mo","count":1,"labour":3000}
+200 (0.47s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Job-j1","position":0,"chain_head":"","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","mark":"recorded"}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Job('j1')/App.accept  # as owner body {}
+200 (0.34s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Job-j1","position":1,"chain_head":"","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","mark":"recorded"}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Job('j1')  # as owner 
+200 (1.80s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Job-j1","position":1,"chain_head":"620f46eab74ed4a139e7ca6b23e9422cfa2dbc994b407ed1f6889a5220f9150e","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","fields":{"part":"chain","count":1,"labour":3000,"status":"Reserving","created":1794248735282,"updated":1794248735664,"customer":"asha","mechanic":"mo","written_by":"0dff156927c8df28c98f8b974c49e0a58d66aa858a18836f4e081e49adfc4732","bench_mismatch":false}}
+---- five seconds on, what the message did
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Job('j1')  # as owner 
+200 (0.28s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Job-j1","position":1,"chain_head":"620f46eab74ed4a139e7ca6b23e9422cfa2dbc994b407ed1f6889a5220f9150e","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","fields":{"part":"chain","count":1,"labour":3000,"status":"Reserving","created":1794248735282,"updated":1794248735664,"customer":"asha","mechanic":"mo","written_by":"0dff156927c8df28c98f8b974c49e0a58d66aa858a18836f4e081e49adfc4732","bench_mismatch":false}}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Part('chain')  # as owner 
+404 (0.30s) {"code":"no_such_record"}
+---- an agent, a mechanic, no one
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Part('chain')/App.receive  # as agent body {"count":1}
+403 (0.47s) {"code":"not_allowed","refused_by":{"kind":"no_statement"},"would_pass":{"kind":"callers","who":[{"kind":"caller","name":"person","on_condition":false}]},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the app's policy, where no statement permits it; a person would pass. No decision would change this."}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Part('chain')/App.receive  # as mech body {"count":1}
+404 (0.31s) {"code":"no_such_record","refused_by":{"kind":"sources","action":"receive"},"would_pass":{"kind":"a_record_that_exists"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by where receive may start; a record that is there would pass. No decision would change this."}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Part('chain')  # as none 
+401 (0.27s) {"code":"no_credential"}
+---- the description, and what else an app may be asked
+$ GET /apps/6f975a03c365100fee98037f396bc42/$metadata  # as owner 
+200 (0.27s) <?xml version="1.0" encoding="utf-8"?><edmx:Edmx Version="4.01" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx"><edmx:DataServices><Schema Namespace="6f975a03c365100fee98037f396bc42" Alias="App" xmlns="http://docs.oasis-open.org/odata/ns/edm"><EntityType Name="Customer"><Key><PropertyRef Name="id"/></Key><Property Name="id" Type="Edm.String" Nullable="false"/><Property Name="status" Type="Edm.String"/><Property Name="email" Type="Edm.String"/><Property Name="name" Type="Edm.String"/><Property Name="jobs" Type="Edm.Decimal"/><Property Name="owed" Type="Edm.Decimal"/></EntityType><EntityType Name="Part"><Key><PropertyRef Name="id"/></Key><Property Name="id" Type="Edm.String" Nullable="false"/><Property Name="status" Type="Edm.String"/><Property Name="sku" Type="Edm.String"/><Property Name="stock" Type="Edm.Decimal"/><Property Name="price" Type="Edm.Decimal"/></EntityType><EntityType Name="Mechanic"><Key><PropertyRef Name="id"/></Key><Property Name="id" Type="Edm.String" Nullable="false"/><Property Name="status" Type="Edm.String"/><Property Name="name" Type="Edm.String"/><Property Name="bench_load" Type="Edm.Decimal"/></EntityType><EntityType Name="Job"><Key><PropertyRef Name="id"/></Key><Property Name="id" Type="Edm.String" Nullable="false"/><Property Name="status" Type="Edm.String"/><Property Name="customer" Type="Edm.String"/><Property Name="part" Type="Edm.String"/><Property Name="mechanic" Type="Edm.String"/><Property Name="count" Type="Edm.Decimal"/><Property Name="labour" Type="Edm.Decimal"/><Property Name="written_by" Type="Edm.String"/><Property Name="bench_mismatch" Type="Edm.Boolean"/></EntityType><EntityType Name="Invoice"><Key><PropertyRef Name="id"/></Key><Property Name="id" Type="Edm.String" Nullable="false"/><Property Name="status" Type="Edm.String"/><Property Name="job" Type="Edm.String"/><Property Name="customer" Type="Edm.String"/><Property Name="amount" Type="Edm.Decimal"/><Property Name="charge_ref" Type="Edm.String"/><Property Name="unsettled" Type="Edm.Boolean"/><Property Name="terms" Type="Edm.Int64"/></EntityType><Action Name="sign_up" IsBound="true"><Parameter Name="bindingParameter" Type="App.Customer"/><Parameter Name="email" Type="Edm.String"/><Parameter Name="name" Type="Edm.String"/></Action><Action Name="new_job" IsBound="true"><Parameter Name="bindingParameter" Type="App.Customer"/></Action><Action Name="owe" IsBound="true"><Parameter Name="bindingParameter" Type="App.Customer"/><Parameter Name="amount" Type="Edm.Decimal"/></Action><Action Name="settle" IsBound="true"><Parameter Name="bindingParameter" Type="App.Customer"/><Parameter Name="amount" Type="Edm.Decimal"/></Action><Action Name="close_account" IsBound="true"><Parameter Name="bindingParameter" Type="App.Customer"/></Action><Action Name="list_part" IsBound="true"><Parameter Name="bindingParameter" Type="App.Part"/><Parameter Name="price" Type="Edm.Decimal"/><Parameter Name="sku" Type="Edm.String"/></Action><Action Name="receive" IsBound="true"><Parameter Name="bindingParameter" Type="App.Part"/><Parameter Name="count" Type="Edm.Decimal"/></Action><Action Name="take" IsBound="true"><Parameter Name="bindingParameter" Type="App.Part"/><Parameter Name="count" Type="Edm.Decimal"/></Action><Action Name="put_back" IsBound="true"><Parameter Name="bindingParameter" Type="App.Part"/><Parameter Name="count" Type="Edm.Decimal"/></Action><Action Name="discontinue" IsBound="true"><Parameter Name="bindingParameter" Type="App.Part"/></Action><Action Name="hire" IsBound="true"><Parameter Name="bindingParameter" Type="App.Mechanic"/><Parameter Name="name" Type="Edm.String"/></Action><Action Name="clock_off" IsBound="true"><Parameter Name="bindingParameter" Type="App.Mechanic"/></Action><Action Name="clock_on" IsBound="true"><Parameter Name="bindingParameter" Type="App.Mechanic"/></Action><Action Name="take_job" IsBound="true"><Parameter Name="bindingParameter" Type="App.Mechanic"/></Action><Action Name="free_bench" IsBound="true"><Parameter Name="bindingParameter" Type="App.Mechanic"/></Action><Action Name="quote" IsBound="true"><Parameter Name="bindingParameter" Type="App.Job"/><Parameter Name="count" Type="Edm.Decimal"/><Parameter Name="customer" Type="Edm.String"/><Parameter Name="labour" Type="Edm.Decimal"/><Parameter Name="mechanic" Type="Edm.String"/><Parameter Name="part" Type="Edm.String"/></Action><Action Name="accept" IsBound="true"><Parameter Name="bindingParameter" Type="App.Job"/></Action><Action Name="decline" IsBound="true"><Parameter Name="bindingParameter" Type="App.Job"/></Action><Action Name="expire" IsBound="true"><Parameter Name="bindingParameter" Type="App.Job"/></Action><Action Name="to_bench" IsBound="true"><Parameter Name="bindingParameter" Type="App.Job"/></Action><Action Name="finish" IsBound="true"><Parameter Name="bindingParameter" Type="App.Job"/></Action><Action Name="raise_it" IsBound="true"><Parameter Name="bindingParameter" Type="App.Invoice"/><Parameter Name="amount" Type="Edm.Decimal"/><Parameter Name="customer" Type="Edm.String"/><Parameter Name="job" Type="Edm.String"/><Parameter Name="reference" Type="Edm.String"/><Parameter Name="terms" Type="Edm.Int64"/></Action><Action Name="charge" IsBound="true"><Parameter Name="bindingParameter" Type="App.Invoice"/></Action><Action Name="fall_due" IsBound="true"><Parameter Name="bindingParameter" Type="App.Invoice"/></Action><Action Name="write_off" IsBound="true"><Parameter Name="bindingParameter" Type="App.Invoice"/></Action><EntityContainer Name="Container"><EntitySet Name="Customer" EntityType="App.Customer"/><EntitySet Name="Part" EntityType="App.Part"/><EntitySet Name="Mechanic" EntityType="App.Mechanic"/><EntitySet Name="Job" EntityType="App.Job"/><EntitySet Name="Invoice" EntityType="App.Invoice"/></EntityContainer></Schema></edmx:DataServices></edmx:Edmx>
+$ GET /apps/6f975a03c365100fee98037f396bc42/$openapi  # as owner 
+404 (0.07s) {"code":"undeclared_route","names":"GET /apps/6f975a03c365100fee98037f396bc42/$openapi"}
+$ GET /status  # as owner 
+403 (0.16s) {"code":"not_allowed"}
+$ GET /status/6f975a03c365100fee98037f396bc42  # as owner 
+403 (0.31s) {"code":"not_allowed"}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Part('chain')/$history  # as owner 
+404 (0.23s) {"code":"no_such_record"}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Part('chain')/$offered  # as owner 
+503 (0.32s) {"code":"not_served_yet","names":"a record's offered moves"}
+$ GET /apps/6f975a03c365100fee98037f396bc42/$commits  # as owner 
+503 (0.33s) {"code":"not_served_yet","names":"a range of commits"}
+---- an invoice with terms of 3 seconds: its timer, and its message to the customer
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i1')/App.raise_it  # as owner body {"job":"j1","customer":"asha","amount":4200,"reference":"inv-1","terms":3000}
+200 (0.37s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i1","position":0,"chain_head":"","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","mark":"recorded"}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i1')  # as owner 
+200 (0.23s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i1","position":1,"chain_head":"0ba86fbf15aec5f35107bfbf109151b3f62d7b533f569dbe639b6eae4257a60e","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","fields":{"job":"j1","terms":3000,"amount":4200,"status":"Overdue","created":1794248748823,"updated":1794248751848,"customer":"asha","unsettled":false,"charge_ref":"inv-1"}}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha')  # as owner 
+404 (0.36s) {"code":"no_such_record"}
+---- the outside call
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i2')/App.raise_it  # as owner body {"job":"j1","customer":"asha","amount":1000,"reference":"inv-2","terms":3600000}
+200 (0.40s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i2","position":0,"chain_head":"","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","mark":"recorded"}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i2')/App.charge  # as owner body {}
+200 (0.77s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i2","position":1,"chain_head":"","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","mark":"recorded"}
+---- eight seconds on, and what the gateway heard: 0 requests
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i2')  # as owner 
+200 (0.27s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i2","position":1,"chain_head":"474ade8b43b9a0e7f146033c68cd8e844c42da1fe1961efd889c9540aef25deb","bundle":"9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575","fields":{"job":"j1","terms":3600000,"amount":1000,"status":"Charging","created":1794248758427,"updated":1794248759271,"customer":"asha","unsettled":false,"charge_ref":"inv-2"}}
+---- a second version of the app, over a deployed one
+$ POST /apps/6f975a03c365100fee98037f396bc42/bundles  # as owner, the file second.qnt
+422 (0.28s) {"code":"new_version_not_checked_yet"}
+---- what an operator may ask
+$ GET /status  # as platform 
+503 (0.21s) {"code":"unavailable"}
+$ GET /status/6f975a03c365100fee98037f396bc42  # as platform 
+503 (0.30s) {"code":"unavailable"}
+---- 40 mechanics, one by one, each with how long it took
+200:0.47 200:0.51 200:0.51 200:0.34 200:0.29 200:0.15 200:0.13 200:0.23 200:0.24 200:0.36 200:0.32 200:0.42 200:0.19 200:0.32 200:0.39 200:0.21 200:0.24 200:0.19 200:0.15 200:0.34 200:0.41 200:0.38 200:0.20 200:0.20 200:0.20 200:0.18 200:0.22 200:0.29 200:0.41 200:0.40 200:0.18 200:0.26 200:0.30 200:0.38 200:0.30 200:0.31 200:0.35 200:0.47 200:0.20 200:0.26 
+ 18:26:23 up 22:25,  0 user,  load average: 117.82, 136.47, 129.76

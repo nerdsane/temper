@@ -9,7 +9,7 @@
 # it, naming the tool, and with the pinned tools, on an app the loader takes, it gets past its first step and
 # writes the same bytes for the same bundle bytes at any path, under any environment, directory, load or number
 # of processors, under this release's key, its basis naming the tools' hashes, and it admits nothing while its
-# record names a step not run. A tool run for it sees no
+# record names a step not run but the vacuity and seed checks, and nothing whose record doesn't name that one (decision 115). A tool run for it sees no
 # environment, the hash holds the IR version, and this holds each version of the budget, the proof checker and
 # the Temper library with its hash, so a new hash under an old version fails. Exit 1 means a promise is broken and exit 2 means this could not run, as it can't where the pinned
 # tools are not, unless it already found one broken.
@@ -20,4 +20,7 @@ built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT
 # Exit 1 means a rule is broken, so a build that fails has to say something else.
 rustc --edition 2024 -C opt-level=2 -C debug-assertions=on --cap-lints allow -o "$built/structure" checks/admission-binary/structure.rs || exit 2
-"$built/structure" no-modes "$built"
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+mkdir -p "$libs" || exit 2
+"$built/structure" no-modes "$built" "$libs"

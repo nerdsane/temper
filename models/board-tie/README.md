@@ -6,6 +6,6 @@ It holds `only_an_admitted_bundle_deploys`, `a_deploy_commits_only_from_its_pare
 
 ## What it doesn't reach
 
-The rest of the board model isn't on `main`: the row, the drain, an older life and the barrier are on `work/deploy-board`. When they land this should go on to `temper_host::pointers`, with no node in memory: `Pointers::turn` is a function of a board and what `NodeFacts` says. `ControlReply::Waiting` says nothing of a deploy's answer here, since no node has adopted one on `main`.
+The rest of the board model: the row, the drain, an older life and the barrier are in `temper_host::pointers`, and this doesn't walk them. It should go on to them, with no node in memory: `Pointers::turn` is a function of a board and what `NodeFacts` says. A deploy's answer says `ControlReply::Waiting` here and nothing is asked of it, since no node stands under these rows.
 
 The model's numbering differs by one from the machine's: 0 is before anything in the model, and the machine's first row is at position 0.

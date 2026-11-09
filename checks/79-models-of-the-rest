@@ -8,8 +8,12 @@
 # Like checks/76-models-on-host-every-rule, this builds a copy of the models outside any tree, so a plant of one can be
 # caught at a plant's bench.
 #
-# models/board-tie then walks the board model against the real control actor, so a guard changed on either side fails: it stands
-# on code on main, which is what makes it the first of these that can. `docs/MODELS.md` says what's next.
+# Each tie checks/models-of-the-rest/walks.txt names then walks its model against the real code, so a guard changed on either side
+# fails: models/board-tie walks the board model against the real control actor, and each row there names another. A tie compiles
+# its model's own source beside the crates it walks, and each rule a row says it walks must be a rule of that model. The tie is
+# handed those rules, takes each out of the model in turn, and must find the model and the code apart without it, so a rule
+# named there is one the walk really holds the code to.
+# `docs/MODELS.md` says what each one reaches and what's next.
 #
 # checks/models-of-the-rest/ties.txt names which scenario holds the program to which rule, and a name there that no longer
 # stands fails too, so a tie can't go stale in silence.
@@ -30,6 +34,7 @@ from pathlib import Path
 
 RESULTS = Path("checks/models-of-the-rest/results.txt")
 TIES = Path("checks/models-of-the-rest/ties.txt")
+WALKS = Path("checks/models-of-the-rest/walks.txt")
 SCENARIOS = Path("scenarios")
 MODELS = Path("models/kernel/stateright")
 # A size that takes seconds on a quiet machine can take many times that on a busy one.
@@ -129,36 +134,54 @@ def judge_size(crate, arguments, pinned, results, copy, target):
     print(f"79-models-of-the-rest: {crate} {arguments}: {states} states, as {RESULTS} says", flush=True)
 
 
-def judge_board_tie(target):
-    """The board model's own source against the real control actor. It's built where it stands, since it needs the kernel's crates."""
-    built = subprocess.run(
-        ["cargo", "build", "--offline", "--locked", "-q", "--manifest-path", "models/board-tie/Cargo.toml"],
-        env=dict(os.environ, CARGO_TARGET_DIR=target),
-        capture_output=True,
-        text=True,
-    )
-    if built.returncode != 0:
-        stop(2, f"board-tie does not build:\n{built.stderr}")
-    try:
-        out = subprocess.run([Path(target) / "debug" / "board-tie", "walk"], capture_output=True, text=True, timeout=LIMIT_SECONDS)
-    except subprocess.TimeoutExpired:
-        stop(2, f"board-tie stopped at {LIMIT_SECONDS} s: no result")
-    print(out.stdout.strip(), flush=True)
-    if out.returncode != 0:
-        stop(out.returncode, "the board model and the real control actor differ")
+def rules_of(crate, copy, target, known):
+    """The names of a model's rules, by its own `rules` command."""
+    if crate not in known:
+        out = subprocess.run([build(crate, copy, target), "rules"], capture_output=True, text=True)
+        known[crate] = {line.split(" | ")[0] for line in out.stdout.splitlines()}
+    return known[crate]
 
 
-def judge_ties(copy, target):
+def judge_walks(copy, target, tie_target, known):
+    """Each tie's model's own source against the real code it names. Each is built where it stands, since it needs our crates."""
+    rows = [line for line in WALKS.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    if not rows:
+        stop(2, f"{WALKS} names no tie")
+    walked = 0
+    for row in rows:
+        tie, crate, named = [field.strip() for field in row.split("|")]
+        rules = named.split()
+        for rule in rules:
+            if rule not in rules_of(crate, copy, target, known):
+                stop(1, f"{WALKS}: {rule} is no rule of {crate}")
+        manifest = Path("models") / tie / "Cargo.toml"
+        package = re.search(r'^name = "(.*)"', manifest.read_text(), re.M)[1]
+        built = subprocess.run(
+            ["cargo", "build", "--offline", "--locked", "-q", "--manifest-path", str(manifest)],
+            env=dict(os.environ, CARGO_TARGET_DIR=tie_target),
+            capture_output=True,
+            text=True,
+        )
+        if built.returncode != 0:
+            stop(2, f"{tie} does not build:\n{built.stderr}")
+        try:
+            out = subprocess.run([Path(tie_target) / "debug" / package, "walk", *rules], capture_output=True, text=True, timeout=LIMIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            stop(2, f"{tie} stopped at {LIMIT_SECONDS} s: no result")
+        print(out.stdout.strip(), flush=True)
+        if out.returncode != 0:
+            stop(1 if out.returncode == 1 else 2, f"the {crate} model and the real code {tie} walks differ")
+        walked += len(rules)
+    print(f"79-models-of-the-rest: {walked} rules of {len(rows)} models walked against the real code", flush=True)
+
+
+def judge_ties(copy, target, known):
     """Each tie's rule is a rule of its model, and its scenario stands under scenarios/."""
     rows = [line for line in TIES.read_text().splitlines() if line.strip() and not line.startswith("#")]
     scenarios = {path.stem for path in SCENARIOS.rglob("*.rs")}
-    rules = {}
     for row in rows:
         crate, rule, scenario = [field.strip() for field in row.split("|")]
-        if crate not in rules:
-            out = subprocess.run([build(crate, copy, target), "rules"], capture_output=True, text=True)
-            rules[crate] = {line.split(" | ")[0] for line in out.stdout.splitlines()}
-        if rule not in rules[crate]:
+        if rule not in rules_of(crate, copy, target, known):
             stop(1, f"{TIES}: {rule} is no rule of {crate}")
         if scenario not in scenarios:
             stop(1, f"{TIES}: {scenario} is no scenario")
@@ -183,8 +206,9 @@ def main():
                 judge_races(crate, arguments, pinned, copy, target)
             else:
                 judge_size(crate, arguments, pinned, results, copy, target)
-        judge_ties(copy, target)
-    judge_board_tie(target + "-tie")
+        known = {}
+        judge_ties(copy, target, known)
+        judge_walks(copy, target, target + "-tie", known)
 
 
 try:
