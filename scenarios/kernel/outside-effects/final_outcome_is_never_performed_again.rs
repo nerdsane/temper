@@ -27,11 +27,12 @@ fn script(run: &mut Run) -> Going<()> {
     run.pass(REACHES_WITHIN_MS)?;
     run.restart_every_node()?;
     run.pass(IDLE_MS)?;
-    run.jump(IDLE_MS, IDLE_MS, |_| Ok(()))?;
+    run.jump(IDLE_MS, IDLE_MS)?;
     let again = run.heard_at(KEYED).len();
     holds(again == heard, || {
         format!("a call with a journaled outcome went out {} more times", again - heard)
     })?;
+    run.log_read_through("p1")?;
     let after = run.ledger.log("p1").len();
     holds(after == log, || {
         format!("a retry and a replay took a log of {log} commits to {after}")

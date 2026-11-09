@@ -20,6 +20,16 @@ const ANSWERS_AFTER_MS: u64 = 300_000;
 /// How long past its deadline, or past its answer, an attempt's end may take to commit.
 const SLACK_MS: i128 = 10_000;
 
+/// This app's own destinations, the 600 s one among them, pass the loader under a ceiling that holds them, so what
+/// the rest of this scenario runs is a real app.
+fn this_app_loads() -> Going<()> {
+    let ceilings = Ceilings {
+        destination_deadline: Milliseconds(LONG_MS),
+    };
+    let said = check_app(&app(), &ceilings);
+    holds(said.is_ok(), || format!("the loader says of this app: {said:?}"))
+}
+
 fn over_the_ceiling_is_refused() -> Going<()> {
     let ceilings = Ceilings {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
@@ -40,6 +50,7 @@ fn over_the_ceiling_is_refused() -> Going<()> {
 }
 
 fn script(run: &mut Run) -> Going<()> {
+    this_app_loads()?;
     over_the_ceiling_is_refused()?;
     let slow = Turn::AnswerAfter(ANSWERS_AFTER_MS, done_answer());
     run.script(LONG, &charge_target(), vec![slow.clone()]);

@@ -58,6 +58,9 @@ const ONE_MINUTE_MS: u64 = 60_000;
 const ONE_HOUR_MS: u64 = 3_600_000;
 /// How far a wait lets time pass before it looks again.
 const TICK_MS: u64 = 1_000;
+/// How long a wait looks every tick. Past this it looks every [`LONG_WAIT_MS`].
+const FINE_FOR_MS: u64 = 600_000;
+const LONG_WAIT_MS: u64 = 600_000;
 /// Long enough for any retry bound inside the 30-day window to have run out.
 pub const THIRTY_ONE_DAYS_MS: u64 = 31 * 24 * ONE_HOUR_MS;
 const PREFIX: &str = "/v1/";
@@ -655,6 +658,10 @@ pub struct Ledger {
     finished: BTreeSet<Vec<u8>>,
     touched: BTreeSet<String>,
     workload: Option<Workload>,
+    /// Each key any view of any log has asked, with the most attempts any such view has started. A view of a
+    /// tail that was lost counts too, and so does one whose node is gone: a send can't be judged by what a later
+    /// holder knows.
+    most_started: BTreeMap<String, usize>,
 }
 
 /// A seed's moves under faults, each on a record of its own.
@@ -678,6 +685,7 @@ impl Ledger {
             finished: BTreeSet::new(),
             touched: BTreeSet::new(),
             workload: None,
+            most_started: BTreeMap::new(),
         }
     }
 
@@ -698,28 +706,12 @@ impl Ledger {
         view.map(|((node, _), view)| (*node, view))
     }
 
-    /// The effects each log asks for and the most attempts any view of it has started. A view of a tail that was
-    /// lost counts too, since a send can't be judged by what a later holder knows.
-    fn most_started(&self) -> Result<BTreeMap<String, usize>, String> {
-        let mut most = BTreeMap::new();
-        for ((_, actor), view) in &self.views {
-            for fold in fold_effects(actor, &view.commits)? {
-                let started = most.entry(fold.asked.key).or_insert(0);
-                *started = fold.started.len().max(*started);
-            }
-        }
-        Ok(most)
-    }
-
     /// Only the holder that journaled a start sends its attempt, once, with its stored key, and only after that
     /// start is journaled (S-WORK-07). A query goes only where its destination declares one and not at most once
     /// (S-DOOR-12).
     fn every_request_heard_had_its_start(&self) -> Result<(), String> {
         let heard = self.outside.heard();
-        if heard.is_empty() {
-            return Ok(());
-        }
-        let most = self.most_started()?;
+        let most = &self.most_started;
         let mut sent: BTreeMap<&str, usize> = BTreeMap::new();
         for one in &heard {
             let Some(door) = DECLARED.iter().find(|door| address_of(door.name) == one.reached.ip()) else {
@@ -824,7 +816,10 @@ impl Scenario for Ledger {
                 continue;
             }
             if let Some(commits) = self.read(node, &actor)? {
-                fold_effects(&actor, &commits)?;
+                for fold in fold_effects(&actor, &commits)? {
+                    let started = self.most_started.entry(fold.asked.key).or_insert(0);
+                    *started = fold.started.len().max(*started);
+                }
                 let epoch = self.epochs.get(&at).copied().unwrap_or(0);
                 self.unread.remove(&at);
                 self.views.insert(at, View { epoch, commits });
@@ -948,7 +943,8 @@ impl Run {
         self.up().first().copied().unwrap_or(1)
     }
 
-    /// Time passes until this holds, a second at a time, or stops the script with what it was waiting for.
+    /// Time passes until this holds, a second at a time and past [`FINE_FOR_MS`] by long jumps, or stops the
+    /// script with what it was waiting for.
     pub fn pass_until(
         &mut self,
         most_ms: u64,
@@ -962,6 +958,12 @@ impl Run {
             }
             if left == 0 {
                 return Err(Stop::Said(format!("after {most_ms} ms: {}", waiting_for())));
+            }
+            let waited = most_ms - left;
+            if waited >= FINE_FOR_MS && left >= LONG_WAIT_MS {
+                left -= LONG_WAIT_MS;
+                self.jump(LONG_WAIT_MS, LONG_WAIT_MS)?;
+                continue;
             }
             let by = left.min(TICK_MS);
             left -= by;
@@ -977,16 +979,14 @@ impl Run {
         Ok(())
     }
 
-    /// A long stretch of simulated time, a jump of `by` at a time with the cluster's work done between them,
-    /// asking at each stop whether this stays true.
-    pub fn jump(&mut self, whole_ms: u64, by: u64, mut at_each: impl FnMut(&Self) -> Going<()>) -> Going<()> {
+    /// A long stretch of simulated time, a jump of `by` at a time, with half a minute's work done after each.
+    pub fn jump(&mut self, whole_ms: u64, by: u64) -> Going<()> {
         let mut left = whole_ms;
         while left > 0 {
             let this = left.min(by);
             left -= this;
             self.sim.apply(Step::Advance(this), &mut self.ledger)?;
             self.pass(ONE_MINUTE_MS / 2)?;
-            at_each(self)?;
         }
         Ok(())
     }
@@ -1124,7 +1124,8 @@ impl Run {
         self.pass_until(most_ms, said, move |run| run.heard_at(destination).len() >= times)
     }
 
-    fn log_read_through(&mut self, actor: &str) -> Going<()> {
+    /// Asks this actor for a read, so a holder has it loaded, and its newest view is its log as that holder has it.
+    pub fn log_read_through(&mut self, actor: &str) -> Going<()> {
         let read = ReadRequest {
             record: name("Payment"),
             id: OpaqueId::new(actor.to_owned()),
@@ -1213,7 +1214,7 @@ impl Run {
                 return self.holds_at_the_end();
             }
             waited += ONE_HOUR_MS;
-            self.jump(ONE_HOUR_MS, ONE_HOUR_MS, |_| Ok(()))?;
+            self.jump(ONE_HOUR_MS, ONE_HOUR_MS)?;
         }
     }
 
