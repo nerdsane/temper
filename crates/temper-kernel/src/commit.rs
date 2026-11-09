@@ -1520,6 +1520,8 @@ impl MoveMachine {
         stored.fired = fired.cloned();
         stored.caused_by = caused_by;
         match self.decide(request, cause, &stored.commit_time, &log) {
+            // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
+            Err(reason) if cause == Cause::Request => return Ok((MoveReply::Refused { reason }, decided_on)),
             Err(reason) => stored.refused = Some(reason),
             Ok(moved) => {
                 let changes = timer_changes(moved.follow_ons())
