@@ -4,7 +4,7 @@
 # one actor's log, whatever that actor's history, its other records or its app's other actors come to, with the
 # runtime's restore of that actor's database shown apart. An idle actor causes nothing, loaded or not, and an idle
 # cluster's lease renewals stay within their budget and grow with nothing. A due actor is found with no record read. An
-# actor with work pending stays loaded and then goes. A machine keeps none of what it touched.
+# actor with work pending stays loaded and then goes. A machine keeps none of what it touched, and its start writes nothing.
 # What it can't measure yet, it prints as not yet. Exit 1 means a budget is broken, and exit 2 means this could not run.
 # covers = ["S-CLUSTER-06", "B-06", "B-07"]
 # route = "budget"

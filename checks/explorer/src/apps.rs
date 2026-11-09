@@ -607,7 +607,7 @@ pub fn calls_out(all_paths: bool) -> App {
             ),
             asks(
                 "ask_grant",
-                FollowOn::Grant(GrantChange {
+                FollowOn::Grant(Box::new(GrantChange {
                     gives: true,
                     holder: truth(true),
                     what: Grantable::Ownership,
@@ -615,7 +615,7 @@ pub fn calls_out(all_paths: bool) -> App {
                     expiry: None,
                     budget: None,
                     paths: paths(),
-                }),
+                })),
             ),
         ],
         vec![rule(
@@ -1005,7 +1005,7 @@ pub fn answers_by_cause() -> App {
             ),
             asks(
                 "ask_grant",
-                FollowOn::Grant(GrantChange {
+                FollowOn::Grant(Box::new(GrantChange {
                     gives: true,
                     holder: truth(true),
                     what: Grantable::Ownership,
@@ -1013,7 +1013,7 @@ pub fn answers_by_cause() -> App {
                     expiry: None,
                     budget: None,
                     paths: on_answer("settle_grant"),
-                }),
+                })),
             ),
         ],
         vec![cross("jobs_are_jobs", over_rows(BindOp::ForAll, "Job", "j", truth(true)))],

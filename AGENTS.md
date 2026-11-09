@@ -36,6 +36,20 @@ DST is the TigerBeetle VOPR and FoundationDB standard:
 
 It is not unit tests, mocks of kernel components, a second scheduler or a test-only reimplementation of any logic, integration tests against real services, end-to-end tests of a deployment, a seeded Tokio test, or faults returned as errors and switched off before a restart. v1's simulator made exactly these mistakes. Don't repeat them.
 
+## The pathologies, which keep coming back
+
+Sesh has had to ask about these again and again: "i wanna make sure we dont slip into parallel implementations, mocks, integrations tests that mascarade as DST". Each has already happened here, so read this before you write a scenario or touch the simulator. A reviewer reads every unit for them. If you catch yourself doing one, stop.
+
+- **A parallel implementation.** Logic only the simulator or a test has. An executor in the simulator hearing what the real one doesn't. Conformance logic that lives in the harness. If a real node doesn't run it, it proves nothing about a real node.
+- **A mock or stand-in.** Anything fake above the I/O boundary. Constants standing in for a real actor. A flag standing in for a deploy. An unfinished body that stays once its builder has gone.
+- **An integration test called DST.** A scenario drawing no faults. Faults off during recovery. A run outside a node's real mode. Asking through a path that draws no faults. A fault filtered out for a reason that no longer holds, or with no reason.
+- **A scenario that can't fail.** One that passes with its behaviour removed. A floor lowered to fit a bad seed: make the workload do more, or find out why it did less. Reading a view where the real log is the truth.
+- **A fabricated fault.** An error made up in the harness instead of coming from the simulated disk, network or clock.
+- **The world leaking in.** A clock, thread or random source outside the seam. `47-determinism` and the determinism linter (`vendor/temperd/determinism`) refuse these. A lint you'd have to quiet is telling you something.
+- **A check made easier.** Widening an allow list, renaming to get past a word, or matching a check's text by luck. Calling it a correction doesn't change that: leave it red and say what line it needs, for Sesh.
+
+Correct first, then fast. A speedup never changes a verdict.
+
 ## What counts
 
 `temper-v2 status` computes one row per SPEC ID from git and the results at main's last green gate; `status --json` is the same as data. No report moves it. A row is met only under the rule in `docs/VERIFICATION.md`. `promises/ids.txt` and `promises/routes.txt` are generated from SPEC with `temper-v2 ids` and `temper-v2 ids --routes`, `promises/must-have.txt` lists the must-have IDs, `promises/extra.txt` lists rows SPEC does not hold yet, and `promises/held.txt` lists rows that can't count yet and why.

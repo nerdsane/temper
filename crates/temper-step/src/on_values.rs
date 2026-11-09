@@ -109,15 +109,6 @@ fn wrong_type<T>(operation: &'static str) -> Step<T> /*@ named made @*/
     Err(StepError::WrongType { operation })
 }
 
-/// What integer arithmetic stops on is its own result not being one form of a number, which it never
-/// is. A stop is still what comes of it, as of any value that is not what it should be.
-fn from_input_error(error: InputError) -> StepError {
-    match error {
-        InputError::Limit(reached) => StepError::Limit(reached),
-        InputError::Malformed { reading } => StepError::WrongType { operation: reading },
-    }
-}
-
 fn truth(value: bool) -> Value /*@ named made @*/
 /*@ ensures made == Value::Bool(value), @*/
 {
@@ -266,7 +257,7 @@ fn number_or_stop(number: Result<Int, InputError>, is_milliseconds: bool) -> Ste
 {
     match number {
         Ok(number) => number_of_kind(number, is_milliseconds),
-        Err(error) => Err(from_input_error(error)),
+        Err(_) => wrong_type("a number"),
     }
 }
 
@@ -342,7 +333,7 @@ fn divided(one: &Value, two: &Value, operation: &'static str) -> Step<(Int, Int,
     match integers::divide(first, second) {
         Ok(Some((quotient, remainder))) => Ok((quotient, remainder, kind)),
         Ok(None) => Err(StepError::DivideByZero),
-        Err(error) => Err(from_input_error(error)),
+        Err(_) => wrong_type(operation),
     }
 }
 
@@ -457,7 +448,7 @@ fn later_by(time: &Value, count: &Value) -> Step<Value> /*@ named made @*/
     }
     match integers::add(&moment.0, count) {
         Ok(later) => Ok(Value::Time(Time(later))),
-        Err(error) => Err(from_input_error(error)),
+        Err(_) => wrong_type("a time plus milliseconds"),
     }
 }
 
@@ -489,7 +480,7 @@ fn time_apart(one: &Value, two: &Value) -> Step<Value> /*@ named made @*/
     };
     match integers::subtract(later, earlier) {
         Ok(between) => Ok(Value::Milliseconds(between)),
-        Err(error) => Err(from_input_error(error)),
+        Err(_) => wrong_type("the time between two times"),
     }
 }
 
@@ -990,13 +981,22 @@ fn same_form(over: &Value, items: Vec<Value>) -> Value {
     }
 }
 
+/// What integer arithmetic stops on is its own result not being one form of a number, which it never
+/// is. A stop is still what comes of it, as of any value that is not what it should be.
+fn or_stop<T>(result: Result<T, InputError>) -> Step<T> {
+    result.map_err(|error| match error {
+        InputError::Limit(reached) => StepError::Limit(reached),
+        InputError::Malformed { reading } => StepError::WrongType { operation: reading },
+    })
+}
+
 fn stamp_name(which: Stamp) -> Step<Name> {
     let [created, updated] = STAMP_NAMES;
     let text = match which {
         Stamp::Created => created,
         Stamp::Updated => updated,
     };
-    Name::parse(text).map_err(from_input_error)
+    or_stop(Name::parse(text))
 }
 
 fn plain_text(value: &Value) -> String {
