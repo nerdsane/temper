@@ -318,7 +318,7 @@ pub fn transfer(order: &str) -> Vec<u8> {
 
 /// What the kernel's one way of making a child's id makes of this order's id and `a`.
 pub fn line_of(order: &str) -> String {
-    format!("{}:{order}a", order.len())
+    format!("{order}.a")
 }
 
 /// Who reads the history of which record, and the actor that holds it.

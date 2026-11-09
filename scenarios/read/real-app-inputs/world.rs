@@ -20,6 +20,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, POLICY_WORK, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
+use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveTable, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::ReadRequest;
@@ -343,12 +344,12 @@ module earlier {
 "#;
 
 /// A spec's whole text, its marked part written by the real generator.
-fn written(spec: &str) -> String {
+pub(super) fn written(spec: &str) -> String {
     generate_marked_part(spec).expect("a spec here is one the generator takes")
 }
 
 /// A spec, through the one loader.
-fn loaded(text: &str) -> App {
+pub(super) fn loaded(text: &str) -> App {
     let files = [BundleFile {
         path: "spec.qnt".to_owned(),
         text: text.to_owned(),
@@ -734,7 +735,12 @@ impl Shell {
             let Some(record) = app.record(&written.record) else {
                 continue;
             };
-            let own_actor = format!("{}-{}", written.record.as_str(), written.id.as_str());
+            let own_actor = actor_of_a_written_record(app, &written.record, written.id.as_str()).ok_or_else(|| {
+                format!(
+                    "{here}: it wrote {} under an id that names no parent",
+                    written.id.as_str()
+                )
+            })?;
             if !actor.ends_with(&own_actor) {
                 return Err(format!("{here}: it wrote {own_actor}, which is another actor's"));
             }
@@ -752,6 +758,17 @@ impl Shell {
         }
         Ok(())
     }
+}
+
+/// The actor a record's id names, read here and not asked of the kernel: a child's own part comes off the right of its id for
+/// each parent its type declares, and what is left names the root's actor.
+fn actor_of_a_written_record(app: &App, record: &Name, id: &str) -> Option<String> {
+    let (mut set, mut id) = (record, id);
+    while let Some(parent) = app.record(set).and_then(|declared| declared.parent.as_ref()) {
+        id = id.rsplit_once('.')?.0;
+        set = parent;
+    }
+    Some(name_at_the_door(set, id))
 }
 
 impl Scenario for Shell {
@@ -1165,6 +1182,18 @@ impl<N: MakesMachine> World<N> {
         Ok(app)
     }
 
+    /// This program serves this bundle's IR, as `temper-serve` hands it what a verdict holds.
+    pub fn holds_ir(&mut self, bundle: &str, app: App) {
+        self.shell.api.hold(&bundle_hash(bundle.as_bytes()), app, None);
+    }
+
+    /// As long as a lease and a silent peer's keepalive take to pass, with every node up.
+    pub fn time_passes(&mut self) -> Result<(), Stop> {
+        let up = self.up();
+        self.sim.pass(LEASE_PASSED_MS, &up, &mut self.shell)?;
+        Ok(())
+    }
+
     /// The rest of the run, under the seed's faults, then with them over and everything still out answered.
     pub fn under_faults(&mut self, work: Vec<Work>) -> Result<(), Stop> {
         self.shell.work = work.into();
@@ -1188,7 +1217,7 @@ pub fn ran_on_versions(seed: u64, script: impl FnOnce(&mut World<VersionsNode>) 
     ran_on(seed, None, script)
 }
 
-fn ran_on<N: MakesMachine>(
+pub(super) fn ran_on<N: MakesMachine>(
     seed: u64,
     declared: Option<&'static App>,
     script: impl FnOnce(&mut World<N>) -> Result<(), Stop>,
