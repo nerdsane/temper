@@ -413,6 +413,22 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `told_on_nothing` in `crates/temper-kernel/src/commit.rs`.
 - **Fixed:** c4647466: a reply that names claims goes to the actor, as any move that would write does.
 
+## 68. A handler between a turn and its row was in no drain
+
+- **Scenario:** `a_handler_between_a_turn_and_its_row_is_in_the_drain` seed 0. The board model's `open_work_is_read_after_the_row_moves` found it first, in 26 steps, as its F-1.
+- **Found at:** a4b10207.
+- **Wrong:** `OnNode::adopt` read what was open and returned the row's `Put`, and whatever drives the node does that after the turn. A handler starting between read the old row and was in no drain, so the barrier could pass with its move still to land under the old bundle, which S-CLUSTER-01 forbids.
+- **Where:** our code, `crates/temper-host/src/pointers.rs`.
+- **Fixed:** this push. The row moves on one turn, what is open is read on the next, and no answer passes before that.
+
+## 69. An actor that started after a deploy read moves by the bundle it was started with
+
+- **Scenario:** `a_repeat_is_read_as_it_was_sent`, seeds 0 to 3. The later version said `says` is a number, and a move of text was refused because `place` was missing, which only the earlier version asks for.
+- **Found at:** 911f78ce, once main's merge had a real deploy reach it. All three nodes had the later bundle's pointer row.
+- **Wrong:** a start follows the pointer before `recovered`, and `MachineFrom`'s `recovered` loads the table its host was started with (`load_bundle`). So the table went back to the earlier one while `serving` still named the later bundle.
+- **Where:** our code, `MoveMachine::serve_under` in `crates/temper-kernel/src/commit.rs`.
+- **Fixed:** dd406550. A machine that has taken another table no longer loads at its start what its host was started with.
+
 # Part 2: bugs in the DST harness itself
 
 ## 66. The scenarios of unique keys and of the route never went through a node's door
@@ -430,6 +446,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** a real file system refuses a name past 255 bytes with `File name too long`, and `simdisk` takes any name, so no scenario can reach what a long record id does to a node.
 - **Where:** the simulator's disk, `vendor/temperd/crates/simdisk`.
 - **Fixed:** open.
+
+## 67. The simulator's driver ran no handler between a node's turn and its work
+
+- **Scenario:** `a_handler_between_a_turn_and_its_row_is_in_the_drain`, with finding 68.
+- **Found at:** the board model's F-1, `models/kernel/stateright/board`, on `work/deploy-board` at 33a9ffb9. No scenario could.
+- **Wrong:** `node_turns_while_any_works` applied a turn's work at once, with no handler between. A real node's driver is a thread of its own (`temper-serve`'s `keep_running`), and its board a call away, so a handler can start there. So a rule that rests on a turn and its work being one step held only here. It also let two asks of a pointer be out at once, which `temper-serve` can't, and that is the model's F-2.
+- **Where:** the simulator.
+- **Fixed:** this push. When a turn would move a row, the node's executor goes on for what the seed draws, and `Sim::when_a_row_moves` holds a script's request for that moment. An ask's reply now says what it is from before, so two out can't clear what the node wants.
 
 ## 11. The simulator's wake hid finding 1
 
