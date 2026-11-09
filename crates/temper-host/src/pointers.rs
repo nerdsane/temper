@@ -31,6 +31,8 @@ use temper_kernel::{MachineError, Row};
 
 /// How long a node waits to ask for a pointer again, when asking failed.
 const ASK_AGAIN_MS: u64 = 1_000;
+/// How long a node waits for a reply to its asking before it asks again. A late reply still counts.
+const ASK_LASTS_MS: u64 = 30_000;
 /// How long a background pass waits after a deploy, so the deploy's own answer goes first.
 const PASS_AFTER_MS: u64 = 30_000;
 
@@ -117,7 +119,10 @@ struct OnNode {
     adopted: Option<u64>,
     /// The latest position this node has heard it must adopt.
     wants: Option<u64>,
-    asking: bool,
+    /// When its asking for the pointer began, while it is out.
+    asking_since_ms: Option<u64>,
+    /// It heard what it wants while it was asking, so that reply may be from before it.
+    heard_while_asking: bool,
     ask_again_ms: u64,
     older: BTreeMap<String, Older>,
     /// No older life's write can still land for this app.
@@ -155,6 +160,7 @@ impl Pointers {
                 let position = position_on_board(value).unwrap_or_default();
                 let on = self.apps.entry(app.to_owned()).or_default();
                 on.wants = on.wants.max(Some(position));
+                on.heard_while_asking = on.asking_since_ms.is_some();
             } else if let Some(app) = app_of(key, b"counts/") {
                 self.settle_older_life(app, facts, &mut work);
             } else if let Some(app) = app_of(key, b"pass/") {
@@ -164,7 +170,7 @@ impl Pointers {
                     on.pass_of = Some(deploy);
                     on.pass = Some(Pass {
                         deploy,
-                        due_ms: facts.now_ms() + PASS_AFTER_MS,
+                        due_ms: facts.now_ms().saturating_add(PASS_AFTER_MS),
                         left: None,
                         asking: false,
                     });
@@ -193,13 +199,18 @@ impl Pointers {
         match asked {
             Asked::Pointer { app } => {
                 let on = self.apps.entry(app.clone()).or_default();
-                on.asking = false;
+                on.asking_since_ms = None;
                 let read = reply.map(ControlReply::from_bytes).transpose()?;
                 let (Some(body), Some(ControlReply::Pointer { position, .. })) = (reply, read) else {
-                    on.ask_again_ms = facts.now_ms() + ASK_AGAIN_MS;
+                    on.ask_again_ms = facts.now_ms().saturating_add(ASK_AGAIN_MS);
                     return Ok(());
                 };
                 on.adopt(&app, body, position, board, facts, work);
+                // A position still ahead of a read begun after it was heard was never committed, so nothing is owed.
+                if !on.heard_while_asking && on.wants > on.adopted {
+                    on.wants = None;
+                }
+                on.heard_while_asking = false;
             }
             Asked::Conversion { app } => {
                 let on = self.apps.entry(app).or_default();

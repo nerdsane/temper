@@ -1186,9 +1186,12 @@ impl MoveMachine {
 
     /// Each record a converter of this bundle takes, as it maps it, by the bundle the record was last written under.
     fn conversions(&self, log: &LogSoFar, now: &Time) -> Result<Vec<WrittenRecord>, MachineError> {
+        let mut converted = Vec::new();
+        if log.written_under.is_empty() {
+            return Ok(converted);
+        }
         let app = self.table.app();
         let platform = kernel_request(String::new(), Vec::new())?.principal;
-        let mut converted = Vec::new();
         for ((record, id), bundle) in &log.written_under {
             let takes = |one: &&Converter| one.record == *record && one.from_version == bundle.as_bytes();
             let Some(converter) = app.converters.iter().find(takes) else {
@@ -1410,7 +1413,7 @@ impl MoveMachine {
         let log = LogSoFar::read(self.table.app(), txn)?;
         if let KernelCause::Conversion { .. } = asked.cause {
             let log = self.converted_first(log, txn)?;
-            return Ok(MoveReply::of_commit(log.next_position, None));
+            return Ok(MoveReply::of_commit(log.last_position().unwrap_or_default(), None));
         }
         let stored = Stored::at(log.commit_time(txn.now()), log.next_due());
         let request = kernel_request(String::new(), Vec::new())?;
