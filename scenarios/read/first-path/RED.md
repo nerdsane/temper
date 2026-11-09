@@ -53,6 +53,6 @@ What a refused caller reads, on the routes (S-POLICY-06). At the commit below a 
 scenario=a_route_says_what_a_refusal_says seed=1 commit=35a9a2182798cfc4b90adffb58a5ee7268d64f3b assertion=a move from a status its action does not start from should say "refused_by": and says {"code":"wrong_status"}
 scenario=history_route_walks_a_records_pages seed=0 commit=0fbc72c5a9bbe8ce094ab56a005a85fab2126bee assertion=a history of a record no move made should have been refused as no_such_record, and got 503 {"code":"not_served_yet","names":"a record's history"}
 
-Main's code as it stood, finding 55, through the production API: an agent no statement names asks about a move on a closed note and hears `wrong_status`. `docs/DST-STRENGTH.md`, "The door round". Through `ws-run`, on seed 1.
+Main's code as it stood, finding 60, through the production API: an agent no statement names asks about a move on a closed note and hears `wrong_status`. `docs/DST-STRENGTH.md`, "The door round". Through `ws-run`, on seed 1.
 
 scenario=a_caller_no_statement_permits_reaches_nothing seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=an ask about amend on closed-one from an agent no statement names heard {"caller":"8457c15a4cb033693026816a29468b0e0fdbc06cc9ae10ca1fdd0613ebd9db36","answers":[{"set":"Note","id":"closed-one","action":"amend","allowed":false,"position":1,"refusal":{"code":"wrong_status"}}]}

@@ -323,7 +323,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: what `vendor/temperd/crates/runtime/src/node.rs` starts a node on.
 - **Fixed:** this push. `Config::waits_for_its_lease`, on in `Config::of_a_node`, holds what comes in until the node has its lease, as the seam does. It leaves the seam off on a real node, whose runtime answers no `PointerWanted`, and it is one line to take back if the lead turns the seam on there.
 
-## 55. An ask about a move told a caller no statement permits what state a record is in
+## 60. An ask about a move told a caller no statement permits what state a record is in
 
 - **Scenario:** `an_ask_hears_what_its_move_would` seed 1, and `a_caller_no_statement_permits_reaches_nothing` seed 1 through the production API.
 - **Found at:** 16987a98, the door's landing, and on main since.
@@ -331,7 +331,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** f5c3d695e: an ask hears what the door says its own move would.
 
-## 56. A node's door decided a first move with no policy door
+## 61. A node's door decided a first move with no policy door
 
 - **Scenario:** `an_ask_at_a_nodes_door_is_its_statements_to_answer` seed 1, `a_guard_at_a_nodes_door_says_nothing_to_a_stranger` seed 1.
 - **Found at:** 16987a98. Finding 44's fix sent a move on to its actor and left the rest.
@@ -339,7 +339,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** f5c3d695e: a node's door hands its machine the door that actor's machine would be handed. `docs/NOT-WIRED.md` said it had no handle to make one from, and `running` is that handle. Every scenario passes with it on two seeds. It costs one policy door per cold request on an actor with no files.
 
-## 57. A machine no host had handed a door read every field to anyone
+## 62. A machine no host had handed a door read every field to anyone
 
 - **Scenario:** `a_machine_no_one_handed_a_door_reads_nothing` seed 1.
 - **Found at:** 16987a98.
