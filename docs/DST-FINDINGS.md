@@ -238,7 +238,7 @@ This record starts from what was written down by 9 November, so some details are
 ## 46. A real caller's path made a second record of one id
 
 - **Scenario:** `a_path_names_the_record_it_moves` seed 1, by a real caller's path, and `a_move_names_a_record_of_its_actor` seed 1, by a raw move. Both are on the local branch `dev/dst-strength-held`, since they can only fail until this is fixed.
-- **Found at:** the second round of wrong changes in `docs/DST-STRENGTH.md`. Both still failed at d9dd4914, which is that branch with main merged in at 6c11ece0.
+- **Found at:** the second round of wrong changes in `docs/DST-STRENGTH.md`. Both still failed at 93e20fba, which is that branch with main merged in at c8c61c76. There the machine holds a granted move to its actor's names, and a move with no grant still isn't.
 - **Wrong:** S-COMMIT-04 says a record commits in the actor its id names, and a path's set is part of that name. With `Note('n1')` already made, `POST /apps/<id>/tdata/Elsewhere('n1')/App.write` answers `recorded` at `...-Elsewhere-n1`, and there are two notes `n1`. The route doesn't read its set against the action's record, and the machine doesn't read a move's record against its actor.
 - **Shown:** `a path naming a set no app declares made a second note n1`, and `a move naming a record of no actor here committed`.
 - **Not shown:** what a second record does to a read of the first, or to anything that reads across a set. No scenario on main asks this.
