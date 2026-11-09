@@ -185629,7 +185629,7 @@ index 807372b..c569555 100644
 --- a/crates/temper-host/src/lib.rs
 +++ b/crates/temper-host/src/lib.rs
 @@ -4,6 +4,7 @@
- 
+ pub mod door;
  pub mod node;
  pub mod scope;
 +mod bloat;
