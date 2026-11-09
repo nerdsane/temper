@@ -22,7 +22,7 @@ The one rule most of this code protects: while an actor has a timer, the bucket 
 6. A node loads the actor. At or after the deadline, the library runs the timer when the handler slot is free, with the row chosen by a query in the transaction.
 7. The handler succeeds, and its commit deletes the row. An entry no longer needed goes on that run's ticket and is deleted after the ticket's check passes.
 
-Three library runs take the handler slot and run no author code. `Retry` follows a failed firing, spends a retry and moves the deadline by a backoff of 2 s doubling to 2 min, or deletes the row and records nothing. `Reconcile` stores a new entry when the current one woke the actor early. `Cleanup` retires an entry that is not the current one. These three go ahead of messages and timers and take no turn. A due timer and a waiting message take turns.
+Three library runs take the handler slot and run no author code. `Retry` follows a failed firing, spends a retry and moves the deadline by a backoff of 2 s doubling to 2 min, or marks the row as given up and leaves a row naming the timer, and the next run of it is the actor's `on_give_up`. `Reconcile` stores a new entry when the current one woke the actor early. `Cleanup` retires an entry that is not the current one. These three go ahead of messages and timers and take no turn. A due timer and a waiting message take turns.
 
 The scanner holds `wake/scanner.json`, renewed every 20 s and expiring after 60 s. Every node reads it every 20 s, and the first to find it expired wins with a conditional write. Two scanners at once send duplicate wakes, which do no harm.
 
@@ -170,9 +170,8 @@ The same person chose the bugs and wrote the tests, so these rates are not an es
 
 ## Limits
 
-- **Step 9 is open:** Messaging does not exist. In the simulator a test step carries each wake, and on real threads a wake loops back inside one node. No real run has crossed nodes, and timers cannot ship before this.
-- **Placement:** on real threads, a woken actor no other node owns loads on the scanner's node, and a wake for an actor another node owns is dropped. In the simulator a test step picks the node.
-- **Giving up:** a give-up deletes the row and records nothing. The plan says it logs.
+- **Step 9:** a wake loops back to the scanner's node first. A woken actor no other node owns loads there, and a wake for an actor another node owns goes to that node as a one-way frame, which a later scan sends again if it is lost. In the simulator a test step carries the first hop.
+- **Giving up:** a timer out of retries keeps its row, marked, until the actor has run `on_give_up`, and a row under `GAVE_UP_PREFIX` names it until the actor forgets it.
 - **Audit:** its turn and mailbox rules read Execution's own view, so those two depend on the code they check.
 - **Real S3:** the bucket here is `MemoryBucket` or a loopback server around it. `crates/s3/tests/real_s3.rs` has not been run.
 - **Other scripts:** `storage_models.py` and `execution_models.py` start TLC with no watcher. They use `subprocess.run(timeout=...)`, which kills `quint` and leaves its Java children running. Their sizes finish within their limits, so this has not happened, but a timeout or a killed caller would leave Java running.

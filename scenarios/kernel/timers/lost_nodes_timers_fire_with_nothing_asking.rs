@@ -1,0 +1,57 @@
+//! covers = ["S-WORK-03"]
+//! route = "dst"
+//!
+//! Node 1 holds tickets with timers armed, and is lost with its disk for good. Nothing asks for them again. Another
+//! node must take them over and fire each one, under the seed's faults. Some seeds lose it with the tickets
+//! still loaded and others once they have unloaded.
+use super::tickets::{
+    IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, faults_here, fired_once, log_when_asked, moved, scripted, settle,
+    stopped, watch,
+};
+use crate::Ending;
+use temper_sim::{Failure, Options, Schedule, Sim, Step};
+
+const TICKETS: [&str; 3] = ["l1", "l2", "l3"];
+const LOST: u64 = 1;
+
+fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<(), Failure> {
+    for ticket in TICKETS {
+        moved(sim, checks, seed, (LOST, ticket), "Hold")?;
+    }
+    if Schedule::stream(seed, "unload first").choose(2) == 0 {
+        sim.pass(4 * IDLE_MS, &NODES, checks)?;
+    }
+    sim.apply(Step::LoseNode(LOST), checks)?;
+    sim.run(checks)?;
+    settle(sim, checks, seed)?;
+    watch(sim, checks, WATCHED_MS)?;
+    for ticket in TICKETS {
+        let fired_elsewhere = checks
+            .fired_on
+            .get(ticket)
+            .is_some_and(|on| on.iter().any(|node| *node != LOST));
+        if !fired_elsewhere {
+            return Err(stopped(
+                sim,
+                seed,
+                format!(
+                    "node {LOST} was lost holding {ticket}, and in {} ms with no request no other node fired it",
+                    sim.world().elapsed_ms()
+                ),
+            ));
+        }
+        let log = log_when_asked(sim, checks, seed, ticket)?;
+        fired_once(sim, seed, ticket, &log)?;
+    }
+    Ok(())
+}
+
+pub fn run(seed: u64) -> Ending {
+    let options = Options {
+        idle_ms: IDLE_MS,
+        faults: faults_here(),
+        stay_dead: vec![LOST],
+        ..Options::default()
+    };
+    scripted(seed, options, Watching::default(), script)
+}

@@ -68,3 +68,11 @@ The first full run of 200 seeds. A run lost node 1 for good under the seed's fau
 scenario=answered_writes_are_in_every_later_restore seed=119 commit=257e97c6b5794c983a5c18ce390aaa609e7d01b0 assertion=transition 11072: node not booted
 scenario=answered_writes_are_in_every_later_restore seed=163 commit=257e97c6b5794c983a5c18ce390aaa609e7d01b0 assertion=transition 11111: node not booted
 scenario=answered_writes_are_in_every_later_restore seed=170 commit=257e97c6b5794c983a5c18ce390aaa609e7d01b0 assertion=transition 10968: node not booted
+
+## Two timer facts, once the pinned runtime was patched to hold them
+
+These ran at the commit below, where the patches were held back: a wake for an actor another node owns reaches nobody, and a timer out of retries has its row deleted with nothing recorded. Each failed on its own assertion.
+
+scenario=timer_runs_with_no_faults_at_all seed=0 commit=a2201cf974ee6360c80dc7f697d58dd8f887a201 assertion=timers set and answered that never ran: ["t1", "t2"], in 2700000 ms, with no fault at all
+scenario=timer_give_up_is_recorded seed=0 commit=a2201cf974ee6360c80dc7f697d58dd8f887a201 assertion=a timer gave up and its actor holds no record of it
+scenario=timer_is_delivered_while_set seed=154 commit=a2201cf974ee6360c80dc7f697d58dd8f887a201 assertion=timers set and answered that never ran: ["t2", "t3"], in 19387937 ms

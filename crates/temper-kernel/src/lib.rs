@@ -48,7 +48,8 @@ pub trait Txn {
     /// At most `most` rows under `prefix`, from `start` on, in key order, so a page costs what it
     /// returns.
     fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError>;
-    /// A message to another actor, leaving with this transaction's changes or not at all.
+    /// A message to another actor, leaving with this transaction's changes or not at all. `to` is a bare name,
+    /// which the host sends under this machine's own scope.
     fn send(&mut self, to: &str, id: u64, body: Vec<u8>);
     /// Run `name` at `deadline_ms`, replacing any timer of that name. A failed run may retry
     /// `retries` times.
@@ -93,4 +94,10 @@ pub trait ActorMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError>;
     /// Run one due timer.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError>;
+    /// The host has given up on this timer, having spent its retries, and this is the machine reading its
+    /// record of that (S-WORK-03). It may come again, so it must cope with a repeat. Says whether its commit
+    /// holds the give-up now, in which case the host's record of it goes with this transaction.
+    fn on_give_up(&mut self, _timer: &DueTimer, _txn: &mut impl Txn) -> Result<bool, MachineError> {
+        Ok(false)
+    }
 }

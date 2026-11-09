@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# A timer's fire is an ordinary move that applies only while its arming is live, never before its due time, in the
+# one transaction that consumes the arming, so each arming fires at most once whatever the nodes, clocks, restarts
+# and repeated deliveries do, and whatever it does lives in its commit.
+#
+# The proof, for any size: Verus with no trust escape on the proof over the host's facts, as it stands in
+# models/kernel/verus/, and what S-WORK-02 asks of it, stated at the end of this file where no plant can touch it.
+#
+# The model, checked to the size it names with two armings live at once, since with one the timer row hides a
+# missing due check: the timers model at that size, and every race of its own under it, each holding with its rule
+# and failing without it.
+#
+# The program, since a proof of the design says nothing of the code: SPEC has this defect planted in production
+# caught by a scenario naming this ID. a_delivery_fires_only_a_live_due_arming has the simulator's host deliver what
+# the seam lets it, and reads what survives in the log.
+#
+# Not yet: a fire's follow-on messages. Nothing delivers one yet (S-WORK-05), and a fire sends nothing itself.
+#
+# Exit 1 means the proof or a model failed or the scenario found a broken promise. Anything else that stops this is
+# no finding, and exits 2.
+# covers = ["S-WORK-02"]
+# route = "proven"
+set -uo pipefail
+
+root="$(git rev-parse --show-toplevel)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+cat "$root/models/kernel/verus/kernel_on_host_proof.rs" >"$work/proof.rs" || exit 2
+sed -e '1,/^# ---- what S-WORK-02 asks of the proof ----$/d' "$0" >>"$work/proof.rs" || exit 2
+
+code=0
+(cd "$work" && timeout 900 verus --no-cheating --num-threads 2 proof.rs) >"$work/said" 2>&1 || code=$?
+result="$(grep -E '^verification results::' "$work/said" | tail -n 1)"
+case "$code" in
+0)
+    if ! grep -qE ', 0 errors$' <<<"$result" || grep -qE ':: 0 verified' <<<"$result"; then
+        echo "verus ended well and said no result: $result"
+        exit 2
+    fi
+    echo "the proof: $result"
+    ;;
+124 | 125 | 126 | 127 | 137)
+    echo "verus could not finish: exit $code"
+    exit 2
+    ;;
+*)
+    grep -E '^error' "$work/said" | head -n 20
+    echo "${result:-verus refused the proof before verifying}"
+    exit 1
+    ;;
+esac
+
+# Each model's binary prints a line for each property, ending in holds or a failure, and exits 2 on a bad argument.
+model_target="$work/target"
+cd "$root/models/kernel/stateright/timers" || exit 2
+CARGO_TARGET_DIR="$model_target" cargo build --release --offline -q || exit 2
+code=0
+said="$(timeout 600 "$model_target/release/timers-model" check --size=two-armings --threads=2 2>&1)" || code=$?
+if [ "$code" -ne 0 ]; then
+    tail -n 5 <<<"$said" | cut -c1-300
+    exit 2
+fi
+if grep -qE ' FAILS$' <<<"$said"; then
+    grep -E ' FAILS$' <<<"$said" | cut -c1-300
+    echo "the timers model does not hold at two-armings"
+    exit 1
+fi
+if ! grep -q ' SC-4 .* holds$\|^ *SC-4 .*holds$' <<<"$said" || ! grep -q ' S-5a .*holds$' <<<"$said"; then
+    tail -n 20 <<<"$said" | cut -c1-300
+    echo "the timers model said nothing of SC-4 and S-5a"
+    exit 2
+fi
+echo "the model: two-armings holds"
+cd "$root/models/kernel/stateright/timers/races" || exit 2
+CARGO_TARGET_DIR="$model_target" cargo build --release --offline -q || exit 2
+code=0
+said="$(timeout 600 "$model_target/release/timers-races" check --threads=2 2>&1)" || code=$?
+if grep -q 'NOT AS REQUIRED' <<<"$said"; then
+    grep -B2 'NOT AS REQUIRED' <<<"$said" | cut -c1-300
+    echo "a race of the timers model is not as required"
+    exit 1
+fi
+if [ "$code" -ne 0 ] || ! grep -q 'as required' <<<"$said"; then
+    tail -n 5 <<<"$said" | cut -c1-300
+    exit 2
+fi
+echo "the model's races: each holds with its rule and fails without it"
+
+# Only the scenario's own word counts: any other failure is a crash of this check.
+scenario=a_delivery_fires_only_a_live_due_arming
+cd "$root" || exit 2
+code=0
+said="$(cargo run -q --locked -p temper-v2 -- dst "$scenario" --seeds 16 2>&1)" || code=$?
+if [ "$code" -ne 0 ]; then
+    tail -n 5 <<<"$said" | cut -c1-400
+    grep -qE "^$scenario seed [0-9]+ trace [0-9a-f-]+ FAILED: " <<<"$said" && exit 1
+    exit 2
+fi
+echo "the program: $scenario on 16 seeds"
+echo "not yet: a fire's follow-on messages, which nothing delivers until S-WORK-05"
+exit 0
+
+# ---- what S-WORK-02 asks of the proof ----
+verus! {
+
+/// SC-4 and S-5(a), in every state of every run: an actor's fires each name a timer armed earlier in its log, no
+/// timer ends twice, and no fire but a give-up commits before its timer is due.
+pub proof fn each_arming_fires_at_most_once_and_never_early(c: Consts, run: Seq<State>, i: int, a: Scope)
+    requires
+        is_run(c, run),
+        0 <= i < run.len(),
+        c.scopes.contains(a),
+    ensures
+        each_timer_fires_at_most_once(a, history_of(run[i], a)),
+{
+    lemma_every_state_keeps_inv(c, run, i);
+    theorem_all_properties(c, run[i]);
+    assert(history_properties(c, a, history_of(run[i], a)));
+}
+
+/// S-5(b): never more than the stated skew early in true time.
+pub proof fn a_fire_is_at_most_the_skew_early(c: Consts, run: Seq<State>, i: int, a: Scope, j: int)
+    requires
+        is_run(c, run),
+        0 <= i < run.len(),
+        c.scopes.contains(a),
+        c.clocks_within_skew,
+        0 <= j < history_of(run[i], a).len(),
+        history_of(run[i], a)[j].op is Fire,
+        !(history_of(run[i], a)[j].op->outcome is GaveUp),
+    ensures
+        ({
+            let timer = history_of(run[i], a)[j].op->timer;
+            history_of(run[i], a)[j].put_at >= timer_made(history_of(run[i], a)[timer.position as int].op)->0.due - c.skew
+        }),
+{
+    lemma_every_state_keeps_inv(c, run, i);
+    theorem_fire_is_not_early_in_true_time(c, run[i], a, j);
+}
+
+/// A delivery of a timer whose arming is not live, however it came, is decided as nothing: the repeat the host may
+/// make, a late one after a cancel or a replace, or a replaced holder's. Its check is in the fire's one transaction.
+pub proof fn a_delivery_with_no_live_arming_commits_nothing(c: Consts, a: Scope, s: ActorState, position: nat, timer: WorkId, m: Moment)
+    requires
+        !s.live.contains_key(timer),
+    ensures
+        decide(c, a, s, position, Input::DueTimer { timer }, m) == Decision::Refused,
+        decide(c, a, s, position, Input::TimerGaveUp { timer }, m) == Decision::Refused,
+{
+}
+
+/// A delivery before its time is decided as nothing too, on commit time and not the clock alone.
+pub proof fn a_delivery_before_its_time_commits_nothing(c: Consts, a: Scope, s: ActorState, position: nat, timer: WorkId, m: Moment)
+    requires
+        s.live.contains_key(timer),
+        g_commit_time(s, m.now) < s.live[timer].due,
+    ensures
+        decide(c, a, s, position, Input::DueTimer { timer }, m) == Decision::Refused,
+{
+}
+
+/// One due arming's delivery is one commit, with nothing else leaving, and it consumes the arming, so a second is
+/// decided as nothing. Whatever a fire does lives in that commit.
+pub proof fn a_fire_consumes_its_arming_in_its_own_commit(c: Consts, a: Scope, history: Seq<Commit>, timer: WorkId, m: Moment)
+    requires
+        history_is_valid(c, a, history),
+        fold(c, a, history).live.contains_key(timer),
+        m.control_position >= fold(c, a, history).control_position,
+        m.now >= fold(c, a, history).live[timer].due,
+    ensures
+        decide(c, a, fold(c, a, history), history.len(), Input::DueTimer { timer }, m) matches Decision::Effects { commit: Some(r), leaving: None }
+            && !fold(c, a, history.push(r)).live.contains_key(timer),
+{
+    theorem_a_delivered_timer_ends(c, a, history, timer, m, false);
+}
+
+} // verus!
