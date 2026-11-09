@@ -105,6 +105,9 @@ impl Judged {
     }
 }
 
+/// What each of a request's runs that wait behind a check left, oldest run first.
+type RunsWaiting = VecDeque<BTreeSet<String>>;
+
 /// What the system under test has shown so far.
 #[derive(Debug, Default)]
 pub(super) struct Shown {
@@ -120,7 +123,7 @@ pub(super) struct Shown {
     /// The writes each of a request's runs left on a holder, oldest run first, by node, actor, epoch and
     /// request, until a check lets that run's outcome go. A holder's checks let outcomes go in the order its
     /// runs ended, and a repeat can run while the run before it waits.
-    ended: BTreeMap<(u64, String, u64, Vec<u8>), VecDeque<BTreeSet<String>>>,
+    ended: BTreeMap<(u64, String, u64, Vec<u8>), RunsWaiting>,
     /// What a check that found its holder the owner let go, by actor and request: each write, and the
     /// first epoch it was let go under. A reply names only its request, so that is all it can be owed.
     let_go: BTreeMap<(String, Vec<u8>), BTreeMap<String, u64>>,
