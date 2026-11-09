@@ -90,7 +90,7 @@ def open_file(path):
     text = open_data_blocks(text)
     # The first block of a file brings in the macro it is written in.
     text = text.replace("/*@ verus! { @*/", "/*@ use vstd::prelude::*; @*/ /*@ verus! { @*/", 1)
-    text = re.sub(r"-> ([^\n/]+?) /\*@ named (\w+) @\*/", r"-> (\2: \1)", text)
+    text = re.sub(r"-> ([^\n/]+?)\s+/\*@ named (\w+) @\*/", r"-> (\2: \1)", text)
     text = re.sub(r"/\*@ ?", "", text)
     text = re.sub(r" ?@\*/", "", text)
     with open(path, "w", encoding="utf-8") as file:

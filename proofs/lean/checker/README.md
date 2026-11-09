@@ -11,8 +11,9 @@ true is `Holds`, in `Checker/Meaning.lean`. What links it to the translation's p
 
 Lean's kernel checked all of this, with no `sorry`. `axioms.out` holds `#print axioms` for each main
 theorem: each rests on no more than Lean's three standard axioms, `propext`, `Classical.choice` and
-`Quot.sound`. A theorem here is about Lean's checker. Nothing proves the Rust checker takes only what
-Lean's takes: the comparison below is what holds it there, as far as it reaches.
+`Quot.sound`. A theorem here is about Lean's checker. What holds the Rust checker to Lean's is in two parts:
+what Verus has proved so far, listed under "What Verus proves of the Rust", and past that, the comparison
+below, as far as it reaches.
 
 - **Every rule as Lean states it is sound.** Of the Rust table's 151 rows, 104 are data there and are
   generated into `Checker/Rules/Rows.lean` as that same data, each with a theorem `<row>_valid`.
@@ -20,8 +21,8 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   each beside a theorem `<row>_is_sound`, as ports of what `apply.rs` and `arith.rs` do: the polynomial
   normal form with its non-linear products, `evaluate` with `xor`, `(* c d 1)`, and binders over any
   number of variables. `lemma` is a kind of command. `every_rule_is_sound` gathers the table, and a row
-  with no theorem stops it compiling. That a by-hand row says what the Rust code does is not proven: see
-  "What's not done".
+  with no theorem stops it compiling. That a by-hand row says what the Rust code does is proved of `lean.rs`,
+  which says what this does as far as reading the two can tell: see "What Verus proves of the Rust".
 - **A proof the checker accepts means the claim holds** (`accepted_proof_means_the_claim_holds`,
   `accepted_proof_refutes_the_facts`). `checkCommand` does what `Run` in `mod.rs` does: `assume` only a
   fact, `suppose` and `discharge` with a stack of scopes, whose steps can't be named once it closes, and
@@ -35,12 +36,12 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   (`record_holding_a_map_has_a_model`). A datatype with no finite value has none, and every proof over one is
   refused (`datatype_with_no_finite_value_has_no_model`, `datatype_with_no_finite_value_is_refused`). None of
   this is about the Rust checker: the next point is.
-- **The Rust reader takes no signature Lean can't say, as far as the cases reach.** This is shown and not
-  proven, by `both/signatures.txt`, where 293 sets of declarations go through both, and by the corpus. It
-  refuses what cvc5 and Z3 refuse of a datatype: a constructor or selector said twice, and no finite value.
-  It refuses a map keyed by a map or by a datatype holding one, which Lean's `Value` can't hold and no rule
-  of an app needs, though Z3 reads most of them. `Signature` holds a field by its position, so it can't say
-  that a selector reads two fields: that is what let the Rust checker accept a proof of false from no facts.
+- **The Rust reader takes no signature Lean can't say.** That is proved with Verus (`says_it_as_lean_can`, under "What
+  Verus proves of the Rust"), and `both/signatures.txt`, where 293 sets of declarations go through both, and the corpus
+  hold the two to it where they reach. It refuses what cvc5 and Z3 refuse of a datatype: a constructor or selector said
+  twice, and no finite value. It refuses a map keyed by a map or by a datatype holding one, which Lean's `Value` can't
+  hold and no rule of an app needs, though Z3 reads most of them. `Signature` holds a field by its position, so it can't
+  say that a selector reads two fields: that is what let the Rust checker accept a proof of false from no facts.
   `translate/proof_to_lean.py` refuses that shape, and the plant `dt-inst-reads-the-first-field-twice` shows
   the rule made to read that way is not sound. A lemma's question is read through the same declarations, so
   a bad signature in a lemma is refused too (the manifest's `lemma-refused` row), and a clean question can't
@@ -92,6 +93,209 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   plants bugs in the Rust the same way (`plants_rust.out`): the first 102 are the independent check's, and
   the agent that wrote the cases wrote the rest. With `--gate` it holds them to what `checks/43-small-checker`
   runs, with no Lean (`plants_gate.out`), along with what only the gate reads, from an audit of it.
+
+## What Verus proves of the Rust
+
+`checks/49-core-proofs` proves each function named here, as the release build compiles it, against a Verus
+specification that says what Lean says. A Verus specification that mirrors Lean is compared by reading, line by
+line, and `checks/core-proofs/mirror.py` only makes sure that reading happens. `crates/temper-check/src/checker/lean.rs` holds the mirror of
+`Checker/Proof.lean` and `Checker/Rules/`, under the same names, and `crates/temper-step/src/terms.rs` holds the
+mirror of `Checker/Syntax.lean` and `Checker/Sorts.lean`. What a mirror says is pinned in
+`checks/core-proofs/promises.txt`, so changing one needs a new pin.
+
+Every promise runs one way: what the Rust accepts, Lean's checker accepts. A refusal promises nothing, so
+each limit "Where the two differ" lists is no gap in these proofs.
+
+**The arena, `terms.rs`.** Each `TermId` stands for a tree `Tm`, Lean's `Term`, and `Terms::well` holds of every
+arena these functions leave: the tree is what the node's parts make, its sort is what `sortOf` says, its free
+variables are what `freeVars` says, sorted, and two ids are one exactly when their trees are. Proved: `node`,
+`sort_of`, `free_vars`, `is_free_in`, `op_args`, `eq_sides`, `negated`, `symbol`, `constructors_of`, `sort_node`,
+`truth`, `int`, `op`, `not`, `equals`, `call`, `is_built_by`, `quantified`, `purified`, `witness`, and all they use.
+That rests on `keys_are_lawful`, which `docs/TRUSTED-BASE.md` lists under rustc.
+
+`substitute` does what `Term.subst` does, with what a `Subst` holds as a map from each variable it names, which
+is all a rule can make of one: each it builds is over a binder's distinct variables.
+
+Proved too: what declares, `name`, `known_name`, `sort`, `named_sort`, `declare_sort`, `declare_function`,
+`declare_datatype`, `array_sort`, `datatype_sort`, and `var`, so `well` holds of an arena a question is read into, and
+each promise below holds of it.
+
+**The reader, `text.rs`.** Every function under `read_question` and `read_sexps` ends, stays in its bounds and can't
+panic, on any text. What it takes is stated, layer by layer, and `read_question_by` promises each of a text it takes:
+
+- *The S-expressions.* `read_sexps_by` takes exactly what the spec function `all_at` takes and reads what it reads, byte
+  for byte. That it reads only that needs nothing past the proof: the reader holds each word it cuts to the bytes it
+  asked for, since Verus has no statement of `str::get`. Only that it takes all the grammar does leans on `str::get`
+  doing as it says (`cuts_right`). `whitespace_width` is Unicode's `White_Space` in UTF-8, as a reader can check against
+  Unicode's table: Verus has no statement of `char::is_whitespace`. A question holds only a space, a tab and a line's end.
+- *The words and commands* (`is_a_question`). The text is `plain_text`, every word `plain_word`, and each command one of
+  the five `reads_as_command` says, whose sorts and terms are what `reads_as_sort` and `reads_as_term` say. A sort's name
+  is no `refused_sort_name`, a function's no `reserved_word`, and a constructor's or selector's no
+  `refused_datatype_name`. No name of a sort or a function is said twice, and a datatype says each of its constructors
+  and selectors once (`says_each_name_once_as_read`), so no selector is read twice. Each refusal function here says
+  exactly what it refuses, and these are one way at the top: a text outside this grammar is refused. A text inside it
+  can still be refused for what only the arena knows: a word that names nothing, a term of the wrong sort, a declaration
+  that clashes with one a lemma's question held, or a limit.
+- *What each fact says* (`are_the_facts_of`). `read_question_by`'s facts are the question's `assert`s, one for each and
+  in their order, and each is the tree `says_term` says of its text, as Lean's `Term` has it: an operator's word is that
+  operator, `(- 5)` is the number, a word is `true`, `false`, a number, then what the innermost binder of its name binds
+  it to, then the constant of that name, and a sort is what `says_ty` says, as Lean's `Ty` has it. So no reading of
+  `(and a b)` as anything but `and` over what `a` and `b` say can pass. `TermReader::read`, which reads a proof's terms,
+  promises the same `says_term` of each, with a proof's own forms (`var`, `purify`, `witness`, `is`) and what its `let`
+  commands named, for what calls it to hold to.
+- *What names it.* Its `canonical` is `canonical_text` of what the grammar read and of nothing else, so blank space and
+  comments can't change it. `read_question` hashes that, with `hash.rs`, which no proof here reads.
+- *What it means to Lean.* The arena it leaves is `ready`, each fact is a formula by Lean's `sortOf`
+  (`is_a_formula`), and it `says_only_what_lean_can`: `Terms::signature` is what the arena declares as `Signature` says
+  it, and it is `well_formed`, as Lean's checker asks of a signature with a model. `Signature` in `terms.rs` is
+  `Checker/Syntax.lean`'s, line for line, under the same names, down to `List.lookup` and `Nat.repeat`. Each selector
+  reads the one field at its own place (`each_selector_reads_one_field`), which `Signature` can't say. What `sorts`,
+  `symbolOf` and `ctorsOf` hold of each thing a question declares is what its text says (`holds_what_it_says`), and past
+  the arena it was read into they hold nothing else (`holds_nothing_they_dont_say`).
+
+Those are claims about this code and that grammar. No proof can say that cvc5 and Z3 read the grammar's language as this
+reader does, since neither is modelled. That stays differential testing, over a language kept small enough to test: it
+is what "The Rust reader reads a question as cvc5 and Z3 do" below rests on.
+
+**A run, `Judge` in `judge.rs`.** Each of these does what `checkCommand` does in that case, on Lean's state, which a
+ghost field holds beside the run's (`Judge::mirrors`), each step's name standing for its number:
+
+| Rust | Lean | proved |
+|---|---|---|
+| `Judge::take_fact` | `.assume f`: only a fact | yes |
+| `Judge::suppose` | `.suppose f`: a Bool-sorted term, opening a frame with its one line | yes |
+| `Judge::discharge` | `.discharge premise`: the premise visible, the implication Bool-sorted, its frame gone | yes |
+| `Judge::conclude` | `State.conclude`, what ends `.step` and `.lemma` | yes |
+| `Judge::premise` | `State.visible` | yes |
+| `Judge::earned` | how `accepts` asks a run to end: no scope open, on `false` | yes |
+
+So a step's name can't be named once its scope closes, and a proof that doesn't end on `false` outside any scope
+earns no token.
+
+**A whole proof, `Run` and `run_proof` in `mod.rs`.** `Run` reads each command and calls those, and `ledger.rs` keeps
+what has run as Lean's `runCommands` has it. `run_proof` promises, of a proof it takes:
+
+- the question's text is in the reader's grammar, and the proof's first line names the hash the world gave for it;
+- its facts are the terms that text says (`are_the_facts_of`), and each is plain as `isPlainFact` asks (`plain.rs`);
+- `lean::accepts` holds of the signature and lemmas the run ended with, its facts and the commands it ran, as Lean's
+  `accepts` has them, and that signature is one Lean takes and its facts are Bool-sorted under it, which with the last
+  is what `isQuestion` asks;
+- every step is a row of the table it was given, as that row's text reads (`each_rule_is_a_row`), and every lemma known
+  is one it was told counts.
+
+`check_within` calls it with `RULES`.
+
+| Rust | Lean | proved |
+|---|---|---|
+| `Run::term` | a term a command names, which `.read` asks to exist | yes |
+| `Run::argument`, `Run::arguments` | `args`, with `argumentExists` | yes |
+| `Run::hold_lemma` | adding to `known`: only what `Outside::accepted` said counts | yes, as below |
+| `Run::rule_conclusion` | `premisesOf`, then `stepConclusion` | yes |
+| `Run::step`, `Run::step_stating`, `Run::conclude_step` | `.step` with `checkedConclusion` | yes |
+| `Run::fact_command`, `Run::suppose_command`, `Run::discharge_command` | `.assume`, `.suppose`, `.discharge` | yes |
+| `Run::three_words`, `Run::command` | reading one command, which Lean is handed already read | yes |
+| `row_among` | the row of a name, which is one of the rows given | yes |
+| `run_proof` | `accepts` and `isQuestion` on what was read | yes |
+| `check_within`, `check_traced`, `check` | none: one call each, and they make the `Acceptance` | no: Verus reads no `Hash` |
+| `GivenLemmas`, as `Outside` | none: what a stored lemma is | no: Verus reads no `Hash`, as below |
+| `row_named` | none: one call of `row_among` over `RULES`, for what isn't a run | no: `RULES` is built by calls Verus can't read in a `const` |
+
+A lemma's refutation must have been accepted, and that goes as far as this. `hold_lemma` proves a lemma enters `known`
+only when `Outside::accepted` said so, and `GivenLemmas::accepted` is what says: the question as read has the hash the
+`Acceptance` names, under this checker. That is three lines Verus doesn't read, since it has no `Hash`, and no proof
+ties a hash to the facts it was taken from, which is what a hash is for. An `Acceptance`'s fields are private, so only
+`check_within` makes one, and `proof-gate judge-as-another-checker` and the plant `lemma-any-checker` hold the rest.
+So nothing in Verus says the lemmas in `known` are refuted, which is what Lean's `hknown` asks.
+
+Lean has one signature and one `known` for a whole run, each whole before it starts. A run here reads a lemma's question
+when a step first cites it, and may add a map's sort when it reads a term. `grows.rs` proves that changes nothing: a
+command that checks under a signature checks the same under one grown from it, rule by rule, and `is_key_grows` in
+`terms.rs` shows a key stays a key. So what `accepts` holds of is the signature the run ended with, as Lean has it.
+Lean's `.lemma` is a step of the row `lemma` here, cited by hash where Lean has a place in `known`, and a `let` is no
+command in `lean::Command` because a number is the proof's own: both are compared by reading.
+
+**What a planted bug shows of all this.** `plants/verus.py` hands each plant of `plants/rust.py` in the code Verus
+reads to Verus instead of to the cases. `plants_verus.out` is what it found: of 97, 91 fail their proof, and
+`stated-ignored` no longer builds under Verus since its proof names what it took out. Five pass, each for a reason
+a proof of one direction has: three edit a row's text in the table, which a run takes as given and `check.sh` holds to
+Lean through `Rows.lean`; `list-spread-keeps-identity` only refuses more; and `lemma-any-checker` is in `GivenLemmas`,
+which Verus doesn't read. `no-hash-check` passed too until `run_proof` promised what the first line names. The reader's
+plants are the reader's, and aren't among these.
+
+**The rows written by hand.** Each function promises that if it gives a conclusion, the rule of the same name in
+`lean.rs` gives the same term, and `lean.rs` says what the Lean of that name says:
+
+| Row | Lean | Rust | proved |
+|---|---|---|---|
+| `resolution` | `resolution` | `apply::resolution`, with `literals`, `clause_of`, `pivot_sides`, `without` | yes |
+| `chain_m_resolution` | `chainMResolution` | `apply::chain_m_resolution` | yes |
+| `factoring` | `factoring` | `apply::factoring` | yes |
+| `reordering` | `reordering` | `apply::reordering` | yes |
+| `and_elim` | `andElim` | `apply::and_elim`, with `nth_item` | yes |
+| `and_intro` | `andIntro` | `apply::and_intro` | yes |
+| `not_or_elim` | `notOrElim` | `apply::not_or_elim` | yes |
+| `not_and` | `notAnd` | `apply::not_and`, with `each_negated` | yes |
+| `cnf_and_pos` | `cnfAndPos` | `apply::cnf_and_pos` | yes |
+| `cnf_and_neg` | `cnfAndNeg` | `apply::cnf_and_neg` | yes |
+| `cnf_or_pos` | `cnfOrPos` | `apply::cnf_or_pos` | yes |
+| `cnf_or_neg` | `cnfOrNeg` | `apply::cnf_or_neg` | yes |
+| `symm` | `symm` | `apply::symm` | yes |
+| `trans` | `trans` | `apply::trans` | yes |
+| `cong` | `cong`, `congUnderQuantifier` | `apply::cong`, with `with_last_replaced` | yes |
+| `nary_cong` | `naryCong` | `apply::nary_cong` | yes |
+| `process_scope` | `processScope` | `apply::process_scope` | yes |
+| `distinct-elim` | `distinctElim` | `apply::distinct_elim` | yes |
+| `distinct_values` | `distinctValues` | `apply::distinct_values`, `arith::are_distinct_values` | yes |
+| `aci_norm` | `aciNorm` | `apply::aci_norm`, with `flattened` | yes |
+| `instantiate` | `instantiate` | `apply::instantiate`, with `Terms::substitute` | yes |
+| `skolemize` | `skolemize` | `apply::skolemize`, with `Terms::substitute` | yes |
+| `skolem_intro` | `skolemIntro` | `apply::skolem_intro` | yes |
+| `alpha_equiv` | `alphaEquiv` | `apply::alpha_equiv`, with `renamed` | yes |
+| `exists-elim` | `existsElim` | `apply::exists_elim` | yes |
+| `quant-var-elim-eq` | `quantVarElimEq` | `apply::quant_var_elim_eq`, with `Terms::substitute` | yes |
+| `quant-miniscope-and` | `quantMiniscopeAnd` | `apply::quant_miniscope_and` | yes |
+| `quant-unused-vars` | `quantUnusedVars` | `apply::quant_unused_vars` | yes |
+| `dt_split` | `dtSplit` | `apply::dt_split` | yes |
+| `dt-inst` | `dtInst` | `apply::dt_inst` | yes |
+| `dt-collapse-selector` | `dtCollapseSelector` | `apply::dt_collapse_selector` | yes |
+| `dt-collapse-tester` | `dtCollapseTester` | `apply::dt_collapse_tester` | yes |
+| `dt-cons-eq` | `dtConsEq` | `apply::dt_cons_eq` | yes |
+| `dt-cons-eq-clash` | `dtConsEqClash` | `apply::dt_cons_eq_clash` | yes |
+| `lemma` | `.lemma` in `checkCommand` | `apply::lemma` | yes |
+| `evaluate` | `evaluate` | `arith::evaluate` | yes |
+| `arith_sum_ub` | `arithSumUb` | `arith::arith_sum_ub` | yes |
+| `arith_mult_pos`, `arith_mult_neg` | `arithMultPos`, `arithMultNeg` | `arith::arith_multiply` | yes |
+| `arith_poly_norm` | `arithPolyNorm` | `arith::arith_poly_norm` | yes, as below |
+| `arith_poly_norm_rel` | `arithPolyNormRel` | `arith::arith_poly_norm_rel` | yes |
+| `int_tight_ub`, `int_tight_lb` | `intTightUb`, `intTightLb` | `arith::int_tighten` | yes |
+| the four rows whose variable spreads into a list | `Checker/Rules/Lists.lean` | `schema::apply_row` | yes, as below |
+
+`arith_poly_norm` is one rule in two programs over different data: Lean's normal form is a list that folds a product
+from the right, and the Rust's is a sorted map that folds it from the left. So what `lean.rs` mirrors of it is Lean's
+program, line for line, and `coefficients.rs` proves that program is one function of its monomials: every operation
+says what it does to a monomial's coefficient, a product can be gathered either way (`lemma_mul_assoc`), and two forms
+with one coefficient everywhere have the difference `isZero` asks of (`lemma_difference_is_zero`). `says` in `arith.rs`
+ties a map to Lean's list: each key has the coefficient the list gives its atoms, and each monomial the list gives a
+coefficient is some key. The promise is one way, so the Rust may refuse what Lean's takes, and it does: `-` that isn't
+binary and `-` of more than one, which Lean reads as an atom, and any polynomial past `POLYNOMIAL_TERMS` or `i128`.
+
+**The rows that are data.** `schema::apply_row` is what `apply_schema` does once it has read a row's four texts, and
+it promises that what it gives is what `row_apply` in `lean.rs`, which is Lean's `Row.apply`, gives on the row that
+text says. `shape_of`, `vars_of_row` and `kind_named` in `lean.rs` read a row's text as `lean_term` and `KINDS` do in
+`translate/rows_from_table.py`, which writes `Rows.lean`, so both start from one table: `match_shape`, `match_shapes`,
+`build_shape`, `kind_fits` and `kinds_fit` are Lean's `matchShape`, `matchShapes`, `buildShape`, `Kind.fits` and
+`Row.kindsFit`. That covers all 104 rows at once, whatever their text says. A row is 108 here with the four that hold
+a `List`: Lean writes those four out in `Lists.lean`, and `build_shape` here says what they do, so that they agree
+with `boolOrDeMorgan` and the rest is compared by reading each row's text. To say it, `apply_row` asks what Lean
+asks. A kind is held to its word when a variable is bound: `Array` a map, `Index` a sort that keys a map, which `Terms::keys_a_map`
+finds in the arena. And every variable a row names must be bound, and named once. No row of the table meets any of
+these as a new refusal. A row's numeral is `0` or `1`, which is all the table holds.
+
+What a row's text reads as is the reader's proof, and a run holds each step to it by `row_says` in `ledger.rs`.
+
+**A step, `Judge` in `judge.rs`.** Past the table above: `Judge::premises` is `State.premisesOf`, `Judge::by_computed` is
+`stepConclusion` for a row written by hand and `.lemma` for `lemma`, `Judge::by_row` is `Row.apply` for a row of data,
+and each keeps only what is Bool-sorted, as `checkedConclusion` does.
 
 ## What's assumed
 
@@ -156,15 +360,17 @@ Verus can say there are no others.
 
 ## What's not done
 
-- **No proof that the Rust applies these rules.** That is Verus's part of decision 49. Until then, a
-  by-hand row is held to the Rust only by the cases: `check.sh` fails if `trans`'s middle-term check is
-  deleted from `apply.rs`, because a refused proof and a case both reach it. A change no case reaches goes
-  unseen, and `plants/rust.py` only tells which of its plants those are.
+- **Verus's mirror of Lean is compared by reading.** `lean.rs` says what Lean says only as far as a reader who holds
+  the two side by side can tell. Nothing proves they agree, and two things hold them together. `checks/core-proofs/mirror.py`
+  pins each pair's text in `mirror.txt`, so neither side moves without someone saying they read the two again, and it
+  fails on a definition of the Lean a rule's code answers to with no pair and no reason. That forces the reading and
+  doesn't do it. And the cases in `both/` run the Rust, which Verus holds to `lean.rs`, against Lean's own checker on
+  342 edges, which is what catches a mirror that says something else where a case reaches it.
 - **The gate runs these only where it has Lean.** `checks/49-lean-checker` runs `check.sh`, and a machine with
   no Lean can't pass it. So `checks/43-small-checker` also holds the Rust checker to every case here, with no
   Lean, though only `check.sh` holds the two to each other.
 - **The two tables are one only where the data is.** `Rows.lean` comes from the Rust table's schema rows,
-  and `check.sh` fails if they are stale. The by-hand rows follow the Rust code as read.
+  and `check.sh` fails if they are stale. The by-hand rows in Lean follow what `lean.rs` says, as read.
 - **Lemmas between questions.** Lean checks a cited lemma's proof again under the citing question's
   declarations, taking both questions' together. A lemma proved under other declarations isn't modelled,
   and neither is `Acceptance` or the checker's identity.
@@ -213,4 +419,5 @@ command for it. `translate/proof_to_lean.py` is untrusted, as every translator i
 | `Replay/` | what went through both, generated, plus `InPlainWords` and `Refused` |
 | `plants/run.py` | the planted bugs in Lean's rules and meanings |
 | `plants/rust.py` | the planted bugs in the Rust checker, each of which the comparison must see |
+| `crates/temper-check/src/checker/lean.rs` | Lean's checker as Verus specifications, which the Rust is proved to do |
 | `../link/` | from an accepted proof to the translation's `Question.Valid`, and on to a rule |

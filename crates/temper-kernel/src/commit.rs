@@ -23,18 +23,23 @@
 //! once commit time has reached its due time, in the transaction of the fire's own commit, so a repeat finds
 //! nothing to fire (S-WORK-02). A timer the host gave up on ends in one `GiveUp` commit, valid like a fire
 //! (S-WORK-03). A machine is made with the app's transition table, and a host makes one through
-//! [`MachineFrom`], which a [`MoveTable`] tells which table and bundle to serve.
+//! [`MachineFrom`], which a [`MoveTable`] tells which table and bundle to serve, or through
+//! [`ServedMachine`](crate::served::ServedMachine), which its host tells what its node was started with for its app.
 //!
 //! A caller's write is answered from the dedup index the same fold gives, before anything reads the move, so a
 //! repeat of a committed write gets its first receipt (S-COMMIT-03, see [`dedup`](crate::dedup)).
 //!
-//! What other units build on this: a read asks no policy yet (S-READ-01), a commit holds no claim yet
-//! (S-COMMIT-04), nothing delivers a follow-on yet (S-WORK-05), of the follow-ons only a timer's fire reaches
-//! the machine from the host, and a refused kernel move takes no declared path, is charged no budget and keeps
-//! no count (S-WORK-09).
+//! An outside effect (S-WORK-07) is stored in the commit that asks it, with its key and its label, and the actor's
+//! one wake-up behind pending work is set in that same transaction (S-WORK-01). What happens to it after that is what
+//! a node-local task asks of this machine, in [`EffectAsk`](crate::effects::EffectAsk), and each step of it is a commit
+//! here, the outcome's being the declared move it feeds, so a replay folds them and never performs the call again.
+//!
+//! What other units build on this: a commit holds no claim yet (S-COMMIT-04), nothing delivers an intent or a
+//! message yet (S-WORK-05), and a refused kernel move takes no declared path, is charged no budget and keeps no count
+//! (S-WORK-09).
 
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -43,22 +48,32 @@ use core::marker::PhantomData;
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::action::Action;
+use temper_ir::kinds::door::Destination;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::{IDEMPOTENCY_KEY, TIMER_DELIVERY_RETRIES};
+use temper_ir::limits::{EFFECT_WAKE_AFTER, IDEMPOTENCY_KEY, TIMER_DELIVERY_RETRIES};
 use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
+use crate::effects::{
+    AskedEffect, AttemptEnd, AttemptHeard, EffectAsk, EffectEntry, EffectOutcome, EffectsSoFar, GoAhead, WAKE_TIMER,
+    WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text, effect_step_key,
+    put_effects, read_effects,
+};
 use crate::log::{
-    LOG_PREFIX, Reader, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
+    Reader, commit_rows, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
     read_optional, read_position, read_value, write_follow_on, write_optional, write_value,
 };
-use crate::outcome::{ReadReply, ReadRequest};
+use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::policy::{Authority, PolicyAnswer, PolicyDoor, PolicyRequest};
+use crate::read::{AuthorizedRead, GuardRead, ReadAt, StoredRecord, UnderPolicy, guard_may_read};
+use crate::read_models::store_rows_of;
+use crate::scope::{AppId, RunningScope};
+use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 
 /*@ data { @*/
@@ -666,6 +681,10 @@ pub struct CommitRecord {
     pub fired: Option<Name>,
     /// The position in this log of the commit that armed this move, for work a commit armed (S-COMMIT-05).
     pub caused_by: Option<u64>,
+    /// The outside effects its follow-ons ask for, each with its stored key and label (S-WORK-07).
+    pub asked_effects: Vec<AskedEffect>,
+    /// What it journals of outside effects asked before it or by it (S-WORK-07).
+    pub effect_journal: Vec<EffectEntry>,
 }
 
 /*@ } @*/
@@ -770,6 +789,7 @@ impl CommitRecord {
             None => out.push(0),
         }
         put_position(self.caused_by, &mut out);
+        put_effects(&self.asked_effects, &self.effect_journal, &mut out);
         Ok(out)
     }
 
@@ -822,6 +842,7 @@ impl CommitRecord {
         };
         let fired = if reader.present()? { Some(reader.name()?) } else { None };
         let caused_by = read_position(&mut reader)?;
+        let (asked_effects, effect_journal) = read_effects(&mut reader)?;
         reader.finished()?;
         Ok(Self {
             position,
@@ -842,6 +863,8 @@ impl CommitRecord {
             refused,
             fired,
             caused_by,
+            asked_effects,
+            effect_journal,
         })
     }
 }
@@ -866,7 +889,7 @@ enum TimerChange<'a> {
 /*@ verus! { @*/
 
 /// A time in the seam's milliseconds, if the seam can say it.
-fn seam_ms(time: &Time) -> Option<u64> {
+pub(crate) fn seam_ms(time: &Time) -> Option<u64> {
     let magnitude = time.0.magnitude();
     if time.0.is_negative() || magnitude.len() > size_of::<u64>() {
         return None;
@@ -956,12 +979,14 @@ struct LogSoFar {
     last_time: Option<Time>,
     /// The timers its commits left armed.
     timers: BTreeMap<Name, ArmedTimer>,
-    /// Every timer any of its commits has armed, live or not.
-    ever_armed: BTreeSet<Name>,
     /// The dedup index: each key's last commit (S-COMMIT-03).
     seen: BTreeMap<CommitKey, DedupEntry>,
     /// The position of the last commit that wrote each record, which an If-Match reads (S-READ-03).
     wrote: BTreeMap<(Name, OpaqueId), u64>,
+    /// The effects its commits asked that have no outcome yet (S-WORK-07).
+    effects: EffectsSoFar,
+    /// When the actor wakes behind those, if any waits.
+    wake_due: Option<u64>,
 }
 
 /// A timer a commit left armed.
@@ -1007,7 +1032,7 @@ impl LogSoFar {
     /// is said from the rows before it.
     fn read(app: &App, txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut log = Self::default();
-        for (_, row) in txn.list(LOG_PREFIX, b"", usize::MAX)? {
+        for (_, row) in commit_rows(txn)? {
             let commit = CommitRecord::from_row(&row)?;
             log.next_position = commit
                 .position
@@ -1025,8 +1050,10 @@ impl LogSoFar {
                     .insert((written.record.clone(), written.id.clone()), commit.position);
             }
             log.seen.insert(commit.key.clone(), DedupEntry::of(&commit)?);
+            log.effects.fold(&commit, seam_ms(&commit.commit_time).unwrap_or(0));
             log.last_time = Some(commit.commit_time);
         }
+        log.wake_due = log.effects.wake_at(app);
         Ok(log)
     }
 
@@ -1068,7 +1095,6 @@ impl LogSoFar {
                             key,
                         },
                     );
-                    self.ever_armed.insert((*timer).clone());
                 }
                 TimerChange::Cancel { timer } => {
                     self.timers.remove(*timer);
@@ -1099,14 +1125,36 @@ impl LogSoFar {
         (delivered.key == fire_key(armed.armed_at, timer)).then_some(armed)
     }
 
-    /// When the actor's soonest timer is due.
+    /// When the actor's soonest timer is due, its wake-up behind pending work among them (S-WORK-01).
     fn next_due(&self) -> Option<Time> {
-        self.timers.values().map(|armed| &armed.due).min().cloned()
+        let timer = self.timers.values().map(|armed| &armed.due).min().cloned();
+        let wake = self.wake_due.map(|at| Time(Int::from_i128(i128::from(at))));
+        match (timer, wake) {
+            (Some(timer), Some(wake)) => Some(timer.min(wake)),
+            (timer, wake) => timer.or(wake),
+        }
     }
 
     /// The last position the log holds, which is what an answer that fills none reflects.
     fn last_position(&self) -> Option<u64> {
         self.next_position.checked_sub(1)
+    }
+
+    /// This record's value at the last position, which is all the read door takes (S-READ-01).
+    fn stored(&self, record: &Name, id: &OpaqueId) -> Option<StoredRecord> {
+        Some(StoredRecord {
+            record: record.clone(),
+            id: id.clone(),
+            position: self.last_position()?,
+            fields: self.records.record(record, id)?.clone(),
+        })
+    }
+
+    /// Every record of this type at the last position, but the one this names.
+    fn others_of_type(&self, table: &Name, own_type: &Name, own: &OpaqueId) -> Vec<StoredRecord> {
+        let ids = self.records.ids_of(table);
+        let others = ids.filter(|id| table != own_type || *id != own);
+        others.filter_map(|id| self.stored(table, id)).collect()
     }
 }
 
@@ -1146,6 +1194,8 @@ struct Stored {
     fired: Option<Name>,
     caused_by: Option<u64>,
     next_due: Option<Time>,
+    asked_effects: Vec<AskedEffect>,
+    effect_journal: Vec<EffectEntry>,
 }
 
 /// What a commit keeps of who asked, and of what it ran under.
@@ -1177,6 +1227,8 @@ impl Stored {
             fired: None,
             caused_by: None,
             next_due,
+            asked_effects: Vec::new(),
+            effect_journal: Vec::new(),
         }
     }
 
@@ -1243,6 +1295,8 @@ impl CommitRecord {
             refused: stored.refused,
             fired: stored.fired,
             caused_by: stored.caused_by,
+            asked_effects: stored.asked_effects,
+            effect_journal: stored.effect_journal,
         }
     }
 }
@@ -1256,7 +1310,7 @@ fn fire_retries() -> u32 {
 
 /// The key of the fire of this timer armed at this position: one position of this log and one timer, so no two
 /// armings share it and no retry works it out again.
-fn fire_key(armed_at: u64, timer: &Name) -> String {
+pub fn fire_key(armed_at: u64, timer: &Name) -> String {
     format!("fire/{armed_at}/{}", timer.as_str())
 }
 
@@ -1268,19 +1322,32 @@ pub struct Serving {
     pub control_position: u64,
 }
 
+/// What hears each move the one step decided, with what it was decided on, whatever caused it. S-VERIFY-05's
+/// invariant listens here in the simulator, and a serving node has none.
+pub trait MoveWatch: core::fmt::Debug + Send {
+    fn decided(&mut self, before: &ActorRecords, one: &Move, outcome: &StepOutcome);
+}
+
+/// How a host loads an app's bundle. It prints as this, since a function's address differs on every run.
+struct BundleOf(fn(AppId) -> Result<TransitionTable, BundleUnreadable>);
+
+impl core::fmt::Debug for BundleOf {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("BundleOf")
+    }
+}
+
 /// Decide and fold for an actor of an app's records: each request one move, each move one commit row.
 #[derive(Debug)]
 pub struct MoveMachine {
     table: TransitionTable,
     serving: Serving,
     door: Option<UnderPolicy>,
-}
-
-/// The door a machine's moves pass through, and the grants it reads.
-#[derive(Debug)]
-struct UnderPolicy {
-    door: Box<dyn PolicyDoor>,
-    authority: Authority,
+    watch: Option<Box<dyn MoveWatch>>,
+    /// How this host loads the bundle of the app an actor runs in, at that actor's start.
+    bundle_of: Option<BundleOf>,
+    /// What this holder's start read through the read door came to.
+    read_at_start: Result<ReadAnswer, StartFailure>,
 }
 
 impl MoveMachine {
@@ -1289,6 +1356,9 @@ impl MoveMachine {
             table,
             serving,
             door: None,
+            watch: None,
+            bundle_of: None,
+            read_at_start: Ok(ReadAnswer::Absent),
         }
     }
 
@@ -1297,6 +1367,22 @@ impl MoveMachine {
     pub fn under_policy(mut self, door: Box<dyn PolicyDoor>, authority: Authority) -> Self {
         self.door = Some(UnderPolicy { door, authority });
         self
+    }
+
+    /// Does the read door let this move's principal read what its guard reads of the other records of this actor? It
+    /// asks before the guard runs, so a false guard can't say anything of a record this caller may not read
+    /// (S-READ-01).
+    fn guard_reads(&self, declared: &Action, one: &Move, log: &LogSoFar) -> Result<(), RefusedFor> {
+        let others = |table: &Name| log.others_of_type(table, &declared.record, &one.record);
+        let at = ReadAt {
+            cause: one.cause,
+            now: &one.now,
+        };
+        match guard_may_read(&declared.guard, others, &one.principal, at, self.door.as_ref()) {
+            GuardRead::Allowed => Ok(()),
+            GuardRead::Refused => Err(RefusedFor::PolicyRefused),
+            GuardRead::Undecided { why } => Err(RefusedFor::EngineError { why }),
+        }
     }
 
     /// Does the app's policy let this move go on?
@@ -1314,10 +1400,24 @@ impl MoveMachine {
 }
 
 /// Which app a machine serves: its table and what it runs under. That is all it can say, so whoever writes one
-/// supplies data and no behaviour, and [`MoveMachine`] decides everything.
+/// supplies data and no behaviour, and [`MoveMachine`] decides everything. A watch only hears.
 pub trait MoveTable: Send + 'static {
     fn table() -> TransitionTable;
     fn serving() -> Serving;
+    /// What this host holds of the bundle this app is served under, as an actor's start path loads it. An app whose
+    /// bundle can't be loaded fails alone (S-TENANT-05).
+    fn bundle_of(_app: AppId) -> Result<TransitionTable, BundleUnreadable> {
+        Ok(Self::table())
+    }
+    /// The door this app's moves and reads go through and the grants it reads. A machine with none is decided by
+    /// no statement, so `checks/49-read-door` refuses a crate of a node's that serves a table without one.
+    fn policy() -> Option<(Box<dyn PolicyDoor>, Authority)> {
+        None
+    }
+    /// What hears this machine's moves.
+    fn watch() -> Option<Box<dyn MoveWatch>> {
+        None
+    }
 }
 
 /// What a host makes the one real machine from, for the app `T` names. It is no machine itself: the machine it
@@ -1328,19 +1428,20 @@ pub struct MachineFrom<T>(PhantomData<T>);
 impl<T: MoveTable> MakesMachine for MachineFrom<T> {
     type Machine = MoveMachine;
     fn machine() -> MoveMachine {
-        MoveMachine::new(T::table(), T::serving())
+        let mut machine = MoveMachine::new(T::table(), T::serving());
+        machine.watch = T::watch();
+        machine.bundle_of = Some(BundleOf(T::bundle_of));
+        match T::policy() {
+            Some((door, authority)) => machine.under_policy(door, authority),
+            None => machine,
+        }
     }
 }
 
 impl MoveMachine {
     /// What the one step makes of this request on these records.
-    fn decide(
-        &self,
-        request: &MoveRequest,
-        cause: Cause,
-        now: &Time,
-        records: &ActorRecords,
-    ) -> Result<Moved, RefusedFor> {
+    fn decide(&mut self, request: &MoveRequest, cause: Cause, now: &Time, log: &LogSoFar) -> Result<Moved, RefusedFor> {
+        let records = &log.records;
         let Some(declared) = self.table.app().action(&request.action) else {
             return Err(RefusedFor::UndeclaredAction);
         };
@@ -1363,7 +1464,12 @@ impl MoveMachine {
             principal: request.principal.clone(),
             cause,
         };
-        match step(&self.table, records, &one) {
+        self.guard_reads(declared, &one, log)?;
+        let outcome = step(&self.table, records, &one);
+        if let Some(watch) = &mut self.watch {
+            watch.decided(records, &one, &outcome);
+        }
+        match outcome {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
             StepOutcome::Applied(moved) => match timer_changes(moved.follow_ons()) {
                 Err(timer) => Err(RefusedFor::EffectCannotApply { effect: timer.clone() }),
@@ -1459,20 +1565,41 @@ impl MoveMachine {
     fn commit_move(
         &mut self,
         position: u64,
-        mut log: LogSoFar,
+        log: LogSoFar,
         request: &MoveRequest,
         cause: Cause,
         fired: Option<&Name>,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
+        self.commit_journaling(position, log, (request, cause, None), fired, Vec::new(), txn)
+    }
+
+    /// The same, and this commit also journals these of outside effects, whatever becomes of its move. Whatever
+    /// effects its move asks are stored with their keys and labels, and the actor's one wake-up in this same
+    /// transaction looks after the first effect still waiting (S-WORK-01).
+    fn commit_journaling(
+        &mut self,
+        position: u64,
+        mut log: LogSoFar,
+        (request, cause, answers): (&MoveRequest, Cause, Option<u64>),
+        fired: Option<&Name>,
+        journal: Vec<EffectEntry>,
+        txn: &mut impl Txn,
+    ) -> Result<(MoveReply, Option<u64>), MachineError> {
         let decided_on = log.last_position();
         let armed = log.spend_arming(fired);
-        let caused_by = armed.as_ref().map(|armed| armed.armed_at);
+        let caused_by = armed.as_ref().map(|armed| armed.armed_at).or(answers);
         let key = armed.map_or_else(|| request.commit_key(CommitCause::Move(cause)), |armed| armed.key);
-        let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
+        let commit_time = log.commit_time(txn.now());
+        let time_ms = seam_ms(&commit_time).unwrap_or(0);
+        log.effects.journal(&journal, time_ms);
+        log.wake_due = log.effects.wake_at(self.table.app());
+        let mut stored = Stored::at(key, commit_time, log.next_due());
+        let touches_effects = !journal.is_empty();
+        stored.effect_journal = journal;
         stored.fired = fired.cloned();
         stored.caused_by = caused_by;
-        match self.decide(request, cause, &stored.commit_time, &log.records) {
+        match self.decide(request, cause, &stored.commit_time, &log) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => return Ok((MoveReply::Refused { reason }, decided_on)),
             Err(reason) => stored.refused = Some(reason),
@@ -1500,26 +1627,338 @@ impl MoveMachine {
                         TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,
                     }
                 }
+                let asked = self.effects_of(request, moved.follow_ons(), &keys);
+                let asker = (&request.principal, request.trace_context.as_slice());
+                log.effects
+                    .asked_now(&asked, moved.follow_ons(), asker, (position, time_ms));
+                log.wake_due = log.effects.wake_at(self.table.app());
+                stored.asked_effects = asked;
                 let written = written_records(&moved)?;
                 stored.follow_on_keys = keys;
                 stored.holding_move(moved, written, log.next_due());
             }
         }
+        let touches_effects = touches_effects || !stored.asked_effects.is_empty();
         let reply = Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
+        if touches_effects {
+            set_wake(log.wake_due, txn)?;
+        }
         Ok((reply, decided_on))
     }
 
+    /// The outside effects among these follow-ons, each with its stored key and its destination's label.
+    fn effects_of(&self, request: &MoveRequest, follow_ons: &[Planned<Value>], keys: &[CommitKey]) -> Vec<AskedEffect> {
+        let mut asked = Vec::new();
+        for (follow_on, key) in follow_ons.iter().zip(keys) {
+            if let (Planned::OutsideCall { destination, .. }, CommitKey::Kernel(key)) = (follow_on, key) {
+                let declared = destination_named(self.table.app(), destination);
+                asked.push(AskedEffect {
+                    destination: destination.clone(),
+                    key: effect_key_text(key),
+                    may_repeat: declared.is_none_or(Destination::may_repeat),
+                    record: request.record.clone(),
+                });
+            }
+        }
+        asked
+    }
+
+    /// What a node-local task asks of this actor's effects (S-WORK-07), from the log folded here.
+    fn run_effect_ask(&mut self, asked: EffectAsk, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let log = LogSoFar::read(self.table.app(), txn)?;
+        match asked {
+            EffectAsk::Next => {
+                let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
+                let work = log.effects.next_work(now, self.table.app());
+                Ok(Working {
+                    epoch: txn.epoch(),
+                    work,
+                }
+                .to_bytes())
+            }
+            EffectAsk::Begin { key, attempt, epoch } => {
+                self.begin_attempt(log, &key, (attempt, epoch), txn)?.to_bytes()
+            }
+            EffectAsk::End {
+                key,
+                attempt,
+                heard,
+                jitter,
+            } => {
+                self.attempt_ended(log, &key, attempt, heard, jitter, txn)?;
+                Ok(Vec::new())
+            }
+            EffectAsk::Close {
+                key,
+                attempt,
+                epoch,
+                jitter,
+            } => {
+                if epoch == txn.epoch() {
+                    self.attempt_ended(log, &key, attempt, AttemptHeard::Unknown, jitter, txn)?;
+                }
+                Ok(Vec::new())
+            }
+            EffectAsk::Queried {
+                key,
+                attempt,
+                done,
+                jitter,
+            } => {
+                self.query_ended(log, &key, attempt, done, jitter, txn)?;
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    /// Journals an attempt's start and answers with its go-ahead, or with no, if this holder may not begin it: the
+    /// effect has moved on, it is not this holder's to send, or its time has not come. An effect past what its
+    /// target keeps keys for and the dedup window begins nothing, and ends unknown.
+    fn begin_attempt(
+        &mut self,
+        log: LogSoFar,
+        key: &str,
+        (attempt, epoch): (u32, u64),
+        txn: &mut impl Txn,
+    ) -> Result<GoAhead, MachineError> {
+        let Some(effect) = log.effects.in_flight(key).cloned() else {
+            return Ok(GoAhead::No);
+        };
+        let (app, now) = (self.table.app(), log.commit_time(txn.now()));
+        let now_ms = seam_ms(&now).unwrap_or(0);
+        let declared = destination_named(app, &effect.asked.destination);
+        let waits = effect.retry_at.is_some_and(|at| now_ms < at);
+        if epoch != txn.epoch() || effect.open.is_some() || effect.started.saturating_add(1) != attempt || waits {
+            return Ok(GoAhead::No);
+        }
+        if !effect.may_begin_at(now_ms, declared) {
+            self.finish_effect(log, &effect, Vec::new(), EffectOutcome::Unknown, Vec::new(), txn)?;
+            return Ok(GoAhead::No);
+        }
+        let go = GoAhead::Send {
+            destination: effect.asked.destination.clone(),
+            request: effect.request.clone(),
+            refused_path: effect.paths.refused.clone(),
+            deadline: deadline_of(declared),
+        };
+        let started = EffectEntry::Started {
+            key: effect.asked.key.clone(),
+            attempt,
+            epoch,
+        };
+        self.journal_effect(log, &effect, (b's', attempt), alloc::vec![started], txn)?;
+        Ok(go)
+    }
+
+    /// Journals how an attempt ended and what that comes to. A repeat, or an end that comes after this attempt was
+    /// closed, finds no open attempt of that number, and changes nothing.
+    fn attempt_ended(
+        &mut self,
+        log: LogSoFar,
+        key: &str,
+        attempt: u32,
+        heard: AttemptHeard,
+        jitter: u64,
+        txn: &mut impl Txn,
+    ) -> Result<(), MachineError> {
+        let Some(effect) = log.effects.in_flight(key).cloned() else {
+            return Ok(());
+        };
+        if effect.open.is_none() || effect.started != attempt {
+            return Ok(());
+        }
+        let now_ms = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
+        let app = self.table.app();
+        let declared = destination_named(app, &effect.asked.destination);
+        let at_most_once = declared.is_some_and(|one| one.at_most_once);
+        let queries = declared.is_some_and(|one| one.status_query.is_some());
+        let ended = |end, retry_at| EffectEntry::Ended {
+            key: String::from(key),
+            attempt,
+            end,
+            retry_at,
+        };
+        let retry_at = effect.retry_time(now_ms, declared, jitter);
+        let (end, come_to, input) = match heard {
+            AttemptHeard::Answered(body) => {
+                let applied = effect.paths.applied.as_ref().and_then(|path| app.action(path));
+                match decode_answer(applied, &body) {
+                    Some(input) => (AttemptEnd::Answered, Some(EffectOutcome::Answered), input),
+                    None => (AttemptEnd::Failed, Some(EffectOutcome::Failed), Vec::new()),
+                }
+            }
+            AttemptHeard::Failed => (AttemptEnd::Failed, Some(EffectOutcome::Failed), Vec::new()),
+            AttemptHeard::Refused(input) => (AttemptEnd::Refused, Some(EffectOutcome::Refused), input),
+            AttemptHeard::Transient if at_most_once => (AttemptEnd::Transient, Some(EffectOutcome::Failed), Vec::new()),
+            AttemptHeard::Transient => {
+                let come_to = retry_at.is_none().then_some(EffectOutcome::Unknown);
+                (AttemptEnd::Transient, come_to, Vec::new())
+            }
+            AttemptHeard::Unknown if at_most_once => (AttemptEnd::Unknown, Some(EffectOutcome::Unknown), Vec::new()),
+            // Its query comes first, last attempt or not, and says what comes next.
+            AttemptHeard::Unknown if queries => {
+                let entry = ended(AttemptEnd::Unknown, None);
+                return self.journal_effect(log, &effect, (b'e', attempt), alloc::vec![entry], txn);
+            }
+            AttemptHeard::Unknown => {
+                let come_to = retry_at.is_none().then_some(EffectOutcome::Unknown);
+                (AttemptEnd::Unknown, come_to, Vec::new())
+            }
+        };
+        match come_to {
+            Some(outcome) => self.finish_effect(log, &effect, alloc::vec![ended(end, None)], outcome, input, txn),
+            None => self.journal_effect(log, &effect, (b'e', attempt), alloc::vec![ended(end, retry_at)], txn),
+        }
+    }
+
+    /// Journals how a status query ended and what that comes to: a done answer is the effect's outcome and begins
+    /// nothing more, and anything else leaves the unknown to the resend, or if none may go, to the effect's end.
+    fn query_ended(
+        &mut self,
+        log: LogSoFar,
+        key: &str,
+        attempt: u32,
+        done: Option<Vec<u8>>,
+        jitter: u64,
+        txn: &mut impl Txn,
+    ) -> Result<(), MachineError> {
+        let Some(effect) = log.effects.in_flight(key).cloned() else {
+            return Ok(());
+        };
+        let waiting = effect.open.is_none() && effect.started == attempt && effect.queried != Some(attempt);
+        if !waiting || effect.last_end != Some(AttemptEnd::Unknown) {
+            return Ok(());
+        }
+        let now_ms = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
+        let app = self.table.app();
+        let queried = |done, retry_at| EffectEntry::Queried {
+            key: String::from(key),
+            attempt,
+            done,
+            retry_at,
+        };
+        if let Some(body) = done {
+            let entries = alloc::vec![queried(true, None)];
+            let applied = effect.paths.applied.as_ref().and_then(|path| app.action(path));
+            return match decode_answer(applied, &body) {
+                Some(input) => self.finish_effect(log, &effect, entries, EffectOutcome::Answered, input, txn),
+                None => self.finish_effect(log, &effect, entries, EffectOutcome::Failed, Vec::new(), txn),
+            };
+        }
+        let declared = destination_named(app, &effect.asked.destination);
+        match effect.retry_time(now_ms, declared, jitter) {
+            Some(retry_at) => {
+                let entry = queried(false, Some(retry_at));
+                self.journal_effect(log, &effect, (b'q', attempt), alloc::vec![entry], txn)
+            }
+            None => {
+                let entries = alloc::vec![queried(false, None)];
+                self.finish_effect(log, &effect, entries, EffectOutcome::Unknown, Vec::new(), txn)
+            }
+        }
+    }
+
+    /// One bookkeeping commit about an effect's move, as the platform (S-AUTH-07), holding these and nothing else,
+    /// under a key of this step of this effect, and the actor's wake-up moved on in the same transaction.
+    fn journal_effect(
+        &self,
+        mut log: LogSoFar,
+        effect: &WaitingEffect,
+        (step, attempt): (u8, u32),
+        journal: Vec<EffectEntry>,
+        txn: &mut impl Txn,
+    ) -> Result<(), MachineError> {
+        let commit_time = log.commit_time(txn.now());
+        log.effects.journal(&journal, seam_ms(&commit_time).unwrap_or(0));
+        log.wake_due = log.effects.wake_at(self.table.app());
+        let key = CommitKey::Kernel(effect_step_key(&effect.asked.key, step, attempt));
+        let mut stored = Stored::at(key, commit_time, log.next_due());
+        stored.effect_journal = journal;
+        stored.caused_by = Some(effect.position);
+        let cause = CommitCause::Kernel(KernelCause::Move {
+            position: effect.position,
+        });
+        let request = kernel_request(effect.trace_context.clone())?;
+        Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)?;
+        set_wake(log.wake_due, txn)
+    }
+
+    /// The effect's final outcome, journaled with the declared move it feeds, as whoever the asking commit stored
+    /// (S-AUTH-07), with what else these say. A move refused there commits its refusal, as a follow-on's does.
+    fn finish_effect(
+        &mut self,
+        log: LogSoFar,
+        effect: &WaitingEffect,
+        mut journal: Vec<EffectEntry>,
+        outcome: EffectOutcome,
+        input: Vec<(String, Value)>,
+        txn: &mut impl Txn,
+    ) -> Result<(), MachineError> {
+        journal.push(EffectEntry::Outcome {
+            key: effect.asked.key.clone(),
+            outcome,
+        });
+        let path = match outcome {
+            EffectOutcome::Answered => &effect.paths.applied,
+            EffectOutcome::Failed => &effect.paths.failed,
+            EffectOutcome::Refused => &effect.paths.refused,
+            EffectOutcome::Unknown => &effect.paths.unknown,
+        };
+        let action = match path {
+            Some(action) => action.clone(),
+            None => Name::parse(KERNEL_COMMIT_ACTION)?,
+        };
+        let request = MoveRequest {
+            action,
+            record: effect.asked.record.clone(),
+            input,
+            principal: effect.principal.clone(),
+            key: effect_key_text(&effect_step_key(&effect.asked.key, b'o', 0)),
+            trace_context: effect.trace_context.clone(),
+            platform_positions: Vec::new(),
+        };
+        let (position, asked_by) = (log.next_position, Some(effect.position));
+        self.commit_journaling(
+            position,
+            log,
+            (&request, Cause::EffectAnswer, asked_by),
+            None,
+            journal,
+            txn,
+        )?;
+        Ok(())
+    }
+
+    /// The actor's wake-up came due. It says nothing itself: its transaction is what a node hears of, and that node's
+    /// outside work asks what comes next. While an effect waits, it wakes again, so a holder that stops still
+    /// leaves something for a takeover to see (S-WORK-01).
+    fn on_wake(&self, txn: &mut impl Txn) -> Result<(), MachineError> {
+        let log = LogSoFar::read(self.table.app(), txn)?;
+        if log.effects.first().is_none() {
+            return Ok(());
+        }
+        let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
+        let again = now.saturating_add(EFFECT_WAKE_AFTER.value().0);
+        set_wake(Some(log.wake_due.filter(|due| *due > now).unwrap_or(again)), txn)
+    }
+
     /// One read, of the log as this transaction sees it, which it leaves as it found it. Absent comes only from
-    /// a fold that read every row, so no error is ever said as absent (S-COMMIT-02).
+    /// a fold that read every row, so no error is ever said as absent (S-COMMIT-02). A record leaves only through the
+    /// one door, decided for this caller on the value this fold holds (S-READ-01).
     fn run_read(&self, request: &ReadRequest, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
-        let position = log.last_position();
-        let reply = match (log.records.record(&request.record, &request.id), position) {
-            (Some(fields), Some(position)) => ReadReply::Found {
-                fields: fields.clone(),
-                position,
+        let reply = match log.stored(&request.record, &request.id) {
+            Some(stored) => {
+                let now = log.commit_time(txn.now());
+                let at = ReadAt {
+                    cause: Cause::Request,
+                    now: &now,
+                };
+                ReadReply::of(AuthorizedRead::mint(stored, &request.principal, at, self.door.as_ref()))
+            }
+            None => ReadReply::Absent {
+                position: log.last_position(),
             },
-            _ => ReadReply::Absent { position },
         };
         reply.to_bytes()
     }
@@ -1552,6 +1991,7 @@ impl MoveMachine {
         let commit = CommitRecord::of_move(position, cause, stored, asked);
         let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
         txn.put(&log_key(position), &commit.to_row()?)?;
+        store_rows_of(position, txn)?;
         Ok(reply)
     }
 
@@ -1601,6 +2041,53 @@ impl MoveMachine {
     }
 }
 
+/// Sets the actor's one wake-up behind pending work (S-WORK-01) to this time, in the transaction of the work it is
+/// behind, if any work waits. Nothing is due of it but what the log says, so it carries nothing.
+fn set_wake(at: Option<u64>, txn: &mut impl Txn) -> Result<(), MachineError> {
+    let Some(deadline_ms) = at.as_ref() else {
+        return Ok(());
+    };
+    let (timer, fires) = (String::from(WAKE_TIMER), Vec::new());
+    txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
+    Ok(())
+}
+
+/// What a start's read that ended in this comes to. A log with a row that does not read fails what needs it, and the
+/// holder stays, so that its damage goes nowhere. Anything else in the way means it has nothing to serve with.
+pub(crate) fn read_that_did_not_answer(
+    why: &MachineError,
+    txn: &mut impl Txn,
+) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
+    let rows = commit_rows(txn).map_err(|listing| StartFailure::of_store(&[why, &listing]))?;
+    if rows.iter().any(|(_, row)| CommitRecord::from_row(row).is_err()) {
+        return Ok(Err(StartFailure::CorruptRecord));
+    }
+    Err(StartFailure::of_store(&[why]))
+}
+
+/// Every commit of this actor's log, as the transaction sees it.
+pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, MachineError> {
+    let rows = commit_rows(txn)?;
+    rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect()
+}
+
+/// One move of an app's control actor, by the one line every commit is appended by. It writes nothing of the app's
+/// records, and runs under what the pointer named before it.
+pub(crate) fn append_control_move(
+    request: &MoveRequest,
+    cause: Cause,
+    at: (&Serving, u64),
+    commit_time: Time,
+    written: Vec<WrittenRecord>,
+    txn: &mut impl Txn,
+) -> Result<(), MachineError> {
+    let cause = CommitCause::Move(cause);
+    let mut stored = Stored::at(request.commit_key(cause), commit_time, None);
+    stored.written = written;
+    MoveMachine::append_commit(at.0, request, cause, at.1, stored, txn)?;
+    Ok(())
+}
+
 /// One move of a platform log (S-LOG-11), a caller's request, by the one line every commit is appended by. A
 /// platform log runs under no bundle and no control actor, so its commits name neither.
 pub(crate) fn append_platform_move(
@@ -1624,14 +2111,19 @@ pub(crate) fn append_platform_move(
 /// The id of the platform principal a kernel commit acts as.
 const PLATFORM: &str = "platform";
 
+/// The platform principal, which a kernel commit and a verified platform credential both act as.
+pub(crate) fn platform_principal() -> Principal {
+    Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None)
+}
+
 /// What a commit the kernel makes on its own asks for: no action of an app and no record, as the platform. Its
 /// key is a digest of its cause, which the machine stores.
-fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
+pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
     Ok(MoveRequest {
         action: Name::parse(KERNEL_COMMIT_ACTION)?,
         record: OpaqueId::new(String::new()),
         input: Vec::new(),
-        principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+        principal: platform_principal(),
         key: String::new(),
         trace_context,
         platform_positions: Vec::new(),
@@ -1639,6 +2131,53 @@ fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
 }
 
 impl ActorMachine for MoveMachine {
+    /// Loads the app's bundle, and reads this actor's own record through the read door, as the platform.
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+        let actor = match running {
+            Some(RunningScope::Actor(actor)) => Some(actor.scope()),
+            Some(RunningScope::PlatformLog(_)) | None => None,
+        };
+        if let (Some(bundle_of), Some(actor)) = (&self.bundle_of, actor) {
+            let app = actor.app_scope().app();
+            self.table = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
+        }
+        let Some(record) = self.table.app().records.first() else {
+            return Ok(());
+        };
+        let read = ReadRequest {
+            record: record.name.clone(),
+            id: OpaqueId::new(actor.map_or_else(String::new, |actor| String::from(actor.actor().as_str()))),
+            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+        };
+        self.read_at_start = match self.run_read(&read, txn) {
+            Err(why) => read_that_did_not_answer(&why, txn)?,
+            Ok(reply) => match read_outcome("", CallEnded::Replied(&reply)) {
+                ReadOutcome::Found { .. } => Ok(ReadAnswer::Found),
+                ReadOutcome::Absent { .. } => Ok(ReadAnswer::Absent),
+                // The door decided, which shows it works as well as any answer (S-CLUSTER-03).
+                ReadOutcome::Failed {
+                    code: FailureCode::ReadRefused | FailureCode::PolicyEngine,
+                    ..
+                } => Ok(ReadAnswer::Refused),
+                ReadOutcome::Failed { .. } => return Err(StartFailure::RecoveryFailed),
+            },
+        };
+        Ok(())
+    }
+
+    fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
+        self.read_at_start
+    }
+
+    /// The one way a request is decided, on no rows. What leaves nothing is its answer: a read is absent, and a move
+    /// that isn't a first move, or a first move the step refuses, gets that refusal. What tried to leave something goes
+    /// to the actor, which claims as ever.
+    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+        let mut nothing = NothingStored { now_ms, wrote: false };
+        let reply = self.handle(request, &mut nothing)?;
+        Ok((!nothing.wrote).then_some(reply))
+    }
+
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
             Some(b'r') => self.run_read(&ReadRequest::from_bytes(request)?, txn),
@@ -1646,6 +2185,7 @@ impl ActorMachine for MoveMachine {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 Ok(reply.to_bytes(None))
             }
+            Some(b'e') => self.run_effect_ask(EffectAsk::from_bytes(request)?, txn),
             Some(b'c') => {
                 let asked = Conditional::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
@@ -1664,23 +2204,24 @@ impl ActorMachine for MoveMachine {
 
     /// A timer's payload is the move it fires, and the row that move commits spends the timer's arming. It
     /// fires only under G-LIVE and G-DUE, read here in the transaction of its own commit, so it may come any
-    /// number of times and each arming fires once (S-WORK-02). A timer the log never armed has no arming to
-    /// check, which no commit can leave set: only a fixture that hands a move through the seam does that.
+    /// number of times and each arming fires once (S-WORK-02). A delivery the log holds no live arming for, one
+    /// no commit ever armed included, finds nothing to fire and writes nothing.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        if timer.name == WAKE_TIMER {
+            return self.on_wake(txn);
+        }
         let request = MoveRequest::from_bytes(&timer.payload)?;
         let fired = Name::parse(&timer.name)?;
         let log = LogSoFar::read(self.table.app(), txn)?;
-        if log.ever_armed.contains(&fired) {
-            let Some(armed) = log.live_arming(&fired, &request) else {
-                return Ok(());
-            };
-            // Commit time is what the due check reads, and this clock may have stepped back since the host
-            // read it, so the row goes back to its due time and nothing fires yet.
-            if log.commit_time(txn.now()) < armed.due {
-                let deadline_ms = seam_ms(&armed.due)
-                    .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
-                return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
-            }
+        let Some(armed) = log.live_arming(&fired, &request) else {
+            return Ok(());
+        };
+        // Commit time is what the due check reads, and this clock may have stepped back since the host
+        // read it, so the row goes back to its due time and nothing fires yet.
+        if log.commit_time(txn.now()) < armed.due {
+            let deadline_ms = seam_ms(&armed.due)
+                .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
+            return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
         }
         self.commit_move(log.next_position, log, &request, Cause::TimerFire, Some(&fired), txn)?;
         Ok(())
@@ -1689,6 +2230,10 @@ impl ActorMachine for MoveMachine {
     /// The host has spent this timer's retries (S-WORK-03): one `GiveUp` commit, with its own key, valid like a
     /// fire, that consumes the arming and moves the actor's next due time. A repeat finds the arming gone.
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
+        if timer.name == WAKE_TIMER {
+            self.on_wake(txn)?;
+            return Ok(true);
+        }
         let delivered = MoveRequest::from_bytes(&timer.payload)?;
         let given_up = Name::parse(&timer.name)?;
         let mut log = LogSoFar::read(self.table.app(), txn)?;

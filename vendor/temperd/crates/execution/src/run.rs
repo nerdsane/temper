@@ -4,7 +4,7 @@
 //! an error, a panic or a cancel the executor has no instance, so the next handler cannot
 //! start without a rebuild.
 use crate::actor::{Actor, Ctx, Timer};
-use crate::{Firing, LibraryRun, RunResult, TimerChange};
+use crate::{Firing, LibraryRun, POINTER_KEY, READ_POINTER, RunResult, TimerChange};
 use std::{
     any::Any,
     future::Future,
@@ -66,6 +66,12 @@ pub fn start<A: Actor>(
     mut ctx: Ctx,
 ) -> CatchPanic<impl Future<Output = Finished<A>> + Send> {
     CatchPanic::new(async move {
+        if message == READ_POINTER {
+            return match ctx.get(POINTER_KEY) {
+                Ok(pointer) => Ok((instance, ctx, pointer.unwrap_or_default())),
+                Err(error) => Err((ctx, error)),
+            };
+        }
         match instance.handle(message, &mut ctx).await {
             Ok(reply) => match ctx.note_change() {
                 Ok(()) => Ok((instance, ctx, reply)),
@@ -144,11 +150,12 @@ pub fn library(
                 {
                     let wait = names::backoff_ms(u64::from(row.attempt));
                     let deadline = now.wall_ms.saturating_add(wait);
+                    let attempts = row.attempt.saturating_add(1);
                     if row.gave_up {
-                        txn.timer_give_up(&firing.name, firing.generation, deadline)?;
+                        txn.timer_give_up(&firing.name, firing.generation, attempts, deadline)?;
                     } else if row.retries_left == 0 {
                         // The actor hears of it next, so it comes due now.
-                        txn.timer_give_up(&firing.name, firing.generation, now.wall_ms)?;
+                        txn.timer_give_up(&firing.name, firing.generation, attempts, now.wall_ms)?;
                     } else {
                         txn.timer_retry(&firing.name, firing.generation, deadline)?;
                     }
@@ -194,9 +201,10 @@ pub fn save(slot: &Slot, current: Option<&Option<String>>) -> Result<Saved, Stri
 
 /// The future of one activation hook.
 pub fn activate<A: Actor>(
+    given: std::sync::Arc<A::Given>,
     mut ctx: Ctx,
 ) -> CatchPanic<impl Future<Output = Result<A, String>> + Send> {
-    CatchPanic::new(async move { A::activate(&mut ctx).await })
+    CatchPanic::new(async move { A::activate(&given, &mut ctx).await })
 }
 
 #[cfg(test)]
@@ -243,7 +251,8 @@ mod tests {
         fn must_be_send<T: Send>(_: &T) {}
         struct Nothing;
         impl Actor for Nothing {
-            async fn activate(_: &mut Ctx) -> Result<Self, String> {
+            type Given = ();
+            async fn activate(_: &(), _: &mut Ctx) -> Result<Self, String> {
                 Ok(Self)
             }
             async fn handle(&mut self, _: Vec<u8>, _: &mut Ctx) -> Result<Vec<u8>, String> {

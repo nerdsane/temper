@@ -8,7 +8,7 @@
 //! read and passed in. It also holds the checker to each case Lean's checker is held to, with no Lean.
 //!
 //! Its last line is `gate: pass`, `gate: fail` or `gate: could-not-run`, and the script turns each into
-//! its exit code. Questions don't yet come from an app's rules, and what needs them says `not yet`.
+//! its exit code. The questions here are the manifest's, written by hand, and an app's rules go through `rules`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -635,10 +635,9 @@ fn run_question(
     };
     let today = verdict_of(&facts);
     let accepted = matches!(facts.proof, ProofOutcome::Accepted(_));
-    let expected_today = Verdict::Rejected(if matches!(row.reach, Reach::AcrossActorsUncovered) && !accepted {
-        RefusedAs::NeedsCoordination
-    } else {
-        RefusedAs::NotYetProven
+    let expected_today = Verdict::Rejected(match row.reach {
+        Reach::AcrossActorsUncovered if !accepted => RefusedAs::NeedsCoordination,
+        Reach::OneActor | Reach::AcrossActorsUnderAClaim | Reach::AcrossActorsUncovered => RefusedAs::NotYetProven,
     });
     if today != expected_today {
         report.fail(format!(
@@ -1512,13 +1511,12 @@ fn run(args: &[String]) -> Result<bool, CouldNotRun> {
         say(&format!("not yet: {line}"));
     }
     for line in [
-        "questions from an app's rules arrive with the translation, so no rule of a bundle gets its one verdict here",
-        "a rule's statement from the IR, its reach and its kernel facts arrive with the translation",
-        "the explorer's run: a verdict here is read as it stands and as it will be once a search finds none, and a \
-         verdict of false carries a run written by hand",
-        "the small checker's reading of the one fairness predicate in a liveness question",
-        "admission's run of the fixed order, explorer, solver, agent and checker, and the refusal at install",
-        "stored proofs under their hash: a lemma is re-checked in the same run until admission stores them",
+        "this manifest's questions are written by hand: an app's rules go through admission's second step, which \
+         checks/82-proof-budget holds, and a verdict here is read as it stands and as it will be once a search finds \
+         none, and a verdict of false carries a run written by hand",
+        "a rule's kernel facts in its verdict's basis",
+        "the small checker's reading of the one fairness predicate in a liveness question: no liveness rule has a question yet",
+        "the agent's step in admission's fixed order: a rule's helper facts are asked, and no agent is",
         "a cross-record rule that says it holds whenever no message between these records is in flight, explored at \
          those states and proved with that assumption: a verdict's facts and basis have no way to say it yet, so \
          such a rule can't be stated, and until they do none may be read as plain proven",

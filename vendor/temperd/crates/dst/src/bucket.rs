@@ -26,6 +26,19 @@ impl MemoryBucket {
         self.changes
     }
     /// Every object under a prefix, in key order. For the harness, not the protocol.
+    /// Every object under this prefix that `rots` names stops reading as what it was, where it lies and under the
+    /// tag it had, as a disk under any bucket can. Says how many did.
+    pub fn rot(&mut self, prefix: &str, rots: impl Fn(&str) -> bool) -> usize {
+        let mut rotted = 0;
+        for (key, (_, bytes)) in self.objects.iter_mut() {
+            if key.starts_with(prefix) && rots(key) {
+                bytes.iter_mut().for_each(|byte| *byte = !*byte);
+                rotted += 1;
+            }
+        }
+        self.changes += rotted;
+        rotted as usize
+    }
     pub fn under<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = (&'a str, &'a [u8])> {
         self.objects
             .iter()
