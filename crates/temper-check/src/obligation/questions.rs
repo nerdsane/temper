@@ -25,7 +25,6 @@
 //!   names a follow-on and the actions that arrive, and nothing lowers one to the other. So none is proven.
 
 use alloc::format;
-use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -77,7 +76,7 @@ struct OneMove<'a> {
     own: Option<bool>,
     moved: Transition<Term>,
     /// All it must meet to go through.
-    conditions: Vec<Rc<str>>,
+    conditions: Vec<String>,
 }
 
 /// The cases of an action: an opening action moves a record that is there, and makes one that is not.
@@ -118,7 +117,7 @@ fn moves_of<'a>(app: &'a App, side: &mut OnSortedTerms<'a>, before: &Tables<Term
 }
 
 /// What a move may assume, and what it owes.
-type Owed = (Vec<Rc<str>>, Vec<Rc<str>>);
+type Owed = (Vec<String>, Vec<String>);
 
 /// What the rules say on these records.
 struct Reading<'a> {
@@ -127,7 +126,7 @@ struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
-    fn on_tables(&mut self, holds: &Expr, tables: &Tables<Term>, next: Option<&Tables<Term>>) -> Option<Rc<str>> {
+    fn on_tables(&mut self, holds: &Expr, tables: &Tables<Term>, next: Option<&Tables<Term>>) -> Option<String> {
         self.side.begin_reading();
         let frame = Frame::over(self.app, tables);
         let frame = match next {
@@ -138,7 +137,7 @@ impl<'a> Reading<'a> {
         self.side.truth_text(&said)
     }
 
-    fn on_row(&mut self, holds: &Expr, tables: &Tables<Term>, row: &Term, id: &Term) -> Option<Rc<str>> {
+    fn on_row(&mut self, holds: &Expr, tables: &Tables<Term>, row: &Term, id: &Term) -> Option<String> {
         self.side.begin_reading();
         let frame = Frame::over(self.app, tables).reading_this(row, id);
         let said = evaluate(&mut self.side, holds, &frame).ok()?;
@@ -146,7 +145,7 @@ impl<'a> Reading<'a> {
     }
 
     /// The helper facts on these tables: each can be assumed before a move, and each must hold after it.
-    fn helpers_on(&mut self, rule: &Rule, tables: &Tables<Term>) -> Option<Vec<Rc<str>>> {
+    fn helpers_on(&mut self, rule: &Rule, tables: &Tables<Term>) -> Option<Vec<String>> {
         let mut said = Vec::new();
         for helper in &rule.helper_facts {
             said.push(self.on_tables(&helper.holds, tables, None)?);
@@ -169,7 +168,7 @@ impl<'a> Reading<'a> {
             if &*there_before != "false" {
                 let row = self.side.get(table_before, id).ok()?;
                 if let Some(held) = self.on_row(holds, before, &row, id) {
-                    assumed.push(Rc::from(implies_text(&there_before, &held)));
+                    assumed.push(String::from(implies_text(&there_before, &held)));
                 }
             }
             let row = self.side.get(table_after, id).ok()?;
@@ -214,7 +213,7 @@ impl<'a> Reading<'a> {
 
 /// What would break the rule under one move, or nothing if this move can't: it wrote none of what the rule reads,
 /// or what it owes is what it may assume.
-fn breaking(conditions: &[Rc<str>], assumed: &[Rc<str>], owed: &[Rc<str>]) -> Option<String> {
+fn breaking(conditions: &[String], assumed: &[String], owed: &[String]) -> Option<String> {
     let left: Vec<&str> = owed
         .iter()
         .map(|said| &**said)
@@ -311,15 +310,15 @@ pub fn reach_of(app: &App, rule: &Rule) -> Reach {
             let mut tables = Vec::new();
             tables_read(when, &mut tables);
             tables_read(leads_to, &mut tables);
-            return reach_of_tables(app, &tables, when, leads_to);
+            return reach_of_tables(app, &tables, &[when, leads_to]);
         }
     };
     let mut tables = Vec::new();
     tables_read(holds, &mut tables);
-    reach_of_tables(app, &tables, holds, holds)
+    reach_of_tables(app, &tables, &[holds])
 }
 
-fn reach_of_tables(app: &App, tables: &[Name], one: &Expr, other: &Expr) -> Reach {
+fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
     let Some((first, rest)) = tables.split_first() else {
         return Reach::OneActor;
     };
@@ -332,9 +331,8 @@ fn reach_of_tables(app: &App, tables: &[Name], one: &Expr, other: &Expr) -> Reac
         return Reach::AcrossActorsUncovered;
     }
     let mut binders = 0_u64;
-    count_binders_over(root, one, &mut binders);
-    if !core::ptr::eq(one, other) {
-        count_binders_over(root, other, &mut binders);
+    for expr in over {
+        count_binders_over(root, expr, &mut binders);
     }
     if binders > 1 {
         Reach::AcrossActorsUncovered
