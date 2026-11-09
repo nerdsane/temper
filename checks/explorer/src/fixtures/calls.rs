@@ -66,6 +66,7 @@ impl ExploreStep for Calls {
             kind: RuleKind::Safety,
             mentions: vec![mentions],
             compares: vec![],
+            at_least: 0,
         };
         let id = |name: &str, first_move: bool| InputFacts {
             name: name.to_string(),
