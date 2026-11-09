@@ -31,7 +31,6 @@ use temper_ir::errors::InputError;
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::limits::IDEMPOTENCY_KEY;
-use temper_ir::scope::AppId;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 
@@ -46,7 +45,7 @@ use crate::log::{
     Reader, put_count, put_text, read_grantable, read_optional, read_value, write_grantable, write_optional,
     write_value,
 };
-use crate::platform::{PlatformAction, a_position, app_value, field, field_in};
+use crate::platform::field_in;
 use crate::policy::{Authority, HeldGrant};
 use crate::refusal::{Asked, may_ask};
 use crate::scope::RunningScope;
@@ -392,7 +391,7 @@ impl ControlRefusal {
             Self::NotCompiled => out.push(b'm'),
             Self::NotAnOwner => out.push(b'o'),
             Self::LastOwner => out.push(b'l'),
-            Self::HasOwners => out.push(b'h'),
+            Self::HasOwners => out.push(b'w'),
             Self::Erased => out.push(b'e'),
             Self::NoSuchGrant => out.push(b'g'),
             Self::BadGrant => out.push(b'b'),
@@ -416,7 +415,7 @@ impl ControlRefusal {
             b'm' => Self::NotCompiled,
             b'o' => Self::NotAnOwner,
             b'l' => Self::LastOwner,
-            b'h' => Self::HasOwners,
+            b'w' => Self::HasOwners,
             b'e' => Self::Erased,
             b'g' => Self::NoSuchGrant,
             b'b' => Self::BadGrant,
