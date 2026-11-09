@@ -13,6 +13,7 @@
 //! them to their terms without asking them, and keeps a record of what each really did.
 #![forbid(unsafe_code)]
 
+pub mod admission_seeds;
 pub mod assertions;
 pub mod clients;
 pub mod conformance;
@@ -53,7 +54,7 @@ use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
 use temper_kernel::history::{HistoryOutcome, history_outcome};
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, heard_refusal, read_outcome, write_outcome};
 use temper_kernel::overdue::StatedOverdue;
-use temper_kernel::platform::CLUSTER_LOG;
+use temper_kernel::platform::{CLUSTER_LOG, PlatformRequest};
 use temper_kernel::refusal::TypedRefusal;
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, ScopedMap, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
@@ -640,10 +641,11 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
-/// Is this a move on a record that is its own actor? A takeover's fault can't aim it at another actor,
-/// where its record is not, as a real caller's routing never would.
-fn is_a_move_on_its_own_actor(request: &Request) -> bool {
+/// Does this request's actor come with it? A takeover's fault can't aim it at another actor, as a real caller's
+/// routing never would: a move on a record that is its own actor, or an ask of the one platform log it means.
+fn keeps_its_actor(request: &Request) -> bool {
     MoveRequest::from_bytes(&request.body).is_ok_and(|asked| asked.record.as_str() == request.actor)
+        || PlatformRequest::from_bytes(&request.body).is_ok()
 }
 
 /// Does this request name its actor whole, as the runtime holds it? Its sender aimed it at that actor, so a takeover's
@@ -785,7 +787,8 @@ pub enum Event {
 
 impl Event {
     /// How this call ended, in the terms the kernel reads, if this is a call ending.
-    fn call_ended(&self) -> Option<(&str, CallEnded<'_>)> {
+    #[must_use]
+    pub fn call_ended(&self) -> Option<(&str, CallEnded<'_>)> {
         match self {
             Self::Answered { actor, reply, .. } => Some((actor, CallEnded::Replied(reply))),
             Self::NotAnswered { actor, told, .. } => Some((
@@ -2693,7 +2696,7 @@ impl<M: MakesMachine> Sim<M> {
             && let Some(request) = scenario.next_request(&mut self.work)
         {
             let epoch = self.cluster.owner_of(&actor).map(|owner| owner.epoch);
-            let request = if is_a_move_on_its_own_actor(&request) || names_its_actor_whole(&request) {
+            let request = if keeps_its_actor(&request) || names_its_actor_whole(&request) {
                 request
             } else {
                 Request {
