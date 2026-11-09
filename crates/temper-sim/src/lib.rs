@@ -2753,7 +2753,9 @@ impl<M: MakesMachine> Sim<M> {
                         Ok(said) => starts.hook_said(&activation.actor, activation.epoch, said),
                         Err(error) => match store_said(Some(error.kind)) {
                             StoreSaid::Other => starts.hook_failed(&activation.actor, activation.epoch, &error.said),
-                            said => starts.store_failed(&activation.actor, activation.epoch, said),
+                            said @ (StoreSaid::FileUnreadable | StoreSaid::DiskRefused) => {
+                                starts.store_failed(&activation.actor, activation.epoch, said);
+                            }
                         },
                     }
                 }

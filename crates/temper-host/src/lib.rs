@@ -31,9 +31,9 @@ pub const fn store_said(kind: Option<FailureKind>) -> StoreSaid {
 /// What a start that could not go on says as its error: the word for what its store said, if that says anything, and
 /// otherwise why it stopped.
 fn start_error(why: MachineError, store: StoreSaid) -> String {
-    match StartFailure::of_store(store) {
-        StartFailure::RecoveryFailed => why.0,
-        failed => failed.word().to_owned(),
+    match store {
+        StoreSaid::Other => why.0,
+        StoreSaid::FileUnreadable | StoreSaid::DiskRefused => StartFailure::of_store(store).word().to_owned(),
     }
 }
 
