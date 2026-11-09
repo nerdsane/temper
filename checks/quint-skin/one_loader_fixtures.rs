@@ -1,12 +1,15 @@
 //! `checks/49-one-loader`, second half (S-IR-01): the real loader on fixture bundles.
 //!
 //! The whole-form fixture is `shop/`. Each break is what a bundle must not be, and is refused for its own
-//! reason, so a loader that takes one more file shows up here. The script builds this against the real crates.
+//! reason, so a loader that takes one more file shows up here. Admission's verdict is read too, since nothing else
+//! holds admission to the one loader: what only the loader's module rules or its check of the IR refuse must stop
+//! at the loader's step there, and a bundle it takes must get past it. The script builds this against the real crates.
 
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
+use temper_admission::gate::{STEPS, verdict_on};
 use temper_check::loader::{Admitted, BundleFile, LoadRefusal, generate_marked_part, load};
 use temper_check::loader_checks::{Ceilings, LoaderRefusal, Problem};
 use temper_ir::limits::Milliseconds;
@@ -15,6 +18,26 @@ use temper_quint::{Reason, Refusal};
 const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
 };
+/// A small app, which names no module, with its marked part still to write.
+const A_SMALL_APP: &str = "module lamp_record {
+  import temper.* from \"./temper\"
+
+  type LampId = Id
+  type Status = | Lit
+  type Row = { status: Status }
+  type Msg = NoMsgs
+  type Ask = NoAsks
+  pure val record: RecordDecl = { name: \"Lamp\", status: \"status\" }
+  pure val moves: List[MoveDecl[Status]] = [{ name: \"flip\", from: Statuses([Lit]) }]
+  pure def flip_guard(t: Row, i: NoInput, c: Ctx): bool = true
+  pure def flip_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: t, follow: [] }
+}
+
+module lamps {
+  import temper.* from \"./temper\"
+  import lamp_record as lamp_record
+}
+";
 
 fn file(path: &str, text: &str) -> BundleFile {
     BundleFile {
@@ -173,6 +196,8 @@ fn main() -> ExitCode {
         other => broken.push(format!("a person written in a spec: {}", said(&other))),
     }
 
+    admission_reads_through_the_loader(&spec, &mut broken);
+
     println!("one-loader: not yet: serve decoding stored IR with the IR crate's one decoder, which waits on S-IR-03's encoder of the whole App");
     if broken.is_empty() {
         println!("one-loader: fixtures ok");
@@ -182,6 +207,40 @@ fn main() -> ExitCode {
         println!("one-loader: {line}");
     }
     ExitCode::FAILURE
+}
+
+/// Admission's own verdict on a spec: where it stops, and what it says it did not run.
+fn admission_reads_through_the_loader(shop: &str, broken: &mut Vec<String>) {
+    let (Some(first), Some(second)) = (STEPS.first(), STEPS.get(1)) else {
+        broken.push("admission lists no step for the loader and none after it".to_string());
+        return;
+    };
+    let stops_at_the_loader = |what: &str, spec: &str, why: &str, broken: &mut Vec<String>| {
+        let verdict = verdict_on(spec.as_bytes(), Vec::new());
+        let refused_at = verdict.refused_at.unwrap_or_default();
+        if !refused_at.starts_with(first) || !refused_at.contains(why) {
+            broken.push(format!("admission on {what}, which the one loader refuses as {why}, stops at: {refused_at}"));
+        }
+        if verdict.basis.steps_not_run != STEPS {
+            broken.push(format!("admission on {what} names as not run: {:?}", verdict.basis.steps_not_run));
+        }
+    };
+    let Ok(small) = generate_marked_part(A_SMALL_APP) else {
+        broken.push("the small app has no marked part to write".to_string());
+        return;
+    };
+    let past_the_loader = verdict_on(small.as_bytes(), Vec::new()).refused_at.unwrap_or_default();
+    if !past_the_loader.starts_with(second) {
+        broken.push(format!("admission stops at this before its second step on a bundle the one loader takes: {past_the_loader}"));
+    }
+    // Only `check_app` refuses this: the skin takes the name, and the file is a whole bundle.
+    let kernel_name = small.replace("flip", "kernel_commit").replace("Flip", "Kernel_commit");
+    match generate_marked_part(&kernel_name) {
+        Ok(kernel_name) => stops_at_the_loader("an app declaring kernel_commit", &kernel_name, "DeclaresKernelName", broken),
+        Err(refusal) => broken.push(format!("the app declaring kernel_commit has no marked part to write: {refusal:?}")),
+    }
+    // Only the loader's module rule refuses this: the spec names sources and these bytes hold none.
+    stops_at_the_loader("a spec that names modules with no source of them", shop, "ModuleMissing", broken);
 }
 
 fn said(outcome: &Result<Admitted, LoadRefusal>) -> String {

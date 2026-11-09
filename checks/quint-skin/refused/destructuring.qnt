@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  pure val (a, b) = (1, 2) // here
+  pure val (a, b) = (1, 2) // here 3
 }
 
 module app {
