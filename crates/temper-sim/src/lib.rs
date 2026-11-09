@@ -726,8 +726,12 @@ trait Peek {
     fn job_waiting(&self, node: u64, kind: JobKind) -> Option<u64>;
     fn ready(&self, node: u64, actor: &str) -> bool;
     fn stored_keys(&self, actor: &str) -> Vec<String>;
+    fn board_rows(&self, node: u64) -> Vec<Row>;
 }
 impl<A: Actor> Peek for Cluster<A> {
+    fn board_rows(&self, node: u64) -> Vec<Row> {
+        Self::board_rows(self, node)
+    }
     fn booted(&self, node: u64) -> bool {
         Self::booted(self, node)
     }
@@ -817,6 +821,11 @@ impl NodeView<'_> {
     pub fn earliest_timer_ms(&self, actor: &str) -> Option<u64> {
         let engine = self.cluster.engine(self.id)?;
         engine.timers().earliest_known_ms(&runtime_name(actor))
+    }
+    /// Every row this life of this node has on its board.
+    #[must_use]
+    pub fn board(&self) -> Vec<Row> {
+        self.cluster.board_rows(self.id)
     }
     pub fn rows(&self, actor: &str, prefix: &[u8]) -> Rows {
         self.cluster.rows(self.id, actor, prefix)

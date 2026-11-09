@@ -43,8 +43,8 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::policy::Grantable;
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
-    Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit, MOVES_ONE_AUTHORIZE_ASKS, PROPOSALS_OF_ONE_REQUEST, RECURSION,
-    REQUEST_BODY,
+    Bytes, Count, DEPLOY_ANSWER_ASK_AGAIN, DEPLOY_ANSWER_ASKS, DepthLeft, IDEMPOTENCY_KEY, Limit,
+    MOVES_ONE_AUTHORIZE_ASKS, PROPOSALS_OF_ONE_REQUEST, RECURSION, REQUEST_BODY,
 };
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
@@ -313,6 +313,8 @@ struct Proposing {
     /// It runs the gate, journals nothing and moves no pointer (S-VERIFY-01).
     check_only: bool,
     wait_ms: Option<u64>,
+    /// How many more times it asks whether the node has its deploy.
+    answer_asks: Attempts,
 }
 
 /// What a reply goes on from.
@@ -1439,7 +1441,7 @@ impl Api {
             At::Proposed { proposing } => Self::heard_proposed(control_reply(reply), proposing),
             At::EndingAdmission { proposing } => Self::heard_admission(control_reply(reply), proposing),
             At::Deploying { proposing } => Self::heard_deploy(control_reply(reply), proposing),
-            At::DeployAnswer { proposing } => Self::heard_deploy_answer(control_reply(reply), &proposing),
+            At::DeployAnswer { proposing } => Self::heard_deploy_answer(control_reply(reply), proposing),
             At::AppToMove { moving } => Self::heard_app_to_move(platform_reply(reply), moving),
             At::PointerOfMove { moving, actors } => {
                 self.heard_pointer_of_move(control_reply(reply), moving, &actors, now_ms)
@@ -1582,6 +1584,7 @@ impl Api {
             parent: String::new(),
             position: 0,
             tries: Attempts::of(PROPOSALS_OF_ONE_REQUEST),
+            answer_asks: Attempts::of(DEPLOY_ANSWER_ASKS),
             ended_unknown: 0,
             check_only,
             wait_ms,
@@ -1604,7 +1607,7 @@ impl Api {
         };
         if position > 0 {
             if bundle == proposing.hash && !proposing.check_only {
-                return done(Self::bundle_answer(&bundle, position, NOT_YET_CONFIRMED));
+                return Self::ask_the_answer(position, proposing, 0);
             }
             if bundle != proposing.hash {
                 return done(under_bundle(
@@ -1747,27 +1750,41 @@ impl Api {
 
     fn heard_deploy(reply: Option<ControlReply>, proposing: Box<Proposing>) -> Turn {
         match reply {
-            Some(ControlReply::Committed { position }) => {
-                let control = proposing.control.clone();
-                let asked = ControlRequest::AnswerOf { deploy: position };
-                Self::ask_control(&control, &asked, At::DeployAnswer { proposing })
-            }
+            Some(ControlReply::Committed { position }) => Self::ask_the_answer(position, proposing, 0),
             Some(ControlReply::Conflict { .. }) => done(refused(Status::Conflict, "conflict")),
             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
             Some(_) | None => done(unavailable()),
         }
     }
 
-    /// The pointer has moved. A deploy is answered once its barrier has answered it, and no node follows the pointer yet,
-    /// so `Waiting` is what a moved pointer says, and the caller hears that no node has confirmed it (`docs/NOT-WIRED.md`).
-    fn heard_deploy_answer(reply: Option<ControlReply>, proposing: &Proposing) -> Turn {
+    /// Asks whether the node has this deploy, once this long has passed.
+    fn ask_the_answer(deploy: u64, proposing: Box<Proposing>, after_ms: u64) -> Turn {
+        let control = proposing.control.clone();
+        let asked = ControlRequest::AnswerOf { deploy };
+        match Self::ask_control(&control, &asked, At::DeployAnswer { proposing }) {
+            Turn::Ask(asking) => Turn::Ask(Asking {
+                wait_ms: after_ms,
+                ..asking
+            }),
+            turn => turn,
+        }
+    }
+
+    /// The pointer has moved. A deploy is answered once its barrier has answered it, which on a node that follows the
+    /// pointer takes moments, so `Waiting` asks again. A caller who has waited the longest it may hears that the deploy
+    /// stands and no node has confirmed it yet.
+    fn heard_deploy_answer(reply: Option<ControlReply>, mut proposing: Box<Proposing>) -> Turn {
         match reply {
             Some(ControlReply::Answered { position, bundle }) => {
                 done(Self::bundle_answer(&bundle, position, CONFIRMED))
             }
-            Some(ControlReply::Waiting { position }) => {
-                done(Self::bundle_answer(&proposing.hash, position, NOT_YET_CONFIRMED))
-            }
+            Some(ControlReply::Waiting { position }) => match proposing.answer_asks.spend() {
+                Some(left) => {
+                    proposing.answer_asks = left;
+                    Self::ask_the_answer(position, proposing, DEPLOY_ANSWER_ASK_AGAIN.value().0)
+                }
+                None => done(Self::bundle_answer(&proposing.hash, position, NOT_YET_CONFIRMED)),
+            },
             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
             Some(_) | None => done(unavailable()),
         }

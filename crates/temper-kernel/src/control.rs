@@ -601,6 +601,8 @@ struct Control<'a> {
     /// What its node can find of this app's bundles, and that app's handle, if a host minted one.
     given: &'a NodeBundles,
     app: Option<ScopeHandle<AppScope>>,
+    /// More than one bundle can serve this app on this node, so its actors follow the pointer.
+    follows: bool,
 }
 
 impl Control<'_> {
@@ -818,10 +820,12 @@ impl Control<'_> {
                 reason: ControlRefusal::NoSuchProposal,
             };
         };
+        // With one bundle for good, a deploy can only name what every actor here already serves.
         let passed = txn.on_node(NodeRow::Barrier);
-        if passed
-            .and_then(|row| position_on_board(&row))
-            .is_some_and(|last| last >= deploy)
+        if !self.follows
+            || passed
+                .and_then(|row| position_on_board(&row))
+                .is_some_and(|last| last >= deploy)
         {
             return ControlReply::Answered {
                 position: deploy,
@@ -958,6 +962,7 @@ pub(crate) fn run_control(
         holds,
         given,
         app,
+        follows,
     };
     let reply = control.run(position, &asked, txn)?;
     let mut latest = control.head.control_position;

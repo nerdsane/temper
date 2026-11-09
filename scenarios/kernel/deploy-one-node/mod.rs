@@ -16,6 +16,7 @@ mod converted_records_move_by_their_own_commits;
 mod crashed_admission_ends_refused_and_unknown;
 mod deploying;
 mod moves_run_under_the_hash_their_position_named;
+mod one_apps_move_cant_reach_anothers_pointer;
 mod refused_admission_leaves_every_app_as_it_was;
 mod the_old_hash_serves_through_admission_and_the_flip;
 mod the_pointer_moves_from_its_head_under_faults;
@@ -84,5 +85,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "converted_records_move_by_their_own_commits",
         run: converted_records_move_by_their_own_commits::run,
+    },
+    Entry {
+        name: "one_apps_move_cant_reach_anothers_pointer",
+        run: one_apps_move_cant_reach_anothers_pointer::run,
     },
 ];
