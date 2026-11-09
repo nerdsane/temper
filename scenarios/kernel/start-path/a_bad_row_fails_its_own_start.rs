@@ -94,10 +94,11 @@ const BESIDE_ON: u64 = NODES[2];
 const BAD_ROW: u64 = 1;
 /// How many moves the seed's workload asks for under its faults.
 const WORKLOAD: usize = 20;
-/// How many long notes come after the row that goes bad, and how long each is, so what a restore reads in checking it
-/// has pushed that row's page out of a database's page cache, 256 KiB, long before the end.
-const NOTES: usize = 20;
-const NOTE_BYTES: usize = 32 * 1024;
+/// How many notes come after the row that goes bad, and how long each is. Each fills a page of its own and spills into
+/// no other, since SQLite reads a long value past its cache. What a restore reads in checking the log has then pushed
+/// that row's page out of a database's page cache, 256 KiB, long before the end.
+const NOTES: usize = 80;
+const NOTE_BYTES: usize = 3_000;
 
 /// The bytes a holder's database file holds that start the row at this position, up to the end of its version.
 fn start_of_row(run: &Script, node: u64, actor: &str, position: u64) -> Result<Vec<u8>, Failure> {
