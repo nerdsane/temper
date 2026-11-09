@@ -1,6 +1,7 @@
 //! The API and the install gate (S-READ-03, S-VERIFY-01), on real nodes through the production API.
 use crate::Entry;
 
+mod a_first_version_is_compared_with_nothing_stored;
 mod a_proposal_may_only_check;
 mod a_range_of_commits_is_an_owners_alone;
 mod a_read_takes_what_the_subset_lets_it;
@@ -38,5 +39,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "authorize_answers_each_move_and_writes_nothing",
         run: authorize_answers_each_move_and_writes_nothing::run,
+    },
+    Entry {
+        name: "a_first_version_is_compared_with_nothing_stored",
+        run: a_first_version_is_compared_with_nothing_stored::run,
     },
 ];

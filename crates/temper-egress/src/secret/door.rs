@@ -76,7 +76,7 @@ fn attached<'a>(request: &Request<'_>, place: &'a KeyPlace, plain: &str) -> Resu
         }),
         KeyPlace::BasicPasswordOf { user, .. } => {
             let mut pair = base64(format!("{user}:{plain}").as_bytes(), BASE64);
-            while pair.len() % 4 != 0 {
+            while pair.len().checked_rem(4).is_some_and(|left| left != 0) {
                 pair.push(b'=');
             }
             let pair = String::from_utf8_lossy(&pair);
@@ -169,7 +169,10 @@ fn hex(bytes: &[u8]) -> Vec<u8> {
 
 /// These bytes in base64 under these letters, with nothing for what a shorter tail would need.
 fn base64(bytes: &[u8], letters: &[u8]) -> Vec<u8> {
-    let bits_a_letter = letters.len().ilog2();
+    // A set of one letter or none carries no bits, and no text can be written in it.
+    let Some(bits_a_letter) = letters.len().checked_ilog2().filter(|bits| *bits > 0) else {
+        return Vec::new();
+    };
     let letter = |bits: u32| {
         let at = usize::try_from(bits).unwrap_or(0) & letters.len().saturating_sub(1);
         letters.get(at).copied().unwrap_or_default()
@@ -181,12 +184,13 @@ fn base64(bytes: &[u8], letters: &[u8]) -> Vec<u8> {
         count = count.saturating_add(u8::BITS);
         while count >= bits_a_letter {
             count = count.saturating_sub(bits_a_letter);
-            out.push(letter(held >> count));
+            out.push(letter(held.checked_shr(count).unwrap_or(0)));
         }
-        held &= (1_u32 << count).saturating_sub(1);
+        held &= 1_u32.checked_shl(count).map_or(0, |bit| bit.saturating_sub(1));
     }
     if count > 0 {
-        out.push(letter(held << bits_a_letter.saturating_sub(count)));
+        let last = held.checked_shl(bits_a_letter.saturating_sub(count)).unwrap_or(0);
+        out.push(letter(last));
     }
     out
 }
@@ -251,7 +255,7 @@ fn forms_of(plain: &[u8]) -> Vec<Form> {
 fn without(text: &[u8], forms: &[Form], handle: &[u8]) -> Vec<u8> {
     let mut left = text.to_vec();
     for form in forms {
-        let mut out = Vec::with_capacity(left.len());
+        let mut out = Vec::new();
         let mut rest = left.as_slice();
         while let Some((first, after)) = rest.split_first() {
             if form.starts(rest) {
