@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use temperd_execution::actor::{Actor, Ctx, NodeBoard};
+use temperd_execution::core::View;
 use temperd_execution::engine::{Done, Engine, Input, Output, Work};
 use temperd_execution::run::{self, Panicked};
 use temperd_execution::{
@@ -38,6 +39,7 @@ use temperd_execution::{
 use temperd_messaging::core::Counts;
 use temperd_messaging::router::{Input as Routed, Output as RouterOutput, Router};
 use temperd_messaging::{NeverRan, SendError};
+use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{Activation, Now, Process};
 use temperd_s3::Bucket;
 use temperd_storage::db::LocalDisk;
@@ -162,6 +164,10 @@ enum Msg<A> {
         /// The instance that goes with this result, if the engine still wants it.
         instance: Option<(String, A)>,
     },
+    /// What the engine says of each actor now, for whoever runs the node.
+    Look(Sender<BTreeMap<String, View>>),
+    /// One request of the bucket for whoever runs the node, through what its store's requests go through.
+    OfBucket(Operation, Sender<Response>),
     Stop,
 }
 impl<A> std::fmt::Debug for Msg<A> {
@@ -171,6 +177,8 @@ impl<A> std::fmt::Debug for Msg<A> {
             Self::Call(input) => write!(f, "Call({input:?})"),
             Self::Net(report) => write!(f, "Net({report:?})"),
             Self::Done { done, .. } => write!(f, "Done({done:?})"),
+            Self::Look(_) => write!(f, "Look"),
+            Self::OfBucket(operation, _) => write!(f, "OfBucket({operation:?})"),
             Self::Stop => write!(f, "Stop"),
         }
     }
@@ -220,6 +228,8 @@ pub struct Runtime<A: Actor> {
     recording: Arc<Mutex<Vec<Recorded>>>,
     longest_step: LongestStep,
     counts: Arc<Mutex<Option<Counts>>>,
+    /// What this life of the node keeps for its actors' code.
+    board: Arc<NodeBoard>,
 }
 
 /// What the core thread runs: the engine alone, or the engine under Messaging.
@@ -328,13 +338,14 @@ impl<A: Actor> Runtime<A> {
             }
             None => None,
         };
+        let board: Arc<NodeBoard> = Arc::default();
         let executor = Executor::<A>::new(
             options,
             bucket,
             to_core.clone(),
             to_owner.clone(),
             transport,
-            given,
+            (given, board.clone()),
         )?;
         let taken = queued.clone();
         let record = options.record.then(|| recording.clone());
@@ -365,7 +376,29 @@ impl<A: Actor> Runtime<A> {
             recording,
             longest_step,
             counts,
+            board,
         })
+    }
+    /// What this life of the node keeps for its actors' code, which whoever runs it reads and writes too.
+    #[must_use]
+    pub fn board(&self) -> Arc<NodeBoard> {
+        self.board.clone()
+    }
+    /// Load this actor with no message, as a timer's wake does.
+    pub fn load(&self, actor: String) {
+        let _ = self.to_core.send(Msg::Input(Input::Load { actor }));
+    }
+    /// A channel that will be told what the engine says of each actor now. A stopped node drops it.
+    pub fn look(&self) -> Receiver<BTreeMap<String, View>> {
+        let (told, hears) = mpsc::channel();
+        let _ = self.to_core.send(Msg::Look(told));
+        hears
+    }
+    /// A channel that will be told what the bucket says to this. A stopped node drops it.
+    pub fn of_bucket(&self, operation: Operation) -> Receiver<Response> {
+        let (told, hears) = mpsc::channel();
+        let _ = self.to_core.send(Msg::OfBucket(operation, told));
+        hears
     }
     /// A message that goes straight to Execution on this node. On a node with Messaging, its code
     /// uses `call`, which can reach any node and hears how the message ended.
@@ -536,6 +569,15 @@ fn core_thread<A: Actor>(
                 executor.about_to_report(brain.engine(), &done, instance);
                 step(&mut brain, &mut executor, Routed::Engine(Input::Done(done)));
             }
+            Msg::Look(told) => {
+                let execution = brain.engine().execution();
+                let views = execution
+                    .actors()
+                    .filter_map(|actor| Some((actor.to_owned(), execution.view(actor)?)))
+                    .collect();
+                let _ = told.send(views);
+            }
+            Msg::OfBucket(operation, told) => executor.of_bucket(operation, told),
             Msg::Stop => break,
         }
     }
@@ -580,7 +622,7 @@ impl<A: Actor> Executor<A> {
         to_core: Sender<Msg<A>>,
         to_owner: Sender<Event>,
         transport: Option<net::Transport>,
-        given: Arc<A::Given>,
+        (given, board): (Arc<A::Given>, Arc<NodeBoard>),
     ) -> io::Result<Self> {
         let node = options.process.node;
         Ok(Self {
@@ -607,7 +649,7 @@ impl<A: Actor> Executor<A> {
             to_core,
             to_owner,
             given,
-            board: Arc::default(),
+            board,
             instances: BTreeMap::new(),
             parked: BTreeMap::new(),
             finishing: BTreeMap::new(),
@@ -742,6 +784,14 @@ impl<A: Actor> Executor<A> {
                 });
             }
         }
+    }
+
+    /// One request of the bucket for whoever runs the node, on the lane the ownership records go on.
+    fn of_bucket(&self, operation: Operation, told: Sender<Response>) {
+        let bucket = self.bucket.clone();
+        spawn::task(&self.control(), async move {
+            let _ = told.send(bucket.execute(&operation).await);
+        });
     }
 
     fn carry_out(&mut self, output: Output) {
