@@ -5,8 +5,8 @@
 //! unreadable record left its type's healthy records unarmed (L2-053), and one failing app held the rest down.
 //!
 //! The cluster boots with one corrupt record, one malformed bundle and one app whose start panics, the bad ones asked
-//! for first. The corrupt row goes bad where a row can: on its holder's disk, once that holder has closed it, so the
-//! holder's next start reuses that file and stores it, and from then on every restore holds that row.
+//! for first. The corrupt row goes bad where a row can: on its holder's disk, under the page that holder has cached,
+//! so the final snapshot it stores when it goes idle holds that page, and from then on every restore holds that row.
 //!
 //! Each failure stays in its actor or app and is a typed status there. Every other actor of the corrupt record's app
 //! serves and its timer fires, as do the apps beside the bad ones, in this tenant and another, each ready on its own.
@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 
 use super::starting::{
     BUNDLE, CONTROL_POSITION, Heard, IDLE_MS, NODES, PAST_ANY_LEASE_MS, Run, actor_of, app_prefix, move_of, name,
-    read_of, scripted, the_table,
+    read_of, say_of, scripted, the_table,
 };
 use crate::Ending;
 use temper_ir::values::{Name, Value};
@@ -40,6 +40,10 @@ const HEALTHY_APP: u128 = 14;
 const CONTROL: &str = "control";
 /// The position of the row that goes bad, with a row before it that a lenient replay could answer from.
 const BAD_ROW: u64 = 1;
+/// How many long notes come after that row, and how long each is, so the page that holds it fills and no later commit
+/// writes to it again.
+const NOTES_AFTER: u64 = 12;
+const NOTE_BYTES: usize = 4 * 1024;
 /// As long as a healthy actor's read may take with its node's lease to wait out.
 const MOST_LATE_MS: u64 = 2 * PAST_ANY_LEASE_MS;
 /// Past a held order's due time.
@@ -115,21 +119,22 @@ fn goes_bad(run: &mut Script, node: u64, start: &[u8]) -> Result<(), Failure> {
     Ok(())
 }
 
-/// A record with a bad row in every restore of it.
+/// A record with a bad row in every restore of it. The row goes bad on its holder's disk while the holder runs on
+/// what it has cached. When it goes idle its final snapshot stores the page as the disk holds it.
 fn a_corrupt_record(run: &mut Script, order: &str) -> Result<(), Failure> {
     run.committed(NODES[0], order, "Open")?;
     run.committed(NODES[0], order, "Note")?;
-    run.committed(NODES[0], order, "Note")?;
+    let long = "x".repeat(NOTE_BYTES);
+    for note in 0..NOTES_AFTER {
+        let key = run.next_key();
+        run.committed_body(NODES[0], order, &say_of(&format!("{note}{long}"), order, &key))?;
+    }
     let start = start_of_row(run, NODES[0], order, BAD_ROW)?;
+    goes_bad(run, NODES[0], &start)?;
     run.pass(4 * IDLE_MS)?;
     if !run.heard.unloaded.contains(order) {
-        return run.fail(format!("{order} never unloaded, so its holder has no file to reuse"));
-    }
-    goes_bad(run, NODES[0], &start)?;
-    let told = run.read(NODES[0], order)?;
-    if !matches!(told, ReadOutcome::Failed { .. }) {
         return run.fail(format!(
-            "{order}'s row went bad on its holder's disk, and a read was told {told:?}"
+            "{order} never unloaded, so no final snapshot holds its bad row"
         ));
     }
     Ok(())
