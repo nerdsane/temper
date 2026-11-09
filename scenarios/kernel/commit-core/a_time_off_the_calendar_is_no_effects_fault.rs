@@ -36,6 +36,8 @@ fn app() -> App {
         vec![set("year", the_year)],
         vec![],
     ));
+    // Under a real default deny these moves need their permits. Who may move is not what this scenario asks.
+    app.policy = books::everyone_moves(&app.actions);
     app
 }
 

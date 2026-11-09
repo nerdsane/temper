@@ -53,6 +53,7 @@ module notes {
 "#,
     modules: &[],
     leaves_its_marked_part: true,
+    permits_every_move: false,
 };
 
 /// What the gate says of this app's text, as what reads a verdict's file finds it.

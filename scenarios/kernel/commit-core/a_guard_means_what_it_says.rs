@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 use temper_ir::kinds::action::{Action, Require, Sources};
 use temper_ir::kinds::expr::{BinaryOp, BindOp, Context, Expr, ManyOp, MatchArm, UnaryOp};
-use temper_ir::kinds::policy::Policy;
+use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::{App, Sentence};
@@ -582,14 +582,29 @@ fn app() -> App {
             alternate_ids: vec![],
             parent: None,
         }],
-        actions,
         rules: vec![],
         timers: vec![],
         imports: vec![],
         doors: vec![],
         module_contracts: vec![],
         converters: vec![],
-        policy: Policy::default(),
+        policy: Policy {
+            groups: vec![],
+            roles: vec![],
+            statements: [CallerKind::Person, CallerKind::AgentForPerson, CallerKind::App]
+                .into_iter()
+                .map(|who| Statement {
+                    decision: Decision::Permit,
+                    who: Who::Caller(who),
+                    what: What::Moves {
+                        record: RecordRef(name(CHECK)),
+                        actions: actions.iter().map(|one| ActionRef(one.name.clone())).collect(),
+                    },
+                    condition: None,
+                })
+                .collect(),
+        },
+        actions,
         limits: vec![],
     }
 }

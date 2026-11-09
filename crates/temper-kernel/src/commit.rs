@@ -69,6 +69,9 @@ use temper_ir::limits::{CLAIM_CHECK_AFTER, EFFECT_WAKE_AFTER, IDEMPOTENCY_KEY, T
 use temper_ir::schema::{InputRefusal, InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 /*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
+use temper_step::authorized::{
+    Authorized, AuthorizedMove, NotAuthorized, PolicySide, WriteAsked, WriteRecord, through_the_door,
+};
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
 use crate::asked::{AskedAnswer, AskedMove};
@@ -91,7 +94,7 @@ use crate::log::{
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::platform::PlatformMachine;
-use crate::policy::{Authority, DecidedBy, PolicyAnswer, PolicyDoor, PolicyRequest};
+use crate::policy::{Authority, DecidedBy, MakesDoors, PolicyDoor, PolicyRequest};
 use crate::read::{AuthorizedRead, GuardRead, Minted, ReadAt, StoredRecord, UnderPolicy, decided_read, guard_may_read};
 use crate::read_models::{store_rows_of, tail_from};
 use crate::refusal::{self, TypedRefusal, put_told, read_told};
@@ -1510,14 +1513,13 @@ impl LogSoFar {
     }
 }
 
-/// Each record a move wrote, as the move left it.
-fn written_records(moved: &Moved) -> Result<Vec<WrittenRecord>, MachineError> {
+/// Each record a move wrote, as the move left it. This is the one way what a step computed gets into a commit, and it
+/// takes only what the policy engine let through (S-AUTH-04).
+pub fn written_records(moved: &AuthorizedMove) -> Result<Vec<WrittenRecord>, MachineError> {
     let mut written = Vec::new();
-    for (record, id) in moved.written() {
-        let Value::Id { id, .. } = id else {
-            return Err(MachineError(format!("a move wrote a {} under {id:?}", record.as_str())));
-        };
-        let Some(fields) = moved.next_records().record(record, id) else {
+    for one in moved.each() {
+        let (record, id) = (one.record(), one.id());
+        let Some(fields) = moved.moved().next_records().record(record, id) else {
             return Err(MachineError(format!(
                 "a move wrote a {} and left none at {}",
                 record.as_str(),
@@ -1590,10 +1592,10 @@ impl Stored {
 
     /// What a move that happened leaves in its commit: every follow-on it left, each as it left it, in order,
     /// its timers among them (S-COMMIT-01).
-    fn holding_move(&mut self, moved: Moved, written: Vec<WrittenRecord>, next_due: Option<Time>)
+    fn holding_move(&mut self, moved: AuthorizedMove, written: Vec<WrittenRecord>, next_due: Option<Time>)
     /*@
         ensures
-            final(self).follow_ons@ == moved.planned(),
+            final(self).follow_ons@ == moved.moved().planned(),
             final(self).written@ == written@,
             final(self).next_due == next_due,
             final(self).commit_time == old(self).commit_time,
@@ -1603,7 +1605,7 @@ impl Stored {
             final(self).message_outcome == old(self).message_outcome,
     @*/
     {
-        self.follow_ons = moved.into_follow_ons();
+        self.follow_ons = moved.into_moved().into_follow_ons();
         self.written = written;
         self.next_due = next_due;
     }
@@ -1741,6 +1743,13 @@ pub struct MoveMachine {
     own_name: Option<String>,
 }
 
+impl PolicySide for UnderPolicy {
+    fn authorize(&self, asked: &WriteAsked<'_>) -> Result<Authorized<WriteRecord>, NotAuthorized> {
+        let request = PolicyRequest::for_write(asked, &self.authority);
+        self.door.authorize(&request, asked.position)
+    }
+}
+
 impl MoveMachine {
     pub const fn new(table: TransitionTable, serving: Serving) -> Self {
         Self {
@@ -1777,17 +1786,24 @@ impl MoveMachine {
         }
     }
 
-    /// Does the app's policy let this move go on?
-    fn ask_policy(&self, one: &Move, action: &Action, records: &ActorRecords, moved: &Moved) -> Result<(), RefusedFor> {
+    /// The last of a move's step: what the app's policy says of each record it wrote. A machine no host has handed a
+    /// door moves nothing.
+    fn ask_policy(
+        &self,
+        one: &Move,
+        records: &ActorRecords,
+        moved: Moved,
+        position: u64,
+    ) -> Result<AuthorizedMove, RefusedFor> {
         let Some(under) = &self.door else {
-            return Ok(());
+            return Err(RefusedFor::EngineError {
+                why: String::from("no host has handed this machine a policy door"),
+            });
         };
-        let request = PolicyRequest::for_move(one, action, records, moved, &under.authority);
-        match under.door.decide(&request) {
-            PolicyAnswer::Permit => Ok(()),
-            PolicyAnswer::Refuse => Err(RefusedFor::PolicyRefused),
-            PolicyAnswer::EngineError { why } => Err(RefusedFor::EngineError { why }),
-        }
+        through_the_door(moved, records, one, position, under).map_err(|stopped| match stopped {
+            NotAuthorized::Refused => RefusedFor::PolicyRefused,
+            NotAuthorized::Undecided { why } => RefusedFor::EngineError { why },
+        })
     }
 }
 
@@ -1882,8 +1898,14 @@ impl MoveMachine {
         Ok(())
     }
 
-    /// What the one step makes of this request on these records.
-    fn decide(&mut self, request: &MoveRequest, cause: Cause, now: &Time, log: &LogSoFar) -> Result<Moved, RefusedFor> {
+    /// What the one step makes of this request on this log, for the commit at the position after it.
+    fn decide(
+        &mut self,
+        request: &MoveRequest,
+        cause: Cause,
+        now: &Time,
+        log: &LogSoFar,
+    ) -> Result<AuthorizedMove, RefusedFor> {
         let records = &log.records;
         // A registry actor is the kernel's, so no move of an app's makes or finds a record on one (S-COMMIT-04).
         if names_a_registry(self.table.app(), &request.record) {
@@ -1904,10 +1926,7 @@ impl MoveMachine {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
             StepOutcome::Applied(moved) => match timer_changes(moved.follow_ons()) {
                 Err(timer) => Err(RefusedFor::EffectCannotApply { effect: timer.clone() }),
-                Ok(_) => {
-                    self.ask_policy(&one, declared, records, &moved)?;
-                    Ok(moved)
-                }
+                Ok(_) => self.ask_policy(&one, records, moved, log.next_position),
             },
         }
     }
@@ -2133,6 +2152,13 @@ impl MoveMachine {
             Err(reason) if cause == Cause::Request => return Ok((MoveReply::Refused { reason }, decided_on)),
             Err(reason) => stored.refused = Some(reason),
             Ok(moved) => {
+                // What the door let through is for this position and no other.
+                if moved.position() != position {
+                    return Err(MachineError(format!(
+                        "a move was authorized for position {}, not {position}",
+                        moved.position()
+                    )));
+                }
                 let changed = written_records(&moved)?;
                 let values = key_changes(self.table.app(), |record, id| log.stored(record, id), &changed)?;
                 let claims = self.claims_needed(request, &values, txn.epoch(), position);
@@ -2949,6 +2975,21 @@ fn names_an_invalid_id(request: &[u8]) -> bool {
 impl ActorMachine for MoveMachine {
     const STARTS_ON_ITS_FIRST_SNAPSHOT: bool = true;
 
+    /// A machine made with its door keeps it. The door is over the bundle this actor's app serves, so what can't be
+    /// loaded has no door to make, and `recovered` says why.
+    fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
+        if self.load_bundle(Some(running)).is_err() {
+            return;
+        }
+        if let (None, RunningScope::Actor(actor)) = (&self.door, running) {
+            let door = doors.door_of(self.table.app(), &actor.app());
+            self.door = Some(UnderPolicy {
+                door: Box::new(door),
+                authority: Authority::default(),
+            });
+        }
+    }
+
     /// Loads the app's bundle, and reads through the read door, as the platform: the record the end of its log wrote
     /// last, or if that wrote none, this actor's own. So a start reads the end of the log, and no more of it or of any
     /// other record unless no commit there wrote one (S-CLUSTER-06), and any answer shows the door works (S-CLUSTER-03).
@@ -3008,11 +3049,19 @@ impl ActorMachine for MoveMachine {
 
     /// The one way a request is decided, on no rows. What leaves nothing is its answer: a read is absent, and a move
     /// that isn't a first move, or a first move the step refuses, gets that refusal. What tried to leave something goes
-    /// to the actor, which claims as ever.
+    /// to the actor, which claims as ever. So does what the step lets through to the policy door when no host has
+    /// handed this machine one, as a node's door has not: only the actor can ask it.
     fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
         let mut nothing = NothingStored { now_ms, wrote: false };
         let reply = self.handle(request, &mut nothing)?;
-        Ok((!nothing.wrote).then_some(reply))
+        let policy_decides = self.door.is_none()
+            && matches!(
+                MoveReply::from_bytes(&reply),
+                Ok(MoveReply::Refused {
+                    reason: RefusedFor::EngineError { .. }
+                })
+            );
+        Ok((!nothing.wrote && !policy_decides).then_some(reply))
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
