@@ -577,7 +577,7 @@ impl Control<'_> {
                 reason: ControlRefusal::NoSuchProposal,
             });
         };
-        if asked.outcome == AdmissionOutcome::Unknown {
+        if asked.outcome != AdmissionOutcome::Running {
             return Ok(ControlReply::Admission { outcome: asked.outcome });
         }
         let outcome = outcome_of_verdict(&asked.bundle, verdict);
