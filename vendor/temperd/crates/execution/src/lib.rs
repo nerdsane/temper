@@ -25,6 +25,7 @@ pub const READ_POINTER: &[u8] = b"temperd:read-pointer";
 pub const POINTER_KEY: &[u8] = b"pointer";
 
 pub use temperd_storage::db::{GAVE_UP_PREFIX, GiveUp as GiveUpRecord};
+pub use temperd_storage::failure::{Failure, FailureKind};
 pub use temperd_timers::TimerChange;
 pub use temperd_timers::names::parse_entry_key;
 

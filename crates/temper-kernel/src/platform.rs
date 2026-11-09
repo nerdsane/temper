@@ -1603,7 +1603,7 @@ impl ActorMachine for PlatformMachine {
             verified_under: None,
         };
         self.read_at_start = match self.what_a_read_finds(&read, txn) {
-            Err(why) => read_that_did_not_answer(&why, txn)?,
+            Err(_) => read_that_did_not_answer(txn)?,
             Ok(Ok(_)) => Ok(ReadAnswer::Found),
             Ok(Err(PlatformRefusal::NoSuch)) => Ok(ReadAnswer::Absent),
             Ok(Err(_)) => Ok(ReadAnswer::Refused),

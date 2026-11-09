@@ -874,7 +874,7 @@ pub(crate) fn read_of_its_log(txn: &mut impl Txn) -> Result<Result<ReadAnswer, S
     Ok(match commits_of_the_tail(txn) {
         Ok(commits) if commits.is_empty() => Ok(ReadAnswer::Absent),
         Ok(_) => Ok(ReadAnswer::Found),
-        Err(why) => read_that_did_not_answer(&why, txn)?,
+        Err(_) => read_that_did_not_answer(txn)?,
     })
 }
 

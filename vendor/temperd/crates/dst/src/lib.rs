@@ -496,7 +496,7 @@ impl<A: Actor> Host<A> {
             .node
             .next_file(a, force_snapshot)
             .ok_or("this activation is not loaded")?;
-        self.local.capture(a, txid, snapshot, self.now().wall_ms)
+        Ok(self.local.capture(a, txid, snapshot, self.now().wall_ms)?)
     }
     fn now(&self) -> Now {
         let clock: Arc<dyn Clock> = self.clock.clone();
@@ -1056,7 +1056,7 @@ impl<A: Actor> Cluster<A> {
             return Ok(None);
         }
         let slot = h.local.slot(actor)?;
-        slot.call(true, |txn| txn.list(prefix)).map(Some)
+        Ok(Some(slot.call(true, |txn| txn.list(prefix))?))
     }
     /// The timers this node's database holds, as committed, by name. `None` while a handler has it
     /// open or the database is not here.
@@ -1342,7 +1342,7 @@ impl<A: Actor> Cluster<A> {
             Step::CaptureRelease(n, actor) => {
                 let (h, _, _) = self.unpaused(n, &actor)?;
                 h.node.plain()?;
-                h.local.capture_release(&actor)
+                Ok(h.local.capture_release(&actor)?)
             }
             Step::CaptureAcquire(n, actor) => {
                 let (h, _, _) = self.unpaused(n, &actor)?;
@@ -1905,7 +1905,7 @@ impl<A: Actor> Cluster<A> {
         if h.running.get(&actor) != Some(&id) {
             return Err("this handler is not running".into());
         }
-        h.local.with_txn(&actor, |txn| replay::spill(txn, id))
+        Ok(h.local.with_txn(&actor, |txn| replay::spill(txn, id))?)
     }
     fn abort(&mut self, id: u64) -> Result<(), String> {
         let (h, _, actor, _) = self.eligible(id)?;

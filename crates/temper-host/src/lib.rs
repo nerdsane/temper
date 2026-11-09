@@ -12,11 +12,30 @@ use temperd_ownership::Now;
 
 use temper_kernel::scope::{InputError, RunningScope};
 use temper_kernel::served::NodeBundles;
-use temper_kernel::start::{StartRead, said_at_start};
+use temper_kernel::start::{StartFailure, StartRead, StoreSaid, said_at_start};
+use temperd_execution::FailureKind;
 
 use crate::scope::{name_under, running_scope};
 
 pub mod node_task;
+
+/// What the kernel hears of what the runtime says a failure of a store came to.
+pub const fn store_said(kind: Option<FailureKind>) -> StoreSaid {
+    match kind {
+        Some(FailureKind::FileUnreadable) => StoreSaid::FileUnreadable,
+        Some(FailureKind::DiskRefused) => StoreSaid::DiskRefused,
+        Some(FailureKind::Other) | None => StoreSaid::Other,
+    }
+}
+
+/// What a start that could not go on says as its error: the word for what its store said, if that says anything, and
+/// otherwise why it stopped.
+fn start_error(why: MachineError, store: StoreSaid) -> String {
+    match StartFailure::of_store(store) {
+        StartFailure::RecoveryFailed => why.0,
+        failed => failed.word().to_owned(),
+    }
+}
 
 /// A machine as the runtime sees it, made by what `M` says.
 pub struct Hosted<M: temper_kernel::MakesMachine>(M::Machine);
@@ -46,6 +65,9 @@ impl Txn for HandlerTxn<'_> {
     }
     fn epoch(&self) -> u64 {
         self.ctx.epoch()
+    }
+    fn store_said(&self) -> StoreSaid {
+        store_said(self.ctx.store_failure())
     }
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
         self.ctx.get(key).map_err(MachineError)
@@ -96,6 +118,9 @@ impl Txn for StartTxn<'_, '_> {
     }
     fn epoch(&self) -> u64 {
         self.txn.epoch()
+    }
+    fn store_said(&self) -> StoreSaid {
+        self.txn.store_said()
     }
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
         let row = self.txn.get(key)?;
@@ -153,7 +178,9 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             txn: &mut txn,
             read: StartRead::default(),
         };
-        machine.start(&mut starting).map_err(|e| e.0)?;
+        machine
+            .start(&mut starting)
+            .map_err(|why| start_error(why, starting.store_said()))?;
         machine
             .recovered(running.as_ref(), &mut starting)
             .map_err(|why| why.word().to_owned())?;
