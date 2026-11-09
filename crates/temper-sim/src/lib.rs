@@ -348,6 +348,18 @@ pub struct Options {
     pub plant_illegal_steps: Option<PlantedSteps>,
     /// Keep the run's steps as the lines a log would hold.
     pub keep_log: bool,
+    /// The outside world this run's nodes reach. With it, every node up runs its outside work as a node does
+    /// (S-WORK-07), and that work takes a turn on every transition, unless its node is stalled. Its node's death
+    /// takes it, and a node that boots starts it again. Not yet: only the world's clock runs.
+    pub outside: Option<OutsideWork>,
+}
+
+/// The outside world of a run, and what its nodes' doors declare.
+#[derive(Clone)]
+pub struct OutsideWork {
+    pub world: outside::Outside,
+    /// The doors of the app the nodes serve, as its served bundle declares them.
+    pub doors: Vec<temper_ir::kinds::door::Door>,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -369,6 +381,7 @@ impl Default for Options {
             scan_every: 0,
             plant_illegal_steps: None,
             keep_log: false,
+            outside: None,
         }
     }
 }
@@ -390,6 +403,7 @@ impl Debug for Options {
             .field("scan_every", &self.scan_every)
             .field("plant_illegal_steps", &self.plant_illegal_steps.is_some())
             .field("keep_log", &self.keep_log)
+            .field("outside", &self.outside.is_some())
             .finish()
     }
 }
@@ -1928,6 +1942,9 @@ impl<M: MakesMachine> Sim<M> {
         let before = recording::before_step(&step, &self.cluster);
         let transactions = self.runs.before_step(&step, &self.cluster, self.options.plant);
         let ran = self.cluster.step(step);
+        if let Some(work) = &self.options.outside {
+            work.world.tell_time(self.cluster.elapsed_ms());
+        }
         for node in up.into_iter().filter(|n| !self.cluster.booted(*n)) {
             self.deaths += 1;
             for (origin, ..) in &mut self.wakes {

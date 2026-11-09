@@ -11,7 +11,7 @@
 //! now and then a name, a connection or a read fails.
 
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::future::Future;
 use std::pin::Pin;
@@ -39,6 +39,8 @@ pub struct Answer {
     pub status: u16,
     pub location: Option<String>,
     pub body: String,
+    /// The length its head declares, if not the length of its body.
+    pub declared_length: Option<u64>,
 }
 
 impl Answer {
@@ -48,6 +50,7 @@ impl Answer {
             status,
             location: Some(location.to_owned()),
             body: String::new(),
+            declared_length: None,
         }
     }
 
@@ -57,8 +60,30 @@ impl Answer {
             status,
             location: None,
             body: body.to_owned(),
+            declared_length: None,
         }
     }
+
+    /// An answer whose head declares this length, whatever its body holds.
+    #[must_use]
+    pub fn declaring(status: u16, length: u64) -> Self {
+        Self {
+            status,
+            location: None,
+            body: String::new(),
+            declared_length: Some(length),
+        }
+    }
+}
+
+/// What a peer does with one whole request, once it has read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Turn {
+    Answer(Answer),
+    /// It answers after this many simulated milliseconds. A reader that waits less hears nothing.
+    AnswerAfter(u64, Answer),
+    /// The connection breaks before any answer, so the far side's work is not known.
+    Break,
 }
 
 /// One dial: where it was asked to go, and what was asked of it. Failed dials count, since a dial is
@@ -98,6 +123,15 @@ struct State {
     names: BTreeMap<String, Vec<Vec<IpAddr>>>,
     asked: BTreeMap<String, usize>,
     answers: BTreeMap<(IpAddr, String), Answer>,
+    /// What each target does each time it is asked, in turn, and the last for ever after.
+    turns: BTreeMap<(IpAddr, String), Vec<Turn>>,
+    turns_taken: BTreeMap<(IpAddr, String), usize>,
+    /// Addresses no connection reaches.
+    unreachable: BTreeSet<IpAddr>,
+    /// A scenario that scripts its far side ends these.
+    seeded_faults: bool,
+    /// Simulated time, as the run tells it.
+    now_ms: u64,
     diverted: BTreeMap<IpAddr, IpAddr>,
     dials: Vec<Dial>,
     heard: Vec<Heard>,
@@ -117,6 +151,11 @@ impl Outside {
             names: BTreeMap::new(),
             asked: BTreeMap::new(),
             answers: BTreeMap::new(),
+            turns: BTreeMap::new(),
+            turns_taken: BTreeMap::new(),
+            unreachable: BTreeSet::new(),
+            seeded_faults: true,
+            now_ms: 0,
             diverted: BTreeMap::new(),
             dials: vec![],
             heard: vec![],
@@ -138,6 +177,35 @@ impl Outside {
     /// What this address answers a request for this target with.
     pub fn answer(&self, address: IpAddr, target: &str, answer: Answer) {
         self.state().answers.insert((address, target.to_owned()), answer);
+    }
+
+    /// This target does these from now on, one for each request, the last for ever after. It wins over an
+    /// [`Self::answer`].
+    pub fn turns(&self, address: IpAddr, target: &str, turns: Vec<Turn>) {
+        let mut state = self.state();
+        let at = (address, target.to_owned());
+        state.turns_taken.remove(&at);
+        state.turns.insert(at, turns);
+    }
+
+    /// No connection reaches this address, or one does again.
+    pub fn set_reachable(&self, address: IpAddr, reachable: bool) {
+        let mut state = self.state();
+        if reachable {
+            state.unreachable.remove(&address);
+        } else {
+            state.unreachable.insert(address);
+        }
+    }
+
+    /// Steps stop failing by the seed, so what a far side does is only what a scenario scripted.
+    pub fn end_seeded_faults(&self) {
+        self.state().seeded_faults = false;
+    }
+
+    /// The run's clock has reached this. Only a run calls this, on every transition.
+    pub fn tell_time(&self, now_ms: u64) {
+        self.state().now_ms = now_ms;
     }
 
     /// A connection dialled to `dialled` really reaches `reached`, as something on the path might do.
@@ -178,7 +246,7 @@ impl State {
         } else {
             0
         };
-        let fails = self.rng.choose(FAULT_ODDS) == 0;
+        let fails = self.rng.choose(FAULT_ODDS) == 0 && self.seeded_faults;
         if fails {
             self.faults = self.faults.saturating_add(1);
         }
@@ -202,6 +270,18 @@ impl State {
     fn answer_to(&self, reached: SocketAddr, target: &str) -> Answer {
         let found = self.answers.get(&(reached.ip(), target.to_owned()));
         found.cloned().unwrap_or_else(|| Answer::plain(200, "ok"))
+    }
+
+    /// What this target does with the request it just read.
+    fn turn_of(&mut self, reached: SocketAddr, target: &str) -> Turn {
+        let at = (reached.ip(), target.to_owned());
+        let Some(turns) = self.turns.get(&at) else {
+            return Turn::Answer(self.answer_to(reached, target));
+        };
+        let taken = self.turns_taken.entry(at).or_insert(0);
+        let turn = turns.get((*taken).min(turns.len().saturating_sub(1))).cloned();
+        *taken = taken.saturating_add(1);
+        turn.unwrap_or(Turn::Break)
     }
 }
 
@@ -242,9 +322,10 @@ fn number_in(part: &str) -> Option<u64> {
     lower.parse().ok()
 }
 
-/// A step that takes its turns and then ends as already decided.
+/// A step that takes its turns, waits for the simulated time it names, and then ends as already decided.
 struct Later<T> {
     waits: usize,
+    until: Option<(Outside, u64)>,
     ending: Option<Result<T, NetError>>,
 }
 
@@ -256,6 +337,9 @@ impl<T: Unpin> Future for Later<T> {
             self.waits = self.waits.saturating_sub(1);
             return Poll::Pending;
         }
+        if self.until.as_ref().is_some_and(|(clock, at)| clock.state().now_ms < *at) {
+            return Poll::Pending;
+        }
         Poll::Ready(self.ending.take().unwrap_or(Err(NetError::Closed)))
     }
 }
@@ -263,6 +347,15 @@ impl<T: Unpin> Future for Later<T> {
 fn later<'a, T: Send + Unpin + 'a>(waits: usize, ending: Result<T, NetError>) -> Pending<'a, T> {
     Box::pin(Later {
         waits,
+        until: None,
+        ending: Some(ending),
+    })
+}
+
+fn at_time<'a, T: Send + Unpin + 'a>(clock: Outside, at: u64, ending: Result<T, NetError>) -> Pending<'a, T> {
+    Box::pin(Later {
+        waits: 0,
+        until: Some((clock, at)),
         ending: Some(ending),
     })
 }
@@ -298,7 +391,7 @@ impl Network for Outside {
         state.trace.absorb(&dial);
         state.dials.push(dial);
         let (waits, fails) = state.draw();
-        let ending: Result<Box<dyn Stream>, NetError> = if fails {
+        let ending: Result<Box<dyn Stream>, NetError> = if fails || state.unreachable.contains(&address.ip()) {
             Err(NetError::Refused)
         } else {
             let reached = state.diverted.get(&address.ip()).copied().unwrap_or(address.ip());
@@ -308,6 +401,8 @@ impl Network for Outside {
                 tls_name,
                 inbound: vec![],
                 outbound: vec![],
+                answers_at: None,
+                broken: false,
             }))
         };
         later(waits, ending)
@@ -321,6 +416,10 @@ struct Connection {
     tls_name: Option<String>,
     inbound: Vec<u8>,
     outbound: Vec<u8>,
+    /// The simulated time the peer's answer comes at, if it takes any.
+    answers_at: Option<u64>,
+    /// The peer read a request, and the connection then broke.
+    broken: bool,
 }
 
 impl Connection {
@@ -330,8 +429,14 @@ impl Connection {
             return;
         };
         self.inbound.clear();
-        let answer = state.answer_to(self.reached, &request.target);
-        self.outbound = reply_bytes(&answer);
+        match state.turn_of(self.reached, &request.target) {
+            Turn::Answer(answer) => self.outbound = reply_bytes(&answer),
+            Turn::AnswerAfter(after_ms, answer) => {
+                self.outbound = reply_bytes(&answer);
+                self.answers_at = Some(state.now_ms.saturating_add(after_ms));
+            }
+            Turn::Break => self.broken = true,
+        }
         state.trace.absorb(&request);
         state.heard.push(request);
     }
@@ -357,9 +462,26 @@ impl Stream for Connection {
         later(waits, ending)
     }
 
-    fn receive(&mut self, _within: Milliseconds) -> Pending<'_, Vec<u8>> {
+    fn receive(&mut self, within: Milliseconds) -> Pending<'_, Vec<u8>> {
         let outside = self.outside.clone();
         let mut state = outside.state();
+        if self.broken {
+            return later(0, Err(NetError::Closed));
+        }
+        if let Some(at) = self.answers_at {
+            let gives_up_at = state.now_ms.saturating_add(within.0);
+            if at > gives_up_at {
+                return at_time(outside.clone(), gives_up_at, Err(NetError::TimedOut));
+            }
+            if at > state.now_ms {
+                self.answers_at = None;
+                let most = state.rng.choose(LARGEST_PIECE).saturating_add(1);
+                let cut = most.min(self.outbound.len());
+                let rest = self.outbound.split_off(cut);
+                let piece = std::mem::replace(&mut self.outbound, rest);
+                return at_time(outside.clone(), at, Ok(piece));
+            }
+        }
         let (waits, fails) = state.draw();
         let ending = if fails {
             Err(NetError::TimedOut)
@@ -409,7 +531,8 @@ fn reply_bytes(answer: &Answer) -> Vec<u8> {
     if let Some(location) = &answer.location {
         let _ = write!(head, "location: {location}\r\n");
     }
-    let _ = write!(head, "content-length: {}\r\n\r\n", answer.body.len());
+    let length = answer.declared_length.unwrap_or(answer.body.len() as u64);
+    let _ = write!(head, "content-length: {length}\r\n\r\n");
     let mut bytes = head.into_bytes();
     bytes.extend_from_slice(answer.body.as_bytes());
     bytes
