@@ -30,7 +30,7 @@ pub mod http;
 mod json;
 pub mod kernel_routes;
 mod query;
-mod refusal;
+pub mod refusal;
 mod route;
 mod status;
 
@@ -55,7 +55,7 @@ use temper_kernel::caller::{
 };
 use temper_kernel::claims::{ClaimedMove, TaskStep};
 use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, PlatformPosition, RefusedFor};
-use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest};
+use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::history::{HistoryCursor, HistoryOutcome, HistoryPage, HistoryRequest, history_outcome};
 use temper_kernel::outcome::{
     CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, heard_refusal, read_outcome, write_outcome,
@@ -78,8 +78,8 @@ use crate::json::{as_value, object, parse, quoted, written};
 use crate::kernel_routes::KERNEL_ROUTES;
 use crate::query::{CHECK_ONLY, EXPAND, ListAsk, Options, PageAsked, SELECT, option_named};
 use crate::refusal::{
-    Status, answer, document, of_caller, of_move, of_platform, refused, refused_for, refused_naming, telling,
-    unavailable,
+    Status, answer, document, of_caller, of_control, of_move, of_platform, refused, refused_for, refused_naming,
+    telling, unavailable,
 };
 use crate::route::{Describing, Route, actor_of, route_of};
 pub use crate::status::{NodeAsk, NodeHeard};
@@ -793,26 +793,6 @@ fn platform_reply(reply: Option<&[u8]>) -> Option<PlatformReply> {
 /// A control actor's reply, or `None` if none came or it does not read.
 fn control_reply(reply: Option<&[u8]>) -> Option<ControlReply> {
     ControlReply::from_bytes(reply?).ok()
-}
-
-/// What a caller hears of a control actor's refusal.
-fn of_control(reason: &ControlRefusal) -> ApiAnswer {
-    match reason {
-        ControlRefusal::Caller => refused(Status::NotAllowed, "not_allowed"),
-        ControlRefusal::NoSuchProposal => refused(Status::NotFound, "no_such_proposal"),
-        ControlRefusal::NotAdmitted => refused(Status::Refused, "not_admitted"),
-        ControlRefusal::NotCompiled => refused(Status::Refused, "not_compiled"),
-        ControlRefusal::KeyConflict => refused(Status::Conflict, "key_conflict"),
-        ControlRefusal::NotAnOwner => refused(Status::NotAllowed, "not_an_owner"),
-        ControlRefusal::LastOwner => refused(Status::Refused, "last_owner"),
-        ControlRefusal::HasOwners => refused(Status::Refused, "has_owners"),
-        ControlRefusal::Erased => refused(Status::Refused, "erased"),
-        ControlRefusal::NoSuchGrant => refused(Status::NotFound, "no_such_grant"),
-        ControlRefusal::BadGrant => refused(Status::Refused, "bad_grant"),
-        ControlRefusal::NotThatContent => refused(Status::Conflict, "not_that_content"),
-        ControlRefusal::NoKey => refused(Status::Refused, "no_key"),
-        ControlRefusal::CouldNotRun { .. } => unavailable(),
-    }
 }
 
 /// A key for the control log, which holds it whole: a digest of the caller's key and what this is the key of, so a
@@ -2173,7 +2153,11 @@ impl Api {
             );
         }
         if undeclared {
-            return refused_naming(Status::NotFound, "undeclared_action", served.action.as_str());
+            let fields = vec![
+                ("code", quoted("undeclared_action")),
+                ("names", quoted(served.action.as_str())),
+            ];
+            return telling(Status::NotFound, fields, told);
         }
         of_move(reason, told)
     }

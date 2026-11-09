@@ -1726,10 +1726,9 @@ fn of_claim(making: u8, claim: &ClaimId) -> (CommitKey, CommitCause) {
 
 /// Sets one claim's wake-up, a machine's own and in no commit's follow-ons: it decides nothing, and nothing about a
 /// claim rests on when it runs, as the model's `AskCheck` adds no record (S-COMMIT-04).
-fn wake_to_ask(wake: &ClaimWake, txn: &mut impl Txn) -> Result<(), MachineError> {
-    let (timer, fires) = (wake.name(), wake.to_bytes()?);
-    let deadline_ms = &txn.now().saturating_add(CLAIM_CHECK_AFTER.value().0);
-    txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
+fn wake_to_ask(at: u64, fires: &[u8], txn: &mut impl Txn) -> Result<(), MachineError> {
+    let deadline_ms = txn.now().saturating_add(CLAIM_CHECK_AFTER.value().0);
+    txn.set_timer(&format!("claim-{at}"), deadline_ms, fires, fire_retries())?;
     Ok(())
 }
 
@@ -2715,10 +2714,15 @@ impl MoveMachine {
     /// what decided that and what the app declares (S-POLICY-06).
     fn run_read(
         &self,
-        request: &ReadRequest,
+        asked: Result<&ReadRequest, Option<u64>>,
         tail: &[CommitRecord],
         txn: &mut impl Txn,
     ) -> Result<Vec<u8>, MachineError> {
+        // An id no record can have: nothing holds it, at wherever its caller read the log to, if it did.
+        let request = match asked {
+            Ok(request) => request,
+            Err(position) => return ReadReply::Absent { position }.to_bytes(None),
+        };
         let log = match LogSoFar::of_one_record(self.table.app(), tail, &request.record, &request.id)? {
             Some(log) => log,
             None => LogSoFar::read(self.table.app(), txn)?,
@@ -2869,6 +2873,7 @@ impl MoveMachine {
     /// One commit that says this of a claim, as the platform, under this key and cause.
     fn commit_claim_fact(
         &self,
+        position: u64,
         log: &LogSoFar,
         (key, cause): (CommitKey, CommitCause),
         fact: ClaimFact,
@@ -2877,7 +2882,7 @@ impl MoveMachine {
         let request = kernel_request(Vec::new())?;
         let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
         stored.claims.push(fact);
-        Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)?;
+        Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
         Ok(())
     }
 
@@ -2895,12 +2900,14 @@ impl MoveMachine {
                     claiming: asked.claiming.clone(),
                     slot: asked.slot.clone(),
                 };
-                self.commit_claim_fact(&log, of_claim(b'c', claim), fact, txn)?;
+                let at = log.next_position;
+                self.commit_claim_fact(at, &log, of_claim(b'c', claim), fact, txn)?;
                 let wake = ClaimWake {
                     claim: claim.clone(),
                     holder: asked.holder.clone(),
+                    at,
                 };
-                wake_to_ask(&wake, txn)?;
+                wake_to_ask(at, &wake.to_bytes()?, txn)?;
                 Ok(ClaimAnswer::Granted)
             }
         }
@@ -2908,7 +2915,7 @@ impl MoveMachine {
 
     /// `AskCheck`: a claim that still holds its slot and has no ruling is put to its actor, and asked about again
     /// if that goes unanswered. The clock decides only when, and a lost message costs one more wait.
-    fn wake_for_claim(&self, wake: &ClaimWake, txn: &mut impl Txn) -> Result<(), MachineError> {
+    fn wake_for_claim(&self, at: u64, wake: &ClaimWake, txn: &mut impl Txn) -> Result<(), MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let Some(claiming) = log.claims.unsettled(&wake.claim) else {
             return Ok(());
@@ -2918,7 +2925,7 @@ impl MoveMachine {
             holder: wake.holder.clone(),
         };
         txn.send(claiming, log.next_position, check.to_bytes()?);
-        wake_to_ask(wake, txn)
+        wake_to_ask(at, &wake.to_bytes()?, txn)
     }
 
     /// `AnswerCheck`: the claiming actor rules on its own claim in its own log. Bound if a record carries it, or
@@ -2931,7 +2938,7 @@ impl MoveMachine {
             let fact = ClaimFact::Abandoned {
                 claim: asked.claim.clone(),
             };
-            self.commit_claim_fact(&log, of_claim(b'a', &asked.claim), fact, txn)?;
+            self.commit_claim_fact(log.next_position, &log, of_claim(b'a', &asked.claim), fact, txn)?;
         }
         let ruling = ClaimRuling {
             claim: asked.claim.clone(),
@@ -2949,9 +2956,21 @@ impl MoveMachine {
         }
         let claim = ruled.claim.clone();
         if ruled.bound {
-            self.commit_claim_fact(&log, of_claim(b'b', &ruled.claim), ClaimFact::Bound { claim }, txn)
+            self.commit_claim_fact(
+                log.next_position,
+                &log,
+                of_claim(b'b', &ruled.claim),
+                ClaimFact::Bound { claim },
+                txn,
+            )
         } else {
-            self.commit_claim_fact(&log, of_claim(b'r', &ruled.claim), ClaimFact::Released { claim }, txn)
+            self.commit_claim_fact(
+                log.next_position,
+                &log,
+                of_claim(b'r', &ruled.claim),
+                ClaimFact::Released { claim },
+                txn,
+            )
         }
     }
 
@@ -3163,13 +3182,12 @@ impl ActorMachine for MoveMachine {
         let read = match asked {
             Ok((record, id)) => {
                 let principal = platform_principal().map_err(|_| StartFailure::RecoveryFailed)?;
-                self.run_read(&ReadRequest { record, id, principal }, &tail, txn)
+                self.run_read(Ok(&ReadRequest { record, id, principal }), &tail, txn)
             }
             // An id no record can have is absent, once the log it is absent from has read.
-            Err(_) => LogSoFar::read(self.table.app(), txn).and_then(|log| {
-                let position = log.last_position();
-                ReadReply::Absent { position }.to_bytes(None)
-            }),
+            Err(_) => {
+                LogSoFar::read(self.table.app(), txn).and_then(|log| self.run_read(Err(log.last_position()), &[], txn))
+            }
         };
         self.read_at_start = match read {
             Err(why) => read_that_did_not_answer(&why, txn)?,
@@ -3211,10 +3229,10 @@ impl ActorMachine for MoveMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
             // An id no record can have is no outage: nothing holds it, and no store is asked (S-IR-05).
-            Some(b'r') if names_an_invalid_id(request) => ReadReply::Absent { position: None }.to_bytes(None),
+            Some(b'r') if names_an_invalid_id(request) => self.run_read(Err(None), &[], txn),
             Some(b'r') => {
                 let tail = commits_of_the_tail(txn)?;
-                self.run_read(&ReadRequest::from_bytes(request)?, &tail, txn)
+                self.run_read(Ok(&ReadRequest::from_bytes(request)?), &tail, txn)
             }
             Some(b'a') => self.run_asked(&AskedMove::from_bytes(request)?, txn),
             Some(b'd') => self.receive(request, txn),
@@ -3261,7 +3279,7 @@ impl ActorMachine for MoveMachine {
     /// no commit ever armed included, finds nothing to fire and writes nothing.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
         if let Some(wake) = ClaimWake::from_payload(&timer.payload)? {
-            return self.wake_for_claim(&wake, txn);
+            return self.wake_for_claim(wake.at, &wake, txn);
         }
         if timer.name == WAKE_TIMER {
             return self.on_wake(txn);
@@ -3288,7 +3306,7 @@ impl ActorMachine for MoveMachine {
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
         if let Some(wake) = ClaimWake::from_payload(&timer.payload)? {
             // A wake-up holds no arming to end, and its claim still has to settle, so it goes round again.
-            self.wake_for_claim(&wake, txn)?;
+            self.wake_for_claim(wake.at, &wake, txn)?;
             return Ok(true);
         }
         if timer.name == WAKE_TIMER {

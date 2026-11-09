@@ -7,8 +7,9 @@ use temper_ir::kinds::principal::CallerKind;
 use temper_ir::values::Name;
 use temper_kernel::caller::CallerRefusal;
 use temper_kernel::commit::RefusedFor;
+use temper_kernel::control::ControlRefusal;
 use temper_kernel::platform::PlatformRefusal;
-use temper_kernel::refusal::{Asked, HowToAsk, InputProblem, Passes, RefusedBy, TypedRefusal, WouldPass};
+use temper_kernel::refusal::{Asked, HowToAsk, InputProblem, LetThrough, RefusedBy, TypedRefusal, WouldLetThrough};
 
 use crate::ApiAnswer;
 use crate::json::{object, quoted, written_list, written_object};
@@ -183,6 +184,26 @@ pub fn of_move(reason: &RefusedFor, told: Option<&TypedRefusal>) -> ApiAnswer {
     telling(status, fields, told.or(held.as_ref()))
 }
 
+/// What a caller hears of a control actor's refusal.
+pub fn of_control(reason: &ControlRefusal) -> ApiAnswer {
+    match reason {
+        ControlRefusal::Caller => refused(Status::NotAllowed, "not_allowed"),
+        ControlRefusal::NoSuchProposal => refused(Status::NotFound, "no_such_proposal"),
+        ControlRefusal::NotAdmitted => refused(Status::Refused, "not_admitted"),
+        ControlRefusal::NotCompiled => refused(Status::Refused, "not_compiled"),
+        ControlRefusal::KeyConflict => refused(Status::Conflict, "key_conflict"),
+        ControlRefusal::NotAnOwner => refused(Status::NotAllowed, "not_an_owner"),
+        ControlRefusal::LastOwner => refused(Status::Refused, "last_owner"),
+        ControlRefusal::HasOwners => refused(Status::Refused, "has_owners"),
+        ControlRefusal::Erased => refused(Status::Refused, "erased"),
+        ControlRefusal::NoSuchGrant => refused(Status::NotFound, "no_such_grant"),
+        ControlRefusal::BadGrant => refused(Status::Refused, "bad_grant"),
+        ControlRefusal::NotThatContent => refused(Status::Conflict, "not_that_content"),
+        ControlRefusal::NoKey => refused(Status::Refused, "no_key"),
+        ControlRefusal::CouldNotRun { .. } => unavailable(),
+    }
+}
+
 /// An answer with these fields and what the machine says a refused caller may read.
 pub fn telling(status: Status, mut fields: Vec<(&str, String)>, told: Option<&TypedRefusal>) -> ApiAnswer {
     if let Some(told) = told {
@@ -263,8 +284,8 @@ fn refused_by(by: &RefusedBy) -> String {
     }
 }
 
-fn would_pass(pass: &WouldPass) -> String {
-    let passes = |one: &Passes| {
+fn would_pass(pass: &WouldLetThrough) -> String {
+    let passes = |one: &LetThrough| {
         let (kind, name) = match &one.who {
             Who::Caller(CallerKind::Person) => ("caller", quoted("person")),
             Who::Caller(CallerKind::AgentForPerson) => ("caller", quoted("agent_for_person")),
@@ -280,24 +301,24 @@ fn would_pass(pass: &WouldPass) -> String {
         of_kind(kind, &[("name", name), ("on_condition", one.on_condition.to_string())])
     };
     match pass {
-        WouldPass::Callers { who } => {
+        WouldLetThrough::Callers { who } => {
             let each: Vec<String> = who.iter().map(passes).collect();
             of_kind("callers", &[("who", written_list(&each))])
         }
-        WouldPass::Statuses { statuses } => {
+        WouldLetThrough::Statuses { statuses } => {
             let each: Vec<String> = statuses.iter().map(named).collect();
             of_kind("earlier_state", &[("statuses", written_list(&each))])
         }
-        WouldPass::AnotherState => of_kind("another_state", &[]),
-        WouldPass::AnotherValueOfTheKey => of_kind("another_value_of_the_key", &[]),
-        WouldPass::ForbidNoLongerHolding => of_kind("forbid_no_longer_holding", &[]),
-        WouldPass::AnAbsentRecord => of_kind("an_absent_record", &[]),
-        WouldPass::ARecordThatExists => of_kind("a_record_that_exists", &[]),
-        WouldPass::InputItsSchemaTakes => of_kind("input_its_schema_takes", &[]),
-        WouldPass::AKey => of_kind("a_key", &[]),
-        WouldPass::AnotherKey => of_kind("another_key", &[]),
-        WouldPass::TheRecordAsItStands => of_kind("the_record_as_it_stands", &[]),
-        WouldPass::Nothing => of_kind("nothing", &[]),
+        WouldLetThrough::AnotherState => of_kind("another_state", &[]),
+        WouldLetThrough::AnotherValueOfTheKey => of_kind("another_value_of_the_key", &[]),
+        WouldLetThrough::ForbidNoLongerHolding => of_kind("forbid_no_longer_holding", &[]),
+        WouldLetThrough::AnAbsentRecord => of_kind("an_absent_record", &[]),
+        WouldLetThrough::ARecordThatExists => of_kind("a_record_that_exists", &[]),
+        WouldLetThrough::InputItsSchemaTakes => of_kind("input_its_schema_takes", &[]),
+        WouldLetThrough::AKey => of_kind("a_key", &[]),
+        WouldLetThrough::AnotherKey => of_kind("another_key", &[]),
+        WouldLetThrough::TheRecordAsItStands => of_kind("the_record_as_it_stands", &[]),
+        WouldLetThrough::Nothing => of_kind("nothing", &[]),
     }
 }
 

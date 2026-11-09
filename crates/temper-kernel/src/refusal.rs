@@ -87,18 +87,23 @@ pub enum RefusedBy {
     Request,
 }
 
+/// What the typed-refusal scenarios call these, whose files stay as their reds saw them: a word for who a decision
+/// lets through, and nothing a caller presents.
+pub type Passes = LetThrough;
+pub type WouldPass = WouldLetThrough;
+
 /// One kind of caller a statement permits, and whether the statement's condition must hold too.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Passes {
+pub struct LetThrough {
     pub who: Who,
     pub on_condition: bool,
 }
 
 /// What would pass.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum WouldPass {
+pub enum WouldLetThrough {
     /// A caller under any of these: another role or group, each of which a grant gives, or another kind of caller.
-    Callers { who: Vec<Passes> },
+    Callers { who: Vec<LetThrough> },
     /// The record in one of these statuses.
     Statuses { statuses: Vec<Name> },
     /// The record in a state where what refused holds.
@@ -136,7 +141,7 @@ pub enum HowToAsk {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypedRefusal {
     pub refused_by: RefusedBy,
-    pub would_pass: WouldPass,
+    pub would_pass: WouldLetThrough,
     pub how_to_ask: HowToAsk,
 }
 
@@ -417,7 +422,7 @@ const fn kind_words(kind: CallerKind) -> &'static str {
     }
 }
 
-impl Passes {
+impl LetThrough {
     fn words(&self) -> String {
         let who = match &self.who {
             Who::Caller(kind) => String::from(kind_words(*kind)),
@@ -447,7 +452,7 @@ fn joined(parts: &[String]) -> String {
     parts.join(", or ")
 }
 
-impl WouldPass {
+impl WouldLetThrough {
     fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::Callers { who } => {
@@ -481,7 +486,7 @@ impl WouldPass {
             b'c' => {
                 let mut who = Vec::new();
                 for _ in 0..reader.number()? {
-                    who.push(Passes {
+                    who.push(LetThrough {
                         who: read_who(reader)?,
                         on_condition: reader.present()?,
                     });
@@ -512,7 +517,7 @@ impl WouldPass {
     fn words(&self) -> String {
         match self {
             Self::Callers { who } => {
-                let each: Vec<String> = who.iter().map(Passes::words).collect();
+                let each: Vec<String> = who.iter().map(LetThrough::words).collect();
                 alloc::format!("{} would pass", joined(&each))
             }
             Self::Statuses { statuses } => {
@@ -578,7 +583,7 @@ impl TypedRefusal {
                 key: key.clone(),
                 by: by.cloned(),
             },
-            WouldPass::AnotherValueOfTheKey,
+            WouldLetThrough::AnotherValueOfTheKey,
         )
     }
 
@@ -592,7 +597,7 @@ impl TypedRefusal {
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
         Ok(Self {
             refused_by: RefusedBy::read(reader)?,
-            would_pass: WouldPass::read(reader)?,
+            would_pass: WouldLetThrough::read(reader)?,
             how_to_ask: HowToAsk::read(reader)?,
         })
     }
@@ -629,7 +634,7 @@ pub(crate) fn read_told(reader: &mut Reader<'_>) -> Result<Option<TypedRefusal>,
 }
 
 /// Everyone a permit of what `covers` names lets through, each once, in the order the app's policy holds them.
-fn who_would_pass(app: &App, covers: impl Fn(&What) -> bool) -> Vec<Passes> {
+fn who_it_lets_through(app: &App, covers: impl Fn(&What) -> bool) -> Vec<LetThrough> {
     let mut who = Vec::new();
     let permits = app
         .policy
@@ -637,7 +642,7 @@ fn who_would_pass(app: &App, covers: impl Fn(&What) -> bool) -> Vec<Passes> {
         .iter()
         .filter(|one| one.decision == Decision::Permit);
     for statement in permits.filter(|one| covers(&one.what)) {
-        let passes = Passes {
+        let passes = LetThrough {
             who: statement.who.clone(),
             on_condition: statement.condition.is_some(),
         };
@@ -661,7 +666,7 @@ fn permits_this_read(what: &What, record: &Name) -> bool {
 /// caller one of them and an answer could reach it.
 fn by_policy(
     said: Option<&DecidedBy>,
-    who: Vec<Passes>,
+    who: Vec<LetThrough>,
     asked: Asked,
     record: &OpaqueId,
     caller: &Principal,
@@ -676,14 +681,14 @@ fn by_policy(
                 name: statement.clone(),
             },
             would_pass: if *on_condition {
-                WouldPass::ForbidNoLongerHolding
+                WouldLetThrough::ForbidNoLongerHolding
             } else {
-                WouldPass::Nothing
+                WouldLetThrough::Nothing
             },
             how_to_ask: HowToAsk::NoDecisionHelps,
         };
     }
-    let by_a_grant = |one: &Passes| matches!(one.who, Who::Group(_) | Who::Role(_) | Who::Owners);
+    let by_a_grant = |one: &LetThrough| matches!(one.who, Who::Group(_) | Who::Role(_) | Who::Owners);
     let how_to_ask = if who.iter().any(by_a_grant) && may_ask(caller) {
         HowToAsk::FileDecision {
             asked,
@@ -695,9 +700,9 @@ fn by_policy(
     TypedRefusal {
         refused_by: RefusedBy::NoStatement,
         would_pass: if who.is_empty() {
-            WouldPass::Nothing
+            WouldLetThrough::Nothing
         } else {
-            WouldPass::Callers { who }
+            WouldLetThrough::Callers { who }
         },
         how_to_ask,
     }
@@ -719,7 +724,7 @@ const fn tells_of_the_record(reason: &RefusedFor) -> bool {
     )
 }
 
-fn by_a_declaration(refused_by: RefusedBy, would_pass: WouldPass) -> TypedRefusal {
+fn by_a_declaration(refused_by: RefusedBy, would_pass: WouldLetThrough) -> TypedRefusal {
     TypedRefusal {
         refused_by,
         would_pass,
@@ -745,12 +750,12 @@ fn of_input(action: &Name, refused: &InputRefusal) -> TypedRefusal {
             key: refused.key.clone(),
             problem,
         },
-        WouldPass::InputItsSchemaTakes,
+        WouldLetThrough::InputItsSchemaTakes,
     )
 }
 
 /// Everyone who may read what this action's guard reads: what stops a caller the policy lets make the move (S-READ-01).
-fn who_may_read_its_guard(app: &App, declared: Option<&Action>) -> Vec<Passes> {
+fn who_may_read_its_guard(app: &App, declared: Option<&Action>) -> Vec<LetThrough> {
     let links = declared.into_iter().flat_map(|action| &action.guard);
     let mut tables: Vec<Name> = Vec::new();
     for table in links.flat_map(|link| Reads::of(&link.condition).tables) {
@@ -758,7 +763,7 @@ fn who_may_read_its_guard(app: &App, declared: Option<&Action>) -> Vec<Passes> {
             tables.push(table);
         }
     }
-    who_would_pass(app, |what| tables.iter().any(|table| permits_this_read(what, table)))
+    who_it_lets_through(app, |what| tables.iter().any(|table| permits_this_read(what, table)))
 }
 
 /// What the caller of this refused move reads, from what the app declares, what the door said of it if a door was
@@ -784,7 +789,9 @@ pub(crate) fn of_move(
     };
     let may_not_make_it = said.is_some_and(|said| *said != DecidedBy::Permit);
     if tells_of_the_record(reason) && may_not_make_it {
-        return Some(on_policy(who_would_pass(app, |what| permits_this_move(what, action))));
+        return Some(on_policy(who_it_lets_through(app, |what| {
+            permits_this_move(what, action)
+        })));
     }
     let effect = |effect: &Name| RefusedBy::Effect {
         action: action.clone(),
@@ -798,18 +805,19 @@ pub(crate) fn of_move(
         RefusedFor::PolicyRefused if said == Some(&DecidedBy::Permit) => {
             on_policy(who_may_read_its_guard(app, declared))
         }
-        RefusedFor::PolicyRefused => on_policy(who_would_pass(app, |what| permits_this_move(what, action))),
-        RefusedFor::UndeclaredAction => {
-            by_a_declaration(RefusedBy::Undeclared { action: action.clone() }, WouldPass::Nothing)
-        }
-        RefusedFor::InvalidId => by_a_declaration(RefusedBy::Request, WouldPass::Nothing),
+        RefusedFor::PolicyRefused => on_policy(who_it_lets_through(app, |what| permits_this_move(what, action))),
+        RefusedFor::UndeclaredAction => by_a_declaration(
+            RefusedBy::Undeclared { action: action.clone() },
+            WouldLetThrough::Nothing,
+        ),
+        RefusedFor::InvalidId => by_a_declaration(RefusedBy::Request, WouldLetThrough::Nothing),
         RefusedFor::BadInput { .. } => match input {
             Some(input) => of_input(action, input),
-            None => by_a_declaration(RefusedBy::Request, WouldPass::InputItsSchemaTakes),
+            None => by_a_declaration(RefusedBy::Request, WouldLetThrough::InputItsSchemaTakes),
         },
-        RefusedFor::RecordExists => by_a_declaration(sources(), WouldPass::AnAbsentRecord),
-        RefusedFor::NoSuchRecord => by_a_declaration(sources(), WouldPass::ARecordThatExists),
-        RefusedFor::WrongStatus => by_a_declaration(sources(), WouldPass::Statuses { statuses: statuses() }),
+        RefusedFor::RecordExists => by_a_declaration(sources(), WouldLetThrough::AnAbsentRecord),
+        RefusedFor::NoSuchRecord => by_a_declaration(sources(), WouldLetThrough::ARecordThatExists),
+        RefusedFor::WrongStatus => by_a_declaration(sources(), WouldLetThrough::Statuses { statuses: statuses() }),
         RefusedFor::Guard { sentence } => {
             let links = declared.into_iter().flat_map(|one| &one.guard);
             let link = links.into_iter().find(|link| link.sentence == *sentence);
@@ -819,19 +827,21 @@ pub(crate) fn of_move(
                     sentence: sentence.clone(),
                     printed: link.map(|link| printed(&link.condition)).unwrap_or_default(),
                 },
-                WouldPass::AnotherState,
+                WouldLetThrough::AnotherState,
             )
         }
         RefusedFor::NoSuchChild { record } | RefusedFor::ChildExists { record } => {
-            by_a_declaration(effect(record), WouldPass::AnotherState)
+            by_a_declaration(effect(record), WouldLetThrough::AnotherState)
         }
-        RefusedFor::EffectCannotApply { effect: named } => by_a_declaration(effect(named), WouldPass::AnotherState),
+        RefusedFor::EffectCannotApply { effect: named } => {
+            by_a_declaration(effect(named), WouldLetThrough::AnotherState)
+        }
         RefusedFor::RuleBroken { rule, sentence } => by_a_declaration(
             RefusedBy::Rule {
                 rule: rule.clone(),
                 sentence: sentence.clone(),
             },
-            WouldPass::AnotherState,
+            WouldLetThrough::AnotherState,
         ),
         RefusedFor::RuleUnreadable { rule, .. } => {
             let declared_rule = app.rules.iter().find(|one| one.name == *rule);
@@ -840,15 +850,16 @@ pub(crate) fn of_move(
                     rule: rule.clone(),
                     sentence: declared_rule.map_or_else(|| Sentence(String::new().into()), |one| one.sentence.clone()),
                 },
-                WouldPass::Nothing,
+                WouldLetThrough::Nothing,
             )
         }
-        RefusedFor::CouldNotRun { .. } => {
-            by_a_declaration(RefusedBy::CouldNotRun { action: action.clone() }, WouldPass::Nothing)
-        }
-        RefusedFor::NoKey => by_a_declaration(RefusedBy::Request, WouldPass::AKey),
-        RefusedFor::KeyConflict => by_a_declaration(RefusedBy::Request, WouldPass::AnotherKey),
-        RefusedFor::RecordMoved => by_a_declaration(RefusedBy::Request, WouldPass::TheRecordAsItStands),
+        RefusedFor::CouldNotRun { .. } => by_a_declaration(
+            RefusedBy::CouldNotRun { action: action.clone() },
+            WouldLetThrough::Nothing,
+        ),
+        RefusedFor::NoKey => by_a_declaration(RefusedBy::Request, WouldLetThrough::AKey),
+        RefusedFor::KeyConflict => by_a_declaration(RefusedBy::Request, WouldLetThrough::AnotherKey),
+        RefusedFor::RecordMoved => by_a_declaration(RefusedBy::Request, WouldLetThrough::TheRecordAsItStands),
     })
 }
 
@@ -860,7 +871,7 @@ pub(crate) fn of_read(
     caller: &Principal,
     said: Option<&DecidedBy>,
 ) -> TypedRefusal {
-    let who = who_would_pass(app, |what| permits_this_read(what, record));
+    let who = who_it_lets_through(app, |what| permits_this_read(what, record));
     let read_of_it = Asked::Read { record: record.clone() };
     by_policy(said, who, read_of_it, id, caller)
 }
