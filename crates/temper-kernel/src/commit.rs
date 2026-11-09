@@ -1203,14 +1203,16 @@ impl MoveMachine {
         txn: &mut impl Txn,
     ) -> Result<MoveReply, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
-        let (reply, _) = self.commit_move(log, request, cause, None, txn)?;
+        let (reply, _) = self.commit_move(log.next_position, log, request, cause, None, txn)?;
         Ok(reply)
     }
 
-    /// One move as one append on this log, and if it is a timer's fire, that timer's arming spent in the same
-    /// row. Comes back with its reply and the last position of the log it was decided on.
+    /// One move as one append on this log, at the position after it, and if it is a timer's fire, that timer's
+    /// arming spent in the same row. Comes back with its reply and the last position of the log it was decided
+    /// on. The position comes by itself, since a log holds text that a row's key must not be read as made from.
     fn commit_move(
         &mut self,
+        position: u64,
         mut log: LogSoFar,
         request: &MoveRequest,
         cause: Cause,
@@ -1229,7 +1231,7 @@ impl MoveMachine {
             Ok(moved) => {
                 let changes = timer_changes(moved.follow_ons())
                     .map_err(|_| MachineError(format!("{} arms a timer no seam takes", request.action.as_str())))?;
-                log.follow_timers(&changes, log.next_position);
+                log.follow_timers(&changes, position);
                 for change in &changes {
                     match change {
                         TimerChange::Set {
@@ -1238,7 +1240,7 @@ impl MoveMachine {
                             input,
                             ..
                         } => {
-                            let fires = self.fire_of(timer, input, (log.next_position, request))?.to_bytes()?;
+                            let fires = self.fire_of(timer, input, (position, request))?.to_bytes()?;
                             txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
                         }
                         TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,
@@ -1252,7 +1254,7 @@ impl MoveMachine {
             &self.serving,
             request,
             CommitCause::Move(cause),
-            log.next_position,
+            position,
             stored,
             txn,
         )?;
@@ -1395,7 +1397,7 @@ impl ActorMachine for MoveMachine {
             _ => {
                 let asked = MoveRequest::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
-                let (reply, decided_on) = self.commit_move(log, &asked, Cause::Request, None, txn)?;
+                let (reply, decided_on) = self.commit_move(log.next_position, log, &asked, Cause::Request, None, txn)?;
                 Ok(reply.to_bytes(decided_on))
             }
         }
@@ -1421,7 +1423,7 @@ impl ActorMachine for MoveMachine {
                 return txn.set_timer(&timer.name, deadline_ms, &timer.payload, fire_retries());
             }
         }
-        self.commit_move(log, &request, Cause::TimerFire, Some(&fired), txn)?;
+        self.commit_move(log.next_position, log, &request, Cause::TimerFire, Some(&fired), txn)?;
         Ok(())
     }
 
