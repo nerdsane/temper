@@ -404,10 +404,15 @@ pub fn translate(solver_proof: &str, obligation: &str) -> Result<String, Why> {
         defined: BTreeMap::new(),
         real_names: BTreeSet::new(),
         held_back: BTreeMap::new(),
+        read_back: BTreeSet::new(),
         out: format!("(proves {obligation})\n"),
     };
     for command in &commands {
         translation.command(command)?;
+    }
+    // A step the language can't write and nothing here read back is a step this translation would lose.
+    if translation.held_back.keys().any(|name| !translation.read_back.contains(name)) {
+        return Err(Why::Unsupported);
     }
     Ok(translation.out)
 }
@@ -425,6 +430,8 @@ struct Translation<'a> {
     /// The steps that say something through a real number, which the language can't write: their rule, premises and
     /// arguments. A step over integers that rests on them gets written another way, or names what no step gave.
     held_back: BTreeMap<&'a str, HeldBack<'a>>,
+    /// Those of them a step written another way read.
+    read_back: BTreeSet<&'a str>,
     out: String,
 }
 
@@ -595,58 +602,136 @@ impl<'a> Translation<'a> {
 
     /// Writes `(= (>= p k) (>= x n))` over integers, where cvc5 went through `(>= (to_real x) q)`: a `trans` of its
     /// `arith_poly_norm_rel`, from `(= (* a (to_real (- p k))) (* b (- (to_real x) q)))`, and its
-    /// `arith-int-geq-tighten` of `x`, `q` and `n`. `p - k` is then `c * x - m`, for `c = b / a` and `m = c * q`, which
-    /// `arith_poly_norm` can say of integers and `int_geq_scaled` can tighten. It says whether it wrote anything. What
-    /// it writes counts for nothing until the checker accepts it, as with all of this file.
+    /// `arith-int-geq-tighten` of `x`, `q` and `n`, from what it evaluated of `(to_int q)`. `p - k` is then `c * x - m`,
+    /// for `c = b / a` and `m = c * q`, which `arith_poly_norm` can say of integers and `int_geq_scaled` can tighten.
+    /// It says whether it wrote anything. It writes only from those steps, each read as the solver has to have said it,
+    /// so a proof with one of them edited isn't written this way, and is refused. And what it writes counts for
+    /// nothing until the checker accepts it, as with all of this file.
     fn tightened_through_a_real_number(&mut self, name: &'a str, parts: &StepParts<'_, 'a>) -> Result<bool, Why> {
-        let ("trans", [Sexp::Word(norm), Sexp::Word(tighten)]) = (parts.rule, parts.premises) else {
+        let ("trans", [Sexp::Word(norm_name), Sexp::Word(tighten_name)]) = (parts.rule, parts.premises) else {
             return Ok(false);
         };
-        let (Some(norm), Some(tighten)) = (self.held_back.get(norm), self.held_back.get(tighten)) else {
+        let (Some(norm), Some(tighten)) = (self.held_back.get(norm_name), self.held_back.get(tighten_name)) else {
             return Ok(false);
         };
-        let ("arith_poly_norm_rel", "arith-int-geq-tighten") = (norm.rule, tighten.rule) else {
+        let ("arith_poly_norm_rel", [Sexp::Word(scaling_name)], [related]) =
+            (norm.rule, norm.premises.as_slice(), norm.args.as_slice())
+        else {
             return Ok(false);
         };
-        let ([Sexp::Word(scaling)], [related]) = (norm.premises.as_slice(), norm.args.as_slice()) else {
+        let ("arith-int-geq-tighten", [Sexp::Word(not_whole_name), Sexp::Word(next_name)], [x, Sexp::Word(q_text), n]) =
+            (tighten.rule, tighten.premises.as_slice(), tighten.args.as_slice())
+        else {
             return Ok(false);
         };
-        let [x, Sexp::Word(q), n] = tighten.args.as_slice() else {
-            return Ok(false);
-        };
-        let Some([scales]) = self.held_back.get(scaling).map(|step| step.args.as_slice()) else {
-            return Ok(false);
-        };
+        // (= (>= p k) (>= (to_real x) q))
         let related = self.written_out(related);
-        let Some([Sexp::Word("="), left, _]) = related.list() else {
+        let Some([Sexp::Word("="), left, right]) = related.list() else {
             return Ok(false);
         };
-        let left = self.written_out(left);
-        let Some([Sexp::Word(">="), p, k]) = left.list() else {
+        let (left, right) = (self.written_out(left), self.written_out(right));
+        let (Some([Sexp::Word(">="), p, k]), Some([Sexp::Word(">="), real_x, Sexp::Word(same_q)])) =
+            (left.list(), right.list())
+        else {
             return Ok(false);
         };
-        // The two scales, each the first of a product.
+        let real_x_written = self.written_out(real_x);
+        let Some([Sexp::Word("to_real"), same_x]) = real_x_written.list() else {
+            return Ok(false);
+        };
+        // (= (* a (to_real (- p k))) (* b (- (to_real x) q)))
+        let Some(scaling) = self.held_back.get(scaling_name) else {
+            return Ok(false);
+        };
+        let ("arith_poly_norm", [], [scales]) = (scaling.rule, scaling.premises.as_slice(), scaling.args.as_slice())
+        else {
+            return Ok(false);
+        };
         let scales = self.written_out(scales);
         let Some([Sexp::Word("="), one, other]) = scales.list() else {
             return Ok(false);
         };
-        let scale_of = |product: &Sexp<'a>| match product.list() {
-            Some([Sexp::Word("*"), Sexp::Word(scale), ..]) => fraction(scale),
-            _ => None,
-        };
-        let (Some(a), Some(b), Some(q)) = (scale_of(one), scale_of(other), fraction(q)) else {
+        let (one, other) = (self.written_out(one), self.written_out(other));
+        let (Some([Sexp::Word("*"), Sexp::Word(a), as_real]), Some([Sexp::Word("*"), Sexp::Word(b), difference])) =
+            (one.list(), other.list())
+        else {
             return Ok(false);
         };
+        let as_real = self.written_out(as_real);
+        let difference = self.written_out(difference);
+        let (Some([Sexp::Word("to_real"), inner]), Some([Sexp::Word("-"), minuend, subtrahend])) =
+            (as_real.list(), difference.list())
+        else {
+            return Ok(false);
+        };
+        let inner = self.written_out(inner);
+        let Some([Sexp::Word("-"), same_p, same_k]) = inner.list() else {
+            return Ok(false);
+        };
+        if same_x != x
+            || same_q != q_text
+            || same_p != p
+            || same_k != k
+            || minuend != real_x
+            || subtrahend != &Sexp::Word(same_q)
+        {
+            return Ok(false);
+        }
+        // (= (to_real t) q), for t that is (to_int q), and (= n (+ t 1)) by evaluating it and turning it round.
+        let (Some(not_whole), Some(next)) = (self.held_back.get(not_whole_name), self.held_back.get(next_name)) else {
+            return Ok(false);
+        };
+        let ("evaluate", [], [as_whole]) = (not_whole.rule, not_whole.premises.as_slice(), not_whole.args.as_slice())
+        else {
+            return Ok(false);
+        };
+        let ("symm", [Sexp::Word(added_name)], []) = (next.rule, next.premises.as_slice(), next.args.as_slice()) else {
+            return Ok(false);
+        };
+        let Some(added) = self.held_back.get(added_name) else {
+            return Ok(false);
+        };
+        let ("evaluate", [], [sum]) = (added.rule, added.premises.as_slice(), added.args.as_slice()) else {
+            return Ok(false);
+        };
+        let as_whole = self.written_out(as_whole);
+        let Some([Sexp::Word("="), whole, Sexp::Word(third_q)]) = as_whole.list() else {
+            return Ok(false);
+        };
+        let whole = self.written_out(whole);
+        let sum = self.written_out(sum);
+        let (Some([Sexp::Word("to_real"), rounded]), Some([Sexp::Word("+"), same_rounded, Sexp::Word("1")])) =
+            (whole.list(), sum.list())
+        else {
+            return Ok(false);
+        };
+        let rounded_written = self.written_out(rounded);
+        if same_rounded != rounded
+            || third_q != q_text
+            || rounded_written.list() != Some(&[Sexp::Word("to_int"), Sexp::Word(q_text)][..])
+        {
+            return Ok(false);
+        }
+        // The numbers: q is no whole number, n is the next past it, and c and m are whole.
+        let (Some(a), Some(b), Some(q), Some(Ok(n_is))) = (
+            fraction(a),
+            fraction(b),
+            fraction(q_text),
+            n.word().map(str::parse::<i128>),
+        ) else {
+            return Ok(false);
+        };
+        if q.0.checked_rem_euclid(q.1) == Some(0) || q.0.checked_div_euclid(q.1).and_then(|f| f.checked_add(1)) != Some(n_is)
+        {
+            return Ok(false);
+        }
         // c = b / a, and m = c * q. Dividing by a is multiplying by what it is upside down, kept over a positive number.
         let upside_down = if a.0 < 0 {
             (a.1.checked_neg().ok_or(Why::NumberTooLarge)?, a.0.checked_neg().ok_or(Why::NumberTooLarge)?)
         } else {
             (a.1, a.0)
         };
-        let Some(c) = whole_product(b, upside_down) else {
-            return Ok(false);
-        };
-        let Some(m) = whole_product((c, 1), q) else {
+        let (Some(c), Some(m)) = (whole_product(b, upside_down), whole_product(b, upside_down).and_then(|c| whole_product((c, 1), q))) else {
             return Ok(false);
         };
         let text = |sexp: &Sexp<'a>| -> Result<String, Why> {
@@ -662,6 +747,8 @@ impl<'a> Translation<'a> {
              (step {name}.tight int_geq_scaled () ((= {scaled} (>= {x} {n}))))\n\
              (step {name} trans ({name}.moved {name}.tight) ())\n"
         ));
+        let read: [&'a str; 6] = [norm_name, tighten_name, scaling_name, not_whole_name, next_name, added_name];
+        self.read_back.extend(read);
         Ok(true)
     }
 
