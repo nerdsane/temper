@@ -13,6 +13,7 @@ const ISSUERS: &str = "issuers";
 const APPS: &str = "apps";
 const BUNDLES: &str = "bundles";
 const RECORDS: &str = "tdata";
+const DECISIONS: &str = "decisions";
 /// What a bound action's name starts with, on a path whose namespace is the app's.
 const NAMESPACE: &str = "App.";
 
@@ -25,6 +26,10 @@ pub enum Route {
     },
     MakeApp,
     ProposeBundle {
+        app: AppId,
+    },
+    /// A caller's own ask for a pending decision (S-POLICY-06).
+    AskDecision {
         app: AppId,
     },
     Move {
@@ -41,7 +46,7 @@ impl Route {
     /// The app this route names, if it names one.
     pub const fn app(&self) -> Option<AppId> {
         match self {
-            Self::ProposeBundle { app } | Self::Move { app, .. } => Some(*app),
+            Self::ProposeBundle { app } | Self::AskDecision { app } | Self::Move { app, .. } => Some(*app),
             Self::MakeTenant | Self::BindIssuer { .. } | Self::MakeApp => None,
         }
     }
@@ -115,6 +120,7 @@ pub fn route_of(method: &str, path: &str) -> Option<Route> {
         }),
         [APPS] => Some(Route::MakeApp),
         [APPS, id, BUNDLES] => Some(Route::ProposeBundle { app: app_named(id)? }),
+        [APPS, id, DECISIONS] => Some(Route::AskDecision { app: app_named(id)? }),
         [APPS, id, RECORDS, record_segment, action_segment] => move_route(id, record_segment, action_segment),
         _ => None,
     }
