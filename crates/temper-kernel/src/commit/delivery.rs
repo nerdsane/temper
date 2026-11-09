@@ -320,7 +320,7 @@ impl LogSoFar {
         for one in self.pending.values() {
             next = next.min(ms_of(&one.at)?.saturating_add(message_ends_unknown_after().0));
         }
-        if self.effects.first().is_some() {
+        if self.effects.first().is_some() || self.calls.first().is_some() {
             let again = now_ms.saturating_add(EFFECT_WAKE_AFTER.value().0);
             next = next.min(self.wake_due.filter(|due| *due > now_ms).unwrap_or(again));
         }
@@ -361,7 +361,7 @@ impl MoveMachine {
                 break;
             }
         }
-        let left = log.pending.len() > 1 || log.effects.first().is_some();
+        let left = log.pending.len() > 1 || log.effects.first().is_some() || log.calls.first().is_some();
         if let Some(one) = past_its_bound {
             self.end_message(log, &one, MessageEnded::Unknown, txn)?;
             return set_wake(left.then_some(now_ms), txn);
@@ -416,7 +416,7 @@ impl MoveMachine {
         };
         let asked = (&request, Cause::IntentDelivery, Some(intent.position), Some(carried));
         let position = log.next_position;
-        self.commit_journaling(position, log, asked, None, Vec::new(), txn)?;
+        self.commit_journaling(position, log, asked, None, (Vec::new(), Vec::new()), txn)?;
         Ok(())
     }
 
@@ -452,7 +452,7 @@ impl MoveMachine {
                 message_outcome: Some(outcome),
             };
             let asked = (&request, Cause::Message, Some(message.position), Some(carried));
-            self.commit_journaling(position, log, asked, None, Vec::new(), txn)?;
+            self.commit_journaling(position, log, asked, None, (Vec::new(), Vec::new()), txn)?;
             return Ok(());
         }
         let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
@@ -498,7 +498,10 @@ impl MoveMachine {
                     };
                     let asked = (&copy.request, Cause::Message, None, Some(carried));
                     let position = log.next_position;
-                    match self.commit_journaling(position, log, asked, None, Vec::new(), txn)?.0 {
+                    match self
+                        .commit_journaling(position, log, asked, None, (Vec::new(), Vec::new()), txn)?
+                        .0
+                    {
                         MoveReply::Refused { reason } => MessageEnded::Refused { reason },
                         MoveReply::Applied { .. } | MoveReply::Replayed { .. } => MessageEnded::Applied,
                     }
