@@ -369,14 +369,14 @@ impl<A: Actor> Node<A> {
     /// How this actor stands in the bucket. A read that said nothing reads as a holder still to be claimed.
     #[must_use]
     pub fn standing(&self, actor: &str) -> Standing {
-        let owner = self.of_bucket(Operation::get(owner_key(actor)));
-        let owner = match owner {
-            Some(Response::Missing) => return Standing::Clean,
-            Some(Response::Found { bytes, .. }) => serde_json::from_slice::<Owner>(&bytes).ok(),
-            Some(_) | None => None,
-        };
-        let Some(owner) = owner else {
+        let asked = self.of_bucket(Operation::get(owner_key(actor)));
+        let Some(read) = asked.map(Response::object::<Owner>) else {
             return Standing::Older;
+        };
+        let owner = match read {
+            Ok(Some((owner, _))) => owner,
+            Ok(None) => return Standing::Clean,
+            Err(_) => return Standing::Older,
         };
         if owner.holder.is_none() {
             return Standing::Clean;
