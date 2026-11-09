@@ -147,7 +147,7 @@ pub fn own(record: &str, called: &str) -> Expr {
 pub fn arm(timer: &str, input: BTreeMap<Name, Expr>) -> FollowOn {
     FollowOn::ArmTimer {
         timer: name(timer),
-        input.into(),
+        input: input.into(),
     }
 }
 

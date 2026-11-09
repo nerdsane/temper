@@ -9,7 +9,6 @@ use super::world::{
     the_platform, with_faults,
 };
 use crate::Ending;
-use std::collections::BTreeMap;
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::values::Value;
 use temper_kernel::caller::CallerDoor;
