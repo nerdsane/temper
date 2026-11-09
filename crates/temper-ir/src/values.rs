@@ -1474,16 +1474,10 @@ proof fn lemma_a_variant_has_one_place(
         assert(says);
     }
     if says {
-        assert(first_under(variants@, variant, place));
-        assert(exists|other: int| {
-            &&& #[trigger] first_under(variants@, variant, other)
-            &&& match (variants@[other].1, payload) {
-                (None, None) => true,
-                (Some(payload_type), Some(held)) => has_type(*held, payload_type, below),
-                _ => false,
-            }
-        });
-        assert(has_type(Value::Sum { variant, payload }, Type::Sum(variants), levels));
+        let value = Value::Sum { variant, payload };
+        let expected = Type::Sum(variants);
+        assert(first_under(expected->Sum_0@, value->variant, place));
+        assert(has_type(value, expected, levels));
     }
 }
 ~*/
