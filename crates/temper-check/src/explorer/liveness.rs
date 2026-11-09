@@ -8,12 +8,16 @@
 
 use alloc::vec::Vec;
 
-use temper_step::explore::{ExploreStep, Instance, PendingRow, RuleAt, may_go_next, offered_moves, run_is_fair};
+use temper_step::explore::{
+    ExploreStep, Instance, PendingRow, Renaming, RuleAt, Taken, may_go_next, offered_moves, run_is_fair,
+};
+/*@ use temper_step::explore::is_fair; @*/
 
-use super::replay::replay;
+use super::replay::replay_taking;
+/*@ use super::replay::is_real_run; @*/
 use super::report::{Defect, Ending, NeverAnsweredRun};
 use super::search::{Edge, Graph, LevelsEnd, SearchLimits, Searched, Shortcut, Walk};
-use super::store::{filled, place_of};
+use super::store::{filled, place_of, same_bytes};
 
 /// S-VERIFY-04's search for one liveness rule, whose path has been replayed through the step.
 pub fn search_liveness<S: ExploreStep>(
@@ -284,7 +288,7 @@ fn run_to<S: ExploreStep>(
     graph: &Graph,
     region: &OpenRegion,
     entry: u32,
-) -> Result<(S::State, Vec<S::Move>), Defect> {
+) -> Result<(usize, Vec<S::Move>), Defect> {
     let mut in_region = alloc::vec![entry];
     let mut at = entry;
     while let Some(before) = region.came_from.get(place_of(at)).copied().flatten() {
@@ -302,8 +306,6 @@ fn run_to<S: ExploreStep>(
         at = parent;
     }
     let (_, start_ordinal) = walk.store.came_from(at).ok_or(Defect::StateNotStored)?;
-    let start = walk.step.start(walk.instance);
-    let start = start.get(place_of(start_ordinal)).ok_or(Defect::StateNotStored)?;
     chain.reverse();
     let mut moves = Vec::new();
     let mut offered = Vec::new();
@@ -320,7 +322,7 @@ fn run_to<S: ExploreStep>(
         let edge = edge.ok_or(Defect::StateNotStored)?;
         moves.extend(moves_along(walk, *from, core::slice::from_ref(edge))?);
     }
-    Ok((start.clone(), moves))
+    Ok((place_of(start_ordinal), moves))
 }
 
 /// The real, fair run that never answers the rule, if there is one. It has replayed before it is returned,
@@ -352,8 +354,9 @@ fn never_answered<S: ExploreStep>(
             (entry, fair_cycle(walk, graph, &part, entry)?)
         }
     };
-    let (start, to_cycle) = run_to(walk, graph, &region, entry)?;
-    check_run(walk, rule, &start, &to_cycle, &cycle)?;
+    let (start_at, to_cycle) = run_to(walk, graph, &region, entry)?;
+    let mut taken = Taken::none_of(walk.facts.branches.len());
+    let start = run_that_never_answers(walk.step, walk.instance, rule, start_at, &to_cycle, &cycle, &mut taken)?;
     Ok(Some(NeverAnsweredRun {
         start: walk.plain_bytes(&start),
         to_cycle,
@@ -361,42 +364,203 @@ fn never_answered<S: ExploreStep>(
     }))
 }
 
-/// Replays a run and holds it to all that it claims.
-fn check_run<S: ExploreStep>(
-    walk: &Walk<'_, S>,
+/*@ verus! { @*/
+
+/*@
+/// Of these states in order, the last that says anything of the rule asks for what it has not given.
+pub open spec fn left_waiting<S: ExploreStep>(step: S, rule: usize, states: Seq<S::State>) -> bool
+    decreases states.len(),
+{
+    states.len() > 0 && match step.says_of(rule, states.last()) {
+        RuleAt::Waiting => true,
+        RuleAt::Answered => false,
+        RuleAt::Holds | RuleAt::Broken => left_waiting(step, rule, states.drop_last()),
+    }
+}
+
+/// What the explorer says when it reports a liveness rule false: this run starts where a run may start, every move
+/// of it is real, the rule has asked and not been answered where it reaches the cycle, nothing round the cycle
+/// answers it, the cycle comes back to the state it left, and by the one fairness predicate nothing is owed
+/// throughout it (C-12's "every bug it reports is a real run", S-VERIFY-04). An empty cycle is a run that stops
+/// there, with nothing owed. It holds whatever the search did to find the run, and of any step function.
+pub open spec fn is_a_liveness_bug<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
     rule: usize,
-    start: &S::State,
+    start: S::State,
+    to_cycle: Seq<S::Move>,
+    cycle: Seq<S::Move>,
+) -> bool {
+    &&& step.starts_at(instance).contains(start)
+    &&& exists|before: Seq<S::State>, round: Seq<S::State>, rows: Seq<Vec<PendingRow<S::Move>>>|
+        #[trigger] never_answers_along(step, instance, rule, start, to_cycle, cycle, before, round, rows)
+}
+
+/// These are the states the run goes through to the cycle and round it, and the rows of each state of the cycle.
+pub open spec fn never_answers_along<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    rule: usize,
+    start: S::State,
+    to_cycle: Seq<S::Move>,
+    cycle: Seq<S::Move>,
+    before: Seq<S::State>,
+    round: Seq<S::State>,
+    rows: Seq<Vec<PendingRow<S::Move>>>,
+) -> bool {
+    let entry = if before.len() == 0 { start } else { before.last() };
+    &&& is_real_run(step, instance, start, to_cycle, before)
+    &&& is_real_run(step, instance, entry, cycle, round)
+    &&& left_waiting(step, rule, seq![start] + before)
+    &&& forall|at: int| 0 <= at < round.len() ==> step.says_of(rule, #[trigger] round[at]) != RuleAt::Answered
+    &&& round.len() > 0 ==> exists|renaming: Renaming, slots: nat| {
+        &&& #[trigger] renaming.renames_nothing(slots)
+        &&& step.encoded(round.last(), renaming) == step.encoded(entry, renaming)
+    }
+    &&& rows.len() == round.len() + 1
+    &&& rows[0]@ == step.pending_at(instance, entry)
+    &&& forall|at: int| 0 <= at < round.len() ==> (#[trigger] rows[at + 1])@ == step.pending_at(instance, round[at])
+    &&& is_fair(rows)
+}
+@*/
+
+/// The start of a run the explorer may report as never answering this rule: the start state at this place, which
+/// has to be one, and the moves replayed through the step and held to all that the report claims of them.
+pub(super) fn run_that_never_answers<S: ExploreStep>(
+    step: &S,
+    instance: &Instance<S::Value>,
+    rule: usize,
+    start_at: usize,
     to_cycle: &[S::Move],
     cycle: &[S::Move],
-) -> Result<(), Defect> {
-    let before = replay(walk.step, walk.instance, start, to_cycle)?;
-    let entry = before.last().unwrap_or(start);
-    let round = replay(walk.step, walk.instance, entry, cycle)?;
-    let mut waiting = false;
-    for state in core::iter::once(start).chain(&before) {
-        match walk.step.rule_at(rule, state) {
-            RuleAt::Waiting => waiting = true,
-            RuleAt::Answered => waiting = false,
-            RuleAt::Holds | RuleAt::Broken => {}
-        }
+    taken: &mut Taken,
+) -> Result<S::State, Defect> /*@ named start @*/
+/*@
+    ensures
+        start matches Ok(start) ==> is_a_liveness_bug(*step, *instance, rule, start, to_cycle@, cycle@),
+@*/
+{
+    let mut starts = step.start(instance);
+    if start_at >= starts.len() {
+        return Err(Defect::StateNotStored);
     }
-    let answered = |state: &S::State| walk.step.rule_at(rule, state) == RuleAt::Answered;
-    if !waiting || round.iter().any(answered) {
+    let start = starts.swap_remove(start_at);
+    let before = replay_taking(step, instance, &start, to_cycle, taken)?;
+    let entry = match before.last() {
+        Some(last) => last,
+        None => &start,
+    };
+    let round = replay_taking(step, instance, entry, cycle, taken)?;
+
+    let mut waiting = waits_after(false, step.rule_at(rule, &start));
+    /*@
+    proof {
+        let first = seq![start] + before@.take(0);
+        assert(first.last() == start);
+        assert(first.drop_last() =~= Seq::<S::State>::empty());
+        assert(!left_waiting(*step, rule, first.drop_last()));
+    }
+    @*/
+    for state in /*@ it: @*/ before.iter()
+    /*@
+        invariant
+            waiting == left_waiting(*step, rule, seq![start] + before@.take(it.index@ as int)),
+    @*/
+    {
+        /*@ let ghost so_far = seq![start] + before@.take(it.index@ as int); @*/
+        waiting = waits_after(waiting, step.rule_at(rule, state));
+        /*@
+        proof {
+            let now = seq![start] + before@.take(it.index@ + 1);
+            assert(now.drop_last() =~= so_far);
+            assert(now.last() == *state);
+        }
+        @*/
+    }
+    /*@ proof { assert(before@.take(before@.len() as int) =~= before@); } @*/
+    if !waiting {
         return Err(Defect::RuleNotWaiting);
     }
-    if let Some(last) = round.last()
-        && walk.plain_bytes(last) != walk.plain_bytes(entry)
+    for state in /*@ it: @*/ round.iter()
+    /*@
+        invariant
+            forall|at: int| 0 <= at < it.index@ ==> step.says_of(rule, #[trigger] round@[at]) != RuleAt::Answered,
+    @*/
     {
-        return Err(Defect::CycleDoesNotClose);
+        /*@ proof { assert(round@[it.index@ as int] == *state); } @*/
+        if let RuleAt::Answered = step.rule_at(rule, state) {
+            return Err(Defect::RuleNotWaiting);
+        }
     }
-    let mut rows = Vec::new();
-    for state in core::iter::once(entry).chain(&round) {
+
+    let renaming = Renaming::identity(instance.slot_count());
+    if let Some(last) = round.last() {
+        let mut bytes_of_last = Vec::new();
+        step.encode(last, &renaming, &mut bytes_of_last);
+        let mut bytes_of_entry = Vec::new();
+        step.encode(entry, &renaming, &mut bytes_of_entry);
+        if !same_bytes(bytes_of_last.as_slice(), bytes_of_entry.as_slice()) {
+            return Err(Defect::CycleDoesNotClose);
+        }
+        /*@
+        proof {
+            assert(bytes_of_last@ =~= step.encoded(*last, renaming));
+            assert(bytes_of_entry@ =~= step.encoded(*entry, renaming));
+            assert(step.encoded(round@.last(), renaming) == step.encoded(*entry, renaming));
+        }
+        @*/
+    }
+
+    let mut rows: Vec<Vec<PendingRow<S::Move>>> = Vec::new();
+    let mut at_entry = Vec::new();
+    step.pending(instance, entry, &mut at_entry);
+    /*@ proof { assert(at_entry@ =~= step.pending_at(*instance, *entry)); } @*/
+    rows.push(at_entry);
+    for state in /*@ it: @*/ round.iter()
+    /*@
+        invariant
+            rows@.len() == it.index@ + 1,
+            rows@[0]@ == step.pending_at(*instance, *entry),
+            forall|at: int| 0 <= at < it.index@ ==> (#[trigger] rows@[at + 1])@ == step.pending_at(*instance, round@[at]),
+    @*/
+    {
         let mut at_state = Vec::new();
-        walk.step.pending(walk.instance, state, &mut at_state);
+        step.pending(instance, state, &mut at_state);
+        /*@
+        proof {
+            assert(at_state@ =~= step.pending_at(*instance, *state));
+            assert(round@[it.index@ as int] == *state);
+        }
+        @*/
         rows.push(at_state);
     }
-    if !run_is_fair(&rows) {
+    if !run_is_fair(rows.as_slice()) {
         return Err(Defect::RunNotFair);
     }
-    Ok(())
+    /*@
+    proof {
+        assert(never_answers_along(*step, *instance, rule, start, to_cycle@, cycle@, before@, round@, rows@));
+    }
+    @*/
+    Ok(start)
 }
+
+/// Is a liveness rule waiting, if it was or not before this state said this of it?
+fn waits_after(before: bool, says: RuleAt) -> bool /*@ named after @*/
+/*@
+    ensures
+        after == match says {
+            RuleAt::Waiting => true,
+            RuleAt::Answered => false,
+            RuleAt::Holds | RuleAt::Broken => before,
+        },
+@*/
+{
+    match says {
+        RuleAt::Waiting => true,
+        RuleAt::Answered => false,
+        RuleAt::Holds | RuleAt::Broken => before,
+    }
+}
+
+/*@ } @*/

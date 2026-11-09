@@ -260,10 +260,13 @@ fn principal_of(json: &Json) -> Option<Principal> {
     let id = |text: &str| OpaqueId::new(text.to_owned());
     Some(match who {
         "Person" => Principal::verified(CallerKind::Person, id(tag(held)?.1.as_str()?), None),
-        "AgentFor" => Principal::verified(
-            CallerKind::AgentForPerson,
+        "AgentFor" => Principal::verified_agent(
             id(held.get("agent")?.as_str()?),
-            Some(id(tag(held.get("person")?)?.1.as_str()?)),
+            id(tag(held.get("person")?)?.1.as_str()?),
+            match tag(held.get("kind")?)? {
+                ("Some", kind) => Some(name(kind.as_str()?)),
+                _ => None,
+            },
         ),
         "FromApp" => Principal::verified(CallerKind::App, id(held.as_str()?), None),
         "ThePlatform" => Principal::verified(CallerKind::Platform, id("the_platform"), None),

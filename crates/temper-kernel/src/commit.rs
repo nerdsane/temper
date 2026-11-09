@@ -1640,7 +1640,7 @@ impl MoveMachine {
         let commit = CommitRecord::of_move(position, cause, stored, asked);
         let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
         txn.put(&log_key(position), &commit.to_row()?)?;
-        store_rows_of(&commit, txn)?;
+        store_rows_of(position, txn)?;
         Ok(reply)
     }
 
