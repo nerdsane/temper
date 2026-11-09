@@ -1564,6 +1564,15 @@ impl ActorMachine for PlatformMachine {
         Ok(())
     }
 
+    /// A platform log's request goes to its log, which is the one place that can say. What the door knows here is the
+    /// request alone, and a platform log's reads no other actor.
+    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+        match &mut self.apps {
+            Some(app) if PlatformRequest::from_bytes(request).is_err() => app.told_on_nothing(request, now_ms),
+            Some(_) | None => Ok(None),
+        }
+    }
+
     fn can_serve(&mut self, txn: &mut impl OnNode) -> bool {
         self.of_an_app().is_none_or(|app| app.can_serve(txn))
     }

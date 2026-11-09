@@ -878,6 +878,14 @@ impl ActorMachine for AppMachine {
         self.moves.read_at_start()
     }
 
+    /// A control actor's request goes to that actor, and anything else is for the machine that decides moves.
+    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+        if ControlRequest::from_bytes(request).is_ok() {
+            return Ok(None);
+        }
+        self.moves.told_on_nothing(request, now_ms)
+    }
+
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         self.moves.handle(request, txn)
     }
