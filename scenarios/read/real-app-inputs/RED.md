@@ -206,3 +206,41 @@ scenario=a_long_id_is_kept_as_a_short_one seed=0 commit=8f8ea75904894738e756f35a
 scenario=a_long_id_is_kept_as_a_short_one seed=1 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
 scenario=a_long_id_is_kept_as_a_short_one seed=2 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
 scenario=a_long_id_is_kept_as_a_short_one seed=3 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
+
+## A child reached by its id
+
+A real Quint app of orders with lines, at a commit where the step wrote a child's id as `<length>:<parent><own>`, which no code read back, and the door refused `Line('o1.l1')` as an undeclared route. The invariant on every row reads an id from the right as SPEC's default writes it, so each of these stops at the first line an order's move made.
+
+scenario=a_child_is_reached_by_its_id seed=1 commit=0dfb80024d3bca665ea066eb8b13140a92abacfc assertion=transition 805: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote 2:o1l1 under an id that names no parent
+scenario=any_id_names_one_actor seed=1 commit=0dfb80024d3bca665ea066eb8b13140a92abacfc assertion=transition 858: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-plain, add_line at position 1: it wrote 5:plainl under an id that names no parent
+scenario=a_conflict_names_the_child_that_holds_a_value seed=1 commit=0dfb80024d3bca665ea066eb8b13140a92abacfc assertion=transition 805: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote 2:o1l1 under an id that names no parent
+scenario=a_message_reaches_a_child_of_another_group seed=1 commit=0dfb80024d3bca665ea066eb8b13140a92abacfc assertion=transition 805: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o3, add_line at position 1: it wrote 2:o3l1 under an id that names no parent
+
+The same four, with the step writing the wire's form and nothing else changed. What stays red is the way in: the door still refuses a child's id as an undeclared route, and a conflict can't name a child, since it reads its holder's id from an actor's name.
+
+scenario=a_child_is_reached_by_its_id seed=1 commit=740f69ba1e1c41e6df978736dac6776488c1fd7e assertion=a read of a line by its id should have gone through, and got 404 {"code":"undeclared_route","names":"GET /apps/d43f9971da3f83f9f2c9332a15d2328c/tdata/Line('o1.l1')"}
+scenario=any_id_names_one_actor seed=1 commit=740f69ba1e1c41e6df978736dac6776488c1fd7e assertion=a read of a line under plain should have gone through, and got 404 {"code":"undeclared_route","names":"GET /apps/d43f9971da3f83f9f2c9332a15d2328c/tdata/Line('plain.l')"}
+scenario=a_conflict_names_the_child_that_holds_a_value seed=1 commit=740f69ba1e1c41e6df978736dac6776488c1fd7e assertion=a conflict should name the line that holds it, and said 409 {"code":"key_held","key":"by_sku","refused_by":{"kind":"key_held","key":"by_sku"},"would_pass":{"kind":"another_value_of_the_key"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the unique key by_sku, whose value another record holds; another value of that key would pass. No decision would change this."}
+scenario=a_message_reaches_a_child_of_another_group seed=1 commit=740f69ba1e1c41e6df978736dac6776488c1fd7e assertion=a message to a line never landed: 404 {"code":"undeclared_route","names":"GET /apps/d43f9971da3f83f9f2c9332a15d2328c/tdata/Line('o3.l1')"}
+
+Again, once main's change to this folder's `world.rs` (a world's bundle store, for a real deploy) had `groups.rs` call it as it now stands: the scenarios as they are at green, over main's code at the merge, with nothing of this work's under `crates/`.
+
+scenario=a_child_is_reached_by_its_id seed=1 commit=68ed0021e2d7d1165d475186192365cca233d62d assertion=transition 829: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote 2:o1l1 under an id that names no parent
+scenario=any_id_names_one_actor seed=1 commit=68ed0021e2d7d1165d475186192365cca233d62d assertion=transition 891: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-plain, add_line at position 1: it wrote 5:plainl under an id that names no parent
+scenario=a_conflict_names_the_child_that_holds_a_value seed=1 commit=68ed0021e2d7d1165d475186192365cca233d62d assertion=transition 829: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote 2:o1l1 under an id that names no parent
+scenario=a_message_reaches_a_child_of_another_group seed=1 commit=68ed0021e2d7d1165d475186192365cca233d62d assertion=transition 829: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o3, add_line at position 1: it wrote 2:o3l1 under an id that names no parent
+
+`any_id_names_one_actor` again, once it left what is no id to `what_is_no_id_is_no_outage`, over main's code with nothing of this work's under `crates/`.
+
+scenario=any_id_names_one_actor seed=1 commit=73fcdd21addb72f1f4e6e982fc9209c63676bed6 assertion=transition 891: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-plain, add_line at position 1: it wrote 5:plainl under an id that names no parent
+
+Again at a later merge, where main had changed shared files of the scenarios crate and, for read-door, this scenario's own file: the scenarios as they stand, over main's code with nothing of this work's under `crates/`.
+
+scenario=a_child_is_reached_by_its_id seed=1 commit=9071e878aeaa5ece7d3caad0099a5ba283029a59 assertion=transition 829: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote 2:o1l1 under an id that names no parent
+scenario=any_id_names_one_actor seed=1 commit=9071e878aeaa5ece7d3caad0099a5ba283029a59 assertion=transition 891: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-plain, add_line at position 1: it wrote 5:plainl under an id that names no parent
+scenario=a_conflict_names_the_child_that_holds_a_value seed=1 commit=9071e878aeaa5ece7d3caad0099a5ba283029a59 assertion=transition 829: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote 2:o1l1 under an id that names no parent
+scenario=a_message_reaches_a_child_of_another_group seed=1 commit=9071e878aeaa5ece7d3caad0099a5ba283029a59 assertion=transition 829: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o3, add_line at position 1: it wrote 2:o3l1 under an id that names no parent
+
+`any_id_names_one_actor` again, once it asked no bound of an actor's name's length, since a node names a long directory by its digest (finding 59), over main's code with nothing of this work's under `crates/`.
+
+scenario=any_id_names_one_actor seed=1 commit=f6ea6beb66d28d6e72099404611052e21f3dcc6e assertion=transition 891: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-plain, add_line at position 1: it wrote 5:plainl under an id that names no parent

@@ -41,7 +41,7 @@ pub const THE_PRICE: &str = "line-price-canary";
 /// The one order, which is its own actor.
 pub const THE_ORDER: &str = "order-1";
 /// What the kernel's one way of making a child's id makes of the order's id and `a`.
-pub const THE_LINE: &str = "7:order-1a";
+pub const THE_LINE: &str = "order-1.a";
 /// Reads every field of the order it owns, and no line.
 pub const ANN: &str = "ann";
 /// Reads only an order's title, and no line.
