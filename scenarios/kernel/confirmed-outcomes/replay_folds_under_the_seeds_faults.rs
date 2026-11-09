@@ -9,8 +9,9 @@
 //! of them stored read as its declared default, one way, whichever bundle served it (L2-080, L2-081, L2-089). Once
 //! the faults end, each order is rebuilt twice more, so what the second bundle's machine read is held to a restore.
 //!
-//! Before the faults, one order arms a timer, so that a fire comes whatever the workload manages, and one is opened
-//! and left alone, so that what the first bundle stored meets the second bundle's machine with nothing written since.
+//! Before the faults, one order arms a timer, so that a fire comes whatever the workload manages, and one is opened,
+//! shipped and left alone, so that what the first bundle stored meets the second bundle's machine with nothing written
+//! since, and the second bundle would end that move elsewhere.
 use super::truth::{Run, Tally, Truth, over_runs, under_faults, write};
 use crate::Ending;
 use temper_sim::{Failure, Options, Schedule};
@@ -28,6 +29,7 @@ fn drive(run: &mut Run<Truth>) -> Result<(), Failure> {
     run.committed(1, TIMED, &write("Open", TIMED, 1))?;
     run.committed(1, TIMED, &write("Arm", TIMED, 2))?;
     run.committed(1, KEPT, &write("Open", KEPT, 3))?;
+    run.committed(1, KEPT, &write("Ship", KEPT, 4))?;
     run.checks.draws_on_the_orders_too();
     run.checks.leaves_alone(KEPT);
     run.under_the_seeds_faults(STEPS)?;
