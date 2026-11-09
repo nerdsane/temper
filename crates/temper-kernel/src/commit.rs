@@ -3404,7 +3404,11 @@ impl MoveMachine {
             bundle: serving.bundle.clone(),
             control_position: serving.control_position,
             platform_positions: request.platform_positions.clone(),
-            trace_context: TraceContext::held(TraceContext::of(&request.trace_context)),
+            trace_context: if TraceContext::of(&request.trace_context).is_some() {
+                Vec::new()
+            } else {
+                request.trace_context.clone()
+            },
         };
         let mut commit = CommitRecord::of_move(position, cause, stored, asked);
         commit.previous_hash = head_before(position, txn)?;
