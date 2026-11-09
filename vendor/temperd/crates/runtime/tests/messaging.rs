@@ -220,7 +220,7 @@ impl Node {
             } => {
                 self.ended.insert(message, result);
             }
-            Event::Stopped(_) | Event::HandedOff(_) => {}
+            Event::Stopped(_) | Event::HandedOff(_) | Event::StartEnded { .. } => {}
             other => panic!("Messaging should have taken this: {other:?}"),
         }
     }
