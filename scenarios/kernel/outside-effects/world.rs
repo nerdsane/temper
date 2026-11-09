@@ -197,7 +197,7 @@ pub fn doors() -> Vec<Door> {
             may_carry_personal_data: false,
             keeps_keys_for: one.keeps_keys_ms.map(Milliseconds),
             status_query: one.query.then(|| StatusQuery {
-                path: STATUS_PATH.to_owned(),
+                path: format!("/{STATUS_PATH}"),
             }),
             at_most_once: one.at_most_once,
             reach: Reach::Endpoint(Endpoint {
