@@ -159,7 +159,10 @@ pub fn value_text(value: &Value) -> Option<String> {
         Value::List(items) => chain(items.iter().map(value_text))?,
         Value::Set(items) => format!("(set_of {})", chain(items.iter().map(value_text))?),
         Value::Map(entries) => {
-            let entries = entries.entries().iter().map(|(key, held)| entry_text(value_text(key), held));
+            let entries = entries
+                .entries()
+                .iter()
+                .map(|(key, held)| entry_text(value_text(key), held));
             format!("(map_of {})", chain(entries)?)
         }
         Value::Record(fields) => {

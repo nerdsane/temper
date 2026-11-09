@@ -124,7 +124,7 @@ fn value_text(value: &Value, module: &str) -> Option<String> {
     Some(match value {
         Value::Bool(held) => held.to_string(),
         Value::Int(held) | Value::Milliseconds(held) | Value::Time(Time(held)) => small_number(held)?.to_string(),
-        Value::Text(held) => format!("{held:?}"),
+        Value::Text(held) => format!("{:?}", held.as_str()),
         Value::Record(fields) => {
             let mut written = Vec::new();
             for (field, held) in fields {
