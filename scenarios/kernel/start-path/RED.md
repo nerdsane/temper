@@ -2,6 +2,15 @@
 
 One start path that adds no move (S-CLUSTER-02), ready means recovered (S-CLUSTER-03) and failure that stays in its actor or app (S-TENANT-05), on the real machines through the simulator.
 
+## `a_failed_control_actor_fails_its_app` stays out, for its writer
+
+Its last version, whose last step is a caller's read of the control actor's pointer, is at `d534559a`, which this merge brings into main's history. It is not in `mod.rs` and its file is not in the tree. On main's code merged in at `d5d8a6eb`, with nothing taken out, it failed on 37 of seeds 0 to 198, in two shapes. The traces, from a build that printed each step and the control actor's stored files, show a correct machine can't pass either:
+
+- A later start recovers. Seeds 4, 6, 7, 29, 56 and more: the stalled epoch-1 holder, resumed by the seed's faults, stores a clean snapshot `{epoch 1, txid 2}` from its own database, at its unload or before it hears it lost the actor. The epoch-2 start had failed before its first snapshot, so section 0's window lets that late record be restored. The epoch-3 start reads it and ends ready, so the app is ready. The files did not stay as they were. Its rot can't simply be done again, because the bucket's rot flips every byte, so a second rot mends the first file.
+- One ask reaches no start. Seed 3 and others: `ask_once` goes to node 1, which still has its epoch-1 activation loaded, runs the read there, and the reply fence blocks it with `Unknown("this node lost the actor")`. Nothing starts the actor again, and no life that saw the failure is left. A caller asks again after an unknown.
+
+With the final ask made as `run.ask`, and with the last check holding the app ready when a file older than the failed start's epoch landed after the rot, main's code passed all of seeds 0 to 198. So the fixed scenario fails nothing on main's code, and it needs a red of its own.
+
 ## Red on the tree main brought
 
 `starting.rs` changed under these after the lines in the next section, when main gave its app the read statements a real default deny needs, so each of the five ran again on that tree. The first four ran at the merge below, main's code with nothing taken out, on seeds 0 to 3, and each failed on an assertion on all 4. The fifth passes on that tree, since main's `read_stored` is one call of the decoder, so it ran at the commit below it, which is that merge with a `read_stored` that decodes and then says no bytes read. The commit after these lines takes that back, and nothing else. It failed on an assertion on all 4.
@@ -34,7 +43,7 @@ scenario=a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there seed=1 com
 
 `a_failed_control_actor_fails_its_app` isn't in `mod.rs` yet, and its file is at `5476b7aa`'s parent. What its first check holds is built, and its last step can't reach a start: `Step::Load` on a node other than the one the owner record names routes with nothing to carry, and on a stale holder that hasn't heard does nothing, so no start comes to say anything once every life that knew has died. It comes back once its writer has that.
 
-`a_read_of_no_control_actor_claims_nothing` isn't in `mod.rs` either, since S-DOOR-09 made a proposal hold only bundle hashes: its first move names `a-later-bundle` on `bundle-of-orders` and is refused `NotABundle`. It passed on 100 seeds before that landed, and the door it holds is built. Its file is at `5476b7aa`.
+`a_read_of_no_control_actor_claims_nothing` was out of `mod.rs` for a while, since S-DOOR-09 refused the proposal it named. It is back, its proposal naming a hash, with its red below.
 
 What each failure comes to, and so what green had to do:
 
@@ -231,6 +240,14 @@ scenario=a_start_reads_through_its_door seed=1 commit=f771d37c5a705c84d040b287e8
 Main brought policy first, which decides before the step, and changed `crates/temper-scenarios/src/heavy.rs`, which these share, so the lines above stop counting. The commit below takes out the same code as it stands on policy first, and policy first's own ask as its red took it out (e85902ed3), through `ws-run`, on seed 1. The commit after these lines puts the code back byte for byte.
 
 scenario=a_start_reads_through_its_door seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=transition 604: r1 on node 1 reports ready on a read that answered Found, and what its log holds answers Refused
+
+## Its proposal names a hash
+
+`a_read_of_no_control_actor_claims_nothing` changed its input, since a control actor refuses a bundle that is no hash (41c584967, decision 102). So it is seen failing again on what it is about: c2c12bb48 takes out what keeps a read of a control actor with no files from claiming, and the next commit puts it back.
+
+scenario=a_read_of_no_control_actor_claims_nothing seed=0 commit=c2c12bb481a9d0a2a39beb3516a5231323adb8fe assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_read_of_no_control_actor_claims_nothing seed=1 commit=c2c12bb481a9d0a2a39beb3516a5231323adb8fe assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
 The door read another actor's files as its own in the simulator (docs/DST-FINDINGS.md), on the simulator as it stood:
 
 scenario=a_door_lists_its_own_actors_files_alone seed=0 commit=4812b81e05d2e7f886b54a7b9b706d4670ac6358 assertion=transition 110: a read on alone, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }, StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true

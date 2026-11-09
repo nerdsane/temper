@@ -46,8 +46,8 @@ use crate::commit::{
 };
 use crate::dedup::{DedupEntry, fingerprint, params_digest};
 use crate::facts::{
-    AgentKinds, Audience, Binding, Fact, IssuerUrl, KeySet, NodeCertificate, Person, ReadableName, Registered,
-    SealedSubject, line_in,
+    AgentKinds, Audience, Binding, CallerKey, Fact, IssuerUrl, KeySet, NodeCertificate, Person, ReadableName,
+    Registered, SealedSubject, line_in,
 };
 use crate::keys::{KeyId, TenantKey, VaultKey, bytes_of_hex, hex_of};
 use crate::log::{Reader, commit_rows, feed, put_count, put_text, read_value, write_value};
@@ -1875,9 +1875,10 @@ impl ActorMachine for PlatformMachine {
         let facts = Facts::fold(txn)?;
         let word = Name::parse(request.action.word())?;
         let record = OpaqueId::parse(fact::PLATFORM_ISSUER)?;
+        let typed_key = CallerKey::parse(&key).ok_or_else(|| MachineError(String::from("a number that is no key")))?;
         let mut read = facts.read_by_a_decision(log);
         if !request.action.only_reads()
-            && let Some(first) = facts.receipts.get(&CommitKey::Caller(key.clone()))
+            && let Some(first) = facts.receipts.get(&CommitKey::of_caller(&typed_key))
         {
             let digest = params_digest(&record, &request.input)?;
             let reply = if DedupEntry::of(first)?.fingerprint == fingerprint(&word, &digest, &request.principal)? {

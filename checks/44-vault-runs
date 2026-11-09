@@ -8,6 +8,8 @@
 # not run.
 # covers = ["S-DOOR-03"]
 # route = "runtime"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-serve", "tools/first-run", "version:python3", ".cargo"]
 set -u
 image=chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
 root=$(pwd)

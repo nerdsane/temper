@@ -142,27 +142,47 @@ impl RuleReads {
         };
         waiting.extend(rule.helper_facts.iter().map(|fact| &fact.holds));
         while let Some(expr) = waiting.pop() {
-            if let Expr::Field { of, record, field } = expr {
-                reads.fields.insert((record.clone(), field.clone()));
-                // The record whose field this is, read through that field only.
-                if !matches!(of.as_ref(), Expr::This | Expr::Bound(_)) {
-                    waiting.push(of.as_ref());
+            match expr {
+                Expr::Field { of, record, field } => {
+                    reads.fields.insert((record.clone(), field.clone()));
+                    // The record whose field this is, read through that field only.
+                    if !matches!(of.as_ref(), Expr::This | Expr::Bound(_)) {
+                        waiting.push(of.as_ref());
+                    }
                 }
-            } else if let Expr::Table(record) | Expr::NextTable(record) = expr {
-                reads.tables.insert(record.clone());
-            } else if matches!(expr, Expr::Stamp { .. }) {
-                reads.unsure = true;
-            } else if matches!(expr, Expr::This) {
-                match this {
+                Expr::Table(record) | Expr::NextTable(record) => {
+                    reads.tables.insert(record.clone());
+                }
+                Expr::Stamp { .. } => reads.unsure = true,
+                Expr::This => match this {
                     Some(record) => {
                         reads.whole.insert(record.clone());
                     }
                     None => reads.unsure = true,
-                }
-            } else if matches!(expr, Expr::Bound(_)) {
-                reads.bound_whole = true;
-            } else {
-                waiting.extend(expr.parts());
+                },
+                Expr::Bound(_) => reads.bound_whole = true,
+                Expr::Literal(_)
+                | Expr::Input(_)
+                | Expr::Context(_)
+                | Expr::CausedBy(_)
+                | Expr::CallerIs(_)
+                | Expr::AgentKindIs(_)
+                | Expr::Unary(..)
+                | Expr::Binary(..)
+                | Expr::Many(..)
+                | Expr::If { .. }
+                | Expr::MakeRecord(_)
+                | Expr::With { .. }
+                | Expr::MakeMap(_)
+                | Expr::Put { .. }
+                | Expr::Variant { .. }
+                | Expr::Match { .. }
+                | Expr::Bind { .. }
+                | Expr::Fold { .. }
+                | Expr::Format { .. }
+                | Expr::CronNext { .. }
+                | Expr::Digest(_)
+                | Expr::Calendar { .. } => waiting.extend(expr.parts()),
             }
         }
         reads

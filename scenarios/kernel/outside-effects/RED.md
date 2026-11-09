@@ -61,3 +61,16 @@ scenario=an_answer_no_statement_permits_writes_nothing seed=1 commit=f771d37c5a7
 The same at the commit below, with policy first merged in and its own ask taken out as its red took it out, through `ws-run`, on seed 1.
 
 scenario=an_answer_no_statement_permits_writes_nothing seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=transition 137: paying-script on node 1 at position 2: paid wrote a record, and no statement permits it
+
+`a_stuck_call_delays_only_its_own_record`, S-WORK-07 and its default that a child record has a slot of its own, which `docs/NOT-WIRED.md` and `models/kernel/stateright/effect-slots` name. An order and its shipment share one actor. The order asks a call that hangs past every deadline, then a second call, and the seed's faults run over that with a workload of orders and shipments that each ask a call. Then the shipment asks a call to the same destination, which must come to its outcome within a minute while both of the order's effects still wait. On main, `EffectsSoFar::first` is one queue for the actor's log, so the shipment's call waits behind the order's. It failed on that assertion on seeds 0 to 3, past the faults, with every rule on every transition holding, at the commit below, run through `ws-run`:
+
+scenario=a_stuck_call_delays_only_its_own_record seed=0 commit=18ed63e96bbc3c7008959c7252ab34eecef59bdc assertion=after 60000 ms: the child's call came to no outcome while its parent's call to the same destination hung
+scenario=a_stuck_call_delays_only_its_own_record seed=1 commit=18ed63e96bbc3c7008959c7252ab34eecef59bdc assertion=after 60000 ms: the child's call came to no outcome while its parent's call to the same destination hung
+scenario=a_stuck_call_delays_only_its_own_record seed=2 commit=18ed63e96bbc3c7008959c7252ab34eecef59bdc assertion=after 60000 ms: the child's call came to no outcome while its parent's call to the same destination hung
+scenario=a_stuck_call_delays_only_its_own_record seed=3 commit=18ed63e96bbc3c7008959c7252ab34eecef59bdc assertion=after 60000 ms: the child's call came to no outcome while its parent's call to the same destination hung
+
+What it pins for whoever builds this:
+
+- A shipment is named by the id the step's `ChildId` gives it, `OpaqueId::child`, which is `<length>:<parent><part>` on main. `OpaqueId::of_child`, the door's `<parent>.<own>`, names no spawned child yet (`docs/NOT-WIRED.md`, "`actor_of_record` reads the door's ..."), so a move on `o1.ship` is refused `NoSuchRecord`. The scenario sends a shipment's moves to its order's actor, which takes them because its log wrote that record.
+- An effect's `AskedEffect::record` is the record whose move asked it, and its outcome's move writes that record and no other, under its own record type's declared path.
+- Of one record, an effect waits for every earlier effect of that record, and no attempt starts while another of that record is open. Effects of different records of one actor don't wait for each other.
