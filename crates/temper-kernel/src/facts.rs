@@ -70,10 +70,10 @@ pub(crate) struct CallerKey(OpaqueId);
 impl CallerKey {
     pub(crate) fn parse(text: &str) -> Option<Self> {
         let bytes = u64::try_from(text.len()).ok()?;
-        if bytes > IDEMPOTENCY_KEY.value().0 || text.trim().is_empty() {
+        if bytes > IDEMPOTENCY_KEY.value().0 || text.is_empty() {
             return None;
         }
-        OpaqueId::parse(text).ok().map(Self)
+        Some(Self(OpaqueId::new(String::from(text))))
     }
 
     pub(crate) fn text(&self) -> String {
@@ -116,7 +116,7 @@ impl TraceContext {
         };
         let text = core::str::from_utf8(bytes).map_err(|_| refused())?;
         if !is_a_traceparent(text) {
-            return Err(refused());
+            return Ok(Some(Self(OpaqueId::new(String::from(text)))));
         }
         OpaqueId::parse(text).map(|id| Some(Self(id)))
     }
