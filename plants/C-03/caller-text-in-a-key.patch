@@ -2,12 +2,12 @@ check: 45-app-input
 why: C-03: a commit row's key is built from the caller's record id, so a record a/b and a record a can make one key.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index 83f2e668..52308b16 100644
+index c06bda2b..ad8ef598 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -2720,7 +2720,7 @@ impl MoveMachine {
-         };
-         let commit = CommitRecord::of_move(position, cause, stored, asked);
+@@ -2893,7 +2893,7 @@ impl MoveMachine {
+         let mut commit = CommitRecord::of_move(position, cause, stored, asked);
+         commit.previous_hash = head_before(position, txn)?;
          let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
 -        txn.put(&log_key(position), &commit.to_row()?)?;
 +        txn.put(&crate::log::record_log_key(request.record.as_str(), position), &commit.to_row()?)?;
