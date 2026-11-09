@@ -348,6 +348,11 @@ impl<K: Canonical + PartialEq, V> SortedMap<K, V> {
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.0 == key) {
             return Some(core::mem::replace(&mut entry.1, value));
         }
+        // With nothing to go before or after, its form says nothing, and most maps of rows here hold one.
+        if self.entries.is_empty() {
+            self.entries.push((key, value));
+            return None;
+        }
         let form = form_of(&key);
         let at = self.entries.partition_point(|entry| form_of(&entry.0) < form);
         self.entries.insert(at, (key, value));

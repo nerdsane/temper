@@ -9,10 +9,12 @@
 # says a credential or a token, or hands back text or bytes in an issuer; no function signs with an HMAC
 # unless it says it reads and answers with no text or bytes, or in the door says it signs what it sends, so a digest that is
 # no credential, as a principal id is (S-AUTH-01), takes a keyed hash such as blake3::keyed_hash; nothing
-# that runs at boot, or that boot calls in any file however many calls away, by name, on a type parameter
-# whatever else has that name, or on a value when one kernel function alone has it, and nothing main calls
-# itself, names a credential or makes a new key, in the door as anywhere; nothing that records the platform
-# issuer, or that it calls, makes a new key, whatever runs it; no function on any path draws at random what
+# that runs at boot, or that boot really calls in any kernel crate however many calls away, as the compiler's
+# MIR says, a trait object, a function pointer or a type parameter no call has said counting as reaching
+# everything it could, and nothing main calls itself, names a credential or makes a new key, or makes a real
+# call that draws at random, signs, derives from a secret or seals, whatever it is called, in the door as
+# anywhere; nothing that records the platform issuer, or that it really calls, does either of those last two,
+# whatever runs it; no function on any path draws at random what
 # a caller presents or an issuer's key, a link value being the one such value the kernel may draw; no type,
 # module or file is named as the kernel's own issuer; no file in one holds a private
 # key, no constant in one holds the bytes of a key or a credential, no constant, binding or function whose
@@ -25,5 +27,6 @@ set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
 # Exit 1 means a rule is broken, so a build that fails has to say something else.
-rustc --edition 2024 -o "$built/no-issuer" tools/temper-v2/src/structure/no_issuer.rs || exit 2
+# It reads every kernel crate's MIR, so it is built with some optimization: 15 seconds to build and run, not 25.
+rustc --edition 2024 -C opt-level=1 -o "$built/no-issuer" tools/temper-v2/src/structure/no_issuer.rs || exit 2
 "$built/no-issuer"
