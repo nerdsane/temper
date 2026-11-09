@@ -19,7 +19,9 @@ use alloc::vec::Vec;
 
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
+use temper_ir::kinds::policy::Grantable;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
+use temper_ir::scope::AppId;
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 
@@ -28,13 +30,64 @@ use crate::commit::{
     CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_control_move, commit_time_after, every_commit,
     kernel_request, read_that_did_not_answer,
 };
-use crate::log::{Reader, put_text, read_value, write_value};
+use crate::log::{
+    Reader, put_text, read_grantable, read_optional, read_value, write_grantable, write_optional, write_value,
+};
+use crate::policy::Authority;
 use crate::scope::RunningScope;
 use crate::start::{ReadAnswer, StartFailure};
 use crate::{MachineError, Txn};
 
 /// What an app's control actor is called, under the app's prefix.
 pub const CONTROL_ACTOR: &str = "control";
+
+/// One grant a move gives or takes (S-POLICY-03): who holds it, what it gives, and how far it reaches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrantAsked {
+    pub holder: OpaqueId,
+    pub gives: Grantable,
+    pub scope: Option<Value>,
+    pub expiry: Option<Value>,
+    pub budget: Option<Value>,
+}
+
+impl GrantAsked {
+    /// This grant to this holder, of the whole app, with no expiry and no budget.
+    pub const fn of(holder: OpaqueId, gives: Grantable) -> Self {
+        Self {
+            holder,
+            gives,
+            scope: None,
+            expiry: None,
+            budget: None,
+        }
+    }
+
+    fn write(&self, out: &mut Vec<u8>) -> Result<(), MachineError> {
+        write_value(&Value::User(self.holder.clone()), out)?;
+        write_grantable(&self.gives, out);
+        write_optional(self.scope.as_ref(), out)?;
+        write_optional(self.expiry.as_ref(), out)?;
+        write_optional(self.budget.as_ref(), out)?;
+        Ok(())
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Result<Self, MachineError> {
+        let Value::User(holder) = read_value(reader)? else {
+            return Err(InputError::Malformed {
+                reading: "a grant's holder",
+            }
+            .into());
+        };
+        Ok(Self {
+            holder,
+            gives: read_grantable(reader)?,
+            scope: read_optional(reader)?,
+            expiry: read_optional(reader)?,
+            budget: read_optional(reader)?,
+        })
+    }
+}
 
 /// What a caller, or the outside work of an admission, asks of an app's control actor, which takes nothing else.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +113,39 @@ pub enum ControlRequest {
     AnswerOf { deploy: u64 },
     /// What the pointer names now.
     Pointer,
+    /// The platform records this person as an owner of an app that has none (S-POLICY-09): the person a create-app
+    /// commit names, or the one the tenant asks for once the last owner is erased.
+    RecordOwner {
+        owner: OpaqueId,
+        principal: Principal,
+        key: String,
+    },
+    /// The platform says this person's erasure committed in the tenant's log, so their grant stays on this log under a
+    /// pseudonym no one can act as and counts as no owner from here on (S-POLICY-09).
+    OwnerErased {
+        person: OpaqueId,
+        principal: Principal,
+        key: String,
+    },
+    /// Give this grant: a move only a current owner makes where the grant is ownership (S-POLICY-09).
+    Give {
+        grant: GrantAsked,
+        principal: Principal,
+        key: String,
+    },
+    /// Take this grant away, on the same terms, and never the last owner's (S-POLICY-09).
+    Take {
+        grant: GrantAsked,
+        principal: Principal,
+        key: String,
+    },
+    /// An owner accepts the permission diff of the proposal at this position, naming the content it allows.
+    AcceptDiff {
+        proposal: u64,
+        content: String,
+        principal: Principal,
+        key: String,
+    },
 }
 
 impl ControlRequest {
@@ -102,6 +188,42 @@ impl ControlRequest {
                 deploy.encode(&mut out);
             }
             Self::Pointer => out.push(b'n'),
+            Self::RecordOwner { owner, principal, key } => {
+                out.push(b'o');
+                write_value(&Value::User(owner.clone()), &mut out)?;
+                write_value(&Value::Principal(principal.clone()), &mut out)?;
+                put_text(key, &mut out);
+            }
+            Self::OwnerErased { person, principal, key } => {
+                out.push(b'x');
+                write_value(&Value::User(person.clone()), &mut out)?;
+                write_value(&Value::Principal(principal.clone()), &mut out)?;
+                put_text(key, &mut out);
+            }
+            Self::Give { grant, principal, key } => {
+                out.push(b'g');
+                grant.write(&mut out)?;
+                write_value(&Value::Principal(principal.clone()), &mut out)?;
+                put_text(key, &mut out);
+            }
+            Self::Take { grant, principal, key } => {
+                out.push(b't');
+                grant.write(&mut out)?;
+                write_value(&Value::Principal(principal.clone()), &mut out)?;
+                put_text(key, &mut out);
+            }
+            Self::AcceptDiff {
+                proposal,
+                content,
+                principal,
+                key,
+            } => {
+                out.push(b'f');
+                proposal.encode(&mut out);
+                put_text(content, &mut out);
+                write_value(&Value::Principal(principal.clone()), &mut out)?;
+                put_text(key, &mut out);
+            }
         }
         Ok(out)
     }
@@ -115,6 +237,11 @@ impl ControlRequest {
         let principal = |reader: &mut Reader<'_>| match read_value(reader) {
             Ok(Value::Principal(principal)) => Ok(principal),
             Ok(_) => Err(malformed("a control request's principal")),
+            Err(why) => Err(why.into()),
+        };
+        let user = |reader: &mut Reader<'_>| match read_value(reader) {
+            Ok(Value::User(user)) => Ok(user),
+            Ok(_) => Err(malformed("a control request's person")),
             Err(why) => Err(why.into()),
         };
         let request = match reader.byte()? {
@@ -140,6 +267,32 @@ impl ControlRequest {
                 deploy: reader.number()?,
             },
             b'n' => Self::Pointer,
+            b'o' => Self::RecordOwner {
+                owner: user(&mut reader)?,
+                principal: principal(&mut reader)?,
+                key: reader.text()?,
+            },
+            b'x' => Self::OwnerErased {
+                person: user(&mut reader)?,
+                principal: principal(&mut reader)?,
+                key: reader.text()?,
+            },
+            b'g' => Self::Give {
+                grant: GrantAsked::read(&mut reader)?,
+                principal: principal(&mut reader)?,
+                key: reader.text()?,
+            },
+            b't' => Self::Take {
+                grant: GrantAsked::read(&mut reader)?,
+                principal: principal(&mut reader)?,
+                key: reader.text()?,
+            },
+            b'f' => Self::AcceptDiff {
+                proposal: reader.number()?,
+                content: reader.text()?,
+                principal: principal(&mut reader)?,
+                key: reader.text()?,
+            },
             _ => return Err(malformed("a control request's form")),
         };
         reader.finished()?;
@@ -171,6 +324,12 @@ pub enum ControlRefusal {
     NotAdmitted,
     /// That bundle's modules are not compiled on this host.
     NotCompiled,
+    /// Only a current owner may do this, and this caller is none (S-POLICY-09).
+    NotAnOwner,
+    /// That would leave the app with no owner (S-POLICY-09).
+    LastOwner,
+    /// The platform records an owner only for an app that has none (S-POLICY-09).
+    HasOwners,
     /// The machine could not do this.
     CouldNotRun { why: String },
 }
@@ -204,6 +363,9 @@ impl ControlRefusal {
             Self::NoSuchProposal => out.push(b'n'),
             Self::NotAdmitted => out.push(b'a'),
             Self::NotCompiled => out.push(b'm'),
+            Self::NotAnOwner => out.push(b'o'),
+            Self::LastOwner => out.push(b'l'),
+            Self::HasOwners => out.push(b'h'),
             Self::CouldNotRun { why } => {
                 out.push(b'x');
                 put_text(why, out);
@@ -217,6 +379,9 @@ impl ControlRefusal {
             b'n' => Self::NoSuchProposal,
             b'a' => Self::NotAdmitted,
             b'm' => Self::NotCompiled,
+            b'o' => Self::NotAnOwner,
+            b'l' => Self::LastOwner,
+            b'h' => Self::HasOwners,
             b'x' => Self::CouldNotRun { why: reader.text()? },
             _ => {
                 return Err(InputError::Malformed {
@@ -390,6 +555,39 @@ pub fn pointer_moves(log: &[CommitRecord]) -> Vec<PointerMove> {
         })
     });
     moved.collect()
+}
+
+/// One permission diff an owner accepted, as a control actor's log holds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcceptedDiff {
+    /// The position of the control actor's log that accepted it.
+    pub position: u64,
+    /// The proposal whose diff it accepted.
+    pub proposal: u64,
+    pub by: Principal,
+}
+
+/// The current owners at the end of this control actor's log: whoever holds an ownership grant it holds and has not
+/// been erased (S-POLICY-09). Not built yet.
+pub const fn owners_in(_log: &[CommitRecord]) -> Vec<OpaqueId> {
+    Vec::new()
+}
+
+/// What the grants at the end of this control actor's log give (S-POLICY-03, S-POLICY-04). Not built yet.
+pub fn authority_in(_log: &[CommitRecord]) -> Authority {
+    Authority::default()
+}
+
+/// Each permission diff accepted in this control actor's log, in the log's order. Not built yet.
+pub const fn accepted_diffs(_log: &[CommitRecord]) -> Vec<AcceptedDiff> {
+    Vec::new()
+}
+
+/// What this commit of a tenant's platform log tells this app's control actor, if anything (S-POLICY-09): a create-app
+/// of this app gives its first owner, the person the verified credential named, and an erasure says who is gone. Its
+/// key comes from the commit, so a second delivery is one move. Not built yet.
+pub const fn owner_news(_commit: &CommitRecord, _app: AppId) -> Option<ControlRequest> {
+    None
 }
 
 /// A proposal, as the log holds it.
@@ -675,6 +873,14 @@ impl Control<'_> {
             } => self.deploy(*proposal, principal, key, txn),
             ControlRequest::AnswerOf { deploy } => Ok(self.answer_of(*deploy)),
             ControlRequest::Pointer => Ok(self.pointer()),
+            // Not built yet (S-POLICY-09).
+            ControlRequest::RecordOwner { .. }
+            | ControlRequest::OwnerErased { .. }
+            | ControlRequest::Give { .. }
+            | ControlRequest::Take { .. }
+            | ControlRequest::AcceptDiff { .. } => Ok(ControlReply::Refused {
+                reason: ControlRefusal::Caller,
+            }),
         }
     }
 }

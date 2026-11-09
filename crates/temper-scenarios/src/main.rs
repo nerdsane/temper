@@ -34,6 +34,8 @@ mod kernel_quint_apps;
 mod kernel_start_path;
 #[path = "../../../scenarios/kernel/timers/mod.rs"]
 mod kernel_timers;
+#[path = "../../../scenarios/policy/grants-and-owners/mod.rs"]
+mod policy_grants_and_owners;
 #[path = "../../../scenarios/policy/policy-engine/mod.rs"]
 mod policy_policy_engine;
 #[path = "../../../scenarios/read/read-door/mod.rs"]
@@ -82,6 +84,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(tenant_platform_logs_and_apps::SCENARIOS)
         .chain(door_declared_destinations::SCENARIOS)
         .chain(policy_policy_engine::SCENARIOS)
+        .chain(policy_grants_and_owners::SCENARIOS)
         .chain(read_read_door::SCENARIOS)
         .chain(kernel_app_input::SCENARIOS)
         .chain(kernel_commit_core::SCENARIOS)
