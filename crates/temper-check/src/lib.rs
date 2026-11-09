@@ -5,7 +5,9 @@ extern crate alloc;
 /*@ use vstd::prelude::*; @*/
 
 pub mod checker;
+pub mod evaluator;
 pub mod explorer;
 pub mod loader;
 pub mod loader_checks;
+pub mod obligation;
 pub mod one_meaning;
