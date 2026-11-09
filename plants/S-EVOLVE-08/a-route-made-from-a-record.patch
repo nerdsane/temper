@@ -2,18 +2,18 @@ check: 49-bundle-hash
 why: S-EVOLVE-08: the entry's defect (L2-097): a route is made at run time from an ordinary record, so a route exists that does not come from an admitted bundle.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index e6e39ebc..174a2414 100644
+index 644b91e2..9772f7d0 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -1017,6 +1017,20 @@ fn under_this_bundle(app: &App, written: &WrittenRecord) -> BTreeMap<Name, Value
-     fields
+@@ -1230,6 +1230,20 @@ pub(crate) fn seam_ms(time: &Time) -> Option<u64> /*@ named ms @*/
+     Some(total)
  }
  
 +/// A route a record asks for, made as a move runs and added to what the app serves.
 +pub fn route_from_a_record(app: &mut App, written: &WrittenRecord) {
 +    let route = temper_ir::kinds::door::Route {
 +        name: written.record.clone(),
-+        path: format!("/{}", written.id.as_str()),
++        path: format!("/{}", written.id.as_str()).into(),
 +        verifier: temper_ir::kinds::door::Verifier {
 +            name: written.record.clone(),
 +            key: written.record.clone(),
@@ -23,6 +23,6 @@ index e6e39ebc..174a2414 100644
 +    app.doors.push(temper_ir::kinds::door::Door::Route(route));
 +}
 +
- /// A commit's time: the later of the holder's clock and the actor's last commit time.
- pub(crate) fn commit_time_after(last: Option<&Time>, clock_ms: u64) -> Time {
-     let clock = Time(Int::from_i128(i128::from(clock_ms)));
+ /// A commit's time: the later of the holder's clock and the actor's last commit time, so that it never goes back
+ /// behind the last commit, whatever the holder's clock says (S-COMMIT-01).
+ pub(crate) fn commit_time_after(last: Option<&Time>, clock_ms: u64) -> Time /*@ named time @*/
