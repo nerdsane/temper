@@ -1314,7 +1314,9 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             None => start,
         };
         let mut taken = Taken::none_of(self.facts.branches.len());
-        let at_the_last = replay_taking(self.step, self.instance, state, last.as_slice(), &mut taken)?;
+        let replayed = replay_taking(self.step, self.instance, state, last.as_slice(), &mut taken);
+        /*@ let ghost at_the_last = replayed; @*/
+        replayed?;
         if !taken.take_refused_send() {
             return Err(Defect::SendNotRefused);
         }
@@ -1324,16 +1326,17 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             assert(self.step.starts_at(*self.instance).contains(starts_at)) by {
                 assert(starts@[start_place_of as int] == starts_at);
             }
-            runs_join(*self.step, *self.instance, starts_at, before, states@, final_move, at_the_last@);
+            let later = at_the_last->Ok_0@;
+            runs_join(*self.step, *self.instance, starts_at, before, states@, final_move, later);
             assert(moves@ =~= before + final_move);
-            assert(is_real_run(*self.step, *self.instance, starts_at, moves@, states@ + at_the_last@));
+            assert(is_real_run(*self.step, *self.instance, starts_at, moves@, states@ + later));
         }
         @*/
         let run = BrokenRun {
             start: self.plain_bytes(start),
             moves,
         };
-        /*@ proof { assert(is_a_run_from_a_start(*self.step, *self.instance, run.moves@)) by { assert(is_real_run(*self.step, *self.instance, starts_at, run.moves@, states@ + at_the_last@)); } } @*/
+        /*@ proof { assert(is_a_run_from_a_start(*self.step, *self.instance, run.moves@)) by { assert(is_real_run(*self.step, *self.instance, starts_at, run.moves@, states@ + at_the_last->Ok_0@)); } } @*/
         Ok(run)
     }
 
