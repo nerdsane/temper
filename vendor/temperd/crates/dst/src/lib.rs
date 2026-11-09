@@ -550,6 +550,9 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     lost_power: BTreeSet<u64>,
     /// How many writes each disk has refused since a schedule last asked.
     refused: BTreeMap<u64, u64>,
+    /// Every core's own rules are checked every this many steps.
+    validate_every: u64,
+    steps_unvalidated: u64,
     /// When each listing in progress sent its first page, by process and prefix.
     listing_began: BTreeMap<(Process, String), usize>,
     peers_look_dead: bool,
@@ -671,6 +674,8 @@ impl<A: Actor> Cluster<A> {
             built_seq: BTreeMap::new(),
             lost_power: BTreeSet::new(),
             refused: BTreeMap::new(),
+            validate_every: 1,
+            steps_unvalidated: 0,
             listing_began: BTreeMap::new(),
             peers_look_dead: false,
             disk_seed: None,
@@ -1188,6 +1193,11 @@ impl<A: Actor> Cluster<A> {
             self.apply_step(s)
         }
     }
+    /// Check every core's own rules every this many steps and not on each, for a run of many thousands
+    /// of actors, where each check reads every one of them that is loaded.
+    pub const fn validate_cores_every(&mut self, steps: u64) {
+        self.validate_every = steps;
+    }
     /// Run one step, then check every core's own rules on every node.
     fn apply_step(&mut self, s: Step) -> Result<(), String> {
         let ran = self.run_step(s);
@@ -1203,6 +1213,11 @@ impl<A: Actor> Cluster<A> {
         }
         self.note_probes();
         ran?;
+        self.steps_unvalidated += 1;
+        if self.steps_unvalidated < self.validate_every {
+            return Ok(());
+        }
+        self.steps_unvalidated = 0;
         self.validate_cores()
     }
     fn run_step(&mut self, s: Step) -> Result<(), String> {

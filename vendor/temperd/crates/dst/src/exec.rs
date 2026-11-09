@@ -310,6 +310,9 @@ pub struct ExecTuning {
     pub scanner: bool,
     #[serde(default)]
     pub wake_limit: Option<usize>,
+    /// How often the elected scanner lists what is due. By default, what the release runtime has.
+    #[serde(default)]
+    pub scan_ms: Option<u64>,
     /// What the actor machine's seam asks of a node is on.
     #[serde(default)]
     pub seam: bool,
@@ -332,6 +335,7 @@ impl Default for ExecTuning {
             log_limit_frames: c.log_limit_frames,
             scanner: false,
             wake_limit: None,
+            scan_ms: None,
             seam: false,
             start_after_snapshot: false,
         }
@@ -354,6 +358,9 @@ impl ExecTuning {
                 wake_limit: self
                     .wake_limit
                     .unwrap_or(temperd_timers::Config::default().wake_limit),
+                scan_ms: self
+                    .scan_ms
+                    .unwrap_or(temperd_timers::Config::default().scan_ms),
                 request_ms: timing.request_ms,
                 entry_retry_ms: timing.retry_ms,
                 ..temperd_timers::Config::default()

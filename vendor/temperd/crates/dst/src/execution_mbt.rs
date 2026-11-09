@@ -436,6 +436,7 @@ impl Cluster {
                 self.step(Step::UseEngine(ExecTuning {
                     scanner: false,
                     wake_limit: None,
+                    scan_ms: None,
                     seam: false,
                     start_after_snapshot: false,
                     mailbox_limit: MAILBOX_LIMIT,
