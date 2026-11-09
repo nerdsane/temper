@@ -1067,6 +1067,7 @@ impl Value {
                     }
                     ~*/
                 }
+                /*~ proof { assert(has_type(*self, *expected, levels)); } ~*/
                 Ok(true)
             }
             Type::List(item) => {
@@ -1087,6 +1088,7 @@ impl Value {
                         return Ok(false);
                     }
                 }
+                /*~ proof { assert(has_type(*self, *expected, levels)); } ~*/
                 Ok(true)
             }
             Type::Set(item) => {
@@ -1109,6 +1111,7 @@ impl Value {
                         return Ok(false);
                     }
                 }
+                /*~ proof { assert(has_type(*self, *expected, levels)); } ~*/
                 Ok(true)
             }
             Type::Map(key_type, value_type) => {
@@ -1136,6 +1139,7 @@ impl Value {
                         return Ok(false);
                     }
                 }
+                /*~ proof { assert(has_type(*self, *expected, levels)); } ~*/
                 Ok(true)
             }
             Type::Sum(variants) => {
@@ -1156,7 +1160,7 @@ impl Value {
                 ~*/
                 match (found, payload) {
                     (Some(None), None) => {
-                        /*~ proof { assert(variants@[place].0@ == variant@); } ~*/
+                        /*~ proof { assert(variants@[place].0@ == variant@); assert(has_type(*self, *expected, levels)); } ~*/
                         Ok(true)
                     }
                     (Some(Some(payload_type)), Some(value)) => {
