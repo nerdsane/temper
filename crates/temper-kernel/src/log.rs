@@ -18,10 +18,11 @@ use temper_step::Planned;
 
 use crate::MachineError;
 
-/// The version of the log's one schema (S-LOG-04), the first thing in every commit row. A row of any other
-/// version is refused, never read as this one. Every actor's log holds this form, a kernel-run actor's and a
-/// platform log's too, and what else a change needs goes in it, so there is never a second format to replay.
-pub const LOG_SCHEMA_VERSION: &[u8] = b"1";
+/// The version of the log's one schema (S-LOG-04), the first thing in every commit row: a number, and no word.
+/// A row of any other version is refused, never read as this one. Every actor's log holds this form, a
+/// kernel-run actor's and a platform log's too, and what else a change needs goes in it, so there is never a
+/// second format to replay.
+pub const LOG_SCHEMA_VERSION: &[u8] = &[1];
 
 /// Every commit row's key starts with this, and sorts by position after it. It is not `log/`, since
 /// the pinned runtime's replay, which the simulator reads a stored file with, takes a row under `log/`

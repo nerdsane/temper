@@ -84,43 +84,33 @@ impl OutsideChange {
         })
     }
 
-    /// The change a written record of that type holds.
+    /// The change a written record of that type holds: of the forms its id and its bytes can name, the one that
+    /// writes this very record. One change has one record, so nothing else can ride in its fields, and the
+    /// words of the forms are held only by what writes them.
     fn from_written(written: &WrittenRecord) -> Result<Self, InputError> {
         let misread = InputError::Malformed {
             reading: "a change to a store outside every actor",
         };
-        let field = |name: &str| Ok::<_, InputError>(written.fields.get(&Name::parse(name)?));
-        let Some(Value::Text(word)) = field(OUTSIDE_CHANGE_FIELD)? else {
-            return Err(misread);
-        };
         let named = written.id.as_str();
-        let blob = || match field(OUTSIDE_BLOB_FIELD)? {
-            Some(Value::Blob(blob)) if hex_of(&blob.hash) == named => Ok(blob.clone()),
-            Some(_) | None => Err(misread),
-        };
-        let change = match word.as_str() {
-            KEY_MADE => Self::KeyMade {
-                key: KeyId::parse(named)?,
-            },
-            KEY_DESTROYED => Self::KeyDestroyed {
-                key: KeyId::parse(named)?,
-            },
-            VAULT_SEALED => Self::VaultSealed {
-                handle: Name::parse(named)?,
-            },
-            VAULT_REMOVED => Self::VaultRemoved {
-                handle: Name::parse(named)?,
-            },
-            BLOB_STORED => Self::BlobStored { blob: blob()? },
-            BLOB_REMOVED => Self::BlobRemoved { blob: blob()? },
-            _ => return Err(misread),
-        };
-        // One change has one record, so nothing else can ride in its fields.
-        if change.to_written()? == *written {
-            Ok(change)
-        } else {
-            Err(misread)
+        let mut forms = Vec::new();
+        if let Ok(key) = KeyId::parse(named) {
+            forms.push(Self::KeyMade { key: key.clone() });
+            forms.push(Self::KeyDestroyed { key });
         }
+        if let Ok(handle) = Name::parse(named) {
+            forms.push(Self::VaultSealed { handle: handle.clone() });
+            forms.push(Self::VaultRemoved { handle });
+        }
+        if let Some(Value::Blob(blob)) = written.fields.get(&Name::parse(OUTSIDE_BLOB_FIELD)?) {
+            forms.push(Self::BlobStored { blob: blob.clone() });
+            forms.push(Self::BlobRemoved { blob: blob.clone() });
+        }
+        for change in forms {
+            if change.to_written()? == *written {
+                return Ok(change);
+            }
+        }
+        Err(misread)
     }
 }
 
