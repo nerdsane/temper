@@ -57,7 +57,8 @@ fn cases() -> Vec<(&'static str, &'static str, Value)> {
         id: opaque(id),
     };
     let big = Int::from_decimal(BIG).map_or(Value::Bool(false), Value::Int);
-    let shelf = |slot: Value| Value::Record(BTreeMap::from([(name("shelf"), text("top")), (name("slot"), slot)]));
+    let shelf =
+        |slot: Value| Value::Record(BTreeMap::from([(name("shelf"), text("top")), (name("slot"), slot)]).into());
     vec![
         ("says", r#""a \"quoted\" word""#, text(r#"a "quoted" word"#)),
         ("aside", r#""None""#, none()),
@@ -88,12 +89,12 @@ fn cases() -> Vec<(&'static str, &'static str, Value)> {
         (
             "labels",
             r#"["b","a"]"#,
-            Value::Set(BTreeSet::from([text("a"), text("b")])),
+            Value::Set(BTreeSet::from([text("a"), text("b")]).into()),
         ),
         (
             "weights",
             r#"[["a",1],["b",2]]"#,
-            Value::Map(BTreeMap::from([(text("a"), int(1)), (text("b"), int(2))])),
+            Value::Map(BTreeMap::from([(text("a"), int(1)), (text("b"), int(2))]).into()),
         ),
         ("place", r#"{"shelf":"top","slot":{"Some":2}}"#, shelf(some(int(2)))),
         ("place", r#"{"slot":"None","shelf":"top"}"#, shelf(none())),

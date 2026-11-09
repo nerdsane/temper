@@ -19,7 +19,7 @@ use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, POLICY_WORK, RECURSION};
-use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
+use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveTable, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::ReadRequest;
@@ -829,7 +829,7 @@ impl<N: MakesMachine> World<N> {
             key: world.key(),
             action: PlatformAction::RecordPlatformIssuer,
             input: vec![
-                (field::ISSUER.to_owned(), Value::Text(world.platform.name.clone())),
+                (field::ISSUER.to_owned(), text(&world.platform.name)),
                 (field::KEYS.to_owned(), world.platform.keys_value()),
             ],
             principal: the_platform(),
@@ -1276,12 +1276,15 @@ impl Issuer {
     /// The one key it publishes, as a platform log holds a key.
     fn keys_value(&self) -> Value {
         let (x, y) = self.point();
-        Value::List(vec![Value::Record(BTreeMap::from([
-            (name("kid"), text(&self.kid)),
-            (name("crv"), text("P-256")),
-            (name("x"), text(&x)),
-            (name("y"), text(&y)),
-        ]))])
+        Value::List(vec![Value::Record(
+            BTreeMap::from([
+                (name("kid"), text(&self.kid)),
+                (name("crv"), text("P-256")),
+                (name("x"), text(&x)),
+                (name("y"), text(&y)),
+            ])
+            .into(),
+        )])
     }
 
     /// The one key it publishes, as a request says it.
@@ -1456,7 +1459,7 @@ pub fn int(number: i128) -> Value {
 }
 
 pub fn text(words: &str) -> Value {
-    Value::Text(words.to_owned())
+    Value::Text(Text::new(words))
 }
 
 pub fn opaque(id: &str) -> OpaqueId {

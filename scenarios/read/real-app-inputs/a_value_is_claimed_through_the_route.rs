@@ -27,7 +27,7 @@ fn held_by(world: &mut World<SampleNode>, actors: &str, id: &str) -> Result<Opti
     let log = world.log_of(&format!("{actors}{ACCOUNT}-{id}"))?;
     let written = log.iter().find_map(|commit| commit.written.first());
     match written.and_then(|written| written.fields.get(&name("email"))) {
-        Some(temper_ir::values::Value::Text(email)) => Ok(Some(email.clone())),
+        Some(temper_ir::values::Value::Text(email)) => Ok(Some(email.to_string())),
         Some(other) => Err(format!("{id} holds {other:?} for its email").into()),
         None => Ok(None),
     }
