@@ -2,7 +2,7 @@ check: failed_read_is_never_absent_or_a_create
 why: S-COMMIT-02: the entry's defect (L2-001): a store read error maps to Absent, so a read of a record that exists answers that it does not.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index 83f2e668..2f2f3ffc 100644
+index 83f2e668..cee707b9 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
 @@ -2596,7 +2596,10 @@ impl MoveMachine {
@@ -17,3 +17,14 @@ index 83f2e668..2f2f3ffc 100644
          };
          let now = log.commit_time(txn.now());
          let at = ReadAt {
+@@ -3069,7 +3072,9 @@ impl ActorMachine for MoveMachine {
+             // An id no record can have is no outage: nothing holds it, and no store is asked (S-IR-05).
+             Some(b'r') if names_an_invalid_id(request) => ReadReply::Absent { position: None }.to_bytes(None),
+             Some(b'r') => {
+-                let tail = commits_of_the_tail(txn)?;
++                let Ok(tail) = commits_of_the_tail(txn) else {
++                    return ReadReply::Absent { position: None }.to_bytes(None);
++                };
+                 self.run_read(&ReadRequest::from_bytes(request)?, &tail, txn)
+             }
+             Some(b'a') => self.run_asked(&AskedMove::from_bytes(request)?, txn),
