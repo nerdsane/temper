@@ -22,12 +22,16 @@ use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::outcome::{CallEnded, ReadOutcome, ReadRequest, chain_head_named, read_outcome};
 use temper_kernel::policy::{Authority, HeldGrant};
 use temper_policy::machine_for;
-use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
+use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 
 use crate::Ending;
 
 /// A seed's run: enough moves for its faults to land among them, and through a recovery of what they left.
-pub const STEPS: usize = 2_400;
+pub const STEPS: usize = 4_000;
+/// How many ordinary moves come between two draws for a fault, so that a log grows between them.
+const WORK_BETWEEN_FAULTS: usize = 3;
+/// In ten thousand transitions, what leaves a holder's tail lost or takes its actor from it, beside the seed's other faults.
+const LOST_TAIL_RATE: u32 = 15;
 /// The items of a run, each an actor of its own, so a takeover has a log of each to find.
 pub const ITEMS: [&str; 3] = ["one", "two", "three"];
 /// Who may read a range, by the app's one grant.
@@ -320,8 +324,12 @@ impl Chained {
     fn a_move(&mut self, rng: &mut Schedule) -> Request {
         self.next_key += 1;
         let item = ITEMS[rng.choose(ITEMS.len())];
-        let begun = self.sent.iter().any(|(actor, _)| actor == item);
-        let action = if begun { ["Flip", "Back"][rng.choose(2)] } else { "Open" };
+        // An item nobody has been told of is opened, as often as that takes, and an opened one takes the rest.
+        let action = if self.kept.contains_key(item) {
+            ["Flip", "Back"][rng.choose(2)]
+        } else {
+            "Open"
+        };
         let request = MoveRequest {
             action: name(action),
             record: opaque(item),
@@ -438,6 +446,16 @@ impl Scenario for Chained {
 pub fn under_faults() -> Options {
     Options {
         steps: STEPS,
+        work_between_faults: WORK_BETWEEN_FAULTS,
+        rates: [
+            FaultKind::CrashInCommit,
+            FaultKind::CrashBetweenWrites,
+            FaultKind::TornWrite,
+            FaultKind::LostFsync,
+            FaultKind::Takeover,
+        ]
+        .map(|kind| (kind, LOST_TAIL_RATE))
+        .to_vec(),
         ..Options::as_a_node_runs()
     }
 }
