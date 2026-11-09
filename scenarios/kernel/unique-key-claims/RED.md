@@ -11,6 +11,14 @@ scenario=a_value_given_up_is_released_after_its_move seed=1 commit=615d9063e38a7
 scenario=a_move_whose_position_moved_runs_again seed=1 commit=615d9063e38a742d1afd3151ab9c62e9f52676a6 assertion=transition 94: a rename gives a value of a unique key, and must name its claims before anything else: it answered Some(Ok(Applied { position: 1 }))
 scenario=each_value_stays_with_one_record_under_faults seed=1 commit=615d9063e38a742d1afd3151ab9c62e9f52676a6 assertion=transition 168: acct1 at 0: Register gave acct1 a new email and carries no claim on it
 
+The builder found two of these could not pass on any correct machine, so both were fixed at the last commit before the machine and took a new red there, below, through `ws-run`. Each failed on its own assertion on every seed tried, three and five. The other six did not change, nor did `accounts.rs`.
+
+- `only_an_initial_action_makes_a_record` asked the registry's log to be empty after its own first create had claimed a value. It now asks that the moves that could not commit added nothing to that log.
+- `each_value_stays_with_one_record_under_faults` runs without a full disk, as the timers' and the messages' scenarios do and for their reason: a due timer on a full disk spends no retry and runs again with no time passing, so a drive through it never ends, and a claim's wake-up is a due timer. It also read each actor once from node 1, which may be stopped, and then judged an actor no node had loaded as an empty log. It now asks from another node each round, up to eight rounds, until every actor and the registry have answered in one round. It judges the logs only then, so a seed where no round does judges none, before or after its race.
+
+scenario=only_an_initial_action_makes_a_record seed=1 commit=c0e833683aa3cd10d8b99de315d87440ca28ec52 assertion=transition 52: a create with no id drew none
+scenario=each_value_stays_with_one_record_under_faults seed=1 commit=c0e833683aa3cd10d8b99de315d87440ca28ec52 assertion=transition 168: acct1 at 0: Register gave acct1 a new email and carries no claim on it
+
 ## What the builder fills in
 
 `crates/temper-kernel/src/claims.rs` is the contract these run against. A bare `MoveRequest` is how a task asks the actor: it answers `RefusedFor::NeedsClaims` with the claims, its epoch and its position, writing nothing, or refuses, or, for a move that gives no value, commits. `ClaimRequest` and `ClaimAnswer` go to the holder actor, and `GrantedMove` back to the actor. `MoveMachine::handle` sends them to `decide_claim` and `commit_with_grants`, and the one machine serves the registry actor as it does a record's. `ClaimedMove` is the task as a pure step, whose bytes a scenario carries as a node's shell would. `TaskStep::Ask`'s `after_ms` is how it waits for its own earlier claim to settle. `claims_in` says what a commit holds of claims, which is all the scenarios read of them, so how a commit stores them is the builder's.
