@@ -87,9 +87,9 @@ use crate::claims::{
 };
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::effects::{
-    AskedEffect, AttemptEnd, AttemptHeard, EffectAsk, EffectEntry, EffectOutcome, EffectsSoFar, GoAhead, WAKE_TIMER,
-    WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text, effect_step_key,
-    put_effects, read_effects,
+    AskedEffect, AttemptEnd, AttemptHeard, EffectAsk, EffectEntry, EffectOutcome, EffectWork, EffectsSoFar, GoAhead,
+    WAKE_TIMER, WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text,
+    effect_step_key, put_effects, read_effects,
 };
 use crate::facts::Fact;
 use crate::history::{HistoryReply, HistoryRequest, history_page};
@@ -97,6 +97,9 @@ use crate::log::{
     LOG_PREFIX, Reader, commit_rows, commit_rows_from, log_key, put_bytes, put_count, put_position, put_schema_version,
     put_text, read_follow_on, read_optional, read_position, read_value, write, write_follow_on, write_optional,
     write_value,
+};
+use crate::module_call::{
+    AskedModule, CallsSoFar, ModuleEnded, ModuleEntry, WaitingCall, answer_as_input, put_modules, read_modules,
 };
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
@@ -1024,6 +1027,10 @@ pub struct CommitRecord {
     pub effect_journal: Vec<EffectEntry>,
     /// The chain head at the position before it, nothing at a log's first (S-LOG-07).
     pub previous_hash: Vec<u8>,
+    /// The module calls its follow-ons ask for, each with its stored key.
+    pub asked_modules: Vec<AskedModule>,
+    /// How the module calls asked before it ended (S-COMMIT-05, S-WORK-09).
+    pub module_journal: Vec<ModuleEntry>,
 }
 
 /*@ } @*/
@@ -1133,6 +1140,7 @@ impl CommitRecord {
             fact.put(&mut out)?;
         }
         put_effects(&self.asked_effects, &self.effect_journal, &mut out)?;
+        put_modules(&self.asked_modules, &self.module_journal, &mut out)?;
         match &self.message_outcome {
             Some(outcome) => {
                 out.push(1);
@@ -1198,6 +1206,7 @@ impl CommitRecord {
             claims.push(ClaimFact::read(&mut reader)?);
         }
         let (asked_effects, effect_journal) = read_effects(&mut reader)?;
+        let (asked_modules, module_journal) = read_modules(&mut reader)?;
         let message_outcome = if reader.present()? {
             Some(MessageOutcome::read(&mut reader)?)
         } else {
@@ -1229,6 +1238,8 @@ impl CommitRecord {
             asked_effects,
             effect_journal,
             previous_hash,
+            asked_modules,
+            module_journal,
         })
     }
 }
@@ -1436,6 +1447,8 @@ struct LogSoFar {
     own_name: Option<OpaqueId>,
     /// The effects its commits asked that have no outcome yet (S-WORK-07).
     effects: EffectsSoFar,
+    /// The module calls its commits asked that have no outcome yet.
+    calls: CallsSoFar,
     /// When the actor wakes behind those, if any waits.
     wake_due: Option<u64>,
     /// Each record a converter of this bundle takes, by the bundle it was last written under, and that converter's place
@@ -1505,11 +1518,21 @@ impl LogSoFar {
                     .insert((written.record.clone(), written.id.clone()), commit.position);
             }
             log.seen.insert(commit.key.clone(), DedupEntry::of(&commit)?);
-            log.effects.fold(&commit, seam_ms(&commit.commit_time).unwrap_or(0));
+            let time = seam_ms(&commit.commit_time).unwrap_or(0);
+            log.effects.fold(&commit, time);
+            log.calls.fold(&commit, time);
             log.last_time = Some(commit.commit_time);
         }
-        log.wake_due = log.effects.wake_at(app);
+        log.wake_due = log.next_outside_wake(app);
         Ok(log)
+    }
+
+    /// When the actor wakes behind what is pending off any handler, whichever of its effects and module calls wants it first.
+    fn next_outside_wake(&self, app: &App) -> Option<u64> {
+        match (self.effects.wake_at(app), self.calls.wake_at()) {
+            (Some(effect), Some(call)) => Some(effect.min(call)),
+            (effect, call) => effect.or(call),
+        }
     }
 
     /// What these commits, the end of the log, say of one record, if any of them wrote it: its last value and where
@@ -1678,6 +1701,8 @@ struct Stored {
     claims: Vec<ClaimFact>,
     asked_effects: Vec<AskedEffect>,
     effect_journal: Vec<EffectEntry>,
+    asked_modules: Vec<AskedModule>,
+    module_journal: Vec<ModuleEntry>,
 }
 
 /// What a commit keeps of who asked, and of what it ran under.
@@ -1713,6 +1738,8 @@ impl Stored {
             claims: Vec::new(),
             asked_effects: Vec::new(),
             effect_journal: Vec::new(),
+            asked_modules: Vec::new(),
+            module_journal: Vec::new(),
         }
     }
 
@@ -1786,6 +1813,8 @@ impl CommitRecord {
             asked_effects: stored.asked_effects,
             effect_journal: stored.effect_journal,
             previous_hash: Vec::new(),
+            asked_modules: stored.asked_modules,
+            module_journal: stored.module_journal,
         }
     }
 }
@@ -1837,6 +1866,20 @@ impl core::fmt::Debug for BundleOf {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("BundleOf")
     }
+}
+
+/// The module calls among these follow-ons, each with its stored key and the record its move moved.
+fn calls_of(request: &MoveRequest, follow_ons: &[Planned<Value>], keys: &[CommitKey]) -> Vec<AskedModule> {
+    let mut asked = Vec::new();
+    for (follow_on, key) in follow_ons.iter().zip(keys) {
+        if let (Planned::ModuleCall { .. }, CommitKey::Kernel(key)) = (follow_on, key) {
+            asked.push(AskedModule {
+                key: effect_key_text(key),
+                record: request.record.clone(),
+            });
+        }
+    }
+    asked
 }
 
 /// The key of this action a request's text names, if it is the caller's to give.
@@ -2586,7 +2629,14 @@ impl MoveMachine {
         fired: Option<&Name>,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
-        self.commit_journaling(position, log, (request, cause, None, None), fired, Vec::new(), txn)
+        self.commit_journaling(
+            position,
+            log,
+            (request, cause, None, None),
+            fired,
+            (Vec::new(), Vec::new()),
+            txn,
+        )
     }
 
     /// The same, and this commit also journals these of outside effects, whatever becomes of its move. Whatever
@@ -2598,7 +2648,7 @@ impl MoveMachine {
         mut log: LogSoFar,
         (request, cause, answers, carried): (&MoveRequest, Cause, Option<u64>, Option<Carried>),
         fired: Option<&Name>,
-        journal: Vec<EffectEntry>,
+        (journal, calls_ended): (Vec<EffectEntry>, Vec<ModuleEntry>),
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
         let decided_on = log.last_position();
@@ -2608,9 +2658,10 @@ impl MoveMachine {
         let commit_time = log.commit_time(txn.now());
         let time_ms = seam_ms(&commit_time).unwrap_or(0);
         log.effects.journal(&journal, time_ms);
-        log.wake_due = log.effects.wake_at(self.table.app());
+        log.calls.journal(&calls_ended, time_ms);
+        log.wake_due = log.next_outside_wake(self.table.app());
         let mut stored = Stored::at(key, commit_time, log.next_due());
-        let touches_effects = !journal.is_empty();
+        let touches_effects = !journal.is_empty() || !calls_ended.is_empty();
         let mut leaves_work = false;
         let mut gives_up = Vec::new();
         if let Some(carried) = carried {
@@ -2618,6 +2669,7 @@ impl MoveMachine {
             stored.message_outcome = carried.message_outcome;
         }
         stored.effect_journal = journal;
+        stored.module_journal = calls_ended;
         stored.fired = fired.cloned();
         stored.caused_by = caused_by;
         match self.decide(request, cause, &stored.commit_time, &log) {
@@ -2696,14 +2748,18 @@ impl MoveMachine {
                 let asker = (&request.principal, request.trace_context.as_slice());
                 log.effects
                     .asked_now(&asked, moved.follow_ons(), asker, (position, time_ms));
-                log.wake_due = log.effects.wake_at(self.table.app());
+                let called = calls_of(request, moved.follow_ons(), &keys);
+                log.calls
+                    .asked_now(&called, moved.follow_ons(), asker, (position, time_ms));
+                log.wake_due = log.next_outside_wake(self.table.app());
                 stored.asked_effects = asked;
+                stored.asked_modules = called;
                 let written = written_records(&moved)?;
                 stored.follow_on_keys = keys;
                 stored.holding_move(moved, written, log.next_due());
             }
         }
-        let touches_effects = touches_effects || !stored.asked_effects.is_empty();
+        let touches_effects = touches_effects || !stored.asked_effects.is_empty() || !stored.asked_modules.is_empty();
         // What it gives up is released by a message after this commit, the kernel's own, after what the step left.
         for given in &gives_up {
             let step = u64::try_from(stored.follow_ons.len()).unwrap_or(u64::MAX);
@@ -2742,7 +2798,15 @@ impl MoveMachine {
         match asked {
             EffectAsk::Next => {
                 let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
-                let work = log.effects.next_work(now, self.table.app());
+                // A module call waits on nothing and an effect may wait a long time, so a call goes first.
+                let work = log.calls.first().map_or_else(
+                    || log.effects.next_work(now, self.table.app()),
+                    |call| EffectWork::RunModule {
+                        key: call.asked.key.clone(),
+                        module: call.module.clone(),
+                        input: call.input.clone(),
+                    },
+                );
                 Working {
                     epoch: txn.epoch(),
                     work,
@@ -2781,7 +2845,99 @@ impl MoveMachine {
                 self.query_ended(position, log, &key, (attempt, jitter), done, txn)?;
                 Ok(Vec::new())
             }
+            EffectAsk::ModuleEnded {
+                key,
+                module,
+                ended,
+                instructions,
+            } => {
+                let entry = ModuleEntry {
+                    key,
+                    module,
+                    ended,
+                    instructions,
+                };
+                self.module_call_ended(position, log, entry, txn)?;
+                Ok(Vec::new())
+            }
         }
+    }
+
+    /// A module call came out, so its commit journals how and what it ran (S-WORK-09), and what it comes to is the move its
+    /// spec declares for that outcome (S-MODULE-06), as whoever the asking commit stored. No answer moves nothing, nor does a
+    /// failure with no path, and each is a commit of the kernel's own. A call with an outcome already, its first end having
+    /// got there, is nothing to this, and neither is a call that is not the first.
+    fn module_call_ended(
+        &mut self,
+        position: u64,
+        log: LogSoFar,
+        entry: ModuleEntry,
+        txn: &mut impl Txn,
+    ) -> Result<(), MachineError> {
+        let Some(call) = log.calls.in_flight(&entry.key).cloned() else {
+            return Ok(());
+        };
+        if call.module != entry.module {
+            return Ok(());
+        }
+        let app = self.table.app();
+        let path = match &entry.ended {
+            ModuleEnded::Answered(Some(_)) => call.paths.applied.as_ref(),
+            ModuleEnded::Answered(None) => None,
+            ModuleEnded::Failed(_) => call.paths.failed.as_ref(),
+            ModuleEnded::Refused(_) => call.paths.refused.as_ref(),
+        };
+        let Some(action) = path.cloned() else {
+            return self.journal_module_call(position, log, &call, entry, txn);
+        };
+        let input = match &entry.ended {
+            ModuleEnded::Answered(Some(answer)) => answer_as_input(app.action(&action), answer),
+            ModuleEnded::Answered(None) | ModuleEnded::Failed(_) | ModuleEnded::Refused(_) => Vec::new(),
+        };
+        let request = MoveRequest {
+            action,
+            record: call.asked.record.clone(),
+            input,
+            principal: call.principal.clone(),
+            key: effect_key_text(&effect_step_key(&call.asked.key, b'm', 0)?),
+            trace_context: call.trace_context.clone(),
+            platform_positions: Vec::new(),
+        };
+        self.commit_journaling(
+            position,
+            log,
+            (&request, Cause::ModuleAnswer, Some(call.position), None),
+            None,
+            (Vec::new(), alloc::vec![entry]),
+            txn,
+        )?;
+        Ok(())
+    }
+
+    /// One bookkeeping commit about a module call, as the platform (S-AUTH-07), holding its outcome and nothing else.
+    fn journal_module_call(
+        &self,
+        position: u64,
+        mut log: LogSoFar,
+        call: &WaitingCall,
+        entry: ModuleEntry,
+        txn: &mut impl Txn,
+    ) -> Result<(), MachineError> {
+        let commit_time = log.commit_time(txn.now());
+        let time_ms = seam_ms(&commit_time).unwrap_or(0);
+        let journal = alloc::vec![entry];
+        log.calls.journal(&journal, time_ms);
+        log.wake_due = log.next_outside_wake(self.table.app());
+        let key = CommitKey::Kernel(effect_step_key(&call.asked.key, b'm', 0)?);
+        let mut stored = Stored::at(key, commit_time, log.next_due());
+        stored.module_journal = journal;
+        stored.caused_by = Some(call.position);
+        let cause = CommitCause::Kernel(KernelCause::Move {
+            position: call.position,
+        });
+        let request = kernel_request(call.trace_context.clone())?;
+        Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
+        set_wake(log.wake_after_commit(false, time_ms), txn)
     }
 
     /// Journals an attempt's start and answers with its go-ahead, or with no, if this holder may not begin it: the
@@ -2983,7 +3139,7 @@ impl MoveMachine {
         let commit_time = log.commit_time(txn.now());
         let time_ms = seam_ms(&commit_time).unwrap_or(0);
         log.effects.journal(&journal, time_ms);
-        log.wake_due = log.effects.wake_at(self.table.app());
+        log.wake_due = log.next_outside_wake(self.table.app());
         let key = CommitKey::Kernel(effect_step_key(&effect.asked.key, step, attempt)?);
         let mut stored = Stored::at(key, commit_time, log.next_due());
         stored.effect_journal = journal;
@@ -3036,7 +3192,7 @@ impl MoveMachine {
             log,
             (&request, Cause::EffectAnswer, asked_by, None),
             None,
-            journal,
+            (journal, Vec::new()),
             txn,
         )?;
         Ok(())
@@ -3051,7 +3207,7 @@ impl MoveMachine {
         if log.has_work_pending() {
             return self.run_work(log, txn);
         }
-        if log.effects.first().is_none() {
+        if log.effects.first().is_none() && log.calls.first().is_none() {
             return Ok(());
         }
         let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
