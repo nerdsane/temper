@@ -36,6 +36,8 @@ mod kernel_start_path;
 mod kernel_timers;
 #[path = "../../../scenarios/policy/policy-engine/mod.rs"]
 mod policy_policy_engine;
+#[path = "../../../scenarios/read/first-path/mod.rs"]
+mod read_first_path;
 #[path = "../../../scenarios/read/read-door/mod.rs"]
 mod read_read_door;
 mod sample;
@@ -92,6 +94,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_idempotent_retries::SCENARIOS)
         .chain(kernel_outside_effects::SCENARIOS)
         .chain(kernel_timers::SCENARIOS)
+        .chain(read_first_path::SCENARIOS)
         .chain(kernel_start_path::SCENARIOS)
         .chain(auth_agent_kind::SCENARIOS)
         .chain(kernel_quint_apps::SCENARIOS)
