@@ -1171,13 +1171,24 @@ impl<M: MakesMachine> Sim<M> {
                 self.take(Step::Resume(node), scenario)?;
             }
         }
-        // A node that stopped is replaced, and then it is down like any other.
+        self.revive(scenario)?;
+        self.pass(QUIET_LEASES * self.lease_ms(), &nodes, scenario)?;
+        // A node that woke with its lease long gone has only now looked at it, and stopped.
+        if self.revive(scenario)? {
+            self.pass(QUIET_LEASES * self.lease_ms(), &nodes, scenario)?;
+        }
+        Ok(())
+    }
+    /// A node that stopped is replaced, and then it is down like any other. Says whether any came back.
+    fn revive(&mut self, scenario: &mut impl Scenario) -> Result<bool, Failure> {
+        let mut any = false;
         for _ in 0..2 {
             for step in self.revive_steps() {
+                any = true;
                 self.take(step, scenario)?;
             }
         }
-        self.pass(QUIET_LEASES * self.lease_ms(), &nodes, scenario)
+        Ok(any)
     }
 
     /// The hash of every step and everything every node said.
