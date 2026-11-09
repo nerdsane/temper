@@ -392,12 +392,8 @@ fn walk(app: &App, new_machine_each_run: bool) -> Result<Vec<(Vec<Heard>, BTreeM
 }
 
 fn check(broken: &mut Vec<String>) -> Result<(), MachineError> {
-    if size_of::<MoveMachine>() != size_of::<(TransitionTable, Serving, Option<Box<dyn MoveWatch>>, Option<String>)>() {
-        broken.push(
-            "a machine holds more than its table, what it serves, its watch and its actor's name, and a timer lives in no \
-             machine"
-                .to_string(),
-        );
+    if size_of::<MoveMachine>() != size_of::<(TransitionTable, Serving, Option<Box<dyn MoveWatch>>)>() {
+        broken.push("a machine holds more than its table, what it serves and its watch, and a timer lives in no machine".to_string());
     }
     let app = app();
     let mut machine = machine_of(app.clone());

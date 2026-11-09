@@ -3,7 +3,7 @@
 //!
 //! A storage failure is no outcome (L2-076), and a follow-on is never left pending forever or dropped. Here a commit's
 //! intent fails inside the real commit on every run, as a failed disk would, until the host has spent every retry it
-//! gives the actor's work timer. Nothing commits for that, and a give-up of the timer behind pending work is not the end
+//! gives the actor's wake timer. Nothing commits for that, and a give-up of the timer behind pending work is not the end
 //! of the work: once its record can take it, the intent runs, once, under the key and the cause its commit stored.
 use super::messages_land_in_their_senders_log_order::{Relay, moved, stopped};
 use super::parcels::{NODES, WATCHED_MS, Watching, actions_of, no_faults};

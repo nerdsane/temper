@@ -145,7 +145,13 @@ fn app() -> App {
         ),
         action("TellJam", "Sender", ready(), vec![], vec![tell("Jam", APART)]),
         action("TellNote", "Sender", ready(), vec![], vec![tell("Note", APART)]),
-        action("TellOpen", "Sender", Sources::Opening(vec![name("Ready")]), to_status("Ready"), vec![tell("Note", OPEN)]),
+        action(
+            "TellOpen",
+            "Sender",
+            Sources::Opening(vec![name("Ready")]),
+            to_status("Ready"),
+            vec![tell("Note", OPEN)],
+        ),
         action(
             "TellOpenTwice",
             "Sender",
@@ -295,7 +301,10 @@ fn messages_to<'a>(log: &'a [CommitRecord], receiver: &str) -> Result<Vec<(u64, 
                 continue;
             }
             let Some(key) = commit.follow_on_keys.get(at) else {
-                return Err(format!("the commit at {} keeps no key for its message", commit.position));
+                return Err(format!(
+                    "the commit at {} keeps no key for its message",
+                    commit.position
+                ));
             };
             messages.push((commit.position, u64::try_from(at).unwrap_or(u64::MAX), key));
         }

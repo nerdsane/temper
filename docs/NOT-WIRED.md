@@ -101,7 +101,7 @@ Delivery is on the real path: a commit's intents and messages go from the log, t
 |---|---|---|---|
 | A follow-on is charged to no budget and kept in no count (S-WORK-09): each outcome names its cause in the log and that is all, since `BundleLimit` holds no budget of follow-ons | per-app budgets | budgets (S-TENANT-03), follow-on-chains (S-WORK-16) | no |
 | No bound on a chain or a fan-out of follow-ons (S-WORK-16), so nothing reaches or refuses at one | the chain's count from the logs | follow-on-chains | no |
-| The work timer does not count in a commit's `next_due` (S-WORK-01): commit-core's and the timers' scenarios hold `next_due` to the soonest arming | those scenarios, then one line in `LogSoFar::next_due` | pending-work | no |
+| The wake timer does not count in a commit's `next_due` (S-WORK-01): commit-core's and the timers' scenarios hold `next_due` to the soonest arming | those scenarios, then one line in `LogSoFar::next_due` | pending-work | no |
 | A message's receiver is the actor its id names, so a message reaches a child of another actor's group only when the child's id is its actor's name | entity groups' addressing | none names it; the nearest is read-door | no |
 | `G-CP` compares a copy with the control position the machine was built with, and drops what is ahead of it for the sender's next copy. Nothing takes up the later position | what serves an admitted bundle | deploy-one-node | yes |
 | `ToOtherApp`, `OutsideCall`, `ModuleCall` and `Grant` follow-ons wait in their commit, delivered by nothing here | S-WORK-06, S-WORK-07, S-MODULE-11, S-POLICY-03 | other-apps, outside-effects, modules, grants | yes; yes; no; no |
@@ -115,7 +115,7 @@ Delivery is on the real path: a commit's intents and messages go from the log, t
 |---|---|---|
 | `HandlerTxn::send`, `name_under` | `MoveMachine`'s delivery, for a message and for its answer | `messages_land_in_their_senders_log_order`, `refusal_behind_a_success_is_journaled` |
 | `may_go_next` | `MoveMachine`'s delivery, which reads what goes next from it as the explorer does | `messages_land_in_their_senders_log_order`, `checks/49-messages-between-actors` |
-| `ActorScope::actor`, `ActorId::as_str` | `MoveMachine::runs_in`, for the name a message's answer comes back to | `refusal_behind_a_success_is_journaled` |
+| `ActorScope::actor`, `ActorId::as_str` | `HandlerTxn::bare_name`, for the name a message's answer comes back to | `refusal_behind_a_success_is_journaled` |
 | `Span::location` | `temper_quint::refusal`, for every refusal's line and column | `checks/49-quint-skin`, which holds each refused file to the line it marks |
 | `read_models::rows_of`, by `store_rows_of` | `MoveMachine::append_commit`, for every commit, a platform log's too | `checks/49-one-log-schema`: its structure holds the call right after the commit line, and its fixture holds that a machine's store has what folding the log gives |
 

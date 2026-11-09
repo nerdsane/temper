@@ -41,6 +41,12 @@ impl Txn for HandlerTxn<'_> {
     fn epoch(&self) -> u64 {
         self.ctx.epoch()
     }
+    fn bare_name(&self) -> Option<String> {
+        match &self.scope {
+            Ok(RunningScope::Actor(actor)) => Some(actor.scope().actor().as_str().to_owned()),
+            Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
+        }
+    }
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
         self.ctx.get(key).map_err(MachineError)
     }

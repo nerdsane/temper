@@ -28,7 +28,7 @@
 //! A caller's write is answered from the dedup index the same fold gives, before anything reads the move, so a
 //! repeat of a committed write gets its first receipt (S-COMMIT-03, see [`dedup`](crate::dedup)).
 //!
-//! A commit that leaves an intent or a message also sets the actor's one work timer in its transaction, and
+//! A commit that leaves an intent or a message also sets the actor's one wake timer in its transaction, and
 //! whatever holds the actor then carries that work out from the log and from nothing else ([`delivery`]).
 //!
 //! What other units build on this: a read asks no policy yet (S-READ-01), a commit holds no claim yet
@@ -62,7 +62,6 @@ use crate::log::{
 use crate::outcome::{ReadReply, ReadRequest};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::read_models::store_rows_of;
-use crate::scope::RunningScope;
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 use delivery::Pending;
 
@@ -1354,9 +1353,6 @@ pub trait MoveWatch: core::fmt::Debug + Send {
 pub struct MoveMachine {
     table: TransitionTable,
     serving: Serving,
-    /// This actor's bare name, which the host's name for it says as it starts, and what a message's answer comes back
-    /// to. A machine in no actor's scope sends nothing.
-    actor: Option<String>,
     watch: Option<Box<dyn MoveWatch>>,
 }
 
@@ -1365,7 +1361,6 @@ impl MoveMachine {
         Self {
             table,
             serving,
-            actor: None,
             watch: None,
         }
     }
@@ -1384,12 +1379,12 @@ struct Origin {
 
 /// The seam's one timer behind an actor's pending work (S-WORK-01), which no timer of the IR can share, since a
 /// declared name has no `.` in it.
-const WORK_TIMER: &str = ".work";
+const WAKE_TIMER: &str = ".work";
 
 /// Wakes this actor at this time for the work its log holds pending. A commit that leaves work calls this in the
 /// transaction of that commit, so that work never waits on anything but the log and this timer.
 fn wake_for_work(deadline_ms: u64, txn: &mut impl Txn) -> Result<(), MachineError> {
-    txn.set_timer(WORK_TIMER, deadline_ms, &[], fire_retries())
+    txn.set_timer(WAKE_TIMER, deadline_ms, &[], fire_retries())
 }
 
 /// Which app a machine serves: its table and what it runs under. That is all it can say, so whoever writes one
@@ -1749,19 +1744,11 @@ fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
 }
 
 impl ActorMachine for MoveMachine {
-    /// The bare name a message's answer comes back to. A platform log's name is in no app, so it names no actor.
-    fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
-        if let RunningScope::Actor(actor) = running? {
-            self.actor = Some(String::from(actor.scope().actor().as_str()));
-        }
-        Ok(())
-    }
-
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
             Some(b'r') => self.run_read(&ReadRequest::from_bytes(request)?, txn),
-            Some(&delivery::COPY) => self.receive(request, txn),
-            Some(&delivery::ANSWER) => self.hear(request, txn),
+            Some(b'd') => self.receive(request, txn),
+            Some(b'o') => self.hear(request, txn),
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 Ok(reply.to_bytes(None))
@@ -1787,7 +1774,7 @@ impl ActorMachine for MoveMachine {
     /// number of times and each arming fires once (S-WORK-02). A timer the log never armed has no arming to
     /// check, which no commit can leave set: only a fixture that hands a move through the seam does that.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
-        if timer.name == WORK_TIMER {
+        if timer.name == WAKE_TIMER {
             return self.run_work(txn);
         }
         let request = MoveRequest::from_bytes(&timer.payload)?;
@@ -1812,7 +1799,7 @@ impl ActorMachine for MoveMachine {
     /// The host has spent this timer's retries (S-WORK-03): one `GiveUp` commit, with its own key, valid like a
     /// fire, that consumes the arming and moves the actor's next due time. A repeat finds the arming gone.
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
-        if timer.name == WORK_TIMER {
+        if timer.name == WAKE_TIMER {
             self.work_gave_up(txn)?;
             return Ok(true);
         }
