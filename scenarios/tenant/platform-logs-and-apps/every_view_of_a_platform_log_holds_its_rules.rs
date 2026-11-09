@@ -4,8 +4,8 @@
 //! What a platform log holds is checked inside the nodes while the seed's faults are on, on every node's view of it,
 //! whether or not anyone was ever told. In a view, a key is in one commit, nothing follows a tenant's delete, no key is
 //! destroyed twice, an app's installing owner never changes and a retired app is not written again. In the whole run,
-//! an id belongs to the one move that drew it. The rules are `Watch`'s, which every run of these scenarios holds, and
-//! this is the look that runs them with holders crashing and being replaced hardest.
+//! an id belongs to the one move that drew it. The rules are `Watch`'s, which every run here holds, and this is the
+//! look that holds them with holders crashing and being replaced hardest, until it has seen an app renamed and deleted.
 use super::load::{LOOK_STEPS, Shown, look};
 use crate::Ending;
 use temper_sim::{FaultKind, Options};

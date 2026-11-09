@@ -5,8 +5,8 @@
 //! A delete that only removes a registry entry, so a new tenant can come back to the old state, is L2-010.
 //! After it no reader returns what the tenant held, its log takes nothing more, across every change of
 //! holder, and a new tenant has a new id and none of the old credentials, grants, secrets or records. The script
-//! holds that with its own stops and starts, and the look holds it while the seed's faults are still on: the log of
-//! a tenant whose delete was answered, asked for a read or a move, answers that it is gone.
+//! holds that across holders it stops itself, and the look holds it while the seed's faults are still on: the log of a
+//! tenant whose delete was answered, asked for a read or a move, answers that it is gone, and it was asked.
 use super::load::{LOOK_STEPS, Shown};
 use super::script::{
     Script, Stop, TenantMade, agent_for, an_app, anonymous, holds, input, keys_destroyed, keys_made, pair_input,

@@ -1,8 +1,8 @@
 //! covers = ["S-LOG-11"]
 //! route = "dst"
 //!
-//! Who may ask what of a platform log is one closed table, and every cell of it holds: each action against each kind
-//! of caller, on the log that takes it and on the log that does not. A caller the table does not name is refused
+//! Who may ask what of a platform log is one closed table, and every cell of it holds: each action the kernel has
+//! against each kind of caller, on the log that takes it and on the log that does not. A caller the table does not name is refused
 //! as not allowed and its log is as it was, whatever it sends. A caller the table names gets past the table, and the
 //! input here, which no move takes, is what stops it, so nothing changes either way. Who counts as the platform, a
 //! person or an agent comes from the principal and the marks of the binding it was verified under: a person under a
