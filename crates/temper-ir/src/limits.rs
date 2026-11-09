@@ -661,7 +661,7 @@ pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(
 /// The most moves one page of a record's history holds, however many its caller asks for.
 pub const HISTORY_PAGE_MOVES: Limit<Count> = Limit::new(
     "the moves one page of a record's history holds",
-    Count(100),
+    Count(200),
     Reason::Attack("a page asked for without end, so that one read copies a whole log into one reply"),
 );
 

@@ -125,7 +125,7 @@ Every read of a machine goes through `AuthorizedRead::mint`, and a move's answer
 | Outbound webhooks, module reads, explain answers | Those surfaces | routes-and-webhooks; none names the others | no |
 | Telemetry's personal fields as pseudonyms (S-OBSERVE-03), and why an engine error withheld a read | The telemetry writer. `ReadReply::of` drops the why until then | telemetry | no |
 | A refused read's count (S-READ-02) | The denial event and the control actor's counts | none names them | no |
-| A read of a child record over HTTP | The route names a record's actor by its own set and id, as a move does, and a child's actor is its parent's | none names it; lists-and-offered-moves | no |
+| A read of a child record over HTTP, and a page of its history | The route names a record's actor by its own set and id, as a move does, and a child's actor is its parent's | none names it; lists-and-offered-moves | no |
 | Which row a guard's read picks | A guard names a table and a value picks the row, which only the step knows, so `guard_may_read` asks of every other row of that table. It refuses more than it must, and never less | none names it | no |
 
 ## Can't be wired as the checks stand
