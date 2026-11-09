@@ -38,6 +38,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 
 use crate::admitted::{Load, decide_load};
+use crate::chain::{HeadNamed, head_named_after, naming_head_at};
 use crate::commit::{
     CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after, every_commit,
     kernel_request, platform_principal,
@@ -522,6 +523,15 @@ impl ControlReply {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        Ok(Self::read_naming_its_head(bytes)?.0)
+    }
+
+    /// Where this log stands in this reply, if it says (S-LOG-07).
+    pub fn head_named(bytes: &[u8]) -> Result<Option<HeadNamed>, MachineError> {
+        Ok(Self::read_naming_its_head(bytes)?.1)
+    }
+
+    fn read_naming_its_head(bytes: &[u8]) -> Result<(Self, Option<HeadNamed>), MachineError> {
         let mut reader = Reader::over(bytes);
         let reply = match reader.byte()? {
             b'p' => Self::Proposed {
@@ -570,8 +580,8 @@ impl ControlReply {
                 .into());
             }
         };
-        reader.finished()?;
-        Ok(reply)
+        let head = head_named_after(&mut reader)?;
+        Ok((reply, head))
     }
 }
 
@@ -1629,5 +1639,27 @@ pub(crate) fn run_control(
     if follows && adopted_position(txn).is_none_or(|adopted| adopted < latest) {
         txn.tell_node(NodeRow::Wants, &latest.to_be_bytes());
     }
-    reply.to_bytes()
+    let mut answer = reply.to_bytes()?;
+    if let Some(at) = position_it_reflects(&asked, &reply, position) {
+        naming_head_at(at, &mut answer, txn)?;
+    }
+    Ok(answer)
+}
+
+/// The position of this log a caller's answer reflects, where it has what to keep (S-LOG-07): the commit it is a receipt of,
+/// the deploy the pointer names, which a repeat of that deploy hears, and for a read of how a proposal stands the log as
+/// that read it. A refusal commits nothing, and what is only the kernel's to ask, a node's grants, reaches no caller.
+fn position_it_reflects(asked: &ControlRequest, reply: &ControlReply, next: u64) -> Option<u64> {
+    match (asked, reply) {
+        (
+            _,
+            ControlReply::Proposed { position }
+            | ControlReply::Committed { position }
+            | ControlReply::Answered { position, .. }
+            | ControlReply::Waiting { position },
+        ) => Some(*position),
+        (_, ControlReply::Pointer { position, .. }) if *position > 0 => Some(*position),
+        (ControlRequest::AdmissionOf { .. }, ControlReply::Admission { .. }) => next.checked_sub(1),
+        _ => None,
+    }
 }

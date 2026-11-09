@@ -40,6 +40,17 @@ fn bounds_of(judged: &RuleJudgement) -> String {
     )
 }
 
+/// What the gate says of one rule it rejected: which of the three it is and what would fix it, so that an author hears
+/// both where a refusal is told and has no need of the record (S-VERIFY-03). A rejected rule always has a fix, and one
+/// with none still says what it is.
+fn rejected_with_its_fix(judged: &RuleJudgement) -> String {
+    let RuleVerdict { rule, outcome } = &judged.verdict;
+    match judged.fix {
+        Some(fix) => format!("{rule} ({}: {fix})", outcome.word()),
+        None => format!("{rule} ({})", outcome.word()),
+    }
+}
+
 /// The second step, which needs an app the loader took and the solvers.
 fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
     let judged = match judge_rules(app, tools, &mut ProofStore::default()) {
@@ -55,15 +66,16 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
             bounds.push(rule.search_said.clone());
         }
     }
-    let rejected: Vec<&str> = rules
+    let rejected: Vec<String> = judged
+        .rules
         .iter()
-        .filter(|rule| rule.outcome.is_rejected())
-        .map(|rule| rule.rule.as_str())
+        .filter(|rule| rule.verdict.outcome.is_rejected())
+        .map(rejected_with_its_fix)
         .collect();
     let refused_at = if let Some(defect) = &judged.defect {
         format!("{RULE_VERDICTS}: {defect}")
     } else if !rejected.is_empty() {
-        format!("{RULE_VERDICTS}: rejected {}", rejected.join(" "))
+        format!("{RULE_VERDICTS}: rejected {}", rejected.join("; "))
     } else {
         // Every rule is admitted, so the steps after this one run on it, as far as they have landed.
         return Judged::past_the_rules(rules, bounds);
