@@ -43,6 +43,7 @@ Each new model has a `README.md` saying what it leaves out and how the code is t
 | **Platform** (new) | `platform` | A pair across tenants, a rotation's barrier, ids, a vault's compare-and-set, one first start | `79` | 7 rules out |
 | **Roll** (new) | `roll` | One node at a time, new kinds once every node can read them, joining. The thinnest | `79` | 6 rules out |
 | **Permitted follow-ons** (new) | `permitted-follow-ons` | What S-AUTH-06's proof has to say, over a family of bundles. One reading for Sesh | `79` | 4 rules out |
+| **Module review** (new) | `module-review` | S-VERIFY-08's review step: a pass on each module, a rejection final, no reviewer a typed refusal, each answer stored through replay, re-admission and a new reviewer. Two readings for Sesh | `79` | 9 rules out |
 
 `79` is `checks/79-models-of-the-rest`. `checks/48-explorer-search`, `49-lean-*` and `49-core-proofs` hold the explorer and the core's code: those are proofs under `proofs/` and not models here, and they answer other rows.
 
@@ -58,7 +59,7 @@ Every row with route `proven` is here, and every row whose promise is about orde
 | S-VERIFY-01 | qa | `board` | A proposal's start with no end ends unknown | The gate's steps are QA's, and a model has none of them |
 | S-VERIFY-02 | dst | `board`, `barrier-on-host`, `messages` M-5, proof `each_decision_follows_its_sender` | Moves only to an admitted hash from its parent, each move under what the pointer named at its position, the position never back | Across nodes the old hash's service with no gap is read only as a witness |
 | S-VERIFY-03 | proven | None: `checks/43-small-checker`, `49-lean-checker`, `48-explorer-search` | Proofs of the checker and the search | Verdict code has no plant (`promises/held.txt`). What a liveness proof may assume is `timers` L-3, `messages` L-4, `calls` L-5 |
-| S-VERIFY-08 | dst | None, by shape `grants` | An approver's answer is never asked twice, which has the same shape | A review's own: S-VERIFY-08 has no model |
+| S-VERIFY-08 | dst | `module-review`; `grants` by shape | A pass from the configured reviewer on each module, a rejection final with its reasons and passed by no approval, no reviewer configured or reachable a typed refusal, a pass never over a step's refusal, replay and re-admission asking nothing whatever reviewer is configured, a start with no end unknown | Nothing on `main` runs review: a bundle naming modules is refused before it, and `module-build-and-review` brings it. **Two readings for Sesh** in its README: a rejection is final for its proposal and not its bundle, and an answer counts under the version it was asked of |
 | S-COMMIT-01 | dst | `log`, `timers` NX-1, proof `lemma_times` | One append holds the whole move, commit time never back | Spawned children in an entity group are in no model |
 | S-COMMIT-02 | dst | `log`, `calls` E-5, `policy-first` | Refused or failed only with nothing committed, unknown when it can't tell, refused writes nothing | A read that fails is DST's: no race in it |
 | S-COMMIT-03 | dst | `log`, `claims` S-2, `calls` S-2a and S-2c, `messages` S-2m, `policy-first` | A repeat gets its first receipt, ahead of the policy and of If-Match, whatever the grant has come to | The dedup window: `log` has none, and `messages` and `claims` have it only at `w` sizes |

@@ -239,14 +239,14 @@ impl<M: Debug> Display for Report<M> {
             }
             Ending::Exhausted => writeln!(f, "{rule}: nothing new was left")?,
             Ending::HitDepthBound => writeln!(f, "{rule}: stopped at the depth bound")?,
-            Ending::RanOutOfBudget(kind) => writeln!(f, "{rule}: refused: it ran out of {kind}")?,
+            Ending::RanOutOfBudget(kind) => writeln!(f, "{rule}: stopped, with no run found: it ran out of {kind}")?,
             Ending::AssignmentsPastBudget {
                 action,
                 product,
                 budget,
             } => {
                 let action = action.as_str();
-                write!(f, "{rule}: refused, with zero states explored: action {action} has ")?;
+                write!(f, "{rule}: stopped, with zero states explored: action {action} has ")?;
                 match product {
                     Some(product) => write!(f, "{product}")?,
                     None => f.write_str("more than 64 bits can count")?,

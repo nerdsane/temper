@@ -55,10 +55,10 @@ use crate::outside::{Journaled, OutsideChange};
 use crate::overdue::OverduePace;
 use crate::policy::MakesDoors;
 pub use crate::presentation::is_a_key_set;
-use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
-use crate::served::{HeldBundle, ServedMachine};
+use crate::scope::{ActorScope, RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
+use crate::served::{FindsTables, ServedMachine};
 use crate::start::{NothingStored, ReadAnswer, StartFailure, StartRead};
-use crate::{ActorMachine, DueTimer, MachineError, Txn};
+use crate::{ActorMachine, DueTimer, MachineError, OnNode, Txn};
 
 /// The actor the cluster's platform log is the log of.
 pub const CLUSTER_LOG: &str = "cluster-platform";
@@ -1785,10 +1785,37 @@ impl ActorMachine for PlatformMachine {
         Ok((!nothing.wrote).then_some(reply))
     }
 
-    fn serves(&mut self, bundle: Option<&HeldBundle>) {
-        if let Some(app) = self.of_an_app() {
-            app.serves(bundle);
+    fn serves(&mut self, given: &impl FindsTables, actor: &ScopeHandle<ActorScope>) {
+        if let Some(machine) = self.of_an_app() {
+            machine.serves(given, actor);
         }
+    }
+
+    fn can_serve(&mut self, txn: &mut impl OnNode) -> bool {
+        self.of_an_app().is_none_or(|app| app.can_serve(txn))
+    }
+
+    fn follow_the_pointer(
+        &mut self,
+        row: Option<&[u8]>,
+        given: &impl FindsTables,
+        doors: &impl MakesDoors,
+        running: Option<&RunningScope>,
+    ) -> Result<(), MachineError> {
+        match self.of_an_app() {
+            Some(app) => app.follow_the_pointer(row, given, doors, running),
+            None => Ok(()),
+        }
+    }
+
+    /// A control actor's request reads and tells its node, and nothing else of an app's or a log's does.
+    fn handle_on_node(
+        &mut self,
+        request: &[u8],
+        given: &impl FindsTables,
+        txn: &mut impl OnNode,
+    ) -> Option<Result<Vec<u8>, MachineError>> {
+        self.of_an_app()?.handle_on_node(request, given, txn)
     }
 
     fn keeps_overdue_to(&mut self, pace: OverduePace) {
