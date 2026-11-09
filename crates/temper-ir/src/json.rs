@@ -323,9 +323,8 @@ fn some_of_an_option(ty: &Type) -> Option<(&Name, &Type)> {
 /// already holds writes as that string. A value that is no form of this type comes back as it was, for the action's
 /// schema to refuse, naming the key, as it does any other.
 pub fn as_its_type(value: Value, expected: &Type) -> Value {
-    if matches!(value, Value::Text(_))
-        && let Some((some, Type::Text)) = some_of_an_option(expected)
-    {
+    // No let chain: the proof of check 47 reads this crate as Verus does, which takes none.
+    if let (true, Some((some, Type::Text))) = (matches!(value, Value::Text(_)), some_of_an_option(expected)) {
         return Value::Sum {
             variant: some.clone(),
             payload: Some(alloc::boxed::Box::new(value)),
