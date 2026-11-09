@@ -142,7 +142,7 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 
 ## The chain (S-LOG-07)
 
-Every commit row holds its previous hash, and the action and read routes say the chain head of what they answer, on the real path. These have no caller yet.
+Every commit row holds its previous hash, and the action and read routes say the chain head of what they answer, on the real path, as do a platform log's and a control actor's receipts. On a real node a move's receipt has named an empty head, which `docs/DST-FINDINGS.md` has as finding 73. These have no caller yet.
 
 | Piece | What it is | What should call it | Unit | Route |
 |---|---|---|---|---|
