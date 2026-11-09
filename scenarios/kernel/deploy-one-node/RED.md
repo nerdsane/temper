@@ -31,3 +31,12 @@ The rest of a deploy, on `work/deploy-swap` with the node's board and in `docs/N
 - S-VERIFY-02, "a move that applies a message runs at or after the position its sender ran under", and its plant's variant. Nothing delivers a message yet (S-WORK-05).
 - S-EVOLVE-03's variant of a partitioned node, and the barrier beyond one node, which wait on Sesh's answer (S-CLUSTER-01).
 - S-EVOLVE-03, "taken only from the callers S-EVOLVE-01 lists". `a_deploy_on_an_old_base_is_a_conflict` holds only that an anonymous caller is refused.
+
+A deploy under a proposal's key was told it committed, at the proposal's position, though no pointer moved. No behaviour was taken out here: this is what main did.
+
+scenario=a_key_on_the_control_actor_answers_only_its_move seed=1 commit=bfe90200429552d239ad0f90de2b9cfe6934a3b6 assertion=transition 120: a deploy under a proposal's key must be a conflict of its key, and answered Committed { position: 0 }
+
+Each of these at a commit that takes its behaviour out: a control actor needs a bundle on its node, and an admission ends again. The next commit but one puts them back.
+
+scenario=a_node_with_no_bundle_serves_only_the_control_actor seed=1 commit=10dfb7256d2045293c04ac88e7c5a9f36c6f915c assertion=transition 802: t00000000000000000000000000000007-a00000000000000000000000000000002-control was asked 10 times and never answered
+scenario=an_admission_ends_once_by_its_verdict seed=1 commit=10dfb7256d2045293c04ac88e7c5a9f36c6f915c assertion=transition 154: an admission that ended Refused { why: "its verdict does not admit it" } ended again as Admitted

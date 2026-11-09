@@ -195,6 +195,28 @@ impl Reader<'_> {
     }
 }
 
+/// One value's JSON form as text, unless it goes deeper than a value may.
+pub fn written(json: &Json, depth: DepthLeft) -> Option<String> {
+    let below = depth.deeper().ok()?;
+    Some(match json {
+        Json::Null => "null".to_owned(),
+        Json::Bool(value) => value.to_string(),
+        Json::Number(value) => value.to_decimal(),
+        Json::Text(value) => quoted(value),
+        Json::Array(values) => {
+            let parts: Option<Vec<String>> = values.iter().map(|value| written(value, below.child())).collect();
+            format!("[{}]", parts?.join(","))
+        }
+        Json::Object(fields) => {
+            let parts: Option<Vec<String>> = fields
+                .iter()
+                .map(|(key, value)| Some(format!("{}:{}", quoted(key), written(value, below.child())?)))
+                .collect();
+            format!("{{{}}}", parts?.join(","))
+        }
+    })
+}
+
 /// One text as JSON writes it.
 pub fn quoted(text: &str) -> String {
     let mut out = String::from("\"");
