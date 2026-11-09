@@ -329,7 +329,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** 16987a98, the door's landing, and on main since.
 - **Wrong:** `POST /api/authorize` answered what stopped the step. An agent no statement names heard `wrong_status` of a closed note and `not_allowed` of an open one, and a guard's words where one stopped it. Its own move says `not_allowed` of both, as `a_refusal_says_nothing_its_caller_may_not_read` holds, so an ask was a way round that.
 - **Where:** our code.
-- **Fixed:** f5c3d695e: an ask hears what the door says its own move would.
+- **Fixed:** 7dc3cafd2: an ask hears what the door says its own move would.
 
 ## 61. A node's door decided a first move with no policy door
 
@@ -337,7 +337,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** 16987a98. Finding 44's fix sent a move on to its actor and left the rest.
 - **Wrong:** `at_the_door` made a machine no one had handed a door. An ask about a first move is no `MoveReply`, so it came back an engine error: a person a statement permits, asking about an id with no files, heard `allowed: false`. A first move a guard stops was told as a declaration, so a stranger heard the guard's sentence and how it reads, which the same move at its actor doesn't say. No API scenario reached a node's door, since their shells call `sim.send`.
 - **Where:** our code.
-- **Fixed:** f5c3d695e: a node's door hands its machine the door that actor's machine would be handed. `docs/NOT-WIRED.md` said it had no handle to make one from, and `running` is that handle. Every scenario passes with it on two seeds. It costs one policy door per cold request on an actor with no files.
+- **Fixed:** 7dc3cafd2: a node's door hands its machine the door that actor's machine would be handed. `docs/NOT-WIRED.md` said it had no handle to make one from, and `running` is that handle. Every scenario passes with it on two seeds. It costs one policy door per cold request on an actor with no files.
 
 ## 62. A machine no host had handed a door read every field to anyone
 
@@ -345,7 +345,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** 16987a98.
 - **Wrong:** a machine with no door refuses every move, and `AuthorizedRead::mint` with no door let every field through to any caller. So a node whose machine lost its door, as finding 49's did, would have moved nothing and read everything. No scenario read through it, and nothing reached it on the paths that run today.
 - **Where:** our code.
-- **Fixed:** f5c3d695e: no door to ask ends a read as an engine error, as it ends a move.
+- **Fixed:** 7dc3cafd2: no door to ask ends a read as an engine error, as it ends a move.
 
 # Part 2: bugs in the DST harness itself
 
