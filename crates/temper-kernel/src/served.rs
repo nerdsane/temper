@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 use temper_ir::kinds::App;
 use temper_step::TransitionTable;
 
-use crate::commit::{MoveMachine, MoveReply, RefusedFor, Serving};
+use crate::commit::{MoveMachine, Serving};
 use crate::scope::{AppScope, ScopeHandle, Scoped, ScopedMap};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
@@ -84,14 +84,15 @@ impl ActorMachine for ServedMachine {
         self.moves().map(drop)
     }
 
-    fn handle(&mut self, _request: &[u8], _txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        let reason = RefusedFor::CouldNotRun {
-            why: String::from("a node does not serve what it holds yet"),
-        };
-        Ok(MoveReply::Refused { reason }.to_bytes(None))
+    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        self.moves()?.handle(request, txn)
     }
 
-    fn on_timer(&mut self, _timer: &DueTimer, _txn: &mut impl Txn) -> Result<(), MachineError> {
-        Ok(())
+    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        self.moves()?.on_timer(timer, txn)
+    }
+
+    fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
+        self.moves()?.on_give_up(timer, txn)
     }
 }
