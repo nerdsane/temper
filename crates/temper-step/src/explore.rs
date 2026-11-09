@@ -180,7 +180,7 @@ impl<V> Instance<V> {
 /*@ data { @*/
 
 /// A renaming of record slots, each slot only ever to a slot of its own type.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Renaming {
     /// Where each slot goes.
     forward: Vec<usize>,
@@ -237,7 +237,20 @@ impl Renaming {
         let back: Option<Vec<usize>> = back.into_iter().collect();
         Some(Self { forward, back: back? })
     }
+}
 
+/*@ verus! { @*/
+
+impl Clone for Renaming {
+    fn clone(&self) -> Self {
+        Renaming {
+            forward: self.forward.clone(),
+            back: self.back.clone(),
+        }
+    }
+}
+
+impl Renaming {
     /// Where `slot` goes. A slot outside the renaming stays where it is.
     pub fn to(&self, slot: usize) -> usize {
         self.forward.get(slot).copied().unwrap_or(slot)
@@ -250,8 +263,14 @@ impl Renaming {
 
     /// This renaming, and `next` after it.
     pub fn then(&self, next: &Renaming) -> Renaming {
-        let forward: Vec<usize> = self.forward.iter().map(|slot| next.to(*slot)).collect();
-        let back: Vec<usize> = next.back.iter().map(|slot| self.from(*slot)).collect();
+        let mut forward = Vec::new();
+        for slot in /*@ it: @*/ self.forward.iter() {
+            forward.push(next.to(*slot));
+        }
+        let mut back = Vec::new();
+        for slot in /*@ it: @*/ next.back.iter() {
+            back.push(self.from(*slot));
+        }
         Renaming { forward, back }
     }
 
@@ -263,6 +282,8 @@ impl Renaming {
         }
     }
 }
+
+/*@ } @*/
 
 /*@ data { @*/
 
@@ -279,6 +300,22 @@ pub struct Taken {
 /*@ } @*/
 
 impl Taken {
+    /// Notes that a move went down this branch.
+    pub fn mark(&mut self, branch: usize) {
+        if let Some(mark) = self.marks.get_mut(branch) {
+            *mark = true;
+        }
+    }
+
+    /// Notes that this move delivered a send and its receiver refused it (S-WORK-12).
+    pub fn refuse_send(&mut self) {
+        self.refused_send = true;
+    }
+}
+
+/*@ verus! { @*/
+
+impl Taken {
     /// None taken yet, out of this many branches.
     pub fn none_of(branches: usize) -> Self {
         // With no memory for its marks, every branch reads as never taken, which errs the safe way.
@@ -293,26 +330,10 @@ impl Taken {
         }
     }
 
-    /// Notes that a move went down this branch.
-    pub fn mark(&mut self, branch: usize) {
-        if let Some(mark) = self.marks.get_mut(branch) {
-            *mark = true;
-        }
-    }
-
     pub fn was_taken(&self, branch: usize) -> bool {
         self.marks.get(branch).copied().unwrap_or(false)
     }
 
-    /// Notes that this move delivered a send and its receiver refused it (S-WORK-12).
-    pub fn refuse_send(&mut self) {
-        self.refused_send = true;
-    }
-}
-
-/*@ verus! { @*/
-
-impl Taken {
     /*@
     /// An action was refused since this was last asked.
     pub closed spec fn holds_a_refused_action(&self) -> bool {
