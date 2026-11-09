@@ -38,6 +38,7 @@ const LIVE: &str = "Live";
 const OPEN: &str = "OrderOpen";
 const GIVE: &str = "OrderGive";
 const PEEK: &str = "OrderPeek";
+const ADD_LINE: &str = "OrderAddLine";
 const STATUS: &str = "status";
 const OWNER: &str = "owner";
 const TITLE: &str = "title";
@@ -49,7 +50,11 @@ const THE_PRICE: &str = "line-price-canary";
 const CLERKS: &str = "clerks";
 const AUDITORS: &str = "auditors";
 const ACTOR: &str = "order-1";
+/// The part that makes the line's id, and what the kernel's one way of making a child's id makes of it.
 const THE_LINE: &str = "a";
+const THE_LINES_ID: &str = "7:order-1a";
+/// The input that names the line: a reference the caller sets.
+const WHICH_LINE: &str = "line";
 /// A guard's sentence, which says nothing of what it read.
 const CHEAP_ONLY: &str = "only a cheap line can be peeked at";
 
@@ -136,12 +141,12 @@ fn the_lines_id() -> Expr {
     Expr::Binary(BinaryOp::ChildId, Box::new(Expr::This), Box::new(text(THE_LINE)))
 }
 
-/// The guard that reads another record of its own actor, by a reference a caller's move decides.
+/// The guard that reads another record of its own actor, by a reference its caller sets.
 fn the_lines_price_is_cheap() -> Require {
     let the_line = Expr::Binary(
         BinaryOp::Get,
         Box::new(Expr::Table(name(LINE))),
-        Box::new(the_lines_id()),
+        Box::new(Expr::Input(name(WHICH_LINE))),
     );
     let price = Expr::Field {
         of: Box::new(the_line),
@@ -194,12 +199,17 @@ fn app() -> App {
         set(OWNER, Expr::Input(name(OWNER))),
         set(TITLE, text(THE_TITLE)),
         set(SECRET, text(THE_SECRET)),
-        Effect::Spawn {
-            record: name(LINE),
-            id: the_lines_id(),
-            fields: [(name(STATUS), live()), (name(PRICE), text(THE_PRICE))].into(),
-        },
     ];
+    let spawn_the_line = Effect::Spawn {
+        record: name(LINE),
+        id: the_lines_id(),
+        fields: [(name(STATUS), live()), (name(PRICE), text(THE_PRICE))].into(),
+    };
+    let which_line = InputKey {
+        name: name(WHICH_LINE),
+        ty: Type::Id(name(LINE)),
+        source: InputSource::Caller,
+    };
     let every_status = || Sources::Statuses(vec![name(LIVE)]);
     App {
         records: vec![
@@ -223,7 +233,8 @@ fn app() -> App {
                 vec![],
                 vec![set(OWNER, Expr::Input(name(OWNER)))],
             ),
-            an_action(PEEK, every_status(), vec![], vec![the_lines_price_is_cheap()], vec![]),
+            an_action(ADD_LINE, every_status(), vec![], vec![], vec![spawn_the_line]),
+            an_action(PEEK, every_status(), vec![which_line], vec![the_lines_price_is_cheap()], vec![]),
         ],
         rules: vec![],
         timers: vec![],
@@ -239,7 +250,7 @@ fn app() -> App {
                     anyone.clone(),
                     What::Moves {
                         record: RecordRef(name(ORDER)),
-                        actions: [OPEN, GIVE, PEEK].iter().map(|one| ActionRef(name(one))).collect(),
+                        actions: [OPEN, GIVE, ADD_LINE, PEEK].iter().map(|one| ActionRef(name(one))).collect(),
                     },
                     None,
                 ),
@@ -431,7 +442,15 @@ fn run_engine_error(broken: &mut Vec<String>) -> Result<(), MachineError> {
 fn run_guard(broken: &mut Vec<String>) -> Result<(), MachineError> {
     let mut world = World::new(app());
     world.made(OPEN, "ann", owner_input("ann"))?;
-    let reply = world.do_move(PEEK, "ann", vec![])?;
+    world.made(ADD_LINE, "ann", vec![])?;
+    let the_line = || {
+        let line = Value::Id {
+            record: name(LINE),
+            id: id(THE_LINES_ID),
+        };
+        vec![(WHICH_LINE.to_owned(), line)]
+    };
+    let reply = world.do_move(PEEK, "ann", the_line())?;
     let heard = MoveReply::from_bytes(&reply)?;
     if !matches!(heard, MoveReply::Refused { reason: RefusedFor::PolicyRefused }) {
         broken.push(format!("a guard read a record its caller may not read, and the caller heard {heard:?}"));
@@ -439,7 +458,7 @@ fn run_guard(broken: &mut Vec<String>) -> Result<(), MachineError> {
     if reply.windows(THE_PRICE.len()).any(|bytes| bytes == THE_PRICE.as_bytes()) {
         broken.push("a refusal holds the value of the record the guard read".to_owned());
     }
-    let reply = world.do_move(PEEK, "auditor", vec![])?;
+    let reply = world.do_move(PEEK, "auditor", the_line())?;
     let heard = MoveReply::from_bytes(&reply)?;
     let guard_ran = matches!(&heard, MoveReply::Refused { reason: RefusedFor::Guard { .. } });
     if !guard_ran {
