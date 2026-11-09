@@ -311,37 +311,9 @@ impl CallerDoor {
         Self { root }
     }
 
-    /// The first step of verifying what arrived, at this time on this node's clock.
-    pub fn begin(&self, arrival: &Arrival, now_ms: u64) -> Verifying {
-        let authorizations = values_of(arrival, AUTHORIZATION);
-        let named = TenantsNamed::of(arrival);
-        if authorizations.len() > 1 {
-            return refused(CallerRefusal::TwoAuthorizations);
-        }
-        if named.headers_disagree() {
-            return refused(CallerRefusal::TenantHeadersDisagree);
-        }
-        let Some(authorization) = authorizations.first() else {
-            return Self::anonymously(&named);
-        };
-        let Some(presented) = presented_in(authorization) else {
-            return refused(CallerRefusal::Malformed);
-        };
-        let body = platform_read(
-            PlatformAction::ResolveIssuer,
-            alloc::vec![
-                (String::from(field::ISSUER), Value::Text(presented.issuer.clone())),
-                (String::from(field::AUDIENCE), Value::Text(presented.audience.clone())),
-            ],
-        );
-        let reading = Reading {
-            presented,
-            named,
-            app: arrival.app,
-            now_ms,
-            read: Vec::new(),
-        };
-        asking(CLUSTER_LOG, body, reading, Stage::WhoseIssuer)
+    /// The first step of verifying what arrived, at this time on this node's clock. Not built yet: nothing verifies.
+    pub const fn begin(&self, _arrival: &Arrival, _now_ms: u64) -> Verifying {
+        UNAVAILABLE
     }
 
     /// A caller with no credential acts in the tenant that owns the route it called under, and nowhere else. A
