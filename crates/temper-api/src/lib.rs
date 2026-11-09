@@ -76,8 +76,8 @@ use crate::json::{as_value, object, parse, quoted, written};
 use crate::kernel_routes::KERNEL_ROUTES;
 use crate::query::{CHECK_ONLY, EXPAND, ListAsk, Options, SELECT, option_named};
 use crate::refusal::{
-    Status, answer, document, of_caller, of_move, of_platform, refused, refused_for, refused_naming, telling,
-    unavailable,
+    Status, answer, by_policy, document, of_caller, of_move, of_platform, refused, refused_for, refused_naming,
+    telling, unavailable,
 };
 use crate::route::{Describing, Route, actor_of, route_of};
 pub use crate::status::{NodeAsk, NodeHeard};
@@ -1988,6 +1988,9 @@ impl Api {
     /// reason naming what changed, while a request it still takes never comes here, so an additive version breaks none
     /// (S-READ-03, S-EVOLVE-06). This is after its actor's repeat check, so a repeat already had its first receipt.
     fn of_refused_move(reason: &RefusedFor, served: &MoveServed, told: Option<&TypedRefusal>) -> ApiAnswer {
+        if by_policy(told) {
+            return of_move(reason, told);
+        }
         let undeclared = matches!(reason, RefusedFor::UndeclaredAction);
         let what_changed = if undeclared {
             Some(format!("no action {}", served.action.as_str()))
@@ -1999,18 +2002,20 @@ impl Api {
         if let (Some(pinned), Some(what_changed)) = (&served.pinned, what_changed)
             && *pinned != served.bundle
         {
-            return answer(
-                Status::Refused,
-                &[
-                    ("code", quoted("pinned_version_broken")),
-                    ("pinned", quoted(pinned)),
-                    ("served", quoted(&served.bundle)),
-                    ("what_changed", quoted(&what_changed)),
-                ],
-            );
+            let fields = vec![
+                ("code", quoted("pinned_version_broken")),
+                ("pinned", quoted(pinned)),
+                ("served", quoted(&served.bundle)),
+                ("what_changed", quoted(&what_changed)),
+            ];
+            return telling(Status::Refused, fields, told);
         }
         if undeclared {
-            return refused_naming(Status::NotFound, "undeclared_action", served.action.as_str());
+            let fields = vec![
+                ("code", quoted("undeclared_action")),
+                ("names", quoted(served.action.as_str())),
+            ];
+            return telling(Status::NotFound, fields, told);
         }
         of_move(reason, told)
     }

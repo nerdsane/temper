@@ -245,6 +245,22 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-api/src/lib.rs` and `crates/temper-kernel/src/commit.rs`.
 - **Fixed:** open. Which of the route and the machine reads it is more than a small change, so it's reported here and not fixed.
 
+## 47. A read's option with no IR to read it by was answered as an outage
+
+- **Scenario:** `read_route_answers_what_the_door_minted` seed 2.
+- **Found at:** 1e04dd3b, on the way to main.
+- **Wrong:** `temper-api` answered `$select` on a route holding no app's IR with `503 description_not_held`, which says to ask again, and asking again never changes it.
+- **Where:** our code.
+- **Fixed:** 2271a414, a typed refusal.
+
+## 48. A refused move that named its action lost what it refused by
+
+- **Scenario:** `a_route_says_what_a_refusal_says` seed 0.
+- **Found at:** the merge of main into d9427f80, which is on main.
+- **Wrong:** `temper-api` answered an undeclared action with its name and without `refused_by`, `would_pass`, `how_to_ask` and `words`, since naming it went round what S-POLICY-06 hands a refused caller.
+- **Where:** our code.
+- **Fixed:** the push that brings this line: naming an action and a pinned refusal both go through `telling`, and what the policy refused is what its caller hears.
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1

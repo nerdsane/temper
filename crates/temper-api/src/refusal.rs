@@ -159,13 +159,16 @@ fn code_of_move(reason: &RefusedFor) -> (Status, &'static str, Option<&str>) {
 
 const NOT_ALLOWED: &str = "not_allowed";
 
+/// Is this what the policy refused, which a caller hears whatever else stopped the step?
+pub fn by_policy(told: Option<&TypedRefusal>) -> bool {
+    told.is_some_and(|told| matches!(told.refused_by, RefusedBy::NoStatement | RefusedBy::Statement { .. }))
+}
+
 /// What a caller hears of a move the kernel refused: a typed code, and what the machine says this caller may read of
 /// it. A caller the policy would not let make the move hears that it may not, whatever else stopped the step, so its
 /// code says no more of a record than its fields do.
 pub fn of_move(reason: &RefusedFor, told: Option<&TypedRefusal>) -> ApiAnswer {
-    let by_policy =
-        told.is_some_and(|told| matches!(told.refused_by, RefusedBy::NoStatement | RefusedBy::Statement { .. }));
-    let (status, code, why) = if by_policy {
+    let (status, code, why) = if by_policy(told) {
         (Status::NotAllowed, NOT_ALLOWED, None)
     } else {
         code_of_move(reason)
