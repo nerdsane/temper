@@ -466,16 +466,16 @@ fn a_wake_crosses_the_network_to_the_node_the_record_names() {
     w.node(2).must("sleeper", &timer);
     let proxy = w.proxy(2);
     let set = time::monotonic();
-    assert_eq!(starts(9), 0);
+    assert_eq!(fired(9), 0);
 
-    until("the timer fires", || starts(9) == 1);
+    until("the timer fires", || fired(9) == 1);
     assert!(proxy.accepted() >= 1, "the wake came over the network");
     println!(
         "a wake crossed gRPC and the timer fired {} ms after it was set for 3,000 ms",
         (time::monotonic() - set).as_millis()
     );
     spin(Duration::from_secs(1));
-    assert_eq!(starts(9), 1, "it fired once");
+    assert_eq!(fired(9), 1, "it fired once");
 }
 
 /// One round trip, a route that stays, the 4 MiB limit from both sides of it.
