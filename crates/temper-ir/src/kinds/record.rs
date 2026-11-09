@@ -101,6 +101,20 @@ pub enum Stamp {
 /// The names of the times a record exposes.
 pub const STAMP_NAMES: [&str; 2] = ["created", "updated"];
 
+impl Stamp {
+    /// Both, in the order `STAMP_NAMES` names them.
+    pub const BOTH: [Self; 2] = [Self::Created, Self::Updated];
+
+    /// The name a record's time of this kind goes by, as the library writes it, so no text is read to make it.
+    pub fn name(self) -> Name {
+        let [created, updated] = STAMP_NAMES;
+        Name::of_the_library(match self {
+            Self::Created => created,
+            Self::Updated => updated,
+        })
+    }
+}
+
 /// The record type of a commit's changes to the stores outside every actor (S-LOG-04). The kernel writes
 /// it, and no app may declare it, so nothing an app writes can read as such a change.
 pub const OUTSIDE_CHANGE_RECORD: &str = "kernel_outside_change";

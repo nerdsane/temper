@@ -40,8 +40,8 @@ use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 
 use crate::admitted::{Load, decide_load};
 use crate::commit::{
-    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after,
-    commits_of_the_tail, every_commit, kernel_request, platform_principal, read_that_did_not_answer,
+    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after, every_commit,
+    kernel_request, platform_principal,
 };
 use crate::dedup::{fingerprint, params_digest};
 use crate::facts::{BundleHash, Fact, GrantGives, GrantRow, Parent, RefusedWhy};
@@ -54,7 +54,6 @@ use crate::policy::{Authority, HeldGrant};
 use crate::refusal::{Asked, may_ask};
 use crate::scope::{AppScope, RunningScope, ScopeHandle};
 use crate::served::FindsTables;
-use crate::start::{ReadAnswer, StartFailure};
 use crate::{MachineError, NodeRow, OnNode, Txn};
 
 /// What an app's control actor is called, under the app's prefix.
@@ -132,7 +131,8 @@ pub enum ControlRequest {
     AnswerOf { deploy: u64 },
     /// What the pointer names now.
     Pointer,
-    /// Each grant this log holds, for a node to decide under (S-POLICY-04). No route builds this one, and it writes nothing.
+    /// Each grant this log holds, for a node to decide under (S-POLICY-04) and for who reads an app's whole sheet
+    /// (S-POLICY-08). It writes nothing.
     Grants,
     /// The platform records this person as an owner of an app that has none (S-POLICY-09): the person a create-app
     /// commit names, or the one the tenant asks for once the last owner is erased.
@@ -1215,17 +1215,17 @@ impl<G: FindsTables> Control<'_, G> {
         }
     }
 
-    /// One move only the platform makes, writing these fields into a row of this record, under a key no caller can
-    /// send, so a caller's own key can't stand in its way (S-POLICY-09).
+    /// One move only the platform makes, at this position, writing these fields into a row of this record, under a key no
+    /// caller can send, so a caller's own key can't stand in its way (S-POLICY-09).
     fn platform_move(
         &self,
+        position: u64,
         move_name: Name,
         fact: Fact,
         principal: &Principal,
         key: &str,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
-        let position = self.log.next_position;
         let request = Self::caller_request(move_name, principal, key)?;
         self.append(position, &request, Cause::Message, fact, txn)?;
         Ok(ControlReply::Committed { position })
@@ -1257,6 +1257,7 @@ impl<G: FindsTables> Control<'_, G> {
     /// tenant asks for once the last owner is erased (S-POLICY-09).
     fn record_owner(
         &self,
+        position: u64,
         owner: &OpaqueId,
         principal: &Principal,
         key: &str,
@@ -1267,7 +1268,7 @@ impl<G: FindsTables> Control<'_, G> {
             return refused(ControlRefusal::Caller);
         }
         let grant = GrantAsked::of(owner.clone(), Grantable::Ownership);
-        let Some(row) = grant_row(self.log.next_position, &grant, false) else {
+        let Some(row) = grant_row(position, &grant, false) else {
             return refused(ControlRefusal::BadGrant);
         };
         let fact = Fact::Grant(row);
@@ -1282,21 +1283,38 @@ impl<G: FindsTables> Control<'_, G> {
         if !owners_in(&self.log.commits).is_empty() {
             return refused(ControlRefusal::HasOwners);
         }
-        self.platform_move(move_name, fact, principal, key, txn)
+        self.platform_move(position, move_name, fact, principal, key, txn)
     }
 
     /// What this grant can be: only what the bundle declares, and an ownership only whole and with no end, so that an
     /// app's owners change only by a move (S-POLICY-03, S-POLICY-09).
     fn can_be_given(&self, grant: &GrantAsked) -> bool {
+        let (groups, roles) = self.declared();
         let reaches = match &grant.gives {
-            Grantable::Group(GroupRef(group)) => self.holds.groups.contains(group),
-            Grantable::Role(RoleRef(role)) => self.holds.roles.contains(role),
+            Grantable::Group(GroupRef(group)) => groups.contains(group),
+            Grantable::Role(RoleRef(role)) => roles.contains(role),
             Grantable::Ownership => grant.scope.is_none() && grant.expiry.is_none() && grant.budget.is_none(),
             Grantable::ConsequenceClass(_) | Grantable::KeyUse { .. } | Grantable::Approver => true,
         };
         let expiry = matches!(grant.expiry, None | Some(Value::Time(_)));
         let budget = matches!(grant.budget, None | Some(Value::Int(_)));
         reaches && expiry && budget
+    }
+
+    /// The groups and roles of the bundle the pointer names. On a node that follows the pointer that is what its actors
+    /// serve, which may be a bundle it was not started with; on one that doesn't, it is the one it was started with.
+    fn declared(&self) -> (Vec<Name>, Vec<Name>) {
+        if !self.follows || self.head.bundle == self.holds.first.bundle {
+            return (self.holds.groups.clone(), self.holds.roles.clone());
+        }
+        let table = self
+            .app
+            .as_ref()
+            .and_then(|app| self.given.table_of(app, &self.head.bundle));
+        match table {
+            Some(Ok(table)) => (table.app().policy.groups.clone(), table.app().policy.roles.clone()),
+            Some(Err(_)) | None => (Vec::new(), Vec::new()),
+        }
     }
 
     /// Why this grant can't be given, if it can't, to a caller who may give it.
@@ -1319,14 +1337,15 @@ impl<G: FindsTables> Control<'_, G> {
         last_owner.then_some(ControlRefusal::LastOwner)
     }
 
-    /// One row of a grant, given or taken, as the next move of this log.
+    /// One row of a grant, given or taken, as the move of this log at this position, the one its row was made at, and
+    /// never a position read back out of the row a caller's grant made.
     fn grant_move(
         &self,
+        position: u64,
         request: &MoveRequest,
         row: GrantRow,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
-        let position = row.at;
         self.append(position, request, Cause::Request, Fact::Grant(row), txn)?;
         Ok(ControlReply::Committed { position })
     }
@@ -1343,13 +1362,14 @@ impl<G: FindsTables> Control<'_, G> {
     /// A current owner gives this grant (S-POLICY-03, S-POLICY-09).
     fn give(
         &self,
+        position: u64,
         grant: &GrantAsked,
         principal: &Principal,
         key: &str,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
         let refused = |reason| Ok(ControlReply::Refused { reason });
-        let Some(row) = grant_row(self.log.next_position, grant, false) else {
+        let Some(row) = grant_row(position, grant, false) else {
             return refused(ControlRefusal::BadGrant);
         };
         let request = Self::asked(name(GIVE)?, Self::grant_params(&row)?, principal, key)?;
@@ -1362,19 +1382,20 @@ impl<G: FindsTables> Control<'_, G> {
         if let Some(reason) = self.refuses_giving(grant) {
             return refused(reason);
         }
-        self.grant_move(&request, row, txn)
+        self.grant_move(position, &request, row, txn)
     }
 
     /// A current owner takes this grant away, and never the last owner's (S-POLICY-09).
     fn take(
         &self,
+        position: u64,
         grant: &GrantAsked,
         principal: &Principal,
         key: &str,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
         let refused = |reason| Ok(ControlReply::Refused { reason });
-        let Some(row) = grant_row(self.log.next_position, grant, true) else {
+        let Some(row) = grant_row(position, grant, true) else {
             return refused(ControlRefusal::BadGrant);
         };
         let request = Self::asked(name(TAKE)?, Self::grant_params(&row)?, principal, key)?;
@@ -1387,7 +1408,7 @@ impl<G: FindsTables> Control<'_, G> {
         if let Some(reason) = self.refuses_taking(grant) {
             return refused(reason);
         }
-        self.grant_move(&request, row, txn)
+        self.grant_move(position, &request, row, txn)
     }
 
     /// A caller's own ask (S-POLICY-06): one pending decision on what it asks, unless one already waits, which it hears
@@ -1501,9 +1522,11 @@ impl<G: FindsTables> Control<'_, G> {
                 position: self.log.next_position,
                 grants: Held::of(&self.log.commits).live(),
             }),
-            ControlRequest::RecordOwner { owner, principal, key } => self.record_owner(owner, principal, key, txn),
-            ControlRequest::Give { grant, principal, key } => self.give(grant, principal, key, txn),
-            ControlRequest::Take { grant, principal, key } => self.take(grant, principal, key, txn),
+            ControlRequest::RecordOwner { owner, principal, key } => {
+                self.record_owner(position, owner, principal, key, txn)
+            }
+            ControlRequest::Give { grant, principal, key } => self.give(position, grant, principal, key, txn),
+            ControlRequest::Take { grant, principal, key } => self.take(position, grant, principal, key, txn),
             ControlRequest::AskDecision {
                 asked,
                 record,
@@ -1543,16 +1566,6 @@ impl NodeHolds {
 /// Is this the actor of its app the runtime holds under the control actor's name?
 pub(crate) fn is_control_actor(running: Option<&RunningScope>) -> bool {
     matches!(running, Some(RunningScope::Actor(actor)) if actor.scope().actor().as_str() == CONTROL_ACTOR)
-}
-
-/// What the start of an actor that holds no record of an app's comes to, a control actor or a platform log. It reads the
-/// end of its log, and no read door has anything to decide (S-CLUSTER-06).
-pub(crate) fn read_of_its_log(txn: &mut impl Txn) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
-    Ok(match commits_of_the_tail(txn) {
-        Ok(commits) if commits.is_empty() => Ok(ReadAnswer::Absent),
-        Ok(_) => Ok(ReadAnswer::Found),
-        Err(_) => read_that_did_not_answer(txn)?,
-    })
 }
 
 /// The position of the control log this node has adopted of its app's pointer, if it has read it.

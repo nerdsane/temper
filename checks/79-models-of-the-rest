@@ -10,23 +10,33 @@
 #
 # Each tie checks/models-of-the-rest/walks.txt names then walks its model against the real code, so a guard changed on either side
 # fails: models/board-tie walks the board model against the real control actor, and each row there names another. A tie compiles
-# its model's own source beside the crates it walks, and each rule a row says it walks must be a rule of that model.
+# its model's own source beside the crates it walks, and each rule a row says it walks must be a rule of that model. The tie is
+# handed those rules, takes each out of the model in turn, and must find the model and the code apart without it, so a rule
+# named there is one the walk really holds the code to.
 # `docs/MODELS.md` says what each one reaches and what's next.
 #
 # checks/models-of-the-rest/ties.txt names which scenario holds the program to which rule, and a name there that no longer
 # stands fails too, so a tie can't go stale in silence.
+#
+# Decision 116 keeps the per-commit gate light: a check whose inputs a commit didn't change keeps its last answer. So a pass is
+# kept, as checks/77 and 85 keep theirs, under the hash of what it reads as git holds it at HEAD: this file, its lists, models/,
+# scenarios/ (whose names ties.txt reads), crates/ and vendor/ (which the ties build on), the lock files and the toolchain, and
+# what rustc says it is. A tree with changes there that aren't committed keeps nothing and reads nothing kept.
 #
 # A result that moved, a race not as required, or a tie that names nothing, exits 1. A count that moved with every result in place, a model that does
 # not build and a search that stopped exit 2: each says nothing about the protocol, and a plant has to move a result to be
 # caught. A stopped search is no result, never a pass.
 # covers = ["C-11"]
 # route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["models", "scenarios", "crate:temper-kernel", "crate:temper-ir", "checks/models-of-the-rest"]
 
 import os
 import re
 import shutil
 import subprocess
 import sys
+import hashlib
 import tempfile
 from pathlib import Path
 
@@ -163,7 +173,7 @@ def judge_walks(copy, target, tie_target, known):
         if built.returncode != 0:
             stop(2, f"{tie} does not build:\n{built.stderr}")
         try:
-            out = subprocess.run([Path(tie_target) / "debug" / package, "walk"], capture_output=True, text=True, timeout=LIMIT_SECONDS)
+            out = subprocess.run([Path(tie_target) / "debug" / package, "walk", *rules], capture_output=True, text=True, timeout=LIMIT_SECONDS)
         except subprocess.TimeoutExpired:
             stop(2, f"{tie} stopped at {LIMIT_SECONDS} s: no result")
         print(out.stdout.strip(), flush=True)
@@ -186,7 +196,28 @@ def judge_ties(copy, target, known):
     print(f"79-models-of-the-rest: {len(rows)} rules named with the scenario that holds the program to them", flush=True)
 
 
+# What this reads, as git holds it at HEAD.
+READS = ["checks/79-models-of-the-rest", "checks/models-of-the-rest", "models", "scenarios", "crates", "vendor", "Cargo.lock",
+         "Cargo.toml", "rust-toolchain.toml"]
+
+
+def kept_pass():
+    """Where a pass on what this reads would be kept, or None if the tree holds changes to it git doesn't."""
+    git = lambda *words: subprocess.run(["git", *words], capture_output=True, text=True, check=True).stdout
+    if git("status", "--porcelain", "--untracked-files=no", "--", *READS).strip():
+        return None
+    digest = hashlib.sha256(git("ls-tree", "-r", "HEAD", "--", *READS).encode())
+    digest.update(subprocess.run(["rustc", "-V"], capture_output=True, text=True).stdout.encode())
+    kept = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").strip()) / "temper-v2" / "79-models-of-the-rest-passed"
+    kept.mkdir(parents=True, exist_ok=True)
+    return kept / digest.hexdigest()
+
+
 def main():
+    kept = kept_pass()
+    if kept is not None and kept.exists():
+        print(f"79-models-of-the-rest: what this reads is what a run that passed read ({kept.name[:16]}), so nothing runs again", flush=True)
+        return
     root = Path(os.environ.get("CARGO_TARGET_DIR", "target")).absolute()
     target = str(root / "models-of-the-rest")
     rows = [line for line in RESULTS.read_text().splitlines() if line.strip() and not line.startswith("#")]
@@ -207,6 +238,8 @@ def main():
         known = {}
         judge_ties(copy, target, known)
         judge_walks(copy, target, target + "-tie", known)
+    if kept is not None:
+        kept.touch()
 
 
 try:

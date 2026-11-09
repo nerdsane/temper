@@ -809,15 +809,15 @@ pub fn could_not_start(failure: Failure) -> Ending {
     Ending::failed(failure.trace, failure.message)
 }
 
+/// What asks at each stage of a case's life: of this case, told the key Bob last committed under, and whether it asks at
+/// the door.
+pub type AtEachStage = fn(&mut Script<Desk>, &str, Option<&str>, bool) -> Result<(), Failure>;
+
 /// Every stage of one case's life, from before it has a file to a long log, each move Bob's. `at_each` asks at each
 /// stage, and is told the key Bob last committed under, if any. The first stage is asked at the door, on an actor with
 /// no files; the second of an actor that holds nothing yet; the rest of a case that is open with money on it, open with
 /// none, held, closed, open past the line a forbid reads, and with a log gone on from there.
-pub fn its_whole_life(
-    run: &mut Script<Desk>,
-    case: &str,
-    at_each: fn(&mut Script<Desk>, &str, Option<&str>, bool) -> Result<(), Failure>,
-) -> Result<(), Failure> {
+pub fn its_whole_life(run: &mut Script<Desk>, case: &str, at_each: AtEachStage) -> Result<(), Failure> {
     let bob = person(BOB);
     at_each(run, case, None, true)?;
     run.left_no_trace(case, "asking with no permit")?;
