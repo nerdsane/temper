@@ -222,3 +222,10 @@ scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=4299ad596892080787d
 scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=4299ad596892080787d99ae18dbf2203f27ddb0b assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
 scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=4299ad596892080787d99ae18dbf2203f27ddb0b assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
 scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=4299ad596892080787d99ae18dbf2203f27ddb0b assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+
+Again beside main as it stood before this landed, since `starting.rs` moved under the lines above: at the commit below, on main's code with nothing taken out, on the same 4 seeds, the same way.
+
+scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=173a2e2e7a1f1aa4ce3032b575215273675ec25c assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=173a2e2e7a1f1aa4ce3032b575215273675ec25c assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=173a2e2e7a1f1aa4ce3032b575215273675ec25c assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=173a2e2e7a1f1aa4ce3032b575215273675ec25c assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
