@@ -9,7 +9,7 @@ root="$(git rev-parse --show-toplevel)"
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
 # The machine, as the workspace builds it, for the run against it below.
-CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-kernel || exit 2
+CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-ir -p temper-step -p temper-kernel || exit 2
 # The program is the rest of this file, built alone, with the tool's scanner beside it (see reading.rs).
 sed -e '1,/^# ---- the program ----$/d' -e "s|ROOT/tools/|$root/tools/|" "$0" >"$built/typed_ids.rs"
 # Exit 1 means a rule is broken, so a build that fails has to say something else.
