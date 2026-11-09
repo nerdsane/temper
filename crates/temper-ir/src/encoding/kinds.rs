@@ -2580,6 +2580,7 @@ impl Canonical for Who {
     //@         Who::Role(p0) => seq![2u8] + fields1(p0),
     //@         Who::ImportedApp(p0) => seq![3u8] + fields1(p0),
     //@         Who::Owners => seq![4u8],
+    //@         Who::AgentOfKind(p0) => seq![5u8] + fields1(p0),
     //@     }
     //@ }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
@@ -2589,6 +2590,7 @@ impl Canonical for Who {
     //@         Who::Role(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@         Who::ImportedApp(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@         Who::Owners => true,
+    //@         Who::AgentOfKind(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@     }
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool {
@@ -2598,6 +2600,7 @@ impl Canonical for Who {
     //@         (Who::Role(p0), Who::Role(p0_b)) => p0.same_as(&p0_b),
     //@         (Who::ImportedApp(p0), Who::ImportedApp(p0_b)) => p0.same_as(&p0_b),
     //@         (Who::Owners, Who::Owners) => true,
+    //@         (Who::AgentOfKind(p0), Who::AgentOfKind(p0_b)) => p0.same_as(&p0_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2627,6 +2630,11 @@ impl Canonical for Who {
             }
             Who::Owners => {
                 out.push(b'\x04');
+            }
+            Who::AgentOfKind(p0) => {
+                out.push(b'\x05');
+                //@ proof { lemma_fields1(*p0); }
+                p0.encode(out, below.child())?;
             }
         }
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
@@ -2688,6 +2696,18 @@ impl Canonical for Who {
                 Ok((Who::ImportedApp(got_p0), next))
             }
             b'\x04' => Ok((Who::Owners, n0)),
+            b'\x05' => {
+                //@ proof {
+                //@     assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded()) && value is AgentOfKind
+                //@         implies holds_at(input@, n0 as int, value->AgentOfKind_0.encoded())
+                //@             && fields1(value->AgentOfKind_0) == value->AgentOfKind_0.encoded() by {
+                //@         lemma_fields1(value->AgentOfKind_0);
+                //@     }
+                //@ }
+                let (got_p0, next) = Name::decode(input, n0, below.child())?;
+                //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((Who::AgentOfKind(got_p0), next))
+            }
             _ => Err(InputError::Malformed {
                 reading: "a statement's subject",
             }),

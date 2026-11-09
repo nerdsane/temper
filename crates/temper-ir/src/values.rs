@@ -43,6 +43,16 @@ pub struct Text {
     utf8: Vec<u8>,
 }
 
+/*~
+impl View for Text {
+    type V = Seq<u8>;
+
+    closed spec fn view(&self) -> Seq<u8> {
+        self.utf8@
+    }
+}
+~*/
+
 /*~ } ~*/
 
 impl Text {

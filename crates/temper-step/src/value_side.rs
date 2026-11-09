@@ -142,8 +142,8 @@ pub enum Asked<T> {
     ChildId(T, T),
     IdOf(Name, T),
     PersonOf(T),
-    Format(Seq<char>, Seq<T>),
-    CronNext(Seq<char>, Seq<char>, T),
+    Format(Seq<u8>, Seq<T>),
+    CronNext(Seq<u8>, Seq<u8>, T),
     Digest(T),
     Calendar(CalendarPart, T),
 }

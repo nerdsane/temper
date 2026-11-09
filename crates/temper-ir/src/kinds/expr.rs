@@ -14,7 +14,6 @@ use crate::kinds::record::Stamp;
 use crate::sorted::SortedMap;
 use crate::values::{Name, Text, Value};
 //@ use vstd::prelude::*;
-/*~ use vstd::std_specs::btree::key_obeys_cmp_spec; ~*/
 /*~ use vstd::std_specs::iter::IteratorSpec; ~*/
 
 /*~ data { ~*/
@@ -261,7 +260,10 @@ impl Expr {
             Expr::Many(_, items) | Expr::Format { values: items, .. } => items@.contains(part),
             Expr::If { condition: one, then: two, otherwise: three }
             | Expr::Put { map: one, key: two, value: three } => part == *one || part == *two || part == *three,
-            Expr::MakeRecord(fields) => fields@.values().contains(part),
+            Expr::MakeRecord(fields) => exists|at: int| {
+                &&& 0 <= at < fields@.len()
+                &&& part == (#[trigger] fields@[at]).1
+            },
             Expr::MakeMap(entries) => exists|at: int| {
                 &&& 0 <= at < entries@.len()
                 &&& part == (#[trigger] entries@[at]).0 || part == entries@[at].1
@@ -331,8 +333,6 @@ impl Expr {
     /// The expressions directly inside this one.
     pub fn parts(&self) -> Vec<&Expr> /*~ named parts ~*/
     /*~
-        requires
-            key_obeys_cmp_spec::<Name>(),
         ensures
             forall|part: Expr| self.holds_part(part) <==> parts@.contains(&part),
     ~*/ {
@@ -376,33 +376,26 @@ impl Expr {
             } => three_parts(one, two, three),
             Expr::MakeRecord(fields) => {
                 let mut parts = Vec::new();
-                let values = fields.values();
-                /*~ let ghost all = values.remaining(); ~*/
-                for value in /*~ it: ~*/ values
+                let entries = fields.entries();
+                for entry in /*~ it: ~*/ entries.iter()
                 /*~
                     invariant
-                        it.seq() == all,
-                        parts@ == it.seq().take(it.index@ as int),
+                        entries@ == fields@,
+                        parts@.len() == it.index@,
+                        forall|at: int| 0 <= at < it.index@ ==> parts@[at] == fields@[at].1,
                 ~*/
                 {
-                    parts.push(value);
-                    /*~ proof { assert(parts@ =~= it.seq().take(it.index@ + 1)); } ~*/
+                    parts.push(&entry.1);
                 }
                 /*~
                 proof {
-                    assert(parts@ =~= all);
-                    assert(all.unref().to_set() == fields@.values());
-                    assert forall|part: Expr| fields@.values().contains(part) implies parts@.contains(&part) by {
-                        assert(all.unref().to_set().contains(part));
-                        assert(all.unref().contains(part));
-                        let at = choose|at: int| 0 <= at < all.unref().len() && all.unref()[at] == part;
-                        assert(parts@[at] == part);
-                    }
-                    assert forall|part: Expr| parts@.contains(&part) implies fields@.values().contains(part) by {
+                    assert forall|part: Expr| parts@.contains(&part) implies self.holds_part(part) by {
                         let at = choose|at: int| 0 <= at < parts@.len() && parts@[at] == part;
-                        assert(all.unref()[at] == part);
-                        assert(all.unref().contains(part));
-                        assert(all.unref().to_set().contains(part));
+                        assert(part == fields@[at].1);
+                    }
+                    assert forall|part: Expr| self.holds_part(part) implies parts@.contains(&part) by {
+                        let at = choose|at: int| 0 <= at < fields@.len() && part == fields@[at].1;
+                        assert(parts@[at] == part);
                     }
                 }
                 ~*/

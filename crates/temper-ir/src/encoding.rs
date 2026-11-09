@@ -25,6 +25,7 @@ pub(crate) mod fields;
 mod kinds;
 pub(crate) mod values;
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::errors::{InputError, LimitReached};
@@ -802,6 +803,21 @@ impl<T: Canonical> Canonical for Option<T> {
             }
             _ => Err(InputError::Malformed { reading: "an option" }),
         }
+    }
+}
+
+impl<T: Canonical> Canonical for Box<T> {
+    //@ open spec fn encoded(&self) -> Seq<u8> { (**self).encoded() }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { (**self).is_value(levels) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { (**self).same_as(&**other) }
+
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        (**self).encode(out, depth)
+    }
+
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let (item, next) = T::decode(input, at, depth)?;
+        Ok((Box::new(item), next))
     }
 }
 

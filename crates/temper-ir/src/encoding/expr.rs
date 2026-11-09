@@ -34,6 +34,7 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Context(p0) => seq![6u8] + p0.encoded(),
 //@         Expr::CausedBy(p0) => seq![7u8] + p0.encoded(),
 //@         Expr::CallerIs(p0) => seq![8u8] + p0.encoded(),
+//@         Expr::AgentKindIs(p0) => seq![27u8] + p0.encoded(),
 //@         Expr::Field { of, record, field } => seq![9u8] + expr_form(*of) + record.encoded() + field.encoded(),
 //@         Expr::Stamp { of, which } => seq![10u8] + expr_form(*of) + which.encoded(),
 //@         Expr::Unary(p0, p1) => seq![11u8] + p0.encoded() + expr_form(*p1),
@@ -142,6 +143,7 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Context(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
 //@         Expr::CausedBy(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
 //@         Expr::CallerIs(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
+//@         Expr::AgentKindIs(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
 //@         Expr::Field { of, record, field } => expr_ok(*of, (levels - 1) as nat) && record.is_value((levels - 1) as nat) && field.is_value((levels - 1) as nat),
 //@         Expr::Stamp { of, which } => levels > 1 && expr_ok(*of, (levels - 2) as nat) && which.is_value((levels - 2) as nat),
 //@         Expr::Unary(p0, p1) => p0.is_value((levels - 1) as nat) && expr_ok(*p1, (levels - 1) as nat),
@@ -240,6 +242,7 @@ use crate::values::{Name, Text, Value};
 //@         (Expr::Context(p0), Expr::Context(p0_b)) => p0.same_as(&p0_b),
 //@         (Expr::CausedBy(p0), Expr::CausedBy(p0_b)) => p0.same_as(&p0_b),
 //@         (Expr::CallerIs(p0), Expr::CallerIs(p0_b)) => p0.same_as(&p0_b),
+//@         (Expr::AgentKindIs(p0), Expr::AgentKindIs(p0_b)) => p0.same_as(&p0_b),
 //@         (Expr::Field { of, record, field }, Expr::Field { of: of_b, record: record_b, field: field_b }) => expr_same(*of, *of_b) && record.same_as(&record_b) && field.same_as(&field_b),
 //@         (Expr::Stamp { of, which }, Expr::Stamp { of: of_b, which: which_b }) => expr_same(*of, *of_b) && which.same_as(&which_b),
 //@         (Expr::Unary(p0, p1), Expr::Unary(p0_b, p1_b)) => p0.same_as(&p0_b) && expr_same(*p1, *p1_b),
@@ -334,6 +337,7 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Context(p0) => input[at] == 6u8 && holds_at(input, at + 1, p0.encoded()) && levels > 0 && p0.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (p0.encoded()).len(),
 //@         Expr::CausedBy(p0) => input[at] == 7u8 && holds_at(input, at + 1, p0.encoded()) && levels > 0 && p0.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (p0.encoded()).len(),
 //@         Expr::CallerIs(p0) => input[at] == 8u8 && holds_at(input, at + 1, p0.encoded()) && levels > 0 && p0.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (p0.encoded()).len(),
+//@         Expr::AgentKindIs(p0) => input[at] == 27u8 && holds_at(input, at + 1, p0.encoded()) && levels > 0 && p0.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (p0.encoded()).len(),
 //@         Expr::Field { of, record, field } => input[at] == 9u8 && holds_at(input, at + 1, expr_form(*of)) && holds_at(input, at + 1 + (expr_form(*of)).len(), record.encoded()) && holds_at(input, at + 1 + (expr_form(*of)).len() + (record.encoded()).len(), field.encoded()) && expr_ok(*of, levels) && record.is_value(levels) && field.is_value(levels) && expr_form(v).len() == 1 + (expr_form(*of)).len() + (record.encoded()).len() + (field.encoded()).len(),
 //@         Expr::Stamp { of, which } => input[at] == 10u8 && holds_at(input, at + 1, expr_form(*of)) && holds_at(input, at + 1 + (expr_form(*of)).len(), which.encoded()) && levels > 0 && expr_ok(*of, (levels - 1) as nat) && which.is_value((levels - 1) as nat) && expr_form(v).len() == 1 + (expr_form(*of)).len() + (which.encoded()).len(),
 //@         Expr::Unary(p0, p1) => input[at] == 11u8 && holds_at(input, at + 1, p0.encoded()) && holds_at(input, at + 1 + (p0.encoded()).len(), expr_form(*p1)) && p0.is_value(levels) && expr_ok(*p1, levels) && expr_form(v).len() == 1 + (p0.encoded()).len() + (expr_form(*p1)).len(),
@@ -396,6 +400,10 @@ use crate::values::{Name, Text, Value};
 //@         Expr::CallerIs(p0) => {
 //@             lemma_holds_at_both(input, at, seq![8u8], p0.encoded());
 //@             lemma_holds_at_tag(input, at, 8u8);
+//@         }
+//@         Expr::AgentKindIs(p0) => {
+//@             lemma_holds_at_both(input, at, seq![27u8], p0.encoded());
+//@             lemma_holds_at_tag(input, at, 27u8);
 //@         }
 //@         Expr::Field { of, record, field } => {
 //@             lemma_holds_at_both(input, at, seq![9u8] + expr_form(*of) + record.encoded(), field.encoded());
@@ -508,6 +516,7 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Context(p0) => seq![6u8] + p0.encoded(),
 //@         Expr::CausedBy(p0) => seq![7u8] + p0.encoded(),
 //@         Expr::CallerIs(p0) => seq![8u8] + p0.encoded(),
+//@         Expr::AgentKindIs(p0) => seq![27u8] + p0.encoded(),
 //@         Expr::Field { of, record, field } => seq![9u8] + expr_form(*of) + record.encoded() + field.encoded(),
 //@         Expr::Stamp { of, which } => seq![10u8] + expr_form(*of) + which.encoded(),
 //@         Expr::Unary(p0, p1) => seq![11u8] + p0.encoded() + expr_form(*p1),
@@ -552,6 +561,7 @@ use crate::values::{Name, Text, Value};
 //@         Expr::Context(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
 //@         Expr::CausedBy(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
 //@         Expr::CallerIs(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
+//@         Expr::AgentKindIs(p0) => levels > 1 && p0.is_value((levels - 2) as nat),
 //@         Expr::Field { of, record, field } => expr_ok(*of, (levels - 1) as nat) && record.is_value((levels - 1) as nat) && field.is_value((levels - 1) as nat),
 //@         Expr::Stamp { of, which } => levels > 1 && expr_ok(*of, (levels - 2) as nat) && which.is_value((levels - 2) as nat),
 //@         Expr::Unary(p0, p1) => p0.is_value((levels - 1) as nat) && expr_ok(*p1, (levels - 1) as nat),
@@ -594,6 +604,7 @@ use crate::values::{Name, Text, Value};
 //@         (Expr::Context(p0), Expr::Context(p0_b)) => p0.same_as(&p0_b),
 //@         (Expr::CausedBy(p0), Expr::CausedBy(p0_b)) => p0.same_as(&p0_b),
 //@         (Expr::CallerIs(p0), Expr::CallerIs(p0_b)) => p0.same_as(&p0_b),
+//@         (Expr::AgentKindIs(p0), Expr::AgentKindIs(p0_b)) => p0.same_as(&p0_b),
 //@         (Expr::Field { of, record, field }, Expr::Field { of: of_b, record: record_b, field: field_b }) => expr_same(*of, *of_b) && record.same_as(&record_b) && field.same_as(&field_b),
 //@         (Expr::Stamp { of, which }, Expr::Stamp { of: of_b, which: which_b }) => expr_same(*of, *of_b) && which.same_as(&which_b),
 //@         (Expr::Unary(p0, p1), Expr::Unary(p0_b, p1_b)) => p0.same_as(&p0_b) && expr_same(*p1, *p1_b),
@@ -1070,7 +1081,8 @@ pub(crate) fn encode_expr(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> 
         | Expr::Input(..)
         | Expr::Context(..)
         | Expr::CausedBy(..)
-        | Expr::CallerIs(..) => {
+        | Expr::CallerIs(..)
+        | Expr::AgentKindIs(..) => {
             encode_expr_leaf(value, out, below.child())?;
         }
         Expr::Stamp { .. }
@@ -1095,7 +1107,7 @@ pub(crate) fn encode_expr(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> 
 
 //@ /// Is this one of the forms that hold no expression?
 //@ pub open(crate) spec fn expr_is_leaf(value: Expr) -> bool {
-//@     match value { Expr::Literal(..) => true, Expr::Bound(..) => true, Expr::This => true, Expr::Table(..) => true, Expr::NextTable(..) => true, Expr::Input(..) => true, Expr::Context(..) => true, Expr::CausedBy(..) => true, Expr::CallerIs(..) => true, _ => false }
+//@     match value { Expr::Literal(..) => true, Expr::Bound(..) => true, Expr::This => true, Expr::Table(..) => true, Expr::NextTable(..) => true, Expr::Input(..) => true, Expr::Context(..) => true, Expr::CausedBy(..) => true, Expr::CallerIs(..) => true, Expr::AgentKindIs(..) => true, _ => false }
 //@ }
 
 /// The forms that hold no expression, apart from the rest.
@@ -1144,6 +1156,10 @@ fn encode_expr_leaf(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> Result
         }
         Expr::CallerIs(p0) => {
             out.push(b'\x08');
+            p0.encode(out, below.child())?;
+        }
+        Expr::AgentKindIs(p0) => {
+            out.push(b'\x1b');
             p0.encode(out, below.child())?;
         }
         Expr::Field { .. }
@@ -1275,6 +1291,7 @@ fn encode_expr_far(value: &Expr, out: &mut Vec<u8>, depth: DepthLeft) -> Result<
         | Expr::Context(..)
         | Expr::CausedBy(..)
         | Expr::CallerIs(..)
+        | Expr::AgentKindIs(..)
         | Expr::Field { .. }
         | Expr::Unary(..)
         | Expr::Binary(..)
@@ -1434,7 +1451,7 @@ pub(crate) fn decode_expr(input: &[u8], at: usize, depth: DepthLeft) -> Result<(
             //@ }
             Ok((found, n3))
         }
-        b'\x00' | b'\x01' | b'\x02' | b'\x03' | b'\x04' | b'\x05' | b'\x06' | b'\x07' | b'\x08' => {
+        b'\x00' | b'\x01' | b'\x02' | b'\x03' | b'\x04' | b'\x05' | b'\x06' | b'\x07' | b'\x08' | b'\x1b' => {
             decode_expr_leaf(input, at, below.child())
         }
         b'\x0a' | b'\x0f' | b'\x10' | b'\x11' | b'\x12' | b'\x13' | b'\x14' | b'\x15' | b'\x16' | b'\x17' | b'\x18'
@@ -1455,7 +1472,7 @@ pub(crate) fn decode_expr(input: &[u8], at: usize, depth: DepthLeft) -> Result<(
 
 /// The forms that hold no expression, apart from the rest.
 fn decode_expr_leaf(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Expr, usize), InputError>
-//@ requires at < input@.len() <= usize::MAX, input@[at as int] == 0u8 || input@[at as int] == 1u8 || input@[at as int] == 2u8 || input@[at as int] == 3u8 || input@[at as int] == 4u8 || input@[at as int] == 5u8 || input@[at as int] == 6u8 || input@[at as int] == 7u8 || input@[at as int] == 8u8,
+//@ requires at < input@.len() <= usize::MAX, input@[at as int] == 0u8 || input@[at as int] == 1u8 || input@[at as int] == 2u8 || input@[at as int] == 3u8 || input@[at as int] == 4u8 || input@[at as int] == 5u8 || input@[at as int] == 6u8 || input@[at as int] == 7u8 || input@[at as int] == 8u8 || input@[at as int] == 27u8,
 //@ ensures
 //@     result matches Ok((found, next)) ==> at < next <= input@.len() && expr_ok(found, depth.left() + 1)
 //@         && input@.subrange(at as int, next as int) == expr_form(found),
@@ -1642,6 +1659,26 @@ fn decode_expr_leaf(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Expr, 
             //@ }
             let (got_p0, n1) = CallerKind::decode(input, n0, below.child())?;
             let found = Expr::CallerIs(got_p0);
+            //@ proof {
+            //@     lemma_expr_form(found);
+            //@     lemma_expr_ok(found, levels);
+            //@     lemma_subrange_join(input@, at as int, n0 as int, n1 as int);
+            //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
+            //@         implies expr_same(found, other) by {
+            //@         lemma_expr_same(found, other);
+            //@     }
+            //@ }
+            Ok((found, n1))
+        }
+        b'\x1b' => {
+            //@ proof {
+            //@     assert forall|other: Expr| expr_ok(other, levels) && #[trigger] holds_at(input@, at as int, expr_form(other))
+            //@         implies match other { Expr::AgentKindIs(p0) => holds_at(input@, at + 1, p0.encoded()) && p0.is_value((levels - 2) as nat) && expr_form(other).len() == 1 + (p0.encoded()).len(), _ => false } by {
+            //@         lemma_expr_at(input@, at as int, other, levels);
+            //@     }
+            //@ }
+            let (got_p0, n1) = Name::decode(input, n0, below.child())?;
+            let found = Expr::AgentKindIs(got_p0);
             //@ proof {
             //@     lemma_expr_form(found);
             //@     lemma_expr_ok(found, levels);

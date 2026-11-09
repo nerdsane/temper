@@ -339,19 +339,24 @@ spec fn entries_upto<S: ValueSide>(
     }
 }
 
-/// What each field of a record means, if each means something.
+/// What each of the first `count` fields of a record means, if each means something.
 spec fn fields_mean<S: ValueSide>(
     answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
-    fields: Map<Name, Expr>,
+    fields: Seq<(Name, Expr)>,
     frame: Frame<'_, S::Term>,
     below: nat,
+    count: nat,
 ) -> Option<Map<Name, S::Term>>
-    decreases below, 1nat,
+    decreases below, count,
 {
-    if forall|name: Name| #[trigger] fields.contains_key(name) ==> means::<S>(answers, fields[name], frame, below) is Some {
-        Some(Map::new(fields.dom(), |name: Name| means::<S>(answers, fields[name], frame, below).unwrap()))
+    if count == 0 || count > fields.len() {
+        Some(Map::empty())
     } else {
-        None
+        let field = fields[count - 1];
+        match (fields_mean::<S>(answers, fields, frame, below, (count - 1) as nat), means::<S>(answers, field.1, frame, below)) {
+            (Some(before), Some(value)) => Some(before.insert(field.0, value)),
+            _ => None,
+        }
     }
 }
 
@@ -495,7 +500,7 @@ pub closed spec fn means<S: ValueSide>(
                 )),
                 None => None,
             },
-            Expr::MakeRecord(fields) => match fields_mean::<S>(answers, fields@, frame, below) {
+            Expr::MakeRecord(fields) => match fields_mean::<S>(answers, fields@, frame, below, fields@.len()) {
                 Some(made) => answers(Asked::MakeRecord(made)),
                 None => None,
             },
@@ -1126,7 +1131,7 @@ fn values_of<S: ValueSide>(
 /// What each field of a record means, under its name.
 fn fields_of<S: ValueSide>(
     side: &mut S,
-    fields: &BTreeMap<Name, Expr>,
+    fields: &SortedMap<Name, Expr>,
     frame: &Frame<'_, S::Term>,
     below: &Below,
 ) -> Step<BTreeMap<Name, S::Term>> /*@ named made @*/
@@ -1136,57 +1141,29 @@ fn fields_of<S: ValueSide>(
         copies_are_the_term::<S::Term>(),
     ensures
         final(side).answers() == old(side).answers(),
-        made matches Ok(values) ==> fields_mean::<S>(old(side).answers(), fields@, *frame, below.levels()) == Some(values@),
+        made matches Ok(values) ==> fields_mean::<S>(old(side).answers(), fields@, *frame, below.levels(), fields@.len()) == Some(values@),
     decreases
         below.levels() + 1, 0nat,
 @*/
 {
     /*@ let ghost answers = side.answers(); @*/
     let mut made = BTreeMap::new();
-    let walk = fields.iter();
-    /*@ let ghost all = walk.remaining(); @*/
-    for (name, value) in /*@ it: @*/ walk
+    let entries = fields.entries();
+    for entry in /*@ it: @*/ entries.iter()
     /*@
         invariant
             names_are_ordered(),
             copies_are_the_term::<S::Term>(),
             (*side).answers() == answers,
             answers == old(side).answers(),
-            it.seq() == all,
-            all.len() == fields@.dom().len(),
-            forall|at: int| 0 <= at < all.len()
-                ==> fields@.contains_key(*all[at].0) && fields@[*all[at].0] == *all[at].1,
-            forall|name: Name| #[trigger] fields@.contains_key(name) ==> all.contains((&name, &fields@[name])),
-            forall|name: Name| #[trigger] made@.contains_key(name)
-                <==> exists|at: int| 0 <= at < it.index@ && *all[at].0 == name,
-            forall|at: int| 0 <= at < it.index@
-                ==> means::<S>(answers, *all[at].1, *frame, below.levels()) == Some(made@[*all[at].0]),
+            entries@ == fields@,
+            fields_mean::<S>(answers, fields@, *frame, below.levels(), it.index@ as nat) == Some(made@),
     @*/
     {
-        /*@ let ghost before = made@; @*/
-        let meant = eval(side, value, frame, below.child())?;
-        made.insert(name.clone(), meant);
-        /*@
-        proof {
-            let at = it.index@ as int;
-            assert(*all[at].0 == *name);
-            assert(*all[at].1 == *value);
-        }
-        @*/
+        let meant = eval(side, &entry.1, frame, below.child())?;
+        made.insert(entry.0.clone(), meant);
+        /*@ proof { assert(fields@[it.index@ as int] == *entry); } @*/
     }
-    /*@
-    proof {
-        let meant = Map::new(fields@.dom(), |name: Name| means::<S>(answers, fields@[name], *frame, below.levels()).unwrap());
-        assert forall|name: Name| #[trigger] fields@.contains_key(name)
-            implies means::<S>(answers, fields@[name], *frame, below.levels()) is Some
-                && means::<S>(answers, fields@[name], *frame, below.levels()) == Some(made@[name])
-                && made@.contains_key(name) by {
-            let at = choose|at: int| 0 <= at < all.len() && all[at] == (&name, &fields@[name]);
-            assert(*all[at].0 == name);
-        }
-        assert(made@ =~= meant);
-    }
-    @*/
     Ok(made)
 }
 

@@ -42,10 +42,21 @@ impl<K, V> SortedMap<K, V> {
     }
 
     /// Its entries, in order.
-    pub fn entries(&self) -> &[(K, V)] {
+    pub fn entries(&self) -> &[(K, V)] /*~ named entries ~*/
+    /*~ ensures entries@ == self@, ~*/ {
         self.entries.as_slice()
     }
 }
+
+/*~
+impl<K, V> View for SortedMap<K, V> {
+    type V = Seq<(K, V)>;
+
+    closed spec fn view(&self) -> Seq<(K, V)> {
+        self.entries@
+    }
+}
+~*/
 
 impl<K, V> SortedMap<K, V> {
     /// Its entries, in the map's own order.
