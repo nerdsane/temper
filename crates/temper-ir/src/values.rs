@@ -191,7 +191,7 @@ impl Int {
             None => (false, text),
         };
         let bytes = digits.as_bytes();
-        let is_zero = bytes == b"0";
+        let is_zero = matches!(bytes, [b'0']);
         if bytes.is_empty() || (bytes.first() == Some(&b'0') && !is_zero) || (negative && is_zero) {
             return Err(refused);
         }
