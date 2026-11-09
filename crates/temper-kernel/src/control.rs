@@ -29,9 +29,9 @@ use temper_step::TransitionTable;
 use crate::admitted::{Load, decide_load};
 use crate::commit::{
     CommitKey, CommitRecord, MoveMachine, MoveRequest, Serving, WrittenRecord, append_control_move, commit_time_after,
-    kernel_request,
+    every_commit, kernel_request,
 };
-use crate::log::{LOG_PREFIX, Reader, put_text, read_value, write_value};
+use crate::log::{Reader, put_text, read_value, write_value};
 use crate::scope::RunningScope;
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
@@ -434,14 +434,13 @@ struct ControlLog {
 
 impl ControlLog {
     fn read(txn: &mut impl Txn) -> Result<Self, MachineError> {
-        let rows = txn.list(LOG_PREFIX, b"", usize::MAX)?;
-        let commits: Result<Vec<CommitRecord>, MachineError> =
-            rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect();
-        Ok(Self { commits: commits? })
+        Ok(Self {
+            commits: every_commit(txn)?,
+        })
     }
 
     fn next_position(&self) -> u64 {
-        self.commits.last().map_or(0, |last| last.position + 1)
+        self.commits.last().map_or(0, |last| last.position.saturating_add(1))
     }
 
     /// What the pointer names at the end of this log, from what the app serves before anything is deployed.
@@ -771,10 +770,10 @@ impl AppMachine {
             table_of: self.table_of,
         };
         let reply = control.run(&asked, txn)?;
-        let latest = match reply {
-            ControlReply::Committed { position } => position,
-            _ => control.head.control_position,
-        };
+        let mut latest = control.head.control_position;
+        if let ControlReply::Committed { position } = reply {
+            latest = position;
+        }
         if adopted_position(app, txn).is_none_or(|adopted| adopted < latest) {
             txn.tell_node(&wants_key(app), &latest.to_be_bytes());
         }
@@ -804,10 +803,11 @@ impl AppMachine {
 
 /// The position of the control log this node has adopted for this app, if it has read its pointer.
 fn adopted_position(app: &str, txn: &impl Txn) -> Option<u64> {
-    match ControlReply::from_bytes(&txn.on_node(&pointer_key(app))?) {
-        Ok(ControlReply::Pointer { position, .. }) => Some(position),
-        _ => None,
-    }
+    let row = txn.on_node(&pointer_key(app))?;
+    let Ok(ControlReply::Pointer { position, .. }) = ControlReply::from_bytes(&row) else {
+        return None;
+    };
+    Some(position)
 }
 
 impl ActorMachine for AppMachine {

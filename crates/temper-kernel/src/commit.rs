@@ -1232,7 +1232,7 @@ impl MoveMachine {
             log.records = log.records.with_stored(&one.record, &one.id, one.fields);
             log.written_under.remove(&(one.record, one.id));
         }
-        log.next_position += 1;
+        log.next_position = log.next_position.saturating_add(1);
         log.last_time = Some(commit_time);
         Ok(log)
     }
@@ -1449,6 +1449,12 @@ impl MoveMachine {
         )?;
         Ok(journaled)
     }
+}
+
+/// Every commit of this actor's log, as the transaction sees it.
+pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, MachineError> {
+    let rows = txn.list(LOG_PREFIX, b"", usize::MAX)?;
+    rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect()
 }
 
 /// One move of an app's control actor, by the one line every commit is appended by. It writes nothing of the app's
