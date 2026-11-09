@@ -26,9 +26,9 @@ use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::{Name, OpaqueId, Type};
 use temper_ir::verdict_record::{RuleOutcome, VerdictRecord};
-use temper_quint::TemplateUse;
 use temper_step::interpret::printed_form::printed;
 
+use crate::loader::TemplateUse;
 use crate::loader_checks::sheet_reads::{
     StatusAfter, grant_changes, is_personal, personal_flows, personal_inputs, starting_status, status_writes,
 };
