@@ -33,6 +33,7 @@
 //! the machine from the host, and a refused kernel move takes no declared path, is charged no budget and keeps
 //! no count (S-WORK-09).
 
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
@@ -1256,21 +1257,32 @@ pub struct Serving {
     pub control_position: u64,
 }
 
+/// What hears each move the one step decided, with what it was decided on, whatever caused it. S-VERIFY-05's
+/// invariant listens here in the simulator, and a serving node has none.
+pub trait MoveWatch: core::fmt::Debug + Send {
+    fn decided(&mut self, before: &ActorRecords, one: &Move, outcome: &StepOutcome);
+}
+
 /// Decide and fold for an actor of an app's records: each request one move, each move one commit row.
 #[derive(Debug)]
 pub struct MoveMachine {
     table: TransitionTable,
     serving: Serving,
+    watch: Option<Box<dyn MoveWatch>>,
 }
 
 impl MoveMachine {
     pub const fn new(table: TransitionTable, serving: Serving) -> Self {
-        Self { table, serving }
+        Self {
+            table,
+            serving,
+            watch: None,
+        }
     }
 }
 
 /// Which app a machine serves: its table and what it runs under. That is all it can say, so whoever writes one
-/// supplies data and no behaviour, and [`MoveMachine`] decides everything.
+/// supplies data and no behaviour, and [`MoveMachine`] decides everything. A watch only hears.
 pub trait MoveTable: Send + 'static {
     fn table() -> TransitionTable;
     fn serving() -> Serving;
@@ -1278,6 +1290,10 @@ pub trait MoveTable: Send + 'static {
     /// bundle can't be loaded fails alone (S-TENANT-05). Nothing asks this yet.
     fn bundle_of(_app: AppId) -> Result<TransitionTable, BundleUnreadable> {
         Ok(Self::table())
+    }
+    /// What hears this machine's moves.
+    fn watch() -> Option<Box<dyn MoveWatch>> {
+        None
     }
 }
 
@@ -1289,14 +1305,16 @@ pub struct MachineFrom<T>(PhantomData<T>);
 impl<T: MoveTable> MakesMachine for MachineFrom<T> {
     type Machine = MoveMachine;
     fn machine() -> MoveMachine {
-        MoveMachine::new(T::table(), T::serving())
+        let mut machine = MoveMachine::new(T::table(), T::serving());
+        machine.watch = T::watch();
+        machine
     }
 }
 
 impl MoveMachine {
     /// What the one step makes of this request on these records.
     fn decide(
-        &self,
+        &mut self,
         request: &MoveRequest,
         cause: Cause,
         now: &Time,
@@ -1324,7 +1342,11 @@ impl MoveMachine {
             principal: request.principal.clone(),
             cause,
         };
-        match step(&self.table, records, &one) {
+        let outcome = step(&self.table, records, &one);
+        if let Some(watch) = &mut self.watch {
+            watch.decided(records, &one, &outcome);
+        }
+        match outcome {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
             StepOutcome::Applied(moved) => match timer_changes(moved.follow_ons()) {
                 Err(timer) => Err(RefusedFor::EffectCannotApply { effect: timer.clone() }),
