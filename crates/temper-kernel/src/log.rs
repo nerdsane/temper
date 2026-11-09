@@ -12,7 +12,7 @@ use temper_ir::encoding::{Canonical, read_back, write_u64};
 use temper_ir::errors::InputError;
 use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
-use temper_ir::limits::{DepthLeft, RECURSION};
+use temper_ir::limits::{DepthLeft, FORM_DEPTH};
 use temper_ir::values::{Name, OpaqueId, Text, Value};
 use temper_step::Planned;
 
@@ -54,8 +54,8 @@ const fn malformed(reading: &'static str) -> InputError {
 /// Appends a value's one form, by its own encoder, or refuses what does not read back as a value.
 pub(crate) fn write<T: Canonical>(value: &T, out: &mut Vec<u8>) -> Result<(), InputError> {
     let from = out.len();
-    value.encode(out, DepthLeft::of(RECURSION))?;
-    read_back::<T>(out, from, DepthLeft::of(RECURSION))
+    value.encode(out, DepthLeft::of(FORM_DEPTH))?;
+    read_back::<T>(out, from, DepthLeft::of(FORM_DEPTH))
 }
 
 pub(crate) fn put_bytes(bytes: &[u8], out: &mut Vec<u8>) -> Result<(), InputError> {
@@ -135,7 +135,7 @@ impl<'a> Reader<'a> {
 
     /// The value whose form comes next, by its own decoder, or the refusal of any other bytes.
     pub(crate) fn read<T: Canonical>(&mut self) -> Result<T, InputError> {
-        let (found, next) = T::decode(self.bytes, self.at, DepthLeft::of(RECURSION))?;
+        let (found, next) = T::decode(self.bytes, self.at, DepthLeft::of(FORM_DEPTH))?;
         self.at = next;
         Ok(found)
     }

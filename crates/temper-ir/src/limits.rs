@@ -175,6 +175,20 @@ pub const RECURSION: Limit<Levels> = Limit::new(
     Reason::Resource("a thread's default 2 MiB stack, at up to 16 KiB a level"),
 );
 
+/// How deep a value's one form may go as it is written or read. A list and each value in it spend a level each, so
+/// what `RECURSION` lets a value nest takes twice its levels here, and a value the step can read has a form.
+pub const FORM_DEPTH: Limit<Levels> = Limit::new(
+    "recursion on a value's one form",
+    Levels(256),
+    Reason::Spec("S-IR-03: every value the step can read has its one form, at two levels for each level of its nesting"),
+);
+
+const _: [(); 1] = [(); if FORM_DEPTH.value().0 == RECURSION.value().0.saturating_mul(2) {
+    1
+} else {
+    0
+}];
+
 /// How many characters a number written as text may have. Reading one costs the square of its length.
 pub const DECIMAL_DIGITS: Limit<Count> = Limit::new(
     "characters of one number written as text",

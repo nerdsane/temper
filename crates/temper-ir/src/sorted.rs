@@ -12,7 +12,7 @@ use core::slice;
 //@ use crate::encoding::{form_less, highest_first, holds_at, joined, lemma_holds_at_both, lemma_joined_step, lemma_part_holds, lemma_subrange_join};
 use crate::encoding::{Canonical, forms_ascend, read_u64, spent, write_count};
 use crate::errors::InputError;
-use crate::limits::{Below, DepthLeft, RECURSION};
+use crate::limits::{Below, DepthLeft, FORM_DEPTH};
 //@ use vstd::prelude::*;
 
 //@ verus! {
@@ -288,7 +288,7 @@ impl<K: Canonical, V: Canonical> Canonical for SortedMap<K, V> {
 /// A key's form, which says where it goes in its map or set. A key nested too deep to have one goes first,
 /// and encoding the whole refuses it.
 fn form_of<K: Canonical>(key: &K) -> Vec<u8> {
-    form_within(key, DepthLeft::of(RECURSION))
+    form_within(key, DepthLeft::of(FORM_DEPTH))
 }
 
 /// A key's form within these levels, for what is already spending a depth.
