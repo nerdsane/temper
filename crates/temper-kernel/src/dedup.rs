@@ -8,8 +8,10 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 
 use temper_ir::encoding::Canonical;
+use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::HISTORY_WINDOW;
@@ -42,6 +44,25 @@ pub struct DedupEntry {
     pub settled: Settled,
 }
 
+/*@ verus! { @*/
+
+/// Whether a move at this time is before this long past a stored time: the commit's own time decides it, and no
+/// clock does.
+fn inside_the_window(stored: &Time, window: u64, now: &Time) -> Result<bool, InputError> /*@ named inside @*/
+/*@
+    requires
+        stored.0.is_well(),
+        now.0.is_well(),
+    ensures
+        inside matches Ok(inside) ==> inside == (stored.0.number() + window as int > now.0.number()),
+@*/
+{
+    let ends = add(&stored.0, &Int::of_count(window))?;
+    Ok(matches!(ends.compared(&now.0), Ordering::Greater))
+}
+
+/*@ } @*/
+
 /// Which answer a receipt is: all the first answer and a repeat differ by.
 #[derive(Clone, Copy)]
 pub(crate) enum Mark {
@@ -69,8 +90,7 @@ impl DedupEntry {
     /// Whether a move at this time is inside the entry's window. Stored times decide it, and no clock does: past
     /// the window (S-LOG-10) a repeat is treated as new, and may apply again.
     pub(crate) fn answers_at(&self, now: &Time) -> Result<bool, MachineError> {
-        let window = Int::from_i128(i128::from(HISTORY_WINDOW.value().0));
-        Ok(Time(add(&self.time.0, &window)?) > *now)
+        Ok(inside_the_window(&self.time, HISTORY_WINDOW.value().0, now)?)
     }
 
     /// The one answer a commit's key ever gets: the first answer and every repeat are this, a mark aside.

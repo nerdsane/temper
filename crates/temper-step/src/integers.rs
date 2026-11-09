@@ -7,34 +7,12 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use temper_ir::errors::InputError;
-use temper_ir::values::Int;
-/*@ use temper_ir::values::{has_no_leading_zero, magnitude_of}; @*/
+use temper_ir::values::{Int, compare_magnitudes, most_significant_first, without_leading_zeros};
+/*@ use temper_ir::values::{digits_say, has_no_leading_zero, lemma_digits_grow, lemma_magnitude_bounds, lemma_place_grows, lemma_place_is_positive, magnitude_of, place}; @*/
 
 /*@ verus! { @*/
 
 /*@
-/// What this many bytes hold, the first being the least significant byte.
-pub open spec fn digits_say(digits: Seq<u8>) -> nat
-    decreases digits.len(),
-{
-    if digits.len() == 0 {
-        0
-    } else {
-        (digits[0] + 256 * digits_say(digits.drop_first())) as nat
-    }
-}
-
-/// What the place of this byte, counted from the least significant, is worth.
-pub open spec fn place(at: nat) -> nat
-    decreases at,
-{
-    if at == 0 {
-        1
-    } else {
-        (256 * place((at - 1) as nat)) as nat
-    }
-}
-
 /// What the last `count` bytes of these say.
 pub open spec fn low_part(bytes: Seq<u8>, count: nat) -> nat
     decreases count,
@@ -52,16 +30,6 @@ pub open spec fn byte_from_the_end(bytes: Seq<u8>, at: nat) -> nat {
         bytes[bytes.len() - 1 - at] as nat
     } else {
         0
-    }
-}
-
-proof fn lemma_place_is_positive(at: nat)
-    ensures
-        place(at) >= 1,
-    decreases at,
-{
-    if at > 0 {
-        lemma_place_is_positive((at - 1) as nat);
     }
 }
 
@@ -111,28 +79,6 @@ proof fn lemma_low_part_grows(bytes: Seq<u8>, count: nat)
     }
 }
 
-/// One more digit at the far end.
-proof fn lemma_digits_grow(digits: Seq<u8>, digit: u8)
-    ensures
-        digits_say(digits.push(digit)) == digits_say(digits) + digit * place(digits.len()),
-    decreases digits.len(),
-{
-    assert(place(0) == 1);
-    if digits.len() == 0 {
-        assert(digits.push(digit).drop_first() =~= Seq::<u8>::empty());
-        assert(digits_say(Seq::<u8>::empty()) == 0);
-        assert(digits.push(digit)[0] == digit);
-        assert(digits_say(digits.push(digit)) == digit + 256 * digits_say(digits.push(digit).drop_first()));
-    } else {
-        let rest = digits.drop_first();
-        assert(digits.push(digit).drop_first() =~= rest.push(digit));
-        assert(digits.push(digit)[0] == digits[0]);
-        lemma_digits_grow(rest, digit);
-        assert(256 * (digit * place(rest.len())) == digit * place(digits.len())) by (nonlinear_arith)
-            requires place(digits.len() as nat) == 256 * place(rest.len() as nat);
-    }
-}
-
 /// What these digits say is less than the place past them.
 proof fn lemma_digits_are_below_their_place(digits: Seq<u8>)
     ensures
@@ -168,54 +114,6 @@ proof fn lemma_a_leading_zero_says_nothing(bytes: Seq<u8>)
     }
 }
 
-/// How large bytes with no leading zero are: they fill their length, and no more.
-proof fn lemma_magnitude_bounds(bytes: Seq<u8>)
-    ensures
-        magnitude_of(bytes) < place(bytes.len()),
-        bytes.len() > 0 && bytes[0] != 0 ==> magnitude_of(bytes) >= place((bytes.len() - 1) as nat),
-    decreases bytes.len(),
-{
-    if bytes.len() > 0 {
-        let shorter = bytes.drop_last();
-        lemma_magnitude_bounds(shorter);
-        let (low, last, whole) = (magnitude_of(shorter), bytes.last() as nat, magnitude_of(bytes));
-        assert(whole < place(bytes.len())) by (nonlinear_arith)
-            requires whole == low * 256 + last, last <= 255, low < place(shorter.len() as nat),
-                place(bytes.len() as nat) == 256 * place(shorter.len() as nat);
-        if bytes.len() == 1 {
-            assert(magnitude_of(shorter) == 0);
-            assert(place(0) == 1);
-            assert(bytes[0] == bytes.last());
-        } else if bytes[0] != 0 {
-            assert(shorter[0] == bytes[0]);
-            assert(whole >= place((bytes.len() - 1) as nat)) by (nonlinear_arith)
-                requires whole == low * 256 + last, low >= place((shorter.len() - 1) as nat),
-                    place((bytes.len() - 1) as nat) == 256 * place((shorter.len() - 1) as nat);
-        }
-    }
-}
-
-/// Of two lists of one length with one prefix, the first byte after it decides.
-proof fn lemma_first_difference_decides(one: Seq<u8>, other: Seq<u8>, at: int)
-    requires
-        one.len() == other.len(),
-        0 <= at < one.len(),
-        forall|before: int| 0 <= before < at ==> one[before] == other[before],
-        one[at] < other[at],
-    ensures
-        magnitude_of(one) < magnitude_of(other),
-    decreases one.len(),
-{
-    let (short_one, short_other) = (one.drop_last(), other.drop_last());
-    if at == one.len() - 1 {
-        assert(short_one =~= short_other);
-    } else {
-        lemma_first_difference_decides(short_one, short_other, at);
-        let (low, high) = (magnitude_of(short_one), magnitude_of(short_other));
-        assert(low * 256 + one.last() < high * 256 + other.last()) by (nonlinear_arith)
-            requires low < high, one.last() <= 255;
-    }
-}
 @*/
 
 /// The byte this far from the end of these, or a zero past the front of them.
@@ -258,139 +156,7 @@ fn high_byte(value: u16) -> u8 /*@ named high @*/
     u8::try_from(shifted).ok().unwrap_or(0)
 }
 
-/// These, with no zero in front.
-fn without_leading_zeros(magnitude: &[u8]) -> Vec<u8> /*@ named kept @*/
 /*@
-    ensures
-        magnitude_of(kept@) == magnitude_of(magnitude@),
-        has_no_leading_zero(kept@),
-@*/
-{
-    let mut kept = Vec::new();
-    for byte in /*@ it: @*/ magnitude.iter()
-    /*@
-        invariant
-            has_no_leading_zero(kept@),
-            magnitude_of(kept@) == magnitude_of(magnitude@.take(it.index@ as int)),
-    @*/
-    {
-        /*@ let ghost at = it.index@ as int; @*/
-        /*@ let ghost before = kept@; @*/
-        /*@ proof { assert(magnitude@[at] == *byte); } @*/
-        if *byte != 0 || !kept.is_empty() {
-            kept.push(*byte);
-            /*@
-            proof {
-                let upto = magnitude@.take(at + 1);
-                assert(upto.drop_last() =~= magnitude@.take(at));
-                assert(kept@.drop_last() =~= before);
-                assert(kept@[0] != 0);
-            }
-            @*/
-        } else {
-            /*@
-            proof {
-                let upto = magnitude@.take(at + 1);
-                assert(upto.drop_last() =~= magnitude@.take(at));
-                assert(upto.last() == 0);
-                assert(magnitude_of(upto) == magnitude_of(upto.drop_last()) * 256);
-                assert(magnitude_of(upto.drop_last()) == 0);
-            }
-            @*/
-        }
-    }
-    /*@ proof { assert(magnitude@.take(magnitude@.len() as int) =~= magnitude@); } @*/
-    kept
-}
-
-/// Digits, the first the least significant, as big-endian bytes.
-fn most_significant_first(digits: &[u8]) -> Vec<u8> /*@ named bytes @*/
-/*@ ensures magnitude_of(bytes@) == digits_say(digits@), @*/
-{
-    let mut bytes = Vec::new();
-    let mut left = digits.len();
-    /*@ proof { assert(digits@.subrange(left as int, digits@.len() as int) =~= Seq::<u8>::empty()); } @*/
-    while left > 0
-    /*@
-        invariant
-            left <= digits@.len(),
-            magnitude_of(bytes@) == digits_say(digits@.subrange(left as int, digits@.len() as int)),
-        decreases left,
-    @*/
-    {
-        left = left.wrapping_sub(1);
-        let byte = digits.get(left).copied().unwrap_or(0);
-        /*@ let ghost before = bytes@; @*/
-        bytes.push(byte);
-        /*@
-        proof {
-            let from = left as int;
-            let rest = digits@.subrange(from, digits@.len() as int);
-            assert(rest.drop_first() =~= digits@.subrange(from + 1, digits@.len() as int));
-            assert(rest[0] == byte);
-            assert(bytes@.drop_last() =~= before);
-        }
-        @*/
-    }
-    /*@ proof { assert(digits@.subrange(0, digits@.len() as int) =~= digits@); } @*/
-    bytes
-}
-
-fn compare_magnitudes(one: &[u8], two: &[u8]) -> Ordering /*@ named order @*/
-/*@
-    requires
-        has_no_leading_zero(one@),
-        has_no_leading_zero(two@),
-    ensures
-        order is Less <==> magnitude_of(one@) < magnitude_of(two@),
-        order is Equal <==> magnitude_of(one@) == magnitude_of(two@),
-        order is Greater <==> magnitude_of(one@) > magnitude_of(two@),
-@*/
-{
-    /*@ proof { lemma_magnitude_bounds(one@); lemma_magnitude_bounds(two@); } @*/
-    if one.len() < two.len() {
-        /*@ proof { lemma_place_grows(one@.len() as nat, (two@.len() - 1) as nat); } @*/
-        return Ordering::Less;
-    }
-    if one.len() > two.len() {
-        /*@ proof { lemma_place_grows(two@.len() as nat, (one@.len() - 1) as nat); } @*/
-        return Ordering::Greater;
-    }
-    for at in 0..one.len()
-    /*@
-        invariant
-            one@.len() == two@.len(),
-            forall|before: int| 0 <= before < at ==> one@[before] == two@[before],
-    @*/
-    {
-        if let (Some(ours), Some(theirs)) = (one.get(at), two.get(at)) {
-            if *ours < *theirs {
-                /*@ proof { lemma_first_difference_decides(one@, two@, at as int); } @*/
-                return Ordering::Less;
-            }
-            if *ours > *theirs {
-                /*@ proof { lemma_first_difference_decides(two@, one@, at as int); } @*/
-                return Ordering::Greater;
-            }
-        }
-    }
-    /*@ proof { assert(one@ =~= two@); } @*/
-    Ordering::Equal
-}
-
-/*@
-proof fn lemma_place_grows(from: nat, to: nat)
-    requires
-        from <= to,
-    ensures
-        place(from) <= place(to),
-    decreases to - from,
-{
-    if from < to {
-        lemma_place_grows(from, (to - 1) as nat);
-    }
-}
-
 /// What a sum of two bytes and a carry leaves, at this place.
 proof fn lemma_one_more_sum(sum: nat, low: nat, high: nat, at_place: nat)
     requires
