@@ -138,7 +138,18 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the pinned runtime, `Execution`'s commit failure and `Timers`' reconcile. A due timer's run whose commit fails with "database or disk is full" rolls back and runs again with no wait, and so does the library run that moves its wake entry, each with its own PUT and DELETE of that entry in the bucket. On a real node that is a loop of bucket writes until the disk has room, and in a run a drive with no time passing never ends ("a drive was still going after 20000 steps").
 - **Fixed:** open in the runtime. The simulator's tick now holds a bounded number of steps while a disk is full, so time does pass and the disk's term ends (finding 26).
 
-## 28. A claim that reached another actor ran there
+## 28. A real person read as no person in a policy statement
+
+- **Scenario:** `acting_for_is_the_person_behind_the_move` seeds 1, 2 and 3, each on its own assertion. An audit of the policy engine found the same bug by a scratch scenario.
+- **Found at:** 44f5abb5, in the second round of wrong changes in `docs/DST-STRENGTH.md`.
+- **Wrong:** `crates/temper-kernel/src/policy.rs` read the commit's stored `acting_for`, and the real door stores none for a person calling for themselves. So Cedar read a verified person as the typed value meaning no person, while a guard and the library's `acting_for` read them as themselves. A forbid naming that person stopped no one, which lets them past policy, and a permit naming a record's owner refused its owner.
+- **Shown:** on seed 1, `NotBanned by <the banned person's id> is in its log at 1, and nothing that policy lets through asked it`. On seed 3, `<the owner's id> moving Mine on c0 must end as Applied, and it answered Refused { reason: PolicyRefused }`.
+- **Not shown:** this reaches no node yet, since `ServedMachine` runs no policy door until `work/authorized-door` lands.
+- **Why nothing caught it:** `twins.rs`, `ledger.rs`, `orders_under_a_door.rs` and the fixtures of `checks/49-policy-typed` and `checks/49-read-door` build a person with themselves as `acting_for`, which the door never does.
+- **Where:** our code.
+- **Fixed:** in the commit that adds this entry. It reads `Principal::person()`, as the step does.
+
+## 30. A claim that reached another actor ran there
 
 - **Scenario:** `each_value_stays_with_one_record_under_faults`, seeds 782, 799, 813, 839 and 848, among 14 of 1000.
 - **Found at:** 3f671143.
@@ -146,7 +157,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `MoveMachine::handle`.
 - **Fixed:** 80be6785, where each runs only on the actor it names.
 
-## 29. After the faults, some actors stay unreachable with a node lost for good
+## 31. After the faults, some actors stay unreachable with a node lost for good
 
 - **Scenario:** `each_value_stays_with_one_record_under_faults` with its reads retried across nodes, as written in that unit's issue to its scenario writer, seeds 94 and 119 of 300.
 - **Found at:** bca5a991, on a scratch copy of the scenario.

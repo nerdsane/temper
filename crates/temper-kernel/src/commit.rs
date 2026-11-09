@@ -1247,7 +1247,6 @@ impl LogSoFar {
             log.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
             log.follow_work(&commit)?;
             log.claims.fold(&commit.claims);
-            log.effects.fold(&commit, seam_ms(&commit.commit_time).unwrap_or(0));
             for written in &commit.written {
                 log.records = log
                     .records
@@ -1256,6 +1255,7 @@ impl LogSoFar {
                     .insert((written.record.clone(), written.id.clone()), commit.position);
             }
             log.seen.insert(commit.key.clone(), DedupEntry::of(&commit)?);
+            log.effects.fold(&commit, seam_ms(&commit.commit_time).unwrap_or(0));
             log.last_time = Some(commit.commit_time);
         }
         log.wake_due = log.effects.wake_at(app);
