@@ -2,10 +2,10 @@ check: 49-bundle-hash
 why: S-EVOLVE-08: the entry's defect (L2-097): a route is made at run time from an ordinary record, so a route exists that does not come from an admitted bundle.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index 83f2e668..31a2a7c0 100644
+index 644b91e2..9772f7d0 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -1189,6 +1189,20 @@ pub(crate) fn seam_ms(time: &Time) -> Option<u64> /*@ named ms @*/
+@@ -1230,6 +1230,20 @@ pub(crate) fn seam_ms(time: &Time) -> Option<u64> /*@ named ms @*/
      Some(total)
  }
  
@@ -13,7 +13,7 @@ index 83f2e668..31a2a7c0 100644
 +pub fn route_from_a_record(app: &mut App, written: &WrittenRecord) {
 +    let route = temper_ir::kinds::door::Route {
 +        name: written.record.clone(),
-+        path: format!("/{}", written.id.as_str()),
++        path: format!("/{}", written.id.as_str()).into(),
 +        verifier: temper_ir::kinds::door::Verifier {
 +            name: written.record.clone(),
 +            key: written.record.clone(),
