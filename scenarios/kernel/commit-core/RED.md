@@ -34,3 +34,37 @@ scenario=commit_time_never_goes_back seed=0 commit=ad8d89f54399914eff1e1cb78a09f
 scenario=commit_holds_the_whole_move seed=0 commit=ad8d89f54399914eff1e1cb78a09f568d7542ae0 assertion=transition 72: whole on node 1, Open at position 0: its commit keeps the key "", which no request sent
 scenario=kernel_commit_is_one_append_as_the_platform seed=0 commit=ad8d89f54399914eff1e1cb78a09f568d7542ae0 assertion=transition 88: a commit the kernel makes on its own did not commit: it answered Ok(Refused { reason: CouldNotRun { why: "the kernel commits nothing on its own yet" } })
 scenario=a_fire_is_one_append_of_the_whole_move seed=0 commit=ad8d89f54399914eff1e1cb78a09f568d7542ae0 assertion=transition 268: 2 timers were due by now, and the log holds 0 fires
+
+The DST audit of this unit found no bug in the code on main, and found wrong code no scenario here caught: a fire's writes and follow-ons, what a kernel commit holds, a row that does not stay, and a fire decided on an older state. The scenarios for those came after the code, so their red is the second kind too. Each commit below took one behaviour out of `crates/temper-kernel/src/commit.rs`, `dst` failed there on a committed tree, and the commit after its line puts the code back exactly. They show that each scenario can fail on what it is for, on the same simulator and machine it now passes on. They do not show a run before the code was first written. These ran on a build workspace, through `ws-run`, so the simulator's record of them starts in that workspace's clone.
+
+A fire's commit holds none of its follow-ons:
+
+scenario=a_fire_commits_its_writes_and_follow_ons seed=1 commit=51ff0f19b8857ac1165352c6a9243ac71aebeaac assertion=transition 107: fired on node 1, Expired at position 2: its action leaves [ArmTimer { timer: Name("reminder"), at: Time(Time(Int { negative: false, magnitude: [33, 52] })), input: {} }, CancelTimer { timer: Name("deadline") }, Message { action: Name("Told"), to: Id { record: Name("Shipment"), id: OpaqueId("s1") }, input: {}, paths: OutcomePaths { applied: None, failed: None, unknown: None, refused: None } }, Intent { action: Name("Settled"), on: None, input: {} }], and its commit holds []
+
+A fire's commit holds none of its writes:
+
+scenario=a_fire_commits_its_writes_and_follow_ons seed=1 commit=0b2262653c382af25c96dfb268f2e6d920d220da assertion=transition 107: fired on node 1, Expired at position 2: its move wrote 2 records, and its commit holds []
+
+What a fire wrote stays out of the fold:
+
+scenario=a_fire_commits_its_writes_and_follow_ons seed=1 commit=ecaf2a14000593e07fbcbd32fc24c17d6830d2e6 assertion=transition 138: Release on fired should find what the last commit left and refuse: it answered Ok(Applied { position: 3 })
+
+A kernel commit keeps its holder's clock alone:
+
+scenario=a_kernel_commit_holds_its_time_due_and_bundle seed=1 commit=f89bb92c6350a8f6fcafa30bf24745f210efdf4e assertion=transition 117: ledgered on node 1, kernel_commit at position 2: its commit time 3000 is before the actor's last, 5000
+
+A kernel commit names no next due time:
+
+scenario=a_kernel_commit_holds_its_time_due_and_bundle seed=1 commit=94d7c9baf6865e2800212b2b3e54f4e83f94d439 assertion=transition 102: ledgered on node 1, kernel_commit at position 1: its commit says the actor is next due at None, and its log holds {"deadline", "expiry"} armed, the soonest at Some(7000)
+
+A kernel commit blanks its bundle and control position:
+
+scenario=a_kernel_commit_holds_its_time_due_and_bundle seed=1 commit=62ab77521d3345730884e1b88e93e290de22f7aa assertion=transition 102: ledgered on node 1, kernel_commit at position 1: its commit says it ran under ""
+
+The fold reads two rows, so every later move fills the position after them:
+
+scenario=a_row_stays_once_written seed=1 commit=27160dc4ce9fdbba3035bdf2b53042a80c777a31 assertion=transition 116: kept on node 1: position 2 held Hold under the key Caller("kept-2"), and now holds Touch under the key Caller("kept-3")
+
+A fire is decided on the log one row back:
+
+scenario=a_fire_is_checked_at_the_position_it_fills seed=1 commit=09d9822756666bf225fa90c9cdb45b8800e12a15 assertion=transition 107: held on node 1, Expired at position 2: on the state at the position it fills it writes [WrittenRecord { record: Name("Order"), id: OpaqueId("held"), fields: {Name("created"): Time(Time(Int { negative: false, magnitude: [] })), Name("first_line"): Sum { variant: Name("None"), payload: None }, Name("reminded"): Time(Time(Int { negative: false, magnitude: [] })), Name("seen"): Time(Time(Int { negative: false, magnitude: [1, 244] })), Name("seen_then"): Time(Time(Int { negative: false, magnitude: [1, 244] })), Name("status"): Sum { variant: Name("Lapsed"), payload: None }, Name("updated"): Time(Time(Int { negative: false, magnitude: [13, 172] }))} }, WrittenRecord { record: Name("Line"), id: OpaqueId("4:heldlapse"), fields: {Name("created"): Time(Time(Int { negative: false, magnitude: [13, 172] })), Name("status"): Sum { variant: Name("Fresh"), payload: None }, Name("updated"): Time(Time(Int { negative: false, magnitude: [13, 172] }))} }], and its commit holds [WrittenRecord { record: Name("Order"), id: OpaqueId("held"), fields: {Name("created"): Time(Time(Int { negative: false, magnitude: [] })), Name("first_line"): Sum { variant: Name("None"), payload: None }, Name("reminded"): Time(Time(Int { negative: false, magnitude: [] })), Name("seen"): Time(Time(Int { negative: false, magnitude: [] })), Name("seen_then"): Time(Time(Int { negative: false, magnitude: [] })), Name("status"): Sum { variant: Name("Lapsed"), payload: None }, Name("updated"): Time(Time(Int { negative: false, magnitude: [13, 172] }))} }, WrittenRecord { record: Name("Line"), id: OpaqueId("4:heldlapse"), fields: {Name("created"): Time(Time(Int { negative: false, magnitude: [13, 172] })), Name("status"): Sum { variant: Name("Fresh"), payload: None }, Name("updated"): Time(Time(Int { negative: false, magnitude: [13, 172] }))} }]

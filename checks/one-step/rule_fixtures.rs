@@ -790,10 +790,12 @@ fn rows_holding(held: &Held) -> Result<Rows, MachineError> {
         commit_time: Time(Int::from_i128(EARLIER)),
         written: written.collect(),
         key: CommitKey::Caller(SEEDED_BY.to_string()),
+        params_digest: Vec::new(),
         bundle: BUNDLE.to_string(),
         control_position: CONTROL_POSITION,
         platform_positions: Vec::new(),
         follow_ons: Vec::new(),
+        follow_on_keys: Vec::new(),
         next_due: None,
         trace_context: Vec::new(),
         refused: None,
@@ -922,10 +924,12 @@ fn refused_on_the_machine(
                 commit_time: Time(Int::from_i128(NOW)),
                 written: Vec::new(),
                 key: CommitKey::Kernel(A_KEY.as_bytes().to_vec()),
+                params_digest: Vec::new(),
                 bundle: BUNDLE.to_string(),
                 control_position: CONTROL_POSITION,
                 platform_positions: Vec::new(),
                 follow_ons: Vec::new(),
+                follow_on_keys: Vec::new(),
                 next_due: None,
                 trace_context: Vec::new(),
                 refused: Some(wanted.clone()),
@@ -1375,7 +1379,7 @@ fn is_checked_on_moves<'a>(app: &App, rule: &'a Rule) -> Option<&'a Expr> {
             let first = roots.next();
             roots.all(|root| Some(root) == first).then_some(holds)
         }
-        RuleForm::Liveness { .. } => None,
+        RuleForm::Liveness { .. } | RuleForm::Policy { .. } => None,
     }
 }
 

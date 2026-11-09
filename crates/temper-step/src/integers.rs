@@ -154,19 +154,5 @@ pub fn divide(one: &Int, two: &Int) -> Result<Option<(Int, Int)>, InputError> {
 
 /// The number in decimal, for the library's format function.
 pub fn decimal(one: &Int) -> String {
-    let ten = b'9'.wrapping_sub(b'0').wrapping_add(1);
-    let mut digits = Vec::new();
-    let mut left = one.magnitude().to_vec();
-    while !left.is_empty() {
-        let (quotient, remainder) = divide_magnitudes(&left, &[ten]);
-        digits.push(char::from(b'0'.wrapping_add(remainder.first().copied().unwrap_or(0))));
-        left = quotient;
-    }
-    if digits.is_empty() {
-        digits.push('0');
-    }
-    if one.is_negative() {
-        digits.push('-');
-    }
-    digits.into_iter().rev().collect()
+    one.to_decimal()
 }
