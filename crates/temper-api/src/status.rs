@@ -159,9 +159,11 @@ fn listed<T>(
     };
     lines
         .iter()
-        .map(|line| match line {
-            Value::Record(fields) => each(fields),
-            _ => None,
+        .map(|line| {
+            let Value::Record(fields) = line else {
+                return None;
+            };
+            each(fields)
         })
         .collect()
 }
@@ -171,10 +173,10 @@ fn value_of<'a>(fields: &'a SortedMap<Name, Value>, word: &str) -> Option<&'a Va
 }
 
 fn text_in(fields: &SortedMap<Name, Value>, word: &str) -> Option<String> {
-    match value_of(fields, word)? {
-        Value::Text(text) => Some(text.to_string()),
-        _ => None,
-    }
+    let Value::Text(text) = value_of(fields, word)? else {
+        return None;
+    };
+    Some(text.to_string())
 }
 
 /// The tenants' logs, then the node.
