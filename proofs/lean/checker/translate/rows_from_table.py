@@ -87,7 +87,7 @@ def rust_strings(text):
 
 def read_rows(table_path):
     text = Path(table_path).read_text()
-    body = text[text.index("pub const RULES"):text.index("/// The row of this name.")]
+    body = text[text.index("pub const RULES"):text.index("/// What the rows say, one line each")]
     rows = []
     for m in re.finditer(r"\b(rewrite|schema|from_premise|computed)\(", body):
         depth, i = 1, m.end()
