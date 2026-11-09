@@ -75,12 +75,14 @@ pub(in crate::commit) struct Pending {
 impl Pending {
     /// The bare name of the actor a message goes to. Its id names it.
     fn receiver(&self) -> Option<&str> {
-        match &self.follow_on {
-            Planned::Message {
-                to: Value::Id { id, .. },
-                ..
-            } => Some(id.as_str()),
-            _ => None,
+        if let Planned::Message {
+            to: Value::Id { id, .. },
+            ..
+        } = &self.follow_on
+        {
+            Some(id.as_str())
+        } else {
+            None
         }
     }
 
@@ -356,9 +358,10 @@ impl MoveMachine {
         let Planned::Intent { action, on, input } = &intent.follow_on else {
             return Err(MachineError(String::from("only an intent runs as an intent")));
         };
-        let record = match on {
-            Some((_, Value::Id { id, .. })) => id.clone(),
-            _ => intent.record.clone(),
+        let record = if let Some((_, Value::Id { id, .. })) = on {
+            id.clone()
+        } else {
+            intent.record.clone()
         };
         let request = intent.move_of(action.clone(), record, input);
         let origin = Origin {
