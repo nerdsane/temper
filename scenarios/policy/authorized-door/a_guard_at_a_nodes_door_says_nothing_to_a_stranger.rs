@@ -20,6 +20,8 @@ use temper_step::TransitionTable;
 
 const SENTENCE: &str = "the gate is shut";
 const ASKS_FROM: u64 = 1;
+/// How many times a caller asks a door whose listing keeps failing, under faults that end.
+const DOOR_ASKS: usize = 16;
 
 /// A person may ask for `NoteGated`, a first move whose guard never holds.
 fn gated() -> App {
@@ -93,17 +95,25 @@ fn told(
     key: &str,
     door: bool,
 ) -> Result<Option<RefusedBy>, Failure> {
-    heard.ended = None;
     let body = move_body("NoteGated", actor, kind, key);
-    if door {
-        sim.call(ASKS_FROM, actor, &body, heard)?;
-    } else {
-        sim.send(ASKS_FROM, actor, &body, heard)?;
-    }
-    sim.drive(heard, |_| true, |_| false)?;
-    if heard.ended.is_none() {
-        let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
-        sim.pass(PAST_ANY_LEASE_MS, &up, heard)?;
+    // A caller told there was no connection at a node's door, by a fault the seed drew on its listing or a node that died
+    // with it out, asks again as any caller may: nothing ran.
+    for asked in 1..=DOOR_ASKS {
+        heard.ended = None;
+        if door {
+            sim.call(ASKS_FROM, actor, &body, heard)?;
+        } else {
+            sim.send(ASKS_FROM, actor, &body, heard)?;
+        }
+        sim.drive(heard, |_| true, |_| false)?;
+        if heard.ended.is_none() {
+            let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
+            sim.pass(PAST_ANY_LEASE_MS, &up, heard)?;
+        }
+        let no_connection = heard.ended.as_ref().is_some_and(Event::found_no_connection);
+        if !door || asked == DOOR_ASKS || sim.listings_fail() || !no_connection {
+            break;
+        }
     }
     Ok(heard
         .ended

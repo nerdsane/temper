@@ -17,6 +17,8 @@ use temper_sim::{Event, Failure, NodeView, Request, Scenario, Schedule, Sim, Wor
 
 /// The node a script asks from.
 const ASKS_FROM: u64 = 1;
+/// How many times a caller asks a door whose listing keeps failing, under faults that end.
+const DOOR_ASKS: usize = 16;
 
 /// The rule of every scenario here, and what the last call came to.
 #[derive(Debug)]
@@ -40,7 +42,9 @@ impl Scenario for Heard {
     }
 }
 
-/// One call through a node's door, as a caller's goes, and what it was answered.
+/// One call through a node's door, as a caller's goes, and what it was answered. A caller told there was no connection,
+/// by a fault the seed drew on the door's listing or a node that died with its listing out, asks again as any caller may:
+/// nothing ran.
 fn through_the_door(
     sim: &mut Sim<Notes>,
     heard: &mut Heard,
@@ -48,17 +52,25 @@ fn through_the_door(
     actor: &str,
     body: &[u8],
 ) -> Result<Vec<u8>, Failure> {
-    heard.ended = None;
-    sim.call(ASKS_FROM, actor, body, heard)?;
-    sim.drive(heard, |_| true, |_| false)?;
-    if heard.ended.is_none() {
-        let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
-        sim.pass(PAST_ANY_LEASE_MS, &up, heard)?;
+    for _ in 0..DOOR_ASKS {
+        heard.ended = None;
+        sim.call(ASKS_FROM, actor, body, heard)?;
+        sim.drive(heard, |_| true, |_| false)?;
+        if heard.ended.is_none() {
+            let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
+            sim.pass(PAST_ANY_LEASE_MS, &up, heard)?;
+        }
+        match heard.ended.take() {
+            Some(Event::Answered { reply, .. }) => return Ok(reply),
+            Some(event) if event.found_no_connection() && !sim.listings_fail() => {}
+            other => return Err(stopped(sim, seed, format!("{actor} was asked and ended in {other:?}"))),
+        }
     }
-    match heard.ended.take() {
-        Some(Event::Answered { reply, .. }) => Ok(reply),
-        other => Err(stopped(sim, seed, format!("{actor} was asked and ended in {other:?}"))),
-    }
+    Err(stopped(
+        sim,
+        seed,
+        format!("{actor} was asked through the door {DOOR_ASKS} times and no listing ended"),
+    ))
 }
 
 fn ask(
