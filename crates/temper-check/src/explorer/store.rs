@@ -157,6 +157,20 @@ impl StateStore {
 
 impl StateStore {
     /// How many states it holds.
+    /// A store with nothing in it.
+    pub(super) fn empty() -> Self /*@ named store @*/
+    /*@
+        ensures
+            store.held() == 0,
+            store.well(),
+    @*/ {
+        Self {
+            bytes: Vec::new(),
+            entries: Vec::new(),
+            table: Vec::new(),
+        }
+    }
+
     pub fn len(&self) -> u32 /*@ named count @*/
     /*@ ensures count == (if self.held() <= u32::MAX { self.held() as int } else { u32::MAX as int }), @*/ {
         u32::try_from(self.entries.len()).ok().unwrap_or(u32::MAX)
