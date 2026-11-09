@@ -275,6 +275,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator.
 - **Fixed:** in the push that holds this line: `quiet` replaces what has stopped again after that time passes, as `deploy-one-node`'s simulator does.
 
+## 34. An image read in one run changed what the next run wrote to disk
+
+- **Scenario:** none of v2's: each of its scenarios runs in a process of its own. temperd's own `a_seed_reproduces_the_same_run` and `a_saved_schedule_replays_exactly_after_a_json_round_trip`, and the same pair for the execution, messaging and timer storms, under `vendor/temperd/scripts/run_tests.py`.
+- **Found at:** a9623912, by an audit of temperd's own tests.
+- **Wrong:** the memo of images read, added to make a sweep cheaper, outlived its run. A second run of a seed in one process, or a replay of it, wrote other bytes to its disks. Its trace and its notices were the same, so nothing that compares those saw it. The likely reason is that a read through a database draws on SQLite's one random generator, so a run that found an image already read drew less and wrote other salts. A new run forgetting the memo is the only change that made all eight pass.
+- **Where:** the simulator, in the harness.
+- **Fixed:** 50f08cb0.
+
 # Not sorted
 
 ## Not sure

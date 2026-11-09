@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
 from pathlib import Path
+import resource
 import subprocess
 import sys
 import threading
@@ -81,6 +82,10 @@ def doc_tests(crates):
 
 
 def main():
+    # A loaded actor holds about 7 files, and one test loads a thousand. A shell's usual soft limit of 1,024
+    # fails it for a reason of the machine's, so each test runs with as many as this machine allows.
+    _, most = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (most, most))
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("-p", dest="crates", action="append")
     # Inside a gate, gate_jobs decides how many run at once.
