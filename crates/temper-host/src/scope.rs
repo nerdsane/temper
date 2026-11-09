@@ -16,6 +16,15 @@ pub fn running_scope(ctx: &Ctx) -> Result<RunningScope, InputError> {
     mint_running(ctx.actor())
 }
 
+/// The name the runtime holds `to` under, for a bare name written by what this handle runs. An actor's sits
+/// under its app and a platform log's under its tenant, so no name it writes takes it out of there.
+pub(crate) fn name_under(scope: &RunningScope, to: &str) -> String {
+    match scope {
+        RunningScope::Actor(actor) => format!("{}{to}", actor.app().app_key_prefix()),
+        RunningScope::PlatformLog(tenant) => format!("{}{to}", tenant.tenant_key_prefix()),
+    }
+}
+
 /// What everything a tenant keeps in the bucket sits under.
 pub fn tenant_bucket_prefix(tenant: &ScopeHandle<TenantScope>) -> String {
     actor_prefix(&tenant.tenant_key_prefix())

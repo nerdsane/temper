@@ -7,7 +7,8 @@
 //!   credentials, whatever features are on;
 //! - an issuer's crate is a program;
 //! - no name in a kernel crate says it makes a credential, signs, or holds a key to sign with, and no
-//!   type is named as what issues them, and a string that reads as one name counts as that name;
+//!   type, module or file is named as what issues them (`SimpleIssuer`, `mod builtin_issuer`,
+//!   `default_issuer.rs`), and a string that reads as one name counts as that name;
 //! - no function hands back a credential unless the type says it was read, and none that says it mints
 //!   hands back only text or bytes, as a credential is, unless it is a link value;
 //! - no function whose name says a credential or a token, or that it signs someone in or what they are
@@ -29,15 +30,23 @@
 //!   a secret the kernel holds is issuing with no signing library. A digest that is no credential, as a
 //!   principal id is (S-AUTH-01), takes a keyed hash: an HMAC fails here whatever it is for, and
 //!   `blake3::keyed_hash` does not;
+//! - no function, on any path, draws a value at random under a name that can only mean what a caller
+//!   presents, or an issuer's key: `let api_key = random_bytes(32)`, `Enrolled { api_token: hex(&nonce.0) }`.
+//!   A nonce counts, since that is how randomness reaches the kernel from the shell (section 0), unless
+//!   what it goes to seals, and a link value is the one such value the kernel may draw (S-POLICY-11);
 //! - no function that runs at boot, or that one of those calls by name in any file of the kernel's
 //!   crates, however many calls away, directly, through a path or on a value, names a credential or
 //!   makes a new key, since a start never mints either (S-CLUSTER-02). A call on a value can be any
 //!   type's, so it counts when one kernel function alone has that name. A call on a type parameter can be
 //!   any type's too, and it follows every function of that name, as `activate`'s `M::machine()` must reach
 //!   `MachineFrom`'s. Boot is the runtime's `activate`,
-//!   the seam's `start` and what is named for it. `main` also reaches what serves requests, so what it
-//!   calls itself counts and the walk goes no further. A new key is also a name for a key or secret,
-//!   bound or passed by `&mut`, in a statement that names randomness;
+//!   the seam's `start` and what is named for it, by its name or where it is defined. `main` also reaches
+//!   what serves requests, so what it calls itself counts and the walk goes no further. A new key is also
+//!   a name for a key or secret, bound, passed by `&mut` or given as a string, in a statement that names
+//!   randomness, and what a key table is told to make: `self.key_table.make(..)` and `fn init_platform_key`;
+//! - no function that records the platform issuer, or that one of those calls as boot's walk does, makes
+//!   a new key, since that move creates none (S-CLUSTER-02). It is one journaled move in the cluster's
+//!   platform log, so it can run through a kernel-run actor's handler, where the walk from boot does not go;
 //! - no file in a kernel crate holds a private key, no constant named for a key or a credential holds
 //!   the bytes of one, however its name says they are written out, and no constant, binding or function
 //!   whose name can only mean a credential holds any literal at all;
@@ -306,14 +315,37 @@ const HELD_CREDENTIALS: [(&[&str], &[&str]); 3] = [
         &["pass", "passes"],
     ),
 ];
-/// What a type's name says before `Issuer` when it is the kernel's own issuer, the words for a
-/// credential aside. `PlatformIssuer` and `TenantIssuer` name what the kernel verifies against.
-const OWN_ISSUER: [&str; 5] = ["builtin", "default", "embedded", "internal", "local"];
+/// What a type's, a module's or a file's name says with `Issuer` when it is the kernel's own issuer, the
+/// words for a credential aside. `PlatformIssuer` and `TenantIssuer` name what the kernel verifies against.
+const OWN_ISSUER: [&str; 12] = [
+    "basic", "builtin", "bundled", "default", "dev", "embedded", "internal", "kernel", "local", "simple", "small",
+    "static",
+];
 const KEY_WORDS: [&str; 4] = ["jwk", "jwks", "key", "keys"];
-/// Beside a key, these say it is new. A start reads store keys, so `make_key` says nothing there.
-const NEW_KEY_WORDS: [&str; 5] = ["create", "fresh", "gen", "generate", "random"];
+/// Beside a key, these say it is new. A start reads store keys, so `make_key` says nothing there, and
+/// `unwrap_key` is no `wrap_key`.
+const NEW_KEY_WORDS: [&str; 10] = [
+    "create",
+    "fresh",
+    "gen",
+    "generate",
+    "init",
+    "initialize",
+    "provision",
+    "random",
+    "rotate",
+    "wrap",
+];
+/// A key table's own word for storing a new key, which says it past what it is called on: `key_table.make`.
+const KEY_MADE: [&str; 2] = ["make", "mk"];
 /// What a constant's name ends in when it says it holds a key, beside what can only be a credential.
-const HELD_KEY_WORDS: [&str; 8] = ["key", "keys", "pass", "secret", "secrets", "seed", "token", "tokens"];
+const HELD_KEY_WORDS: [&str; 10] = [
+    "jwk", "jwks", "key", "keys", "pass", "secret", "secrets", "seed", "token", "tokens",
+];
+/// A nonce is what the shell's randomness comes as (section 0), and what it goes to when it only makes one
+/// sealing unlike another.
+const NONCES: [&str; 2] = ["nonce", "nonces"];
+const SEALING: [&str; 4] = ["seal", "seals", "wrap", "wraps"];
 /// How a constant's name can say its value is written out, past what it holds: `PLATFORM_KEY_HEX`. All
 /// but `bytes` can only be a value's: `GRANT_KEY_BYTES` can be a store's key.
 const ENCODINGS: [&str; 6] = ["b64", "base64", "bytes", "der", "hex", "pem"];
@@ -532,20 +564,23 @@ fn broken_rules() -> Result<(Vec<String>, usize)> {
         .flat_map(|(_, place, _, tokens)| functions(tokens, place))
         .collect();
     let boot_calls = calls_at_boot(&all_functions);
+    let recording_calls = calls_from(&all_functions, Function::records_the_platform_issuer);
     for (shown, place, in_door, tokens) in &code_files {
-        for (name, why) in names_that_issue(tokens, place, *in_door, &boot_calls) {
+        for (name, why) in names_that_issue(tokens, place, *in_door, &boot_calls, &recording_calls) {
             broken.push(format!("{shown}: {name} {why}"));
         }
     }
     Ok((broken, read))
 }
 
-/// A PEM block of any kind, a private JSON Web Key, or a file of a kind made to hold one.
+/// A PEM block of any kind, a private JSON Web Key, or a file of a kind made to hold one. An ordinary
+/// Rust string escapes a key's quotes, where a raw string or a `.json` file does not.
 fn holds_a_private_key(path: &Path, text: &str) -> bool {
     let kind = path.extension().unwrap_or_default().to_string_lossy();
+    let unescaped = text.replace("\\\"", "\"");
     KEY_FILES.contains(&kind.as_ref())
         || (text.contains("-----BEGIN") && text.contains("PRIVATE KEY"))
-        || (text.contains("\"kty\"") && text.contains("\"d\""))
+        || (unescaped.contains("\"kty\"") && unescaped.contains("\"d\""))
 }
 
 /// What makes rustc read a file the crate's own directory need not hold.
@@ -997,6 +1032,15 @@ fn is_an_issuer_type(token: &str) -> bool {
         && (says_a_credential(before) || any_of(before, &TOKENS) || any_of(before, &OWN_ISSUER))
 }
 
+/// Do these words, read as a module's name or a file's path, say what `is_an_issuer_type` does of a type:
+/// `default_issuer`, `issuer/builtin` or `token_issuer`? `issuer_binding` holds what the kernel verifies
+/// against, and `issuer` alone only names it.
+fn says_its_own_issuer(said: &[String]) -> bool {
+    any_of(said, &ISSUER_WORDS)
+        && !any_of(said, &ISSUER_RECORDS)
+        && (says_a_credential(said) || any_of(said, &TOKENS) || any_of(said, &OWN_ISSUER))
+}
+
 /// What a type is, is its last word: `Credential` and `AccessToken` are one, and `CredentialError` and
 /// `TokenKind` are not. `VerifiedCredential` says it was read.
 fn is_a_made_credential(type_name: &str) -> bool {
@@ -1055,10 +1099,20 @@ fn says_randomness(name: &str) -> bool {
     let is_random = |word: &String| {
         word.starts_with("rand")
             || word.ends_with("rng")
+            || NONCES.contains(&word.as_str())
             || matches!(word.as_str(), "entropy" | "generate" | "getrandom" | "uuid")
     };
     // `gen_bytes` makes one, and `next_gen` counts.
     !is_literal(name) && (said.first().is_some_and(|first| first == "gen") || said.iter().any(is_random))
+}
+
+/// Do these tokens draw on randomness? A nonce handed to what seals only makes one sealing unlike another,
+/// so `secret: seal(&key, &nonce, bound, plain)` holds what it was given.
+fn draws_randomness(tokens: &[String]) -> bool {
+    let seals = tokens.iter().any(|token| any_of(&words(token), &SEALING));
+    tokens
+        .iter()
+        .any(|token| says_randomness(token) && !(seals && any_of(&words(token), &NONCES)))
 }
 
 /// What a body binds a value to: `let key = ..`, `let key: [u8; 32] = ..`, `key = ..` or a field's
@@ -1105,21 +1159,32 @@ fn bindings(body: &[String]) -> Vec<(Vec<String>, &[String])> {
     found
 }
 
-/// Does this body make a new key: a binding named for a key or secret whose value names randomness, or
-/// such a name passed by `&mut` in a statement that does? `let key = ctx.random_bytes(32)` and
-/// `rng.fill(&mut key)`, where `let key = b"root"` and `txn.get(&mut key)` read a store.
-fn makes_a_key(body: &[String]) -> bool {
+/// Does this body draw a value at random under a name these words pass: a binding whose value names
+/// randomness, or such a name passed by `&mut` or given as a string in a statement that does?
+/// `let key = ctx.random_bytes(32)`, `rng.fill(&mut key)` and `put("key", rng.next())`, where
+/// `let key = b"root"` and `txn.get(&mut key)` read a store.
+fn draws_at_random_as(body: &[String], names_it: &dyn Fn(&[String]) -> bool) -> bool {
     let bound = bindings(body)
         .into_iter()
-        .any(|(said, value)| names_a_key_or_secret(&said) && value.iter().any(|token| says_randomness(token)));
+        .any(|(said, value)| names_it(&said) && draws_randomness(value));
+    let given_as_a_string = body
+        .iter()
+        .enumerate()
+        .any(|(i, token)| is_literal(token) && names_it(&words(token)) && draws_randomness(statement_around(body, i)));
     bound
+        || given_as_a_string
         || (0..body.len().saturating_sub(2)).any(|i| {
             let is_filled = body[i] == "&" && body[i + 1] == "mut" && is_name(&body[i + 2]);
             let mut place = body[i + 2..].iter().take_while(|token| is_name(token) || *token == ".");
-            is_filled
-                && place.any(|name| names_a_key_or_secret(&words(name)))
-                && statement_around(body, i).iter().any(|token| says_randomness(token))
+            is_filled && place.any(|name| names_it(&words(name))) && draws_randomness(statement_around(body, i))
         })
+}
+
+/// Do these words say a key table is told to make a key: `KeyTable::make` and `self.keys.make(..)`, or
+/// `make` inside what says a key? `make_key` can build a store's key, and says it the other way round.
+fn says_a_key_is_made_in(said: &[String]) -> bool {
+    matches!(said, [before @ .., made]
+        if KEY_MADE.contains(&made.as_str()) && (any_of(before, &KEY_WORDS) || any_of(before, &["secret", "secrets"])))
 }
 
 /// The tokens of the statement around this one, whatever opens or closes a block.
@@ -1186,23 +1251,43 @@ fn holds_key_bytes(tokens: &[String], at: usize) -> bool {
 }
 
 /// Every call made on the way from what starts at boot, however many calls away, and those `main` makes
-/// itself. One on a value counts when one kernel function alone has that name, a declaration with no
-/// body being no second one: `self.platform.prepare(txn)` may be any type's where `prepare` is common.
-/// One on a type parameter is no value's, so it counts whatever else has that name (`body_names`).
+/// itself (`calls_from`). `main` also reaches what serves requests, so the walk stops there.
 fn calls_at_boot(functions: &[Function]) -> Vec<&Call> {
-    let mut named: HashMap<&str, usize> = HashMap::new();
+    let can_be_followed = can_be_followed(functions);
+    let of_main = functions
+        .iter()
+        .filter(|function| function.name == "main")
+        .flat_map(|function| &function.calls)
+        .filter(|call| can_be_followed(call));
+    calls_from(functions, Function::starts_at_boot)
+        .into_iter()
+        .chain(of_main)
+        .collect()
+}
+
+/// Which calls can be followed. One on a value counts when one kernel function alone has that name, a
+/// declaration with no body being no second one: `self.platform.prepare(txn)` may be any type's where
+/// `prepare` is common. One on a type parameter is no value's, so it counts whatever else has that name
+/// (`body_names`).
+fn can_be_followed(functions: &[Function]) -> impl Fn(&Call) -> bool {
+    let mut named: HashMap<String, usize> = HashMap::new();
     for function in functions.iter().filter(|function| !function.tokens.is_empty()) {
-        *named.entry(function.name.as_str()).or_default() += 1;
+        *named.entry(function.name.clone()).or_default() += 1;
     }
-    let can_be_followed = |call: &&Call| !call.on_value || named.get(call.name.as_str()) == Some(&1);
-    let mut reached: Vec<bool> = functions.iter().map(Function::starts_at_boot).collect();
+    move |call: &Call| !call.on_value || named.get(call.name.as_str()) == Some(&1)
+}
+
+/// Every call made on the way from the functions this picks out, however many calls away.
+fn calls_from(functions: &[Function], starts: fn(&Function) -> bool) -> Vec<&Call> {
+    let can_be_followed = can_be_followed(functions);
+    let mut reached: Vec<bool> = functions.iter().map(starts).collect();
     loop {
         let calls: Vec<&Call> = functions
             .iter()
             .zip(&reached)
             .filter(|(_, reached)| **reached)
             .flat_map(|(function, _)| &function.calls)
-            .filter(&can_be_followed)
+            .filter(|call| can_be_followed(call))
             .collect();
         let mut more = false;
         for (function, reached) in functions.iter().zip(&mut reached) {
@@ -1212,12 +1297,7 @@ fn calls_at_boot(functions: &[Function]) -> Vec<&Call> {
             }
         }
         if !more {
-            let of_main = functions
-                .iter()
-                .filter(|function| function.name == "main")
-                .flat_map(|function| &function.calls)
-                .filter(&can_be_followed);
-            return calls.into_iter().chain(of_main).collect();
+            return calls;
         }
     }
 }
@@ -1228,16 +1308,21 @@ fn names_that_issue(
     place: &str,
     in_door: bool,
     boot_calls: &[&Call],
+    recording_calls: &[&Call],
 ) -> BTreeMap<String, &'static str> {
     let may_sign = |said: &[String]| in_door && signs_a_call(said);
     let mut found = BTreeMap::new();
+    if says_its_own_issuer(&words(place)) {
+        found.insert("its file".to_string(), "is named as an issuer");
+    }
     for (i, token) in tokens.iter().enumerate().filter(|(_, token)| is_name(token)) {
         let next = tokens.get(i + 1).map_or("", String::as_str);
         let said = words(token);
         if signs(token, next) && !may_sign(&said) {
             found.insert(token.clone(), "signs, and the kernel can only verify");
         }
-        if is_an_issuer_type(token) {
+        let is_a_module = i.checked_sub(1).is_some_and(|before| tokens[before] == "mod");
+        if is_an_issuer_type(token) || (is_a_module && says_its_own_issuer(&said)) {
             found.insert(token.clone(), "is named as an issuer");
         }
         if matches!(token.as_str(), "const" | "static") && holds_key_bytes(tokens, i) {
@@ -1261,12 +1346,15 @@ fn names_that_issue(
     }
     for function in functions(tokens, place) {
         let called_at_boot = boot_calls.iter().any(|call| function.is_called_by(call));
+        let called_recording = recording_calls.iter().any(|call| function.is_called_by(call));
         // The door may sign what it sends. A key's bytes, or a new key at boot, count there as anywhere.
-        let why = function.holds_or_makes_a_key(called_at_boot).or_else(|| {
-            (!may_sign(&function.said_around()))
-                .then(|| function.breaks())
-                .flatten()
-        });
+        let why = function
+            .holds_or_makes_a_key(called_at_boot, called_recording)
+            .or_else(|| {
+                (!may_sign(&function.said_around()))
+                    .then(|| function.breaks())
+                    .flatten()
+            });
         if let Some(why) = why {
             found.entry(function.name).or_insert(why);
         }
@@ -1308,7 +1396,16 @@ impl Function {
         let name = words(&self.name);
         any_of(&name, &AT_BOOT)
             || any_of(&self.within, &AT_BOOT)
-            || AT_BOOT_PAIRS.iter().any(|(first, then)| follows(&name, first, then))
+            || AT_BOOT_PAIRS
+                .iter()
+                .any(|(first, then)| follows(&name, first, then) || follows(&self.within, first, then))
+    }
+
+    /// Does it record the platform issuer, in its name or where it is defined, a first start's one write
+    /// (S-CLUSTER-02)? `verify_against_platform_issuer` only reads what the kernel verifies against.
+    fn records_the_platform_issuer(&self) -> bool {
+        let said = [words(&self.name), self.within.clone()].concat();
+        any_of(&said, &["platform"]) && any_of(&said, &ISSUER_WORDS) && !self.only_reads()
     }
 
     /// Does what this calls, in any file of the kernel's crates and however many calls away, run at boot?
@@ -1347,9 +1444,10 @@ impl Function {
         any_of(said, &TOKENS) && !any_of(said, &OTHER_TOKENS) && !any_of(&self.within, &OTHER_TOKENS)
     }
 
-    /// Does it hold a key's or a credential's bytes in a literal, or, at boot, name a credential or make a
-    /// new key? The door's signing excuses neither.
-    fn holds_or_makes_a_key(&self, called_at_boot: bool) -> Option<&'static str> {
+    /// Does it hold a key's or a credential's bytes in a literal, draw at random what a caller presents,
+    /// or, at boot, name a credential or make a new key, or, recording the platform issuer, make a new key?
+    /// The door's signing excuses none of them.
+    fn holds_or_makes_a_key(&self, called_at_boot: bool, called_recording: bool) -> Option<&'static str> {
         let name = words(&self.name);
         // `fn default_secret() -> &'static str { "changeme" }` and `let secret = "changeme"`.
         let can_only_hold_one = |said: &[String]| {
@@ -1363,27 +1461,55 @@ impl Function {
         if binds_a_literal || (can_only_hold_one(&name) && is_only_a_literal(&self.tokens)) {
             return Some("holds the bytes of a key or a credential");
         }
-        // `fn on_boot() { let credential = .. }` and `fn generate_key_at_boot()`: nothing at boot has a
-        // reason to name one, or a new key.
-        let at_boot = called_at_boot || self.is_named_for_boot() || BOOT_BY_ITSELF.contains(&self.name.as_str());
-        let names_one = |body_name: &String| {
+        // `fn register_agent() { let api_key = random_bytes(32) }` and `Enrolled { api_token: hex(&nonce.0) }`,
+        // on any path: what the kernel draws under such a name, it issues. `let link_value = random_bytes(32)`
+        // is the one it may (S-POLICY-11). An issuer's key can be what it verifies against, so that name alone
+        // says nothing, and drawn at random it is no key the kernel was told of.
+        let is_what_a_caller_presents = |said: &[String]| {
+            let is_presented = can_only_hold_one(said)
+                || says_signed_in(said)
+                || any_of(said, &PASSES)
+                || (any_of(said, &ISSUER_WORDS) && names_a_key_or_secret(said));
+            is_presented && !is_about_a_link_value(said) && !said.iter().any(|word| reads(word))
+        };
+        if draws_at_random_as(&self.tokens, &is_what_a_caller_presents) {
+            return Some("draws a credential at random, and the kernel can only verify");
+        }
+        // `new_key` says it is new, where `StoreKey::new` is a store's.
+        let names_a_new_key = |body_name: &String| {
             let body_name = words(body_name);
-            let is_a_token = self.says_a_token(&body_name);
             let holds_a_secret = any_of(&body_name, &KEY_WORDS) || any_of(&body_name, &["secret", "secrets"]);
-            // `new_key` says it is new, where `StoreKey::new` is a store's.
             let says_new_first = body_name
                 .iter()
                 .position(|word| word == "new")
                 .is_some_and(|new| names_a_key_or_secret(&body_name[new..]));
             let is_a_new_key = any_of(&body_name, &["keygen"])
                 || (holds_a_secret && any_of(&body_name, &NEW_KEY_WORDS))
+                || says_a_key_is_made_in(&body_name)
                 || says_new_first;
-            let is_one = says_a_credential(&body_name) || is_a_token || is_a_new_key;
-            is_one && !body_name.iter().any(|word| reads(word))
+            is_a_new_key && !body_name.iter().any(|word| reads(word))
         };
-        // A name can say it only reads, and what it binds to randomness says otherwise.
+        // `fn on_boot() { let credential = .. }` and `fn generate_key_at_boot()`: nothing at boot has a
+        // reason to name one, or a new key.
+        let at_boot = called_at_boot || self.is_named_for_boot() || BOOT_BY_ITSELF.contains(&self.name.as_str());
+        let names_one = |body_name: &String| {
+            let said = words(body_name);
+            let is_one = says_a_credential(&said) || self.says_a_token(&said);
+            (is_one && !said.iter().any(|word| reads(word))) || names_a_new_key(body_name)
+        };
+        // A name can say it only reads, and what it binds to randomness says otherwise. `KeyTable::make`
+        // is one wherever the walk gets to it, on a value of any name.
+        let makes_a_key_where_it_is = says_a_key_is_made_in(&[self.within.clone(), name].concat());
+        let names_a_new_one = !self.only_reads()
+            && (makes_a_key_where_it_is || names_a_new_key(&self.name) || self.body.iter().any(names_a_new_key));
+        let makes_a_new_key = names_a_new_one || draws_at_random_as(&self.tokens, &names_a_key_or_secret);
         let names_at_boot = !self.only_reads() && (names_one(&self.name) || self.body.iter().any(names_one));
-        (at_boot && (makes_a_key(&self.tokens) || names_at_boot)).then_some("makes a credential or key at boot")
+        if at_boot && (makes_a_new_key || names_at_boot) {
+            return Some("makes a credential or key at boot");
+        }
+        // Recording the platform issuer names one, and makes no credential and no key (S-CLUSTER-02).
+        ((called_recording || self.records_the_platform_issuer()) && makes_a_new_key)
+            .then_some("makes a key while recording the platform issuer, which creates none")
     }
 
     fn breaks(&self) -> Option<&'static str> {

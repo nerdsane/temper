@@ -48,7 +48,8 @@ pub trait Txn {
     /// At most `most` rows under `prefix`, from `start` on, in key order, so a page costs what it
     /// returns.
     fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError>;
-    /// A message to another actor, leaving with this transaction's changes or not at all.
+    /// A message to another actor, leaving with this transaction's changes or not at all. `to` is a bare name,
+    /// which the host sends under this machine's own scope.
     fn send(&mut self, to: &str, id: u64, body: Vec<u8>);
     /// Run `name` at `deadline_ms`, replacing any timer of that name. A failed run may retry
     /// `retries` times.
