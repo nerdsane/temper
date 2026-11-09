@@ -48,7 +48,8 @@ make_people() {
         $tok sign "$base/keys/operator.pem" k1 "$operator" platform operator >"$base/keys/platform.token"
         $tok sign "$base/keys/site.pem" k1 "$site" shop subject-owner >"$base/keys/owner.token"
         $tok sign "$base/keys/site.pem" k1 "$site" shop subject-mech >"$base/keys/mech.token"
-        $tok sign "$base/keys/site.pem" k1 "$site" shop subject-owner shop-agent >"$base/keys/agent.token")
+        $tok sign "$base/keys/site.pem" k1 "$site" shop subject-owner shop-agent >"$base/keys/agent.token"
+        "$root/tools/first-run/node-keys.sh" "$base/keys")
     site=https://site.shop.invalid/
 }
 start_node() { # [--app ...]. An operator's retry: under this load the bucket's start probe can lose its deadline, and the node stops.
@@ -56,7 +57,9 @@ start_node() { # [--app ...]. An operator's retry: under this load the bucket's 
     for attempt in 1 2 3 4 5; do
         "$built/temper-serve" --listen ":$port" --bucket-endpoint "$endpoint" --bucket run \
             --bucket-keys "$base/keys/bucket" --node 1 --data "$base/data" --root-key "$base/keys/root" \
-            --platform-issuer "$base/keys/operator-issuer" "$@" >>"$base/out/node.log" 2>&1 &
+            --platform-issuer "$base/keys/operator-issuer" --messaging ":$((port + 1))" \
+            --node-authority "$base/keys/node-authority.pem" --node-certificate "$base/keys/node.pem" \
+            --node-key "$base/keys/node-key.pem" "$@" >>"$base/out/node.log" 2>&1 &
         pid=$!
         t=$(now)
         lives=$((${lives:-0} + 1))
