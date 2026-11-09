@@ -2,8 +2,8 @@
 //! `set_timer` a call reaches, so clippy resolves each call in every target of the crates a timer could live in,
 //! whatever it is imported as, under the settings this writes for itself.
 //!
-//! - The seam's set and cancel: only the lines of the machine's file that follow a commit's own follow-ons, the one
-//!   that puts a row back at the due time its log holds, and the one that wakes an actor for its pending work.
+//! - The seam's set and cancel: only the lines of the machine's file that follow a commit's own follow-ons, and
+//!   the one that puts a row back at the due time its log holds.
 //! - The runtime's set and cancel: only the host's one mapping of the seam.
 //! - No timer in memory: nothing in these crates sleeps, starts a thread or spawns a task, so nothing can wait for
 //!   a time and then dispatch. The machine's fields are the fixtures' to hold, and the host keeps nothing but the
@@ -42,13 +42,11 @@ const WAITS: [&str; 6] = [
 const MACHINE_FILE: &str = "crates/temper-kernel/src/commit.rs";
 const HOST_FILE: &str = "crates/temper-host/src/lib.rs";
 /// The lines that may set or cancel a seam timer, wherever in that file they stand: the two that follow a commit's
-/// own `timer_changes`, the one that puts a row back at the due time its log holds, and the one that wakes an actor for
-/// the work its log holds pending, which is no timer of the IR's and is the machine's own (S-WORK-01).
-const MACHINE_LINES: [&str; 4] = [
+/// own `timer_changes`, and the one that puts a row back at the due time its log holds.
+const MACHINE_LINES: [&str; 3] = [
     "txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;",
     "TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,",
     "return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());",
-    "txn.set_timer(WAKE_TIMER, deadline_ms, &[], fire_retries())",
 ];
 const HOST_LINES: [&str; 2] = [
     ".set_timer(name, deadline_ms, payload, retries)",

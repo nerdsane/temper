@@ -13,3 +13,7 @@ scenario=a_quint_counter_runs_under_faults seed=1 commit=3f412a5f73b72150bb877ec
 scenario=a_quint_registry_runs_under_faults seed=1 commit=3f412a5f73b72150bb877ec6c5d7e8e983a3b73a assertion=transition 88: repository-1: repoint was refused for CouldNotRun { why: "a node does not serve what it holds yet" } on the log at None, and the step says otherwise
 scenario=a_quint_shop_runs_under_faults seed=1 commit=3f412a5f73b72150bb877ec6c5d7e8e983a3b73a assertion=transition 114: customer-2: join was refused for CouldNotRun { why: "a node does not serve what it holds yet" } on the log at None, and the step says otherwise
 scenario=a_quint_fuse_past_any_deadline_gives_up seed=1 commit=3f412a5f73b72150bb877ec6c5d7e8e983a3b73a assertion=transition 74: scripted-fuse: light was refused for CouldNotRun { why: "a node does not serve what it holds yet" } on the log at None, and the step says otherwise
+
+The registry's own file changed for its floor, so it took a new red at the commit below, the machine put back to unfinished for that run, and the second commit after it puts the machine back.
+
+scenario=a_quint_registry_runs_under_faults seed=1 commit=2c79803c70e64315ef6bc45db8e1c9587c8dc192 assertion=transition 90: repository-1: repoint was refused for CouldNotRun { why: "a node does not serve what it holds yet" } on the log at None, and the step says otherwise
