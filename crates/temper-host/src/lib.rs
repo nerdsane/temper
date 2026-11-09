@@ -6,8 +6,9 @@ pub mod door;
 pub mod node;
 pub mod scope;
 
-use core::future::poll_fn;
-use core::task::Poll;
+use core::future::Future;
+use core::pin::Pin;
+use core::task::{Context, Poll};
 
 use temper_ir::limits::{OVERDUE_FROM, OVERDUE_RATE_SPAN};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Row, Txn};
@@ -182,6 +183,27 @@ impl Txn for HandlerTxn<'_> {
     }
 }
 
+/// What a start hook waits on: its machine knows what it serves under, or the node wakes it once what it waits for is
+/// there. A future of its own, so that what its wait calls is plain to the compiler: one machine's `can_serve` and the
+/// node's board.
+struct UntilItCanServe<'w, 'c, M: ActorMachine> {
+    machine: &'w mut M,
+    txn: &'w mut HandlerTxn<'c>,
+}
+
+impl<M: ActorMachine> Future for UntilItCanServe<'_, '_, M> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, waiting: &mut Context<'_>) -> Poll<()> {
+        let this = self.get_mut();
+        if this.machine.can_serve(this.txn) {
+            return Poll::Ready(());
+        }
+        board_of(this.txn).wake_me(waiting.waker());
+        Poll::Pending
+    }
+}
+
 /// What this life of the node keeps, reached through a move's transaction.
 fn board_of<'a>(txn: &'a HandlerTxn<'_>) -> &'a NodeBoard {
     txn.ctx.board()
@@ -287,13 +309,10 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         machine.runs_in(txn.scope.clone()).map_err(|e| e.0)?;
         told_what_it_serves(&mut machine, given, &txn.scope);
         // The node wakes this once what it waits for is there. Past the runtime's limit on a hook, it gives up.
-        poll_fn(|waiting| {
-            if machine.can_serve(&mut txn) {
-                return Poll::Ready(());
-            }
-            board_of(&txn).wake_me(waiting.waker());
-            Poll::Pending
-        })
+        UntilItCanServe {
+            machine: &mut machine,
+            txn: &mut txn,
+        }
         .await;
         following_the_pointer(&mut machine, given, &txn).map_err(|e| e.0)?;
         if let Ok(running) = &txn.scope {
