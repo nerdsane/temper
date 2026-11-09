@@ -415,11 +415,12 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 63. A timer's fire the policy refused was admitted, and left its record unmoved with no word anywhere
 
-- **Scenario:** none yet. The simulator can reach it: an app whose timer fires a move its armer isn't permitted.
+- **Scenario:** `a_fire_its_armer_may_not_make_is_no_bundle` seed 1, red at 9a32f8fef on the branch `work/finding-63`: the real gate admits an invoice app that lets an agent raise one and only a person, or only the platform, make it fall due.
 - **Found at:** 58fe5099, used as a user, `docs/used-as-a-user/user-big-app.md`.
 - **Wrong:** an invoice's `raise_it` arms `terms_end`, which fires `fall_due`, and the policy let a person make `raise_it` but not `fall_due`. Admission admitted it. At its time the fire acted as its armer, as S-AUTH-07 says, and was refused: the record's position went from 0 to 1, its status stayed `Raised`, `$history` showed one move, and the node's log said nothing. S-AUTH-06 says admission proves every follow-on is permitted for whom it acts as, and rejects a bundle where one is refused, and that a refused fire gets its own denial event linked to its cause. `promises/routes.txt` has S-AUTH-06 as `proven`, from a model of what that proof must say; `docs/MODELS.md` says no check covers it, and admission has no such step. With `fall_due` permitted to a person, the timer moved it at 3000 ms exactly.
 - **Where:** our code: admission, `crates/temper-admission` and `temper_check::gate`'s steps; and the read routes, which show no refused fire.
-- **Fixed:** open.
+- **What should happen:** refused at admission. S-AUTH-06 says admission proves every follow-on that runs inside the app is permitted for the identity it acts as, "and rejects the bundle when a case is refused or undecided", and S-AUTH-07 says a fire acts as its armer and no app's follow-on ever acts as the platform. At fire time it still meets the door, and a refusal there is journaled, which the commit row does today; S-AUTH-06's own denial event, and a refused fire on a read route, aren't built.
+- **Fixed:** held on `work/finding-63`. The fix is one step of the gate beside the raising proof, `loader_checks/follow_ons.rs`: whoever a permit lets make a move must be permitted each follow-on it runs, with no condition and no forbid that could reach them, or the bundle is refused. It refuses the three bundles in `checks/authoring-pilot/apps/`, each of which permits its timer's fire to `CallerPlatform` alone, and `checks/83-authoring-pilot` holds that they are admitted. They have this finding's bug: under S-AUTH-07 none of their timers' fires would ever move. Whether those bundles change, which changes what the pilot's sessions wrote, is Sesh's.
 
 ## 64. Admission refused every bundle again: the checker's table moved and the key did not
 
