@@ -149,7 +149,8 @@ impl InputSchema {
         server: &ServerValues,
     ) -> Result<CheckedInput, InputRefusal> {
         let left_out: Vec<Option<Value>> = self.keys.iter().map(|key| key.ty.left_out_value()).collect();
-        self.read_request(request, server, &left_out, &DepthLeft::whole(RECURSION))
+        let values = self.read_request(request, server, &left_out, &DepthLeft::whole(RECURSION))?;
+        Ok(CheckedInput { values })
     }
 }
 
@@ -410,7 +411,7 @@ impl InputSchema {
         server: &ServerValues,
         left_out: &[Option<Value>],
         depth: &Below,
-    ) -> Result<CheckedInput, InputRefusal> /*~ named read ~*/
+    ) -> Result<BTreeMap<Name, Value>, InputRefusal> /*~ named read ~*/
     /*~
         requires
             values_are_ordered(),
@@ -418,7 +419,7 @@ impl InputSchema {
             one_name_each(self.keys@),
             left_out@.len() == self.keys@.len(),
         ensures
-            read matches Ok(read) ==> read_closed(self.keys@, left_out@, request@, *server, depth.levels(), read.values@),
+            read matches Ok(read) ==> read_closed(self.keys@, left_out@, request@, *server, depth.levels(), read@),
     ~*/ {
         /*~ let ghost levels = depth.levels(); ~*/
         let mut values: BTreeMap<Name, Value> = BTreeMap::new();
@@ -716,7 +717,7 @@ impl InputSchema {
             }
         }
         ~*/
-        Ok(CheckedInput { values })
+        Ok(values)
     }
 }
 

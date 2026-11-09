@@ -4,7 +4,7 @@ bf438c0e25ab62be101dfda9b5c985402fef783667a0d8e679f927b854a35208  crates/temper-
 de03d530d01a6ee47aaf5391e8b729d4a69953ac591ef8039c347f94b4435570  crates/temper-ir/src/kinds/policy.rs
 7dd34667629e4544357a3485618723892dd7c53b86d85c7d571abc0a17de0329  crates/temper-ir/src/kinds/principal.rs
 a80533f82860d6bc5d0156b7443e3a889a6db96bcb32e70e59d527f05585a038  crates/temper-ir/src/limits.rs
-4618c87152d5343541e04db15dbd309664be9259063b040d1f37b18ab6dda3e1  crates/temper-ir/src/schema.rs
+f1a11a718e6952049cd50fc7926bb4098c5b692a28a541124b0c3e96e3089eca  crates/temper-ir/src/schema.rs
 97ac95e8de1c8853b8abdbdd487fb013525ecf0a7a289740dec144117be1fc5c  crates/temper-ir/src/values.rs
 894e2d52a8c389e2eedc5e98e9f4bdbff6e030e41e47a2045ea2d0a8dfe2d888  crates/temper-step/src/explore.rs
 d12baca2c3d4810439a705f6a7b7b7f54fa7a141d913e8c6cc1921d9c41565ab  crates/temper-step/src/interpret.rs
