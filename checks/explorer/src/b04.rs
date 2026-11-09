@@ -428,17 +428,39 @@ fn a_change_reproves_only_what_it_changed(tools: &Tools, log: &mut Log) -> Resul
     Ok(())
 }
 
-/// A stored proof asks no solver, so it answers by what the checker's reader reads. To SMT-LIB `|true|` is
-/// `true`, so under this binder the body is the variable, and the question has a model. A reader that took the
-/// bar for a letter would read the constant, and accept the stored proof where cvc5 finds that model. So the
-/// proof goes in under the key its reader gives the question, if it reads the question at all.
+/// A stored proof asks no solver, so it answers by what the checker's reader reads. Each of these is a text a
+/// solver reads otherwise, and a reader that took it for what it looks like would accept the stored proof where the
+/// solvers find a model. To SMT-LIB `|true|` is `true`, so under this binder the body is the variable, and a reader
+/// that took the bar for a letter would read the constant. Z3 reads `is-c` as its tester of `c` and cvc5 reads `abs`
+/// as the theory's, and a reader that took them for constructors would read each of those two equalities false. So
+/// the proof goes in under the key its reader gives the question, if it reads the question at all.
 fn a_stored_proof_changes_no_answer(tools: &Tools, log: &mut Log) -> Result<(), String> {
-    let question = "(assert (not (forall ((|true| Bool)) true)))\n";
-    let proof = "(assume @f (not (forall ((|true| Bool)) true)))\n\
-                 (step @u quant-unused-vars () ((= (forall ((|true| Bool)) true) true)))\n\
-                 (step @q true_elim (@u) ())\n\
-                 (step @false contra (@q @f) ())\n";
-    let rules = vec![rule_of("a quoted binder", vec![question.to_string()])];
+    let cases = [
+        (
+            "a quoted binder",
+            "(assert (not (forall ((|true| Bool)) true)))\n",
+            "(assume @f (not (forall ((|true| Bool)) true)))\n\
+             (step @u quant-unused-vars () ((= (forall ((|true| Bool)) true) true)))\n\
+             (step @q true_elim (@u) ())\n\
+             (step @false contra (@q @f) ())\n",
+        ),
+        (
+            "a constructor named as a solver's own function",
+            "(declare-datatype D ((c) (d) (f)))\n\
+             (declare-datatype E ((is-c (x D))))\n\
+             (declare-datatype G ((abs (a Int))))\n\
+             (assert (or (= (is-c d) (is-c f)) (= (abs 1) (abs (- 1)))))\n",
+            "(let @p (= (is-c d) (is-c f)))\n\
+             (let @q (= (abs 1) (abs (- 1))))\n\
+             (assume @fact (or @p @q))\n\
+             (step @pf dt-cons-eq-clash () ((= @p false)))\n\
+             (step @qf dt-cons-eq-clash () ((= @q false)))\n\
+             (step @np false_elim (@pf) ())\n\
+             (step @nq false_elim (@qf) ())\n\
+             (step @r1 resolution (@fact @np) (true @p))\n\
+             (step @false contra (@r1 @nq) ())\n",
+        ),
+    ];
     let calibrated = ProofBudget::CALIBRATED;
     let unsupported = |proof: &AppProof| {
         proof
@@ -446,26 +468,29 @@ fn a_stored_proof_changes_no_answer(tools: &Tools, log: &mut Log) -> Result<(), 
             .iter()
             .all(|rule| matches!(rule.outcome, ProofOutcome::Unsupported))
     };
-    let fresh = prove(tools, &rules, &calibrated, &mut ProofStore::default())?;
-    log.check(
-        unsupported(&fresh) && fresh.asked == 0,
-        "text a solver could read otherwise is unsupported, and no solver is asked",
-    );
-    let checker = this_checker();
-    let mut store = match read_question(&mut Terms::new(), question) {
-        Ok(read) => {
-            let hash = read.obligation.hex();
-            let lines = proof.lines().count() + 1;
-            let key = format!("{}-{}-{hash}", checker.version, checker.table.hex());
-            ProofStore::from_text(&format!("proof {key} 0 0 {lines}\n(proves {hash})\n{proof}"))
-        }
-        Err(_) => ProofStore::default(),
-    };
-    let stored = prove(tools, &rules, &calibrated, &mut store)?;
-    log.check(
-        unsupported(&stored) && stored.reused == 0,
-        "and a stored proof of it changes no answer",
-    );
+    for (name, question, proof) in cases {
+        let rules = vec![rule_of(name, vec![question.to_string()])];
+        let fresh = prove(tools, &rules, &calibrated, &mut ProofStore::default())?;
+        log.check(
+            unsupported(&fresh) && fresh.asked == 0,
+            format!("{name}: text a solver could read otherwise is unsupported, and no solver is asked"),
+        );
+        let checker = this_checker();
+        let mut store = match read_question(&mut Terms::new(), question) {
+            Ok(read) => {
+                let hash = read.obligation.hex();
+                let lines = proof.lines().count() + 1;
+                let key = format!("{}-{}-{hash}", checker.version, checker.table.hex());
+                ProofStore::from_text(&format!("proof {key} 0 0 {lines}\n(proves {hash})\n{proof}"))
+            }
+            Err(_) => ProofStore::default(),
+        };
+        let stored = prove(tools, &rules, &calibrated, &mut store)?;
+        log.check(
+            unsupported(&stored) && stored.reused == 0,
+            format!("{name}: and a stored proof of it changes no answer"),
+        );
+    }
     Ok(())
 }
 

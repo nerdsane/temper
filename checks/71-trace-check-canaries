@@ -129,9 +129,9 @@ guards="$(grep -nE '\b(when|refuse)!\(' "$protocol" | cut -d: -f1)"
 if [ "$(wc -w <<<"$guards")" -lt 40 ]; then
     miss "the guard sweep" "it found only $(wc -w <<<"$guards") guards in protocol.rs"
 fi
-for line in $guards; do
-    guard_off "$line" || missed=1
-done
+export binary protocol
+export -f guard_off
+printf '%s\n' $guards | xargs -P "$(nproc)" -I{} bash -uo pipefail -c 'guard_off "$1"' _ {} || missed=1
 echo "guards switched off in turn: $(wc -w <<<"$guards")"
 
 # A fact that a step brings by what it is. The two heard inside a rule have no step of their own to take away.
@@ -150,8 +150,7 @@ fact_off() {
     echo "the fact $fact: MISSED: with it gone, every scenario passes"
     return 1
 }
-while IFS= read -r fact; do
-    fact_off "$fact" || missed=1
-done <<<"$facts"
+export -f fact_off
+xargs -d '\n' -P "$(nproc)" -I{} bash -uo pipefail -c 'fact_off "$1"' _ {} <<<"$facts" || missed=1
 echo "facts taken away in turn: $(wc -l <<<"$facts")"
 exit "$missed"

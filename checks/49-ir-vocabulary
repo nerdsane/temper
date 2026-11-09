@@ -7,10 +7,13 @@
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
 # Exit 1 means a rule is broken, so a build that fails has to say something else.
 rustc --edition 2024 -o "$built/lint" checks/ir-vocabulary/lint.rs || exit 2
 "$built/lint"
-CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-ir -p temper-check || exit 2
+CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-check || exit 2
 rustc --edition 2024 -o "$built/fixtures" -L "dependency=$built/target/debug/deps" \
     --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
     --extern "temper_check=$built/target/debug/libtemper_check.rlib" \

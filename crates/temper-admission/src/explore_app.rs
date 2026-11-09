@@ -28,12 +28,9 @@
 //! the kernel-run actors behind unique keys and grants, policy, a Quarantine's hold, and the moves that retry,
 //! cancel or fail pending work.
 
-use alloc::collections::BTreeMap;
-use alloc::format;
-use alloc::string::{String, ToString};
-use alloc::vec::Vec;
-use core::fmt::{self, Debug, Formatter};
-use core::hash::{Hash, Hasher};
+use std::collections::BTreeMap;
+use std::fmt::{self, Debug, Formatter};
+use std::hash::{Hash, Hasher};
 
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
@@ -45,19 +42,16 @@ use temper_ir::limits::{Bytes, DepthLeft, RECURSION};
 use temper_ir::schema::{InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 
-use crate::explore::{
+use temper_step::explore::{
     AppFacts, ExploreStep, FollowOn, InputFacts, InputKind, InputValue, Instance, PendingRow, Renaming, RuleAt,
     RuleFacts, RuleKind, Taken,
 };
-use crate::integers;
-use crate::interpret::{
-    Frame, Planned, Refusal, Tables, actions_it_sends_to, actions_it_sends_to_input, compared_literals, evaluate,
-    tables_gone_through,
+use temper_step::integers;
+use temper_step::interpret::{
+    Planned, Refusal, Tables, actions_it_sends_to, actions_it_sends_to_input, compared_literals, tables_gone_through,
 };
-use crate::on_values::{MoveFacts, OnValues};
-use crate::one_move::{ActorRecords, Move, Moved, StepOutcome, TransitionTable, step};
-use crate::rule_checks::Reads;
-use crate::value_side::ValueSide;
+use temper_step::one_move::{ActorRecords, Move, Moved, StepOutcome, TransitionTable, rule_reads_true, step};
+use temper_step::rule_checks::Reads;
 
 /// The commit's time of every move a search tries.
 const SEARCH_TIME_MS: i128 = 1_000_000;
@@ -132,7 +126,7 @@ fn renamed_value(value: &Value, renaming: &Renaming, depth: DepthLeft) -> Result
             Value::List(renamed)
         }
         Value::Set(items) => {
-            let mut renamed = alloc::collections::BTreeSet::new();
+            let mut renamed = std::collections::BTreeSet::new();
             for item in items {
                 renamed.insert(renamed_value(item, renaming, below.child())?);
             }
@@ -151,7 +145,7 @@ fn renamed_value(value: &Value, renaming: &Renaming, depth: DepthLeft) -> Result
         Value::Sum { variant, payload } => Value::Sum {
             variant: variant.clone(),
             payload: match payload {
-                Some(payload) => Some(alloc::boxed::Box::new(renamed_value(payload, renaming, below.child())?)),
+                Some(payload) => Some(Box::new(renamed_value(payload, renaming, below.child())?)),
                 None => None,
             },
         },
@@ -497,9 +491,9 @@ impl Compared {
 fn rule_exprs(rule: &Rule) -> Vec<&Expr> {
     match &rule.form {
         RuleForm::SingleRecord { holds, .. } | RuleForm::CrossRecord { holds } | RuleForm::Step { holds, .. } => {
-            alloc::vec![holds]
+            vec![holds]
         }
-        RuleForm::Liveness { when, leads_to } => alloc::vec![when, leads_to],
+        RuleForm::Liveness { when, leads_to } => vec![when, leads_to],
     }
 }
 
@@ -594,7 +588,7 @@ fn some_value(ty: &Type, principal: &Principal, depth: DepthLeft) -> Result<Opti
             Value::Record(values)
         }
         Type::List(_) => Value::List(Vec::new()),
-        Type::Set(_) => Value::Set(alloc::collections::BTreeSet::new()),
+        Type::Set(_) => Value::Set(std::collections::BTreeSet::new()),
         Type::Map(..) => Value::Map(BTreeMap::new()),
         Type::Sum(variants) => {
             let Some((variant, payload)) = variants.iter().next() else {
@@ -627,7 +621,7 @@ fn variant_value(
             let Some(value) = some_value(payload, principal, below.child())? else {
                 return Ok(None);
             };
-            Some(alloc::boxed::Box::new(value))
+            Some(Box::new(value))
         }
         None => None,
     };
@@ -670,7 +664,7 @@ fn kind_of_key(
             constants: compared.milliseconds.clone(),
         },
         Type::Bool => InputKind::Wide {
-            small_set: alloc::vec![Pick::Value(Value::Bool(false)), Pick::Value(Value::Bool(true))],
+            small_set: vec![Pick::Value(Value::Bool(false)), Pick::Value(Value::Bool(true))],
         },
         Type::Text => {
             let mut small_set = compared.texts.clone();
@@ -736,7 +730,7 @@ fn facts_of(app: &App, principal: &Principal) -> AppFacts<Pick> {
     let one = |name: &str, value: Value| InputFacts {
         name: name.to_string(),
         kind: InputKind::Wide {
-            small_set: alloc::vec![Pick::Value(value)],
+            small_set: vec![Pick::Value(value)],
         },
     };
     inputs.push(one("every commit's time", Value::Time(search_time())));
@@ -1071,7 +1065,7 @@ impl AppOnTheStep {
 
     /// An action's assignments of the inputs an instance gives it.
     fn assignments(&self, instance: &Instance<Pick>, action: &Action, place: usize) -> Vec<BTreeMap<Name, Value>> {
-        let mut assignments = alloc::vec![BTreeMap::new()];
+        let mut assignments = vec![BTreeMap::new()];
         let inputs = self.facts.action_inputs.iter().filter(|(of, _)| *of == place);
         for ((key, ty), (_, input)) in caller_keys(&action.input).zip(inputs) {
             let values: Vec<Value> = instance
@@ -1088,7 +1082,7 @@ impl AppOnTheStep {
     /// from no answer's choosing here, and an action that needs one refuses.
     fn answer_inputs(&self, path: &Name) -> Vec<BTreeMap<Name, Value>> {
         let place = self.action_place(path);
-        let mut assignments = alloc::vec![BTreeMap::new()];
+        let mut assignments = vec![BTreeMap::new()];
         let Some(action) = self.app().action(path) else {
             return assignments;
         };
@@ -1174,7 +1168,7 @@ impl ExploreStep for AppOnTheStep {
     }
 
     fn start(&self, _: &Instance<Pick>) -> Vec<AppState> {
-        alloc::vec![AppState::default()]
+        vec![AppState::default()]
     }
 
     fn app_moves(&self, instance: &Instance<Pick>, state: &AppState, moves: &mut Vec<AppMove>) {
@@ -1353,7 +1347,7 @@ impl ExploreStep for AppOnTheStep {
             return RuleAt::Holds;
         };
         let tables = self.tables_of(state);
-        let reads = |expr: &Expr| self.reads_true(expr, &tables);
+        let reads = |expr: &Expr| self.reads_true(expr, &tables, None);
         let safe = |holds: bool| if holds { RuleAt::Holds } else { RuleAt::Broken };
         match &declared.form {
             RuleForm::SingleRecord { record, holds } => {
@@ -1365,7 +1359,7 @@ impl ExploreStep for AppOnTheStep {
                         record: record.clone(),
                         id: id.clone(),
                     };
-                    all_hold = all_hold && self.reads_true_of(holds, &tables, &this, &id);
+                    all_hold = all_hold && self.reads_true(holds, &tables, Some((&this, &id)));
                 }
                 safe(all_hold)
             }
@@ -1449,30 +1443,8 @@ impl AppOnTheStep {
     }
 
     /// A rule's expression on these tables. What can't be read is not true.
-    fn reads_true(&self, expr: &Expr, tables: &Tables<Value>) -> bool {
-        self.reading(|side| evaluate(side, expr, &Frame::over(self.app(), tables)))
-    }
-
-    /// The same, of one record of a table.
-    fn reads_true_of(&self, expr: &Expr, tables: &Tables<Value>, this: &Value, id: &Value) -> bool {
-        self.reading(|side| evaluate(side, expr, &Frame::over(self.app(), tables).reading_this(this, id)))
-    }
-
-    fn reading(&self, read: impl FnOnce(&mut OnValues<'_>) -> Result<Value, crate::value_side::StepError>) -> bool {
-        let no_keys = InputSchema { keys: Vec::new() };
-        let Ok(input) = no_keys.check_request(&[], &self.server_values()) else {
-            return false;
-        };
-        let mut side = OnValues::new(MoveFacts {
-            input: &input,
-            now: &self.now,
-            principal: &self.principal,
-            cause: Cause::Request,
-        });
-        let Ok(value) = read(&mut side) else {
-            return false;
-        };
-        side.may_go_on(&value).unwrap_or(false)
+    fn reads_true(&self, expr: &Expr, tables: &Tables<Value>, this: Option<(&Value, &Value)>) -> bool {
+        rule_reads_true(&self.table, expr, tables, this, &self.now, &self.principal)
     }
 }
 
@@ -1785,7 +1757,7 @@ impl<'a> Reader<'a> {
                 Value::List(items)
             }
             8 => {
-                let mut items = alloc::collections::BTreeSet::new();
+                let mut items = std::collections::BTreeSet::new();
                 for _ in 0..self.count()? {
                     items.insert(self.value(below.child())?);
                 }
@@ -1802,7 +1774,7 @@ impl<'a> Reader<'a> {
             10 => {
                 let variant = self.name()?;
                 let payload = if self.flag()? {
-                    Some(alloc::boxed::Box::new(self.value(below.child())?))
+                    Some(Box::new(self.value(below.child())?))
                 } else {
                     None
                 };

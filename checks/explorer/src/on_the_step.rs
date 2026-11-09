@@ -3,6 +3,7 @@
 //! the same step and to TLC's reading of the same app. So a wrong change in `one_move` or `interpret`, such as
 //! folding a follow-on into its cause's commit, shows here as a state, a run or an answer that is wrong.
 
+use temper_admission::explore_app::{AppMove, AppOnTheStep, AppState, Pick, slot_id};
 use temper_check::explorer::bounds::instance_for;
 use temper_check::explorer::report::Ending;
 use temper_check::explorer::search::{Shortcut, search};
@@ -11,7 +12,6 @@ use temper_ir::kinds::App;
 use temper_ir::limits::{BYTES_PER_EXPLORED_STATE, Count, Levels};
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_step::explore::{AppFacts, ExploreStep, Instance, PendingRow, Renaming, RuleAt, Taken, offered_moves};
-use temper_step::explore_app::{AppMove, AppOnTheStep, AppState, Pick, slot_id};
 
 use crate::apps::{self, name, number};
 use crate::compare::{Log, claimed_states, compare, no_limits, plain_bytes};
