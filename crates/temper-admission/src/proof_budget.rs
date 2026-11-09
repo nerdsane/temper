@@ -22,10 +22,10 @@ use core::fmt;
 use std::collections::BTreeMap;
 use std::string::ToString;
 
-use temper_check::checker::table::this_checker;
 use temper_check::checker::text::{read_question, read_sexps};
 use temper_check::checker::verdict::ProofOutcome;
-use temper_check::checker::{Acceptance, Refusal, Trace, Why, check_within};
+use temper_check::checker::{Acceptance, Refusal, ThisChecker, Trace, Why, check_by};
+use temper_io::at_once;
 use temper_ir::limits::{
     CHECKER_STEPS_PER_RULE, CHECKER_STEPS_WHOLE_APP, CVC5_UNITS_PER_RULE, CVC5_UNITS_PER_START, CVC5_UNITS_WHOLE_APP,
     Count, Z3_UNITS_PER_RULE, Z3_UNITS_PER_START, Z3_UNITS_WHOLE_APP,
@@ -154,8 +154,8 @@ pub struct ProofStore {
 }
 
 impl ProofStore {
-    fn key(obligation: &str) -> String {
-        let checker = this_checker();
+    fn key(checker: ThisChecker, obligation: &str) -> String {
+        let checker = checker.id();
         format!("{}-{}-{obligation}", checker.version, checker.table.hex())
     }
 
@@ -238,15 +238,89 @@ fn left_of(
     }
 }
 
+/// What the checker said of a stored proof, run before the walk over the rules got to it, and what that run spent.
+struct Rechecked {
+    said: Result<Acceptance, Refusal>,
+    commands: u64,
+}
+
 /// One app being proved.
 struct Prover<'a> {
     tools: &'a Tools,
     budget: &'a ProofBudget,
     store: &'a mut ProofStore,
+    checker: ThisChecker,
+    rechecked: BTreeMap<String, Rechecked>,
     rule: Spent,
     app: Spent,
     asked: u64,
     reused: u64,
+}
+
+/// A stored proof the checker must accept again, for a question of this app.
+struct ToRecheck<'a> {
+    key: String,
+    question: &'a str,
+    proof: &'a str,
+}
+
+/// Runs the checker on the stored proofs these rules have, at once on every core, and says what it said of each. The
+/// walk over the rules still charges each as it comes to it, so this saves time and changes no answer and no charge: a
+/// proof is a function of its question and its text, and the walk replays what a budget would have done to its run.
+/// It runs no more of them than the app's whole budget of steps could.
+fn recheck_stored(
+    rules: &[RuleQuestions],
+    store: &ProofStore,
+    budget: &ProofBudget,
+    checker: ThisChecker,
+) -> BTreeMap<String, Rechecked> {
+    let mut wanted: Vec<ToRecheck<'_>> = Vec::new();
+    let mut known = std::collections::BTreeSet::new();
+    let mut lines: u64 = 0;
+    for question in rules.iter().flat_map(|rule| &rule.questions) {
+        let Ok(read) = read_question(&mut Terms::new(), question) else {
+            continue;
+        };
+        let key = ProofStore::key(checker, &read.obligation.hex());
+        let Some(stored) = store.proofs.get(&key) else {
+            continue;
+        };
+        lines = lines.saturating_add(u64::try_from(stored.proof.lines().count()).unwrap_or(u64::MAX));
+        if lines > budget.steps_per_app.0 {
+            break;
+        }
+        if known.insert(key.clone()) {
+            wanted.push(ToRecheck {
+                key,
+                question,
+                proof: &stored.proof,
+            });
+        }
+    }
+    let most = Count(budget.steps_per_rule.0.min(budget.steps_per_app.0));
+    let said = at_once(&wanted, |one| {
+        let mut trace = Trace::default();
+        let said = check_by(checker, one.question, one.proof, &[], &mut trace, most);
+        Rechecked {
+            said,
+            commands: trace.commands_run,
+        }
+    });
+    wanted
+        .into_iter()
+        .zip(said)
+        // A run that stopped on its budget says only that this one did. The walk runs it again, under what it has left.
+        .filter(|(_, run)| {
+            !matches!(
+                run.said,
+                Err(Refusal {
+                    why: Why::StepsPastBudget,
+                    ..
+                })
+            )
+        })
+        .map(|(one, run)| (one.key, run))
+        .collect()
 }
 
 impl Prover<'_> {
@@ -278,8 +352,8 @@ impl Prover<'_> {
         )
     }
 
-    fn run_checker(&mut self, question: &str, proof: &str) -> CheckerEnd {
-        let (left, kind) = left_of(
+    fn steps_left(&self) -> (u64, ProofBudgetKind) {
+        left_of(
             self.budget.steps_per_rule,
             self.rule.steps,
             self.budget.steps_per_app,
@@ -288,9 +362,37 @@ impl Prover<'_> {
                 ProofBudgetKind::CheckerStepsPerRule,
                 ProofBudgetKind::CheckerStepsPerApp,
             ),
-        );
+        )
+    }
+
+    /// What the checker says of a stored proof: what it said already if it ran, as a budget would have left that run.
+    fn run_stored(&mut self, key: &str, question: &str, proof: &str) -> CheckerEnd {
+        let Some(run) = self.rechecked.remove(key) else {
+            return self.run_checker(question, proof);
+        };
+        let (left, kind) = self.steps_left();
+        if run.commands > left {
+            // Under this budget it would have stopped before the command past what's left, having spent that.
+            self.spend(Spent {
+                steps: left,
+                ..Spent::default()
+            });
+            return CheckerEnd::RanOut(kind);
+        }
+        self.spend(Spent {
+            steps: run.commands,
+            ..Spent::default()
+        });
+        match run.said {
+            Ok(acceptance) => CheckerEnd::Accepted(acceptance),
+            Err(refusal) => CheckerEnd::Refused(refusal),
+        }
+    }
+
+    fn run_checker(&mut self, question: &str, proof: &str) -> CheckerEnd {
+        let (left, kind) = self.steps_left();
         let mut trace = Trace::default();
-        let result = check_within(question, proof, &[], &mut trace, Count(left));
+        let result = check_by(self.checker, question, proof, &[], &mut trace, Count(left));
         self.spend(Spent {
             steps: trace.commands_run,
             ..Spent::default()
@@ -342,7 +444,7 @@ impl Prover<'_> {
             })
         };
         // A stored proof the checker no longer accepts is as good as none.
-        let key = ProofStore::key(&hash);
+        let key = ProofStore::key(self.checker, &hash);
         if let Some(stored) = self.store.proofs.get(&key).cloned() {
             let (cvc5_left, cvc5_kind) = self.cvc5_left();
             if stored.cvc5 > cvc5_left {
@@ -352,7 +454,7 @@ impl Prover<'_> {
             if stored.z3 > z3_left {
                 return Ok(QuestionEnd::RanOut(z3_kind));
             }
-            match self.run_checker(question, &stored.proof) {
+            match self.run_stored(&key, question, &stored.proof) {
                 CheckerEnd::Accepted(acceptance) => {
                     self.reused = self.reused.saturating_add(1);
                     self.spend(Spent {
@@ -427,10 +529,14 @@ pub fn prove_app(
     budget: &ProofBudget,
     store: &mut ProofStore,
 ) -> Result<AppProof, SolverFailure> {
+    let checker = ThisChecker::worked_out();
+    let rechecked = recheck_stored(rules, store, budget, checker);
     let mut prover = Prover {
         tools,
         budget,
         store,
+        checker,
+        rechecked,
         rule: Spent::default(),
         app: Spent::default(),
         asked: 0,
