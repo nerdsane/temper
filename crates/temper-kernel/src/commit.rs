@@ -2322,6 +2322,8 @@ pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, Mach
 }
 
 impl ActorMachine for MoveMachine {
+    const STARTS_ON_ITS_FIRST_SNAPSHOT: bool = true;
+
     /// Loads the app's bundle, and reads this actor's own record through the read door, as the platform.
     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
         self.load_bundle(running)?;
