@@ -39,3 +39,18 @@ scenario=a_repeat_comes_before_if_match_and_a_pin seed=1 commit=affc16779e790b9b
 The same with main merged in, at the commit below.
 
 scenario=a_repeat_comes_before_if_match_and_a_pin seed=1 commit=d753e4da4f1ffd5ae935de4f3e5b1caf9787af19 assertion=transition 7452: the deploy of the version after was never answered
+
+## A platform log's key
+
+The unit's first user found that a platform log keeps no caller key as a record's log does (`docs/NOT-WIRED.md`, "A platform log compares a key with its action and principal, not its params"). These two scenarios hold S-COMMIT-03 on a tenant's platform log (S-LOG-11) over the production API, on the first path's world: real nodes, `POST /apps` with an `Idempotency-Key`, and the tenant's log. They ran at the commit below, which is main as it is with only these scenarios added, through `ws-run`, on seeds 0 to 2, after clippy on the scenarios crate and `checks/46-limits` found nothing in these files. Each failed on all three seeds on its first assertion, the one the missing behaviour reaches first: the API keys a platform log by the caller's key, path and body, and `PlatformMachine::handle` takes a key found with another principal as new, so both answers below are a second app under a used key. These are the seed 0 lines, pasted as `temper-v2 dst` printed them.
+
+scenario=a_platform_key_with_another_body_is_a_conflict seed=0 commit=1afc394661086fbf44035e89380baffefb07a11b assertion=Ann's z two under k-z, the key of her z one should have been 409 key_conflict, and got 200 {"app":"ede208a4adf2cf6fe88350b08f783444","position":3}
+scenario=a_platform_key_from_another_caller_is_a_conflict seed=0 commit=1afc394661086fbf44035e89380baffefb07a11b assertion=Cara's w one under k-w, Ann's key should have been 409 key_conflict, and got 200 {"app":"ede208a4adf2cf6fe88350b08f783444","position":3}
+
+What each holds after that has not run, and the builder is the first to meet it: that the log gained no row, that the first request's repeat gets its first receipt (the same app at the same position) after the conflict and from the log's next holder, and, in the second, a workload under the seed's faults in which Ann and Cara send under four shared keys with the same and other bodies while Ann repeats, after which no node's copy of the tenant's log holds a key in two rows or more apps than its keys allow, and Ann's repeat still gets its first receipt. If a scenario is wrong, say so.
+
+The check of the log under faults reads every node's copy once the faults are over, and before them, not on every transition: the first path's world, which these use and which is not this unit's, has no hook for it. A row a key committed twice stays in the copy that holds it, so it shows there.
+
+These use the first path's world through one new line in `scenarios/read/first-path/mod.rs`, which exports it, and `platform_keys.rs` beside them. `accounts.rs` and the scenarios above are not touched.
+
+What the builder fills in, none of it written here: the API's key for a platform log, which `job_with` in `crates/temper-api/src/lib.rs` makes from the caller's key, path and body; a platform commit's params digest, which `PlatformMachine::handle` in `crates/temper-kernel/src/platform.rs` leaves empty; and in that `handle`, a key found with another action, params digest or principal answered as a typed key conflict that commits nothing, `409 key_conflict` in `crates/temper-api/src/refusal.rs`.
