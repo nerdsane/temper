@@ -3017,7 +3017,7 @@ impl ActorMachine for MoveMachine {
                 let mut log = LogSoFar::read(self.table.app(), txn)?;
                 log.grants = asked.grants;
                 let (reply, decided_on) = self.run_sent_write(log, &asked.sent, txn)?;
-                Ok(reply.to_bytes(decided_on))
+                reply.to_bytes(decided_on)
             }
             Some(b'q') => {
                 self.rule_on_claim(&ClaimCheck::from_bytes(request)?, txn)?;
@@ -3042,7 +3042,7 @@ impl ActorMachine for MoveMachine {
                 let asked = SentMove::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
                 let (reply, decided_on) = self.run_sent_write(log, &asked, txn)?;
-                Ok(reply.to_bytes(decided_on))
+                reply.to_bytes(decided_on)
             }
             _ => {
                 let asked = MoveRequest::from_bytes(request)?;
