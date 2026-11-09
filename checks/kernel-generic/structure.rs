@@ -154,15 +154,22 @@ const READS_ITS_OWN_WORDS: [(&str, &str); 10] = [
 ];
 
 /// Files of other crates that read a language's words, each with what it reads.
-const READS_ITS_OWN_TEXT: [(&str, &str); 7] = [
+const READS_ITS_OWN_TEXT: [(&str, &str); 9] = [
     ("crates/temper-kernel/src/scope.rs", "what a tenant's platform log is called, which an app's actor can't be"),
     ("crates/temper-check/src/checker/", "the proof text the small checker's own grammar defines"),
+    ("crates/temper-check/src/evaluator.rs", "the words of the library's operators, by the names its skin defines"),
+    ("crates/temper-check/src/obligation/", "the words of SMT-LIB, the solvers' own language, and the library's operators"),
     ("crates/temper-check/src/loader.rs", "what a bundle's files end in, by kind"),
     ("crates/temper-check/src/loader_checks.rs", "a path's `.` and `..`, none of them a name"),
     ("crates/temper-ir/src/verdict_record.rs", "the verdict record's own file form"),
     ("crates/temper-ir/src/kinds/principal.rs", "the library's words for a cause, which an app can't declare"),
     ("crates/temper-step/src/terms.rs", "the words of SMT-LIB, the solvers' own language"),
 ];
+
+/// Functions of the kernel, by name, that read what the kernel itself calls an actor, each with what it reads. Only that
+/// function: the rest of its file reads no text (decision 99).
+const READS_ITS_OWN_ACTOR: [(&str, &str); 1] =
+    [("is_control_actor", "what the kernel calls the actor that holds an app's control log")];
 
 /// Where SMT-LIB's own words mean what they say there: a datatype's selector, a proof rule named dual. No
 /// other file may say them.
@@ -176,9 +183,14 @@ const V1_NAMES_EXACTLY: [&str; 3] = ["Deleted", "Owner", "Ref"];
 /// library's optional type, which `rename.rs` holds the skin refuses, and each record's two times, which the
 /// loader's field check refuses and `checks/49-ir-vocabulary` holds. And the names the kernel writes itself: what a
 /// kernel commit's action says, and the record type of an outside change with its two fields (Sesh, 8 November:
-/// "yes to scope handles and kernel names"). `checks/49-ir-vocabulary` holds that the loader refuses every name here.
-const NO_APP_DECLARES: [&str; 8] =
-    ["None", "Some", "blob", "change", "created", "kernel_commit", "kernel_outside_change", "updated"];
+/// "yes to scope handles and kernel names"). And the library's erased value, which the loader takes only as a personal
+/// type's (decision 99). `checks/49-ir-vocabulary` holds that the loader refuses every name here.
+const NO_APP_DECLARES: [&str; 9] =
+    ["ErasedValue", "None", "Some", "blob", "change", "created", "kernel_commit", "kernel_outside_change", "updated"];
+
+/// The one function whose rows are written by a closure's parameter, which no reading of the closure can name. That
+/// line is the only write of its file, and `checks/49-one-log-schema` holds it word for word (Sesh, decision 104).
+const WRITES_WHAT_IT_GIVES: &str = "rows_of";
 
 /// What a call that compares does, by the method's name.
 const COMPARING: [&str; 18] = [
@@ -301,7 +313,8 @@ fn keyed_on_a_literal(program: &Program, mir: &Mir) -> Vec<String> {
     for body in &mir.bodies {
         let files = mir.files_of(body);
         let own_text = |file: &String| READS_ITS_OWN_TEXT.iter().any(|(prefix, _)| file.starts_with(prefix));
-        let own_words = whole_crate || (!files.is_empty() && files.iter().all(own_text));
+        let own_actor = mir.krate == "temper-kernel" && READS_ITS_OWN_ACTOR.iter().any(|(name, _)| *name == body.short);
+        let own_words = whole_crate || own_actor || (!files.is_empty() && files.iter().all(own_text));
         for call in &body.calls {
             let makes_a_name = call.qualifier_is("Name") && call.method == "parse";
             if !makes_a_name && !COMPARING.contains(&call.method.as_str()) {
@@ -365,7 +378,8 @@ fn no_evolution() -> Result<Vec<String>> {
     broken.extend(ways_into_the_runtime(&ws, &kernel)?);
     let program = read_mir(&ws, &kernel)?;
     let doors = read_and_write_doors(&program.mirs);
-    let written = locations(&program, &doors.writes);
+    let mut written = locations(&program, &doors.writes);
+    written.extend(location_of(&program, &Origin::Made(WRITES_WHAT_IT_GIVES.to_string())));
     if written.is_empty() {
         return Err("no kernel crate writes anywhere, so this read nothing".to_string());
     }
@@ -516,11 +530,28 @@ fn location_of(program: &Program, origin: &Origin) -> Option<Location> {
             let bodies = program.mirs.iter().flat_map(|mir| &mir.bodies).filter(|body| body.short == *function);
             Some(Location {
                 made_by: Some(function.clone()),
-                texts: bodies.flat_map(|body| body.literals.iter().flat_map(|text| pieces(text))).collect(),
+                texts: bodies.flat_map(|body| texts_of_a_maker(program, body)).collect(),
             })
         }
         Origin::Computed(_) | Origin::Parameter(_) | Origin::Held => None,
     }
+}
+
+/// What a function that makes a location makes it of: its literals, and the text of each constant it hands to a call,
+/// as `log_key` hands `LOG_PREFIX` to what builds its key (Sesh, decision 104).
+fn texts_of_a_maker(program: &Program, body: &Body) -> BTreeSet<String> {
+    let mut texts: BTreeSet<String> = body.literals.iter().flat_map(|text| pieces(text)).collect();
+    for argument in body.calls.iter().flat_map(|call| &call.args) {
+        let mut seen = BTreeSet::new();
+        let mut origins = BTreeSet::new();
+        body.origins(argument, false, &mut seen, &mut origins);
+        for origin in origins {
+            if let Origin::Constant(key) = origin {
+                texts.extend(program.text_of_constant(&key).iter().flat_map(|text| pieces(text)));
+            }
+        }
+    }
+    texts
 }
 
 /// The readable runs of a literal. A format string reaches the MIR with bytes of its own between its pieces.
