@@ -79,9 +79,11 @@ pub struct Config {
     pub loaded_limit: usize,
     /// How long one copy of the leases serves refusals for lack of room.
     pub lease_copy_ms: u64,
-    /// Frames remembered of one sending process. Twice the sends a peer can have waiting, so a
-    /// frame still on its way is not forgotten. A frame older than these is not run, since it can't
-    /// be told from a copy, and its sender hears the unknown error.
+    /// Frames remembered of one sending process. A frame older than these is not run, since it can't
+    /// be told from a copy, and its sender hears the unknown error. This is twice the sends a peer can
+    /// have waiting at once, which does not bound it: frames that come and go can pass one still on
+    /// its way, or a send waiting out a delay. That costs that send the unknown error and no move,
+    /// and a caller's retry is a new send.
     pub frames_remembered: usize,
 }
 

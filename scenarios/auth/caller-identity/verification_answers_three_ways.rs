@@ -4,14 +4,18 @@
 //! Verification answers verified, refused with a typed reason (bad signature, expired, revoked, unknown issuer)
 //! or unavailable, and a store outage never reads as a good or a bad credential (L2-092). A forged credential
 //! is refused on its signature, whatever it claims, before anything it says counts (upstream's pre-signature
-//! replay). A key rotated out verifies nothing, and the new one does, on every holder.
+//! replay). A key rotated out verifies nothing, and the new one does, on every holder. The platform issuer's
+//! credentials are held to all of it too: one forged, or past its time, is no platform. What is no credential at all
+//! is refused as that, on a declared route too, and never reads as having none. A deleted tenant's credential is
+//! refused for good, and never reads as an outage.
 use super::world::{
     Claims, Issuer, LEASE_PASSED_MS, Marks, Stop, World, door_of, ended, in_a_world, input, presenting, text, user,
-    with_faults,
+    with_faults, with_header,
 };
 use crate::Ending;
+use temper_ir::limits::PRESENTED_BYTES;
 use temper_kernel::caller::{Arrival, CallerDoor, CallerRefusal, Verification, Verifying};
-use temper_kernel::platform::{PlatformAction, PlatformMachine, field};
+use temper_kernel::platform::{PlatformAction, PlatformMachine, TenantId, field};
 use temper_sim::{Failure, NodeView, Step};
 
 const ANN: &str = "subject-ann-bb22";
@@ -23,6 +27,165 @@ fn tampered(credential: &str) -> String {
     let first = letters.next().unwrap_or('A');
     let other = if first == 'A' { 'B' } else { 'A' };
     format!("{signed}.{other}{}", letters.as_str())
+}
+
+/// The same credential with no signature at all, saying it needs none.
+fn saying_it_needs_none(issuer: &Issuer, claims: &Claims) -> String {
+    let unsigned = issuer.signed_with_header(r#"{"alg":"none","kid":"k1"}"#, claims);
+    format!("{}.", unsigned.rsplit_once('.').map_or("", |(signed, _)| signed))
+}
+
+/// Each way a credential of the platform's issuer can be no good, by the platform's own name.
+fn the_platform_issuer_is_held_to_it(
+    world: &mut World<PlatformMachine>,
+    door: &CallerDoor,
+    seed: u64,
+) -> Result<(), Stop> {
+    let operator = Issuer::drawn(seed, "https://operator.example/", 1);
+    world.platform_issuer(&operator)?;
+    let claims = Claims::of("platform", "operator", world.now_ms());
+    let good = operator.signed(&claims);
+    world.verified(door, &presenting(&good), "the operator")?;
+    let mut pretender = Issuer::drawn(seed, "https://pretender.example/", 1);
+    pretender.name.clone_from(&operator.name);
+    let forged = [
+        ("signed by another key under its name", pretender.signed(&claims)),
+        ("with one signature byte changed", tampered(&good)),
+        (
+            "that says it needs no signature",
+            saying_it_needs_none(&operator, &claims),
+        ),
+        (
+            "that says it is signed some other way",
+            operator.signed_with_header(r#"{"alg":"HS256","kid":"k1"}"#, &claims),
+        ),
+    ];
+    for (what, credential) in &forged {
+        let who = format!("a platform credential {what}");
+        world.refused(door, &presenting(credential), &who, CallerRefusal::BadSignature)?;
+    }
+    let long_ago = Claims { expires: 0, ..claims };
+    let past = operator.signed(&long_ago);
+    world.refused(
+        door,
+        &presenting(&past),
+        "a platform credential long past",
+        CallerRefusal::Expired,
+    )?;
+    Ok(())
+}
+
+/// What is no credential at all is refused as that on what arrived, under a declared route too, where a caller with
+/// no credential would be anonymous, and however good the key that signed it.
+fn what_is_no_credential(
+    door: &CallerDoor,
+    site: &Issuer,
+    claims: &Claims,
+    tenant: TenantId,
+    now: u64,
+) -> Result<(), Stop> {
+    let good = site.signed(claims);
+    let header = r#"{"alg":"ES256","kid":"k1"}"#;
+    let most = usize::try_from(PRESENTED_BYTES.value().0).unwrap_or(usize::MAX);
+    let garbled = [
+        ("no scheme".to_owned(), good.clone()),
+        ("another scheme".to_owned(), format!("Basic {good}")),
+        ("a scheme and nothing else".to_owned(), "Bearer".to_owned()),
+        ("one word".to_owned(), "Bearer garbled".to_owned()),
+        (
+            "letters base64url has none of".to_owned(),
+            "Bearer !!!.@@@.###".to_owned(),
+        ),
+        ("a fourth part".to_owned(), format!("Bearer {good}.more")),
+        (
+            "a header that is no JSON".to_owned(),
+            format!("Bearer {}", site.signed_with_header("not json", claims)),
+        ),
+        (
+            "claims that are no JSON".to_owned(),
+            format!("Bearer {}", site.signed_as_given(header, "not json")),
+        ),
+        (
+            "an issuer said twice".to_owned(),
+            format!(
+                "Bearer {}",
+                site.signed_as_given(
+                    header,
+                    &format!(
+                        r#"{{"iss":"{0}","iss":"{0}","aud":"records","sub":"{ANN}","exp":{1}}}"#,
+                        site.name, claims.expires
+                    ),
+                )
+            ),
+        ),
+        (
+            "no time it runs out".to_owned(),
+            format!(
+                "Bearer {}",
+                site.signed_as_given(
+                    header,
+                    &format!(r#"{{"iss":"{}","aud":"records","sub":"{ANN}"}}"#, site.name),
+                )
+            ),
+        ),
+        (
+            "a blank subject".to_owned(),
+            format!(
+                "Bearer {}",
+                site.signed_as_given(
+                    header,
+                    &format!(
+                        r#"{{"iss":"{}","aud":"records","sub":" ","exp":{}}}"#,
+                        site.name, claims.expires
+                    ),
+                )
+            ),
+        ),
+        (
+            "more than it may be, however well signed".to_owned(),
+            format!(
+                "Bearer {}",
+                site.signed(&claims.clone().saying("padding", &"x".repeat(most)))
+            ),
+        ),
+    ];
+    for (what, value) in &garbled {
+        let bare = with_header(Arrival::default(), "Authorization", value);
+        let on_a_route = Arrival {
+            route_owner: Some(tenant),
+            ..bare.clone()
+        };
+        for arrival in [&bare, &on_a_route] {
+            match door.begin(arrival, now) {
+                Verifying::Done(Verification::Refused(CallerRefusal::Malformed)) => {}
+                other => {
+                    return Err(
+                        format!("an Authorization header with {what} should be malformed, and got {other:?}").into(),
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A deleted tenant's credential is refused as an issuer no one knows, on every holder, and is no outage.
+fn a_deleted_tenant_verifies_no_one(
+    world: &mut World<PlatformMachine>,
+    door: &CallerDoor,
+    seed: u64,
+) -> Result<(), Stop> {
+    let closing = world.tenant()?;
+    let site = Issuer::drawn(seed, "https://closing.example/site", 1);
+    world.bind(&closing, &site, "records", Marks::PEOPLE)?;
+    let token = site.signed(&Claims::of("records", ANN, world.now_ms()));
+    world.verified(door, &presenting(&token), "a person of a tenant about to go")?;
+    world.platform(&closing.log, PlatformAction::DeleteTenant, vec![])?;
+    let who = "a person of a deleted tenant";
+    world.refused(door, &presenting(&token), who, CallerRefusal::UnknownIssuer)?;
+    world.holder_dies(&closing.log)?;
+    world.refused(door, &presenting(&token), who, CallerRefusal::UnknownIssuer)?;
+    Ok(())
 }
 
 /// Nothing answers: every node is down and stays down for now.
@@ -78,6 +241,10 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
             "that says it is signed some other way",
             stranger.signed_with_header(r#"{"alg":"HS256","kid":"k1"}"#, &claims),
         ),
+        (
+            "signed some other way, over the very key its binding holds",
+            site.signed_with_header(r#"{"alg":"HS256","kid":"k1"}"#, &claims),
+        ),
     ];
     for (what, credential) in &forged {
         let who = format!("a credential {what}");
@@ -127,6 +294,10 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
         "an unbound audience",
         CallerRefusal::UnknownIssuer,
     )?;
+
+    the_platform_issuer_is_held_to_it(world, door, seed)?;
+    what_is_no_credential(door, &site, &claims, tenant.id, now)?;
+    a_deleted_tenant_verifies_no_one(world, door, seed)?;
 
     // A rotation: the old key verifies nothing, the new one does, on every holder.
     let good = site.signed(&claims);

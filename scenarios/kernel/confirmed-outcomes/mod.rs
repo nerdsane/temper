@@ -4,12 +4,15 @@
 use crate::Entry;
 
 mod a_copied_frame_changes_no_answer;
+mod a_copy_outlasts_the_boots_a_node_remembers;
+mod a_copy_read_while_its_first_runs;
 mod answers_name_their_actor_and_position;
 mod armed_work_takes_what_its_commit_stored;
 mod blocked_reply_is_unknown_never_failed;
 mod confirmed_moves_survive_losing_any_node_and_its_disk;
 mod each_attempt_answers_for_itself;
 mod effect_that_cannot_apply_is_refused_by_name;
+mod every_call_ends_once_the_faults_end;
 mod failed_read_is_never_absent_or_a_create;
 mod failures_hold_a_code_and_a_fixed_sentence;
 mod missing_value_reads_one_way_under_a_newer_bundle;
@@ -28,6 +31,18 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_copied_frame_changes_no_answer",
         run: a_copied_frame_changes_no_answer::run,
+    },
+    Entry {
+        name: "a_copy_outlasts_the_boots_a_node_remembers",
+        run: a_copy_outlasts_the_boots_a_node_remembers::run,
+    },
+    Entry {
+        name: "a_copy_read_while_its_first_runs",
+        run: a_copy_read_while_its_first_runs::run,
+    },
+    Entry {
+        name: "every_call_ends_once_the_faults_end",
+        run: every_call_ends_once_the_faults_end::run,
     },
     Entry {
         name: "failed_read_is_never_absent_or_a_create",

@@ -187,7 +187,15 @@ fn binary<'a>(op: BinaryOp, one: CedarForm<'a>, two: CedarForm<'a>) -> CedarForm
         BinaryOp::Iff | BinaryOp::Equal => CedarTwo::Equal,
         BinaryOp::NotEqual => CedarTwo::NotEqual,
         BinaryOp::Add | BinaryOp::TimePlus => CedarTwo::Add,
-        BinaryOp::Subtract | BinaryOp::TimeBetween => CedarTwo::Subtract,
+        BinaryOp::Subtract => CedarTwo::Subtract,
+        // The count between two times, whichever comes first, as the step reads it. A subtraction alone would read one
+        // the other way round as below zero, so a forbid saying how long ago something was would never hold.
+        BinaryOp::TimeBetween => {
+            let earlier_first = CedarForm::Two(CedarTwo::Less, Box::new(one.clone()), Box::new(two.clone()));
+            let the_other_way = CedarForm::Two(CedarTwo::Subtract, Box::new(two.clone()), Box::new(one.clone()));
+            let this_way = CedarForm::Two(CedarTwo::Subtract, Box::new(one), Box::new(two));
+            return CedarForm::If(Box::new(earlier_first), Box::new(the_other_way), Box::new(this_way));
+        }
         BinaryOp::Multiply => CedarTwo::Multiply,
         BinaryOp::Less => CedarTwo::Less,
         BinaryOp::LessOrEqual => CedarTwo::LessOrEqual,
