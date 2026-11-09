@@ -93,13 +93,7 @@ fn ids_name_their_actors(run: &mut Run) -> Result<(), Failure> {
     let actor = drawn.as_str().to_owned();
     let first = run.committed("a create with no id", &actor, register(&actor, "k1", "drawn@a"))?;
     let again = run.moved(&actor, register(&actor, "k1", "drawn@a"))?;
-    let reached_it = match again {
-        MoveReply::Applied { position } => position == first,
-        MoveReply::Refused {
-            reason: RefusedFor::RecordExists,
-        } => true,
-        MoveReply::Refused { .. } => false,
-    };
+    let reached_it = matches!(again, MoveReply::Replayed { position } if position == first);
     holds(
         run,
         "a create's repeat was not answered from its first attempt",

@@ -54,13 +54,13 @@ fn moved_once(run: &mut Run) -> Result<(), Failure> {
     run.committed("a move in between", BUSY, move_of("Touch", BUSY, "in-between", None))?;
     let mut end = run.carry(1, &mut task, step)?;
     for _ in 0..CALLER_RETRIES {
-        if matches!(end, Some(MoveReply::Applied { .. })) {
+        if matches!(end, Some(MoveReply::Applied { .. } | MoveReply::Replayed { .. })) {
             break;
         }
         run.pass(PAST_ANY_LEASE_MS)?;
         end = Some(run.moved(BUSY, request.clone())?);
     }
-    let Some(MoveReply::Applied { position: filled }) = end else {
+    let Some(MoveReply::Applied { position: filled } | MoveReply::Replayed { position: filled }) = end else {
         return run.stop(format!("a move whose position moved once ended {end:?}"));
     };
     if filled <= position {
