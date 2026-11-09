@@ -133,7 +133,13 @@ impl Pending {
                 (record, Asks::Move(request))
             }
             Planned::GiveUp { to: record, slot } => (record, Asks::GiveUp(Slot(slot.clone()))),
-            _ => return Ok(None),
+            Planned::Intent { .. }
+            | Planned::ToOtherApp { .. }
+            | Planned::ArmTimer { .. }
+            | Planned::CancelTimer { .. }
+            | Planned::OutsideCall { .. }
+            | Planned::ModuleCall { .. }
+            | Planned::Grant { .. } => return Ok(None),
         };
         if now_ms >= ms_of(&self.at)?.saturating_add(MESSAGE_RESEND_BOUND.value().0) {
             return Ok(None);
@@ -470,7 +476,13 @@ impl MoveMachine {
         let paths = match &message.follow_on {
             Planned::Message { paths, .. } => paths,
             Planned::GiveUp { .. } => &no_paths,
-            _ => return Err(MachineError(String::from("only a message ends as a message"))),
+            Planned::Intent { .. }
+            | Planned::ToOtherApp { .. }
+            | Planned::ArmTimer { .. }
+            | Planned::CancelTimer { .. }
+            | Planned::OutsideCall { .. }
+            | Planned::ModuleCall { .. }
+            | Planned::Grant { .. } => return Err(MachineError(String::from("only a message ends as a message"))),
         };
         let path = match &ended {
             MessageEnded::Applied => &paths.applied,

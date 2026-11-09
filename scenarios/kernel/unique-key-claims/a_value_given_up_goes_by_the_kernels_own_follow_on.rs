@@ -3,23 +3,41 @@
 //!
 //! A value a move gives up goes to its holder actor as the kernel's own typed follow-on, in the commit that gives it
 //! up, so no name the kernel makes stands for it and no app's could (C-05). That commit holds it whole, and it reads
-//! back from the row. The holder's log frees that one slot, for the actor that gave it up, under the key that commit
-//! stored for it. The sender's log journals how it ended, once, and another record may then take the value.
-use super::accounts::{Checks, Run, name, register, rename, scripted, the_registry};
+//! back from the row. Under the seed's faults, the holder's log frees that one slot, for the actor that gave it up,
+//! under the key that commit stored for it, however many copies reach it. The sender's log journals how it ended, once,
+//! and another record may then take the value.
+use super::accounts::{Accounts, Checks, PAST_ANY_LEASE_MS, Run, ended, name, register, rename, the_registry};
 use crate::Ending;
 use temper_ir::values::Value;
 use temper_kernel::claims::{ClaimFact, claims_in};
 use temper_kernel::commit::{CommitRecord, MessageEnded};
-use temper_sim::Failure;
+use temper_sim::{Failure, FaultKind, Options, Sim};
 use temper_step::Planned;
 
 const RENAMED: &str = "renamed";
 const TAKER: &str = "taker";
 const GIVEN_UP: &str = "given-up@a";
 const NEW: &str = "new@a";
+const STEPS: usize = 3_000;
 
 pub fn run(seed: u64) -> Ending {
-    scripted(seed, Checks::default(), script)
+    // The seed's faults, but for a full disk, as the timers' scenarios run. A message's wake-up is a due timer, and a
+    // due timer on a full disk spends no retry and runs again with no time passing, so a drive through it never ends.
+    let on = Options::default().faults.into_iter();
+    let options = Options {
+        steps: STEPS,
+        idle_ms: 400 * PAST_ANY_LEASE_MS,
+        faults: on.filter(|kind| *kind != FaultKind::DiskFull).collect(),
+        ..Options::default()
+    };
+    let mut checks = Checks::default();
+    let sim = match Sim::<Accounts>::start(seed, options, &mut checks) {
+        Ok(sim) => sim,
+        Err(failure) => return Ending::failed(failure.trace, failure.message),
+    };
+    let mut run = Run::over(sim, checks, seed);
+    let went = script(&mut run);
+    ended(&run.sim, went.err())
 }
 
 /// The one give-up this commit holds, by its place among the follow-ons.
@@ -74,6 +92,9 @@ fn script(run: &mut Run) -> Result<(), Failure> {
     }
     let (slot, key) = (slot.to_vec(), commit.follow_on_keys.get(step).cloned());
     let step = u64::try_from(step).unwrap_or(u64::MAX);
+
+    run.sim.run(&mut run.checks)?;
+    run.sim.quiet(&mut run.checks)?;
 
     let frees_it = |commit: &CommitRecord| {
         let frees = |fact: &ClaimFact| matches!(fact, ClaimFact::GivenUp { slot: freed, by } if freed.0 == slot && by == RENAMED);
