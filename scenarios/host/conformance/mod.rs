@@ -72,6 +72,18 @@ pub const SCENARIOS: &[Entry] = &[
         run: timer_is_delivered_on_one_node::run,
     },
     Entry {
+        name: "timer_runs_with_no_faults_at_all",
+        run: timer_runs_with_no_faults_at_all::run,
+    },
+    Entry {
+        name: "timer_is_delivered_while_set",
+        run: timer_is_delivered_while_set::run,
+    },
+    Entry {
+        name: "timer_give_up_is_recorded",
+        run: timer_give_up_is_recorded::run,
+    },
+    Entry {
         name: "lost_node_actors_are_taken_over",
         run: lost_node_actors_are_taken_over::run,
     },
@@ -123,15 +135,6 @@ pub struct KnownFailing {
 
 pub const KNOWN_FAILING: &[KnownFailing] = &[
     KnownFailing {
-        scenario: "timer_give_up_is_recorded",
-        run: timer_give_up_is_recorded::run,
-        fact: "a give-up is recorded",
-        seed: 0,
-        every_seed: true,
-        fails_with: "holds no record",
-        description: "a timer out of retries is deleted with no record the actor or anyone else can read",
-    },
-    KnownFailing {
         scenario: "barrier_can_tell_a_node_can_no_longer_reply",
         run: barrier_can_tell_a_node_can_no_longer_reply::run,
         fact: "a way to tell that every node has adopted a change or can no longer reply",
@@ -141,15 +144,6 @@ pub const KNOWN_FAILING: &[KnownFailing] = &[
         description: "no such signal exists, and a node whose lease ran out on every other clock answers if it runs a message before its next look at its timers",
     },
     KnownFailing {
-        scenario: "timer_is_delivered_while_set",
-        run: timer_is_delivered_while_set::run,
-        fact: "a timer is delivered at least once while set, even on an unloaded actor",
-        seed: 66,
-        every_seed: false,
-        fails_with: "never ran",
-        description: "on some seeds only, since faults move ownership about: the same as timer_runs_with_no_faults_at_all",
-    },
-    KnownFailing {
         scenario: "corrupted_disk_keeps_answered_writes",
         run: corrupted_disk_keeps_answered_writes::run,
         fact: "every answered write is in every later restore, on a disk that returns what no one wrote",
@@ -157,15 +151,6 @@ pub const KNOWN_FAILING: &[KnownFailing] = &[
         every_seed: true,
         fails_with: "rows hash to",
         description: "a byte changed in a node's database file goes unnoticed, and the next snapshot carries it to the bucket, holding what its owner never committed",
-    },
-    KnownFailing {
-        scenario: "timer_runs_with_no_faults_at_all",
-        run: timer_runs_with_no_faults_at_all::run,
-        fact: "a timer is delivered at least once while set, even on an unloaded actor",
-        seed: 0,
-        every_seed: true,
-        fails_with: "with no fault at all",
-        description: "on every seed tried, with no fault: a wake goes back to the scanner's node and a route from a refused load reaches nobody, so a timer on an unloaded actor runs only if the scanner's node owns it",
     },
     KnownFailing {
         scenario: "lost_ownership_is_signalled",

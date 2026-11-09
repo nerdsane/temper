@@ -8,7 +8,7 @@
 //!   they have. Another node restores the move at the position its receipt named: it lived on no one disk.
 //! - The node dies with its disk first. Its callers are told unknown and failed, never committed or found, and
 //!   another node finds what the bucket has: confirmation never rested on that disk.
-use super::truth::{Caller, Hears, Run, each_path, note, number_of, read, said_of_read, value_in, write};
+use super::truth::{Caller, Hears, Run, Script, each_path, note, number_of, read, said_of_read, value_in, write};
 use crate::Ending;
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_sim::{Failure, IoId, Options, Step};
@@ -125,7 +125,7 @@ pub fn run(seed: u64) -> Ending {
         faults: vec![],
         ..Options::default()
     };
-    let paths: [(&str, fn(&mut Run<Caller>) -> Result<(), Failure>); 2] = [
+    let paths: [(&str, Script<Caller>); 2] = [
         ("the file lands", the_file_lands),
         ("the node dies first", the_node_dies_first),
     ];
