@@ -3,10 +3,10 @@
 # small app the pilot's sessions get, tried through `checks/authoring-pilot/admit` (the real generator, then the real
 # admission), then served by a real `temper-serve` over real HTTP, with one of the pilot's own bundles, `pages`, beside it.
 # From a checkout's root, with temper-serve and temper-admission built, docker and the bucket's image.
-# usage: use.sh <the authored app> [seconds to wait for a page's escalation, 330 by default]
+# usage: use.sh <the authored app> [the same with a rule] [seconds to wait for a page's escalation, 330 by default]
 set -u
 root=$(pwd)
-authored=$1 escalation_wait=${2:-330}
+authored=$1 with_rule=${2:-} escalation_wait=${3:-330}
 built=$root/target/debug
 base=$HOME/user-authoring-pilot/run-$(date -u +%H%M%S)
 mkdir -p "$base"/{keys,secrets,s3data,out,stores,data,apps}
@@ -28,6 +28,8 @@ try() { # <name> <authored file>
     "$fill" "$2" "$base/apps/$1.qnt" "$base/apps/$1.read" || { echo "the generator refused $2"; exit 1; }
 }
 try shelf "$authored"
+# A rule gets real verdicts, and admission stops a bundle with one at the step that has not landed, so it is tried and not served.
+[ -n "$with_rule" ] && try shelf-rules "$with_rule"
 try pages checks/authoring-pilot/apps/pages/spec.qnt
 
 # ---- the bucket, as checks/44-serve-runs and docs/FIRST-RUN.md make one ----
