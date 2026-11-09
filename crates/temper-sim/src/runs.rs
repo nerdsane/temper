@@ -58,7 +58,8 @@ impl Runs {
             Step::Send {
                 ref actor, ref program, ..
             } => Self::called(actor, program),
-            Step::Work(node, work) => self.committing(node, work, cluster),
+            // A commit under a torn read is still a commit: a commit writes, and only reads fail.
+            Step::Work(node, work) | Step::TearDiskWork(node, work) => self.committing(node, work, cluster),
             Step::Report(node, work) => match cluster.report_on_its_way(node, work) {
                 Some(Done::Returned { sends, .. }) => {
                     if let Some(open) = self.open.get_mut(&(node, work)) {

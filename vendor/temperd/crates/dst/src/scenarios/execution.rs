@@ -27,6 +27,7 @@ pub(super) fn exec_tuning_for(seed: u64) -> ExecTuning {
         log_limit_frames: pick(&mut rng, &[8, 32, 128, 4_096]),
         scanner: false,
         wake_limit: None,
+        seam: false,
     }
 }
 

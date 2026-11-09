@@ -890,13 +890,15 @@ pub fn watch(sim: &mut Sim<Parcels>, checks: &mut Watching, ms: u64) -> Result<(
 }
 
 /// A span of days goes by in jumps with a lease of ordinary time after each, so that it costs a few thousand
-/// transitions, and whatever else it takes to get through it is real work.
+/// transitions, and whatever else it takes to get through it is real work. A jump outlasts every lease, which stops
+/// every node, so each is brought back after it, or no timer would run for the rest of the span.
 pub fn pass_days(sim: &mut Sim<Parcels>, checks: &mut Watching, ms: u64) -> Result<(), Failure> {
     let mut left = ms;
     while left > 0 {
         let by = left.min(JUMP_MS);
         left -= by;
         sim.apply(Step::Advance(by), checks)?;
+        sim.quiet(checks)?;
         sim.pass(PAST_ANY_LEASE_MS, &NODES, checks)?;
     }
     Ok(())

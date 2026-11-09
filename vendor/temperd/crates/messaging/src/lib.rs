@@ -78,6 +78,10 @@ pub struct Config {
     pub loaded_limit: usize,
     /// How long one copy of the leases serves refusals for lack of room.
     pub lease_copy_ms: u64,
+    /// Frames remembered of one sending process. Twice the sends a peer can have waiting, so a
+    /// frame still on its way is not forgotten. A frame older than these is not run, since it can't
+    /// be told from a copy, and its sender hears the unknown error.
+    pub frames_remembered: usize,
 }
 
 impl Default for Config {
@@ -95,6 +99,7 @@ impl Default for Config {
             read_ms: 2_000,
             loaded_limit: temperd_execution::Config::default().loaded_limit,
             lease_copy_ms: 1_000,
+            frames_remembered: 20_000,
         }
     }
 }

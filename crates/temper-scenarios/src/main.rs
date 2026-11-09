@@ -14,6 +14,8 @@ mod door_declared_destinations;
 mod heavy;
 #[path = "../../../scenarios/host/conformance/mod.rs"]
 mod host_conformance;
+#[path = "../../../scenarios/host/host-conformance-kit/mod.rs"]
+mod host_conformance_kit;
 #[path = "../../../scenarios/kernel/app-input/mod.rs"]
 mod kernel_app_input;
 #[path = "../../../scenarios/kernel/commit-core/mod.rs"]
@@ -69,6 +71,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
     sim_foundation::SCENARIOS
         .iter()
         .chain(host_conformance::SCENARIOS)
+        .chain(host_conformance_kit::SCENARIOS)
         .chain(sim_trace_check::SCENARIOS)
         .chain(tenant_platform_logs_and_apps::SCENARIOS)
         .chain(door_declared_destinations::SCENARIOS)
