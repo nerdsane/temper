@@ -358,6 +358,7 @@ name = "temper-check"
 version = "0.1.0"
 dependencies = [
  "temper-ir",
+ "temper-quint",
  "temper-step",
 ]
 
@@ -371,6 +372,21 @@ dependencies = [
 [[package]]
 name = "temper-ir"
 version = "0.1.0"
+
+[[package]]
+name = "temper-quint"
+version = "0.1.0"
+dependencies = [
+ "temper-ir",
+ "temper-quint-parser",
+]
+
+[[package]]
+name = "temper-quint-parser"
+version = "0.1.0"
+dependencies = [
+ "temper-ir",
+]
 
 [[package]]
 name = "temper-step"

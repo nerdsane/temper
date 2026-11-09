@@ -121,7 +121,7 @@ impl Fact {
             Fact::Input(key) => one.input.get(key).cloned(),
             Fact::Now => Some(Value::Time(one.now.clone())),
             Fact::Principal => Some(Value::Principal(one.principal.clone())),
-            Fact::ActingFor => one.principal.acting_for().cloned().map(Value::User),
+            Fact::ActingFor => one.principal.person().cloned().map(Value::User),
             Fact::CausedBy(cause) => Some(Value::Bool(one.cause == *cause)),
             Fact::CallerIs(kind) => Some(Value::Bool(one.principal.kind() == *kind)),
             Fact::AgentKindIs(kind) => Some(Value::Bool(one.principal.agent_kind() == Some(kind))),
