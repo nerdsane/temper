@@ -658,7 +658,7 @@ pub trait ExploreStep: Sized {
     spec fn app_moves_at(&self, instance: Instance<Self::Value>, state: Self::State) -> Seq<Self::Move>;
 
     /// `pending`, as a proof reads it.
-    spec fn pending_at(&self, state: Self::State) -> Seq<PendingRow<Self::Move>>;
+    spec fn pending_at(&self, instance: Instance<Self::Value>, state: Self::State) -> Seq<PendingRow<Self::Move>>;
 
     /// `rule_at`, as a proof reads it.
     spec fn says_of(&self, rule: usize, state: Self::State) -> RuleAt;
@@ -688,9 +688,10 @@ pub trait ExploreStep: Sized {
     fn app_moves(&self, instance: &Instance<Self::Value>, state: &Self::State, moves: &mut Vec<Self::Move>)
     /*@ ensures final(moves)@ == old(moves)@ + self.app_moves_at(*instance, *state), @*/;
 
-    /// The state's pending follow-ons.
-    fn pending(&self, state: &Self::State, rows: &mut Vec<PendingRow<Self::Move>>)
-    /*@ ensures final(rows)@ == old(rows)@ + self.pending_at(*state), @*/;
+    /// The state's pending follow-ons. An answer the outside world gives is a row for each value this instance
+    /// gives what its path takes, as a request is, so what a report prints is what runs.
+    fn pending(&self, instance: &Instance<Self::Value>, state: &Self::State, rows: &mut Vec<PendingRow<Self::Move>>)
+    /*@ ensures final(rows)@ == old(rows)@ + self.pending_at(*instance, *state), @*/;
 
     /// One move and no more, or `None` if the step refuses it here. Every state a record passes through
     /// stays visible, so this never runs a follow-on on the way (S-WORK-12).
@@ -745,8 +746,8 @@ pub open spec fn offers<S: ExploreStep>(
 ) -> bool {
     ||| step.app_moves_at(instance, state).contains(one_move)
     ||| exists|row: PendingRow<S::Move>| {
-        &&& step.pending_at(state).contains(row)
-        &&& may_go(step.pending_at(state), row)
+        &&& step.pending_at(instance, state).contains(row)
+        &&& may_go(step.pending_at(instance, state), row)
         &&& #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
     }
 }
@@ -764,7 +765,7 @@ pub open spec fn offers_all<S: ExploreStep>(
     &&& forall|one_move: S::Move| #[trigger] step.app_moves_at(instance, state).contains(one_move)
         ==> moves.contains(one_move)
     &&& forall|row: PendingRow<S::Move>|
-        #[trigger] step.pending_at(state).contains(row) && may_go(step.pending_at(state), row)
+        #[trigger] step.pending_at(instance, state).contains(row) && may_go(step.pending_at(instance, state), row)
         ==> exists|at: int| 0 <= at < moves.len()
             && #[trigger] call_ensures(S::Move::clone, (&row.delivers,), moves[at])
 }
@@ -802,14 +803,14 @@ pub fn offered_moves<S: ExploreStep>(
     }
     @*/
     let mut rows = Vec::new();
-    step.pending(state, &mut rows);
-    /*@ proof { assert(rows@ =~= step.pending_at(*state)); } @*/
+    step.pending(instance, state, &mut rows);
+    /*@ proof { assert(rows@ =~= step.pending_at(*instance, *state)); } @*/
     let allowed = may_go_next(rows.as_slice());
     /*@ let ghost from_the_app = moves@; @*/
     for row in /*@ it: @*/ allowed.iter()
     /*@
         invariant
-            rows@ == step.pending_at(*state),
+            rows@ == step.pending_at(*instance, *state),
             forall|at: int| 0 <= at < allowed@.len() ==> {
                 &&& rows@.contains(*#[trigger] allowed@[at])
                 &&& may_go(rows@, *allowed@[at])
@@ -843,7 +844,7 @@ pub fn offered_moves<S: ExploreStep>(
             assert(moves@[at] == one_move);
         }
         assert forall|row: PendingRow<S::Move>|
-            #[trigger] step.pending_at(*state).contains(row) && may_go(step.pending_at(*state), row)
+            #[trigger] step.pending_at(*instance, *state).contains(row) && may_go(step.pending_at(*instance, *state), row)
             implies exists|at: int| 0 <= at < moves@.len()
                 && #[trigger] call_ensures(S::Move::clone, (&row.delivers,), moves@[at]) by {
             let in_rows = choose|at: int| 0 <= at < rows@.len() && rows@[at] == row;

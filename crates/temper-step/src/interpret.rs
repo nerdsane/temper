@@ -2755,6 +2755,24 @@ pub fn transition<S: ValueSide>(
     transition_within(side, app, action, before, id, &DepthLeft::whole(RECURSION))
 }
 
+// ---- what the loader reads of a condition ----
+
+/// The parts a condition is made of by a connective, each with whether its being true counts against the whole:
+/// what `not` holds and what `implies` is given do, and the rest stand as they are. Nothing for any other
+/// condition. What the connectives mean is the step's, so the loader's checks ask here (S-AUTH-08).
+pub fn connective_parts(expr: &Expr) -> Option<Vec<(&Expr, bool)>> {
+    if let Expr::Unary(UnaryOp::Not, inner) = expr {
+        return Some(alloc::vec![(inner.as_ref(), true)]);
+    }
+    if let Expr::Binary(BinaryOp::Implies, given, then) = expr {
+        return Some(alloc::vec![(given.as_ref(), true), (then.as_ref(), false)]);
+    }
+    if let Expr::Many(ManyOp::And | ManyOp::Or, items) = expr {
+        return Some(items.iter().map(|item| (item, false)).collect());
+    }
+    None
+}
+
 // ---- what the explorer reads of an app ----
 
 /// Each literal this expression compares something with, for what a search tries as an input (S-VERIFY-04).

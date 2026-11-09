@@ -121,11 +121,11 @@ impl<F: ExploreStep> ExploreStep for Altered<F> {
         }
     }
 
-    fn pending(&self, state: &Driven<F::State>, rows: &mut Vec<PendingRow<F::Move>>) {
+    fn pending(&self, instance: &Instance<Self::Value>, state: &Driven<F::State>, rows: &mut Vec<PendingRow<F::Move>>) {
         if self.lies_with(state, |lie| matches!(lie, Lie::NotOffered)) {
             return;
         }
-        self.fixture.pending(&state.state, rows);
+        self.fixture.pending(instance, &state.state, rows);
         if let (true, Some(Lie::Owes(owed))) = (state.replaying, &self.lie) {
             rows.push(PendingRow {
                 follow_on: FollowOn::Timer,

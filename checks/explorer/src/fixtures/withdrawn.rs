@@ -86,7 +86,7 @@ impl ExploreStep for Withdrawn {
         }
     }
 
-    fn pending(&self, state: &Vec<Record>, rows: &mut Vec<PendingRow<Move>>) {
+    fn pending(&self, _: &Instance<Self::Value>, state: &Vec<Record>, rows: &mut Vec<PendingRow<Move>>) {
         for (slot, record) in state.iter().enumerate() {
             if record.row {
                 rows.push(queued_row(slot, 0, Move::Withdraw(slot)));
