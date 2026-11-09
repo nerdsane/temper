@@ -34,7 +34,7 @@ scenario=a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there seed=1 com
 
 `a_failed_control_actor_fails_its_app` isn't in `mod.rs` yet, and its file is at `5476b7aa`'s parent. What its first check holds is built, and its last step can't reach a start: `Step::Load` on a node other than the one the owner record names routes with nothing to carry, and on a stale holder that hasn't heard does nothing, so no start comes to say anything once every life that knew has died. It comes back once its writer has that.
 
-`a_read_of_no_control_actor_claims_nothing` isn't in `mod.rs` either, since S-DOOR-09 made a proposal hold only bundle hashes: its first move names `a-later-bundle` on `bundle-of-orders` and is refused `NotABundle`. It passed on 100 seeds before that landed, and the door it holds is built. Its file is at `5476b7aa`.
+`a_read_of_no_control_actor_claims_nothing` was out of `mod.rs` for a while, since S-DOOR-09 refused the proposal it named. It is back, its proposal naming a hash, with its red below.
 
 What each failure comes to, and so what green had to do:
 
@@ -220,6 +220,13 @@ scenario=a_bad_row_fails_its_own_start seed=0 commit=d12ffc164c6d475281dfc4dd76a
 Again beside main as it stood before this landed, since the Rust these scenarios share moved under the reds above: at a commit that takes the behaviour out. The commit after next puts it back.
 
 scenario=a_bad_row_fails_its_own_start seed=0 commit=2de9acf12874aa3942c7bab2c97298db3fc38865 assertion=transition 7122: t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row's row went bad before its start read it, and the nodes say [(2, Failed { why: RecoveryFailed }), (3, Starting), (1, Starting)]
+
+## Its proposal names a hash
+
+`a_read_of_no_control_actor_claims_nothing` changed its input, since a control actor refuses a bundle that is no hash (41c584967, decision 102). So it is seen failing again on what it is about: c2c12bb48 takes out what keeps a read of a control actor with no files from claiming, and the next commit puts it back.
+
+scenario=a_read_of_no_control_actor_claims_nothing seed=0 commit=c2c12bb481a9d0a2a39beb3516a5231323adb8fe assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_read_of_no_control_actor_claims_nothing seed=1 commit=c2c12bb481a9d0a2a39beb3516a5231323adb8fe assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
 
 The door read another actor's files as its own in the simulator (docs/DST-FINDINGS.md), on the simulator as it stood:
 
