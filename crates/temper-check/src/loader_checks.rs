@@ -38,6 +38,8 @@ use temper_step::interpret::connective_parts;
 
 use crate::obligation::{aggregate_form, counts_records};
 
+pub mod raising;
+
 pub mod sheet_reads;
 
 /// What the host allows, handed in by whatever runs the loader, since each limit is read from one

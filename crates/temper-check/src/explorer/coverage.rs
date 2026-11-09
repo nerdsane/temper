@@ -2,7 +2,7 @@
 //! exactly true". Nothing here runs. `search.rs` proves its levels against these, and `checks/49-core-proofs` proves
 //! both. The Lean proof in `proofs/lean/explorer` says what these say of a model of the search, for any step function.
 
-/*@ use temper_step::explore::{ExploreStep, Instance, PendingRow, Renaming, may_go, offers, offers_all}; @*/
+/*@ use temper_step::explore::{ExploreStep, Instance, PendingRow, Renaming, Taken, may_go, offers, offers_all}; @*/
 /*@ use super::store::StateStore; @*/
 
 /*@ verus! { @*/
@@ -121,6 +121,134 @@ pub open spec fn enabled_says_all_of<S: ExploreStep>(
     forall|at: int| 0 <= at < upto ==> match step.decoded(#[trigger] store.state_at(at)) {
         Some(state) => notes_each_way_on(step, instance, enabled, state),
         None => true,
+    }
+}
+
+/// Every branch this move goes down here that these marks have room for, they say it went down.
+pub open spec fn marks_this_move<S: ExploreStep>(step: S, marks: Taken, state: S::State, one_move: S::Move) -> bool {
+    forall|branch: int| 0 <= branch < marks.notes() && #[trigger] step.goes_down(state, one_move, branch)
+        ==> marks.went_down(branch)
+}
+
+/// These marks say so of every way on from this state: every move of the app's, and a copy of what every row
+/// S-WORK-12 lets go delivers.
+pub open spec fn marks_each_way_on<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    marks: Taken,
+    state: S::State,
+) -> bool {
+    &&& forall|one_move: S::Move| #[trigger] step.app_moves_at(instance, state).contains(one_move)
+        ==> marks_this_move(step, marks, state, one_move)
+    &&& forall|row: PendingRow<S::Move>|
+        #[trigger] step.pending_at(instance, state).contains(row) && may_go(step.pending_at(instance, state), row)
+        ==> exists|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
+            && marks_this_move(step, marks, state, one_move)
+}
+
+/// These marks say so of the first of these states that read.
+pub open spec fn marks_say_all_of<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    marks: Taken,
+    store: StateStore,
+    upto: int,
+) -> bool {
+    forall|at: int| 0 <= at < upto ==> match step.decoded(#[trigger] store.state_at(at)) {
+        Some(state) => marks_each_way_on(step, instance, marks, state),
+        None => true,
+    }
+}
+
+/// These marks say all those do.
+pub open spec fn keeps_marks(before: Taken, after: Taken) -> bool {
+    &&& after.notes() == before.notes()
+    &&& forall|branch: int| #[trigger] before.went_down(branch) ==> after.went_down(branch)
+}
+
+/// What marks say of a state they stay saying.
+pub proof fn marking_stays<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    before: Taken,
+    after: Taken,
+    state: S::State,
+)
+    requires
+        keeps_marks(before, after),
+        marks_each_way_on(step, instance, before, state),
+    ensures
+        marks_each_way_on(step, instance, after, state),
+{
+    assert forall|one_move: S::Move| #[trigger] step.app_moves_at(instance, state).contains(one_move)
+        implies marks_this_move(step, after, state, one_move) by {
+        assert(marks_this_move(step, before, state, one_move));
+    }
+    assert forall|row: PendingRow<S::Move>|
+        #[trigger] step.pending_at(instance, state).contains(row) && may_go(step.pending_at(instance, state), row)
+        implies exists|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
+            && marks_this_move(step, after, state, one_move) by {
+        let one_move = choose|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
+            && marks_this_move(step, before, state, one_move);
+        assert(marks_this_move(step, after, state, one_move));
+    }
+}
+
+/// What marks say of the states before it they stay saying, of those states.
+pub proof fn marking_stays_of_all<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    before: Taken,
+    after: Taken,
+    store_before: StateStore,
+    store_after: StateStore,
+    upto: int,
+)
+    requires
+        keeps_marks(before, after),
+        marks_say_all_of(step, instance, before, store_before, upto),
+        store_after.keeps(store_before),
+        upto <= store_before.held(),
+    ensures
+        marks_say_all_of(step, instance, after, store_after, upto),
+{
+    assert forall|at: int| 0 <= at < upto implies match step.decoded(#[trigger] store_after.state_at(at)) {
+        Some(state) => marks_each_way_on(step, instance, after, state),
+        None => true,
+    } by {
+        assert(store_after.state_at(at) == store_before.state_at(at));
+        if let Some(state) = step.decoded(store_before.state_at(at)) {
+            marking_stays(step, instance, before, after, state);
+        }
+    }
+}
+
+/// What marks say of each move of this state's offered list, they say of every way on from the state.
+pub proof fn marking_by_these_moves<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    marks: Taken,
+    state: S::State,
+    moves: Seq<S::Move>,
+)
+    requires
+        offers_all(step, instance, state, moves),
+        forall|at: int| 0 <= at < moves.len() ==> marks_this_move(step, marks, state, #[trigger] moves[at]),
+    ensures
+        marks_each_way_on(step, instance, marks, state),
+{
+    assert forall|one_move: S::Move| #[trigger] step.app_moves_at(instance, state).contains(one_move)
+        implies marks_this_move(step, marks, state, one_move) by {
+        let at = choose|at: int| 0 <= at < moves.len() && moves[at] == one_move;
+        assert(marks_this_move(step, marks, state, moves[at]));
+    }
+    assert forall|row: PendingRow<S::Move>|
+        #[trigger] step.pending_at(instance, state).contains(row) && may_go(step.pending_at(instance, state), row)
+        implies exists|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
+            && marks_this_move(step, marks, state, one_move) by {
+        let at = choose|at: int| 0 <= at < moves.len()
+            && #[trigger] call_ensures(S::Move::clone, (&row.delivers,), moves[at]);
+        assert(marks_this_move(step, marks, state, moves[at]));
     }
 }
 
@@ -397,6 +525,69 @@ pub proof fn one_more_move_is_stored<S: ExploreStep>(
         assert(gives_only_stored(step, renamings, store, read, other_move));
     }
     assert(is_stored(store, canonical(step, renamings, other_next)));
+}
+
+/// A move's copy is that move, of a step with lawful renamings.
+pub proof fn copy_is_the_move<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    renamings: Seq<Renaming>,
+    delivers: S::Move,
+    copy: S::Move,
+)
+    requires
+        renamings_are_lawful(step, instance, renamings),
+        call_ensures(S::Move::clone, (&delivers,), copy),
+    ensures
+        copy == delivers,
+{
+}
+
+/// A start state is reached in no moves.
+pub proof fn a_start_is_reached<S: ExploreStep>(step: S, instance: Instance<S::Value>, start: S::State)
+    requires
+        step.starts_at(instance).contains(start),
+    ensures
+        reached_in(step, instance, start, 0),
+{
+}
+
+/// A move on from a state reached is one more reached.
+pub proof fn one_more_is_reached<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    before: S::State,
+    moves: nat,
+    one_move: S::Move,
+    next: S::State,
+)
+    requires
+        reached_in(step, instance, before, moves),
+        offers(step, instance, before, one_move),
+        step.gives(before, one_move, next),
+    ensures
+        reached_in(step, instance, next, moves + 1),
+{
+    assert(reached_in(step, instance, next, moves + 1)) by {
+        assert(((moves + 1) - 1) as nat == moves);
+    }
+}
+
+/// A search with nothing new left holds every state a real run reaches.
+pub proof fn what_is_reached_is_stored<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    renamings: Seq<Renaming>,
+    store: StateStore,
+    state: S::State,
+    moves: nat,
+)
+    requires
+        covers_all(step, instance, renamings, store),
+        reached_in(step, instance, state, moves),
+    ensures
+        is_stored(store, canonical(step, renamings, state)),
+{
 }
 
 /// So when a search has gone on from every state it stored, it holds every state any real run reaches.
