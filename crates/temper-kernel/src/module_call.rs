@@ -464,6 +464,8 @@ impl DeclaredInputs {
     pub fn of_stored(contract: &ModuleContract, stored: &Value) -> Result<Self, InputRefused> {
         let mut given = BTreeMap::new();
         match &contract.input {
+            // Each field is one declared input. What is not its record stands for nothing of it, so then the first declared
+            // field has no value.
             Type::Record(_) => {
                 if let Value::Record(fields) = stored {
                     for (input, value) in fields {
@@ -488,7 +490,6 @@ impl DeclaredInputs {
                 given.insert(contract.name.clone(), Given::Built(stored.clone()));
             }
         }
-        // What is not its record stands for nothing of it, so with none of these its first declared field has no value.
         Self::gather(contract, &given)
     }
 
