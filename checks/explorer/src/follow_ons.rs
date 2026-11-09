@@ -304,7 +304,7 @@ fn a_send_its_receiver_refuses(log: &mut Log) {
         .iter()
         .filter(|state| {
             let mut rows = Vec::new();
-            noted.pending(state, &mut rows);
+            noted.pending(&instance, state, &mut rows);
             rows.iter().any(|row| {
                 let mut taken = Taken::none_of(noted.facts().branches.len());
                 noted.step(state, &row.delivers, &mut taken);

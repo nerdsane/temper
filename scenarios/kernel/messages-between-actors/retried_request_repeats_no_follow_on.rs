@@ -2,12 +2,13 @@
 //! route = "dst"
 //!
 //! In v1 a same-key retry and a cached reply re-ran effects (L2-060, L2-065). A caller here retries its one write while
-//! its follow-ons are still under way, once they have all ended, and from another node once its holder has died, so
-//! that a new holder restores the log. Each retry hears the first receipt, and the move's timer, intent and message
-//! are still carried out once each, and no more.
+//! its follow-ons are still under way, once they have all ended, and once its holder has died, so that a new holder
+//! restores the log. Each retry hears the first receipt, and the move's timer, intent and message are still carried
+//! out once each, and no more.
 use super::parcels::{
-    NODES, Parcels, READY_DEPOT, REMINDER_MS, SOON_MS, Watching, actions_of, ask, committed_at, decisions_of,
-    every_follow_on_ended_once, logs_when_asked, move_of, moved, no_faults, outcomes_are_true, scripted, stopped,
+    NODES, Parcels, READY_DEPOT, REMINDER_MS, SOON_MS, Watching, actions_of, ask, ask_again, committed_at,
+    decisions_of, every_follow_on_ended_once, logs_when_asked, move_of, moved, no_faults, outcomes_are_true, scripted,
+    stopped,
 };
 use crate::Ending;
 use temper_kernel::commit::MoveReply;
@@ -25,9 +26,8 @@ fn script(sim: &mut Sim<Parcels>, checks: &mut Watching, seed: u64) -> Result<()
     let first = ask(sim, checks, seed, (HOLDER, ORDER), &body)?;
     let position = committed_at(sim, seed, "the write", &first)?;
 
-    let retry = |sim: &mut Sim<Parcels>, checks: &mut Watching, from: u64, when: &str| {
-        let reply = ask(sim, checks, seed, (from, ORDER), &body)?;
-        let heard = MoveReply::from_bytes(&reply);
+    let first_receipt = |sim: &Sim<Parcels>, reply: &[u8], when: &str| {
+        let heard = MoveReply::from_bytes(reply);
         if !matches!(heard, Ok(MoveReply::Replayed { position: again }) if again == position) {
             return Err(stopped(
                 sim,
@@ -37,14 +37,18 @@ fn script(sim: &mut Sim<Parcels>, checks: &mut Watching, seed: u64) -> Result<()
         }
         Ok(())
     };
-    retry(sim, checks, HOLDER, "with its follow-ons under way")?;
+    let under_way = ask(sim, checks, seed, (HOLDER, ORDER), &body)?;
+    first_receipt(sim, &under_way, "with its follow-ons under way")?;
     sim.pass(SOON_MS + REMINDER_MS, &NODES, checks)?;
     every_follow_on_ended_once(ORDER, checks.seen(ORDER)).map_err(|why| stopped(sim, seed, why))?;
 
-    retry(sim, checks, OTHER, "once they had ended")?;
+    let ended = ask(sim, checks, seed, (OTHER, ORDER), &body)?;
+    first_receipt(sim, &ended, "once they had ended")?;
     sim.apply(Step::Crash(HOLDER), checks)?;
-    retry(sim, checks, OTHER, "from another node with the holder dead")?;
-    sim.apply(Step::Boot(HOLDER), checks)?;
+    // The first request over the connection that broke hears that it broke, which says nothing of the write, so a
+    // caller sends it again. That brings the node back, and whichever holder answers restored the log.
+    let restored = ask_again(sim, checks, seed, ORDER, &body)?;
+    first_receipt(sim, &restored, "once its holder had died")?;
     sim.pass(SOON_MS, &NODES, checks)?;
 
     let logs = logs_when_asked(sim, checks, seed, &[ORDER, READY_DEPOT])?;

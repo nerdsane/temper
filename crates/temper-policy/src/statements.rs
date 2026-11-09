@@ -14,7 +14,9 @@ use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::STAMP_NAMES;
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Value};
-use temper_step::interpret::cedar_form::{CedarForm, CedarTwo, PAYLOAD, PERSON, VARIANT, form_of};
+use temper_step::interpret::cedar_form::{
+    CedarForm, CedarTwo, PAYLOAD, PERSON, VARIANT, forbidden_as_of_kind, form_of,
+};
 
 /// A key no context holds. Reading it is an evaluation error, which is what a part of a statement Cedar has no
 /// form for must be.
@@ -22,6 +24,8 @@ const NO_FORM_IN_CEDAR: &str = "no_form_in_cedar";
 
 /// The one id of the app's owners.
 const OWNERS: &str = "owners";
+/// The one id of what an agent of no known kind is in.
+const NO_AGENT_KIND: &str = "unknown";
 /// What a map's entry holds.
 const KEY: &str = "key";
 const VALUE: &str = "value";
@@ -38,6 +42,8 @@ pub struct Types {
     app: cedar::EntityType,
     platform: cedar::EntityType,
     anonymous: cedar::EntityType,
+    agent_kind: cedar::EntityType,
+    no_agent_kind: cedar::EntityType,
     user: cedar::EntityType,
     no_person: cedar::EntityType,
     cause: cedar::EntityType,
@@ -62,6 +68,8 @@ impl Types {
             app: of("Platform::App")?,
             platform: of("Platform::Platform")?,
             anonymous: of("Platform::Anonymous")?,
+            agent_kind: of("Platform::AgentKind")?,
+            no_agent_kind: of("Platform::NoAgentKind")?,
             user: of("Platform::User")?,
             no_person: of("Platform::NoPerson")?,
             cause: of("Platform::Cause")?,
@@ -89,6 +97,16 @@ impl Types {
 
     pub fn principal(&self, kind: CallerKind, id: &OpaqueId) -> cedar::EntityUID {
         uid(self.of_kind(kind), id.as_str())
+    }
+
+    /// What an agent of this kind is in (S-AUTH-08). Only the principal's own entity says so.
+    pub fn agent_kind(&self, kind: &Name) -> cedar::EntityUID {
+        uid(&self.agent_kind, kind.as_str())
+    }
+
+    /// What an agent no list says the kind of is in.
+    pub fn no_agent_kind(&self) -> cedar::EntityUID {
+        uid(&self.no_agent_kind, NO_AGENT_KIND)
     }
 
     pub fn user(&self, id: &OpaqueId) -> cedar::EntityUID {
@@ -275,13 +293,14 @@ fn no_form_in_cedar() -> cedar::Expr {
 
 /// Cedar's node for each node of what a condition says, and nothing more. A record that repeats a key, or an empty
 /// join, can't come from the step, and if one did it would end as what has no form, not as a value.
-fn expr_of(types: &Types, form: CedarForm<'_>) -> cedar::Expr {
-    let node = |part: Box<CedarForm<'_>>| expr_of(types, *part);
+fn expr_of(types: &Types, form: CedarForm<'_>, depth: DepthLeft) -> cedar::Expr {
+    let Ok(below) = depth.deeper() else {
+        return no_form_in_cedar();
+    };
+    let node = |part: Box<CedarForm<'_>>| expr_of(types, *part, below.child());
     match form {
         CedarForm::NoForm => no_form_in_cedar(),
-        CedarForm::Literal(value) => {
-            value_of(types, value, DepthLeft::of(RECURSION)).map_or_else(no_form_in_cedar, Into::into)
-        }
+        CedarForm::Literal(value) => value_of(types, value, below.child()).map_or_else(no_form_in_cedar, Into::into),
         CedarForm::Text(text) => cedar::Expr::val(text),
         CedarForm::Truth(truth) => cedar::Expr::val(truth),
         CedarForm::Cause(cause) => cedar::Expr::val(types.cause(cause)),
@@ -290,15 +309,24 @@ fn expr_of(types: &Types, form: CedarForm<'_>) -> cedar::Expr {
         CedarForm::Context => variable(cedar::Var::Context),
         CedarForm::Attribute(of, key) => cedar::Expr::get_attr(node(of), key.into()),
         CedarForm::IsCaller(who, kind) => cedar::Expr::is_entity_type(node(who), types.of_kind(kind).clone()),
+        CedarForm::AgentOfKind(kind) => cedar::Expr::is_in(
+            variable(cedar::Var::Principal),
+            cedar::Expr::val(types.agent_kind(kind)),
+        ),
+        CedarForm::AgentOfNoKnownKind => {
+            cedar::Expr::is_in(variable(cedar::Var::Principal), cedar::Expr::val(types.no_agent_kind()))
+        }
         CedarForm::Not(one) => cedar::Expr::not(node(one)),
         CedarForm::Negate(one) => cedar::Expr::neg(node(one)),
         CedarForm::Two(op, one, other) => two(op, node(one), node(other)),
         CedarForm::If(condition, then, otherwise) => cedar::Expr::ite(node(condition), node(then), node(otherwise)),
-        CedarForm::And(items) => joined(types, items, cedar::Expr::and),
-        CedarForm::Or(items) => joined(types, items, cedar::Expr::or),
-        CedarForm::Set(items) => cedar::Expr::set(items.into_iter().map(|item| expr_of(types, item))),
+        CedarForm::And(items) => joined(types, items, below.child(), cedar::Expr::and),
+        CedarForm::Or(items) => joined(types, items, below.child(), cedar::Expr::or),
+        CedarForm::Set(items) => cedar::Expr::set(items.into_iter().map(|item| expr_of(types, item, below.child()))),
         CedarForm::Record(pairs) => {
-            let pairs = pairs.into_iter().map(|(key, part)| (key.into(), expr_of(types, part)));
+            let pairs = pairs
+                .into_iter()
+                .map(|(key, part)| (key.into(), expr_of(types, part, below.child())));
             cedar::Expr::record(pairs).unwrap_or_else(|_| no_form_in_cedar())
         }
     }
@@ -320,8 +348,16 @@ fn two(op: CedarTwo, one: cedar::Expr, other: cedar::Expr) -> cedar::Expr {
     }
 }
 
-fn joined(types: &Types, items: Vec<CedarForm<'_>>, join: fn(cedar::Expr, cedar::Expr) -> cedar::Expr) -> cedar::Expr {
-    let mut each = items.into_iter().map(|item| expr_of(types, item));
+fn joined(
+    types: &Types,
+    items: Vec<CedarForm<'_>>,
+    depth: DepthLeft,
+    join: fn(cedar::Expr, cedar::Expr) -> cedar::Expr,
+) -> cedar::Expr {
+    let Ok(below) = depth.deeper() else {
+        return no_form_in_cedar();
+    };
+    let mut each = items.into_iter().map(|item| expr_of(types, item, below.child()));
     each.next()
         .map_or_else(no_form_in_cedar, |first| each.fold(first, join))
 }
@@ -381,14 +417,21 @@ pub fn policy_of(
     let mut says = statement
         .condition
         .as_ref()
-        .map(|one| expr_of(types, form_of(one, DepthLeft::of(RECURSION))));
+        .map(|one| expr_of(types, form_of(one, DepthLeft::of(RECURSION)), DepthLeft::of(RECURSION)));
     let principal = match &statement.who {
         Who::Caller(kind) => cedar::PrincipalConstraint::is_entity_type(types.of_kind(*kind).clone().into()),
-        // A request holds no agent's kind yet, and a statement that can't say who it means is never skipped.
-        Who::AgentOfKind(_) => {
-            says = Some(no_form_in_cedar());
-            cedar::PrincipalConstraint::any()
-        }
+        Who::AgentOfKind(kind) => match statement.decision {
+            Decision::Permit => cedar::PrincipalConstraint::is_in(types.agent_kind(kind).into()),
+            Decision::Forbid => {
+                let who = expr_of(types, forbidden_as_of_kind(kind), DepthLeft::of(RECURSION));
+                says = Some(
+                    says.take()
+                        .map_or_else(|| who.clone(), |condition| cedar::Expr::and(who.clone(), condition)),
+                );
+                let agent = types.of_kind(CallerKind::AgentForPerson).clone();
+                cedar::PrincipalConstraint::is_entity_type(agent.into())
+            }
+        },
         Who::Group(group) => cedar::PrincipalConstraint::is_in(types.group(&group.0).into()),
         Who::Role(role) => cedar::PrincipalConstraint::is_in(types.role(&role.0).into()),
         Who::Owners => cedar::PrincipalConstraint::is_in(types.owners().into()),

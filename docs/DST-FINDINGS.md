@@ -106,16 +106,17 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the pinned runtime, `crates/messaging` under `vendor/temperd`. A frame that arrives twice ran its message twice, and the machine can't tell: both runs are one body, and it may keep nothing of a refusal.
 - **Fixed:** d58fcf1e. A frame is its sender's process, its sequence and its try, and a copy of one a process has read runs nothing and adds nothing to what its caller hears. A refusal still writes nothing and keeps no key, so a caller's own retry is still a new send, decided on the log it finds. With the fix, that seed passes at `dev/dst-strength-seed-131`, as does every seed from 0 to 199 of that scenario and of the eight beside it there.
 
-## 21. A caller told unknown who retries and hears refused can still have its first frame commit
+## 21. A caller's own attempts under one key can end refused and committed
 
-- **Scenario:** none on main. A scratch script on the real machine at d58fcf1e, seeds 0 and 1, not kept: a caller's frame is on its way, the connection breaks, and the caller hears `Unknown`. It retries under the same key, and the retry's frame passes the first and is refused `NoSuchRecord`. `Open` commits at position 0. The first frame then arrives and commits `Note` at position 1.
-- **Found at:** d58fcf1e, by asking whether finding 20's fix was the whole of it.
-- **Wrong:** S-COMMIT-02 says a refused write has nothing of its move committed, and that a repeat settles a remaining unknown, and here the repeat's refusal says nothing of the frame still on its way. These are two sends, each run once, so finding 20's fix does not reach it. The model allows it: `Request` can deliver a request at any time, and S-1(c) holds a refusal true only of the log it was decided on. No scenario on main holds this, since `truth.rs` never retries a move it was told about.
-- **Not shown:** how often this could happen on the real transport, where a frame a node has read but not run is the only way to be late past a broken connection.
-- **Where:** our promise and the pinned runtime, and which of them should move is Sesh's to say.
-- **Fixed:** open.
+- **Scenario:** `answers_hold_under_heavy_load` seed 176 at 9ddc2246 on `scratch/heavy-try`, `FinishLine/c6-25`, with no duplicated frame needed. `each_attempt_answers_for_itself` holds what stays true of it, on every seed.
+- **Found at:** 9ddc2246, for a client out of patience. d58fcf1e, for a first attempt that comes last.
+- **Wrong:** a refusal stores nothing, so it says nothing of another attempt under its key. A client sends a second attempt with its first still out: the first is refused, the record is made, and the second commits. Or a caller told unknown asks again, and its retry passes the first attempt on the way and is refused: the record is made, and the first attempt arrives and commits. These are two sends, each run once, so finding 20's fix does not reach them. Read across a caller's attempts, S-COMMIT-02's "nothing of its move was committed" and its "a repeat settles a remaining unknown" don't hold here. A refusal that stores nothing, which section 0 and the model's `Request` require, and those can't both hold.
+- **Shown:** both shapes, in that scenario's two scripts, seeds 0 to 199. In a scratch count at b80d8db3, a caller heard a commit on a key it had heard refused 493 times, in 184 of 200 seeds of `answers_hold_under_heavy_load`, all with finding 20's fix in, so none of them from a copy. That count includes the asks made once more when the faults end, so it doesn't say how many overlapped. No refusal was decided on a log holding its key's commit: `Promises` in `crates/temper-scenarios/src/heavy.rs` fails a run for that, and every seed passed.
+- **Not shown:** how often a first attempt can come last on the real transport, where a frame a node has read but not run is the only way to be late past a broken connection.
+- **Where:** the promise, not the code. The code does what the model's `Request` and S-1(c) say.
+- **Fixed:** not fixed. A default on S-COMMIT-03 reads a refusal as answering only its own attempt, as of the position it names, and that waits on Sesh. So a receipt settles a key and a refusal does not, while a caller has another attempt out. Nothing holds a client to any way of retrying.
 
-## 21. A claim that reached another actor ran there
+## 24. A claim that reached another actor ran there
 
 - **Scenario:** `each_value_stays_with_one_record_under_faults`, seeds 782, 799, 813, 839 and 848, among 14 of 1000.
 - **Found at:** 3f671143.
@@ -123,7 +124,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `MoveMachine::handle`.
 - **Fixed:** 80be6785, where each runs only on the actor it names.
 
-## 22. After the faults, some actors stay unreachable with a node lost for good
+## 25. After the faults, some actors stay unreachable with a node lost for good
 
 - **Scenario:** `each_value_stays_with_one_record_under_faults` with its reads retried across nodes, as written in that unit's issue to its scenario writer, seeds 94 and 119 of 300.
 - **Found at:** bca5a991, on a scratch copy of the scenario.
@@ -131,7 +132,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** not settled: the pinned runtime or the simulator.
 - **Fixed:** open.
 
-## 21. A message's end with no declared path was a commit nothing could read
+## 23. A message's end with no declared path was a commit nothing could read
 
 - **Scenario:** `a_fire_is_checked_at_the_position_it_fills` seed 0, then `a_kernel_commit_holds_its_time_due_and_bundle` seed 0.
 - **Found at:** fad2c9b5, on the way to main, and then ff398ef2.
@@ -225,6 +226,22 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** `a_restore_holds_every_answered_write` said `load-0 restored at epoch 4 without write commit/00000000000000000003, answered in epoch 2`, and no caller was told of that commit. On one holder, `FinishLine/c6-25` ran and was refused, and a repeat of it ran after the line existed and committed at position 3. The library kept what both runs made under one entry, so the check that let the first run's refusal go also let go position 3, which was not yet durable. The node died before it was, and losing it was legal.
 - **Where:** the simulator, in the assertion library.
 - **Fixed:** this commit. A holder's entry keeps each run's writes in the order its runs ended, and a check lets go only the run it releases. With one run to a body, which is every scenario before the driver, it says what it said before. `checks/45-assertion-backends` still breaks it on its planted runs.
+
+## 20. A roll going when the faults ended left a node draining for good
+
+- **Scenario:** `ready_means_recovered` seed 51.
+- **Found at:** on the way to S-CLUSTER-03's green, on a commit that did not reach main. The seed may have moved since.
+- **Wrong:** `Sim::quiet` says every node ends up serving, and a roll's moves are made only by the seed's schedule. A roll that had drained node 1 when the faults ended never stopped it. With node 2 lost for good, every read sent through node 1 was refused as `ShuttingDown` for the rest of the run, until its budget ran out.
+- **Where:** the simulator.
+- **Fixed:** in the push that holds this line: `quiet` takes a roll under way to its end, by the roll's own moves.
+
+## 21. A node that woke in quiet with its lease gone stayed stopped
+
+- **Scenario:** `first_start_records_the_platform_issuer_once` seeds 6 and 8.
+- **Found at:** on the way to S-CLUSTER-02's green, on a commit that did not reach main. The seeds may have moved since.
+- **Wrong:** `Sim::quiet` replaced what had stopped and then let time pass. A node that woke from a stall with its lease long gone looked at it only during that time, and stopped, so nothing replaced it, and every ask sent through it was refused as `ShuttingDown`.
+- **Where:** the simulator.
+- **Fixed:** in the push that holds this line: `quiet` replaces what has stopped again after that time passes, as `deploy-one-node`'s simulator does.
 
 # Not sorted
 
