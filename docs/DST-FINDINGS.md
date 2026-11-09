@@ -589,6 +589,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Fixed:** 7410524e, for the heavy scenarios: `Options::bucket_ceiling`, 1 by default so no other schedule moves, divides each ordinary move of time. Both ask for 4, about 120 requests a simulated second, the least at which the stops above went, and still far under a real bucket. Every other scenario keeps the old ceiling, so what they see of a busy bucket is still this.
 - **Shown, with it:** 1,000 seeds of each at 7410524e, each with its floors as first set: none failed. `answers_hold_under_heavy_load`, at most 3 seeds a look, took more than one on 14. `timers_fire_once_under_heavy_load`, at most 5, took more than one on 127. Seeds 114 and 115 of the first, and 567, 705, 868, 255 and 995 of the second, pass. Stops after the faults fell to about 0.5 a run. The last arming ended 12.6 minutes after the asking stopped at most, so the 20-minute watch stands.
 
+## 73. The simulator's door counted another actor's files as its own
+
+- **Scenario:** `a_door_lists_its_own_actors_files_alone` seed 0.
+- **Found at:** 4812b81e, by an audit of the simulated outside world against the real one.
+- **Wrong:** `Sim::call` answered a door's listing from `Cluster::stored_keys`, which read every key under `actors/<actor>` with no slash and took any that parsed as a file, whoever's it was. A real node's door (`Node::has_files`, `vendor/temperd/crates/runtime/src/node.rs`) asks the bucket for one page under `actors/<actor>/e`. So beside `alone-next`, which has files, a read of `alone`, which has none, went to the actor and claimed it in the simulator, where a real node answers it absent with no claim (S-CLUSTER-02). `Sim::stored_files`, which scenarios read as the truth of what the bucket holds, and `rot_stored_files` read the same way, so a scenario could count, or rot, a neighbour's files as an actor's own.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs` and `vendor/temperd/crates/dst/src/lib.rs`.
+- **Fixed:** this push. Each reads under the actor's own folder, and the door's listing is one page under `names::list_prefix`, as the real door asks. Still open: the listing takes no fault from the seed but a partition, and `fail_listings` is a script's stand-in, until the node's core asks the listing itself (one-executor).
+
 # Not sorted
 
 ## 42. The simulator's node under the seam served before its first snapshot

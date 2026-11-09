@@ -925,7 +925,8 @@ impl<A: Actor> Cluster<A> {
     }
     /// The bucket's copy of this actor's change files rots, and its owner record stays. Says how many files did.
     pub fn rot_stored_files(&mut self, actor: &str) -> usize {
-        let prefix = actor_prefix(actor);
+        // Under the actor's own folder: an actor whose name starts with this one's is another actor.
+        let prefix = format!("{}/", actor_prefix(actor));
         self.bucket
             .rot(&prefix, |key| replay::parse_file_key(key).is_some())
     }
@@ -1091,14 +1092,21 @@ impl<A: Actor> Cluster<A> {
         let rows = h.local.slot(actor)?.call(true, |txn| txn.timers())?;
         Ok(Some(rows.into_iter().map(|row| row.name).collect()))
     }
-    /// Every object the bucket holds for this actor.
+    /// Every object the bucket holds for this actor, under its own folder: an actor whose name starts with this
+    /// one's is another actor.
     #[must_use]
     pub fn stored_keys(&self, actor: &str) -> Vec<String> {
-        let prefix = actor_prefix(actor);
+        let prefix = format!("{}/", actor_prefix(actor));
         self.bucket
             .under(&prefix)
             .map(|(key, _)| key.to_owned())
             .collect()
+    }
+    /// The first page of a listing under this prefix, as the bucket answers a request for it now. What a node's door
+    /// reads before anything claims an actor (`temperd_runtime::node::Node::has_files`).
+    #[must_use]
+    pub fn first_page(&self, prefix: &str) -> Response {
+        self.bucket.list_hiding(prefix, None, &[])
     }
     /// Who the bucket's owner record names for this actor now.
     #[must_use]
