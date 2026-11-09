@@ -48,7 +48,7 @@ use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, heard_refusal
 use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::refusal::TypedRefusal;
 use temper_kernel::scope::{RunningScope, mint_running};
-use temper_kernel::served::{HeldBundle, NodeBundles};
+use temper_kernel::served::{BundleStore, HeldBundle, NodeBundles};
 use temper_kernel::start::{
     AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, app_status_of,
 };
@@ -384,6 +384,8 @@ pub struct Options {
     /// What each node's program finds in its store for each app named here by one of its actors, as bytes, and what
     /// that app runs under. These are read as stored IR is, so they may not read at all (S-TENANT-05).
     pub stored_apps: Vec<(String, Vec<u8>, Serving)>,
+    /// Where each node's program finds a bundle it was not started with.
+    pub store: Option<BundleStore>,
     /// What the operator's configuration names, as each node reads it when it boots.
     pub operator: OperatorConfig,
     /// The bucket answers a door's listings with a failure.
@@ -437,6 +439,7 @@ impl Default for Options {
             bundle: None,
             apps: vec![],
             stored_apps: vec![],
+            store: None,
             operator: OperatorConfig::default(),
             listings_fail: false,
             seam: false,
@@ -1343,6 +1346,10 @@ impl<M: MakesMachine> Sim<M> {
                 held.hold_stored(&actor.app(), &stored, serving);
                 holds_any = true;
             }
+        }
+        if let Some(store) = sim.options.store.clone() {
+            held.find_others_in(store);
+            holds_any = true;
         }
         let held = Arc::new(Given::from(held));
         if holds_any {

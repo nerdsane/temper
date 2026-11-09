@@ -7,6 +7,7 @@ mod a_deploy_is_one_small_move;
 mod a_deploy_on_an_old_base_is_a_conflict;
 mod a_deploy_survives_a_restart;
 mod a_key_on_the_control_actor_answers_only_its_move;
+mod a_node_serves_a_bundle_it_was_not_started_with;
 mod a_node_with_no_bundle_serves_only_the_control_actor;
 mod a_refused_admission_moves_no_pointer;
 mod a_second_proposal_on_one_base_is_a_conflict;
@@ -85,6 +86,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "converted_records_move_by_their_own_commits",
         run: converted_records_move_by_their_own_commits::run,
+    },
+    Entry {
+        name: "a_node_serves_a_bundle_it_was_not_started_with",
+        run: a_node_serves_a_bundle_it_was_not_started_with::run,
     },
     Entry {
         name: "one_apps_move_cant_reach_anothers_pointer",

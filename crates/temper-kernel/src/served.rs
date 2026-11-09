@@ -15,8 +15,6 @@
 //! This is thin, and `docs/NOT-WIRED.md` says how: `HeldBundle::of` takes the `App` itself, and `HeldBundle::of_stored` the
 //! bytes a verdict holds of it, read through the IR's one decoder (S-EVOLVE-08).
 
-use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -38,8 +36,15 @@ use crate::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Txn};
 pub struct HeldBundle {
     table: Result<TransitionTable, BundleUnreadable>,
     serving: Serving,
-    /// The other bundles of this app this node holds, by their hashes, with their modules compiled.
-    also: BTreeMap<String, Result<TransitionTable, BundleUnreadable>>,
+    /// The other bundles of this app this node holds, with their modules compiled.
+    also: Vec<AlsoHeld>,
+}
+
+/// Another bundle of an app a node holds, under its hash.
+#[derive(Clone, Debug)]
+struct AlsoHeld {
+    bundle: String,
+    table: TransitionTable,
 }
 
 impl Scoped for HeldBundle {
@@ -52,7 +57,7 @@ impl HeldBundle {
         Self {
             table: Ok(TransitionTable::new(app)),
             serving,
-            also: BTreeMap::new(),
+            also: Vec::new(),
         }
     }
 
@@ -62,7 +67,7 @@ impl HeldBundle {
         Self {
             table: read_stored(stored).map(TransitionTable::new),
             serving,
-            also: BTreeMap::new(),
+            also: Vec::new(),
         }
     }
 
@@ -70,12 +75,15 @@ impl HeldBundle {
     /// serve it once its pointer does (S-EVOLVE-03).
     #[must_use]
     pub fn also_holds(mut self, bundle: &str, app: App) -> Self {
-        self.also.insert(String::from(bundle), Ok(TransitionTable::new(app)));
+        self.also.push(AlsoHeld {
+            bundle: String::from(bundle),
+            table: TransitionTable::new(app),
+        });
         self
     }
 
     fn holds(&self) -> NodeHolds {
-        let mut compiled: Vec<String> = self.also.keys().cloned().collect();
+        let mut compiled: Vec<String> = self.also.iter().map(|one| one.bundle.clone()).collect();
         compiled.push(self.serving.bundle.clone());
         NodeHolds {
             first: self.serving.clone(),
@@ -94,10 +102,21 @@ fn read_stored(stored: &[u8]) -> Result<App, BundleUnreadable> {
     from_ir_bytes(stored, DepthLeft::of(RECURSION)).map_err(|_| BundleUnreadable::Malformed)
 }
 
-/// Where a node finds a bundle it was not started with: a store only admission writes to (C-15).
-pub trait BundleStore: Send + Sync {
-    /// The bytes of this bundle of this app, as the IR's one encoder wrote them, if a verdict there lets this node load it.
-    fn stored(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<u8>>;
+/// Where a node finds a bundle it was not started with: a store only admission writes to (C-15). It holds where that is,
+/// and how a program reads it, and nothing it read.
+#[derive(Clone)]
+pub struct BundleStore {
+    /// Where its program keeps it.
+    pub at: String,
+    /// The bytes of this bundle of this app there, as the IR's one encoder wrote them, if a verdict lets this node load it.
+    pub read: fn(at: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<u8>>,
+}
+
+/// It prints without its function, whose address differs on every run.
+impl core::fmt::Debug for BundleStore {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("BundleStore").field("at", &self.at).finish_non_exhaustive()
+    }
 }
 
 /// The bundles one node can serve: what it was started with, one for each app it names, each reached only through the
@@ -105,7 +124,7 @@ pub trait BundleStore: Send + Sync {
 #[derive(Default)]
 pub struct NodeBundles {
     held: ScopedMap<HeldBundle>,
-    store: Option<Box<dyn BundleStore>>,
+    store: Option<BundleStore>,
 }
 
 impl core::fmt::Debug for NodeBundles {
@@ -132,7 +151,7 @@ impl NodeBundles {
     }
 
     /// From here on a bundle this node was not started with is found in this store.
-    pub fn find_others_in(&mut self, store: Box<dyn BundleStore>) {
+    pub fn find_others_in(&mut self, store: BundleStore) {
         self.store = Some(store);
     }
 
@@ -153,11 +172,12 @@ impl NodeBundles {
             if held.serving.bundle == bundle {
                 return Some(held.table.clone());
             }
-            if let Some(also) = held.also.get(bundle) {
-                return Some(also.clone());
+            if let Some(also) = held.also.iter().find(|one| one.bundle == bundle) {
+                return Some(Ok(also.table.clone()));
             }
         }
-        let stored = self.store.as_ref()?.stored(app, bundle)?;
+        let store = self.store.as_ref()?;
+        let stored = (store.read)(&store.at, app, bundle)?;
         Some(read_stored(&stored).map(TransitionTable::new))
     }
 }

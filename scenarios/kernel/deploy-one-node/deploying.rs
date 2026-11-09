@@ -38,11 +38,15 @@ pub const NEVER: &str = "bundle-never-admitted";
 pub const CONVERTING: &str = "bundle-converting";
 /// A bundle a node here holds no compiled form of.
 pub const UNCOMPILED: &str = "bundle-uncompiled";
+/// A bundle no node here was started with, which only a store holds.
+pub const FROM_THE_STORE: &str = "bundle-from-the-store";
 
 /// The one node these scenarios run.
 pub const NODE: u64 = 1;
 pub const APP: u128 = 1;
 pub const OTHER_APP: u128 = 2;
+/// An app no node here was started with.
+pub const STORED_APP: u128 = 3;
 const TENANT: u128 = 7;
 /// What a converter makes of an order's label, and what it reads before any.
 pub const CONVERTED: &str = "converted";
@@ -394,7 +398,7 @@ impl<R: Rule> Watch<R> {
 
     fn hold_control(&mut self, actor: &str, commits: Vec<CommitRecord>) -> Result<bool, String> {
         let moves = pointer_moves(&commits);
-        let mut head = FIRST;
+        let mut head = if actor == control_of(STORED_APP) { "" } else { FIRST };
         for one in &moves {
             if one.parent != head {
                 return Err(format!(
