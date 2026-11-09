@@ -110,3 +110,19 @@ scenario=a_copy_read_while_its_first_runs seed=0 commit=6065936adc02dd99868c0d55
 scenario=a_copy_read_while_its_first_runs seed=1 commit=6065936adc02dd99868c0d559a628bcbd7c10a8e assertion=a copy comes in with the run open: transition 108: move 2 was told Some(Refused { reason: NoSuchRecord, reflects: Reflects { actor: "overlapped", position: None } }), and overlapped's log holds it at position 1
 scenario=every_call_ends_once_the_faults_end seed=5 commit=6065936adc02dd99868c0d559a628bcbd7c10a8e assertion=seed 7: the faults have ended and 5 calls have heard nothing
 scenario=every_call_ends_once_the_faults_end seed=6 commit=6065936adc02dd99868c0d559a628bcbd7c10a8e assertion=seed 7: the faults have ended and 5 calls have heard nothing
+
+## After main's merge of 9 November
+
+The merge of main at f2f8e0a9 changed `shipping.rs`, `truth.rs`, `armed_work_takes_what_its_commit_stored.rs` and `crates/temper-scenarios/src/heavy.rs`, text taken as `.into()` where it was `.to_owned()`. Those are files every scenario here shares, so a red above counts only for a green that ran before that merge. These two count after it.
+
+A request no machine can read is told `Store` on main, as at bc7bf72c, and is the runtime's failure. The code isn't built, so this is a first failure, on the tree as it now stands.
+
+scenario=failures_hold_a_code_and_a_fixed_sentence seed=1 commit=d7b834e5a254d37c5162b68cf2c6bb30d9aa2157 assertion=transition 93: a request no machine can read is a failure of Runtime, and its caller was told Store: the store could not answer
+scenario=failures_hold_a_code_and_a_fixed_sentence seed=2 commit=d7b834e5a254d37c5162b68cf2c6bb30d9aa2157 assertion=transition 95: a request no machine can read is a failure of Runtime, and its caller was told Store: the store could not answer
+
+A fire takes who it acts as from the commit that armed it. That code exists, so this is the second kind of red: the commit below has a fire run as the platform, its only change, and the commit after these lines puts that line back byte for byte.
+
+scenario=armed_work_takes_what_its_commit_stored seed=0 commit=561663c8083f6678b6693001e33a21f7d866d0fa assertion=transition 225: the fire at 3 of armed ran as Principal { kind: Platform, id: OpaqueId(platform, 8), acting_for: None, agent_kind: None }, and the commit that armed it at 1 stored Principal { kind: AgentForPerson, id: OpaqueId(agent-1, 7), acting_for: Some(OpaqueId(person-1, 8)), agent_kind: None }
+scenario=armed_work_takes_what_its_commit_stored seed=1 commit=561663c8083f6678b6693001e33a21f7d866d0fa assertion=transition 221: the fire at 3 of armed ran as Principal { kind: Platform, id: OpaqueId(platform, 8), acting_for: None, agent_kind: None }, and the commit that armed it at 1 stored Principal { kind: AgentForPerson, id: OpaqueId(agent-1, 7), acting_for: Some(OpaqueId(person-1, 8)), agent_kind: None }
+
+The other eleven passed seeds 0 to 3 at d7b834e5, and the seeds their lines above name. None of their reds above holds once the merge is between it and a green: the code those reds took away was in `commit.rs` and `outcome.rs`, which main has since rewritten, so none of those changes applies again as it was. Both ran on a build workspace, through `ws-run`.
