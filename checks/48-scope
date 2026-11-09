@@ -67,10 +67,11 @@ exit 0
 //! read-back takes a handle and writes the prefix from it, and the read-back is `pub(crate)`, named only by the
 //! destroyed-key list and a commit's record, each of which the kernel wrote. No trait makes one from a value.
 //!
-//! The node's catalog is `NodeBundles`: the runtime holds one for the whole node, as the host's `Given`, and hands it
-//! to every activation of every tenant, behind no holder. So the host's `Given` is that one type, as the kernel
-//! defines it, and it holds exactly its two `ScopedMap`s, each app's bundle and each app's pace under that app's scope
-//! (L2-186: v1's catalog keyed by bare app name).
+//! The node's catalog is `NodeBundles`: the runtime holds one for the whole node, in the host's `Given`, and hands it
+//! to every activation of every tenant, behind no holder. So the host's `Given` holds exactly that catalog, as the
+//! kernel defines it, and where a node finds a bundle it was not started with, which holds no bundle; and the catalog
+//! holds exactly its two `ScopedMap`s, each app's bundle and each app's pace under that app's scope (L2-186: v1's
+//! catalog keyed by bare app name).
 //!
 //! By compiling against the real crate: a value can't become a handle, a handle can't be re-pointed and
 //! reaches no sibling or narrower scope, and a `ScopedMap` can't be walked or reached with anything but its
@@ -139,8 +140,17 @@ const SERVED_FILE: &str = "crates/temper-kernel/src/served.rs";
 /// The node's catalog, which every activation of every tenant is handed: what it holds, and how the host names it.
 const NODE_CATALOG: &str = "NodeBundles";
 const NODE_CATALOG_FIELDS: &str = "{ held : ScopedMap < HeldBundle > , overdue : ScopedMap < StatedOverdue > , }";
-const NODE_CATALOG_IMPORT: &str = "use temper_kernel :: served :: NodeBundles ;";
-const HOST_GIVEN: &str = "type Given = NodeBundles ;";
+const KERNEL_CRATE: &str = "temper-kernel";
+/// What the runtime holds for the node and hands every activation: the host's `Given`, holding the catalog and where a
+/// node finds a bundle it was not started with, which is a place and a fn and holds nothing it read.
+const HOST_GIVEN: &str = "type Given = Given ;";
+const HOST_GIVEN_TYPES: [(&str, &str); 2] = [
+    ("Given", "{ bundles : NodeBundles , store : Option < BundleStore > , }"),
+    (
+        "BundleStore",
+        "{ pub at : String , pub read : fn ( at : & str , app : & ScopeHandle < AppScope > , bundle : & str ) - > Option < Vec < u8 > > , }",
+    ),
+];
 /// What each of its maps is keyed by: an app's whole scope, which carries its tenant.
 const NODE_CATALOG_SCOPES: [(&str, &str); 2] = [
     (SERVED_FILE, "impl Scoped for HeldBundle { type Scope = AppScope ; }"),
@@ -431,6 +441,15 @@ fn check(built: &Path) -> Result<Vec<String>> {
             Some(source) => broken.extend(rules(source).into_iter().map(|line| format!("{file}: {line}"))),
             None => broken.push(format!("{file}: it is gone, and the scope's rules live there")),
         }
+    }
+    // The catalog the host hands every activation is the kernel's, under that name in the host's crate.
+    let catalog = types.find(HOST_CRATE, NODE_CATALOG);
+    if catalog.is_empty() || catalog.iter().any(|(owner, _)| *owner != KERNEL_CRATE) {
+        let owners: Vec<&str> = catalog.iter().map(|(owner, _)| *owner).collect();
+        broken.push(format!(
+            "{HOST_LIB}: {NODE_CATALOG} in {HOST_CRATE} must be the kernel's own, and is written in {owners:?}: another one \
+             could key the node's bundles by less than an app's scope"
+        ));
     }
     if let Some(source) = sources.iter().find(|source| source.file == HOST_FILE) {
         if !types.find(&source.krate, HOST_CTX_TYPE).is_empty() {
@@ -1258,19 +1277,29 @@ fn node_catalog(source: &Source) -> Vec<String> {
     )]
 }
 
-/// What the runtime holds for the whole node, and hands every activation, is the kernel's catalog and nothing else.
+/// What the runtime holds for the whole node, and hands every activation, is the kernel's catalog and where a node finds
+/// a bundle it was not started with, and nothing else.
 fn node_given(source: &Source) -> Vec<String> {
-    let text = spaced(&source.tokens);
+    let tokens = &source.tokens;
+    let text = spaced(tokens);
     let mut broken = Vec::new();
-    if !at_top_level(&text, NODE_CATALOG_IMPORT) {
-        broken.push(format!("the node's catalog must be the kernel's, imported at the top of the file: `{NODE_CATALOG_IMPORT}`"));
-    }
     let given = text.matches("type Given =").count();
     if given != 1 || !text.contains(HOST_GIVEN) {
         broken.push(format!(
             "the runtime's `Given` is written {given} times here, and must be once, as `{HOST_GIVEN}`: what the runtime \
              holds for the node is handed to every activation of every tenant"
         ));
+    }
+    let definitions = type_definitions(tokens);
+    for (name, fields) in HOST_GIVEN_TYPES {
+        let mut defined = definitions.iter().filter(|definition| definition.name == name);
+        let first = defined.next().map(|definition| spaced(&tokens[definition.body.clone()]));
+        if first.as_deref() != Some(fields) || defined.next().is_some() {
+            broken.push(format!(
+                "{name} is what the runtime holds for the node, and must be defined once here holding exactly `{fields}`, \
+                 and holds {first:?}: whatever else it kept, every tenant's activation would read"
+            ));
+        }
     }
     broken
 }
