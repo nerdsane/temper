@@ -16,7 +16,7 @@
 //! | `Id` | a string, the opaque id, which its type says the record type of |
 //! | `ForeignId` | a string, the opaque id, which its type says the alias of |
 //! | `User` | a string, the opaque id |
-//! | `Principal` | `{"kind": "<kind>", "id": "<id>", "acting_for": "<id>" or null}`, out only |
+//! | `Principal` | `{"kind": "<kind>", "id": "<id>", "acting_for": "<id>" or null}`, and `"agent_kind": "<name>"` for an agent of a kind, out only |
 //!
 //! So a value comes back from its form as the same value, given its type, and nothing else reads as it.
 //! No type's form is `null` on the way in: a left-out optional input key means `None` (S-IR-06), which
@@ -33,6 +33,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::errors::{InputError, LimitReached};
+use crate::hash::hex_of;
 use crate::kinds::App;
 use crate::kinds::principal::{CallerKind, Principal};
 use crate::kinds::record::Field;
@@ -83,23 +84,21 @@ fn kind_word(kind: CallerKind) -> &'static str {
 
 fn principal_form(principal: &Principal) -> Json {
     let acting_for = principal.acting_for().map_or(Json::Null, id_text);
-    Json::Object(vec![
+    let mut form = vec![
         ("kind".to_string(), Json::Text(kind_word(principal.kind()).to_string())),
         ("id".to_string(), id_text(principal.id())),
         ("acting_for".to_string(), acting_for),
-    ])
+    ];
+    if let Some(kind) = principal.agent_kind() {
+        form.push(("agent_kind".to_string(), Json::Text(kind.as_str().to_string())));
+    }
+    Json::Object(form)
 }
 
 fn blob_form(blob: &Blob) -> Json {
-    const HEX_DIGITS: &[u8] = b"0123456789abcdef";
-    let mut hash = String::new();
-    for byte in &blob.hash {
-        hash.extend(HEX_DIGITS.get(usize::from(byte >> 4)).copied().map(char::from));
-        hash.extend(HEX_DIGITS.get(usize::from(byte & 0x0f)).copied().map(char::from));
-    }
     let Bytes(size) = blob.size;
     Json::Object(vec![
-        ("hash".to_string(), Json::Text(hash)),
+        ("hash".to_string(), Json::Text(hex_of(&blob.hash))),
         ("size".to_string(), Json::Number(Int::from_i128(i128::from(size)))),
     ])
 }

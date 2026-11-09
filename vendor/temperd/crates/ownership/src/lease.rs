@@ -61,7 +61,9 @@ impl Ownership {
             Ok(None) => self.propose_lease(now, Condition::Absent, 1),
             // A restart takes over its own node's lease with no wait. If the
             // previous process still runs, its next renewal is rejected and it stops.
+            // A revoked lease stays that way until the machine here has adopted.
             Ok(Some((old, tag))) if old.holder.node == self.process.node => {
+                self.revoked = self.seam && old.revoked && !self.has_adopted;
                 self.propose_lease(now, Condition::Matches(tag), 1);
             }
             Ok(Some(_)) => {
@@ -85,7 +87,12 @@ impl Ownership {
                     .count(),
                 holder: self.process,
                 revision,
-                expires_ms: now.wall_ms.saturating_add(self.timing.lease_ms),
+                expires_ms: if self.revoked {
+                    0
+                } else {
+                    now.wall_ms.saturating_add(self.timing.lease_ms)
+                },
+                revoked: self.revoked,
             },
             expires_mono: now.mono_ms.saturating_add(self.timing.lease_ms),
             renew_at: now.mono_ms.saturating_add(self.timing.renew_ms),
@@ -97,16 +104,31 @@ impl Ownership {
             Pending::LeaseWrite(p),
         );
     }
+    /// A revoked lease has nothing left to run out: it serves nothing until it is taken up again.
     pub(super) fn lease_expired(&self, now: Now) -> bool {
-        self.lease
-            .as_ref()
-            .is_some_and(|l| now.wall_ms >= l.record.expires_ms || now.mono_ms >= l.expires_mono)
+        !self.revoked
+            && self.lease.as_ref().is_some_and(|l| {
+                now.wall_ms >= l.record.expires_ms || now.mono_ms >= l.expires_mono
+            })
+    }
+    /// Without the seam a lapsed lease ends the process. With it the fence at the reply keeps a
+    /// lapsed holder out, whatever it holds, so the node renews and goes on.
+    pub(super) fn stops_at_expiry(&self, now: Now) -> bool {
+        self.is_live() && self.lease_expired(now) && !self.seam
     }
     fn accept_lease(&mut self, now: Now, p: Proposal, etag: String) {
-        if self.lease_expired(now)
-            || now.wall_ms >= p.record.expires_ms
-            || now.mono_ms >= p.expires_mono
-        {
+        let too_late =
+            !self.revoked && (now.wall_ms >= p.record.expires_ms || now.mono_ms >= p.expires_mono);
+        if self.seam && self.is_live() && too_late {
+            // The record is this write, and the time it asked for has gone by. Try again from it.
+            self.lease_busy = false;
+            if let Some(l) = &mut self.lease {
+                l.etag = etag;
+                l.renew_at = now.mono_ms;
+            }
+            return;
+        }
+        if self.stops_at_expiry(now) || too_late {
             self.hit(P::LeaseAnswerTooLate);
             self.stop("lease response arrived after expiry");
             return;
@@ -121,6 +143,7 @@ impl Ownership {
         if self.mode == Mode::Starting {
             self.mode = Mode::Live;
             self.out.push(Effect::LeaseReady);
+            self.adopt_what_waited(now);
         }
     }
     pub(super) fn lease_write(&mut self, now: Now, p: Proposal, r: Response) {
@@ -136,8 +159,16 @@ impl Ownership {
         }
     }
     pub(super) fn lease_resolve(&mut self, now: Now, p: Proposal, tries: u8, r: Response) {
-        let held = self.lease.is_some() && !self.lease_expired(now);
+        let held = self.lease.is_some() && (self.seam || !self.lease_expired(now));
         match r.object::<Lease>() {
+            // Someone took the lease away while this renewal was on its way.
+            Ok(Some((record, tag))) if held && self.seam && record.revoked => {
+                self.revoked = true;
+                self.lease_busy = false;
+                if let Some(l) = &mut self.lease {
+                    l.etag = tag;
+                }
+            }
             Ok(Some((record, tag))) if record == p.record => {
                 self.hit(P::LeaseWriteLandedUnseen);
                 self.accept_lease(now, p, tag);
@@ -179,7 +210,7 @@ impl Ownership {
         }
     }
     pub(super) fn timer(&mut self, now: Now) {
-        if self.lease_expired(now) {
+        if self.lease_expired(now) && !self.seam {
             self.hit(P::LeaseExpiredOnTimer);
             self.stop("lease expired");
             return;
@@ -209,7 +240,8 @@ impl Ownership {
         }
         if let Some(l) = &self.lease
             && !self.lease_busy
-            && l.renew_at <= now.mono_ms
+            && !self.revoked
+            && (l.renew_at <= now.mono_ms || self.lease_expired(now))
         {
             let Some(revision) = l.record.revision.checked_add(1) else {
                 self.stop("lease revision exhausted");
@@ -217,5 +249,7 @@ impl Ownership {
             };
             self.propose_lease(now, Condition::Matches(l.etag.clone()), revision);
         }
+        self.adopt_what_waited(now);
+        self.sweeps(now);
     }
 }

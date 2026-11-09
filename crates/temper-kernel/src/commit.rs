@@ -28,13 +28,13 @@
 //! A caller's write is answered from the dedup index the same fold gives, before anything reads the move, so a
 //! repeat of a committed write gets its first receipt (S-COMMIT-03, see [`dedup`](crate::dedup)).
 //!
-//! What other units build on this: a read asks no policy yet (S-READ-01), a commit holds no claim yet
+//! What other units build on this: a commit holds no claim yet
 //! (S-COMMIT-04), nothing delivers a follow-on yet (S-WORK-05), of the follow-ons only a timer's fire reaches
 //! the machine from the host, and a refused kernel move takes no declared path, is charged no budget and keeps
 //! no count (S-WORK-09).
 
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -53,12 +53,16 @@ use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, Tran
 
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::log::{
-    LOG_PREFIX, Reader, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
+    Reader, commit_rows, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
     read_optional, read_position, read_value, write_follow_on, write_optional, write_value,
 };
-use crate::outcome::{ReadReply, ReadRequest};
+use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::policy::{Authority, PolicyAnswer, PolicyDoor, PolicyRequest};
+use crate::read::{AuthorizedRead, GuardRead, ReadAt, StoredRecord, UnderPolicy, guard_may_read};
+use crate::read_models::store_rows_of;
+use crate::scope::{AppId, RunningScope};
+use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 
 /*@ data { @*/
@@ -956,8 +960,6 @@ struct LogSoFar {
     last_time: Option<Time>,
     /// The timers its commits left armed.
     timers: BTreeMap<Name, ArmedTimer>,
-    /// Every timer any of its commits has armed, live or not.
-    ever_armed: BTreeSet<Name>,
     /// The dedup index: each key's last commit (S-COMMIT-03).
     seen: BTreeMap<CommitKey, DedupEntry>,
     /// The position of the last commit that wrote each record, which an If-Match reads (S-READ-03).
@@ -1007,7 +1009,7 @@ impl LogSoFar {
     /// is said from the rows before it.
     fn read(app: &App, txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut log = Self::default();
-        for (_, row) in txn.list(LOG_PREFIX, b"", usize::MAX)? {
+        for (_, row) in commit_rows(txn)? {
             let commit = CommitRecord::from_row(&row)?;
             log.next_position = commit
                 .position
@@ -1068,7 +1070,6 @@ impl LogSoFar {
                             key,
                         },
                     );
-                    self.ever_armed.insert((*timer).clone());
                 }
                 TimerChange::Cancel { timer } => {
                     self.timers.remove(*timer);
@@ -1107,6 +1108,23 @@ impl LogSoFar {
     /// The last position the log holds, which is what an answer that fills none reflects.
     fn last_position(&self) -> Option<u64> {
         self.next_position.checked_sub(1)
+    }
+
+    /// This record's value at the last position, which is all the read door takes (S-READ-01).
+    fn stored(&self, record: &Name, id: &OpaqueId) -> Option<StoredRecord> {
+        Some(StoredRecord {
+            record: record.clone(),
+            id: id.clone(),
+            position: self.last_position()?,
+            fields: self.records.record(record, id)?.clone(),
+        })
+    }
+
+    /// Every record of this type at the last position, but the one this names.
+    fn others_of_type(&self, table: &Name, own_type: &Name, own: &OpaqueId) -> Vec<StoredRecord> {
+        let ids = self.records.ids_of(table);
+        let others = ids.filter(|id| table != own_type || *id != own);
+        others.filter_map(|id| self.stored(table, id)).collect()
     }
 }
 
@@ -1256,7 +1274,7 @@ fn fire_retries() -> u32 {
 
 /// The key of the fire of this timer armed at this position: one position of this log and one timer, so no two
 /// armings share it and no retry works it out again.
-fn fire_key(armed_at: u64, timer: &Name) -> String {
+pub fn fire_key(armed_at: u64, timer: &Name) -> String {
     format!("fire/{armed_at}/{}", timer.as_str())
 }
 
@@ -1274,20 +1292,26 @@ pub trait MoveWatch: core::fmt::Debug + Send {
     fn decided(&mut self, before: &ActorRecords, one: &Move, outcome: &StepOutcome);
 }
 
+/// How a host loads an app's bundle. It prints as this, since a function's address differs on every run.
+struct BundleOf(fn(AppId) -> Result<TransitionTable, BundleUnreadable>);
+
+impl core::fmt::Debug for BundleOf {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("BundleOf")
+    }
+}
+
 /// Decide and fold for an actor of an app's records: each request one move, each move one commit row.
 #[derive(Debug)]
 pub struct MoveMachine {
     table: TransitionTable,
     serving: Serving,
-    watch: Option<Box<dyn MoveWatch>>,
     door: Option<UnderPolicy>,
-}
-
-/// The door a machine's moves pass through, and the grants it reads.
-#[derive(Debug)]
-struct UnderPolicy {
-    door: Box<dyn PolicyDoor>,
-    authority: Authority,
+    watch: Option<Box<dyn MoveWatch>>,
+    /// How this host loads the bundle of the app an actor runs in, at that actor's start.
+    bundle_of: Option<BundleOf>,
+    /// What this holder's start read through the read door came to.
+    read_at_start: Result<ReadAnswer, StartFailure>,
 }
 
 impl MoveMachine {
@@ -1295,8 +1319,10 @@ impl MoveMachine {
         Self {
             table,
             serving,
-            watch: None,
             door: None,
+            watch: None,
+            bundle_of: None,
+            read_at_start: Ok(ReadAnswer::Absent),
         }
     }
 
@@ -1305,6 +1331,22 @@ impl MoveMachine {
     pub fn under_policy(mut self, door: Box<dyn PolicyDoor>, authority: Authority) -> Self {
         self.door = Some(UnderPolicy { door, authority });
         self
+    }
+
+    /// Does the read door let this move's principal read what its guard reads of the other records of this actor? It
+    /// asks before the guard runs, so a false guard can't say anything of a record this caller may not read
+    /// (S-READ-01).
+    fn guard_reads(&self, declared: &Action, one: &Move, log: &LogSoFar) -> Result<(), RefusedFor> {
+        let others = |table: &Name| log.others_of_type(table, &declared.record, &one.record);
+        let at = ReadAt {
+            cause: one.cause,
+            now: &one.now,
+        };
+        match guard_may_read(&declared.guard, others, &one.principal, at, self.door.as_ref()) {
+            GuardRead::Allowed => Ok(()),
+            GuardRead::Refused => Err(RefusedFor::PolicyRefused),
+            GuardRead::Undecided { why } => Err(RefusedFor::EngineError { why }),
+        }
     }
 
     /// Does the app's policy let this move go on?
@@ -1326,6 +1368,16 @@ impl MoveMachine {
 pub trait MoveTable: Send + 'static {
     fn table() -> TransitionTable;
     fn serving() -> Serving;
+    /// What this host holds of the bundle this app is served under, as an actor's start path loads it. An app whose
+    /// bundle can't be loaded fails alone (S-TENANT-05).
+    fn bundle_of(_app: AppId) -> Result<TransitionTable, BundleUnreadable> {
+        Ok(Self::table())
+    }
+    /// The door this app's moves and reads go through and the grants it reads. A machine with none is decided by
+    /// no statement, so `checks/49-read-door` refuses a crate of a node's that serves a table without one.
+    fn policy() -> Option<(Box<dyn PolicyDoor>, Authority)> {
+        None
+    }
     /// What hears this machine's moves.
     fn watch() -> Option<Box<dyn MoveWatch>> {
         None
@@ -1342,19 +1394,18 @@ impl<T: MoveTable> MakesMachine for MachineFrom<T> {
     fn machine() -> MoveMachine {
         let mut machine = MoveMachine::new(T::table(), T::serving());
         machine.watch = T::watch();
-        machine
+        machine.bundle_of = Some(BundleOf(T::bundle_of));
+        match T::policy() {
+            Some((door, authority)) => machine.under_policy(door, authority),
+            None => machine,
+        }
     }
 }
 
 impl MoveMachine {
     /// What the one step makes of this request on these records.
-    fn decide(
-        &mut self,
-        request: &MoveRequest,
-        cause: Cause,
-        now: &Time,
-        records: &ActorRecords,
-    ) -> Result<Moved, RefusedFor> {
+    fn decide(&mut self, request: &MoveRequest, cause: Cause, now: &Time, log: &LogSoFar) -> Result<Moved, RefusedFor> {
+        let records = &log.records;
         let Some(declared) = self.table.app().action(&request.action) else {
             return Err(RefusedFor::UndeclaredAction);
         };
@@ -1377,6 +1428,7 @@ impl MoveMachine {
             principal: request.principal.clone(),
             cause,
         };
+        self.guard_reads(declared, &one, log)?;
         let outcome = step(&self.table, records, &one);
         if let Some(watch) = &mut self.watch {
             watch.decided(records, &one, &outcome);
@@ -1490,7 +1542,7 @@ impl MoveMachine {
         let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
         stored.fired = fired.cloned();
         stored.caused_by = caused_by;
-        match self.decide(request, cause, &stored.commit_time, &log.records) {
+        match self.decide(request, cause, &stored.commit_time, &log) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => return Ok((MoveReply::Refused { reason }, decided_on)),
             Err(reason) => stored.refused = Some(reason),
@@ -1528,16 +1580,22 @@ impl MoveMachine {
     }
 
     /// One read, of the log as this transaction sees it, which it leaves as it found it. Absent comes only from
-    /// a fold that read every row, so no error is ever said as absent (S-COMMIT-02).
+    /// a fold that read every row, so no error is ever said as absent (S-COMMIT-02). A record leaves only through the
+    /// one door, decided for this caller on the value this fold holds (S-READ-01).
     fn run_read(&self, request: &ReadRequest, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
-        let position = log.last_position();
-        let reply = match (log.records.record(&request.record, &request.id), position) {
-            (Some(fields), Some(position)) => ReadReply::Found {
-                fields: fields.clone(),
-                position,
+        let reply = match log.stored(&request.record, &request.id) {
+            Some(stored) => {
+                let now = log.commit_time(txn.now());
+                let at = ReadAt {
+                    cause: Cause::Request,
+                    now: &now,
+                };
+                ReadReply::of(AuthorizedRead::mint(stored, &request.principal, at, self.door.as_ref()))
+            }
+            None => ReadReply::Absent {
+                position: log.last_position(),
             },
-            _ => ReadReply::Absent { position },
         };
         reply.to_bytes()
     }
@@ -1570,6 +1628,7 @@ impl MoveMachine {
         let commit = CommitRecord::of_move(position, cause, stored, asked);
         let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
         txn.put(&log_key(position), &commit.to_row()?)?;
+        store_rows_of(&commit, txn)?;
         Ok(reply)
     }
 
@@ -1619,6 +1678,19 @@ impl MoveMachine {
     }
 }
 
+/// What a start's read that ended in this comes to. A log with a row that does not read fails what needs it, and the
+/// holder stays, so that its damage goes nowhere. Anything else in the way means it has nothing to serve with.
+pub(crate) fn read_that_did_not_answer(
+    why: &MachineError,
+    txn: &mut impl Txn,
+) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
+    let rows = commit_rows(txn).map_err(|listing| StartFailure::of_store(&[why, &listing]))?;
+    if rows.iter().any(|(_, row)| CommitRecord::from_row(row).is_err()) {
+        return Ok(Err(StartFailure::CorruptRecord));
+    }
+    Err(StartFailure::of_store(&[why]))
+}
+
 /// One move of a platform log (S-LOG-11), a caller's request, by the one line every commit is appended by. A
 /// platform log runs under no bundle and no control actor, so its commits name neither.
 pub(crate) fn append_platform_move(
@@ -1642,6 +1714,11 @@ pub(crate) fn append_platform_move(
 /// The id of the platform principal a kernel commit acts as.
 const PLATFORM: &str = "platform";
 
+/// The platform principal, which a kernel commit and a verified platform credential both act as.
+pub(crate) fn platform_principal() -> Principal {
+    Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None)
+}
+
 /// What a commit the kernel makes on its own asks for: no action of an app and no record, as the platform. Its
 /// key is a digest of its cause, which the machine stores.
 fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
@@ -1649,7 +1726,7 @@ fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
         action: Name::parse(KERNEL_COMMIT_ACTION)?,
         record: OpaqueId::new(String::new()),
         input: Vec::new(),
-        principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+        principal: platform_principal(),
         key: String::new(),
         trace_context,
         platform_positions: Vec::new(),
@@ -1657,6 +1734,54 @@ fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
 }
 
 impl ActorMachine for MoveMachine {
+    /// Loads the app's bundle, and reads this actor's own record through the read door, as the platform.
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+        let actor = match running {
+            Some(RunningScope::Actor(actor)) => Some(actor.scope()),
+            Some(RunningScope::PlatformLog(_)) | None => None,
+        };
+        if let (Some(bundle_of), Some(actor)) = (&self.bundle_of, actor) {
+            let app = actor.app_scope().app();
+            self.table = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
+        }
+        let Some(record) = self.table.app().records.first() else {
+            return Ok(());
+        };
+        let read = ReadRequest {
+            record: record.name.clone(),
+            id: OpaqueId::new(actor.map_or_else(String::new, |actor| String::from(actor.actor().as_str()))),
+            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+        };
+        let body = read.to_bytes().map_err(|_| StartFailure::RecoveryFailed)?;
+        self.read_at_start = match self.handle(&body, txn) {
+            Err(why) => read_that_did_not_answer(&why, txn)?,
+            Ok(reply) => match read_outcome("", CallEnded::Replied(&reply)) {
+                ReadOutcome::Found { .. } => Ok(ReadAnswer::Found),
+                ReadOutcome::Absent { .. } => Ok(ReadAnswer::Absent),
+                // The door decided, which shows it works as well as any answer (S-CLUSTER-03).
+                ReadOutcome::Failed {
+                    code: FailureCode::ReadRefused | FailureCode::PolicyEngine,
+                    ..
+                } => Ok(ReadAnswer::Refused),
+                ReadOutcome::Failed { .. } => return Err(StartFailure::RecoveryFailed),
+            },
+        };
+        Ok(())
+    }
+
+    fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
+        self.read_at_start
+    }
+
+    /// The one way a request is decided, on no rows. What leaves nothing is its answer: a read is absent, and a move
+    /// that isn't a first move, or a first move the step refuses, gets that refusal. What tried to leave something goes
+    /// to the actor, which claims as ever.
+    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+        let mut nothing = NothingStored { now_ms, wrote: false };
+        let reply = self.handle(request, &mut nothing)?;
+        Ok((!nothing.wrote).then_some(reply))
+    }
+
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
             Some(b'r') => self.run_read(&ReadRequest::from_bytes(request)?, txn),
@@ -1682,23 +1807,21 @@ impl ActorMachine for MoveMachine {
 
     /// A timer's payload is the move it fires, and the row that move commits spends the timer's arming. It
     /// fires only under G-LIVE and G-DUE, read here in the transaction of its own commit, so it may come any
-    /// number of times and each arming fires once (S-WORK-02). A timer the log never armed has no arming to
-    /// check, which no commit can leave set: only a fixture that hands a move through the seam does that.
+    /// number of times and each arming fires once (S-WORK-02). A delivery the log holds no live arming for, one
+    /// no commit ever armed included, finds nothing to fire and writes nothing.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
         let request = MoveRequest::from_bytes(&timer.payload)?;
         let fired = Name::parse(&timer.name)?;
         let log = LogSoFar::read(self.table.app(), txn)?;
-        if log.ever_armed.contains(&fired) {
-            let Some(armed) = log.live_arming(&fired, &request) else {
-                return Ok(());
-            };
-            // Commit time is what the due check reads, and this clock may have stepped back since the host
-            // read it, so the row goes back to its due time and nothing fires yet.
-            if log.commit_time(txn.now()) < armed.due {
-                let deadline_ms = seam_ms(&armed.due)
-                    .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
-                return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
-            }
+        let Some(armed) = log.live_arming(&fired, &request) else {
+            return Ok(());
+        };
+        // Commit time is what the due check reads, and this clock may have stepped back since the host
+        // read it, so the row goes back to its due time and nothing fires yet.
+        if log.commit_time(txn.now()) < armed.due {
+            let deadline_ms = seam_ms(&armed.due)
+                .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
+            return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
         }
         self.commit_move(log.next_position, log, &request, Cause::TimerFire, Some(&fired), txn)?;
         Ok(())

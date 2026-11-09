@@ -60,7 +60,10 @@ impl Ownership {
             }
             let slot = |actor: &str| self.actors.get(actor);
             let ok = match p {
-                Pending::Probe(_) | Pending::LeaseRead => self.mode == Mode::Starting,
+                Pending::Probe(_) => self.mode == Mode::Starting,
+                Pending::LeaseRead => {
+                    self.mode == Mode::Starting || (self.seam && self.mode == Mode::Live)
+                }
                 Pending::LeaseWrite(_) | Pending::LeaseResolve(..) => {
                     matches!(self.mode, Mode::Starting | Mode::Live)
                 }
@@ -82,11 +85,24 @@ impl Ownership {
                 }
                 Pending::Check {
                     activation, batch, ..
+                }
+                | Pending::CheckLease {
+                    activation, batch, ..
                 } => {
                     !batch.is_empty()
                         && matches!(slot(&activation.actor), Some(Slot::Held(a))
                             if a.activation == *activation && a.checking)
                 }
+                Pending::Recheck(activation) | Pending::ControlRead { activation, .. } => {
+                    matches!(slot(&activation.actor), Some(Slot::Held(a))
+                        if a.activation == *activation && a.checking && a.rechecking)
+                }
+                Pending::RevokeRead { .. }
+                | Pending::RevokeWrite { .. }
+                | Pending::AdoptWrite { .. }
+                | Pending::SweepList(_)
+                | Pending::SweepAdopted { .. }
+                | Pending::SweepLease { .. } => self.seam_request_ok(),
             };
             if !ok {
                 return Err(format!(
@@ -104,7 +120,10 @@ impl Ownership {
             .filter(|(_, p)| match p {
                 Pending::OwnerRead(a) | Pending::PeerRead { actor: a, .. } => a == actor,
                 Pending::OwnerWrite(c) | Pending::OwnerResolve(c, _) => c.actor == actor,
-                Pending::Check { activation, .. } => activation.actor == actor,
+                Pending::Check { activation, .. }
+                | Pending::CheckLease { activation, .. }
+                | Pending::Recheck(activation)
+                | Pending::ControlRead { activation, .. } => activation.actor == actor,
                 _ => false,
             })
             .count();
@@ -126,7 +145,7 @@ impl Ownership {
         if !a.restored && restored_only {
             return Err(format!("{actor} has replies or checks before its restore"));
         }
-        if a.checking && a.durable.is_none() {
+        if a.checking && a.durable.is_none() && !a.rechecking {
             return Err(format!("{actor} checks with nothing durable"));
         }
         if a.checking && a.retry_at.is_some() {

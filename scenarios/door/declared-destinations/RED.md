@@ -26,3 +26,35 @@ scenario=door_checks_every_redirect_hop seed=1 commit=7d675fe34370406c11cb1a3546
 scenario=door_parses_a_destination_once seed=1 commit=7d675fe34370406c11cb1a3546179fb98681c0a9 assertion="a/./b/../c" on api had to be answered, and was refused at hop 0: NotDeclared
 scenario=door_drops_a_supplied_host_header seed=1 commit=7d675fe34370406c11cb1a3546179fb98681c0a9 assertion=a call with headers [("hOsT", "api.declared.example:8080"), ("x-note", "kept")] had to be answered, and was refused at hop 0: NotDeclared
 scenario=door_refusal_goes_to_the_next_move seed=1 commit=7d675fe34370406c11cb1a3546179fb98681c0a9 assertion=lookup x was refused for the wrong cause: NotDeclared
+
+## What wrong platform and door code passed
+
+Wrong changes that passed every scenario, from `docs/DST-STRENGTH.md`. The commit named below took these out of code that exists: a cell of a platform log's table, its answer to a second delivery, a binding made once, a tenant's delete of a person's key, a platform commit's time, the epoch in a drawn id, a 303's method, an escape decoded past once, an unknown outcome, and multicast addresses. Each scenario ran there and failed on its own assertion. The commit after these lines puts the code back byte for byte. So they show that each scenario can fail on what it is for, on the same simulator and machine it now passes on, and not a run before the code was first written. They ran on a build workspace through `ws-run`.
+
+A 303 goes on with the method it came with.
+
+scenario=door_a_redirect_asks_what_its_status_says seed=0 commit=f44911db0d3b1a79d574e7b902dd96c5f8d0dd39 assertion=a GET redirected by a 303 went on with 35 bytes, and had to with 0
+
+An escape is decoded only once.
+
+scenario=door_reads_a_path_as_its_far_side_would seed=0 commit=f44911db0d3b1a79d574e7b902dd96c5f8d0dd39 assertion=..%25252fadmin at hop 0 was answered 200
+
+A call that may have reached its far side says failed.
+
+scenario=door_says_failed_only_when_nothing_left seed=0 commit=f44911db0d3b1a79d574e7b902dd96c5f8d0dd39 assertion=a call that got as far as sending said failed: Lost(Closed)
+
+A multicast address is taken for a public one.
+
+scenario=door_refuses_every_address_a_name_gives seed=0 commit=f44911db0d3b1a79d574e7b902dd96c5f8d0dd39 assertion=transition 11121: the door dialled 224.0.0.1:80, which it had to refuse
+
+## What more wrong code passed
+
+Wrong changes that passed every scenario, from `docs/DST-STRENGTH.md`. The commit named below took these out of code that exists: a key's destroying in its order, a node's join recorded once, an unknown outcome of a call, and credentials in a `Location`. Each scenario ran there and failed on its own assertion. The commit after these lines puts the code back byte for byte. So they show that each scenario can fail on what it is for, on the same simulator and machine it now passes on, and not a run before the code was first written. They ran on a build workspace through `ws-run`. `door_says_failed_only_when_nothing_left` changed after its line above, to stop once it has seen enough, so the line here is the one that counts.
+
+A call that may have reached its far side says failed.
+
+scenario=door_says_failed_only_when_nothing_left seed=0 commit=c4b9f331f8f84508da02327cf463f6b8d9c05789 assertion=a call that got as far as sending said failed: Lost(Closed)
+
+Credentials in a `Location` go on to be read as a host.
+
+scenario=door_says_why_the_one_parse_refused seed=0 commit=c4b9f331f8f84508da02327cf463f6b8d9c05789 assertion=http://user:secret@api.declared.example/v1/x had to be refused for Credentials, and was refused at hop 1: NoParse(Port)

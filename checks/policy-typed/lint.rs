@@ -28,7 +28,7 @@ const CEDAR_PACKAGE: &str = "cedar";
 /// What a statement is made of, with exactly the variants it may have. A new one is a SPEC change.
 const CLOSED: [(&str, &[&str]); 5] = [
     ("Decision", &["Permit", "Forbid"]),
-    ("Who", &["Caller", "Group", "Role", "ImportedApp", "Owners"]),
+    ("Who", &["Caller", "AgentOfKind", "Group", "Role", "ImportedApp", "Owners"]),
     ("What", &["Moves", "Reads", "ReadsOfApp"]),
     ("ReadFields", &["All", "Only"]),
     ("AppPart", &["Grants", "EventStream", "PendingWork", "VaultKeys"]),

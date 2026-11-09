@@ -17,7 +17,7 @@ use temper_ir::kinds::expr::{BinaryOp, Context, Expr, ManyOp, UnaryOp};
 use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::{STAMP_NAMES, Stamp};
 use temper_ir::limits::DepthLeft;
-use temper_ir::values::Value;
+use temper_ir::values::{Name, Value};
 
 /// The keys of a policy request's context, which a condition reads and the door fills. Record data sits only under
 /// `RESOURCE` and input only under `INPUT`, so neither can reach the others.
@@ -48,6 +48,10 @@ pub enum CedarForm<'a> {
     Attribute(Box<Self>, &'a str),
     /// Is this of the entity type of this kind of caller?
     IsCaller(Box<Self>, CallerKind),
+    /// Is the principal an agent known to be of this kind (S-AUTH-08)?
+    AgentOfKind(&'a Name),
+    /// Is the principal an agent no list says the kind of?
+    AgentOfNoKnownKind,
     Not(Box<Self>),
     Negate(Box<Self>),
     Two(CedarTwo, Box<Self>, Box<Self>),
@@ -85,14 +89,15 @@ pub fn form_of<'a>(expr: &'a Expr, depth: DepthLeft) -> CedarForm<'a> {
     let Ok(below) = depth.deeper() else {
         return CedarForm::NoForm;
     };
-    let say = |part: &'a Expr| form_of(part, below.child());
-    let boxed = |part: &'a Expr| Box::new(say(part));
+    let form = |part: &'a Expr| form_of(part, below.child());
+    let boxed = |part: &'a Expr| Box::new(form(part));
     // A statement's own record is under the request's resource, and only there.
     let holder = |of: &'a Expr| {
-        if matches!(of, Expr::This) {
+        let of = form(of);
+        if matches!(of, CedarForm::Resource) {
             in_context(RESOURCE)
         } else {
-            say(of)
+            of
         }
     };
     match expr {
@@ -108,6 +113,7 @@ pub fn form_of<'a>(expr: &'a Expr, depth: DepthLeft) -> CedarForm<'a> {
             Box::new(CedarForm::Cause(*cause)),
         ),
         Expr::CallerIs(kind) => CedarForm::IsCaller(Box::new(CedarForm::Principal), *kind),
+        Expr::AgentKindIs(kind) => CedarForm::AgentOfKind(kind),
         Expr::Field { of, field, .. } => CedarForm::Attribute(Box::new(holder(of)), field.as_str()),
         Expr::Stamp { of, which } => {
             let [created, updated] = STAMP_NAMES;
@@ -119,9 +125,9 @@ pub fn form_of<'a>(expr: &'a Expr, depth: DepthLeft) -> CedarForm<'a> {
         }
         // Only the request's own principal has a person a request holds.
         Expr::Unary(UnaryOp::PersonOf, one) if matches!(**one, Expr::Context(Context::Principal)) => in_context(PERSON),
-        Expr::Unary(op, one) => unary(*op, say(one)),
-        Expr::Binary(op, one, two) => binary(*op, say(one), say(two)),
-        Expr::Many(op, items) => many(*op, items.iter().map(say).collect()),
+        Expr::Unary(op, one) => unary(*op, form(one)),
+        Expr::Binary(op, one, two) => binary(*op, form(one), form(two)),
+        Expr::Many(op, items) => many(*op, items.iter().map(form).collect()),
         Expr::If {
             condition,
             then,
@@ -130,13 +136,13 @@ pub fn form_of<'a>(expr: &'a Expr, depth: DepthLeft) -> CedarForm<'a> {
         Expr::MakeRecord(fields) => CedarForm::Record(
             fields
                 .iter()
-                .map(|(key, field)| (key.as_str().to_string(), say(field)))
+                .map(|(key, field)| (key.as_str().to_string(), form(field)))
                 .collect(),
         ),
         Expr::Variant { name, payload } => {
             let mut pairs = vec![(VARIANT.to_string(), CedarForm::Text(name.as_str()))];
             if let Some(payload) = payload {
-                pairs.push((PAYLOAD.to_string(), say(payload)));
+                pairs.push((PAYLOAD.to_string(), form(payload)));
             }
             CedarForm::Record(pairs)
         }
@@ -156,6 +162,12 @@ pub fn form_of<'a>(expr: &'a Expr, depth: DepthLeft) -> CedarForm<'a> {
         | Expr::Digest(_)
         | Expr::Calendar { .. } => CedarForm::NoForm,
     }
+}
+
+/// Who a forbid naming an agent's kind holds for: an agent of that kind, and an agent of no known kind, which could
+/// be of that kind, so a kind that is absent or off its list never widens what a caller may do (S-AUTH-08).
+pub fn forbidden_as_of_kind(kind: &Name) -> CedarForm<'_> {
+    CedarForm::Or(vec![CedarForm::AgentOfKind(kind), CedarForm::AgentOfNoKnownKind])
 }
 
 fn unary(op: UnaryOp, one: CedarForm<'_>) -> CedarForm<'_> {

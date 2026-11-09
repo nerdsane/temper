@@ -17,6 +17,10 @@ use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 use temper_step::{ActorRecords, Move};
 
 pub const RECORD: &str = "Box";
+/// An action whose one effect is a term too big to be one.
+pub const TOO_BIG: &str = "too_big_for_a_term";
+/// How many times over a number is doubled to get there, each doubling a term twice the size.
+const TERM_DOUBLINGS: u32 = 21;
 pub const CHILD: &str = "Slot";
 /// The id of the stored record every case but the first moves runs on.
 pub const STORED_ID: &str = "box-1";
@@ -103,6 +107,10 @@ fn match_sum(on: Expr, variant: &str) -> Expr {
             body: bound("held"),
         }],
     }
+}
+
+fn twice_over_again(of: Expr, times: u32) -> Expr {
+    (0..times).fold(of, |so_far, _| binary(BinaryOp::Add, so_far.clone(), so_far))
 }
 
 /// What each case sets its own record's `out` to, by the case's name: every operation of the value trait.
@@ -291,6 +299,7 @@ fn applying() -> Vec<(&'static str, Expr)> {
         ("acting_for", Expr::Context(Context::ActingFor)),
         ("caused_by", Expr::CausedBy(Cause::Request)),
         ("caller_is", Expr::CallerIs(CallerKind::AgentForPerson)),
+        ("agent_kind_is", Expr::AgentKindIs(name("helper"))),
         ("input", Expr::Input(name("by"))),
         ("literal_truth", lit(Value::Bool(true))),
         ("literal_number", num(-5)),
@@ -609,6 +618,11 @@ pub fn the_app() -> App {
             ..action(called, from_open(), Vec::new())
         });
     }
+    actions.push(action(
+        TOO_BIG,
+        from_open(),
+        vec![set_out(twice_over_again(field("n"), TERM_DOUBLINGS))],
+    ));
     actions.push(action("spawn", from_open(), vec![spawn_child("new")]));
     actions.push(action("spawn_again", from_open(), vec![spawn_child("kept")]));
     actions.push(action("set_child", from_open(), vec![set_child("kept")]));
