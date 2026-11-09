@@ -10,7 +10,7 @@
 //! every row left on the board, under the seed's faults and workload.
 use super::deploying::{NODE, on_one_node};
 use crate::Ending;
-use temper_kernel::served::NodeBundles;
+use temper_kernel::served::FindsTables;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Txn};
 use temper_sim::{Event, Failure, NodeView, Request, Scenario, Schedule, Sim, World};
 
@@ -52,7 +52,7 @@ impl ActorMachine for Reaching {
     fn handle_on_node(
         &mut self,
         request: &[u8],
-        _given: &NodeBundles,
+        _given: &impl FindsTables,
         txn: &mut impl OnNode,
     ) -> Result<Vec<u8>, MachineError> {
         let mut read: Vec<u8> = Vec::new();
