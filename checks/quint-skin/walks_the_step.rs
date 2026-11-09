@@ -600,7 +600,7 @@ fn one_move(spec: &Spec, before: &Json, after: &Json, count: &mut Count) -> Resu
     };
     let app = spec.table.app();
     // An action declared opening has a second template, for its first move, and one wire name.
-    let named = |quint: &str| action_named(app, quint);
+    let named = |quint: &str| action_named(app, spec.wires.get(quint).map_or(quint, String::as_str));
     let action = named(quint)
         .or_else(|| quint.strip_suffix("_first").and_then(named))
         .ok_or_else(|| format!("{quint} is no action of the table"))?;
