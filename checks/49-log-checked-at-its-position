@@ -27,27 +27,38 @@ trap 'rm -rf "$work"' EXIT
 cat "$root/models/kernel/verus/kernel_on_host_proof.rs" >"$work/proof.rs" || exit 2
 sed -e '1,/^# ---- what S-LOG-01 asks of the proof ----$/d' "$0" >>"$work/proof.rs" || exit 2
 
-code=0
-(cd "$work" && timeout 900 verus --no-cheating --num-threads 2 proof.rs) >"$work/said" 2>&1 || code=$?
-result="$(grep -E '^verification results::' "$work/said" | tail -n 1)"
-case "$code" in
-0)
-    if ! grep -qE ', 0 errors$' <<<"$result" || grep -qE ':: 0 verified' <<<"$result"; then
-        echo "verus ended well and said no result: $result"
+# The proof changes only with the protocol, so what passed is kept under the hash of what Verus reads, as in
+# checks/74-proof-on-host, and only a change runs Verus again. What Verus said of it is kept with it.
+version="$(verus --version 2>&1)"
+kept="$(git rev-parse --path-format=absolute --git-common-dir)/temper-v2/${0##*/}-proof-passed"
+mkdir -p "$kept" || exit 2
+read_here="$(cat "$0" "$work/proof.rs" <(printf '%s' "$version") | sha256sum | cut -d' ' -f1)" || exit 2
+if [ -s "$kept/$read_here" ]; then
+    echo "the proof: $(cat "$kept/$read_here"), kept: these files passed unchanged, so Verus does not run again"
+else
+    code=0
+    (cd "$work" && timeout 900 verus --no-cheating --num-threads 2 proof.rs) >"$work/said" 2>&1 || code=$?
+    result="$(grep -E '^verification results::' "$work/said" | tail -n 1)"
+    case "$code" in
+    0)
+        if ! grep -qE ', 0 errors$' <<<"$result" || grep -qE ':: 0 verified' <<<"$result"; then
+            echo "verus ended well and said no result: $result"
+            exit 2
+        fi
+        echo "the proof: $result"
+        ;;
+    124 | 125 | 126 | 127 | 137)
+        echo "verus could not finish: exit $code"
         exit 2
-    fi
-    echo "the proof: $result"
-    ;;
-124 | 125 | 126 | 127 | 137)
-    echo "verus could not finish: exit $code"
-    exit 2
-    ;;
-*)
-    grep -E '^error' "$work/said" | head -n 20
-    echo "${result:-verus refused the proof before verifying}"
-    exit 1
-    ;;
-esac
+        ;;
+    *)
+        grep -E '^error' "$work/said" | head -n 20
+        echo "${result:-verus refused the proof before verifying}"
+        exit 1
+        ;;
+    esac
+    printf '%s\n' "$result" >"$kept/$read_here.$$" && mv "$kept/$read_here.$$" "$kept/$read_here" || exit 2
+fi
 
 # Only the scenario's own word counts: any other failure is a crash of this check.
 cd "$root" || exit 2

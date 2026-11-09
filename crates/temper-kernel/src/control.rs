@@ -34,17 +34,16 @@ use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
-use temper_ir::limits::IDEMPOTENCY_KEY;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 
 use crate::admitted::{Load, decide_load};
 use crate::commit::{
-    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after,
-    commits_of_the_tail, every_commit, kernel_request, platform_principal, read_that_did_not_answer,
+    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after, every_commit,
+    kernel_request, platform_principal,
 };
 use crate::dedup::{fingerprint, params_digest};
-use crate::facts::{BundleHash, Fact, GrantGives, GrantRow, Parent, RefusedWhy};
+use crate::facts::{BundleHash, CallerKey, Fact, GrantGives, GrantRow, Parent, RefusedWhy};
 use crate::log::{
     Reader, put_count, put_text, read_grantable, read_optional, read_value, write_grantable, write_optional,
     write_value,
@@ -54,7 +53,6 @@ use crate::policy::{Authority, HeldGrant};
 use crate::refusal::{Asked, may_ask};
 use crate::scope::{AppScope, RunningScope, ScopeHandle};
 use crate::served::FindsTables;
-use crate::start::{ReadAnswer, StartFailure};
 use crate::{MachineError, NodeRow, OnNode, Txn};
 
 /// What an app's control actor is called, under the app's prefix.
@@ -132,7 +130,8 @@ pub enum ControlRequest {
     AnswerOf { deploy: u64 },
     /// What the pointer names now.
     Pointer,
-    /// Each grant this log holds, for a node to decide under (S-POLICY-04). No route builds this one, and it writes nothing.
+    /// Each grant this log holds, for a node to decide under (S-POLICY-04) and for who reads an app's whole sheet
+    /// (S-POLICY-08). It writes nothing.
     Grants,
     /// The platform records this person as an owner of an app that has none (S-POLICY-09): the person a create-app
     /// commit names, or the one the tenant asks for once the last owner is erased.
@@ -959,11 +958,11 @@ impl ControlLog {
     /// must not hear of a commit that is not the one it asks for.
     fn repeat_of(
         &self,
-        key: &str,
+        key: &CallerKey,
         (action, principal): (&str, &Principal),
         (record, fields): (&str, &[(&str, &str)]),
     ) -> Result<Option<u64>, ControlRefusal> {
-        let key = CommitKey::Caller(String::from(key));
+        let key = CommitKey::of_caller(key);
         let Some(first) = self.commits.iter().find(|commit| commit.key == key) else {
             return Ok(None);
         };
@@ -1071,10 +1070,15 @@ impl<G: FindsTables> Control<'_, G> {
                 reason: ControlRefusal::NotABundle,
             });
         };
+        let Some(typed_key) = CallerKey::parse(key) else {
+            return Ok(ControlReply::Refused {
+                reason: ControlRefusal::NoKey,
+            });
+        };
         let this_move = (PROPOSAL, [(BUNDLE, bundle), (PARENT, parent)]);
         match self
             .log
-            .repeat_of(key, (PROPOSE, principal), (this_move.0, &this_move.1))
+            .repeat_of(&typed_key, (PROPOSE, principal), (this_move.0, &this_move.1))
         {
             Ok(Some(position)) => return Ok(ControlReply::Proposed { position }),
             Ok(None) => {}
@@ -1135,12 +1139,16 @@ impl<G: FindsTables> Control<'_, G> {
         if !may_change_the_app(principal) {
             return refused(ControlRefusal::Caller);
         }
+        let Some(typed_key) = CallerKey::parse(key) else {
+            return refused(ControlRefusal::NoKey);
+        };
         let asked = self.log.proposal(proposal, txn.epoch());
         let bundle_asked = asked.as_ref().map_or_else(String::new, |one| one.bundle.hex());
-        match self
-            .log
-            .repeat_of(key, (DEPLOY, principal), (POINTER, &[(BUNDLE, bundle_asked.as_str())]))
-        {
+        match self.log.repeat_of(
+            &typed_key,
+            (DEPLOY, principal),
+            (POINTER, &[(BUNDLE, bundle_asked.as_str())]),
+        ) {
             Ok(Some(position)) => return Ok(ControlReply::Committed { position }),
             Ok(None) => {}
             Err(reason) => return refused(reason),
@@ -1195,11 +1203,10 @@ impl<G: FindsTables> Control<'_, G> {
     /// nothing if this key is new and will do (S-COMMIT-03).
     fn known_key(&self, asked: &MoveRequest) -> Result<Option<ControlReply>, MachineError> {
         let refused = |reason| Ok(Some(ControlReply::Refused { reason }));
-        let bytes = u64::try_from(asked.key.len()).unwrap_or(u64::MAX);
-        if asked.key.is_empty() || bytes > IDEMPOTENCY_KEY.value().0 {
+        let Some(typed_key) = CallerKey::parse(&asked.key) else {
             return refused(ControlRefusal::NoKey);
-        }
-        let key = CommitKey::Caller(asked.key.clone());
+        };
+        let key = CommitKey::of_caller(&typed_key);
         let Some(made) = self.log.commits.iter().find(|commit| commit.key == key) else {
             return Ok(None);
         };
@@ -1215,17 +1222,17 @@ impl<G: FindsTables> Control<'_, G> {
         }
     }
 
-    /// One move only the platform makes, writing these fields into a row of this record, under a key no caller can
-    /// send, so a caller's own key can't stand in its way (S-POLICY-09).
+    /// One move only the platform makes, at this position, writing these fields into a row of this record, under a key no
+    /// caller can send, so a caller's own key can't stand in its way (S-POLICY-09).
     fn platform_move(
         &self,
+        position: u64,
         move_name: Name,
         fact: Fact,
         principal: &Principal,
         key: &str,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
-        let position = self.log.next_position;
         let request = Self::caller_request(move_name, principal, key)?;
         self.append(position, &request, Cause::Message, fact, txn)?;
         Ok(ControlReply::Committed { position })
@@ -1257,6 +1264,7 @@ impl<G: FindsTables> Control<'_, G> {
     /// tenant asks for once the last owner is erased (S-POLICY-09).
     fn record_owner(
         &self,
+        position: u64,
         owner: &OpaqueId,
         principal: &Principal,
         key: &str,
@@ -1267,7 +1275,7 @@ impl<G: FindsTables> Control<'_, G> {
             return refused(ControlRefusal::Caller);
         }
         let grant = GrantAsked::of(owner.clone(), Grantable::Ownership);
-        let Some(row) = grant_row(self.log.next_position, &grant, false) else {
+        let Some(row) = grant_row(position, &grant, false) else {
             return refused(ControlRefusal::BadGrant);
         };
         let fact = Fact::Grant(row);
@@ -1282,7 +1290,7 @@ impl<G: FindsTables> Control<'_, G> {
         if !owners_in(&self.log.commits).is_empty() {
             return refused(ControlRefusal::HasOwners);
         }
-        self.platform_move(move_name, fact, principal, key, txn)
+        self.platform_move(position, move_name, fact, principal, key, txn)
     }
 
     /// What this grant can be: only what the bundle declares, and an ownership only whole and with no end, so that an
@@ -1336,14 +1344,15 @@ impl<G: FindsTables> Control<'_, G> {
         last_owner.then_some(ControlRefusal::LastOwner)
     }
 
-    /// One row of a grant, given or taken, as the next move of this log.
+    /// One row of a grant, given or taken, as the move of this log at this position, the one its row was made at, and
+    /// never a position read back out of the row a caller's grant made.
     fn grant_move(
         &self,
+        position: u64,
         request: &MoveRequest,
         row: GrantRow,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
-        let position = row.at;
         self.append(position, request, Cause::Request, Fact::Grant(row), txn)?;
         Ok(ControlReply::Committed { position })
     }
@@ -1360,13 +1369,14 @@ impl<G: FindsTables> Control<'_, G> {
     /// A current owner gives this grant (S-POLICY-03, S-POLICY-09).
     fn give(
         &self,
+        position: u64,
         grant: &GrantAsked,
         principal: &Principal,
         key: &str,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
         let refused = |reason| Ok(ControlReply::Refused { reason });
-        let Some(row) = grant_row(self.log.next_position, grant, false) else {
+        let Some(row) = grant_row(position, grant, false) else {
             return refused(ControlRefusal::BadGrant);
         };
         let request = Self::asked(name(GIVE)?, Self::grant_params(&row)?, principal, key)?;
@@ -1379,19 +1389,20 @@ impl<G: FindsTables> Control<'_, G> {
         if let Some(reason) = self.refuses_giving(grant) {
             return refused(reason);
         }
-        self.grant_move(&request, row, txn)
+        self.grant_move(position, &request, row, txn)
     }
 
     /// A current owner takes this grant away, and never the last owner's (S-POLICY-09).
     fn take(
         &self,
+        position: u64,
         grant: &GrantAsked,
         principal: &Principal,
         key: &str,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
         let refused = |reason| Ok(ControlReply::Refused { reason });
-        let Some(row) = grant_row(self.log.next_position, grant, true) else {
+        let Some(row) = grant_row(position, grant, true) else {
             return refused(ControlRefusal::BadGrant);
         };
         let request = Self::asked(name(TAKE)?, Self::grant_params(&row)?, principal, key)?;
@@ -1404,7 +1415,7 @@ impl<G: FindsTables> Control<'_, G> {
         if let Some(reason) = self.refuses_taking(grant) {
             return refused(reason);
         }
-        self.grant_move(&request, row, txn)
+        self.grant_move(position, &request, row, txn)
     }
 
     /// A caller's own ask (S-POLICY-06): one pending decision on what it asks, unless one already waits, which it hears
@@ -1518,9 +1529,11 @@ impl<G: FindsTables> Control<'_, G> {
                 position: self.log.next_position,
                 grants: Held::of(&self.log.commits).live(),
             }),
-            ControlRequest::RecordOwner { owner, principal, key } => self.record_owner(owner, principal, key, txn),
-            ControlRequest::Give { grant, principal, key } => self.give(grant, principal, key, txn),
-            ControlRequest::Take { grant, principal, key } => self.take(grant, principal, key, txn),
+            ControlRequest::RecordOwner { owner, principal, key } => {
+                self.record_owner(position, owner, principal, key, txn)
+            }
+            ControlRequest::Give { grant, principal, key } => self.give(position, grant, principal, key, txn),
+            ControlRequest::Take { grant, principal, key } => self.take(position, grant, principal, key, txn),
             ControlRequest::AskDecision {
                 asked,
                 record,
@@ -1560,16 +1573,6 @@ impl NodeHolds {
 /// Is this the actor of its app the runtime holds under the control actor's name?
 pub(crate) fn is_control_actor(running: Option<&RunningScope>) -> bool {
     matches!(running, Some(RunningScope::Actor(actor)) if actor.scope().actor().as_str() == CONTROL_ACTOR)
-}
-
-/// What the start of an actor that holds no record of an app's comes to, a control actor or a platform log. It reads the
-/// end of its log, and no read door has anything to decide (S-CLUSTER-06).
-pub(crate) fn read_of_its_log(txn: &mut impl Txn) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
-    Ok(match commits_of_the_tail(txn) {
-        Ok(commits) if commits.is_empty() => Ok(ReadAnswer::Absent),
-        Ok(_) => Ok(ReadAnswer::Found),
-        Err(_) => read_that_did_not_answer(txn)?,
-    })
 }
 
 /// The position of the control log this node has adopted of its app's pointer, if it has read it.
