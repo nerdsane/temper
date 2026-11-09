@@ -170,8 +170,6 @@ pub struct ServedMachine {
     control_read: Option<Result<ReadAnswer, StartFailure>>,
     /// What its node has adopted of its app's grants, if its program follows them.
     grants: Option<Box<dyn HeldGrants>>,
-    /// The name it runs under is its app's control actor's.
-    is_control: bool,
     /// How its node keeps this actor's overdue timers to a pace.
     overdue: Option<OverduePace>,
 }
@@ -185,7 +183,6 @@ impl ServedMachine {
             unreadable: None,
             control_read: None,
             grants: None,
-            is_control: false,
             overdue: None,
         }
     }
@@ -207,7 +204,6 @@ impl ServedMachine {
             unreadable: None,
             control_read: None,
             grants: None,
-            is_control: false,
             overdue: None,
         }
     }
