@@ -1,0 +1,75 @@
+//! The policy request (S-AUTH-05) and engine errors (S-AUTH-11), on the real machine under its real door,
+//! through the simulator.
+use crate::Entry;
+
+mod a_condition_with_no_form_is_never_dropped;
+mod cause_is_in_every_request;
+mod engine_error_on_a_fire_is_journaled;
+mod erroring_statement_is_never_skipped;
+mod exhausted_budget_is_an_engine_error;
+mod input_keys_named_like_the_request;
+mod judge;
+mod ledger;
+mod nested_input_stops_no_one_else;
+mod no_person_is_a_value_every_statement_reads;
+mod one_action_has_one_spelling;
+mod over_deep_request_is_an_engine_error;
+mod over_large_request_is_an_engine_error;
+mod record_fields_named_like_the_request;
+mod record_with_the_callers_id_merges_nothing;
+mod twins;
+
+pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "record_fields_named_like_the_request",
+        run: record_fields_named_like_the_request::run,
+    },
+    Entry {
+        name: "input_keys_named_like_the_request",
+        run: input_keys_named_like_the_request::run,
+    },
+    Entry {
+        name: "record_with_the_callers_id_merges_nothing",
+        run: record_with_the_callers_id_merges_nothing::run,
+    },
+    Entry {
+        name: "no_person_is_a_value_every_statement_reads",
+        run: no_person_is_a_value_every_statement_reads::run,
+    },
+    Entry {
+        name: "cause_is_in_every_request",
+        run: cause_is_in_every_request::run,
+    },
+    Entry {
+        name: "one_action_has_one_spelling",
+        run: one_action_has_one_spelling::run,
+    },
+    Entry {
+        name: "erroring_statement_is_never_skipped",
+        run: erroring_statement_is_never_skipped::run,
+    },
+    Entry {
+        name: "exhausted_budget_is_an_engine_error",
+        run: exhausted_budget_is_an_engine_error::run,
+    },
+    Entry {
+        name: "over_large_request_is_an_engine_error",
+        run: over_large_request_is_an_engine_error::run,
+    },
+    Entry {
+        name: "over_deep_request_is_an_engine_error",
+        run: over_deep_request_is_an_engine_error::run,
+    },
+    Entry {
+        name: "nested_input_stops_no_one_else",
+        run: nested_input_stops_no_one_else::run,
+    },
+    Entry {
+        name: "engine_error_on_a_fire_is_journaled",
+        run: engine_error_on_a_fire_is_journaled::run,
+    },
+    Entry {
+        name: "a_condition_with_no_form_is_never_dropped",
+        run: a_condition_with_no_form_is_never_dropped::run,
+    },
+];
