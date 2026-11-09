@@ -13,4 +13,4 @@ index a85fb74..3e1fc97 100644
 +            fault: Some(Fault::ForgePassingChecks),
              config: temperd_storage::Config::default(),
              landed_at: BTreeMap::new(),
-             failed_puts: BTreeSet::new(),
+             landed_ms: BTreeMap::new(),
