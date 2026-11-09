@@ -23,8 +23,8 @@
 set -uo pipefail
 
 proofs=models/kernel/verus/on-host
-# The restore's own functions and the three this file adds to them.
-restore_functions=23
+# The restore's own 20 functions and the two this file adds to them.
+restore_functions=22
 if ! command -v verus >/dev/null; then
     echo "proof-on-host-calls-and-the-link: no verus on PATH" >&2
     exit 2
