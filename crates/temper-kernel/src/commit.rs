@@ -62,6 +62,7 @@ use temper_ir::errors::InputError;
 use temper_ir::json::{field_keeping_text, key_as_its_type};
 use temper_ir::kinds::action::Action;
 use temper_ir::kinds::door::Destination;
+use temper_ir::kinds::policy::Policy;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
@@ -89,6 +90,7 @@ use crate::effects::{
     WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text, effect_step_key,
     put_effects, read_effects,
 };
+use crate::facts::Fact;
 use crate::history::{HistoryReply, HistoryRequest, history_page};
 use crate::log::{
     LOG_PREFIX, Reader, commit_rows, commit_rows_from, log_key, put_bytes, put_count, put_position, put_schema_version,
@@ -97,7 +99,7 @@ use crate::log::{
 };
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
-use crate::platform::PlatformMachine;
+use crate::platform::{PlatformMachine, written};
 use crate::policy::{Authority, DecidedBy, MakesDoors, PolicyDoor, PolicyRequest};
 use crate::read::{AuthorizedRead, GuardRead, Minted, ReadAt, StoredRecord, UnderPolicy, decided_read, guard_may_read};
 use crate::read_models::{store_rows_of, tail_from};
@@ -1969,9 +1971,22 @@ fn move_of(
 }
 
 impl MoveMachine {
+    /// From its next move on its door decides under these grants (S-POLICY-04). A machine with no door has nothing to
+    /// read them.
+    pub(crate) fn decides_under(&mut self, authority: Authority) {
+        if let Some(under) = &mut self.door {
+            under.authority = authority;
+        }
+    }
+
     /// What this machine runs under.
     pub(crate) const fn serving(&self) -> &Serving {
         &self.serving
+    }
+
+    /// The policy of the bundle this machine serves.
+    pub(crate) fn policy(&self) -> &Policy {
+        &self.table.app().policy
     }
 
     /// Loads what this actor's app serves under, as this host holds it. An app whose bundle can't be loaded fails alone
@@ -2395,7 +2410,7 @@ impl MoveMachine {
         for given in &gives_up {
             let step = u64::try_from(stored.follow_ons.len()).unwrap_or(u64::MAX);
             let key = follow_on_key(request.record.as_str(), &stored.key, position, step);
-            stored.follow_ons.push(give_up_message(given)?);
+            stored.follow_ons.push(give_up_message(given));
             stored.follow_on_keys.push(key);
         }
         let reply = Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
@@ -3084,15 +3099,12 @@ fn set_wake(at: Option<u64>, txn: &mut impl Txn) -> Result<(), MachineError> {
 
 /// What a start's read that ended in this comes to. A log with a row that does not read fails what needs it, and the
 /// holder stays, so that its damage goes nowhere. Anything else in the way means it has nothing to serve with.
-pub(crate) fn read_that_did_not_answer(
-    why: &MachineError,
-    txn: &mut impl Txn,
-) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
-    let rows = commit_rows(txn).map_err(|listing| StartFailure::of_store(&[why, &listing]))?;
+pub(crate) fn read_that_did_not_answer(txn: &mut impl Txn) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
+    let rows = commit_rows(txn).map_err(|_| StartFailure::of_store(txn.store_said()))?;
     if rows.iter().any(|(_, row)| CommitRecord::from_row(row).is_err()) {
         return Ok(Err(StartFailure::CorruptRecord));
     }
-    Err(StartFailure::of_store(&[why]))
+    Err(StartFailure::of_store(txn.store_said()))
 }
 
 /// The commits at the end of this actor's log, from where its read model says a read of them starts, as the transaction
@@ -3109,41 +3121,22 @@ pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, Mach
     rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect()
 }
 
-/// One move of an app's control actor, by the one line every commit is appended by. It writes nothing of the app's
-/// records, and runs under what the pointer named before it.
-pub(crate) fn append_control_move(
+/// One move of a log the kernel runs, by the one line every commit is appended by: a platform log's (S-LOG-11), which
+/// runs under no bundle and no control actor so its commits name neither, or a control actor's, under what its pointer
+/// names. All it holds is these facts, each of whose parts has been through its type (S-DOOR-09).
+pub(crate) fn append_fact_move(
     request: &MoveRequest,
     cause: Cause,
     serving: &Serving,
     position: u64,
     commit_time: Time,
-    written: Vec<WrittenRecord>,
+    facts: &[Fact],
     txn: &mut impl Txn,
 ) -> Result<(), MachineError> {
     let cause = CommitCause::Move(cause);
     let mut stored = Stored::at(request.commit_key(cause), commit_time, None);
-    stored.written = written;
+    stored.written = facts.iter().map(written).collect::<Result<Vec<_>, InputError>>()?;
     MoveMachine::append_commit(serving, request, cause, position, stored, txn)?;
-    Ok(())
-}
-
-/// One move of a platform log (S-LOG-11), a caller's request, by the one line every commit is appended by. A
-/// platform log runs under no bundle and no control actor, so its commits name neither.
-pub(crate) fn append_platform_move(
-    request: &MoveRequest,
-    position: u64,
-    commit_time: Time,
-    written: Vec<WrittenRecord>,
-    txn: &mut impl Txn,
-) -> Result<(), MachineError> {
-    let serving = Serving {
-        bundle: String::new(),
-        control_position: 0,
-    };
-    let cause = CommitCause::Move(Cause::Request);
-    let mut stored = Stored::at(request.commit_key(cause), commit_time, None);
-    stored.written = written;
-    MoveMachine::append_commit(&serving, request, cause, position, stored, txn)?;
     Ok(())
 }
 
@@ -3217,8 +3210,8 @@ impl ActorMachine for MoveMachine {
         };
         let tail = match commits_of_the_tail(txn) {
             Ok(tail) => tail,
-            Err(why) => {
-                self.read_at_start = read_that_did_not_answer(&why, txn)?;
+            Err(_) => {
+                self.read_at_start = read_that_did_not_answer(txn)?;
                 return Ok(());
             }
         };
@@ -3239,7 +3232,7 @@ impl ActorMachine for MoveMachine {
             }
         };
         self.read_at_start = match read {
-            Err(why) => read_that_did_not_answer(&why, txn)?,
+            Err(_) => read_that_did_not_answer(txn)?,
             Ok(reply) => match read_outcome("", CallEnded::Replied(&reply)) {
                 ReadOutcome::Found { .. } => Ok(ReadAnswer::Found),
                 ReadOutcome::Absent { .. } => Ok(ReadAnswer::Absent),
@@ -3262,7 +3255,12 @@ impl ActorMachine for MoveMachine {
     /// that isn't a first move, or a first move the step refuses, gets that refusal. What tried to leave something goes
     /// to the actor, which claims as ever. So does what the step lets through to the policy door when no host has
     /// handed this machine one, as a node's door has not: only the actor can ask it.
-    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+    fn told_on_nothing(
+        &mut self,
+        _running: Option<&RunningScope>,
+        request: &[u8],
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, MachineError> {
         let mut nothing = NothingStored { now_ms, wrote: false };
         let reply = self.handle(request, &mut nothing)?;
         let policy_decides = self.door.is_none()

@@ -53,7 +53,7 @@ It follows `Pointers` in `temper_host::pointers`, with `ControlRequest` and `Han
 
 ## How the code is tied
 
-The steps are named for the code above, and the board isn't on `main` yet: it's on `work/deploy-board`, whose scenarios (`moves_run_under_the_hash_their_position_named`, `a_deploy_answers_after_moves_already_sent` and the rest in `docs/NOT-WIRED.md`) run the real machine. `control.rs`'s `deploy` and `pointer_moves` are on `main`, and `checks/models-of-the-rest/ties.txt` names the scenarios on `main` that hold three of these rules. No check walks this model against either, so a rule here can drift from the code without failing anything but those scenarios.
+The steps are named for the code above, and the board isn't on `main` yet: it's on `work/deploy-board`, whose scenarios (`moves_run_under_the_hash_their_position_named`, `a_deploy_answers_after_moves_already_sent` and the rest in `docs/NOT-WIRED.md`) run the real machine. `control.rs`'s `deploy` and `pointer_moves` are on `main`, and `checks/models-of-the-rest/ties.txt` names the scenarios on `main` that hold three of these rules. `models/board-tie` walks this model's control steps against the real control actor, so those three rules can't drift from `control.rs`. Nothing walks the rest, so a rule of the row or the drain can drift from the code without failing anything but those scenarios.
 
 ## Runs
 

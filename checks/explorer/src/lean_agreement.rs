@@ -53,6 +53,7 @@ fn facts(record_types: Vec<String>, mentions: Vec<usize>, compares: Vec<usize>) 
             kind: RuleKind::Safety,
             mentions,
             compares,
+            at_least: 0,
         }],
     }
 }

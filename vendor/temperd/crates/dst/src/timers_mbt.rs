@@ -106,7 +106,7 @@ impl Cluster {
     fn firing_saved(&self) -> Result<Vec<TimerRow>> {
         let h = self.nodes.get(&NODE).ok_or("node down")?;
         let slot = h.local.slot(ACTOR)?;
-        slot.call(true, |txn| txn.timers())
+        Ok(slot.call(true, |txn| txn.timers())?)
     }
     /// What the model does not see: lease renewals, ownership checks, wake entries, deletes,
     /// quiet checkpoints and a rebuild after a failure all run at once.
