@@ -87,15 +87,6 @@ impl Typed<'_> {
     }
 }
 
-/// Is this a name Quint keeps, in this program's builtin module or as a form of any arity?
-pub fn builtin_names(program: &Program<'_>, builtins: usize) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    if let Some(module) = program.module(builtins) {
-        names.extend(module.definitions.keys().map(|name| name.to_string()));
-    }
-    names
-}
-
 /// Reads every definition in `program`, which holds the builtins as its module `builtins`.
 pub fn typecheck<'a>(program: &Program<'a>, builtins: usize, nominal: bool) -> Typed<'a> {
     let mut checker = Checker {

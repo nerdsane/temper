@@ -44,7 +44,8 @@ const SCHEMA: &str = "BEGIN;
     INSERT OR IGNORE INTO _temperd_meta VALUES (1, 0);
     CREATE TABLE IF NOT EXISTS _temperd_timers(
       name TEXT PRIMARY KEY, deadline_ms INTEGER NOT NULL, payload BLOB NOT NULL,
-      retries_left INTEGER NOT NULL, attempt INTEGER NOT NULL, generation INTEGER NOT NULL
+      retries_left INTEGER NOT NULL, attempt INTEGER NOT NULL, generation INTEGER NOT NULL,
+      gave_up INTEGER NOT NULL DEFAULT 0
     ) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS _temperd_timers_due ON _temperd_timers(deadline_ms, name);
     CREATE TABLE IF NOT EXISTS _temperd_wake(
@@ -679,9 +680,18 @@ pub struct TimerRow {
     pub attempt: u32,
     /// Numbers one setting of this name, so a handler that sets its own name keeps the new row.
     pub generation: u64,
+    /// It has spent its retries, and the actor has not yet been told.
+    pub gave_up: bool,
 }
 
-const TIMER_COLUMNS: &str = "name, deadline_ms, payload, retries_left, attempt, generation";
+const TIMER_COLUMNS: &str =
+    "name, deadline_ms, payload, retries_left, attempt, generation, gave_up";
+/// What a give-up's record is kept under, in the actor's own rows: this, and the timer's name.
+pub const GAVE_UP_PREFIX: &[u8] = b"gave-up/";
+
+fn gave_up_key(name: &str) -> Vec<u8> {
+    [GAVE_UP_PREFIX, name.as_bytes()].concat()
+}
 
 fn timer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TimerRow> {
     Ok(TimerRow {
@@ -691,6 +701,7 @@ fn timer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TimerRow> {
         retries_left: r.get::<_, i64>(3)? as u32,
         attempt: r.get::<_, i64>(4)? as u32,
         generation: r.get::<_, i64>(5)? as u64,
+        gave_up: r.get::<_, i64>(6)? != 0,
     })
 }
 
@@ -912,11 +923,12 @@ impl Txn<'_> {
              VALUES (?1, ?2, ?3, ?4, 0, ?5)
              ON CONFLICT(name) DO UPDATE SET deadline_ms = excluded.deadline_ms,
                payload = excluded.payload, retries_left = excluded.retries_left, attempt = 0,
-               generation = excluded.generation",
+               generation = excluded.generation, gave_up = 0",
             params![name, deadline_ms as i64, payload, i64::from(retries), generation],
         )
         .map(drop)
-        .map_err(text)
+        .map_err(text)?;
+        self.forget_give_up(name)
     }
     /// Cancel a timer. Nothing happens if no row has this name.
     pub fn cancel_timer(&mut self, name: &str) -> Result {
@@ -926,7 +938,34 @@ impl Txn<'_> {
             .connection
             .execute("DELETE FROM _temperd_timers WHERE name = ?1", [name])
             .map(drop)
-            .map_err(text)
+            .map_err(text)?;
+        self.forget_give_up(name)
+    }
+    /// This setting has spent its retries. Its row stays, so that its actor still gets to run, and
+    /// says so, and from here on a run of it is a run of `on_give_up`. A row the actor can read names
+    /// the timer, and it stays until the actor has journaled it or set the name again. Returns whether
+    /// a row changed.
+    pub fn timer_give_up(&mut self, name: &str, generation: u64, deadline_ms: u64) -> Result<bool> {
+        self.writable()?;
+        self.db.wrote = true;
+        let changed = self
+            .db
+            .connection
+            .execute(
+                "UPDATE _temperd_timers SET gave_up = 1, deadline_ms = ?3
+                 WHERE name = ?1 AND generation = ?2",
+                params![name, generation as i64, deadline_ms as i64],
+            )
+            .map(|changed| changed > 0)
+            .map_err(text)?;
+        if changed {
+            self.put(&gave_up_key(name), b"")?;
+        }
+        Ok(changed)
+    }
+    /// The record of a give-up goes, since the actor's own commit holds it now.
+    pub fn forget_give_up(&mut self, name: &str) -> Result {
+        self.delete(&gave_up_key(name))
     }
     /// The timer to fire next: the earliest deadline at or before `now_ms`, then the first name.
     pub fn next_due_timer(&mut self, now_ms: u64) -> Result<Option<TimerRow>> {
