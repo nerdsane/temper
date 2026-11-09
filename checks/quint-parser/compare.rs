@@ -11,8 +11,9 @@
 //!
 //! No input may panic the parser or run it out of a 2 MiB stack: the same inputs, more mutants, arbitrary
 //! bytes and very deep nesting all run on a thread that size. The inputs that would cost the square of their
-//! length if a walk over the file or a search of what was read happened for each piece must read in time. A
-//! panic, a disagreement or such a slow read exits 1.
+//! length if a walk over the file or a search of what was read happened for each piece must read in time, and
+//! those whose every reading dies at the end must be refused for reading again too much, so that it is that
+//! limit that stops them. A panic, a disagreement, such a slow read or another refusal of those exits 1.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,8 +26,8 @@ use temper_quint_parser::*;
 const SMALL_STACK: usize = 2 * 1024 * 1024;
 /// This program's own walks follow an `if` chain however long it is.
 const BIG_STACK: usize = 1024 * 1024 * 1024;
-/// Each of `slow_inputs` is about this long. Reading any of them takes well under this limit in a debug build,
-/// and minutes if the cost of a piece grows with what stands before it.
+/// Each of `slow_inputs` is about this long or, where it says so, shorter. Reading any of them takes well under
+/// this limit in a debug build, and minutes if the cost of a piece grows with what stands before it.
 const SLOW_BYTES: usize = 1024 * 1024;
 const SLOW_LIMIT: Duration = Duration::from_secs(20);
 
@@ -1049,41 +1050,62 @@ fn repeated(piece: &str) -> String {
     piece.repeat(SLOW_BYTES / piece.len())
 }
 
-fn slow_inputs() -> Vec<(&'static str, String)> {
+/// What has to stop a slow input, beside its coming to an end in time.
+#[derive(Clone, Copy, PartialEq)]
+enum Stopped {
+    ByAnything,
+    /// Refused for `TooMuchReadingAgain`. With no such limit these take the square of their length.
+    ByReadingAgainLimit,
+}
+
+fn slow_inputs() -> Vec<(&'static str, String, Stopped)> {
     let variables: Vec<String> = (0..SLOW_BYTES / 16).map(|index| format!("a{index}")).collect();
     let variables = variables.join(", ");
     vec![
         // None closes another, so each would search the rest of the file for its end.
-        ("openers of comments", repeated("/* ")),
-        ("openers of lines", repeated("//")),
-        ("openers of both", repeated("/* //")),
+        ("openers of comments", repeated("/* "), Stopped::ByAnything),
+        ("openers of lines", repeated("//"), Stopped::ByAnything),
+        ("openers of both", repeated("/* //"), Stopped::ByAnything),
         // Each `[1]` is no type, which ends a reading, and each such end could work out where it is in the file.
         (
             "types that read as bodies",
             format!("module m {{ val x = [{}] }}", repeated("val y: T [1] [2], ")),
+            Stopped::ByAnything,
         ),
         // Each variable would be looked for among the parameters.
         (
             "a type's variables",
             format!("module m {{ type T[{variables}] = ({variables}) }}"),
+            Stopped::ByAnything,
         ),
-        // Every `-` could open the body, and each reading dies at the end.
+        // Every `-` could open the body, and each reading dies at the end. Each definition holds one `-`, since
+        // one definition holding them all would be refused for nesting on the first pass.
         (
             "readings that die at the end",
-            format!("module m {{ val x = val y = a {} - }}", repeated("- 1 ")),
+            format!("module m {{ val x = {} - }}", repeated("val y = a - 1 ")),
+            Stopped::ByReadingAgainLimit,
         ),
         (
             "readings that die at the end, each owing more",
             format!(
                 "module m {{ val x = {} a {} - }}",
                 "val y = ".repeat(12),
-                repeated("- 1 ")
+                repeated("val y = a - 1 ")
             ),
+            Stopped::ByReadingAgainLimit,
+        ),
+        // Every `[b]` could open the body, and each reading dies at the `)`. With the limit raised this grows with
+        // the square of its length well before `SLOW_BYTES`: over 45 s at less than a quarter of it.
+        (
+            "indexes that read as bodies",
+            format!("module m {{ val x = {} ) }}", "val y = a [b] ".repeat(20_000)),
+            Stopped::ByReadingAgainLimit,
         ),
         // Every `[b]` could open the body, and each type could end at its `[`.
         (
             "definitions that read two ways",
             format!("module m {{ val x = {} }}", repeated("val y: T [b] = a [b] ")),
+            Stopped::ByAnything,
         ),
     ]
 }
@@ -1290,15 +1312,26 @@ fn run(
     );
 
     // Parsing is bounded, and nothing in it grows with what stands before it.
-    for (what, text) in slow_inputs() {
+    for (what, text, stopped) in slow_inputs() {
         let started = Instant::now();
-        let finished = parse_small(&text, |_| ()).is_some();
+        let read = parse_small(&text, |parsed| parsed.as_ref().err().copied());
         let took = started.elapsed();
         println!("{} bytes of {what}: {took:?}", text.len());
-        if !finished {
+        let Some(refusal) = read else {
             report(&mut failures, "slow", format!("the parser panicked on {what}"));
-        } else if took > SLOW_LIMIT {
+            continue;
+        };
+        if took > SLOW_LIMIT {
             report(&mut failures, "slow", format!("{} bytes of {what} took {took:?}", text.len()));
+        }
+        let by_the_limit = refusal.is_some_and(|error| matches!(error.kind, ParseErrorKind::TooMuchReadingAgain(_)));
+        if stopped == Stopped::ByReadingAgainLimit && !by_the_limit {
+            let ended = refusal.map_or("it was accepted".to_string(), |error| error.to_string());
+            report(
+                &mut failures,
+                "slow",
+                format!("{what} has to be stopped by the limit on reading again, and instead: {ended}"),
+            );
         }
     }
     Ok(failures)
