@@ -3,10 +3,10 @@ must-say: trace check: G-CONFIRMED
 why: A run's sends leave when it commits, before its move is durable and before the ownership check.
 
 diff --git a/vendor/temperd/crates/execution/src/core.rs b/vendor/temperd/crates/execution/src/core.rs
-index 93954dd8..7ed1c7b2 100644
+index 3c2d4c150..3ce07d129 100644
 --- a/vendor/temperd/crates/execution/src/core.rs
 +++ b/vendor/temperd/crates/execution/src/core.rs
-@@ -1335,12 +1335,18 @@ impl Execution {
+@@ -1448,13 +1448,19 @@ impl Execution {
          }
          let ticket = self.next_ticket;
          self.next_ticket += 1;
@@ -20,6 +20,7 @@ index 93954dd8..7ed1c7b2 100644
              ticket,
              Ticket {
                  message,
+                 paced: run.paced,
                  outcome: Outcome::Ok(reply),
 -                sends,
 +                sends: vec![],

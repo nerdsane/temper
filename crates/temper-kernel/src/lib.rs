@@ -47,7 +47,7 @@ use alloc::{string::String, vec::Vec};
 
 use crate::policy::MakesDoors;
 use crate::scope::{InputError, RunningScope};
-use crate::start::{ReadAnswer, StartFailure, StartRead};
+use crate::start::{ReadAnswer, StartFailure, StartRead, StoreSaid};
 
 /// Why a machine or its transaction could not go on. The run's changes roll back.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +62,10 @@ pub trait Txn {
     fn now(&self) -> u64;
     /// The epoch this holder holds the actor under.
     fn epoch(&self) -> u64;
+    /// What the runtime says the last failure of this transaction's store came to.
+    fn store_said(&self) -> StoreSaid {
+        StoreSaid::Other
+    }
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError>;
     fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError>;
     fn delete(&mut self, key: &[u8]) -> Result<(), MachineError>;
@@ -151,8 +155,14 @@ pub trait ActorMachine {
         StartRead::default()
     }
     /// What a request is told on an actor with no files, with no claim, activation or snapshot (S-CLUSTER-02), or
-    /// `None` if it goes to the actor. A machine that says nothing has every request go there.
-    fn told_on_nothing(&mut self, _request: &[u8], _now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+    /// `None` if it goes to the actor. A machine that says nothing has every request go there. `running` is the scope
+    /// a door minted of that actor's name, as [`Self::recovered`] is given its own.
+    fn told_on_nothing(
+        &mut self,
+        _running: Option<&RunningScope>,
+        _request: &[u8],
+        _now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, MachineError> {
         Ok(None)
     }
     /// Run one request, and return the reply.

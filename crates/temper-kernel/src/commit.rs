@@ -3085,15 +3085,12 @@ fn set_wake(at: Option<u64>, txn: &mut impl Txn) -> Result<(), MachineError> {
 
 /// What a start's read that ended in this comes to. A log with a row that does not read fails what needs it, and the
 /// holder stays, so that its damage goes nowhere. Anything else in the way means it has nothing to serve with.
-pub(crate) fn read_that_did_not_answer(
-    why: &MachineError,
-    txn: &mut impl Txn,
-) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
-    let rows = commit_rows(txn).map_err(|listing| StartFailure::of_store(&[why, &listing]))?;
+pub(crate) fn read_that_did_not_answer(txn: &mut impl Txn) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
+    let rows = commit_rows(txn).map_err(|_| StartFailure::of_store(txn.store_said()))?;
     if rows.iter().any(|(_, row)| CommitRecord::from_row(row).is_err()) {
         return Ok(Err(StartFailure::CorruptRecord));
     }
-    Err(StartFailure::of_store(&[why]))
+    Err(StartFailure::of_store(txn.store_said()))
 }
 
 /// The commits at the end of this actor's log, from where its read model says a read of them starts, as the transaction
@@ -3199,8 +3196,8 @@ impl ActorMachine for MoveMachine {
         };
         let tail = match commits_of_the_tail(txn) {
             Ok(tail) => tail,
-            Err(why) => {
-                self.read_at_start = read_that_did_not_answer(&why, txn)?;
+            Err(_) => {
+                self.read_at_start = read_that_did_not_answer(txn)?;
                 return Ok(());
             }
         };
@@ -3221,7 +3218,7 @@ impl ActorMachine for MoveMachine {
             }
         };
         self.read_at_start = match read {
-            Err(why) => read_that_did_not_answer(&why, txn)?,
+            Err(_) => read_that_did_not_answer(txn)?,
             Ok(reply) => match read_outcome("", CallEnded::Replied(&reply)) {
                 ReadOutcome::Found { .. } => Ok(ReadAnswer::Found),
                 ReadOutcome::Absent { .. } => Ok(ReadAnswer::Absent),
@@ -3244,7 +3241,12 @@ impl ActorMachine for MoveMachine {
     /// that isn't a first move, or a first move the step refuses, gets that refusal. What tried to leave something goes
     /// to the actor, which claims as ever. So does what the step lets through to the policy door when no host has
     /// handed this machine one, as a node's door has not: only the actor can ask it.
-    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+    fn told_on_nothing(
+        &mut self,
+        _running: Option<&RunningScope>,
+        request: &[u8],
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, MachineError> {
         let mut nothing = NothingStored { now_ms, wrote: false };
         let reply = self.handle(request, &mut nothing)?;
         let policy_decides = self.door.is_none()
