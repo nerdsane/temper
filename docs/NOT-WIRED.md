@@ -50,6 +50,7 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | Piece | What it is | What should call it | Unit | Route |
 |---|---|---|---|---|
 | `NodeWork`, `NodeSeam`, `EgressDoor`, `Client::on_this_host`, `OsNetwork`, `OsStream` | A node's outside work over the one way out (S-WORK-07). Only the simulator runs a `NodeWork`, over its own `NodeSeam` and network. A node's `main` builds one from `Client::on_this_host` and answers `NodeSeam` from the runtime: `ask` by `Runtime::call` and `Event::Finished`, `after` by a sleep, and `NodeWork::heard` from each commit the runtime confirms. The engine says so in `Output::Confirmed`, and `Runtime` does not pass that on to its owner yet, so a node's `main` needs that one line in `vendor/temperd/crates/runtime` | a node's `main`, `crates/temper-serve` | start-path, deploy-one-node | yes |
+| A real `NodeSeam`, and whose door each pass uses | No real `NodeSeam` exists: only the simulator's, in `crates/temper-sim/src/node_work.rs`. `EgressDoor` is one app's door and `NodeWork` is one per node, so a real seam has to choose each pass's door by app. `checks/48-scope` doesn't read the simulator's, so it has not answered this: `NodeWork` being generic over its seam only keeps the sharing out of what it reads | a node's `main`, `crates/temper-serve` | start-path, deploy-one-node | yes |
 | `Refused`, `RefusedFor::word` | The door's typed refusal. Only `temper-egress/src/effects.rs` reads one, for the `refused` path's move | the same node's `main` | start-path | yes |
 | `Destination::may_repeat` on the sheet | The "may repeat" label (S-DOOR-12). A commit stores it. The policy sheet does not show it yet, and nothing counts it as irreversible yet | the sheet, the consequence class | policy-sheet | no |
 | An effect's budget, a contract's key from named input fields, and a bound on one node's attempts in flight | S-WORK-09 charges each effect to its app's budget, S-WORK-07's default lets a contract declare a key, and each node takes effects in turn across destinations. No effect is charged yet, no contract declares a key, and one attempt per actor with an effect waiting goes at once, so nothing delays anything but its own actor | the follow-on budget, calling modules | typed-refusals, the module units | no |
@@ -123,8 +124,9 @@ Every read of a machine goes through `AuthorizedRead::mint`, and a move's answer
 | S-EVOLVE-08, `checks/49-bundle-hash` | an approval and a deploy naming the hash, since no such move exists yet | approvals, deploy-one-node | no |
 | S-IR-02, `checks/49-quint-forms` | `cron_next`'s answer through the step, which gives `NoCronFunction` until the cron function lands, so only its lowering is held | S-WORK-10's unit | no |
 | S-WORK-01, `checks/49-one-timer-kind` | the machine's own wake-up in an actor's next due time, below | pending-work | no |
-| S-VERIFY-05, `checks/49-one-meaning` | what that check prints as waiting: Cedar's side, corpus apps and stored proofs | one-meaning-cross-checks | no |
-| C-06, C-07, C-11, C-12, C-17, S-WORK-03, `checks/49-core-proofs`, `checks/43-small-checker` | plants, proofs, coverage and a scenario left out, not wiring | core-proofs, kernel-models-on-host, timers | no; S-WORK-03's yes |
+| S-VERIFY-05, `checks/49-one-meaning` | what that check prints as waiting: the prover's encoding of policy, corpus apps and stored proofs | one-meaning-cross-checks | no |
+| C-06, C-07, C-11, C-12, C-17, `checks/49-core-proofs`, `checks/43-small-checker` | plants, proofs and coverage, not wiring | core-proofs, kernel-models-on-host | no |
+| S-WORK-03 | its plants, and scenarios for Quarantine's exception, for firing through a deploy and for firing through compaction, not wiring | timers, evolution-check, deploy-one-node, compaction | yes |
 
 ## Thin on the way to a message
 
@@ -152,7 +154,6 @@ A registry actor holds each value, a move commits only while holding its claim, 
 | A move the kernel makes on its own that would give a value has no task to claim for it, so it commits its refusal, `NeedsClaims`. Nothing at admission refuses such an action | a rule at admission, or a task for kernel moves | none names it; the nearest is S-WORK-09's | no |
 | An If-Match or a pin is read at a write's first ask only, since `GrantedMove` holds a plain `MoveRequest` | conditional writes at the door | read-door | no |
 | `actor_of_record` reads the door's `<parent>.<own>`, and `BinaryOp::ChildId` still makes `<length>:<parent><part>`, so it does not read a spawned child's id. A root's id with a dot names no actor, since `ActorId::new` refuses a dot. A child of exactly one per parent has no mark in the IR, so it is read as any other | child ids at the door, with S-IR-02's form | first-path | yes |
-| An actor has two wake-ups behind pending work, `.work` for its intents and messages and `kernel-wake` for its outside effects, where S-WORK-01 says one. Neither reads the other, so each stands, and neither counts in the next due time | one wake behind all a commit's work | messages-between-actors, outside-effects | yes |
 | A value given up stays held for good if its release message ends unknown unapplied, as SPEC says, and no scenario takes a message's whole bound to show it | a scenario over the bound | unique-key-claims | no |
 
 ## Wired

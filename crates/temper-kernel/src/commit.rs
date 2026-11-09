@@ -2013,6 +2013,7 @@ impl MoveMachine {
     /// What a node-local task asks of this actor's effects (S-WORK-07), from the log folded here.
     fn run_effect_ask(&mut self, asked: EffectAsk, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
+        let position = log.next_position;
         match asked {
             EffectAsk::Next => {
                 let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
@@ -2023,16 +2024,16 @@ impl MoveMachine {
                 }
                 .to_bytes())
             }
-            EffectAsk::Begin { key, attempt, epoch } => {
-                self.begin_attempt(log, &key, (attempt, epoch), txn)?.to_bytes()
-            }
+            EffectAsk::Begin { key, attempt, epoch } => self
+                .begin_attempt(position, log, &key, (attempt, epoch), txn)?
+                .to_bytes(),
             EffectAsk::End {
                 key,
                 attempt,
                 heard,
                 jitter,
             } => {
-                self.attempt_ended(log, &key, attempt, heard, jitter, txn)?;
+                self.attempt_ended(position, log, &key, (attempt, jitter), heard, txn)?;
                 Ok(Vec::new())
             }
             EffectAsk::Close {
@@ -2042,7 +2043,7 @@ impl MoveMachine {
                 jitter,
             } => {
                 if epoch == txn.epoch() {
-                    self.attempt_ended(log, &key, attempt, AttemptHeard::Unknown, jitter, txn)?;
+                    self.attempt_ended(position, log, &key, (attempt, jitter), AttemptHeard::Unknown, txn)?;
                 }
                 Ok(Vec::new())
             }
@@ -2052,7 +2053,7 @@ impl MoveMachine {
                 done,
                 jitter,
             } => {
-                self.query_ended(log, &key, attempt, done, jitter, txn)?;
+                self.query_ended(position, log, &key, (attempt, jitter), done, txn)?;
                 Ok(Vec::new())
             }
         }
@@ -2063,6 +2064,7 @@ impl MoveMachine {
     /// target keeps keys for and the dedup window begins nothing, and ends unknown.
     fn begin_attempt(
         &mut self,
+        position: u64,
         log: LogSoFar,
         key: &str,
         (attempt, epoch): (u32, u64),
@@ -2079,7 +2081,14 @@ impl MoveMachine {
             return Ok(GoAhead::No);
         }
         if !effect.may_begin_at(now_ms, declared) {
-            self.finish_effect(log, &effect, Vec::new(), EffectOutcome::Unknown, Vec::new(), txn)?;
+            self.finish_effect(
+                position,
+                log,
+                &effect,
+                Vec::new(),
+                (EffectOutcome::Unknown, Vec::new()),
+                txn,
+            )?;
             return Ok(GoAhead::No);
         }
         let go = GoAhead::Send {
@@ -2093,7 +2102,7 @@ impl MoveMachine {
             attempt,
             epoch,
         };
-        self.journal_effect(log, &effect, (b's', attempt), alloc::vec![started], txn)?;
+        self.journal_effect(position, log, &effect, (b's', attempt), alloc::vec![started], txn)?;
         Ok(go)
     }
 
@@ -2101,11 +2110,11 @@ impl MoveMachine {
     /// closed, finds no open attempt of that number, and changes nothing.
     fn attempt_ended(
         &mut self,
+        position: u64,
         log: LogSoFar,
         key: &str,
-        attempt: u32,
+        (attempt, jitter): (u32, u64),
         heard: AttemptHeard,
-        jitter: u64,
         txn: &mut impl Txn,
     ) -> Result<(), MachineError> {
         let Some(effect) = log.effects.in_flight(key).cloned() else {
@@ -2145,7 +2154,7 @@ impl MoveMachine {
             // Its query comes first, last attempt or not, and says what comes next.
             AttemptHeard::Unknown if queries => {
                 let entry = ended(AttemptEnd::Unknown, None);
-                return self.journal_effect(log, &effect, (b'e', attempt), alloc::vec![entry], txn);
+                return self.journal_effect(position, log, &effect, (b'e', attempt), alloc::vec![entry], txn);
             }
             AttemptHeard::Unknown => {
                 let come_to = retry_at.is_none().then_some(EffectOutcome::Unknown);
@@ -2153,8 +2162,22 @@ impl MoveMachine {
             }
         };
         match come_to {
-            Some(outcome) => self.finish_effect(log, &effect, alloc::vec![ended(end, None)], outcome, input, txn),
-            None => self.journal_effect(log, &effect, (b'e', attempt), alloc::vec![ended(end, retry_at)], txn),
+            Some(outcome) => self.finish_effect(
+                position,
+                log,
+                &effect,
+                alloc::vec![ended(end, None)],
+                (outcome, input),
+                txn,
+            ),
+            None => self.journal_effect(
+                position,
+                log,
+                &effect,
+                (b'e', attempt),
+                alloc::vec![ended(end, retry_at)],
+                txn,
+            ),
         }
     }
 
@@ -2162,11 +2185,11 @@ impl MoveMachine {
     /// nothing more, and anything else leaves the unknown to the resend, or if none may go, to the effect's end.
     fn query_ended(
         &mut self,
+        position: u64,
         log: LogSoFar,
         key: &str,
-        attempt: u32,
+        (attempt, jitter): (u32, u64),
         done: Option<Vec<u8>>,
-        jitter: u64,
         txn: &mut impl Txn,
     ) -> Result<(), MachineError> {
         let Some(effect) = log.effects.in_flight(key).cloned() else {
@@ -2188,19 +2211,35 @@ impl MoveMachine {
             let entries = alloc::vec![queried(true, None)];
             let applied = effect.paths.applied.as_ref().and_then(|path| app.action(path));
             return match decode_answer(applied, &body) {
-                Some(input) => self.finish_effect(log, &effect, entries, EffectOutcome::Answered, input, txn),
-                None => self.finish_effect(log, &effect, entries, EffectOutcome::Failed, Vec::new(), txn),
+                Some(input) => {
+                    self.finish_effect(position, log, &effect, entries, (EffectOutcome::Answered, input), txn)
+                }
+                None => self.finish_effect(
+                    position,
+                    log,
+                    &effect,
+                    entries,
+                    (EffectOutcome::Failed, Vec::new()),
+                    txn,
+                ),
             };
         }
         let declared = destination_named(app, &effect.asked.destination);
         match effect.retry_time(now_ms, declared, jitter) {
             Some(retry_at) => {
                 let entry = queried(false, Some(retry_at));
-                self.journal_effect(log, &effect, (b'q', attempt), alloc::vec![entry], txn)
+                self.journal_effect(position, log, &effect, (b'q', attempt), alloc::vec![entry], txn)
             }
             None => {
                 let entries = alloc::vec![queried(false, None)];
-                self.finish_effect(log, &effect, entries, EffectOutcome::Unknown, Vec::new(), txn)
+                self.finish_effect(
+                    position,
+                    log,
+                    &effect,
+                    entries,
+                    (EffectOutcome::Unknown, Vec::new()),
+                    txn,
+                )
             }
         }
     }
@@ -2209,6 +2248,7 @@ impl MoveMachine {
     /// under a key of this step of this effect, and the actor's wake-up moved on in the same transaction.
     fn journal_effect(
         &self,
+        position: u64,
         mut log: LogSoFar,
         effect: &WaitingEffect,
         (step, attempt): (u8, u32),
@@ -2227,7 +2267,7 @@ impl MoveMachine {
             position: effect.position,
         });
         let request = kernel_request(effect.trace_context.clone())?;
-        Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)?;
+        Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
         set_wake(log.wake_after_commit(false, time_ms), txn)
     }
 
@@ -2235,11 +2275,11 @@ impl MoveMachine {
     /// (S-AUTH-07), with what else these say. A move refused there commits its refusal, as a follow-on's does.
     fn finish_effect(
         &mut self,
+        position: u64,
         log: LogSoFar,
         effect: &WaitingEffect,
         mut journal: Vec<EffectEntry>,
-        outcome: EffectOutcome,
-        input: Vec<(String, Value)>,
+        (outcome, input): (EffectOutcome, Vec<(String, Value)>),
         txn: &mut impl Txn,
     ) -> Result<(), MachineError> {
         journal.push(EffectEntry::Outcome {
@@ -2265,7 +2305,7 @@ impl MoveMachine {
             trace_context: effect.trace_context.clone(),
             platform_positions: Vec::new(),
         };
-        let (position, asked_by) = (log.next_position, Some(effect.position));
+        let asked_by = Some(effect.position);
         self.commit_journaling(
             position,
             log,
@@ -2488,8 +2528,7 @@ fn set_wake(at: Option<u64>, txn: &mut impl Txn) -> Result<(), MachineError> {
     let Some(deadline_ms) = at.as_ref() else {
         return Ok(());
     };
-    let (timer, fires) = (String::from(WAKE_TIMER), Vec::new());
-    txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
+    txn.set_timer(WAKE_TIMER, *deadline_ms, &[], fire_retries())?;
     Ok(())
 }
 
@@ -2517,7 +2556,8 @@ pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, Mach
 pub(crate) fn append_control_move(
     request: &MoveRequest,
     cause: Cause,
-    at: (&Serving, u64),
+    serving: &Serving,
+    position: u64,
     commit_time: Time,
     written: Vec<WrittenRecord>,
     txn: &mut impl Txn,
@@ -2525,7 +2565,7 @@ pub(crate) fn append_control_move(
     let cause = CommitCause::Move(cause);
     let mut stored = Stored::at(request.commit_key(cause), commit_time, None);
     stored.written = written;
-    MoveMachine::append_commit(at.0, request, cause, at.1, stored, txn)?;
+    MoveMachine::append_commit(serving, request, cause, position, stored, txn)?;
     Ok(())
 }
 
