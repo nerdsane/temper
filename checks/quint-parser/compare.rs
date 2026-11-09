@@ -1,18 +1,18 @@
 //! `checks/49-quint-parser` (S-IR-01): our parser reads what Quint's own parser reads.
 //!
-//! Every `.qnt` file in the corpus, the hand-written `cases.txt`, and mutants of both, the corpus's cut into
-//! declarations, go through both parsers: `temper_quint_parser::parse` here and Quint's phase 1 in
-//! `quint_tree.js`. They must agree to accept or refuse, and on an accept they must build the same tree.
-//! Quint's tree is desugared, so this prints ours in its shape, ids aside; nothing here is used by anything
-//! but this check.
+//! Every `.qnt` file in the corpus, the hand-written `cases.txt`, mutants of both, the corpus's cut into
+//! declarations, and random programs from the grammar, written to be readable more than one way, go through
+//! both parsers: `temper_quint_parser::parse` here and Quint's phase 1 in `quint_tree.js`. They must agree to
+//! accept or refuse, and on an accept they must build the same tree. Quint's tree is desugared, so this prints
+//! ours in its shape, ids aside; nothing here is used by anything but this check.
 //!
-//! On a mutant two differences are allowed, and counted: ours may refuse for nesting past its limit, which
-//! Quint has none of, and ours may accept where Quint's only complaint is a reserved word used as a name, in
-//! the narrow case the top of the parser describes. A file of the corpus or a case gets neither.
+//! On a mutant or a random program one difference is allowed, and counted: ours may refuse for nesting past
+//! its limit, which Quint has none of. A file of the corpus or a case does not get that.
 //!
 //! No input may panic the parser or run it out of a 2 MiB stack: the same inputs, more mutants, arbitrary
-//! bytes and very deep nesting all run on a thread that size. Comment openers that never close must also
-//! read in time in proportion to their length. A panic, a disagreement or such a slow read exits 1.
+//! bytes and very deep nesting all run on a thread that size. The inputs that would cost the square of their
+//! length if a walk over the file or a search of what was read happened for each piece must read in time. A
+//! panic, a disagreement or such a slow read exits 1.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,11 +25,10 @@ use temper_quint_parser::*;
 const SMALL_STACK: usize = 2 * 1024 * 1024;
 /// This program's own walks follow an `if` chain however long it is.
 const BIG_STACK: usize = 1024 * 1024 * 1024;
-/// Openers that never close, none of them closing another. Reading these takes well under a second in a
-/// debug build, and minutes if each opener searches the rest of the file again.
-const UNENDED_OPENERS: &[&str] = &["/* ", "//", "/* //"];
-const UNENDED_BYTES: usize = 512 * 1024;
-const UNENDED_LIMIT: Duration = Duration::from_secs(10);
+/// Each of `slow_inputs` is about this long. Reading any of them takes well under this limit in a debug build,
+/// and minutes if the cost of a piece grows with what stands before it.
+const SLOW_BYTES: usize = 1024 * 1024;
+const SLOW_LIMIT: Duration = Duration::from_secs(20);
 
 // ---- Quint's shape ----
 
@@ -752,6 +751,14 @@ impl Random {
     fn below(&mut self, count: usize) -> usize {
         (self.next() % count.max(1) as u64) as usize
     }
+
+    fn chance(&mut self, percent: usize) -> bool {
+        self.below(100) < percent
+    }
+
+    fn pick<'a>(&mut self, from: &[&'a str]) -> &'a str {
+        from[self.below(from.len())]
+    }
 }
 
 const TOKENS: &[&str] = &[
@@ -799,6 +806,150 @@ fn mutant(source: &str, random: &mut Random) -> String {
         }
     }
     parts.concat()
+}
+
+// ---- random programs ----
+
+/// A name, now and then a word that only reads as a name for Quint to refuse it.
+fn name(random: &mut Random) -> &'static str {
+    if random.chance(4) {
+        return random.pick(&["and", "or", "iff", "implies", "leadsTo", "match", "import", "export"]);
+    }
+    random.pick(&["a", "b", "c", "T", "U", "from", "as", "Set", "List", "_x", "m::T"])
+}
+
+fn random_type(random: &mut Random, depth: usize) -> String {
+    let leaf = |random: &mut Random| random.pick(&["int", "str", "bool", "T", "U", "a", "m::T", "Set"]).to_string();
+    if depth == 0 {
+        return leaf(random);
+    }
+    let below = |random: &mut Random| random_type(random, depth - 1);
+    match random.below(18) {
+        0 => format!("Set[{}]", below(random)),
+        1 => format!("List[{}]", below(random)),
+        2 | 3 => format!("T[{}]", below(random)),
+        4 => format!("T[{}, {}]", below(random), below(random)),
+        5 => format!("Set[{}, {}]", below(random), below(random)),
+        6 => format!("({}, {})", below(random), below(random)),
+        7 => "()".to_string(),
+        8 => format!("{{ a: {} }}", below(random)),
+        9 => format!("{{ a: {} | r }}", below(random)),
+        10 => format!("{} -> {}", below(random), below(random)),
+        11 => format!("({}) => {}", below(random), below(random)),
+        12 => format!("{} => {}", below(random), below(random)),
+        13 if random.chance(20) => format!("T({})", below(random)),
+        14 if random.chance(20) => format!("Map[{}, {}]", below(random), below(random)),
+        _ => leaf(random),
+    }
+}
+
+/// A definition, as often as not with no `=` or a type that could end before a bracket.
+fn random_definition(random: &mut Random, depth: usize) -> String {
+    let qualifier = random.pick(&[
+        "val", "val", "val", "val", "def", "pure val", "pure def", "action", "run", "temporal", "nondet",
+    ]);
+    let value = random_expression(random, depth);
+    let end = if random.chance(10) { " ;" } else { "" };
+    if qualifier.ends_with("val") && random.chance(10) {
+        let pattern = random.pick(&["(a, b)", "(_, b)", "{ a, b }", "{ a }"]);
+        return format!("{qualifier} {pattern} = {value}{end}");
+    }
+    let named = name(random);
+    let annotated = random_type(random, depth.min(2));
+    let result = random_type(random, depth.min(2));
+    let signature = match random.below(10) {
+        0 => "(a)".to_string(),
+        1 => "(a, b)".to_string(),
+        2 => "()".to_string(),
+        3 => format!("(a: {annotated}): {result}"),
+        4..=6 => format!(": {annotated}"),
+        _ => String::new(),
+    };
+    if random.chance(12) {
+        return format!("{qualifier} {named}{signature}{end}");
+    }
+    format!("{qualifier} {named}{signature} = {value}{end}")
+}
+
+/// An expression, leaning on the forms that a definition in front of them makes ambiguous.
+fn random_expression(random: &mut Random, depth: usize) -> String {
+    if depth == 0 {
+        let written = name(random);
+        let leaves = [written, written, "1", "true", "\"s\"", "(a)", "[a]", "-a"];
+        return random.pick(&leaves).to_string();
+    }
+    let below = |random: &mut Random| random_expression(random, depth - 1);
+    match random.below(40) {
+        0..=7 => format!("{} {}", random_definition(random, depth - 1), below(random)),
+        8 => format!("{} [{}]", below(random), below(random)),
+        9 => format!("{} ({})", name(random), below(random)),
+        10 => format!("{} ({}, {})", name(random), below(random), below(random)),
+        11 => format!("{}.f ({})", below(random), below(random)),
+        12 => format!("{}.f", below(random)),
+        13 => format!("{} - {}", below(random), below(random)),
+        14 => format!("-{}", below(random)),
+        15 => {
+            let operator = random.pick(&["and", "or", "iff", "implies", "leadsTo"]);
+            format!("{} {operator} {}", below(random), below(random))
+        }
+        16 => {
+            let operator = random.pick(&["and", "or"]);
+            format!("{} {operator} {{ {} }}", below(random), below(random))
+        }
+        17 => {
+            let operator = random.pick(&["and", "or", "iff", "implies", "leadsTo"]);
+            format!("{} {operator} ({})", below(random), below(random))
+        }
+        18 => {
+            let operator = random.pick(&["+", "*", "^", "==", "<", "->"]);
+            format!("{} {operator} {}", below(random), below(random))
+        }
+        19 => format!("({})", below(random)),
+        20 => format!("({}, {})", below(random), below(random)),
+        21 => format!("[{}]", below(random)),
+        22 => format!("[{}, {}]", below(random), below(random)),
+        23 => random.pick(&["()", "[]", "[,]", "f()", "f(,)", "a.f()"]).to_string(),
+        24 => format!("f({},)", below(random)),
+        25 => format!("{{ {} }}", below(random)),
+        26 => format!("{{ a: {} }}", below(random)),
+        27 => format!("{{ ...{}, a: {} }}", below(random), below(random)),
+        28 => {
+            let block = random.pick(&["and", "or", "all", "any"]);
+            format!("{block} {{ {}, {} }}", below(random), below(random))
+        }
+        29 => {
+            let block = random.pick(&["and", "or", "all", "any"]);
+            format!("{block} {{ {} }}", below(random))
+        }
+        30 => format!("and({}, {})", below(random), below(random)),
+        31 => format!("if ({}) {} else {}", below(random), below(random), below(random)),
+        32 => format!("match {} {{ | A => {} | B(x) => {} }}", below(random), below(random), below(random)),
+        33 => format!("match ({}) {{ A => {} }}", below(random), below(random)),
+        34 => format!("x => {}", below(random)),
+        35 => format!("(x, y) => {}", below(random)),
+        36 => format!("((x, y)) => {}", below(random)),
+        37 => format!("a' = {}", below(random)),
+        38 if random.chance(20) => format!("{} = {}", below(random), below(random)),
+        _ => below(random),
+    }
+}
+
+fn program(random: &mut Random) -> String {
+    let mut written = "module m {".to_string();
+    for _ in 0..=random.below(3) {
+        written.push(' ');
+        written.push_str(&match random.below(12) {
+            0 => format!("const a: {}", random_type(random, 2)),
+            1 => format!("var a: {}", random_type(random, 2)),
+            2 => format!("assume _ = {}", random_expression(random, 3)),
+            3 => format!("type T = {}", random_type(random, 2)),
+            4 => "import A.*".to_string(),
+            5 => "export A".to_string(),
+            _ => random_definition(random, 3),
+        });
+    }
+    written.push_str(" }");
+    written
 }
 
 /// The declarations of the files that parsed, short enough to mutate many times, each as a module.
@@ -893,6 +1044,50 @@ fn deep_inputs() -> Vec<String> {
     inputs
 }
 
+/// A list long enough to be about `SLOW_BYTES` of `piece`.
+fn repeated(piece: &str) -> String {
+    piece.repeat(SLOW_BYTES / piece.len())
+}
+
+fn slow_inputs() -> Vec<(&'static str, String)> {
+    let variables: Vec<String> = (0..SLOW_BYTES / 16).map(|index| format!("a{index}")).collect();
+    let variables = variables.join(", ");
+    vec![
+        // None closes another, so each would search the rest of the file for its end.
+        ("openers of comments", repeated("/* ")),
+        ("openers of lines", repeated("//")),
+        ("openers of both", repeated("/* //")),
+        // Each `[1]` is no type, which ends a reading, and each such end could work out where it is in the file.
+        (
+            "types that read as bodies",
+            format!("module m {{ val x = [{}] }}", repeated("val y: T [1] [2], ")),
+        ),
+        // Each variable would be looked for among the parameters.
+        (
+            "a type's variables",
+            format!("module m {{ type T[{variables}] = ({variables}) }}"),
+        ),
+        // Every `-` could open the body, and each reading dies at the end.
+        (
+            "readings that die at the end",
+            format!("module m {{ val x = val y = a {} - }}", repeated("- 1 ")),
+        ),
+        (
+            "readings that die at the end, each owing more",
+            format!(
+                "module m {{ val x = {} a {} - }}",
+                "val y = ".repeat(12),
+                repeated("- 1 ")
+            ),
+        ),
+        // Every `[b]` could open the body, and each type could end at its `[`.
+        (
+            "definitions that read two ways",
+            format!("module m {{ val x = {} }}", repeated("val y: T [b] = a [b] ")),
+        ),
+    ]
+}
+
 fn report(failures: &mut Vec<String>, name: &str, what: String) {
     failures.push(format!("{name}: {what}"));
 }
@@ -920,6 +1115,8 @@ struct Counts {
     corpus_mutants: usize,
     /// Only for panics: mutants of both.
     panic_mutants: usize,
+    /// Compared with Quint: random programs.
+    programs: usize,
 }
 
 fn run(
@@ -932,7 +1129,7 @@ fn run(
 ) -> Result<Vec<String>, String> {
     let mut failures = Vec::new();
 
-    // A missing corpus is a failure and never a pass (C-07).
+    // A missing corpus is a failure and never a pass (C-07). The script holds it to its size.
     if !corpus.join("ports").is_dir() {
         return Err(format!("the corpus is missing at {}", corpus.display()));
     }
@@ -972,6 +1169,15 @@ fn run(
             inputs.push((format!("{name} {index}"), mutant(source, &mut random)));
         }
     }
+    for index in 0..counts.programs {
+        let written = program(&mut random);
+        let written = if random.chance(30) {
+            mutant(&written, &mut random)
+        } else {
+            written
+        };
+        inputs.push((format!("program {index}"), written));
+    }
 
     // Quint's verdicts.
     let in_path = work.join("inputs");
@@ -1002,7 +1208,7 @@ fn run(
         ));
     }
 
-    let (mut accepted, mut refused, mut too_deep, mut reserved_word) = (0, 0, 0, 0);
+    let (mut accepted, mut refused, mut too_deep) = (0, 0, 0);
     for (index, ((name, text), quints)) in inputs.iter().zip(&verdicts).enumerate() {
         let in_corpus = index < corpus_count;
         let exact = index < exact_count;
@@ -1025,7 +1231,6 @@ fn run(
                 );
             }
             Verdict::Refuse => {}
-            Verdict::Accept(_) if !exact && quints.starts_with('W') => reserved_word += 1,
             Verdict::Accept(_) if !quint_accepts => {
                 report(&mut failures, name, format!("Quint refuses, ours accepts:\n{text}"));
             }
@@ -1051,7 +1256,7 @@ fn run(
         ));
     }
     println!(
-        "{} corpus files and {} other inputs: Quint accepted {accepted} and refused {refused}; of the mutants, {too_deep} past our nesting limit and {reserved_word} accepted by ours past a reserved word",
+        "{} corpus files and {} other inputs: Quint accepted {accepted} and refused {refused}; of the others, {too_deep} past our nesting limit",
         corpus_count,
         inputs.len() - corpus_count
     );
@@ -1084,21 +1289,16 @@ fn run(
         hostile.len()
     );
 
-    // Parsing is bounded, and an opener with no end must not make it search the file over and over.
-    for opener in UNENDED_OPENERS {
-        let text = opener.repeat(UNENDED_BYTES / opener.len());
+    // Parsing is bounded, and nothing in it grows with what stands before it.
+    for (what, text) in slow_inputs() {
         let started = Instant::now();
         let finished = parse_small(&text, |_| ()).is_some();
         let took = started.elapsed();
-        println!("{} bytes of {opener:?}: {took:?}", text.len());
+        println!("{} bytes of {what}: {took:?}", text.len());
         if !finished {
-            report(&mut failures, "unended", format!("the parser panicked on {opener:?}"));
-        } else if took > UNENDED_LIMIT {
-            report(
-                &mut failures,
-                "unended",
-                format!("{} bytes of {opener:?} took {took:?}", text.len()),
-            );
+            report(&mut failures, "slow", format!("the parser panicked on {what}"));
+        } else if took > SLOW_LIMIT {
+            report(&mut failures, "slow", format!("{} bytes of {what} took {took:?}", text.len()));
         }
     }
     Ok(failures)
@@ -1108,13 +1308,13 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let [corpus, quint, driver, cases, work, numbers @ ..] = args.as_slice() else {
         eprintln!(
-            "usage: compare <corpus> <quint package> <driver> <cases> <work dir> <seed> <case mutants> <corpus mutants> <panic mutants>"
+            "usage: compare <corpus> <quint package> <driver> <cases> <work dir> <seed> <case mutants> <corpus mutants> <panic mutants> <random programs>"
         );
         std::process::exit(2);
     };
     let numbers: Vec<u64> = numbers.iter().filter_map(|number| number.parse().ok()).collect();
-    let &[seed, case_mutants, corpus_mutants, panic_mutants] = numbers.as_slice() else {
-        eprintln!("the last four arguments are numbers");
+    let &[seed, case_mutants, corpus_mutants, panic_mutants, programs] = numbers.as_slice() else {
+        eprintln!("the last five arguments are numbers");
         std::process::exit(2);
     };
     let counts = Counts {
@@ -1122,6 +1322,7 @@ fn main() {
         case_mutants: case_mutants as usize,
         corpus_mutants: corpus_mutants as usize,
         panic_mutants: panic_mutants as usize,
+        programs: programs as usize,
     };
     let (corpus, quint, driver, cases, work) = (
         PathBuf::from(corpus),
