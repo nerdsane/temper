@@ -470,7 +470,7 @@ This record starts from what was written down by 9 November, so some details are
 
 # Part 2: bugs in the DST harness itself
 
-## 74. The chain's floor met a seed that drew no fault that brings a holder back
+## 78. The chain's floor met a seed that drew no fault that brings a holder back
 
 - **Scenario:** `the_chain_stays_whole_across_restarts` seed 36: "no holder came up on a log a caller had a head of: Reached { receipts: 145, repeats: 40, reads: 34, ranges: 34, walks: 298, restores_with_a_head: 0, tails_replaced: 0 }".
 - **Found at:** the gate's `60-dst` at a24e6008, 1 seed of 200. Replayed at a24e6008, 309354f8, 57f27606 and f69445b1, the same each time. The scenario came to main at a524e9bb, so no commit before it can say.
