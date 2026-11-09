@@ -114,19 +114,9 @@ pub enum CallEnded<'a> {
 
 /*@ } @*/
 
-/// What a machine replies to a request it can't read. It ran nothing, and the store did nothing wrong, so its caller
-/// hears the runtime's failure, as when no handler ran, and not the store's, which is all a handler's own failure can
-/// say (S-COMMIT-02). No reply of a move, a read or a page of history begins with this byte.
-pub(crate) const UNREADABLE_REQUEST: &[u8] = b"?";
-
 /// What the caller of a write to this actor hears. Committed comes only from a reply that says so, refused and
 /// failed only when nothing of the move committed, and whatever else a handler may have done is unknown.
 pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
-    let ended = if ended == CallEnded::Replied(UNREADABLE_REQUEST) {
-        CallEnded::NeverRan
-    } else {
-        ended
-    };
     let heard = match ended {
         CallEnded::Replied(reply) => Some(MoveReply::reflecting(reply).map(as_its_caller_hears)),
         CallEnded::HandlerFailed | CallEnded::NeverRan | CallEnded::MayHaveRun => None,
@@ -227,7 +217,8 @@ fn outcome_of_write<E>(
             code: FailureCode::Runtime,
             reflects: reflecting(actor, None),
         },
-        CallEnded::MayHaveRun => WriteOutcome::Unknown {
+        CallEnded::MayHaveRun => WriteOutcome::Failed {
+            code: FailureCode::Runtime,
             reflects: reflecting(actor, None),
         },
     }
@@ -256,7 +247,9 @@ pub fn read_outcome(actor: &str, ended: CallEnded<'_>) -> ReadOutcome {
             Ok(HeardRead::Undecided) => failed(FailureCode::PolicyEngine),
             Err(_) => failed(FailureCode::Runtime),
         },
-        CallEnded::HandlerFailed => failed(FailureCode::Store),
+        CallEnded::HandlerFailed => ReadOutcome::Absent {
+            reflects: reflecting(actor, None),
+        },
         CallEnded::NeverRan | CallEnded::MayHaveRun => failed(FailureCode::Runtime),
     }
 }
