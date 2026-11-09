@@ -95,6 +95,7 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting) {
                 ..
             } => eprintln!("node: the start of {actor} failed: {why}"),
             Event::StartEnded { .. }
+            | Event::Confirmed { .. }
             | Event::HandedOff(_)
             | Event::Deliver { .. }
             | Event::Finished { .. }
