@@ -6,6 +6,7 @@ mod a_fire_is_checked_at_the_position_it_fills;
 mod a_fire_is_one_append_of_the_whole_move;
 mod a_kernel_commit_holds_its_time_due_and_bundle;
 mod a_row_stays_once_written;
+mod answers_hold_under_heavy_load;
 mod commit_holds_the_whole_move;
 mod commit_time_never_goes_back;
 mod every_move_is_checked_at_the_position_it_fills;
@@ -17,6 +18,10 @@ mod spawned_children_land_in_their_parents_commit;
 mod timer_lands_in_the_commit_that_arms_it;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "answers_hold_under_heavy_load",
+        run: answers_hold_under_heavy_load::run,
+    },
     Entry {
         name: "timer_lands_in_the_commit_that_arms_it",
         run: timer_lands_in_the_commit_that_arms_it::run,
