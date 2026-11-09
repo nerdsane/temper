@@ -324,12 +324,12 @@ fn expr_of(types: &Types, form: CedarForm<'_>, depth: DepthLeft) -> cedar::Expr 
         CedarForm::And(items) => joined(types, items, below.child(), cedar::Expr::and),
         CedarForm::Or(items) => joined(types, items, below.child(), cedar::Expr::or),
         CedarForm::Set(items) => cedar::Expr::set(items.into_iter().map(|item| expr_of(types, item, below.child()))),
-        CedarForm::Record(pairs) => {
-            let pairs = pairs
+        CedarForm::Record(pairs) => cedar::Expr::record(
+            pairs
                 .into_iter()
-                .map(|(key, part)| (key.into(), expr_of(types, part, below.child())));
-            cedar::Expr::record(pairs).unwrap_or_else(|_| no_form_in_cedar())
-        }
+                .map(|(key, part)| (key.into(), expr_of(types, part, below.child()))),
+        )
+        .unwrap_or_else(|_| no_form_in_cedar()),
     }
 }
 
@@ -449,6 +449,11 @@ fn covers(types: &Types, app: &App, statement: &Statement) -> Vec<cedar::EntityU
     }
 }
 
+/// What a forbid of an agent's kind says of its caller.
+fn the_kind_forbidden(types: &Types, kind: &Name) -> cedar::Expr {
+    expr_of(types, forbidden_as_of_kind(kind), DepthLeft::of(RECURSION))
+}
+
 /// One statement as Cedar's policy, under its name, and what it weighs.
 pub fn policy_of(
     types: &Types,
@@ -469,11 +474,10 @@ pub fn policy_of(
         Who::AgentOfKind(kind) => match statement.decision {
             Decision::Permit => cedar::PrincipalConstraint::is_in(types.agent_kind(kind).into()),
             Decision::Forbid => {
-                let who = expr_of(types, forbidden_as_of_kind(kind), DepthLeft::of(RECURSION));
-                says = Some(
-                    says.take()
-                        .map_or_else(|| who.clone(), |condition| cedar::Expr::and(who.clone(), condition)),
-                );
+                says = Some(match says.take() {
+                    Some(condition) => cedar::Expr::and(the_kind_forbidden(types, kind), condition),
+                    None => the_kind_forbidden(types, kind),
+                });
                 let agent = types.of_kind(CallerKind::AgentForPerson).clone();
                 cedar::PrincipalConstraint::is_entity_type(agent.into())
             }
