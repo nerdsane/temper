@@ -903,7 +903,8 @@ impl EffectsSoFar {
             | Planned::ArmTimer { .. }
             | Planned::CancelTimer { .. }
             | Planned::ModuleCall { .. }
-            | Planned::Grant { .. } => None,
+            | Planned::Grant { .. }
+            | Planned::GiveUp { .. } => None,
         });
         for (asked, (request, paths)) in asked.iter().zip(calls) {
             self.waiting.push(WaitingEffect {

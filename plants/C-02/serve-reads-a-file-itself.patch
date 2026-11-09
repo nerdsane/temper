@@ -2,14 +2,14 @@ check: 41-crate-graph
 why: C-02: decision 99 listed temper-serve with the runtime, and that is all it gained: a file read by serve itself, and not through the I/O crate, must still fail.
 
 diff --git a/crates/temper-serve/src/main.rs b/crates/temper-serve/src/main.rs
-index 44d31033..6ae5a97b 100644
+index aba94d034..17e8ac76f 100644
 --- a/crates/temper-serve/src/main.rs
 +++ b/crates/temper-serve/src/main.rs
-@@ -403,6 +403,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
+@@ -468,6 +468,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
  }
  
  fn main() -> ExitCode {
 +    let _ = std::fs::read("verdicts");
-     let went = settings_of(&arguments()).and_then(run);
-     match went {
-         Ok(()) => ExitCode::SUCCESS,
+     let args = arguments();
+     if matches!(args.as_slice(), [only] if only == "--built-from") {
+         say(&format!("serve: {}", built_from::said()));

@@ -62,6 +62,7 @@ use temper_ir::errors::InputError;
 use temper_ir::json::{field_keeping_text, key_as_its_type};
 use temper_ir::kinds::action::Action;
 use temper_ir::kinds::door::Destination;
+use temper_ir::kinds::policy::Policy;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
@@ -2013,9 +2014,22 @@ fn move_of(
 }
 
 impl MoveMachine {
+    /// From its next move on its door decides under these grants (S-POLICY-04). A machine with no door has nothing to
+    /// read them.
+    pub(crate) fn decides_under(&mut self, authority: Authority) {
+        if let Some(under) = &mut self.door {
+            under.authority = authority;
+        }
+    }
+
     /// What this machine runs under.
     pub(crate) const fn serving(&self) -> &Serving {
         &self.serving
+    }
+
+    /// The policy of the bundle this machine serves.
+    pub(crate) fn policy(&self) -> &Policy {
+        &self.table.app().policy
     }
 
     /// Loads what this actor's app serves under, as this host holds it. An app whose bundle can't be loaded fails alone
@@ -2452,7 +2466,7 @@ impl MoveMachine {
         for given in &gives_up {
             let step = u64::try_from(stored.follow_ons.len()).unwrap_or(u64::MAX);
             let key = follow_on_key(request.record.as_str(), &stored.key, position, step);
-            stored.follow_ons.push(give_up_message(given)?);
+            stored.follow_ons.push(give_up_message(given));
             stored.follow_on_keys.push(key);
         }
         let reply = Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
@@ -3241,15 +3255,12 @@ fn set_wake(at: Option<u64>, txn: &mut impl Txn) -> Result<(), MachineError> {
 
 /// What a start's read that ended in this comes to. A log with a row that does not read fails what needs it, and the
 /// holder stays, so that its damage goes nowhere. Anything else in the way means it has nothing to serve with.
-pub(crate) fn read_that_did_not_answer(
-    why: &MachineError,
-    txn: &mut impl Txn,
-) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
-    let rows = commit_rows(txn).map_err(|listing| StartFailure::of_store(&[why, &listing]))?;
+pub(crate) fn read_that_did_not_answer(txn: &mut impl Txn) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
+    let rows = commit_rows(txn).map_err(|_| StartFailure::of_store(txn.store_said()))?;
     if rows.iter().any(|(_, row)| CommitRecord::from_row(row).is_err()) {
         return Ok(Err(StartFailure::CorruptRecord));
     }
-    Err(StartFailure::of_store(&[why]))
+    Err(StartFailure::of_store(txn.store_said()))
 }
 
 /// The commits at the end of this actor's log, from where its read model says a read of them starts, as the transaction
@@ -3355,8 +3366,8 @@ impl ActorMachine for MoveMachine {
         };
         let tail = match commits_of_the_tail(txn) {
             Ok(tail) => tail,
-            Err(why) => {
-                self.read_at_start = read_that_did_not_answer(&why, txn)?;
+            Err(_) => {
+                self.read_at_start = read_that_did_not_answer(txn)?;
                 return Ok(());
             }
         };
@@ -3377,7 +3388,7 @@ impl ActorMachine for MoveMachine {
             }
         };
         self.read_at_start = match read {
-            Err(why) => read_that_did_not_answer(&why, txn)?,
+            Err(_) => read_that_did_not_answer(txn)?,
             Ok(reply) => match read_outcome("", CallEnded::Replied(&reply)) {
                 ReadOutcome::Found { .. } => Ok(ReadAnswer::Found),
                 ReadOutcome::Absent { .. } => Ok(ReadAnswer::Absent),
@@ -3400,7 +3411,12 @@ impl ActorMachine for MoveMachine {
     /// that isn't a first move, or a first move the step refuses, gets that refusal. What tried to leave something goes
     /// to the actor, which claims as ever. So does what the step lets through to the policy door when no host has
     /// handed this machine one, as a node's door has not: only the actor can ask it.
-    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+    fn told_on_nothing(
+        &mut self,
+        _running: Option<&RunningScope>,
+        request: &[u8],
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, MachineError> {
         let mut nothing = NothingStored { now_ms, wrote: false };
         let reply = self.handle(request, &mut nothing)?;
         let policy_decides = self.door.is_none()
