@@ -17,6 +17,8 @@
 # finding, and exits 2.
 # covers = ["S-LOG-01"]
 # route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["models/kernel/verus", "scenarios", "crate:temper-scenarios", "version:verus"]
 set -uo pipefail
 
 root="$(git rev-parse --show-toplevel)"
