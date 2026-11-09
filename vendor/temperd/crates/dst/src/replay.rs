@@ -10,8 +10,11 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use temperd_storage::db::Txn;
+use temperd_storage::failure::Failure;
 
 type Result<T> = std::result::Result<T, String>;
+/// What a call on a transaction ends in.
+type InTxn<T> = std::result::Result<T, Failure>;
 
 const PAGE: usize = 4096;
 const MAGIC: &[u8] = b"LTX1";
@@ -45,7 +48,7 @@ pub fn ended_key(setting: u64) -> Vec<u8> {
 fn blob_key(id: u64) -> Vec<u8> {
     format!("blob/{id:016}").into_bytes()
 }
-fn id_of(value: &[u8]) -> Result<u64> {
+fn id_of(value: &[u8]) -> InTxn<u64> {
     Ok(u64::from_be_bytes(
         value.try_into().map_err(|_| "a log row is not an ID")?,
     ))
@@ -53,7 +56,7 @@ fn id_of(value: &[u8]) -> Result<u64> {
 
 /// One call on the test actor. A write adds its ID to the log and a large row beside
 /// it, in one transaction. Both kinds return the log as they saw it.
-pub fn run_call(txn: &mut Txn<'_>, id: u64, write: bool) -> Result<Vec<u64>> {
+pub fn run_call(txn: &mut Txn<'_>, id: u64, write: bool) -> InTxn<Vec<u64>> {
     let mut log = read_log(txn)?;
     if write {
         txn.put(&blob_key(id), &vec![id.to_le_bytes()[0]; BLOB_BYTES])?;
@@ -63,18 +66,18 @@ pub fn run_call(txn: &mut Txn<'_>, id: u64, write: bool) -> Result<Vec<u64>> {
     Ok(log)
 }
 /// A write's large row alone.
-pub fn write_blob(txn: &mut Txn<'_>, id: u64, bytes: usize) -> Result<()> {
+pub fn write_blob(txn: &mut Txn<'_>, id: u64, bytes: usize) -> InTxn<()> {
     txn.put(&blob_key(id), &vec![id.to_le_bytes()[0]; bytes])
 }
 /// A write's log row alone. Returns the log as it now stands.
-pub fn write_log(txn: &mut Txn<'_>, id: u64) -> Result<Vec<u64>> {
+pub fn write_log(txn: &mut Txn<'_>, id: u64) -> InTxn<Vec<u64>> {
     let mut log = read_log(txn)?;
     txn.put(&log_key(log.len()), &id.to_be_bytes())?;
     log.push(id);
     Ok(log)
 }
 /// The test actor's log, as a handler sees it.
-pub fn read_log(txn: &mut Txn<'_>) -> Result<Vec<u64>> {
+pub fn read_log(txn: &mut Txn<'_>) -> InTxn<Vec<u64>> {
     txn.list(b"log/")?
         .iter()
         .map(|(_, value)| id_of(value))
@@ -83,11 +86,11 @@ pub fn read_log(txn: &mut Txn<'_>) -> Result<Vec<u64>> {
 
 /// The write's second row, early and far larger than the page cache. SQLite spills
 /// uncommitted pages into the log, where the capturer must not copy them.
-pub fn spill(txn: &mut Txn<'_>, id: u64) -> Result<()> {
+pub fn spill(txn: &mut Txn<'_>, id: u64) -> InTxn<()> {
     txn.put(&blob_key(id), &vec![id.to_le_bytes()[0]; SPILL_BYTES])
 }
 /// Both of the test actor's tables, as a handler sees them.
-pub fn read_state(txn: &mut Txn<'_>) -> Result<ActorState> {
+pub fn read_state(txn: &mut Txn<'_>) -> InTxn<ActorState> {
     let blobs = txn.list(b"blob/")?;
     let ids = blobs.iter().map(|(key, _)| {
         let id = key

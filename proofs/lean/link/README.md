@@ -15,14 +15,13 @@ the second starts from `Question.Valid`. This joins them.
 - **`Link.Billing.paid_is_never_negative`** (`billing/`, `Link/Billing.lean`): that, for one rule of the
   translation's worked app. The translation asks three questions, and `Link/PrintQuestions.lean` prints each.
   For `pay` and `expire`, cvc5 proves it and `proof-gate translate` writes the proof in the one proof language.
-  For `open`, `billing/open.proof` is written by hand in that language, from rows the rule table already has.
+  For `open`, `billing/open.proof` is written by hand in that language, from rows the rule table had then.
   The Rust checker accepts all three, and Lean's kernel runs Lean's checker on each against the question
   itself, so the text between them is not trusted. No `simp` stands in for a solver.
-- **cvc5's own proof of `open` is refused, and that gap stays open.** It cites `absorb`, which the rule table
-  lacks, and past that an `aci_norm` step on `(= (or .. (and a b) ..) (and a b))` fails its side condition,
-  since that rule tries `and` before `or`. So this theorem does not show that the path from solver to checker
-  works for every question it asks, and a real app's question may hit the same two gaps. Closing them widens
-  the rule table, which is Sesh's call.
+- **cvc5's own proof of `open` is accepted now, and the theorem doesn't use it.** It cites `absorb`, and an `aci_norm`
+  step on `(= (or .. (and a b) ..) (and a b))`. The checker refused both when `billing/open.proof` was written, and
+  the rule table has both now. This theorem still reads the proof by hand, so it does not show that the path from solver
+  to checker works for every question it asks.
 
 `check.sh` builds this in a scratch copy, since the two packages each keep their builds where they are used.
 It fails if a stored file is stale, and keeps `#print axioms` for the main theorems in `axioms.out`: Lean's

@@ -5,7 +5,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::fs::File;
 use std::io::Read;
 use std::os::fd::{FromRawFd, RawFd};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use stateright::{Checker, Model, Property};
 use temper_check::explorer::report::{BudgetKind, Ending, RefusedSend, Report};
@@ -26,8 +26,13 @@ pub struct CountingAllocator;
 
 static ON_THE_HEAP: AtomicUsize = AtomicUsize::new(0);
 static HIGHEST: AtomicUsize = AtomicUsize::new(0);
+/// A run that times a search by the clock turns the counting off, as what admission runs has none.
+pub static NOT_COUNTING: AtomicBool = AtomicBool::new(false);
 
 fn note_more(bytes: usize) {
+    if NOT_COUNTING.load(Ordering::Relaxed) {
+        return;
+    }
     let now = ON_THE_HEAP.fetch_add(bytes, Ordering::Relaxed) + bytes;
     HIGHEST.fetch_max(now, Ordering::Relaxed);
 }
@@ -40,7 +45,9 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        ON_THE_HEAP.fetch_sub(layout.size(), Ordering::Relaxed);
+        if !NOT_COUNTING.load(Ordering::Relaxed) {
+            ON_THE_HEAP.fetch_sub(layout.size(), Ordering::Relaxed);
+        }
         unsafe { System.dealloc(pointer, layout) }
     }
 
@@ -52,7 +59,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         if new_size >= layout.size() {
             note_more(new_size - layout.size());
-        } else {
+        } else if !NOT_COUNTING.load(Ordering::Relaxed) {
             ON_THE_HEAP.fetch_sub(layout.size() - new_size, Ordering::Relaxed);
         }
         unsafe { System.realloc(pointer, layout, new_size) }
@@ -102,6 +109,7 @@ impl ExploreStep for Refusals {
                 kind: RuleKind::Safety,
                 mentions: Vec::new(),
                 compares: Vec::new(),
+                at_least: 0,
             }],
         }
     }
@@ -476,7 +484,7 @@ pub fn has_instruction_counter() -> Result<bool, String> {
 }
 
 /// A counter of the instructions this process executes from here on in user code, its threads included.
-fn instruction_counter() -> std::io::Result<File> {
+pub fn instruction_counter() -> std::io::Result<File> {
     let attr = PerfEventAttr {
         kind: HARDWARE,
         size: size_of::<PerfEventAttr>() as u32,
@@ -507,7 +515,7 @@ fn instruction_counter() -> std::io::Result<File> {
 }
 
 /// The instructions `work` executes in user code, its threads included.
-fn instructions_during<T>(work: impl FnOnce() -> T) -> Result<(T, u64), String> {
+pub fn instructions_during<T>(work: impl FnOnce() -> T) -> Result<(T, u64), String> {
     let mut counter = instruction_counter().map_err(|e| format!("perf_event_open: {e}"))?;
     let result = work();
     let mut count = [0; 8];
