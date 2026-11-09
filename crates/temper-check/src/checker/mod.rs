@@ -131,6 +131,8 @@ pub struct Refusal {
     pub why: Why,
 }
 
+/*@ data { @*/
+
 /// What a rule's argument is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Arg {
@@ -139,6 +141,8 @@ pub enum Arg {
     /// A lemma's question, by the text of its hash.
     Named(String),
 }
+
+/*@ } @*/
 
 /// A proof `check` accepted: the only way to hold the token `verdict` asks for. It names what it proves
 /// and which checker said so.
@@ -719,7 +723,7 @@ impl<'t, 'l> Judge<'t, 'l> {
     }
 
     /// `assume`: only what is one of the question's facts.
-    fn assume_fact(&mut self, name: &'t str, fact: TermId) -> Result<(), Why> /*@ named done @*/
+    fn take_fact(&mut self, name: &'t str, fact: TermId) -> Result<(), Why> /*@ named done @*/
     /*@
         requires
             old(self).mirrors(),
@@ -939,9 +943,7 @@ impl<'t, 'l> Judge<'t, 'l> {
             }
         }
         @*/
-        let mut parts = Vec::new();
-        parts.push(assumption);
-        parts.push(concluded);
+        let parts = Terms::list_of(&[assumption, concluded]);
         /*@ let ghost after_close = *self; let ghost a0 = self.terms.tm(assumption); let ghost c0 = self.terms.tm(concluded); @*/
         let implication = self.terms.op(Op::Implies, parts)?;
         /*@
@@ -993,7 +995,7 @@ impl<'t> Run<'t, '_> {
             }
             [Sexp::Word("assume"), Sexp::Word(name), fact] => {
                 let fact = self.term(fact)?;
-                self.judge.assume_fact(name, fact)
+                self.judge.take_fact(name, fact)
             }
             [Sexp::Word("suppose"), Sexp::Word(name), supposed] => {
                 let supposed = self.term(supposed)?;

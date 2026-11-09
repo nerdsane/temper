@@ -123,7 +123,7 @@ ghost field holds beside the run's (`Judge::mirrors`), each step's name standing
 
 | Rust | Lean | proved |
 |---|---|---|
-| `Judge::assume_fact` | `.assume f`: only a fact | yes |
+| `Judge::take_fact` | `.assume f`: only a fact | yes |
 | `Judge::suppose` | `.suppose f`: a Bool-sorted term, opening a frame with its one line | yes |
 | `Judge::discharge` | `.discharge premise`: the premise visible, the implication Bool-sorted, its frame gone | yes |
 | `Judge::conclude` | `State.conclude`, what ends `.step` and `.lemma` | yes |

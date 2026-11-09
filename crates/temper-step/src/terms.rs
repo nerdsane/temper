@@ -67,6 +67,13 @@ pub open spec fn order_of(a: int, b: int) -> core::cmp::Ordering {
     }
 }
 
+/// Two ids are equal when their numbers are, which is what rustc derives.
+pub proof fn term_ids_read_as_numbers()
+    ensures
+        forall|a: TermId, b: TermId| a.at() == b.at() ==> a == b,
+{
+}
+
 /// A set or a map of term ids says what it does. Its order is rustc's, derived from the number an id holds.
 pub proof fn term_ids_are_ordered()
     ensures
@@ -1050,6 +1057,15 @@ impl Terms {
     {
     }
 
+    /// Two held ids with one tree are one id, so asking of ids is asking of trees.
+    pub proof fn lemma_trees_tell_ids(&self)
+        requires
+            self.well(),
+        ensures
+            forall|a: TermId, b: TermId| self.holds(a) && self.holds(b) && #[trigger] self.tm(a) == #[trigger] self.tm(b) ==> a == b,
+    {
+    }
+
     /// A held term has a sort.
     pub proof fn lemma_held_sorted(&self, id: TermId)
         requires
@@ -1070,9 +1086,9 @@ impl Terms {
             self.holds(FALSE),
             self.tm(TRUE) == Tm::Bool(true),
             self.tm(FALSE) == Tm::Bool(false),
-            forall|id: TermId| self.holds(id) && self.tm(id) == Tm::Bool(false) ==> id == FALSE && id.means_false(),
-            forall|id: TermId| self.holds(id) && id.means_false() ==> self.tm(id) == Tm::Bool(false),
-            forall|id: TermId| self.holds(id) && self.tm(id) == Tm::Bool(true) ==> id == TRUE,
+            forall|id: TermId| self.holds(id) && #[trigger] self.tm(id) == Tm::Bool(false) ==> id == FALSE && id.means_false(),
+            forall|id: TermId| #[trigger] id.means_false() ==> id == FALSE,
+            forall|id: TermId| self.holds(id) && #[trigger] self.tm(id) == Tm::Bool(true) ==> id == TRUE,
     {
         assert(entry_right(self.trees@, self.sig(), self.entries@[0], 0));
         assert(entry_right(self.trees@, self.sig(), self.entries@[1], 1));
@@ -1226,6 +1242,45 @@ proof fn lemma_filter_keeps(s: Seq<V>, pred: spec_fn(V) -> bool, k: int)
     }
 }
 
+/// What a list's sorts say of each of its trees.
+pub proof fn lemma_sorts_of_each(sig: Sig, ts: Seq<Tm>)
+    ensures
+        sorts_of(sig, ts) matches Some(tys) ==> tys.len() == ts.len()
+            && forall|i: int| 0 <= i < ts.len() ==> sort_of(sig, #[trigger] ts[i]) == Some(tys[i]),
+    decreases ts.len(),
+{
+    if ts.len() > 0 {
+        let rest = ts.drop_first();
+        lemma_sorts_of_each(sig, rest);
+        if let Some(tys) = sorts_of(sig, ts) {
+            let ss = sorts_of(sig, rest)->0;
+            assert(tys == seq![sort_of(sig, ts[0])->0] + ss);
+            assert forall|i: int| 0 <= i < ts.len() implies sort_of(sig, #[trigger] ts[i]) == Some(tys[i]) by {
+                if i > 0 {
+                    assert(ts[i] == rest[i - 1]);
+                    assert(tys[i] == ss[i - 1]);
+                }
+            }
+        }
+    }
+}
+
+/// A `not` that has a sort is over a formula.
+pub proof fn lemma_not_sorted(sig: Sig, l: Tm)
+    ensures
+        sort_of(sig, tm_not(l)) is Some ==> sort_of(sig, l) == Some(BOOL),
+{
+    let ts = seq![l];
+    lemma_sorts_of_each(sig, ts);
+    assert(ts[0] == l);
+    assert(tm_not(l) == Tm::App(Head::Op(Op::Not), ts));
+    if sort_of(sig, tm_not(l)) is Some {
+        let tys = sorts_of(sig, ts)->0;
+        assert(tys =~= seq![BOOL]);
+        assert(tys[0] == BOOL);
+    }
+}
+
 /// The sorts of trees held by a well arena are what each one's sort is.
 proof fn lemma_sorts_of(sig: Sig, ts: Seq<Tm>, tys: Seq<SortId>)
     requires
@@ -1294,11 +1349,11 @@ fn merged(left: &[TermId], right: &[TermId]) -> Vec<TermId> /*@ named out @*/
         out.push(next);
         if take_left {
             if j < right.len() && right[j].0 == left[i].0 {
-                j += 1;
+                j = j.saturating_add(1);
             }
-            i += 1;
+            i = i.saturating_add(1);
         } else {
-            j += 1;
+            j = j.saturating_add(1);
         }
         /*@
         proof {
@@ -1447,6 +1502,9 @@ impl Terms {
             fresh.well(),
     @*/ {
         let mut entries = Vec::new();
+        let mut sorts = Vec::new();
+        let mut ids = BTreeMap::new();
+        let mut sort_ids = BTreeMap::new();
         entries.push(Entry {
             node: Node::Bool(true),
             sort: BOOL,
@@ -1459,13 +1517,10 @@ impl Terms {
             free: Vec::new(),
             nodes: 1,
         });
-        let mut ids = BTreeMap::new();
         ids.insert(Node::Bool(true), TRUE);
         ids.insert(Node::Bool(false), FALSE);
-        let mut sorts = Vec::new();
         sorts.push(SortNode::Bool);
         sorts.push(SortNode::Int);
-        let mut sort_ids = BTreeMap::new();
         sort_ids.insert(SortNode::Bool, BOOL);
         sort_ids.insert(SortNode::Int, INT);
         /*@ let ghost start = seq![Tm::Bool(true), Tm::Bool(false)]; @*/
@@ -1629,7 +1684,7 @@ impl Terms {
             decreases high - low,
         @*/
         {
-            let middle = low + (high - low) / 2;
+            let middle = low.saturating_add(high.saturating_sub(low) / 2);
             if free[middle].0 == var.0 {
                 /*@
                 proof {
@@ -1640,7 +1695,7 @@ impl Terms {
                 @*/
                 return Ok(true);
             } else if free[middle].0 < var.0 {
-                low = middle + 1;
+                low = middle.saturating_add(1);
             } else {
                 high = middle;
             }
@@ -1670,15 +1725,14 @@ impl Terms {
                 Err(_) => !self.holds(term),
             },
     @*/ {
-        match self.node(term)? {
-            Node::Op { op: found, args } => {
-                if *found == op {
-                    return Ok(Some(args.as_slice()));
-                }
-            }
-            _ => {}
+        let Node::Op { op: found, args } = self.node(term)? else {
+            return Ok(None);
+        };
+        if *found == op {
+            Ok(Some(args.as_slice()))
+        } else {
+            Ok(None)
         }
-        Ok(None)
     }
 
     /// The two sides of `term` if it is an equality.
@@ -1694,17 +1748,15 @@ impl Terms {
                 Err(_) => !self.holds(term),
             },
     @*/ {
-        match self.op_args(term, Op::Eq)? {
-            Some(args) => {
-                if args.len() == 2 {
-                    /*@ proof { assert(self.tms(args@) =~= seq![self.tm(args@[0]), self.tm(args@[1])]); } @*/
-                    return Ok(Some((args[0], args[1])));
-                }
-                /*@ proof { assert(self.tms(args@).len() != 2); } @*/
-            }
-            None => {}
-        }
-        Ok(None)
+        let Some(args) = self.op_args(term, Op::Eq)? else {
+            return Ok(None);
+        };
+        let [left, right] = args else {
+            /*@ proof { assert(self.tms(args@).len() == args@.len()); } @*/
+            return Ok(None);
+        };
+        /*@ proof { assert(self.tms(args@) =~= seq![self.tm(args@[0]), self.tm(args@[1])]); } @*/
+        Ok(Some((*left, *right)))
     }
 
     /// The term under a `not`, if `term` is one.
@@ -1719,17 +1771,15 @@ impl Terms {
                 Err(_) => !self.holds(term),
             },
     @*/ {
-        match self.op_args(term, Op::Not)? {
-            Some(args) => {
-                if args.len() == 1 {
-                    /*@ proof { assert(self.tms(args@) =~= seq![self.tm(args@[0])]); } @*/
-                    return Ok(Some(args[0]));
-                }
-                /*@ proof { assert(self.tms(args@).len() != 1); } @*/
-            }
-            None => {}
-        }
-        Ok(None)
+        let Some(args) = self.op_args(term, Op::Not)? else {
+            return Ok(None);
+        };
+        let [under] = args else {
+            /*@ proof { assert(self.tms(args@).len() == args@.len()); } @*/
+            return Ok(None);
+        };
+        /*@ proof { assert(self.tms(args@) =~= seq![self.tm(args@[0])]); } @*/
+        Ok(Some(*under))
     }
 
     // ---- building a term ----
@@ -1749,18 +1799,15 @@ impl Terms {
             final(self).holds(id),
             final(self).tm(id) == lifted(old(self).trees@, node),
     @*/ {
-        match self.ids.get(&node) {
-            Some(found) => {
-                /*@
-                proof {
-                    let at = found.at();
-                    assert(self.entries@[at].node == node);
-                    assert(entry_right(self.trees@, self.sig(), self.entries@[at], at));
-                }
-                @*/
-                return *found;
+        if let Some(found) = self.ids.get(&node) {
+            /*@
+            proof {
+                let at = found.at();
+                assert(self.entries@[at].node == node);
+                assert(entry_right(self.trees@, self.sig(), self.entries@[at], at));
             }
-            None => {}
+            @*/
+            return *found;
         }
         /*@ let ghost before = self.trees@; let ghost n = before.len() as int; let ghost tree = lifted(before, node); let ghost sig = self.sig(); @*/
         /*@ let ghost entries_before = self.entries@; let ghost ids_before = self.ids@; @*/
@@ -1867,7 +1914,7 @@ impl Terms {
         @*/
         {
             nodes = nodes.saturating_add(self.entry(parts[at])?.nodes);
-            at += 1;
+            at = at.saturating_add(1);
         }
         self.limits.nodes.within(Count(nodes))?;
         Ok(nodes)
@@ -1950,7 +1997,7 @@ impl Terms {
             }
             @*/
             free = joined;
-            at += 1;
+            at = at.saturating_add(1);
         }
         /*@ proof { assert(terms@.take(terms@.len() as int) =~= terms@); } @*/
         Ok(free)
@@ -2036,7 +2083,7 @@ impl Terms {
             if self.sort_of(args[at])? != sort {
                 return Ok(false);
             }
-            at += 1;
+            at = at.saturating_add(1);
         }
         Ok(true)
     }
@@ -2049,7 +2096,6 @@ impl Terms {
             found matches Ok(sort) ==> self.all_held(args@)
                 && sort_of(self.sig(), Tm::App(Head::Op(op), self.tms(args@))) == Some(sort),
     @*/ {
-        let count = args.len();
         /*@
         let ghost sig = self.sig();
         let ghost ts = self.tms(args@);
@@ -2057,25 +2103,46 @@ impl Terms {
         @*/
         let illsorted = TermError::IllSorted;
         match op {
-            Op::Not | Op::Implies | Op::Xor | Op::And | Op::Or => {
-                let right_count = match op {
-                    Op::Not => count == 1,
-                    Op::Implies | Op::Xor => count == 2,
-                    _ => count >= 1,
+            Op::Not | Op::Neg => {
+                let sort = if op == Op::Not { BOOL } else { INT };
+                let [_] = args else {
+                    return Err(illsorted);
                 };
-                if right_count && self.all_of_sort(args, BOOL)? {
-                    /*@ proof { self.lemma_all_sorted(args@, BOOL); } @*/
-                    Ok(BOOL)
+                if self.all_of_sort(args, sort)? {
+                    /*@ proof { self.lemma_all_sorted(args@, sort); } @*/
+                    Ok(sort)
+                } else {
+                    Err(illsorted)
+                }
+            }
+            Op::Implies | Op::Xor | Op::Sub | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                let is_logic = op == Op::Implies || op == Op::Xor;
+                let sort = if is_logic { BOOL } else { INT };
+                let [_, _] = args else {
+                    return Err(illsorted);
+                };
+                if self.all_of_sort(args, sort)? {
+                    /*@ proof { self.lemma_all_sorted(args@, sort); } @*/
+                    Ok(if is_logic || op != Op::Sub { BOOL } else { INT })
+                } else {
+                    Err(illsorted)
+                }
+            }
+            Op::And | Op::Or | Op::Add | Op::Mul => {
+                let sort = if op == Op::And || op == Op::Or { BOOL } else { INT };
+                if !args.is_empty() && self.all_of_sort(args, sort)? {
+                    /*@ proof { self.lemma_all_sorted(args@, sort); } @*/
+                    Ok(sort)
                 } else {
                     Err(illsorted)
                 }
             }
             Op::Eq => {
-                if count != 2 {
+                let [left, right] = args else {
                     return Err(illsorted);
-                }
-                let left = self.sort_of(args[0])?;
-                let right = self.sort_of(args[1])?;
+                };
+                let left = self.sort_of(*left)?;
+                let right = self.sort_of(*right)?;
                 if left == right {
                     /*@ proof { self.lemma_sorted_list(args@, seq![left, right]); } @*/
                     Ok(BOOL)
@@ -2084,7 +2151,7 @@ impl Terms {
                 }
             }
             Op::Distinct => {
-                if count < 2 {
+                if args.len() <= 1 {
                     return Err(illsorted);
                 }
                 let first = self.sort_of(args[0])?;
@@ -2096,70 +2163,53 @@ impl Terms {
                 }
             }
             Op::Ite => {
-                if count != 3 {
+                let [condition, then, otherwise] = args else {
                     return Err(illsorted);
-                }
-                let sort = self.sort_of(args[1])?;
-                if self.sort_of(args[0])? == BOOL && self.sort_of(args[2])? == sort {
+                };
+                let sort = self.sort_of(*then)?;
+                if self.sort_of(*condition)? == BOOL && self.sort_of(*otherwise)? == sort {
                     /*@ proof { self.lemma_sorted_list(args@, seq![BOOL, sort, sort]); } @*/
                     Ok(sort)
                 } else {
                     Err(illsorted)
                 }
             }
-            Op::Add | Op::Mul | Op::Neg | Op::Sub => {
-                let right_count = match op {
-                    Op::Neg => count == 1,
-                    Op::Sub => count == 2,
-                    _ => count >= 1,
-                };
-                if right_count && self.all_of_sort(args, INT)? {
-                    /*@ proof { self.lemma_all_sorted(args@, INT); } @*/
-                    Ok(INT)
-                } else {
-                    Err(illsorted)
-                }
-            }
-            Op::Lt | Op::Le | Op::Gt | Op::Ge => {
-                if count == 2 && self.all_of_sort(args, INT)? {
-                    /*@ proof { self.lemma_all_sorted(args@, INT); } @*/
-                    Ok(BOOL)
-                } else {
-                    Err(illsorted)
-                }
-            }
             Op::Select => {
-                if count != 2 {
+                let [array, index] = args else {
                     return Err(illsorted);
-                }
-                let array = self.sort_of(args[0])?;
-                match self.sort_node(array)? {
-                    SortNode::Array { index, element } => {
-                        if self.sort_of(args[1])? == *index {
-                            /*@ proof { self.lemma_sorted_list(args@, seq![array, *index]); self.lemma_array_keyed(array); } @*/
-                            Ok(*element)
-                        } else {
-                            Err(illsorted)
-                        }
-                    }
-                    _ => Err(illsorted),
+                };
+                let array = self.sort_of(*array)?;
+                let SortNode::Array {
+                    index: index_sort,
+                    element,
+                } = self.sort_node(array)?
+                else {
+                    return Err(illsorted);
+                };
+                if self.sort_of(*index)? == *index_sort {
+                    /*@ proof { self.lemma_sorted_list(args@, seq![array, *index_sort]); self.lemma_array_keyed(array); } @*/
+                    Ok(*element)
+                } else {
+                    Err(illsorted)
                 }
             }
             Op::Store => {
-                if count != 3 {
+                let [array, index, value] = args else {
                     return Err(illsorted);
-                }
-                let array = self.sort_of(args[0])?;
-                match self.sort_node(array)? {
-                    SortNode::Array { index, element } => {
-                        if self.sort_of(args[1])? == *index && self.sort_of(args[2])? == *element {
-                            /*@ proof { self.lemma_sorted_list(args@, seq![array, *index, *element]); self.lemma_array_keyed(array); } @*/
-                            Ok(array)
-                        } else {
-                            Err(illsorted)
-                        }
-                    }
-                    _ => Err(illsorted),
+                };
+                let array = self.sort_of(*array)?;
+                let SortNode::Array {
+                    index: index_sort,
+                    element,
+                } = self.sort_node(array)?
+                else {
+                    return Err(illsorted);
+                };
+                if self.sort_of(*index)? == *index_sort && self.sort_of(*value)? == *element {
+                    /*@ proof { self.lemma_sorted_list(args@, seq![array, *index_sort, *element]); self.lemma_array_keyed(array); } @*/
+                    Ok(array)
+                } else {
+                    Err(illsorted)
                 }
             }
         }
@@ -2189,8 +2239,7 @@ impl Terms {
             made matches Ok(id) ==> final(self).holds(id) && old(self).holds(term)
                 && final(self).tm(id) == tm_not(old(self).tm(term)),
     @*/ {
-        let mut args = Vec::new();
-        args.push(term);
+        let args = Self::list_of(&[term]);
         /*@ proof { assert(old(self).tms(args@) =~= seq![old(self).tm(term)]); assert(args@[0] == term); } @*/
         self.op(Op::Not, args)
     }
@@ -2206,9 +2255,7 @@ impl Terms {
             made matches Ok(id) ==> final(self).holds(id) && old(self).holds(left) && old(self).holds(right)
                 && final(self).tm(id) == tm_eq(old(self).tm(left), old(self).tm(right)),
     @*/ {
-        let mut args = Vec::new();
-        args.push(left);
-        args.push(right);
+        let args = Self::list_of(&[left, right]);
         /*@ proof { assert(old(self).tms(args@) =~= seq![old(self).tm(left), old(self).tm(right)]); assert(args@[0] == left); assert(args@[1] == right); } @*/
         self.op(Op::Eq, args)
     }
@@ -2313,14 +2360,14 @@ impl Terms {
             if self.sort_of(args[at])? != params[at] {
                 return Err(TermError::IllSorted);
             }
-            at += 1;
+            at = at.saturating_add(1);
         }
         /*@ proof { self.lemma_sorted_list(args@, params@); } @*/
         Ok(())
     }
 
-    /// A list of ids a second time.
-    fn copy_of(ids: &[TermId]) -> Vec<TermId> /*@ named out @*/
+    /// A list of these ids.
+    pub fn list_of(ids: &[TermId]) -> Vec<TermId> /*@ named out @*/
     /*@ ensures out@ == ids@, @*/ {
         let mut out = Vec::new();
         let mut at: usize = 0;
@@ -2333,7 +2380,7 @@ impl Terms {
         @*/
         {
             out.push(ids[at]);
-            at += 1;
+            at = at.saturating_add(1);
             /*@ proof { assert(out@ =~= ids@.take(at as int)); } @*/
         }
         /*@ proof { assert(ids@.take(ids@.len() as int) =~= ids@); } @*/
@@ -2351,15 +2398,16 @@ impl Terms {
             made matches Ok(id) ==> final(self).holds(id) && old(self).holds(of)
                 && final(self).tm(id) == Tm::App(Head::Is(constructor), seq![old(self).tm(of)]),
     @*/ {
-        let fits = match self.symbol(constructor) {
-            Some(Symbol::Constructor { datatype, .. }) => *datatype == self.sort_of(of)?,
-            _ => false,
+        let fits = if let Some(Symbol::Constructor { datatype, .. }) = self.symbol(constructor) {
+            *datatype == self.sort_of(of)?
+        } else {
+            false
         };
         if !fits {
             return Err(TermError::IllSorted);
         }
         let held = self.free_vars(of)?;
-        let free = Self::copy_of(held);
+        let free = Self::list_of(held);
         let parts = [of];
         let nodes = self.nodes_over(&parts)?;
         /*@
@@ -2400,7 +2448,7 @@ impl Terms {
                 && all_vars(old(self).tms(vars@))
                 && final(self).tm(id) == Tm::Quant(quantifier, vars_of(old(self).tms(vars@)), Box::new(old(self).tm(body))),
     @*/ {
-        if vars.len() == 0 || self.sort_of(body)? != BOOL {
+        if vars.is_empty() || self.sort_of(body)? != BOOL {
             return Err(TermError::BadBinder);
         }
         /*@ proof { term_ids_are_ordered(); } @*/
@@ -2419,15 +2467,12 @@ impl Terms {
             decreases vars@.len() - at,
         @*/
         {
-            let is_var = match self.node(vars[at])? {
-                Node::Var { .. } => true,
-                _ => false,
-            };
+            let is_var = matches!(self.node(vars[at])?, Node::Var { .. });
             /*@ let ghost seen = distinct@; let ghost so_far = vars@.take(at as int); @*/
             if !is_var || !distinct.insert(vars[at]) {
                 return Err(TermError::BadBinder);
             }
-            at += 1;
+            at = at.saturating_add(1);
             /*@
             proof {
                 assert forall|id: TermId| #[trigger] distinct@.contains(id) implies vars@.take(at as int).contains(id) by {
@@ -2468,7 +2513,7 @@ impl Terms {
             if !distinct.contains(&next) {
                 free.push(next);
             }
-            at_free += 1;
+            at_free = at_free.saturating_add(1);
             /*@
             proof {
                 assert forall|a: int, b: int| 0 <= a < b < free@.len() implies #[trigger] free@[a].at() < #[trigger] free@[b].at() by {
@@ -2512,10 +2557,7 @@ impl Terms {
             @*/
         }
         /*@ proof { assert(held@.take(held@.len() as int) =~= held@); } @*/
-        let bound = match u64::try_from(vars.len()) {
-            Ok(count) => count,
-            Err(_) => u64::MAX,
-        };
+        let bound = u64::try_from(vars.len()).ok().unwrap_or(u64::MAX);
         let parts = [body];
         let nodes = self.nodes_over(&parts)?.saturating_add(bound);
         /*@
@@ -2608,7 +2650,7 @@ impl Terms {
     @*/ {
         let sort = self.sort_of(of)?;
         let held = self.free_vars(of)?;
-        let free = Self::copy_of(held);
+        let free = Self::list_of(held);
         let parts = [of];
         let nodes = self.nodes_over(&parts)?;
         /*@
@@ -2647,22 +2689,21 @@ impl Terms {
                 && final(self).tm(id) == Tm::Witness(Box::new(old(self).tm(of)), index as nat),
     @*/ {
         let held = self.free_vars(of)?;
-        if held.len() != 0 {
+        if !held.is_empty() {
             return Err(TermError::WitnessOfOpenFormula);
         }
-        let sort = match self.node(of)? {
-            Node::Quantified {
-                quantifier: Quantifier::Forall,
-                vars,
-                ..
-            } => {
-                if index >= vars.len() {
-                    return Err(TermError::BadBinder);
-                }
-                self.sort_of(vars[index])?
-            }
-            _ => return Err(TermError::BadBinder),
+        let Node::Quantified {
+            quantifier: Quantifier::Forall,
+            vars,
+            ..
+        } = self.node(of)?
+        else {
+            return Err(TermError::BadBinder);
         };
+        if index >= vars.len() {
+            return Err(TermError::BadBinder);
+        }
+        let sort = self.sort_of(vars[index])?;
         /*@
         proof {
             let sig = self.sig();
