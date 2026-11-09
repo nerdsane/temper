@@ -857,10 +857,11 @@ impl ActorMachine for AppMachine {
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        match &mut self.serves {
-            Serves::Control { app } => return self.run_control(app, request, txn),
-            Serves::PlatformLog(log) => return log.handle(request, txn),
-            Serves::OneBundle | Serves::ThePointer { .. } => {}
+        if let Serves::PlatformLog(log) = &mut self.serves {
+            return log.handle(request, txn);
+        }
+        if let Serves::Control { app } = &self.serves {
+            return self.run_control(app, request, txn);
         }
         self.follow_the_pointer(txn)?;
         self.moves.handle(request, txn)
