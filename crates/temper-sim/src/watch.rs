@@ -13,7 +13,6 @@ use super::{Event, FaultKind, IoId, Sim, Step, Window};
 use std::collections::{BTreeMap, BTreeSet};
 use temper_kernel::MakesMachine;
 use temperd_dst::{Harm, ProbeBits};
-use temperd_messaging::wire::envelope::Kind;
 use temperd_ownership::Process;
 
 /// The words a run fails with when a lasting fault stops before its time.
@@ -57,8 +56,7 @@ pub struct HeldBack {
     pub answers: u64,
     /// Connections that stayed opening.
     pub opens: u64,
-    /// Wakes whose frames were on their way while the cut stood between their sender and the node they
-    /// went to, each counted once however many frames carried it.
+    /// Wakes on their way while the cut stood between their sender and a node that could take them.
     pub wakes: u64,
 }
 
@@ -369,10 +367,6 @@ impl<M: MakesMachine> Sim<M> {
             if line.apart(frame.from.node, frame.to.node) {
                 let new = line.frames.insert(*id);
                 held.push((frame.from, new));
-                if let Some(Kind::Wake(entry)) = &frame.envelope.kind {
-                    let entry = String::from_utf8_lossy(entry).into_owned();
-                    line.wakes.insert((frame.envelope.actor.clone(), entry));
-                }
             }
         }
         for (id, answer) in &self.cluster.net.answers {
@@ -388,6 +382,11 @@ impl<M: MakesMachine> Sim<M> {
             {
                 let new = line.opens.insert((from, to));
                 held.push((engine.node().process(), new));
+            }
+        }
+        for &from in &self.options.nodes {
+            if self.options.nodes.iter().any(|node| line.apart(from, *node)) {
+                line.wakes.extend(self.cluster.wakes_out_of(from));
             }
         }
         let mut harmed = vec![];
