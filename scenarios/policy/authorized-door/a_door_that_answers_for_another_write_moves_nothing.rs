@@ -69,6 +69,10 @@ impl PolicyDoor for AnswersElsewhere {
     fn part_readable(&self, request: &PartRequest) -> PolicyAnswer {
         self.0.part_readable(request)
     }
+    /// The real engine's, which writes nothing, so nothing here needs keeping.
+    fn of_nothing(&self) -> &dyn PolicyDoor {
+        self.0.of_nothing()
+    }
 }
 
 /// What these actors serve, under an engine whose answers go astray this way.

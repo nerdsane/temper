@@ -347,7 +347,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** 16987a98, the door's landing, and on main since.
 - **Wrong:** `POST /api/authorize` answered what stopped the step. An agent no statement names heard `wrong_status` of a closed note and `not_allowed` of an open one, and a guard's words where one stopped it. Its own move says `not_allowed` of both, as `a_refusal_says_nothing_its_caller_may_not_read` holds, so an ask was a way round that.
 - **Where:** our code.
-- **Fixed:** 7dc3cafd2: an ask hears what the door says its own move would.
+- **Fixed:** fb8c055f1, policy first, which finding 56 records: the same bug, found by that unit on the same code while this round ran. This round's own fix, 7dc3cafd2, came out when main's merged in, since policy first decides before the step and an ask hears what its move would with nothing more.
 
 ## 61. A node's door decided a first move with no policy door
 
@@ -355,7 +355,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** 16987a98. Finding 44's fix sent a move on to its actor and left the rest.
 - **Wrong:** `at_the_door` made a machine no one had handed a door. An ask about a first move is no `MoveReply`, so it came back an engine error: a person a statement permits, asking about an id with no files, heard `allowed: false`. A first move a guard stops was told as a declaration, so a stranger heard the guard's sentence and how it reads, which the same move at its actor doesn't say. No API scenario reached a node's door, since their shells call `sim.send`.
 - **Where:** our code.
-- **Fixed:** 7dc3cafd2: a node's door hands its machine the door that actor's machine would be handed. `docs/NOT-WIRED.md` said it had no handle to make one from, and `running` is that handle. Every scenario passes with it on two seeds. It costs one policy door per cold request on an actor with no files.
+- **Fixed:** fb8c055f1, policy first, which hands a node's door the same policy door this round's 7dc3cafd2 did, with the same three lines. Finding 56's `a_nodes_door_asks_policy_first` is that unit's scenario of it. It costs one policy door per cold request on an actor with no files.
 
 ## 62. A machine no host had handed a door read every field to anyone
 
