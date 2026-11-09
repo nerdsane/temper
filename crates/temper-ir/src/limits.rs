@@ -329,6 +329,48 @@ pub const MODULE_RUN_CALLS_CEILING: Limit<Count> = Limit::new(
     Reason::Attack("a calling module that pages for ever, each call journaled, until its actor's log fills"),
 );
 
+/// The most table elements one module call may hold, which its memory limit does not count (S-MODULE-09).
+pub const MODULE_CALL_TABLE_CEILING: Limit<Count> = Limit::new(
+    "table elements one module call holds",
+    Count(65_536),
+    Reason::Attack("a module that grows its tables around its memory limit, until the node runs out of memory"),
+);
+
+/// The most bytes one debug message may hold, checked before any byte is copied (S-MODULE-09).
+pub const MODULE_DEBUG_MESSAGE_BYTES: Limit<Bytes> = Limit::new(
+    "bytes of a single message to the debug function",
+    Bytes(4_096),
+    Reason::Spec("S-MODULE-09: a per-message byte cap checked before any byte is copied"),
+);
+
+/// The most bytes of debug messages one module call may leave (S-MODULE-09).
+pub const MODULE_DEBUG_BYTES_PER_CALL: Limit<Bytes> = Limit::new(
+    "bytes of debug messages from one call",
+    Bytes(65_536),
+    Reason::Spec("S-MODULE-09: per-call caps on a module's debug messages, its total bytes here"),
+);
+
+/// How many debug messages one module call may leave (S-MODULE-09).
+pub const MODULE_DEBUG_MESSAGES_PER_CALL: Limit<Count> = Limit::new(
+    "debug messages from one call",
+    Count(256),
+    Reason::Spec("S-MODULE-09: per-call caps on a module's debug messages, their count here"),
+);
+
+/// How long one module call may run on a node's clock, past which it ends failed (S-MODULE-09).
+pub const MODULE_CALL_DEADLINE: Limit<Milliseconds> = Limit::new(
+    "a module call's real-time deadline",
+    Milliseconds(5_000),
+    Reason::Attack("a loop of memory.fill, which the engine charges one instruction however many bytes it touches"),
+);
+
+/// How often a node tells its module calls that time has passed, which is as closely as a deadline is kept.
+pub const MODULE_DEADLINE_TICK: Limit<Milliseconds> = Limit::new(
+    "time between the ticks a module call's deadline counts",
+    Milliseconds(10),
+    Reason::Resource("a node's clock woken a hundred times a second, which costs nothing beside a module's own work"),
+);
+
 //@ verus! {
 
 /*~ verus! { ~*/
