@@ -2,10 +2,10 @@ check: 80-largest-future
 why: the kernel request handler holds a 32 KiB buffer across an await without boxing it, so its future grows past the 24,720 B budget (L2-180).
 
 diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
-index 807372b..7f40e6f 100644
+index dec9faba..e3d1ea13 100644
 --- a/crates/temper-host/src/lib.rs
 +++ b/crates/temper-host/src/lib.rs
-@@ -64,7 +64,11 @@ impl<M: ActorMachine + Default + Send + 'static> Actor for Hosted<M> {
+@@ -169,7 +169,11 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
          }
      }
      async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {

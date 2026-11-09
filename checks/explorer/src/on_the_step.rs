@@ -4,13 +4,17 @@
 //! folding a follow-on into its cause's commit, shows here as a state, a run or an answer that is wrong.
 
 use temper_admission::explore_app::{AppMove, AppOnTheStep, AppState, Pick, slot_id};
+use temper_admission::proof_budget::ProofStore;
+use temper_admission::rules::{RulesJudged, StepFailed, judge_rules};
+use temper_admission::solvers::Tools;
 use temper_check::explorer::bounds::instance_for;
-use temper_check::explorer::report::Ending;
-use temper_check::explorer::search::{Shortcut, search};
+use temper_check::explorer::report::{BudgetKind, Ending};
+use temper_check::explorer::search::{SearchLimits, Shortcut, search};
 use temper_check::explorer::{Budget, explore_app};
 use temper_ir::kinds::App;
 use temper_ir::limits::{BYTES_PER_EXPLORED_STATE, Count, Levels};
 use temper_ir::values::{Name, OpaqueId, Value};
+use temper_ir::verdict_record::RuleOutcome;
 use temper_step::explore::{AppFacts, ExploreStep, Instance, PendingRow, Renaming, RuleAt, Taken, offered_moves};
 
 use crate::apps::{self, Kept, name, number};
@@ -408,6 +412,56 @@ impl SmallApp for Heard {
     }
 }
 
+const JOBS: std::ops::Range<usize> = 0..2;
+const STAMPS: std::ops::Range<usize> = 2..4;
+
+/// A call on the record that made it, so that renaming a job renames what waits on it.
+#[derive(Clone, Copy)]
+struct Asked;
+
+impl SmallApp for Asked {
+    const MODULE: &'static str = "asked";
+
+    fn app(self) -> App {
+        apps::asked()
+    }
+
+    fn constants(self, instance: &Instance<Pick>) -> Vec<String> {
+        vec![
+            format!("JobCount = {}", instance.slots_of(0).len()),
+            format!("StampCount = {}", instance.slots_of(1).len()),
+        ]
+    }
+
+    fn tla_state(self, state: &AppState) -> Vec<String> {
+        vec![
+            format!(
+                "job={}",
+                numbered(JOBS, |slot| match status_of(state, "Job", slot) {
+                    Some("Waiting") => 1,
+                    Some("Settled") => 2,
+                    _ => 0,
+                })
+            ),
+            format!(
+                "row={}",
+                flagged(JOBS, |slot| state
+                    .answers()
+                    .iter()
+                    .any(|row| row.record == slot_id(slot)))
+            ),
+            format!(
+                "stamp={}",
+                flagged(STAMPS, |slot| status_of(state, "Stamp", slot).is_some())
+            ),
+        ]
+    }
+
+    fn known(self) -> Vec<(&'static str, Known)> {
+        vec![("settled_has_a_stamp", Known::FalseAt(2))]
+    }
+}
+
 /// An app that only the explorer and Stateright read.
 #[derive(Clone, Copy)]
 struct NoTwin(fn() -> App);
@@ -446,7 +500,9 @@ fn enough() -> Budget {
 pub fn search_on_the_step(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     compare(on_step(Shop), tlc, log)?;
     compare(on_step(Timers), tlc, log)?;
+    compare(on_step(Asked), tlc, log)?;
     a_rule_the_step_refuses(tlc, log)?;
+    a_waiting_call_is_renamed_with_its_record(log);
     bounds_come_from_the_app(log);
     the_report_counts_only_what_ran(log);
     renaming_goes_through_a_childs_id(log);
@@ -467,6 +523,7 @@ pub fn follow_ons_on_the_step(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     compare(on_step(Timers), tlc, log)?;
     compare(on_step(Carried), tlc, log)?;
     compare(on_step(Heard), tlc, log)?;
+    compare(on_step(Asked), tlc, log)?;
     a_state_in_between_is_stored(log);
     a_rule_the_step_refuses(tlc, log)?;
     refused_sends(log);
@@ -1080,11 +1137,12 @@ fn the_report_counts_only_what_ran(log: &mut Log) {
 /// neither, and those leave 16, 8, 8 and 64 of them as they are, so there are (16 + 8 + 8 + 64) / 4 = 24 states up to
 /// renaming. A reference that stays put when its invoice is renamed splits some of those, so the count goes up.
 fn stored_references_are_renamed(log: &mut Log) {
-    let apps: [(&str, fn() -> App); 6] = [
+    let apps: [(&str, fn() -> App); 7] = [
         ("alone", || apps::stored_reference(Kept::Alone)),
         ("in a list", || apps::stored_reference(Kept::InList)),
         ("in a set", || apps::stored_reference(Kept::InSet)),
-        ("in a map", || apps::stored_reference(Kept::InMap)),
+        ("as a map's key", || apps::stored_reference(Kept::InMap)),
+        ("as a map's value", || apps::stored_reference(Kept::InMapValue)),
         ("in a record", || apps::stored_reference(Kept::InRecord)),
         ("in a sum", || apps::stored_reference(Kept::InSum)),
     ];
@@ -1121,6 +1179,43 @@ fn stored_references_are_renamed(log: &mut Log) {
             format!(
                 "a reference kept {how}, on the step: renaming leaves the 24 worked out by hand: {}",
                 on.report.states
+            ),
+        );
+    }
+}
+
+/// A call waits on the record that made it, and renames with it. Worked out by hand, not read from `encode`: a job is
+/// absent, waiting or settled, and a stamp absent or open, so 3 * 3 * 2 * 2 = 36 states. Renaming swaps the jobs or
+/// doesn't, which leaves 3 and 9 of their 9 as they are, so 6, and swaps the stamps or doesn't, which leaves 2 and 4 of
+/// their 4, so 3, and that makes 6 * 3 = 18 up to renaming. A call that stays put when its job is renamed splits some of
+/// those, and a canonical state's answer lands on the wrong record, so the count goes up.
+fn a_waiting_call_is_renamed_with_its_record(log: &mut Log) {
+    let app = on_step(Asked);
+    let facts = app.facts();
+    let instance = instance_for(&facts, &facts.rules[0]);
+    let off = search(&app, &instance, None, Shortcut::None, &no_limits());
+    let on = search(&app, &instance, None, Shortcut::Renaming, &no_limits());
+    log.check(
+        off.report.states == 36,
+        format!(
+            "asked, on the step: the search reaches the 36 states worked out by hand: {}",
+            off.report.states
+        ),
+    );
+    log.check(
+        on.report.states == 18,
+        format!(
+            "asked, on the step: renaming leaves the 18 worked out by hand: {}",
+            on.report.states
+        ),
+    );
+    for shortcut in [Shortcut::None, Shortcut::Renaming] {
+        let found = search(&app, &instance, Some(0), shortcut, &no_limits());
+        log.check(
+            matches!(&found.report.ending, Ending::Broken(run) if named_moves(&run.moves) == ["begin", "answer settle"]),
+            format!(
+                "asked, on the step ({shortcut:?}): the answer settles the job that asked: {}",
+                found.report.ending_line()
             ),
         );
     }

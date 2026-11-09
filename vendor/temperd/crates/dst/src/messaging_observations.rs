@@ -1185,6 +1185,7 @@ impl Tour {
             scan_ms: None,
             seam: false,
             start_after_snapshot: false,
+            waits_for_its_lease: false,
         }))?;
         c.step(Step::UseRouter(Some(MessagingTuning {
             refusal_limit: 3,

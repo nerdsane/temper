@@ -2,28 +2,25 @@ check: a_repeat_comes_before_if_match_and_a_pin
 why: S-COMMIT-03: If-Match is read before the repeat check, so a retry of a write whose first attempt committed gets a conflict and not its first receipt.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index 074d64f5..33fab9f4 100644
+index 83f2e668..c8f6804a 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -1484,4 +1484,10 @@ impl MoveMachine {
-         let now = log.commit_time(txn.now());
-         let key = request.commit_key(CommitCause::Move(Cause::Request));
-+        if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.action)) {
-+            let record = (declared.record.clone(), request.record.clone());
-+            if log.wrote.get(&record).is_some_and(|wrote_at| *wrote_at > seen_at) {
-+                return refused(RefusedFor::RecordMoved);
-+            }
-+        }
-         if let Some(entry) = log.answering(&key, &now)? {
-             let digest = params_digest(&request.record, &request.input)?;
-@@ -1491,10 +1497,4 @@ impl MoveMachine {
-             return Ok((entry.receipt(Mark::Replayed), decided_on));
+@@ -2030,15 +2030,15 @@ impl MoveMachine {
+             return refused(RefusedFor::NoKey);
          }
--        if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.action)) {
--            let record = (declared.record.clone(), request.record.clone());
--            if log.wrote.get(&record).is_some_and(|wrote_at| *wrote_at > seen_at) {
--                return refused(RefusedFor::RecordMoved);
--            }
+         let now = log.commit_time(txn.now());
+-        if let Some(reply) = Self::repeat_of(&log, request, &now)? {
+-            return Ok((reply, decided_on));
 -        }
+         if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.action)) {
+             let record = (declared.record.clone(), request.record.clone());
+             if log.wrote.get(&record).is_some_and(|wrote_at| *wrote_at > seen_at) {
+                 return refused(RefusedFor::RecordMoved);
+             }
+         }
++        if let Some(reply) = Self::repeat_of(&log, request, &now)? {
++            return Ok((reply, decided_on));
++        }
          self.commit_move(position, log, request, Cause::Request, None, txn)
      }
+ 

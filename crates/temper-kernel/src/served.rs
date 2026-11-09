@@ -24,11 +24,11 @@ use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_step::TransitionTable;
 
 use crate::commit::{MoveMachine, Serving};
-use crate::control::{ControlRequest, NodeHolds, is_control_actor, read_of_its_log, run_control};
+use crate::control::{NodeHolds, is_control_actor, read_of_its_log, run_control};
 use crate::overdue::{OverduePace, StatedOverdue};
 use crate::policy::MakesDoors;
-use crate::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
-use crate::start::{BundleUnreadable, ReadAnswer, StartFailure};
+use crate::scope::{AppScope, InputError, RunningScope, ScopeHandle, Scoped, ScopedMap};
+use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
 /// One app's bundle as a node holds it: its table, or why what its store holds is none, and what its moves run under.
@@ -147,6 +147,8 @@ pub struct ServedMachine {
     control_read: Option<Result<ReadAnswer, StartFailure>>,
     /// How its node keeps this actor's overdue timers to a pace.
     overdue: Option<OverduePace>,
+    /// The name it runs under is its app's control actor's.
+    is_control: bool,
 }
 
 impl ServedMachine {
@@ -158,6 +160,7 @@ impl ServedMachine {
             unreadable: None,
             control_read: None,
             overdue: None,
+            is_control: false,
         }
     }
 
@@ -175,6 +178,7 @@ impl ServedMachine {
             unreadable: None,
             control_read: None,
             overdue: None,
+            is_control: false,
         }
     }
 
@@ -191,6 +195,11 @@ impl ServedMachine {
 
 impl ActorMachine for ServedMachine {
     const STARTS_ON_ITS_FIRST_SNAPSHOT: bool = true;
+
+    fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
+        self.is_control = is_control_actor(Some(&running?));
+        Ok(())
+    }
 
     /// What its node was started with for this actor's app, over anything it was made knowing.
     fn serves(&mut self, bundle: Option<&HeldBundle>) {
@@ -243,18 +252,24 @@ impl ActorMachine for ServedMachine {
         }
     }
 
-    /// What a door says on an actor with no files is the moves' to say, as this actor's app's bundle has them. It has
-    /// no name to go by, so a control actor's request, which only its log can answer, goes to the actor. An app with no
-    /// bundle here has nothing to say, and nothing it is asked is any reason to claim.
+    /// What a door says on an actor with no files is its own to say, on no rows, as this actor's app's bundle has it. A
+    /// control actor answers what leaves nothing, a read of its pointer among it, and what tried to leave something goes
+    /// to the actor, which claims as ever. Any other actor is the moves', and what its moves can't read is no reason to
+    /// claim it. Neither is anything asked of an app with no bundle here, but for its control actor, which is how a
+    /// bundle gets deployed.
     fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
-        if ControlRequest::from_bytes(request).is_ok() {
-            return Ok(None);
+        if self.is_control {
+            let nothing = NodeHolds::nothing();
+            let mut stored = NothingStored { now_ms, wrote: false };
+            let reply = run_control(self.holds.as_ref().unwrap_or(&nothing), request, &mut stored)?;
+            return Ok((!stored.wrote).then_some(reply));
         }
         self.moves()?.told_on_nothing(request, now_ms)
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        if self.control_read.is_some() {
+        // An owner's read of a range is any actor's.
+        if self.control_read.is_some() && request.first() != Some(&b'G') {
             let nothing = NodeHolds::nothing();
             return run_control(self.holds.as_ref().unwrap_or(&nothing), request, txn);
         }
