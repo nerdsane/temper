@@ -48,3 +48,7 @@ scenario=a_quint_timer_fires_on_its_own seed=0 commit=f38459681d8a00000751fb2192
 A Quint app holds to what its text says, at a commit that takes its behaviour out: a Quint `<` reads as at most. The next commit but one puts it back.
 
 scenario=a_quint_app_does_what_its_text_says seed=1 commit=08f982056db071831b3539ad5ffbecb70b5f2720 assertion=transition 364: is_less on guards answered Applied { position: 13 }
+
+An app as a store holds it: the bytes of what the one loader made, read back through the IR's one decoder. At the commit below no stored bytes read as a bundle, so no actor of the app starts.
+
+scenario=a_stored_bundle_runs_what_the_loader_made seed=1 commit=da8626342c2f58e236d5aabd63cb814cb8650e16 assertion=the run committed 0 moves, and it should have at least 20: 0 answered as applied, 0 as replayed, 0 refused, 1268 not answered {"NeverRan(BudgetUsed)": 172, "NeverRan(NoConnection)": 185, "NeverRan(Refused(Fenced))": 65, "NeverRan(Refused(LoadFailed))": 499, "NeverRan(Refused(ShuttingDown))": 19, "Unknown(\"the connection broke\")": 65, "Unknown(\"this node stopped\")": 226, "the caller's node died": 37}
