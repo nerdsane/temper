@@ -432,10 +432,6 @@ impl MoveTable for Versions {
 /// The one machine a node runs, for a run of the two versions.
 pub type VersionsNode = MachineFrom<Versions>;
 
-/// How long a script waits for a deploy's answer, a little at a time.
-const DEPLOY_WAITS: usize = 240;
-const DEPLOY_WAIT_MS: u64 = 1_000;
-
 /// What a node's program finds of the two versions, as the IR's one encoder writes them: all of an app's bundles that a
 /// verdict lets it load.
 fn read_versions(_at: &str, _app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<u8>> {
@@ -982,9 +978,11 @@ impl<N: MakesMachine> World<N> {
         Ok(())
     }
 
-    /// The later version, deployed through the app's control actor as far as its answer. A route refuses a new version
-    /// until the evolution check lands, so this asks the actor as the route would. The verdict is what admission's tools
-    /// wrote of it, made beforehand and read as a store holds it.
+    /// The later version, deployed through the app's control actor as far as its commit. A route refuses a new version
+    /// until the evolution check lands, so this asks the actor as the route would. Its answer needs a barrier across this
+    /// run's nodes, which waits on `cluster-and-barrier`, so a script goes on from here by starting every node again, and
+    /// each start reads the pointer. The verdict is what admission's tools wrote of it, made beforehand and read as a store
+    /// holds it.
     pub fn deploys_the_later_version(&mut self, actors: &str) -> Result<(), Stop> {
         let control = format!("{actors}{CONTROL_ACTOR}");
         let person = Principal::verified(
@@ -1022,20 +1020,10 @@ impl<N: MakesMachine> World<N> {
             principal: person.clone(),
             key: "deploy-the-later-version".to_owned(),
         };
-        let ControlReply::Committed { position } = self.of_control(&control, &deploy)? else {
-            return Err("a deploy of an admitted version did not commit".into());
-        };
-        for _ in 0..DEPLOY_WAITS {
-            match self.of_control(&control, &ControlRequest::AnswerOf { deploy: position })? {
-                ControlReply::Answered { .. } => return Ok(()),
-                ControlReply::Waiting { .. } => {
-                    let up = self.up();
-                    self.sim.pass(DEPLOY_WAIT_MS, &up, &mut self.shell)?;
-                }
-                other => return Err(format!("a deploy's answer was asked for: {other:?}").into()),
-            }
+        match self.of_control(&control, &deploy)? {
+            ControlReply::Committed { .. } => Ok(()),
+            other => Err(format!("a deploy of an admitted version answered {other:?}").into()),
         }
-        Err("the deploy of the later version was never answered".into())
     }
 
     fn of_control(&mut self, control: &str, request: &ControlRequest) -> Result<ControlReply, Stop> {
