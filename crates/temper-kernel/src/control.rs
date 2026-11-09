@@ -26,10 +26,8 @@ use crate::{MachineError, Txn};
 /// What an app's control actor is called, under the app's prefix.
 pub const CONTROL_ACTOR: &str = "control";
 
-/// The first byte of every [`ControlRequest`], which tells it from every other request a machine takes.
-pub const CONTROL_REQUEST: u8 = b'c';
-
-/// What a caller, or the outside work of an admission, asks of an app's control actor.
+/// What a caller, or the outside work of an admission, asks of an app's control actor. Its form starts with `c`,
+/// which tells it from every other request a machine takes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ControlRequest {
     /// Journal a proposal of this bundle, built on this parent, and begin its admission.
@@ -57,7 +55,7 @@ pub enum ControlRequest {
 
 impl ControlRequest {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
-        let mut out = alloc::vec![CONTROL_REQUEST];
+        let mut out = alloc::vec![b'c'];
         match self {
             Self::Propose {
                 bundle,
@@ -102,9 +100,9 @@ impl ControlRequest {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let malformed = |reading| MachineError::from(InputError::Malformed { reading });
         let mut reader = Reader::over(bytes);
-        if reader.byte()? != CONTROL_REQUEST {
+        let b'c' = reader.byte()? else {
             return Err(malformed("a control request's kind"));
-        }
+        };
         let principal = |reader: &mut Reader<'_>| match read_value(reader) {
             Ok(Value::Principal(principal)) => Ok(principal),
             Ok(_) => Err(malformed("a control request's principal")),

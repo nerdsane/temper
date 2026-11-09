@@ -69,7 +69,7 @@ impl Load {
                 parent: bundle.clone(),
             },
             (Stage::Propose { bundle, .. }, ControlReply::Proposed { position }) => Stage::End {
-                bundle: *bundle,
+                bundle,
                 proposal: *position,
             },
             (
