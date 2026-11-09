@@ -243,7 +243,17 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `MoveMachine::handle`, `MoveMachine::claims_needed`, `Pending::copy_from`, and `ClaimedMove::heard`.
 - **Fixed:** in the commit before this entry. `claims::name_at_the_door` is the one place that says what the door calls an actor, and the route calls it. A granted move is held to either of an actor's two names, a claim and a copy of a message go by the name the actor's start was told, a message from an actor the door named goes to what the door would ask, and a conflict reads and names the record by its id.
 
-## 46. A bundle's repeated statements spent none of its budget
+## 46. A real caller's path made a second record of one id
+
+- **Scenario:** `a_path_names_the_record_it_moves` seed 1, by a real caller's path, and `a_move_names_a_record_of_its_actor` seed 1, by a raw move. Both are on the local branch `dev/dst-strength-held`, since they can only fail until this is fixed.
+- **Found at:** the second round of wrong changes in `docs/DST-STRENGTH.md`. Both still failed at 93e20fba, which is that branch with main merged in at c8c61c76. There the machine holds a granted move to its actor's names, and a move with no grant still isn't.
+- **Wrong:** S-COMMIT-04 says a record commits in the actor its id names, and a path's set is part of that name. With `Note('n1')` already made, `POST /apps/<id>/tdata/Elsewhere('n1')/App.write` answers `recorded` at `...-Elsewhere-n1`, and there are two notes `n1`. The route doesn't read its set against the action's record, and the machine doesn't read a move's record against its actor.
+- **Shown:** `a path naming a set no app declares made a second note n1`, and `a move naming a record of no actor here committed`.
+- **Not shown:** what a second record does to a read of the first, or to anything that reads across a set. No scenario on main asks this.
+- **Where:** our code, `crates/temper-api/src/lib.rs` and `crates/temper-kernel/src/commit.rs`.
+- **Fixed:** open. Which of the route and the machine reads it is more than a small change, so it's reported here and not fixed.
+
+## 47. A bundle's repeated statements spent none of its budget
 
 - **Scenario:** `a_request_is_weighed_before_it_is_read` seed 1.
 - **Found at:** 7740bb82, on a checkout not on main, with statements named by what they say.
@@ -251,7 +261,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** 1365ff13, on this unit's checkout until it lands: Cedar holds one, and each still weighs what it would.
 
-## 47. The machine a node hosts handed nobody its door
+## 48. The machine a node hosts handed nobody its door
 
 - **Scenario:** `no_statement_permits_no_move` seed 1, and every scenario that moves a record through `MachineFrom`.
 - **Found at:** 7740bb82, on a checkout not on main, once main's `PlatformMachine` wrapped the `MoveMachine` a host hands its door to.
