@@ -67,7 +67,7 @@ use crate::log::{
     Reader, commit_rows, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
     read_optional, read_position, read_value, write_follow_on, write_optional, write_value,
 };
-use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
+use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, UNREADABLE_REQUEST, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::policy::{Authority, PolicyAnswer, PolicyDoor, PolicyRequest};
 use crate::read::{AuthorizedRead, GuardRead, ReadAt, StoredRecord, UnderPolicy, guard_may_read};
@@ -2107,6 +2107,30 @@ fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
     })
 }
 
+/// What a request to an actor asks, once it reads.
+enum Asked {
+    Read(ReadRequest),
+    KernelMove(KernelMove),
+    Effect(EffectAsk),
+    /// A caller's write, and the position its If-Match names if it has one.
+    Write(MoveRequest, Option<u64>),
+}
+
+impl Asked {
+    fn of(request: &[u8]) -> Result<Self, MachineError> {
+        Ok(match request.first() {
+            Some(b'r') => Self::Read(ReadRequest::from_bytes(request)?),
+            Some(b'k') => Self::KernelMove(KernelMove::from_bytes(request)?),
+            Some(b'e') => Self::Effect(EffectAsk::from_bytes(request)?),
+            Some(b'c') => {
+                let asked = Conditional::from_bytes(request)?;
+                Self::Write(asked.request, asked.if_match)
+            }
+            _ => Self::Write(MoveRequest::from_bytes(request)?, None),
+        })
+    }
+}
+
 impl ActorMachine for MoveMachine {
     /// Loads the app's bundle, and reads this actor's own record through the read door, as the platform.
     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
@@ -2156,24 +2180,16 @@ impl ActorMachine for MoveMachine {
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        match request.first() {
-            Some(b'r') => self.run_read(&ReadRequest::from_bytes(request)?, txn),
-            Some(b'k') => {
-                let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
-                Ok(reply.to_bytes(None))
-            }
-            Some(b'e') => self.run_effect_ask(EffectAsk::from_bytes(request)?, txn),
-            Some(b'c') => {
-                let asked = Conditional::from_bytes(request)?;
+        let Ok(asked) = Asked::of(request) else {
+            return Ok(UNREADABLE_REQUEST.to_vec());
+        };
+        match asked {
+            Asked::Read(read) => self.run_read(&read, txn),
+            Asked::KernelMove(kernel) => Ok(self.run_kernel_move(kernel, txn)?.to_bytes(None)),
+            Asked::Effect(effect) => self.run_effect_ask(effect, txn),
+            Asked::Write(write, if_match) => {
                 let log = LogSoFar::read(self.table.app(), txn)?;
-                let (reply, decided_on) =
-                    self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
-                Ok(reply.to_bytes(decided_on))
-            }
-            _ => {
-                let asked = MoveRequest::from_bytes(request)?;
-                let log = LogSoFar::read(self.table.app(), txn)?;
-                let (reply, decided_on) = self.run_write(log.next_position, log, &asked, None, txn)?;
+                let (reply, decided_on) = self.run_write(log.next_position, log, &write, if_match, txn)?;
                 Ok(reply.to_bytes(decided_on))
             }
         }

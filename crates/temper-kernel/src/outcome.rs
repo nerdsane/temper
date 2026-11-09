@@ -92,6 +92,10 @@ pub enum ReadOutcome {
     },
 }
 
+/// What a machine replies to a request it can't read. It ran nothing and the store did nothing wrong, so its caller
+/// hears the runtime's failure and not the store's, which is all a handler's own failure says (S-COMMIT-02).
+pub(crate) const UNREADABLE_REQUEST: &[u8] = b"?";
+
 /// How a call to an actor ended, in the terms the kernel reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CallEnded<'a> {
@@ -113,6 +117,10 @@ pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
         position,
     };
     match ended {
+        CallEnded::Replied(UNREADABLE_REQUEST) => WriteOutcome::Failed {
+            code: FailureCode::Runtime,
+            reflects: reflects(None),
+        },
         CallEnded::Replied(reply) => match MoveReply::reflecting(reply) {
             Ok((MoveReply::Applied { position } | MoveReply::Replayed { position }, _)) => WriteOutcome::Committed {
                 receipt: Receipt {
