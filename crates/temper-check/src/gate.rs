@@ -240,7 +240,7 @@ fn judge_loaded(
     } else {
         rule_step(app)
     };
-    if judged.refused_at.is_some() || app.module_contracts.is_empty() {
+    if judged.refused_at.is_some() {
         return judged;
     }
     let judged = if app.module_contracts.is_empty() {
