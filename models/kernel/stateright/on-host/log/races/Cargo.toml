@@ -1,0 +1,10 @@
+[package]
+name = "log-races"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+stateright = "0.31.0"
+
+[profile.release]
+debug = false

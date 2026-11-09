@@ -19,7 +19,7 @@ use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::{App, Sentence};
 use temper_ir::schema::{InputRefusal, InputRefusalReason};
 use temper_ir::values::{Name, OpaqueId};
-use temper_step::interpret::printed::printed;
+use temper_step::interpret::printed_form::printed;
 use temper_step::rule_checks::Reads;
 
 use crate::commit::{MoveRequest, RefusedFor};
