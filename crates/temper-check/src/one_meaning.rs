@@ -143,6 +143,9 @@ pub fn values_of_the_move(
 /// Reads the formula on a move's values: its conditions in order, then what it leaves.
 fn read_on_values(over_terms: &OverTerms, tables: &Tables<Value>, one: &Move, id: Value) -> Result<Read, NotRead> {
     let side = &over_terms.side;
+    if side.went_past_a_limit() {
+        return Err(NotRead::NoAnswer);
+    }
     let assigned = values_of_the_move(over_terms, tables, one, id);
     let mut reader = Evaluator::new(side.terms(), side.definitions(), assigned);
     for condition in side.conditions() {
