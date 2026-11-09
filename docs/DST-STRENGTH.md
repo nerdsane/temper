@@ -428,3 +428,417 @@ Each row is one wrong change in a scratch tree. "Before" is the scenario as it f
 | No fault goes for a recovering node (`Plant::OwnRecoverySpared`) | scenario's options | caught | caught by both, 8/8: under the floor for nodes killed in recovery |
 | Faults off through recovery (`Plant::FaultsOffThroughRecovery`) | scenario's options | caught | caught by both, 8/8: the same floor |
 | Faults off once a node has died (`Plant::FaultsOffOnceANodeDied`) | scenario's options | caught | caught by both, 8/8: the simulator's watch |
+
+## The second round
+
+Sesh, 9 November: a second round, on the code the first didn't reach. That is the Cedar door, verifying a caller, the read door, platform moves and the vault, `temper-step`'s value side and the pinned runtime, and then an app's control actor, what a node serves and how a Quint app reaches the step. The form is the first round's: each row is one wrong change in a scratch copy, and one that passes is a gap in the scenarios and not a bug.
+
+Wrong changes tried: 364. Passed every scenario before: 192, of the 361 that ran before. Still passing now: 21, each with its reason in its row. Three more were wrong changes to the code this round wrote for finding 35, so they have no before. Of those, one still passes.
+
+- **Before** is the scenarios on main before this round's own came in. The Cedar door, a caller, the read door, platform moves and the vault ran at d0f93e0f. The value side, the runtime, the control actor and what a node serves ran at d472cec5, which is 29baab93 and the two fixes this round had landed by then. The Quint path and the host ran at 5cc17195, and the Quint operators written with signs at 73522436, so a row names only what stood when it ran, and no row's Before names a scenario of this round. A wrong change ran on six seeds of the scenarios nearest its code, two of the others that claim that code, and one of every other scenario but `crash_between_every_pair_of_writes` and `plant_faults_off_before_restart_is_caught`, which are the two slowest. So **passed** is on fewer seeds than the first round's, and a rare catch could be missed. `5/6` is how many of the seeds tried failed.
+- **Now** is what this round's new scenarios catch, on six seeds. The new scenarios are named under "What came of it". A row caught before was not run again.
+- `platform_names_stay_out_of_tenant_reach` failed on the clean copy at d0f93e0f, on a bundle's route, so the sweeps left it out. It passes at 73522436, so it ran then, on one seed, against each row in the last column that still passes, and caught none. It was not run against the rest.
+- Every wrong change here sits behind a switch read at run time, in one throwaway copy built once, which is how this many could run. With every switch off, three scenarios gave the same trace hash as the clean build.
+- A row marked argued was reasoned from the code and not shown by a run.
+
+This table is kept by hand from the runs. No gate reads it.
+
+| Wrong change | Code | Before | Now |
+|---|---|---|---|
+| permit and forbid swapped | `temper-policy` | caught by `record_fields_named_like_the_request` 6/6, `input_keys_named_like_the_request` 6/6 |  |
+| forbids dropped from the set | `temper-policy` | caught by `record_fields_named_like_the_request` 6/6, `input_keys_named_like_the_request` 6/6 |  |
+| permit condition dropped | `temper-policy` | caught by `record_fields_named_like_the_request` 6/6, `input_keys_named_like_the_request` 6/6 |  |
+| forbid condition dropped | `temper-policy` | caught by `erroring_statement_is_never_skipped` 6/6, `engine_error_on_a_fire_is_journaled` 6/6 |  |
+| forbid condition read as false | `temper-policy` | caught by `record_fields_named_like_the_request` 6/6, `input_keys_named_like_the_request` 6/6 |  |
+| permit by read condition read as true | `temper-policy` | caught by `reads_and_guards_go_through_the_door` 6/6 |  |
+| forbid of a kind never holds | `temper-policy` | caught by `a_kind_on_the_list_is_read_and_no_other` 6/6, `a_forged_claim_changes_nothing` 6/6 |  |
+| forbid of a kind misses an unknown kind | `temper-step` cedar_form | caught by `a_kind_on_the_list_is_read_and_no_other` 6/6, `a_forged_claim_changes_nothing` 6/6 |  |
+| forbid of a kind holds only for an unknown kind | `temper-step` cedar_form | caught by `a_kind_on_the_list_is_read_and_no_other` 6/6, `the_cap_and_the_forbid_through_the_real_door` 6/6 |  |
+| forbid of a kind holds for any agent | `temper-policy` | caught by `a_kind_on_the_list_is_read_and_no_other` 6/6, `a_forged_claim_changes_nothing` 6/6 |  |
+| forbid of a kind drops its condition | `temper-policy` | caught by `a_kind_on_the_list_is_read_and_no_other` 6/6, `the_cap_and_the_forbid_through_the_real_door` 6/6 |  |
+| permit of a kind is any agent | `temper-policy` | caught by `the_cap_and_the_forbid_through_the_real_door` 6/6 |  |
+| agent of no kind is in nothing | `temper-policy` | caught by `a_kind_on_the_list_is_read_and_no_other` 6/6, `a_forged_claim_changes_nothing` 6/6 |  |
+| a kind in a condition passes an unknown kind | `temper-policy` | caught by `a_kind_on_the_list_is_read_and_no_other` 6/6, `a_forged_claim_changes_nothing` 6/6 |  |
+| owner mark ignored | `temper-policy` | **passed** | closed, caught by `a_grant_gives_only_what_it_names` 6/6 |
+| everyone is an owner | `temper-policy` | **passed** | closed, caught by `a_grant_gives_only_what_it_names` 6/6 |
+| the approver is an owner | `temper-kernel/policy.rs` | **passed** | closed, caught by `a_grant_gives_only_what_it_names` 6/6 |
+| a role counts as a group of its name | `temper-policy` | **passed** | closed, caught by `a_grant_gives_only_what_it_names` 6/6 |
+| a group counts as a role of its name | `temper-policy` | **passed** | closed, caught by `a_grant_gives_only_what_it_names` 6/6 |
+| an agent holds its person's grants | `temper-kernel/policy.rs` | **passed** | closed, caught by `a_grant_gives_only_what_it_names` 6/6 |
+| every grant is everyone's | `temper-kernel/policy.rs` | caught by `record_fields_named_like_the_request` 6/6, `input_keys_named_like_the_request` 6/6 |  |
+| an imported app is any app | `temper-policy` | **passed** | closed, caught by `a_grant_gives_only_what_it_names` 6/6 |
+| a statement of no import applies to anyone | `temper-policy` | **passed** | closed, caught by `a_grant_gives_only_what_it_names` 6/6 |
+| a read of named fields lets every field | `temper-policy` | caught by `reads_and_guards_go_through_the_door` 6/6 |  |
+| a read of every field leaves out the stamps | `temper-policy` | caught by `reads_and_guards_go_through_the_door` 6/6 |  |
+| a read statement covers that field of any record | `temper-policy` | caught by `reads_and_guards_go_through_the_door` 6/6 |  |
+| a statement covers every action | `temper-policy` | caught by `record_fields_named_like_the_request` 6/6, `input_keys_named_like_the_request` 6/6 |  |
+| a group statement holds for anyone | `temper-policy` | caught by `record_fields_named_like_the_request` 6/6, `input_keys_named_like_the_request` 6/6 |  |
+| a role statement holds for anyone | `temper-policy` | caught by `record_fields_named_like_the_request` 6/6, `input_keys_named_like_the_request` 6/6 |  |
+| an owners statement holds for any person | `temper-policy` | **passed** | closed, caught by `a_grant_gives_only_what_it_names` 6/6 |
+| an app reads as a person | `temper-policy` | caught by `record_fields_named_like_the_request` 6/6, `input_keys_named_like_the_request` 6/6 |  |
+| an agent reads as a person | `temper-policy` | caught by `record_fields_named_like_the_request` 6/6, `input_keys_named_like_the_request` 6/6 |  |
+| anonymous reads as a person | `temper-policy` | caught by `record_fields_named_like_the_request` 6/6, `input_keys_named_like_the_request` 6/6 |  |
+| the platform reads as an app | `temper-policy` | caught by `record_fields_named_like_the_request` 6/6, `input_keys_named_like_the_request` 6/6 |  |
+| not dropped from a condition | `temper-policy` | caught by `record_fields_named_like_the_request` 6/6, `input_keys_named_like_the_request` 6/6 |  |
+| a caller's kind in a condition always holds | `temper-policy` | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| a caller's kind in a condition is always a person | `temper-policy` | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| less is less or equal in a condition | `temper-policy` | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| less or equal is less in a condition | `temper-policy` | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| greater is greater or equal in a condition | `temper-policy` | caught by `a_condition_with_no_form_is_never_dropped` 6/6 |  |
+| greater or equal is greater in a condition | `temper-policy` | caught by `a_forged_claim_changes_nothing` 6/6 |  |
+| not equal is equal in a condition | `temper-policy` | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| add subtracts in a condition | `temper-policy` | caught by `erroring_statement_is_never_skipped` 6/6 |  |
+| subtract adds in a condition | `temper-policy` | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| multiply adds in a condition | `temper-policy` | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| contains reads the other way | `temper-policy` | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| subset reads the other way | `temper-step` cedar_form | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| implies loses its not | `temper-step` cedar_form | caught by `a_condition_with_no_form_is_never_dropped` 6/6 |  |
+| if and only if reads as not equal | `temper-step` cedar_form | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| time plus subtracts in a condition | `temper-step` cedar_form | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| negate dropped from a condition | `temper-policy` | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| if's branches swapped | `temper-policy` | caught by `a_condition_with_no_form_is_never_dropped` 6/6 |  |
+| and reads as or | `temper-policy` | caught by `a_condition_with_no_form_is_never_dropped` 6/6 |  |
+| or reads as and | `temper-policy` | caught by `a_condition_with_no_form_is_never_dropped` 6/6 |  |
+| a many keeps only its first two | `temper-policy` | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| empty and is false | `temper-step` cedar_form | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| empty or is true | `temper-step` cedar_form | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| a list in a condition counts from one | `temper-step` cedar_form | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| a sum's value loses its payload | `temper-policy` | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| a variant in a condition loses its payload | `temper-step` cedar_form | caught by `a_condition_with_no_form_is_never_dropped` 6/6 |  |
+| a record's stamps read swapped | `temper-step` cedar_form | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| a record's field reads the input | `temper-step` cedar_form | caught by `record_fields_named_like_the_request` 6/6 |  |
+| an input reads the record | `temper-step` cedar_form | caught by `input_keys_named_like_the_request` 6/6 |  |
+| acting for reads as the caller's id | `temper-policy` | caught by `record_fields_named_like_the_request` 6/6 |  |
+| an agent's person reads as the agent | `temper-policy` | **passed** | closed, caught by `acting_for_is_the_person_behind_the_move` 6/6 |
+| no person is a user | `temper-policy` | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| cause read as a request | `temper-policy` | caught by `cause_is_in_every_request` 6/6 |  |
+| the door's time left out | `temper-policy` | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| the door's time frozen at zero | `temper-policy` | **passed** | closed, caught by `a_read_is_decided_for_who_asks` 6/6 |
+| an error beside a permit permits | `temper-policy` | caught by `erroring_statement_is_never_skipped` 6/6 |  |
+| work counts values alone | `temper-policy` | **passed** | closed, caught by `a_request_is_weighed_before_it_is_read` 6/6 |
+| a read's work is one field's | `temper-policy` | **passed** | closed, caught by `a_request_is_weighed_before_it_is_read` 6/6 |
+| the budget not read | `temper-policy` | caught by `exhausted_budget_is_an_engine_error` 6/6 |  |
+| the work ceiling not read | `temper-policy` | **passed** | closed, caught by `a_request_is_weighed_before_it_is_read` 6/6 |
+| the input not counted | `temper-policy` | caught by `exhausted_budget_is_an_engine_error` 6/6 |  |
+| a record's fields not counted | `temper-policy` | **passed** | closed, caught by `a_request_is_weighed_before_it_is_read` 6/6 |
+| a number past 64 bits reads as zero | `temper-policy` | caught by `erroring_statement_is_never_skipped` 6/6 |  |
+| a negative number loses its sign | `temper-policy` | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| a resource in the policy has no type's name | `temper-policy` | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| a blob's size reads as zero | `temper-policy` | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| a user's id value reads as another type | `temper-policy` | caught by `record_fields_named_like_the_request` 6/6 |  |
+| a principal value reads as a person | `temper-policy` | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| cause of a read part: a stamp field of input | `temper-step` cedar_form | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| signature not checked | `temper-kernel/presentation.rs` | caught by `verification_answers_three_ways` 6/6 |  |
+| signature over the claims alone | `temper-kernel/presentation.rs` | caught by `two_principals_forge_nothing` 6/6 |  |
+| expired accepted | `temper-kernel/presentation.rs` | caught by `verification_answers_three_ways` 6/6 |  |
+| good through its last second | `temper-kernel/presentation.rs` | caught by `verification_answers_three_ways` 4/6 |  |
+| a credential with no exp never expires | `temper-kernel/presentation.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| any algorithm its header names | `temper-kernel/presentation.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| no algorithm named is taken | `temper-kernel/presentation.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| key id not read: the first key | `temper-kernel/presentation.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| key id not read: any key that verifies | `temper-kernel/presentation.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| a key's curve not read | `temper-kernel/presentation.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| a claim that comes twice is taken | `temper-kernel/presentation.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| base64 written more than one way | `temper-kernel/presentation.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| more than three pieces taken | `temper-kernel/presentation.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| any scheme taken | `temper-kernel/presentation.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| a credential of any size read | `temper-kernel/presentation.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| a blank subject taken | `temper-kernel/presentation.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| a blank audience taken | `temper-kernel/presentation.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| text after the object taken | `temper-kernel/presentation.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| two authorizations: the first read | `temper-kernel/caller.rs` | caught by `a_credential_acts_only_in_its_tenant` 6/6 |  |
+| tenant headers that disagree taken | `temper-kernel/caller.rs` | caught by `a_credential_acts_only_in_its_tenant` 6/6 |  |
+| a credential under another tenant's route taken | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| a body naming another tenant taken | `temper-kernel/caller.rs` | caught by `a_credential_acts_only_in_its_tenant` 6/6 |  |
+| a header naming another tenant taken | `temper-kernel/caller.rs` | caught by `a_credential_acts_only_in_its_tenant` 6/6 |  |
+| the platform may name a tenant | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| the platform may call under a route | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| anonymous takes the tenant it names | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| anonymous under no route is refused as naming | `temper-kernel/caller.rs` | caught by `a_credential_acts_only_in_its_tenant` 6/6 |  |
+| anonymous may name another tenant | `temper-kernel/caller.rs` | caught by `a_credential_acts_only_in_its_tenant` 6/6 |  |
+| bound to one app is good at any | `temper-kernel/caller.rs` | caught by `a_credential_acts_only_in_its_tenant` 6/6 |  |
+| revoked taken | `temper-kernel/caller.rs` | caught by `verification_answers_three_ways` 6/6 |  |
+| erased id still given | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| an erased count not followed | `temper-kernel/caller.rs` | **passed** | The door still walks erased ids one at a time and reaches the same id. It only asks more. **still passes**, 6 seeds |
+| a kind off the list read | `temper-kernel/caller.rs` | caught by `kinds_come_from_the_binding_alone` 6/6 |  |
+| a kind read by its start | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| a person reads a kind | `temper-kernel/caller.rs` | caught by `a_kind_on_the_list_is_read_and_no_other` 2/2 |  |
+| no mark yields a person | `temper-kernel/caller.rs` | caught by `marks_say_what_a_binding_yields` 6/6 |  |
+| a client id ignored | `temper-kernel/caller.rs` | caught by `two_principals_forge_nothing` 6/6 |  |
+| an agent's id ignores its program | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| an agent's id ignores its issuer | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| a person's id ignores its issuer | `temper-kernel/caller.rs` | caught by `principal_ids_are_opaque` 6/6 |  |
+| a person's id ignores its subject | `temper-kernel/caller.rs` | caught by `principal_ids_are_opaque` 6/6 |  |
+| a person's id ignores its erasures | `temper-kernel/caller.rs` | caught by `an_erased_person_comes_back_new` 6/6 |  |
+| ids are alike in every tenant | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| a user's key ignores the user | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| a person and an agent of one name share an id | `temper-kernel/caller.rs` | **passed** | A person's framing and an agent's differ in what they hold, so no two share a digest even under one word. **still passes**, 6 seeds |
+| the subject sealed with no sealing | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| the positions read are lost | `temper-kernel/caller.rs` | caught by `two_principals_forge_nothing` 6/6 |  |
+| each log's read keeps its first | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| the door takes a forbid for a permit | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| the door ignores the action | `temper-kernel/caller.rs` | caught by `policy_sees_the_kind` 6/6 |  |
+| the door ignores the kind | `temper-kernel/caller.rs` | caught by `policy_sees_the_kind` 6/6 |  |
+| the door takes a read statement for a move | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| the door reads any agent for a kind | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| the door lets the platform in by a group | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| the door reads any caller for an import | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| a move's naming not read again | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| the door holds no permit check | `temper-kernel/caller.rs` | caught by `policy_sees_the_kind` 6/6 |  |
+| a gone binding reads as unavailable | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| a gone standing reads as unavailable | `temper-kernel/caller.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| an outage reads as an unknown issuer | `temper-kernel/caller.rs` | caught by `verification_answers_three_ways` 6/6 |  |
+| the platform's issuer comes before a claim | `temper-kernel/platform.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| the platform's issuer reads under any issuer | `temper-kernel/platform.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| no field readable is found | `temper-kernel/read.rs` | caught by `reads_and_guards_go_through_the_door` 6/6 |  |
+| a withheld field returned | `temper-kernel/read.rs` | caught by `reads_and_guards_go_through_the_door` 6/6 |  |
+| an engine error on a read gives every field | `temper-kernel/read.rs` | **passed** | closed, caught by `a_request_is_weighed_before_it_is_read` 6/6 |
+| an engine error on a read says refused | `temper-kernel/read.rs` | **passed** | closed, caught by `a_request_is_weighed_before_it_is_read` 6/6 |
+| an engine error on a read reads as absent | `temper-kernel/outcome.rs` | **passed** | closed, caught by `a_request_is_weighed_before_it_is_read` 6/6 |
+| a guard's field not checked | `temper-kernel/read.rs` | **passed** | closed, caught by `a_read_is_decided_for_who_asks` 6/6 |
+| a guard's first row alone asked | `temper-kernel/read.rs` | **passed** | closed, caught by `a_read_is_decided_for_who_asks` 6/6 |
+| a guard's first link alone asked | `temper-kernel/read.rs` | **passed** | closed, caught by `a_read_is_decided_for_who_asks` 6/6 |
+| a guard's refused read passes | `temper-kernel/read.rs` | caught by `reads_and_guards_go_through_the_door` 6/6 |  |
+| a guard's undecided read passes | `temper-kernel/read.rs` | **passed** | closed, caught by `a_read_is_decided_for_who_asks` 6/6 |
+| a guard's undecided read says refused | `temper-kernel/commit.rs` | **passed** | closed, caught by `a_read_is_decided_for_who_asks` 6/6 |
+| a guard's read not asked | `temper-kernel/commit.rs` | caught by `reads_and_guards_go_through_the_door` 6/6 |  |
+| a guard's read asks of its own record too | `temper-kernel/commit.rs` | **passed** | closed, caught by `a_read_is_decided_for_who_asks` 6/6 |
+| a guard's read leaves out its own type | `temper-kernel/commit.rs` | **passed** | closed, caught by `a_read_is_decided_for_who_asks` 6/6 |
+| a guard's read asked as a request | `temper-kernel/commit.rs` | **passed** | closed, caught by `a_read_is_decided_for_who_asks` 6/6 |
+| a read asked as the platform | `temper-kernel/commit.rs` | caught by `reads_and_guards_go_through_the_door` 6/6 |  |
+| a read's cause is a fire | `temper-kernel/commit.rs` | **passed** | closed, caught by `a_read_is_decided_for_who_asks` 6/6 |
+| a read's time frozen | `temper-kernel/commit.rs` | **passed** | closed, caught by `a_read_is_decided_for_who_asks` 6/6 |
+| a read's caller loses its person | `temper-kernel/policy.rs` | **passed** | closed, caught by `a_read_is_decided_for_who_asks` 6/6 |
+| a read's caller loses its kind | `temper-kernel/outcome.rs` | **passed** | closed, caught by `a_read_is_decided_for_who_asks` 6/6 |
+| a read's agent loses its agent kind | `temper-kernel/policy.rs` | **passed** | closed, caught by `a_read_is_decided_for_who_asks` 6/6 |
+| a read holds no grants | `temper-kernel/policy.rs` | caught by `reads_and_guards_go_through_the_door` 2/2 |  |
+| a read of a record type finds any type | `temper-kernel/commit.rs` | caught by `a_read_finds_only_the_record_it_names` 2/2 |  |
+| a read model row written | `temper-kernel/read_models.rs` | caught by `a_fire_is_one_append_of_the_whole_move` 6/6 |  |
+| a move's own read of its first move's fields | `temper-kernel/policy.rs` | **passed** | closed, caught by `a_request_is_weighed_before_it_is_read` 6/6 |
+| a first move's resource holds nothing | `temper-kernel/policy.rs` | **passed** | closed, caught by `a_condition_decides_what_it_says` 6/6 |
+| a user's vault key reads as the app's | `temper-kernel/platform.rs` | caught by `platform_facts_live_in_their_logs` 6/6 |  |
+| a vault read falls back to the app's | `temper-kernel/platform.rs` | caught by `platform_facts_live_in_their_logs` 6/6 |  |
+| a vault read finds any sealed name | `temper-kernel/platform.rs` | caught by `platform_facts_live_in_their_logs` 6/6 |  |
+| a vault key of any app | `temper-kernel/platform.rs` | caught by `platform_facts_live_in_their_logs` 6/6 |  |
+| a vault of a retired app still reads | `temper-kernel/platform.rs` | caught by `a_deleted_app_is_gone_for_good` 6/6 |  |
+| a vault handle of any text | `temper-kernel/platform.rs` | caught by `caller_text_moves_no_key` 6/6 |  |
+| an agent records a vault entry | `temper-kernel/platform.rs` | caught by `every_row_of_the_table_is_held` 6/6 |  |
+| a person records a vault entry | `temper-kernel/platform.rs` | caught by `every_row_of_the_table_is_held` 6/6 |  |
+| a person records an identity | `temper-kernel/platform.rs` | caught by `every_row_of_the_table_is_held` 6/6 |  |
+| a person reads a pair's issuer | `temper-kernel/platform.rs` | **passed** | closed, caught by `a_binding_keeps_what_it_was_bound_with` 6/6 |
+| a binding may name a dead or unknown app | `temper-kernel/platform.rs` | **passed** | closed, caught by `a_binding_keeps_what_it_was_bound_with` 6/6 |
+| a pair bound to one app may change apps | `temper-kernel/platform.rs` | **passed** | closed, caught by `a_binding_keeps_what_it_was_bound_with` 6/6 |
+| a caller verified elsewhere stands here | `temper-kernel/platform.rs` | caught by `every_row_of_the_table_is_held` 6/6 |  |
+| a pair's marks read from the principal alone | `temper-kernel/platform.rs` | caught by `every_row_of_the_table_is_held` 6/6 |  |
+| the platform stands under a pair | `temper-kernel/platform.rs` | caught by `every_row_of_the_table_is_held` 6/6 |  |
+| a binding's claim position not kept | `temper-kernel/platform.rs` | caught by `one_request_delivered_twice_is_one_move` 6/6 |  |
+| a tenant's id reused in a claim of another | `temper-kernel/platform.rs` | caught by `platform_facts_live_in_their_logs` 6/6 |  |
+| a pair claimed twice | `temper-kernel/platform.rs` | caught by `platform_facts_live_in_their_logs` 6/6 |  |
+| a claim of a gone tenant still resolves | `temper-kernel/platform.rs` | caught by `two_principals_forge_nothing` 2/2 |  |
+| a rotation drops the binding's list | `temper-kernel/platform.rs` | **passed** | closed, caught by `a_binding_keeps_what_it_was_bound_with` 6/6 |
+| a rotation adds a mark | `temper-kernel/platform.rs` | **passed** | closed, caught by `a_binding_keeps_what_it_was_bound_with` 6/6 |
+| a rotation drops a binding's app | `temper-kernel/platform.rs` | **passed** | closed, caught by `a_binding_keeps_what_it_was_bound_with` 6/6 |
+| an identity read after erasure | `temper-kernel/platform.rs` | caught by `a_platform_move_takes_only_what_it_says` 6/6 |  |
+| an erased identity revoked | `temper-kernel/platform.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| standing reads no revocation | `temper-kernel/platform.rs` | caught by `verification_answers_three_ways` 2/2 |  |
+| standing reads no erasure | `temper-kernel/platform.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| standing reads a count of none | `temper-kernel/platform.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| a person erases anyone in a generation | `temper-kernel/platform.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| an erasure counts from none each time | `temper-kernel/platform.rs` | **passed** | closed, caught by `a_credential_is_read_one_way` 6/6 |
+| a delete of an app destroys no vault | `temper-kernel/platform.rs` | caught by `a_platform_fact_is_recorded_once` 6/6 |  |
+| one owner's name blocks a rename of the owner's own | `temper-kernel/platform.rs` | caught by `readable_names_are_per_owner` 6/6 |  |
+| a repeat answers another caller's receipt | `temper-kernel/platform.rs` | caught by `one_request_delivered_twice_is_one_move` 6/6 |  |
+| a time between runs one way only | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| union is intersection | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| intersection is union | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| difference the other way | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| subset the other way | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| contains always | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| size one more | `temper-step` values | caught by `a_rule_refuses_what_would_break_it` 6/6 |  |
+| length one more | `temper-step` values | caught by `fixture_readings_match_the_key` 2/2 |  |
+| head is the last | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| tail drops the last | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| append goes first | `temper-step` values | caught by `fixture_readings_match_the_key` 2/2 |  |
+| concat the other way | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| at counts from one | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| at reads a negative as its size | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| has key always | `temper-step` values | caught by `a_repeat_must_ask_what_its_first_asked` 6/6 |  |
+| put keeps the old | `temper-step` values | caught by `a_repeat_must_ask_what_its_first_asked` 6/6 |  |
+| with changes nothing | `temper-step` values | caught by `a_repeat_must_ask_what_its_first_asked` 6/6 |  |
+| for all is exists | `temper-step` values | caught by `a_repeat_must_ask_what_its_first_asked` 6/6 |  |
+| exists is for all | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| filter keeps what fails | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| fold runs backwards | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| transform of a list as a set | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| a payload of any variant | `temper-step` values | **passed** | Only a match reads a payload, once it has checked the variant, so nothing here reaches another's. **still passes**, 6 seeds |
+| is variant reads the payload's | `temper-step` values | caught by `a_move_is_refused_by_what_its_app_declares` 6/6 |  |
+| id of keeps the old record | `temper-step` values | caught by `a_repeat_must_ask_what_its_first_asked` 6/6 |  |
+| a caller's kind always holds in a guard | `temper-step` values | caught by `a_guard_reads_an_agents_kind` 2/2 |  |
+| an agent's kind always holds in a guard | `temper-step` values | caught by `a_guard_reads_an_agents_kind` 2/2 |  |
+| the cause always holds in a guard | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| acting for is the caller's own id | `temper-step` values | caught by `a_commit_holds_each_follow_on_as_declared` 6/6 |  |
+| person of no person is the id | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| format takes too many values | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| format drops the text between | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| a digest of nothing | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| a move's work not limited | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| milliseconds go below zero | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| a number and a count compare | `temper-step` values | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| divide by zero gives zero | `temper-step` values | caught by `effect_that_cannot_apply_is_refused_by_name` 1/1 |  |
+| a child's id takes no length | `temper-step` values | caught by `a_repeat_must_ask_what_its_first_asked` 6/6 |  |
+| a quotient takes its dividend's sign | `temper-step` integers | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| a remainder takes its divisor's sign | `temper-step` integers | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| a product ignores signs | `temper-step` integers | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| adding two signs takes the first's | `temper-step` integers | caught by `a_rule_refuses_what_would_break_it` 6/6 |  |
+| a carry lost | `temper-step` integers | caught by `a_commit_holds_each_follow_on_as_declared` 6/6 |  |
+| a borrow lost | `temper-step` integers | **passed** | closed, caught by `a_guard_means_what_it_says` 6/6 |
+| negate of zero is negative | `temper-step` integers | caught by `a_time_off_the_calendar_is_no_effects_fault` 6/6 |  |
+| a magnitude compared by bytes alone | `temper-step` integers | caught by `a_rule_refuses_what_would_break_it` 3/6 |  |
+| subtract is add | `temper-step` integers | caught by `a_rule_refuses_what_would_break_it` 6/6 |  |
+| a lease read by the wall clock alone | `vendor/temperd` | caught by `seed_replays_to_an_identical_trace` 1/2 |  |
+| a lease read by the steady clock alone | `vendor/temperd` | caught by `seed_replays_to_an_identical_trace` 2/2 |  |
+| a draining holder handles | `vendor/temperd` | **passed** | Argued, not shown: the storage side asks too, and refuses a closing actor. **still passes**, 6 seeds |
+| an unrestored holder handles | `vendor/temperd` | **passed** | Argued, not shown: the storage side asks too, and an unrestored actor is not active there. **still passes**, 6 seeds |
+| another's lease passes the check | `vendor/temperd` | **passed** | Argued, not shown: the owner record is read next, and it names the holder. **still passes**, 6 seeds |
+| a revoked lease passes the check | `vendor/temperd` | caught by `kit_barrier_tells_adopted_or_cannot_reply` 2/2 |  |
+| a holder's recheck takes any owner | `vendor/temperd` | caught by `kit_start_hook_finds_its_holder_replaced` 2/2 |  |
+| the check before a reply takes any owner | `vendor/temperd` | caught by `seed_replays_to_an_identical_trace` 2/2 |  |
+| an actor closes with files unstored | `vendor/temperd` | **passed** | Open. No scenario holds what a close leaves unsent. No answered write depends on it, since a reply waits for its file. **still passes**, 6 seeds |
+| an actor finishes closing with its last file unstored | `vendor/temperd` | **passed** | Open, as above. **still passes**, 6 seeds |
+| a local file reused after another's epoch | `vendor/temperd` | caught by `rare_steps_are_judged` 2/2 |  |
+| what is durable said one file ahead | `vendor/temperd` | caught by `seed_replays_to_an_identical_trace` 2/2 |  |
+| a wake before its minute | `vendor/temperd` | **passed** | Argued, not shown: a wake only loads the actor, and the kernel fires nothing before it is due. **still passes**, 6 seeds |
+| wakes back off for nothing | `vendor/temperd` | **passed** | Open. It only changes how often the scan asks, and nothing holds that. **still passes**, 6 seeds |
+| a scan wakes without limit | `vendor/temperd` | **passed** | Open. It only changes how many wakes a scan sends, and nothing holds that. **still passes**, 6 seeds |
+| a live scanner taken from | `vendor/temperd` | **passed** | Open. Two scanners send more wakes, and nothing holds that. **still passes**, 6 seeds |
+| a renewal past its time taken | `vendor/temperd` | **passed** | Argued, not shown: it falls through to the check below, which stops the process, so it fails closed. **still passes**, 6 seeds |
+| the platform may propose and deploy | `temper-kernel/control.rs` | caught by `a_deploy_on_an_old_base_is_a_conflict` 6/6 |  |
+| an app may propose and deploy | `temper-kernel/control.rs` | **passed** | closed, caught by `an_admission_ends_once_by_its_verdict` 6/6 |
+| a repeat of a proposal is a new one | `temper-kernel/control.rs` | **passed** | closed, caught by `a_key_on_the_control_actor_answers_only_its_move` 6/6 |
+| a repeat of a deploy is a new one | `temper-kernel/control.rs` | **passed** | closed, caught by `a_key_on_the_control_actor_answers_only_its_move` 6/6 |
+| an admission ends again | `temper-kernel/control.rs` | **passed** | closed, caught by `an_admission_ends_once_by_its_verdict` 6/6 |
+| a verdict on another bundle admits | `temper-kernel/control.rs` | **passed** | `decide_load` refuses it too, in another sentence. The outcome is the same. **still passes**, 6 seeds |
+| a verdict that refuses admits | `temper-kernel/control.rs` | caught by `a_refused_admission_moves_no_pointer` 6/6 |  |
+| what is no verdict admits | `temper-kernel/control.rs` | caught by `a_refused_admission_moves_no_pointer` 6/6 |  |
+| a verdict of another release admits | `temper-kernel/control.rs` | **passed** | closed, caught by `an_admission_ends_once_by_its_verdict` 6/6 |
+| a proposal still running deploys | `temper-kernel/control.rs` | caught by `a_deploy_on_an_old_base_is_a_conflict` 6/6 |  |
+| a proposal ended unknown deploys | `temper-kernel/control.rs` | caught by `a_start_with_no_end_ends_unknown` 6/6 |  |
+| a refused proposal deploys | `temper-kernel/control.rs` | caught by `a_refused_admission_moves_no_pointer` 6/6 |  |
+| what is not compiled deploys | `temper-kernel/control.rs` | caught by `a_deploy_on_an_old_base_is_a_conflict` 6/6 |  |
+| a node with nothing compiled deploys anything | `temper-kernel/control.rs` | **passed** | closed, caught by `a_node_with_no_bundle_serves_only_the_control_actor` 6/6 |
+| an old base deploys | `temper-kernel/control.rs` | caught by `a_deploy_on_an_old_base_is_a_conflict` 6/6 |  |
+| a conflict names them the other way | `temper-kernel/control.rs` | caught by `a_deploy_on_an_old_base_is_a_conflict` 6/6 |  |
+| the head is the first move | `temper-kernel/control.rs` | caught by `a_deploy_on_an_old_base_is_a_conflict` 6/6 |  |
+| the head's position is lost | `temper-kernel/control.rs` | caught by `the_pointer_moves_from_its_head_under_faults` 6/6 |  |
+| what no deploy moved names nothing | `temper-kernel/control.rs` | caught by `a_refused_admission_moves_no_pointer` 6/6 |  |
+| a start with no end stays running | `temper-kernel/control.rs` | caught by `a_start_with_no_end_ends_unknown` 6/6 |  |
+| a refused end reads admitted | `temper-kernel/control.rs` | caught by `a_refused_admission_moves_no_pointer` 6/6 |  |
+| proposals are not told apart | `temper-kernel/control.rs` | caught by `a_refused_admission_moves_no_pointer` 6/6 |  |
+| any position is a deploy waiting | `temper-kernel/control.rs` | caught by `a_deploy_on_an_old_base_is_a_conflict` 6/6 |  |
+| a deploy is answered with no barrier | `temper-kernel/control.rs` | caught by `a_deploy_on_an_old_base_is_a_conflict` 6/6 |  |
+| a move's parent stored as its bundle | `temper-kernel/control.rs` | caught by `a_refused_admission_moves_no_pointer` 6/6 |  |
+| a control commit takes the holder's clock alone | `temper-kernel/control.rs` | **passed** | closed, caught by `an_admission_ends_once_by_its_verdict` 6/6 |
+| a control commit runs under what the node was first told | `temper-kernel/control.rs` | **passed** | closed, caught by `an_admission_ends_once_by_its_verdict` 6/6 |
+| an end's key names no proposal | `temper-kernel/control.rs` | **passed** | closed, caught by `an_admission_ends_once_by_its_verdict` 6/6 |
+| an end says a request caused it | `temper-kernel/control.rs` | **passed** | closed, caught by `an_admission_ends_once_by_its_verdict` 6/6 |
+| the pointer says what the node was first told | `temper-kernel/control.rs` | caught by `a_refused_admission_moves_no_pointer` 6/6 |  |
+| a control log with rows reads as absent | `temper-kernel/control.rs` | **passed** | closed, caught by `a_node_with_no_bundle_serves_only_the_control_actor` 6/6 |
+| a control log that does not read reads as absent | `temper-kernel/control.rs` | **passed** | Open. A rotted file fails the restore before this line, and a row that does not read needs a corrupted page under a live control actor, which I did not build. **still passes**, 6 seeds |
+| an actor named like the control actor is one | `temper-kernel/control.rs` | **passed** | closed, caught by `an_admission_ends_once_by_its_verdict` 6/6 |
+| every actor is a control actor | `temper-kernel/control.rs` | caught by `a_refused_admission_moves_no_pointer` 6/6 |  |
+| an actor with no bundle starts | `temper-kernel/served.rs` | **passed** | Alone it changes nothing, since `read_at_start` still fails it. Both together are caught by `a_node_with_no_bundle_serves_only_the_control_actor`. **still passes**, 6 seeds |
+| an actor with no bundle reads as absent at its start | `temper-kernel/served.rs` | **passed** | Alone it changes nothing, since `recovered` fails it first. Both together are caught, as above. **still passes**, 6 seeds |
+| an actor with no bundle starts and reads as absent | `temper-kernel/served.rs` | **passed** | closed, caught by `a_node_with_no_bundle_serves_only_the_control_actor` 6/6 |
+| an actor with no bundle is run as a control actor | `temper-kernel/served.rs` | **passed** | Needs an actor with no bundle to have started, and `recovered` stops that, so it can't be reached alone. **still passes**, 6 seeds |
+| a control actor needs a bundle on its node | `temper-kernel/served.rs` | **passed** | closed, caught by `a_node_with_no_bundle_serves_only_the_control_actor` 6/6 |
+| a control actor on a node with nothing refuses | `temper-kernel/served.rs` | **passed** | closed, caught by `a_node_with_no_bundle_serves_only_the_control_actor` 6/6 |
+| a control actor on a node with nothing names a first bundle | `temper-kernel/served.rs` | **passed** | closed, caught by `a_node_with_no_bundle_serves_only_the_control_actor` 6/6 |
+| what a node serves is not compiled | `temper-kernel/served.rs` | **passed** | closed, caught by `an_admission_ends_once_by_its_verdict` 6/6 |
+| what else is compiled is not read | `temper-kernel/served.rs` | caught by `a_refused_admission_moves_no_pointer` 6/6 |  |
+| a timer on an actor with no bundle passes | `temper-kernel/served.rs` | **passed** | Needs an actor with no bundle to have started. It can't be reached alone. **still passes**, 6 seeds |
+| a give up on an actor with no bundle passes | `temper-kernel/served.rs` | **passed** | Needs an actor with no bundle to have started. It can't be reached alone. **still passes**, 6 seeds |
+| a control actor's start reads as its machine's | `temper-kernel/served.rs` | **passed** | closed, caught by `a_node_with_no_bundle_serves_only_the_control_actor` 6/6 |
+| a control actor reads what it holds as its machine's | `temper-kernel/served.rs` | **passed** | closed, caught by `a_node_with_no_bundle_serves_only_the_control_actor` 6/6 |
+| start fails an actor with no bundle | `temper-kernel/served.rs` | **passed** | closed, caught by `a_node_with_no_bundle_serves_only_the_control_actor` 6/6 |
+| the bundle goes to the wrong serving | `temper-kernel/served.rs` | caught by `a_refused_admission_moves_no_pointer` 6/6 |  |
+| a Quint move's guard is dropped | `temper-quint` | caught by `a_quint_guard_finds_a_child_by_its_id` 6/6 |  |
+| a Quint guard keeps its first require | `temper-quint` | caught by `a_quint_guard_finds_a_child_by_its_id` 6/6 |  |
+| a Quint move keeps its first status | `temper-quint` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| an opening Quint move is no opening | `temper-quint` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| a Quint move's effects are dropped | `temper-quint` | caught by `a_quint_move_is_what_the_step_says` 6/6 |  |
+| a Quint move's last effect is dropped | `temper-quint` | caught by `a_quint_move_is_what_the_step_says` 6/6 |  |
+| a Quint move's follow-ons are dropped | `temper-quint` | caught by `a_quint_timer_fires_on_its_own` 6/6 |  |
+| a key from the server is taken from a caller | `temper-quint` | caught by `a_quint_shop_runs_under_faults` 6/6 |  |
+| a timer waits a tenth as long | `temper-quint` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| a Quint app's rules are dropped | `temper-quint` | caught by `a_quint_move_is_what_the_step_says` 6/6 |  |
+| a Quint field's initial is dropped | `temper-quint` | caught by `a_quint_shop_runs_under_faults` 6/6 |  |
+| a Quint permit reads as a forbid | `temper-quint` | caught by `a_quint_shop_runs_under_faults` 6/6 |  |
+| a Quint forbid reads as a permit | `temper-quint` | caught by `a_kind_on_the_list_is_read_and_no_other` 1/1 |  |
+| a Quint statement's condition is dropped | `temper-quint` | caught by `a_kind_on_the_list_is_read_and_no_other` 1/1 |  |
+| a statement for a person reads as for an agent | `temper-quint` | caught by `a_kind_on_the_list_is_read_and_no_other` 1/1 |  |
+| a statement for an agent reads as for a person | `temper-quint` | caught by `a_kind_on_the_list_is_read_and_no_other` 1/1 |  |
+| a Quint and reads as or | `temper-quint` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| a Quint or reads as and | `temper-quint` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| a Quint plus reads as minus | `temper-quint` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| a Quint minus reads as plus | `temper-quint` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| a Quint times reads as plus | `temper-quint` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| a Quint equal reads as not equal | `temper-quint` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| a fire's payload is lost at the host | `temper-host` | caught by `a_quint_timer_fires_on_its_own` 6/6 |  |
+| a give up is never forgotten | `temper-host` | caught by `a_give_up_is_one_commit_of_its_arming` 1/1 |  |
+| a give up is forgotten unjournaled | `temper-host` | caught by `timer_give_up_is_recorded` 1/1 |  |
+| a start's read is said as nothing | `temper-host` | caught by `ready_means_recovered` 2/2 |  |
+| a failed start serves anyway | `temper-host` | caught by `boot_with_a_corrupt_record_and_a_malformed_bundle` 2/2 |  |
+| a machine's start error is ignored | `temper-host` | **passed** | Can't fail as the code stands: neither machine a node serves has a `start` of its own, so each is the default that answers `Ok`, and there is no error to ignore. **still passes**, 6 seeds |
+| every actor is told no bundle | `temper-host` | caught by `a_quint_move_is_what_the_step_says` 6/6 |  |
+| a Quint less reads as at most | `temper-quint` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| a Quint at most reads as less | `temper-quint` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| a Quint more reads as at least | `temper-quint` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| a Quint at least reads as more | `temper-quint` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| the one loader takes what its checks refuse | `temper-check/loader.rs` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| a Quint < reads as <= | `temper-quint` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| a Quint <= reads as < | `temper-quint` | caught by `fixture_readings_match_the_key` 1/1 |  |
+| a Quint > reads as >= | `temper-quint` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| a Quint >= reads as > | `temper-quint` | caught by `a_quint_repeat_gets_its_first_receipt` 6/6 |  |
+| a Quint + reads as - | `temper-quint` | caught by `a_quint_timer_fires_on_its_own` 6/6 |  |
+| a Quint - reads as + | `temper-quint` | caught by `fixture_readings_match_the_key` 1/1 |  |
+| a Quint * reads as + | `temper-quint` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| a Quint == reads as != | `temper-quint` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| a Quint != reads as == | `temper-quint` | caught by `a_quint_apps_rules_hold_on_every_commit` 6/6 |  |
+| a Quint infix and reads as or | `temper-quint` | **passed** | closed, caught by `a_quint_app_does_what_its_text_says` 6/6 |
+| a Quint infix or reads as and | `temper-quint` | caught by `a_quint_move_is_what_the_step_says` 6/6 |  |
+| a key answers any kind of move | `temper-kernel/control.rs` | not run, this round wrote this code | What a commit wrote already differs by kind, so the fields check refuses it. **still passes**, 6 seeds |
+| a key answers any caller | `temper-kernel/control.rs` | not run, this round wrote this code | caught by `a_key_on_the_control_actor_answers_only_its_move` 6/6 |
+| a key answers whatever it asks | `temper-kernel/control.rs` | not run, this round wrote this code | caught by `a_key_on_the_control_actor_answers_only_its_move` 6/6 |
+
+### What came of it
+
+Three real bugs, each fixed and in Part 1 of `docs/DST-FINDINGS.md`:
+
+- 28: a statement read a real person as no person, so a forbid naming them stopped no one. An audit of the policy engine found this one too.
+- 33: a time between two times read below zero in a condition, so a forbid on how long ago something was never fired. The audit found this one too.
+- 35: a deploy under another move's key on the control actor was told it committed, though no pointer moved.
+
+Found and not fixed, since each is more than a small change:
+
+- Finding 46: a real caller's path can make a second record of one id. `POST /apps/<id>/tdata/Elsewhere('n1')/App.write`, with `Note('n1')` already made, answers `recorded` at `...-Elsewhere-n1`. S-COMMIT-04 says a record commits in the actor its id names. The route doesn't read its set against the action's record, and the machine doesn't read a move's record against its actor. The two scenarios that show it can only fail, so they are not on main: `a_path_names_the_record_it_moves` and `a_move_names_a_record_of_its_actor`, on the local branch `dev/dst-strength-held`. Both still failed at seed 1 with main merged in at c8c61c76.
+- `ServedMachine` runs its moves under no policy door. `work/authorized-door` wires one, and these wrong changes owe it a run when it lands.
+
+The new scenarios: `acting_for_is_the_person_behind_the_move`, `a_condition_decides_what_it_says`, `a_grant_gives_only_what_it_names`, `a_request_is_weighed_before_it_is_read`, `a_fire_is_decided_under_every_fault`, `a_read_is_decided_for_who_asks`, `a_guard_means_what_it_says`, `a_credential_is_read_one_way`, `a_binding_keeps_what_it_was_bound_with`, `a_node_with_no_bundle_serves_only_the_control_actor`, `a_key_on_the_control_actor_answers_only_its_move`, `an_admission_ends_once_by_its_verdict` and `a_quint_app_does_what_its_text_says`. `checks/policy-typed` also asks each form of a condition on the side it must not hold.
+
+Plants owed, since the same hand wrote these checks: S-AUTH-05 (a statement reads a person as no person), S-POLICY-02 (a time between reads as a subtraction), S-EVOLVE-03 (a key answers any move), S-READ-01 (an engine error on a read gives every field), S-AUTH-02 (any algorithm a header names).
+
+### What passes on the two paths nobody independent had read
+
+**What a node serves, and a non-control actor with no bundle.** Of the 15 wrong changes to `served.rs`, 13 passed before. `a_node_with_no_bundle_serves_only_the_control_actor` and `an_admission_ends_once_by_its_verdict` now catch eight of them: the two halves of the no-bundle check taken out together, what a control actor needs and does on a node with nothing, what isn't compiled, and `start` failing such an actor. Five still pass. `an actor with no bundle starts` and `an actor with no bundle reads as absent at its start` are each one of the two layers the check now has, since it moved to `recovered`, and the other layer stops it. Three more need such an actor to have started, which `recovered` stops, so they can't be reached alone: running it as a control actor, a timer on it and a give up on it.
+
+**A Quint app reaching the step.** 19 passed all 11 scenarios of `scenarios/kernel/quint-apps/`, and every other scenario too: a move that keeps its first status, an opening that is no opening, a timer that waits a tenth as long, the one loader taking what its checks refuse, and the operators `and`, `or`, `iadd`, `isub`, `imul`, `eq`, `ilt`, `ilte`, `igt`, `igte`, `<`, `>`, `*`, `==` and infix `and` each reading as another. `a_quint_app_does_what_its_text_says` now catches all 19, from answers worked out by hand from a Quint text of its own. Ten more passed all 11 and failed elsewhere, each named in its row. One still passes and can't fail as the code stands: a machine's start error being ignored.
+
+**A move carrying a record id that isn't its actor's.** It is not refused, and a real caller can reach it, as finding 46 says.
+
+### What this round did not cover
+
+- What others were on: unique keys, messages, outside effects, the start path and the first path. A row can still have failed there.
+- The rows marked argued or open above, which are mostly the pinned runtime's own checks of a holder and its scanner's pacing.
+- `PartRequest` and `part_readable`, which nothing calls yet, and the key table's shell, which doesn't exist yet. A control log's unreadable row needs a corrupted page under a live control actor, which wasn't built.
+- A sealed subject is read only from outside: the same nonce under two persons' keys shares no key stream.
+- A served machine with a door. `work/authorized-door` hadn't landed by the end of this round, so no wrong change here ran against it.
