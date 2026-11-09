@@ -140,6 +140,8 @@ pub enum PlatformAction {
     /// The app, for a caller who may change it: its owner, or an agent for its owner under a binding that manages
     /// apps (S-EVOLVE-01). Anyone else is refused, and it writes nothing.
     ReadAppToChange,
+    /// The app an owner has under this readable name, which a request's redirect asks (S-READ-03).
+    ReadAppNamed,
     RecordImport,
     DeleteTenant,
     EraseUser,
@@ -148,7 +150,7 @@ pub enum PlatformAction {
 }
 
 impl PlatformAction {
-    const ALL: [Self; 24] = [
+    const ALL: [Self; 25] = [
         Self::RecordPlatformIssuer,
         Self::ReadPlatformIssuer,
         Self::JoinNode,
@@ -168,6 +170,7 @@ impl PlatformAction {
         Self::DeleteApp,
         Self::ReadApp,
         Self::ReadAppToChange,
+        Self::ReadAppNamed,
         Self::RecordImport,
         Self::DeleteTenant,
         Self::EraseUser,
@@ -197,6 +200,7 @@ impl PlatformAction {
             Self::DeleteApp => "delete_app",
             Self::ReadApp => "read_app",
             Self::ReadAppToChange => "read_app_to_change",
+            Self::ReadAppNamed => "read_app_named",
             Self::RecordImport => "record_import",
             Self::DeleteTenant => "delete_tenant",
             Self::EraseUser => "erase_user",
@@ -567,6 +571,7 @@ impl Log<'_> {
             | PlatformAction::DeleteApp
             | PlatformAction::ReadApp
             | PlatformAction::ReadAppToChange
+            | PlatformAction::ReadAppNamed
             | PlatformAction::RecordImport
             | PlatformAction::DeleteTenant
             | PlatformAction::EraseUser
@@ -729,6 +734,7 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::RecordVaultEntry
         | PlatformAction::ReadVaultEntry
         | PlatformAction::ReadApp
+        | PlatformAction::ReadAppNamed
         | PlatformAction::RecordImport
         | PlatformAction::DeleteTenant
         | PlatformAction::ResolveIssuer
@@ -1283,6 +1289,22 @@ impl Asked<'_> {
         Ok(Decided::Found(app.clone()))
     }
 
+    /// The app this owner has under this name now, if it is still live: a retired one's name reaches nothing, though it
+    /// stays taken for its owner.
+    fn read_app_named(&self) -> Result<Decided, PlatformRefusal> {
+        let [owner, readable] = taken(self.request, [field::INSTALLING_OWNER, field::READABLE_NAME])?;
+        let named = |app: &&Fields| {
+            field_in(app, field::INSTALLING_OWNER) == Some(owner)
+                && field_in(app, field::READABLE_NAME) == Some(readable)
+        };
+        let mut apps = self.facts.all_of(fact::APP).map(|(_, app)| app);
+        let app = apps.find(named).ok_or(PlatformRefusal::NoSuch)?;
+        if is_set(app, field::RETIRED) {
+            return Err(PlatformRefusal::Gone);
+        }
+        Ok(Decided::Found(app.clone()))
+    }
+
     /// An edge of who imports this app, added after the importer's deploy (S-EVOLVE-06).
     fn record_import(&self) -> Result<Decided, PlatformRefusal> {
         let [value, importer] = taken(self.request, [field::APP, field::IMPORTER])?;
@@ -1380,6 +1402,7 @@ impl Asked<'_> {
             PlatformAction::DeleteApp => self.delete_app(),
             PlatformAction::ReadApp => self.read_app(),
             PlatformAction::ReadAppToChange => self.read_app_to_change(),
+            PlatformAction::ReadAppNamed => self.read_app_named(),
             PlatformAction::RecordImport => self.record_import(),
             PlatformAction::DeleteTenant => self.delete_tenant(),
             PlatformAction::EraseUser => self.erase_user(),

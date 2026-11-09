@@ -463,7 +463,10 @@ impl World {
             key: world.key(),
             action: PlatformAction::RecordPlatformIssuer,
             input: vec![
-                (field::ISSUER.to_owned(), Value::Text(world.platform.name.clone().into())),
+                (
+                    field::ISSUER.to_owned(),
+                    Value::Text(world.platform.name.clone().into()),
+                ),
                 (field::KEYS.to_owned(), keys_of(&world.platform)?),
             ],
             principal: the_platform(),
