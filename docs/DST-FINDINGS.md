@@ -313,7 +313,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** cd57ccf9, by an audit's probe, on every seed it ran. On record at fad711fa.
 - **Wrong:** `ServedMachine::told_on_nothing` sent anything that read as a `ControlRequest` to the actor, so a read of the pointer through the door left owner epoch 1 and a first snapshot, against S-CLUSTER-02's default. It went by the bytes alone, so the same bytes claimed an ordinary actor with no files too.
 - **Where:** our code, `crates/temper-kernel/src/served.rs`.
-- **Fixed:** this push. A machine is told the scope it runs in before a door asks it, as `runs_in` always was, so its app's control actor answers on no rows what leaves nothing, and those bytes are nothing to any other actor.
+- **Fixed:** this push. A door hands a machine the scope it minted, as a start hands `recovered` its own, so an app's control actor answers on no rows what leaves nothing, and those bytes are nothing to any other actor.
 
 ## 52. A real node's configuration refused requests as it came back
 
@@ -322,6 +322,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** `Node::start` leaves the seam off, so `booting` is false, and a node with no lease yet refuses with `Fenced`. A request sent as the nodes come back, with nothing gone wrong, ends `NeverRan(Refused(Fenced))`, against S-CLUSTER-03's "wait". Nothing saw it because the scenarios run with the seam on, and because `ready_means_recovered` accepts a failure for its early read.
 - **Where:** our code: what `vendor/temperd/crates/runtime/src/node.rs` starts a node on.
 - **Fixed:** this push. `Config::waits_for_its_lease`, on in `Config::of_a_node`, holds what comes in until the node has its lease, as the seam does. It leaves the seam off on a real node, whose runtime answers no `PointerWanted`, and it is one line to take back if the lead turns the seam on there.
+
+## 55. A log the kernel runs committed whatever a caller sent it
+
+- **Scenario:** `caller_text_stops_at_its_type` seed 1, and `a_proposal_holds_only_bundle_hashes` seed 1.
+- **Found at:** 4a47a500, on seeds 1 to 3 of each.
+- **Wrong:** A platform log held any text with something in it as an issuer, an audience, a readable name, a certificate or a sealed subject, so a URL holding a credential or a query went in, and it held anything beside a key's parts and an app's id in any form it read. A control actor journaled any text as a bundle or a parent, and a verdict's text as why it refused. So a secret a caller sent there reached the log as text, against S-DOOR-09 and C-03, and `checks/44-secret-type` had been loosened to let it.
+- **Where:** our code, `crates/temper-kernel/src/platform.rs` and `control.rs`.
+- **Fixed:** this push. Those logs' commits hold only a `Fact`, each part read by its own type first (`crates/temper-kernel/src/facts.rs`), and the check holds that again.
 
 # Part 2: bugs in the DST harness itself
 

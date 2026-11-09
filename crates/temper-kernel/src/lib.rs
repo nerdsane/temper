@@ -22,6 +22,7 @@ pub mod control;
 pub mod dedup;
 pub mod deploy;
 pub mod effects;
+mod facts;
 pub mod history;
 pub mod journal;
 pub mod keys;
@@ -150,8 +151,14 @@ pub trait ActorMachine {
         StartRead::default()
     }
     /// What a request is told on an actor with no files, with no claim, activation or snapshot (S-CLUSTER-02), or
-    /// `None` if it goes to the actor. A machine that says nothing has every request go there.
-    fn told_on_nothing(&mut self, _request: &[u8], _now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+    /// `None` if it goes to the actor. A machine that says nothing has every request go there. `running` is the scope
+    /// a door minted of that actor's name, as [`Self::recovered`] is given its own.
+    fn told_on_nothing(
+        &mut self,
+        _running: Option<&RunningScope>,
+        _request: &[u8],
+        _now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, MachineError> {
         Ok(None)
     }
     /// Run one request, and return the reply.
