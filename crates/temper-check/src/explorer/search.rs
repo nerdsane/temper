@@ -1486,7 +1486,12 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     /// state as `start` gives it, and past the stored state to the move offered there as `then`, if any. What it shares
     /// with the last run `so_far` went through, it reads from there. Nothing that calls this takes these moves for real:
     /// each run goes through `replay` whole.
-    fn real_run(&self, index: u32, then: Option<u32>, so_far: &mut RunSoFar<S>) -> Result<(usize, Vec<S::Move>), Defect> {
+    fn real_run(
+        &self,
+        index: u32,
+        then: Option<u32>,
+        so_far: &mut RunSoFar<S>,
+    ) -> Result<(usize, Vec<S::Move>), Defect> {
         let chain = self.chain_to(index)?;
         let mut shared = 0_usize;
         while shared < chain.len()
