@@ -49,7 +49,7 @@ use crate::outside::OutsideChange;
 pub use crate::presentation::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
 use crate::served::{HeldBundle, ServedMachine};
-use crate::start::{ReadAnswer, StartFailure};
+use crate::start::{NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
 /// The actor the cluster's platform log is the log of.
@@ -1483,6 +1483,8 @@ pub(crate) fn key_named(what: &str) -> u64 {
 }
 
 impl ActorMachine for PlatformMachine {
+    const STARTS_ON_ITS_FIRST_SNAPSHOT: bool = true;
+
     /// The one machine that runs in no scope, since the cluster's log belongs to no tenant and no app.
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         self.running = running.ok();
@@ -1518,13 +1520,15 @@ impl ActorMachine for PlatformMachine {
         }
     }
 
-    /// A platform log's request goes to its log, which is the one place that can say. What the door knows here is the
-    /// request alone, and a platform log's reads no other actor.
+    /// An app's actor is its app's to say. A platform log answers for itself, the one way it decides anything, on no
+    /// rows: what leaves nothing is its answer, and what tried to leave something goes to the log, which claims as ever.
     fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
-        if PlatformRequest::from_bytes(request).is_ok() {
-            return Ok(None);
+        if let Some(app) = self.of_an_app() {
+            return app.told_on_nothing(request, now_ms);
         }
-        self.apps.told_on_nothing(request, now_ms)
+        let mut nothing = NothingStored { now_ms, wrote: false };
+        let reply = self.handle(request, &mut nothing)?;
+        Ok((!nothing.wrote).then_some(reply))
     }
 
     fn serves(&mut self, bundle: Option<&HeldBundle>) {
