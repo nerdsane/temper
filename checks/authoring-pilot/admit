@@ -11,6 +11,8 @@ built="$target/authoring-pilot"
 mkdir -p "$built" || exit 2
 # A build that fails is no refusal of the bundle, which has not been judged.
 CARGO_TARGET_DIR="$target" cargo build -q --locked -p temper-admission -p temper-check -p temper-ir || exit 2
+# The seed program admission runs as one of its tools, built from this tree with it.
+CARGO_TARGET_DIR="$target" cargo build -q --locked -p temper-sim --bin temper-seeds || exit 2
 if [ ! -x "$built/fill" ] || [ "$target/debug/libtemper_check.rlib" -nt "$built/fill" ] || [ checks/authoring-pilot/fill.rs -nt "$built/fill" ]; then
     rustc --edition 2024 -o "$built/fill" -L "dependency=$target/debug/deps" \
         --extern "temper_check=$target/debug/libtemper_check.rlib" \
@@ -25,7 +27,7 @@ filled=$?
 [ "$filled" -eq 1 ] && exit 0
 [ "$filled" -eq 0 ] || exit 2
 # The toolchain's own rustc and not rustup's proxy, since the lock compares a tool's bytes, and Verus where a workspace keeps it.
-tools="${TEMPER_V2_SOLVERS:-$HOME/opt/solvers}:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$PATH"
+tools="${TEMPER_V2_SOLVERS:-$HOME/opt/solvers}:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$target/debug:$PATH"
 PATH="$tools" "$target/debug/temper-admission" --bundle "$scratch/spec.qnt" --store "$scratch/store"
 find "$scratch/store" -type f -name '*.verdict' -exec grep -hE '^(rule|bound) ' {} +
 cat "$scratch/read"

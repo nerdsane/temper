@@ -10,6 +10,8 @@
 # decided for the move's caller and a refusal there says nothing of that record.
 # covers = ["S-READ-01"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/read-door", "checks/crates.txt", "crates", "vendor", ".cargo", "tools/temper-v2/src/structure/rustc-with-mir"]
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
