@@ -430,9 +430,17 @@ fn run_reads(broken: &mut Vec<String>) -> Result<(), MachineError> {
     if !refused(&strangers) {
         broken.push(format!("someone with no statement heard {strangers:?}"));
     }
-    let absent = world.read(ORDER, "no-such-order", "ann")?;
+    // A clerk's statement reads nothing of the record, so a clerk hears that it isn't there. The owner's reads who owns
+    // it, and nothing owns what isn't there, so of that she is refused, as a stranger is (Sesh, decision 99).
+    let absent = world.read(ORDER, "no-such-order", "clerk")?;
     if !matches!(absent, ReadOutcome::Absent { .. }) {
         broken.push(format!("a read of no record heard {absent:?}"));
+    }
+    for who in ["ann", "stranger"] {
+        let of_nothing = world.read(ORDER, "no-such-order", who)?;
+        if !refused(&of_nothing) {
+            broken.push(format!("{who} may read no such record, and heard {of_nothing:?}"));
+        }
     }
     world.made(GIVE, "ann", owner_input("stranger"))?;
     let now_owner = world.read(ORDER, ACTOR, "stranger")?;
