@@ -1,6 +1,6 @@
 # Results
 
-What each run found. Every line below is a complete search unless it says otherwise, labelled by the size it ran at: checked to that size, and proven at none. Runs were on `workspace-temper-v2-9` with stateright 0.31.0 and 4 threads, under `nice -n 10`, by `check_all.sh`. They ran on commit `1e1a90f8`, and only formatting has touched the sources since. The last section is the re-run after formatting and merging main.
+What each run found. Every line below is a complete search unless it says otherwise, labelled by the size it ran at: checked to that size, and proven at none. Runs were on `workspace-temper-v2-9` with stateright 0.31.0 and 4 threads, under `nice -n 10`, by `check_all.sh`. They ran on commit `1e1a90f8`, and only formatting has touched the sources since. The last section says what ran again after that.
 
 ## The sizes
 
@@ -65,7 +65,7 @@ Shortest runs, from `--mode=shortest`:
 
 ## Not wired into the gate
 
-Adding a model is free, but `checks/models-on-host/results.txt` is an existing file, and changing it needs Sesh's words. So `checks/73-models-on-host` does not run this model yet. Its rows, as the runs above give them, would be the block below. They take about 25 seconds in all.
+Adding a model is free, but `checks/models-on-host/results.txt` is an existing file, and changing it needs Sesh's words. So `checks/73-models-on-host` does not run this model yet. Its rows, as the runs above give them, would be the block below. They take about 20 seconds in all on that workspace.
 
 ```
 index-chain | check --size=group | 8633 | R-1=holds R-2=holds R-3=holds R-4=holds R-5=holds R-6=holds F-1=holds F-2=holds T-3=holds X-1=holds T-0=holds T-1=holds T-2=holds W-retry=reached W-behind=reached W-unseen=reached W-relink=reached W-merge=reached W-late=reached W-repair=reached W-refill=reached W-tomb=reached W-group=reached
@@ -75,3 +75,7 @@ index-chain | check --size=heads | 6334 | R-1=holds R-2=holds R-3=holds R-4=hold
 index-chain | check --size=deploy | 206600 | R-1=holds R-2=holds R-3=holds R-4=holds R-5=holds R-6=holds F-1=holds F-2=holds T-3=holds X-1=holds W-retry=reached W-behind=reached W-head=reached W-map=reached W-fillfail=reached
 index-chain | check --size=chain | 45646 | R-1=holds R-2=holds R-3=holds R-4=holds R-5=holds R-6=holds F-1=holds F-2=holds T-3=holds X-1=FAILS T-0=holds T-1=holds T-2=holds W-retry=reached W-behind=reached W-unseen=reached W-relink=reached W-head=reached W-compact=reached W-erase=reached
 ```
+
+## Run again after formatting and merging main
+
+On merge commit `2fcb4028`, `check_all.sh sizes` and `check_all.sh rules` gave the same state count for every run, and the same failing properties for every removed rule. `check_all.sh big`, with `full` among it, did not run again.
