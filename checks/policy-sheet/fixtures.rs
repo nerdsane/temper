@@ -832,33 +832,46 @@ fn the_printed_form_says_what_it_holds(found: &mut Findings) {
     found.check(shown == "for every one in every Contact: (score of one >= -3)", format!("it reads {shown:?}"));
 }
 
-/// Who may read the whole sheet: its owners and its approver, by a grant.
-fn owners_and_the_approver_read_it(found: &mut Findings) {
+/// Its owners and its approver read the whole sheet, by a grant, and anyone holding the app's id its published shapes.
+fn owners_and_the_approver_read_it(found: &mut Findings) -> Result<(), String> {
+    let admitted = loaded(CONTACTS)?;
+    let unjudged = record_giving(&admitted.ir, RuleOutcome::Proven);
+    let sheet = sheet_of(&admitted, &unjudged, &OffPathFindings::default());
+    let record = VerdictRecord {
+        sheet: sheet.lines(),
+        published: sheet.published_lines(),
+        ..unjudged
+    };
+    found.check(
+        record.published.iter().any(|line| line.starts_with("| add |")),
+        "the fixture's published part holds no shape",
+    );
+    found.check(
+        !record.published.iter().any(|line| line.contains("A contact has an email.")),
+        "what anyone with the id reads holds what only the whole sheet may say",
+    );
+    let grant = |holder: &str, gives| HeldGrant {
+        holder: id(holder),
+        gives,
+    };
     let authority = Authority::of(vec![
-        HeldGrant {
-            holder: id("dave"),
-            gives: Grantable::Ownership,
-        },
-        HeldGrant {
-            holder: id("erin"),
-            gives: Grantable::Approver,
-        },
-        HeldGrant {
-            holder: id("frank"),
-            gives: Grantable::Role(RoleRef(name("owner"))),
-        },
-        HeldGrant {
-            holder: id("grace"),
-            gives: Grantable::Group(GroupRef(name("staff"))),
-        },
+        grant("dave", Grantable::Ownership),
+        grant("erin", Grantable::Approver),
+        grant("frank", Grantable::Role(RoleRef(name("owner")))),
+        grant("grace", Grantable::Group(GroupRef(name("staff")))),
     ]);
     let person = |called: &str| Principal::verified(CallerKind::Person, id(called), Some(id(called)));
-    for (who, may) in [("dave", true), ("erin", true), ("frank", false), ("grace", false), ("henry", false)] {
-        found.check(
-            authority.may_read_sheet(&person(who)) == may,
-            format!("{who} may read the sheet: that should be {may}"),
-        );
+    for (who, whole) in [("dave", true), ("erin", true), ("frank", false), ("grace", false), ("henry", false)] {
+        let read = authority.sheet_for(&person(who), &record);
+        let wanted = if whole { &record.sheet } else { &record.published };
+        found.check(read == wanted.as_slice(), format!("{who} read the wrong part of the sheet: whole should be {whole}"));
     }
+    let nobody = Principal::verified(CallerKind::Anonymous, id("nobody"), None);
+    found.check(
+        authority.sheet_for(&nobody, &record) == record.published.as_slice(),
+        "a caller with no credential does not read what anyone holding the id may",
+    );
+    Ok(())
 }
 
 fn run(found: &mut Findings) -> Result<(), String> {
@@ -872,8 +885,7 @@ fn run(found: &mut Findings) -> Result<(), String> {
     the_gate_journals_the_sheet(found)?;
     the_sheet_shows_each_real_verdict(found)?;
     the_printed_form_says_what_it_holds(found);
-    owners_and_the_approver_read_it(found);
-    Ok(())
+    owners_and_the_approver_read_it(found)
 }
 
 fn main() -> ExitCode {
