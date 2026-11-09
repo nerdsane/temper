@@ -1916,6 +1916,12 @@ impl<M: MakesMachine> Sim<M> {
     pub const fn bucket_work(&self) -> &BTreeMap<String, BucketWork> {
         &self.bucket_work
     }
+    /// Every object in the bucket, as stored, for a scan of every byte a run left there.
+    #[must_use]
+    pub fn stored_objects(&self) -> Vec<(String, Vec<u8>)> {
+        let stored = self.cluster.stored_objects("");
+        stored.map(|(key, bytes)| (key.to_owned(), bytes.to_vec())).collect()
+    }
     /// The name this actor's files sit under in the bucket.
     #[must_use]
     pub fn bucket_prefix(actor: &str) -> String {

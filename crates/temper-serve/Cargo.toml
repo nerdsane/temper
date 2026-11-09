@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 temper-api = { path = "../temper-api" }
+temper-egress = { path = "../temper-egress" }
 temper-host = { path = "../temper-host" }
 temper-io = { path = "../temper-io" }
 temper-ir = { path = "../temper-ir" }
