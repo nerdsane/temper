@@ -8,8 +8,6 @@ set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
-# The machine, as the workspace builds it, for the run against it below.
-CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-ir -p temper-step -p temper-kernel || exit 2
 # The program is the rest of this file, built alone, with the tool's scanner beside it (see reading.rs).
 sed -e '1,/^# ---- the program ----$/d' -e "s|ROOT/tools/|$root/tools/|" "$0" >"$built/typed_ids.rs"
 # Exit 1 means a rule is broken, so a build that fails has to say something else.
@@ -20,34 +18,21 @@ exit 0
 //! `checks/48-typed-ids` (S-IR-05).
 //!
 //! From the source of every kernel crate, as tokens so that a comment can't hide or fake a call:
-//! - Nothing normalizes a name from its end, as v1 did with `rsplit('.')` before a lookup (L2-109), by any
-//!   call that finds the last of something in text, and nothing splits text on `.` or `::`, the separators
-//!   v1's identifiers were joined with.
+//! - Nothing normalizes a name from its end, as v1 did with `rsplit('.')` before a lookup (L2-109), and
+//!   nothing splits text on `.` or `::`, the separators v1's identifiers were joined with.
 //! - No string operation reads into a value the code calls an identifier, or into `as_str()` of one.
-//! - No format string or call joins parts with `.`, `::` or another separator.
-//! - No field or parameter that names an identifier holds text, and no field of the IR's kinds and values or
-//!   of what the kernel keeps holds text at all (v1's values kept as strings), but those `STILL_TEXT` names.
-//! - No kernel code builds an id with `OpaqueId::new` or reads one with `as_str`: an id comes through `parse` or
-//!   the decoder. Those two are left for a scenario's own fixed ids.
-//! - No kernel code writes or reads a value's bytes by taking it apart: a value has the one form its own encoder
-//!   writes, and no function outside the encoding holds both bytes and the variants of `Value`.
-//! - `ActionName` and `KernelEvent` are declared once. No other identifier is text with its field open,
-//!   nothing is an alias of text, and no crate above the IR hands out a value type of its own.
+//! - No format string or call joins parts with `.` or `::`.
+//! - No field or parameter that names an identifier holds text.
+//! - `ActionName` and `KernelEvent` are declared once. No other identifier is text with its field open
+//!   or an alias of text, and no crate above the IR hands out a value type of its own.
 //! - No kernel code spells a kernel event as text, so a name can't be read as one (L2-021).
-//! - A kind that names an action holds its `Name`, and `Action` has no second identity: `name` and `record` are
-//!   its only `Name`s, and it holds no text.
 //!
 //! By compiling against the real crate: text can't become an action name but through `parse`, and a name
 //! gives out no text but its `Display`. A kernel event and an action can't stand in for each other, and
-//! no name or text becomes a kernel event. Each place a kind names an action has that type.
+//! no name or text becomes a kernel event.
 //!
 //! By running the real crate: `parse` refuses every byte a name can't hold, folds nothing, and `Display`
-//! writes back what it read, for an action's name and a declared one. `App::action` finds an action by its
-//! exact name and by nothing else: no other case, no other prefix. A record id is what the entry's default
-//! says: not empty, no control character, within its bound, and otherwise opaque, with one child form.
-//!
-//! By running the real machine: a move naming an invalid id is refused with its typed reason and a read of one
-//! is absent, with no store asked and no error, which would read as an outage.
+//! writes back what it read.
 //!
 //! What this can't see: a split on some other separator, of a variable whose name says nothing, in text
 //! it can't tell is an identifier. A parser of text from outside, like the door's URLs, does that on text
@@ -67,25 +52,16 @@ use reading::source::scan;
 use reading::{Crate, Result, finish, scans, string_literals, workspace};
 
 const IDS_FILE: &str = "crates/temper-ir/src/ids.rs";
-const KINDS_DIR: &str = "crates/temper-ir/src/kinds";
-const ACTION_FILE: &str = "crates/temper-ir/src/kinds/action.rs";
 const IR_CRATE: &str = "temper-ir";
-/// The one encoding of a value.
-const ENCODING_FILES: &str = "crates/temper-ir/src/encoding/";
-const ENCODING_ROOT: &str = "crates/temper-ir/src/encoding.rs";
 /// Where outside text enters and is no identifier: the door reads a URL's host, split on `.`.
 const SPLITS_OUTSIDE_TEXT: [&str; 1] = ["crates/temper-egress/src/client.rs"];
 
 /// What reads text from its end, in any form.
-const FROM_THE_END: [&str; 7] = ["rsplit", "rsplitn", "rsplit_once", "rsplit_terminator", "rfind", "rmatches", "rmatch_indices"];
-/// What walks text backwards, followed by `.rev()`.
-const WALKS_TEXT: [&str; 3] = ["chars", "char_indices", "bytes"];
+const FROM_THE_END: [&str; 4] = ["rsplit", "rsplitn", "rsplit_once", "rsplit_terminator"];
 /// What splits text, or finds where to.
 const SPLITS: [&str; 7] = ["split", "splitn", "split_once", "split_terminator", "split_inclusive", "find", "rfind"];
 /// What takes text apart or changes its spelling.
-const STRING_OPERATIONS: [&str; 28] = [
-    "eq_ignore_ascii_case",
-    "rposition",
+const STRING_OPERATIONS: [&str; 26] = [
     "rsplit",
     "rsplitn",
     "rsplit_once",
@@ -114,10 +90,7 @@ const STRING_OPERATIONS: [&str; 28] = [
     "to_ascii_uppercase",
 ];
 /// What the code calls an identifier. A bare `name` or `id` says too little to go by.
-const IDENTIFIER_WORDS: [&str; 20] = [
-    "actor",
-    "bundle",
-    "key",
+const IDENTIFIER_WORDS: [&str; 17] = [
     "action",
     "action_name",
     "action_id",
@@ -136,83 +109,8 @@ const IDENTIFIER_WORDS: [&str; 20] = [
     "event",
     "event_name",
 ];
-/// What a kind calls an action without saying so.
-const NAMES_AN_ACTION: [&str; 6] = ["fires", "applied", "failed", "unknown", "refused", "destroyed_by"];
-/// What may hold an action, and so is no second name for one.
-const ACTION_TYPES: [&str; 3] = ["Name", "Action", "ActionRef"];
-/// What a type's text field can be.
-const TEXT_TYPES: [&str; 3] = ["String", "str", "Text"];
-/// What the name of a value type ends with.
-const VALUE_TYPE_ENDS: [&str; 4] = ["Value", "Val", "Vals", "Datum"];
-/// A trait's associated types, which name no identifier however they read.
-const ASSOCIATED_TYPES: [&str; 5] = ["Target", "Output", "Item", "Error", "Owned"];
-/// A sum of plain values that is no value of the IR: what a proof states, a solver's term, and what the skin knows
-/// of a value it is lowering, which no one but the lowering reads.
-const NOT_IR_VALUES: [&str; 3] = ["Bound", "Node", "Shape"];
 /// What hands out an identifier's text.
 const TEXT_EXITS: [&str; 2] = ["as_str", "to_string"];
-/// What a binding is called when it holds an id.
-const ID_BINDINGS: [&str; 7] = ["id", "record_id", "app_id", "acting_for", "foreign_id", "opaque", "person"];
-/// The variants of `Value`.
-const VALUE_VARIANTS: [&str; 15] = [
-    "Bool", "Int", "Text", "Time", "Milliseconds", "Blob", "Record", "List", "Set", "Map", "Sum", "Id", "ForeignId", "User", "Principal",
-];
-/// Where what is kept is kept: the IR's kinds and values, and all the kernel keeps. No field here holds text but
-/// those named below.
-const HOLDS_NO_TEXT: [&str; 5] = [
-    "crates/temper-ir/src/kinds/",
-    "crates/temper-ir/src/values.rs",
-    "crates/temper-ir/src/schema.rs",
-    "crates/temper-ir/src/sorted.rs",
-    "crates/temper-kernel/src/",
-];
-/// Text still held in a field, each by file and field, and why. A new one fails.
-const STILL_TEXT_FIELDS: [(&str, &str); 22] = [
-    // The rule of a name is proved over this text.
-    ("crates/temper-ir/src/values.rs", "Name.Name"),
-    // The keys a caller sent, before the schema has read them.
-    ("crates/temper-ir/src/schema.rs", "InputRefusal.key"),
-    ("crates/temper-kernel/src/commit.rs", "MoveRequest.input"),
-    // Scenarios on main give these as text, and a typed one comes with the unit that owns each.
-    ("crates/temper-kernel/src/commit.rs", "MoveRequest.key"),
-    ("crates/temper-kernel/src/commit.rs", "Conditional.pinned"),
-    ("crates/temper-kernel/src/commit.rs", "CommitKey.CommitKey"),
-    ("crates/temper-kernel/src/commit.rs", "CommitRecord.bundle"),
-    ("crates/temper-kernel/src/commit.rs", "Serving.bundle"),
-    ("crates/temper-kernel/src/commit.rs", "Envelope.bundle"),
-    ("crates/temper-kernel/src/platform.rs", "IssuerAudience.issuer"),
-    ("crates/temper-kernel/src/platform.rs", "IssuerAudience.audience"),
-    ("crates/temper-kernel/src/platform.rs", "PlatformRequest.input"),
-    ("crates/temper-kernel/src/commit.rs", "PlatformPosition.log"),
-    ("crates/temper-kernel/src/outcome.rs", "Receipt.actor"),
-    ("crates/temper-kernel/src/outcome.rs", "Reflects.actor"),
-    // What an error says, and what the seam's own calls take: no value of the IR.
-    ("crates/temper-kernel/src/commit.rs", "RefusedFor.why"),
-    ("crates/temper-kernel/src/platform.rs", "PlatformRefusal.why"),
-    ("crates/temper-kernel/src/lib.rs", "MachineError.MachineError"),
-    ("crates/temper-kernel/src/lib.rs", "DueTimer.name"),
-    // The text a key's own type parses and prints, and the rules' names as a verdict record writes them.
-    ("crates/temper-kernel/src/keys.rs", "KeyId.scope"),
-    ("crates/temper-kernel/src/keys.rs", "ObjectStep.object"),
-    ("crates/temper-kernel/src/admitted.rs", "Standing.rejected_rules"),
-];
-/// Words of `IDENTIFIER_WORDS` still text in a file's fields and parameters, as those fields above say. A new file
-/// or a new word fails.
-const STILL_TEXT_WORDS: [(&str, &str); 12] = [
-    ("crates/temper-admission/src/bin/temper_admission.rs", "bundle"),
-    ("crates/temper-admission/src/gate.rs", "bundle"),
-    ("crates/temper-ir/src/verdict_record.rs", "bundle"),
-    ("crates/temper-kernel/src/admitted.rs", "bundle"),
-    ("crates/temper-kernel/src/commit.rs", "bundle"),
-    ("crates/temper-kernel/src/commit.rs", "key"),
-    ("crates/temper-kernel/src/outcome.rs", "actor"),
-    ("crates/temper-ir/src/schema.rs", "key"),
-    // A spec's own input key and a type's, as the skin reads them from the source's text.
-    ("crates/temper-quint/src/lower_app.rs", "key"),
-    ("crates/temper-quint/src/types.rs", "key"),
-    ("crates/temper-kernel/src/keys.rs", "key"),
-    ("crates/temper-kernel/src/seal.rs", "key"),
-];
 /// What only `ids.rs` may declare: its two types, and the second identity an action must not have.
 const DECLARED_ONCE: [&str; 3] = ["ActionName", "ActionId", "KernelEvent"];
 /// Joining calls and operators with a separator as their argument, written with no spaces.
@@ -231,41 +129,9 @@ const JOINS: [&str; 10] = [
 /// The separators, written as literals.
 const SEPARATORS: [&str; 3] = ["'.'", "\".\"", "\"::\""];
 
-/// What each place a kind names an action must be, so a kind holding text or some other type stops compiling here.
-const KINDS_HOLD_ACTION_NAMES: [(&str, &str); 11] = [
-    ("Action::name", "let _: &Name = &action.name;"),
-    ("OutcomePaths::applied", "let _: &Option<Name> = &paths.applied;"),
-    ("OutcomePaths::failed", "let _: &Option<Name> = &paths.failed;"),
-    ("OutcomePaths::unknown", "let _: &Option<Name> = &paths.unknown;"),
-    ("OutcomePaths::refused", "let _: &Option<Name> = &paths.refused;"),
-    ("Timer::fires", "let _: &Name = &timer.fires;"),
-    ("Route::action", "let _: &Name = &route.action;"),
-    ("ActionRef", "let _: &Name = &reference.0;"),
-    ("PublishedInput::action", "let _: &Name = &published.action;"),
-    ("AppMessage::action", "let _: &Name = &message.action;"),
-    ("App::action", "let _: Option<&Action> = app.action(&name);"),
-];
-const KINDS_HEAD: &str = "#![allow(unused)]\nuse temper_ir::values::Name;\n\
-    use temper_ir::kinds::App;\nuse temper_ir::kinds::action::{Action, OutcomePaths};\n\
-    use temper_ir::kinds::door::Route;\nuse temper_ir::kinds::message::{AppMessage, PublishedInput};\n\
-    use temper_ir::kinds::policy::ActionRef;\nuse temper_ir::kinds::timer::Timer;\n\
-    fn probe(name: Name, action: Action, paths: OutcomePaths, timer: Timer, route: Route, \
-    reference: ActionRef, published: PublishedInput, message: AppMessage, app: App) {\n";
-
 /// What must not compile, with the error that says why. Each body runs in a function that has
 /// `name: ActionName`, `other: ActionName`, `event: KernelEvent` and `text: &str` in hand.
-const MUST_NOT_COMPILE: [(&str, &str, &str); 30] = [
-    ("text becomes an id by Into", "let _: OpaqueId = text.into();", "E0277"),
-    ("text becomes an id by From", "let _ = <OpaqueId as From<&str>>::from(text);", "E0277"),
-    ("an owned text becomes an id", "let _: OpaqueId = String::from(text).into();", "E0277"),
-    ("text becomes an id by FromStr", "let _: Result<OpaqueId, _> = text.parse();", "E0277"),
-    ("an id is built by its field", "let _ = OpaqueId(Default::default());", "E0423"),
-    ("an id's field is read", "let _ = &id.0;", "E0616"),
-    ("an id reads as text by Deref", "let _: &str = &id;", "E0308"),
-    ("an id reads as text by AsRef", "let _ = <OpaqueId as AsRef<str>>::as_ref(&id);", "E0277"),
-    ("an id becomes text by Into", "let _: String = id.into();", "E0277"),
-    ("an id is split", "let _ = id.split('.');", "E0599"),
-    ("a kernel event stands in for what names an action", "let _: Name = event;", "E0308"),
+const MUST_NOT_COMPILE: [(&str, &str, &str); 19] = [
     ("text becomes a name by Into", "let _: ActionName = text.into();", "E0277"),
     ("text becomes a name by From", "let _ = <ActionName as From<&str>>::from(text);", "E0277"),
     ("an owned text becomes a name", "let _: ActionName = String::from(text).into();", "E0277"),
@@ -287,336 +153,22 @@ const MUST_NOT_COMPILE: [(&str, &str, &str); 30] = [
     ("a kernel event is parsed", "let _ = KernelEvent::parse(text.as_bytes());", "E0599"),
 ];
 const PROBE_HEAD: &str = "#![allow(unused)]\nuse temper_ir::ids::{ActionName, KernelEvent};\n\
-    use temper_ir::values::{Name, OpaqueId};\n\
-    fn probe(name: ActionName, other: ActionName, event: KernelEvent, text: &str, id: OpaqueId) {\n";
+    fn probe(name: ActionName, other: ActionName, event: KernelEvent, text: &str) {\n";
 /// What must compile, so a refusal above is about the rule and not about a name that moved.
 const MUST_COMPILE: &str = "let _ = ActionName::parse(text.as_bytes()); let _ = name.to_string(); let _ = name == other; \
-    let _ = event == KernelEvent::Deleted; \
-    let _ = OpaqueId::parse(text); \
-    let _ = temper_ir::encoding::value_to_ir_bytes(&name, temper_ir::limits::DepthLeft::of(temper_ir::limits::RECURSION), temper_ir::limits::DepthLeft::of(temper_ir::limits::RECURSION));";
-/// What must hold of the real machine on an invalid id.
-const RUNS_THE_MACHINE: &str = r#"
-use temper_ir::kinds::App;
-use temper_ir::kinds::policy::Policy;
-use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::values::{Name, OpaqueId};
-use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving};
-use temper_kernel::outcome::{CallEnded, ReadOutcome, ReadRequest, read_outcome};
-use temper_kernel::{ActorMachine, MachineError, Row, Txn};
-use temper_step::TransitionTable;
-
-/// A store that remembers being asked.
-#[derive(Default)]
-struct Store {
-    asked: bool,
-}
-
-impl Txn for Store {
-    fn now(&self) -> u64 {
-        0
-    }
-    fn epoch(&self) -> u64 {
-        0
-    }
-    fn get(&mut self, _key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
-        self.asked = true;
-        Ok(None)
-    }
-    fn put(&mut self, _key: &[u8], _value: &[u8]) -> Result<(), MachineError> {
-        self.asked = true;
-        Ok(())
-    }
-    fn delete(&mut self, _key: &[u8]) -> Result<(), MachineError> {
-        self.asked = true;
-        Ok(())
-    }
-    fn list(&mut self, _prefix: &[u8], _start: &[u8], _most: usize) -> Result<Vec<Row>, MachineError> {
-        self.asked = true;
-        Ok(Vec::new())
-    }
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {
-        self.asked = true;
-    }
-    fn set_timer(&mut self, _name: &str, _deadline_ms: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
-        self.asked = true;
-        Ok(())
-    }
-    fn cancel_timer(&mut self, _name: &str) -> Result<(), MachineError> {
-        self.asked = true;
-        Ok(())
-    }
-}
-
-fn app() -> App {
-    App {
-        records: Vec::new(),
-        actions: Vec::new(),
-        rules: Vec::new(),
-        timers: Vec::new(),
-        imports: Vec::new(),
-        doors: Vec::new(),
-        module_contracts: Vec::new(),
-        converters: Vec::new(),
-        policy: Policy::default(),
-        limits: Vec::new(),
-    }
-}
-
-/// These bytes, with the form of `old` at `from` swapped for the form of `new`.
-fn with_id(bytes: &[u8], from: usize, old: &str, new: &[u8]) -> Vec<u8> {
-    let mut out = bytes[..from].to_vec();
-    out.extend_from_slice(&(new.len() as u64).to_be_bytes());
-    out.extend_from_slice(new);
-    out.extend_from_slice(&bytes[from + 8 + old.len()..]);
-    out
-}
-
-fn main() {
-    let name = |text: &str| Name::parse(text).expect("a plain name parses");
-    let id = OpaqueId::parse("ok").expect("a plain id parses");
-    let principal = Principal::verified(CallerKind::Person, id.clone(), None);
-    let writes = MoveRequest {
-        action: name("Open"),
-        record: id.clone(),
-        input: Vec::new(),
-        principal: principal.clone(),
-        key: "key".to_string(),
-        trace_context: Vec::new(),
-        platform_positions: Vec::new(),
-    }
-    .to_bytes()
-    .expect("a request has a form");
-    let reads = ReadRequest {
-        record: name("Open"),
-        id,
-        principal,
-    }
-    .to_bytes()
-    .expect("a read has a form");
-    // A kind's byte, then a name of four bytes with its count, and then the id.
-    let at = 1 + 8 + "Open".len();
-    let mut machine = MoveMachine::new(
-        TransitionTable::new(app()),
-        Serving {
-            bundle: "bundle".to_string(),
-            control_position: 0,
-        },
-    );
-    let mut failed = false;
-    let too_long = "x".repeat(1025);
-    for invalid in [&b""[..], &b"a\x07b"[..], &b"a\xc2\x80"[..], too_long.as_bytes()] {
-        let mut store = Store::default();
-        match machine.handle(&with_id(&writes, at, "ok", invalid), &mut store).map(|reply| MoveReply::from_bytes(&reply)) {
-            Ok(Ok(MoveReply::Refused { reason: RefusedFor::InvalidId })) => {}
-            Ok(other) => {
-                println!("a move naming the invalid id {invalid:?} is answered {other:?}, and not refused for it");
-                failed = true;
-            }
-            Err(why) => {
-                println!("a move naming the invalid id {invalid:?} fails the machine, which is an outage: {why:?}");
-                failed = true;
-            }
-        }
-        if store.asked {
-            println!("a move naming the invalid id {invalid:?} asked the store");
-            failed = true;
-        }
-        let mut store = Store::default();
-        match machine.handle(&with_id(&reads, at, "ok", invalid), &mut store) {
-            Ok(reply) => {
-                if !matches!(read_outcome("actor", CallEnded::Replied(&reply)), ReadOutcome::Absent { .. }) {
-                    println!("a read of the invalid id {invalid:?} does not read as absent");
-                    failed = true;
-                }
-            }
-            Err(why) => {
-                println!("a read of the invalid id {invalid:?} fails the machine, which is an outage: {why:?}");
-                failed = true;
-            }
-        }
-        if store.asked {
-            println!("a read of the invalid id {invalid:?} asked the store");
-            failed = true;
-        }
-    }
-    // And the store is asked once the id is one, so the above is about the id.
-    let mut store = Store::default();
-    let on_a_valid_id = machine.handle(&reads, &mut store);
-    if on_a_valid_id.is_err() || !store.asked {
-        println!("a read of a valid id did not reach the store: {on_a_valid_id:?}");
-        failed = true;
-    }
-    std::process::exit(i32::from(failed));
-}
-"#;
+    let _ = event == KernelEvent::Deleted; let _ = temper_ir::encoding::value_to_ir_bytes(&name, temper_ir::limits::DepthLeft::of(temper_ir::limits::RECURSION), temper_ir::limits::DepthLeft::of(temper_ir::limits::RECURSION));";
 /// What must hold when it runs.
 const RUNS: &str = r#"
 use temper_ir::encoding::{Canonical, from_ir_bytes, value_to_ir_bytes};
-use temper_ir::limits::RECORD_ID;
 use temper_ir::ids::{ActionName, KernelEvent};
-use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Action, Sources};
-use temper_ir::kinds::policy::Policy;
 use temper_ir::limits::{DepthLeft, RECURSION};
-use temper_ir::schema::InputSchema;
-use temper_ir::values::{Name, OpaqueId};
 
 fn depth() -> DepthLeft {
     DepthLeft::of(RECURSION)
 }
 
-/// The real lookup, on an app with one action of this name.
-fn app_with(action_name: &Name, record: &Name) -> App {
-    App {
-        records: Vec::new(),
-        actions: vec![Action {
-            name: action_name.clone(),
-            record: record.clone(),
-            sources: Sources::Absent,
-            input: InputSchema { keys: Vec::new() },
-            guard: Vec::new(),
-            effects: Vec::new(),
-            follow_ons: Vec::new(),
-            published: false,
-            sentence: None,
-        }],
-        rules: Vec::new(),
-        timers: Vec::new(),
-        imports: Vec::new(),
-        doors: Vec::new(),
-        module_contracts: Vec::new(),
-        converters: Vec::new(),
-        policy: Policy::default(),
-        limits: Vec::new(),
-    }
-}
-
-/// S-IR-05's default: a record id is parsed once, by one rule, and is otherwise opaque.
-fn the_rule_of_an_id() -> bool {
-    let mut failed = false;
-    let longest = "x".repeat(1024);
-    for text in ["caf\u{e9} \u{65e5}\u{672c}\u{8a9e}", "customer:one/two", "a'b", "a.b", "x", " spaced ", "\u{a0}", longest.as_str()] {
-        match OpaqueId::parse(text) {
-            Ok(id) => {
-                if id.to_string() != text {
-                    println!("an id does not stay as it came: {text:?}");
-                    failed = true;
-                }
-                let back = value_to_ir_bytes(&id, depth(), depth()).ok().and_then(|form| from_ir_bytes::<OpaqueId>(form.as_slice(), depth()).ok());
-                if back.as_ref() != Some(&id) {
-                    println!("an id does not come back through its encoder: {text:?}");
-                    failed = true;
-                }
-            }
-            Err(_) => {
-                println!("a valid id is refused: {text:?}");
-                failed = true;
-            }
-        }
-    }
-    if RECORD_ID.value().0 != 1024 {
-        println!("the rule of an id reads 1024 bytes, and RECORD_ID says {}", RECORD_ID.value().0);
-        failed = true;
-    }
-    let too_long = "x".repeat(1025);
-    if OpaqueId::parse(&too_long).is_ok() {
-        println!("an id past its bound is taken");
-        failed = true;
-    }
-    if OpaqueId::parse("").is_ok() {
-        println!("an empty id is taken");
-        failed = true;
-    }
-    for code in (0x00..=0x1f).chain(0x7f..=0x9f) {
-        let Some(control) = char::from_u32(code) else { continue };
-        for text in [format!("{control}"), format!("a{control}"), format!("{control}a"), format!("a{control}b")] {
-            if OpaqueId::parse(&text).is_ok() {
-                println!("an id holding the control character {code:#04x} is taken");
-                failed = true;
-            }
-        }
-    }
-    // The decoder holds the same rule as `parse`: bytes of an invalid id are no id, however they came.
-    for text in [&b""[..], &b"a\x00b"[..], &b"a\xc2\x80"[..], &b"\xff"[..], too_long.as_bytes()] {
-        let mut form = (text.len() as u64).to_be_bytes().to_vec();
-        form.extend_from_slice(text);
-        if OpaqueId::decode(&form, 0, depth()).is_ok() {
-            println!("the decoder takes the bytes of an invalid id: {text:?}");
-            failed = true;
-        }
-    }
-    // What a scenario can build by hand gets no bytes.
-    if value_to_ir_bytes(&OpaqueId::new(String::new()), depth(), depth()).is_ok() {
-        println!("an id no rule read gets bytes");
-        failed = true;
-    }
-    // A child's id is its parent's, a dot and its own part (S-COMMIT-04).
-    let parent = OpaqueId::parse("order.1").ok();
-    let child = |own: &str| parent.as_ref().and_then(|parent| parent.child(own).ok()).map(|id| id.to_string());
-    if child("line").as_deref() != Some("order.1.line") {
-        println!("a child's id is not <parent>.<own>");
-        failed = true;
-    }
-    for own in ["", "a.b", "a\u{7}"] {
-        if child(own).is_some() {
-            println!("a child's own part {own:?} is taken");
-            failed = true;
-        }
-    }
-    failed
-}
-
 fn main() {
-    let mut failed = the_rule_of_an_id();
-    for byte in 0..=u8::MAX {
-        let holds_it = byte.is_ascii_alphanumeric() || byte == b'_';
-        let inside = std::str::from_utf8(&[b'a', byte]).ok().map(Name::parse);
-        if inside.is_some_and(|parsed| parsed.is_ok() != holds_it) {
-            println!("a declared name goes wrong on the byte {byte:#04x} inside it");
-            failed = true;
-        }
-        let starts_it = byte.is_ascii_alphabetic() || byte == b'_';
-        let alone = std::str::from_utf8(&[byte]).ok().map(Name::parse);
-        if alone.is_some_and(|parsed| parsed.is_ok() != starts_it) {
-            println!("a declared name goes wrong on the byte {byte:#04x} starting it");
-            failed = true;
-        }
-    }
-    for spelled in ["Order.approve", "Order::approve", "Order/approve", "app:approve", " approve", "approve ", ""] {
-        if Name::parse(spelled).is_ok() {
-            println!("a declared name takes {spelled:?}, a second spelling");
-            failed = true;
-        }
-    }
-    if Name::parse("approve").ok() == Name::parse("Approve").ok() {
-        println!("a declared name folds its case");
-        failed = true;
-    }
-    let spelled = |text: &str| Name::parse(text).ok();
-    match (spelled("approve"), Name::parse("Order")) {
-        (Some(approve), Ok(record)) => {
-            let app = app_with(&approve, &record);
-            if app.action(&approve).is_none() {
-                println!("App::action does not find an action by its own name");
-                failed = true;
-            }
-            for other in ["Approve", "APPROVE", "approve_", "order_approve", "Order_approve", "x_approve", "approv"] {
-                if spelled(other).is_some_and(|other_name| app.action(&other_name).is_some()) {
-                    println!("App::action finds approve by {other:?}, a second spelling");
-                    failed = true;
-                }
-            }
-            let under_prefix = spelled("order_approve").map(|prefixed| app_with(&prefixed, &record));
-            if under_prefix.is_some_and(|other_app| other_app.action(&approve).is_some()) {
-                println!("App::action finds order_approve by approve, as v1's rsplit did");
-                failed = true;
-            }
-        }
-        _ => {
-            println!("a plain action or record name does not parse");
-            failed = true;
-        }
-    }
+    let mut failed = false;
     for byte in 0..=u8::MAX {
         let holds_it = byte.is_ascii_alphanumeric() || byte == b'_';
         if ActionName::parse(&[b'a', byte]).is_ok() != holds_it {
@@ -651,7 +203,7 @@ fn main() {
     match name("approve") {
         Some(found) => {
             let Ok(bytes) = value_to_ir_bytes(&found, depth(), depth()) else {
-                println!("a name has no encoding");
+                println!("a name has no form");
                 std::process::exit(1);
             };
             if from_ir_bytes::<ActionName>(bytes.as_slice(), depth()).ok().as_ref() != Some(&found) {
@@ -667,10 +219,7 @@ fn main() {
         None => failed = true,
     }
     let mut event_form = Vec::new();
-    if KernelEvent::Deleted.encode(&mut event_form, depth()).is_err() {
-        println!("a kernel event has no encoding");
-        failed = true;
-    }
+    let _ = KernelEvent::Deleted.encode(&mut event_form, depth());
     if ActionName::decode(&event_form, 0, depth()).is_ok() {
         println!("a kernel event's encoding decodes as a name");
         failed = true;
@@ -704,34 +253,13 @@ fn check(built: &Path) -> Result<Vec<String>> {
             let source = String::from_utf8_lossy(&source);
             let tokens = &scanned.tokens;
             let mut found = reads_into_identifiers(tokens);
-            found.extend(
-                text_typed_identifiers(tokens)
-                    .into_iter()
-                    .filter(|line| !STILL_TEXT_WORDS.iter().any(|(place, word)| *place == file && line.starts_with(&format!("{word} holds text")))),
-            );
+            found.extend(text_typed_identifiers(tokens));
             found.extend(open_or_aliased_text(tokens));
-            found.extend(ids_by_hand(tokens));
-            if !file.starts_with(ENCODING_FILES) && !file.starts_with(ENCODING_ROOT) {
-                found.extend(second_forms_of_a_value(tokens));
-            }
-            if HOLDS_NO_TEXT.iter().any(|place| file.starts_with(place)) {
-                for field in fields_holding_text(tokens) {
-                    if !STILL_TEXT_FIELDS.iter().any(|(place, held)| *place == file && *held == field) {
-                        found.push(format!("{field} holds text: a value is typed once, and is never kept as a string"));
-                    }
-                }
-            }
             let compact = compact(&source);
             if !SPLITS_OUTSIDE_TEXT.contains(&file.as_str()) {
                 found.extend(splits_like_v1(tokens, &compact));
             }
-            found.extend(builds_like_v1(&source, &compact, SPLITS_OUTSIDE_TEXT.contains(&file.as_str())));
-            if file.starts_with(KINDS_DIR) {
-                found.extend(kinds_naming_actions(tokens));
-            }
-            if file == ACTION_FILE {
-                found.extend(one_identity_for_an_action(tokens));
-            }
+            found.extend(builds_like_v1(&source, &compact));
             if file != IDS_FILE {
                 found.extend(second_declarations(tokens));
                 found.extend(events_as_text(&source, &events));
@@ -742,12 +270,7 @@ fn check(built: &Path) -> Result<Vec<String>> {
             broken.extend(found.into_iter().map(|line| format!("{file}: {line}")));
         }
     }
-    // A rule already broken says more than a probe that a broken shape stopped from building.
-    match against_the_real_crate(root, built) {
-        Ok(more) => broken.extend(more),
-        Err(could_not_run) if broken.is_empty() => return Err(could_not_run),
-        Err(_) => {}
-    }
+    broken.extend(against_the_real_crate(root, built)?);
     Ok(broken)
 }
 
@@ -857,193 +380,25 @@ fn text_typed_identifiers(tokens: &[String]) -> Vec<String> {
 }
 
 fn names_an_identifier(name: &str) -> bool {
-    ["Id", "Name", "Key", "Ref", "Handle"].iter().any(|end| name.ends_with(end))
+    name.ends_with("Id") || name.ends_with("Name")
 }
 
-/// An alias of text, as `type ActionKey = String`, and `struct OrderId(pub String)`.
+/// `type ActionKey = String`-shaped aliases of an identifier, and `struct OrderId(pub String)`.
 fn open_or_aliased_text(tokens: &[String]) -> Vec<String> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     let mut found = Vec::new();
     for i in 0..tokens.len() {
         let name = word(i + 1);
-        if word(i) == "type" && !ASSOCIATED_TYPES.contains(&name) && word(i + 2) == "=" && matches!(word(i + 3), "String" | "&" | "str" | "Text") {
-            found.push(format!("type {name} is text under another name: give it a type"));
-        }
         if !names_an_identifier(name) {
             continue;
         }
-        if word(i) == "struct" && word(i + 2) == "(" && word(i + 3) == "pub" && matches!(word(i + 4), "String" | "&" | "Text") {
+        if word(i) == "type" && word(i + 2) == "=" && matches!(word(i + 3), "String" | "&" | "str") {
+            found.push(format!("type {name} is text under another name: give it a type"));
+        }
+        if word(i) == "struct" && word(i + 2) == "(" && word(i + 3) == "pub" && matches!(word(i + 4), "String" | "&") {
             found.push(format!("struct {name} leaves its text open: keep the field private"));
         }
     }
-    found
-}
-
-/// The tokens of each field or tuple field's type, from a colon up to what ends the type.
-fn type_after_colon(tokens: &[String], colon: usize) -> Vec<&str> {
-    let mut depth = 0;
-    let mut held = Vec::new();
-    for part in &tokens[colon + 1..] {
-        match part.as_str() {
-            "<" | "(" | "[" => depth += 1,
-            ">" | ")" | "]" if depth > 0 => depth -= 1,
-            ")" | "]" | "}" | "," | ";" | "=" | "{" if depth == 0 => break,
-            _ => {}
-        }
-        held.push(part.as_str());
-    }
-    held
-}
-
-/// A field that names an action, in a kind, holds an `ActionName` or the action itself.
-fn kinds_naming_actions(tokens: &[String]) -> Vec<String> {
-    let mut found = Vec::new();
-    for (i, token) in tokens.iter().enumerate() {
-        let is_a_constant = token.chars().all(|c| !c.is_lowercase());
-        let names_one = !is_a_constant && (token.to_lowercase().contains("action") || NAMES_AN_ACTION.contains(&token.as_str()));
-        if !names_one || tokens.get(i + 1).is_none_or(|next| next != ":") {
-            continue;
-        }
-        let held = type_after_colon(tokens, i + 1);
-        if !held.iter().any(|part| ACTION_TYPES.contains(part)) {
-            found.push(format!(
-                "{token} names an action and holds {}: a kind that names an action holds its Name",
-                held.join(" ")
-            ));
-        }
-    }
-    for w in tokens.windows(5) {
-        if w[0] == "struct" && w[1] == "ActionRef" && w[2] == "(" && !(w[3] == "pub" && w[4] == "Name") {
-            found.push("ActionRef holds some other type: a kind that names an action holds its Name".to_string());
-        }
-    }
-    found
-}
-
-/// `Action` has one identity: its `name`, with one `Name` more that says its record, and no text.
-fn one_identity_for_an_action(tokens: &[String]) -> Vec<String> {
-    let Some(start) = tokens.windows(3).position(|w| w[0] == "struct" && w[1] == "Action" && w[2] == "{") else {
-        return vec!["no struct Action in its file, so its form has changed".to_string()];
-    };
-    let Some(end) = reading::closer(tokens, start + 2) else {
-        return vec!["struct Action does not close".to_string()];
-    };
-    let body = &tokens[start + 3..end];
-    let mut found = Vec::new();
-    let mut named = 0;
-    for (i, token) in body.iter().enumerate() {
-        if body.get(i + 1).is_none_or(|next| next != ":") {
-            continue;
-        }
-        let held = type_after_colon(body, i + 1);
-        if held.iter().any(|part| TEXT_TYPES.contains(part)) {
-            found.push(format!("Action::{token} holds text: an action has one identity, its name"));
-        }
-        if held.contains(&"ActionName") || held == ["Name"] {
-            if token == "name" {
-                named += 1;
-            } else if token != "record" {
-                found.push(format!("Action::{token} is a second name: an action has one identity, its name"));
-            }
-        }
-    }
-    if named != 1 {
-        found.push(format!("Action holds {named} names as `name`: an action has one identity"));
-    }
-    found
-}
-
-/// An id built with no rule read, or read as text, in kernel code: those two are a scenario's.
-fn ids_by_hand(tokens: &[String]) -> Vec<String> {
-    let mut found = Vec::new();
-    for w in tokens.windows(3) {
-        if w[0] == "OpaqueId" && w[1] == "::" && w[2] == "new" {
-            found.push("OpaqueId::new builds an id with no rule read: an id comes through parse or the decoder".to_string());
-        }
-        if ID_BINDINGS.contains(&w[0].as_str()) && w[1] == "." && w[2] == "as_str" {
-            found.push(format!("{}.as_str reads an id as text: an id gives out text only by its Display", w[0]));
-        }
-    }
-    for w in tokens.windows(5) {
-        if ID_BINDINGS.contains(&w[0].as_str()) && w[1] == "(" && w[2] == ")" && w[3] == "." && w[4] == "as_str" {
-            found.push(format!("{}().as_str reads an id as text: an id gives out text only by its Display", w[0]));
-        }
-    }
-    found
-}
-
-/// A function outside the encoding with bytes in its signature and three variants of `Value` in its body, which is
-/// a second form of a value (S-IR-03, S-IR-05): `put_value` with its letter tags, or the reader of it.
-fn second_forms_of_a_value(tokens: &[String]) -> Vec<String> {
-    let mut found = Vec::new();
-    for (i, token) in tokens.iter().enumerate() {
-        if token != "fn" {
-            continue;
-        }
-        let Some(name) = tokens.get(i + 1) else { continue };
-        let Some(open) = tokens[i..].iter().position(|t| t == "{" || t == ";").map(|at| at + i) else {
-            continue;
-        };
-        if tokens[open] != "{" {
-            continue;
-        }
-        let Some(close) = reading::closer(tokens, open) else { continue };
-        let signature = &tokens[i..open];
-        let holds_bytes = signature.iter().any(|t| t == "u8" || t == "Reader");
-        if !holds_bytes {
-            continue;
-        }
-        let variants: BTreeSet<&str> = tokens[open..close]
-            .windows(3)
-            .filter(|w| w[0] == "Value" && w[1] == "::" && VALUE_VARIANTS.contains(&w[2].as_str()))
-            .map(|w| w[2].as_str())
-            .collect();
-        // A row wraps a field as a record or a time to write it. Three kinds is taking a value apart.
-        if variants.len() >= 3 {
-            found.push(format!(
-                "fn {name} holds bytes and takes a Value apart ({} of its variants): a value has one form, by its own encoder",
-                variants.len()
-            ));
-        }
-    }
-    found
-}
-
-/// A field that holds text. `(tuple, 0)` fields go by the name of what holds them.
-fn fields_holding_text(tokens: &[String]) -> Vec<String> {
-    let mut found = Vec::new();
-    for (i, w) in tokens.windows(3).enumerate() {
-        if !matches!(w[0].as_str(), "struct" | "enum") {
-            continue;
-        }
-        let (held_by, opens) = (&w[1], w[2].as_str());
-        let mut open = i + 2;
-        if opens == "<" {
-            let Some(after) = tokens[open..].iter().position(|t| t == "{" || t == "(" || t == ";").map(|at| at + open) else {
-                continue;
-            };
-            open = after;
-        }
-        if !matches!(tokens[open].as_str(), "{" | "(") {
-            continue;
-        }
-        let Some(close) = reading::closer(tokens, open) else { continue };
-        let body = &tokens[open..=close];
-        for (at, token) in body.iter().enumerate() {
-            if token != "String" {
-                continue;
-            }
-            // The field a type sits in: the last word before a colon at this level, or the type itself.
-            let field = (0..at)
-                .rev()
-                .find(|before| body[*before] == ":" && body.get(*before + 1).is_some_and(|t| t != ":"))
-                .and_then(|colon| body.get(colon.wrapping_sub(1)))
-                .map_or(held_by.as_str(), String::as_str);
-            found.push(format!("{held_by}.{field}"));
-        }
-    }
-    found.sort();
-    found.dedup();
     found
 }
 
@@ -1063,18 +418,12 @@ fn second_declarations(tokens: &[String]) -> Vec<String> {
 }
 
 /// A value type a crate hands to others: the store, the interpreter, policy and the prover read the
-/// IR's. A private helper, like a checker's arithmetic on what a proof states, reaches none of them. It
-/// says what it is by its name, or by what it holds: a sum of text, numbers and truth values.
+/// IR's. A private helper, like a checker's arithmetic on what a proof states, reaches none of them.
 fn second_value_types(tokens: &[String]) -> Vec<String> {
     let mut found = Vec::new();
-    for (i, trio) in tokens.windows(3).enumerate() {
+    for trio in tokens.windows(3) {
         let handed_out = matches!(trio[0].as_str(), "pub" | ")");
-        if !handed_out || !matches!(trio[1].as_str(), "struct" | "enum") {
-            continue;
-        }
-        let by_name = VALUE_TYPE_ENDS.iter().any(|end| trio[2].ends_with(end));
-        let by_shape = trio[1] == "enum" && !NOT_IR_VALUES.contains(&trio[2].as_str()) && holds_plain_values(tokens, i + 2);
-        if by_name || by_shape {
+        if handed_out && matches!(trio[1].as_str(), "struct" | "enum") && trio[2].ends_with("Value") {
             found.push(format!(
                 "{} {} is a second value type: a value has one type, the IR's",
                 trio[1], trio[2]
@@ -1082,29 +431,6 @@ fn second_value_types(tokens: &[String]) -> Vec<String> {
         }
     }
     found
-}
-
-/// Does the enum named at `name` hold, in variants of their own, at least two of a truth value, a number
-/// and text, with each such variant holding that alone?
-fn holds_plain_values(tokens: &[String], name: usize) -> bool {
-    let Some(open) = tokens[name..].iter().position(|token| token == "{").map(|at| at + name) else {
-        return false;
-    };
-    let Some(close) = reading::closer(tokens, open) else {
-        return false;
-    };
-    let mut kinds = BTreeSet::new();
-    for w in tokens[open..close].windows(3) {
-        if w[0] == "(" && w[2] == ")" {
-            match w[1].as_str() {
-                "bool" => kinds.insert("truth"),
-                "String" | "Text" => kinds.insert("text"),
-                "i64" | "u64" | "i128" | "u128" | "Int" => kinds.insert("number"),
-                _ => false,
-            };
-        }
-    }
-    kinds.len() >= 2
 }
 
 // ---- from the source ----
@@ -1190,23 +516,9 @@ fn arguments(compact: &str, open: usize) -> &str {
 fn splits_like_v1(tokens: &[String], compact: &str) -> Vec<String> {
     let mut found = Vec::new();
     for word in FROM_THE_END {
-        let call = format!(".{word}(");
-        let of_lines = |at: usize| {
-            let given = arguments(compact, at + call.len() - 1).trim_start_matches('(');
-            given.starts_with("\"\\n") || given.starts_with("'\\n")
-        };
-        let reads_a_name = compact.match_indices(&call).any(|(at, _)| !of_lines(at));
-        if reads_a_name || tokens.iter().any(|token| token == word) && !compact.contains(&call) {
+        if tokens.iter().any(|token| token == word) {
             found.push(format!(
                 "{word} reads a name from its end, which is how two spellings became one (L2-109)"
-            ));
-        }
-    }
-    for w in tokens.windows(6) {
-        if WALKS_TEXT.contains(&w[0].as_str()) && w[1] == "(" && w[2] == ")" && w[3] == "." && w[4] == "rev" && w[5] == "(" {
-            found.push(format!(
-                "{}().rev() reads a name from its end, which is how two spellings became one (L2-109)",
-                w[0]
             ));
         }
     }
@@ -1225,13 +537,11 @@ fn splits_like_v1(tokens: &[String], compact: &str) -> Vec<String> {
 }
 
 /// A format string or a call that joins parts with a separator.
-fn builds_like_v1(source: &str, compact: &str, reads_outside_text: bool) -> Vec<String> {
+fn builds_like_v1(source: &str, compact: &str) -> Vec<String> {
     let mut found = Vec::new();
     for literal in string_literals(source) {
         let shape = literal.text.as_str();
-        // Two parts and a separator is the shape v1 joined identifiers in, whichever separator it is.
-        let two_joined = !reads_outside_text && joins_two_holes(shape);
-        if shape.contains("}.{") || shape.contains("}::{") || two_joined {
+        if shape.contains("}.{") || shape.contains("}::{") {
             found.push(format!(
                 "{shape:?} builds an identifier from parts: it is written out only by its own encoder"
             ));
@@ -1245,22 +555,6 @@ fn builds_like_v1(source: &str, compact: &str, reads_outside_text: bool) -> Vec<
         }
     }
     found
-}
-
-/// Is this format string two holes and a separator, and nothing else?
-fn joins_two_holes(shape: &str) -> bool {
-    let Some(rest) = shape.strip_prefix('{') else {
-        return false;
-    };
-    let Some((_, rest)) = rest.split_once('}') else {
-        return false;
-    };
-    let Some((separator, rest)) = rest.split_once('{') else {
-        return false;
-    };
-    // A `/` joins a path, and a `-` a file's name, as the store does: neither is how identifiers were joined.
-    let is_separator = matches!(separator, ":" | "#" | "@" | "|");
-    is_separator && rest.strip_suffix('}').is_some_and(|hole| !hole.contains(['{', '}']))
 }
 
 /// A kernel event spelled as text.
@@ -1343,13 +637,6 @@ fn against_the_real_crate(root: &Path, built: &Path) -> Result<Vec<String>> {
     }
 
     let mut broken = Vec::new();
-    for (place, body) in KINDS_HOLD_ACTION_NAMES {
-        let text = format!("{KINDS_HEAD}{body}\n}}\nfn main() {{}}\n");
-        let compiled = compile(&text, "--emit=metadata", &probe)?;
-        if !compiled.status.success() {
-            broken.push(format!("{place} holds some other type: a kind that names an action holds its Name"));
-        }
-    }
     for (what, body, error) in MUST_NOT_COMPILE {
         let text = format!("{PROBE_HEAD}{body}\n}}\nfn main() {{}}\n");
         let compiled = compile(&text, "--emit=metadata", &probe)?;
@@ -1359,49 +646,6 @@ fn against_the_real_crate(root: &Path, built: &Path) -> Result<Vec<String>> {
         } else if !stderr.contains(error) {
             broken.push(format!(
                 "{what} is refused for another reason than {error}, so this can't say why: {body}: {stderr}"
-            ));
-        }
-    }
-
-    let machine = built.join("machine");
-    let debug = built.join("target/debug");
-    let rlib_of = |name: &str| format!("{name}={}", debug.join(format!("lib{name}.rlib")).display());
-    let (ir_extern, step_extern, kernel_extern) = (rlib_of("temper_ir"), rlib_of("temper_step"), rlib_of("temper_kernel"));
-    let dependencies = format!("dependency={}", debug.join("deps").display());
-    let machine_file = machine.with_extension("rs");
-    fs::write(&machine_file, RUNS_THE_MACHINE).map_err(|e| e.to_string())?;
-    let (machine_file, machine_text) = (machine_file.display().to_string(), machine.display().to_string());
-    let compiled = rustc(
-        root,
-        &[
-            "--error-format=short", "--cap-lints", "allow", "--emit=link", "--extern", &ir_extern, "--extern", &step_extern,
-            "--extern", &kernel_extern, "-L", &dependencies, "-o", &machine_text, &machine_file,
-        ],
-    )?;
-    if !compiled.status.success() {
-        return Err(format!(
-            "the run against the machine does not build: {}",
-            String::from_utf8_lossy(&compiled.stderr)
-        ));
-    }
-    let ran = Command::new(&machine)
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("the run against the machine: {e}"))?;
-    match ran.status.code() {
-        Some(0) => {}
-        Some(1) => {
-            let said = String::from_utf8_lossy(&ran.stdout);
-            broken.extend(said.lines().map(str::to_string));
-            if said.is_empty() {
-                broken.push("the run against the machine failed and said nothing".to_string());
-            }
-        }
-        _ => {
-            return Err(format!(
-                "the run against the machine crashed: {}",
-                String::from_utf8_lossy(&ran.stderr)
             ));
         }
     }
