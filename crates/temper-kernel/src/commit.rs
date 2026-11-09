@@ -529,6 +529,64 @@ impl CommitCause {
 
 /*@ data { @*/
 
+/// How a message ended, as its sender's log journals it (S-WORK-05, S-WORK-09).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MessageEnded {
+    /// Its receiver applied it.
+    Applied,
+    /// Its receiver refused it, for the reason the receiver's commit holds.
+    Refused { reason: RefusedFor },
+    /// Its resend bound passed with no answer, so it may or may not have been decided.
+    Unknown,
+}
+
+/// One message's typed outcome, journaled in its sender's log with its cause (S-WORK-09).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageOutcome {
+    /// The position in this log of the commit that holds the message, which is its cause.
+    pub sent_at: u64,
+    /// The message's place among that commit's follow-ons.
+    pub step: u64,
+    pub ended: MessageEnded,
+}
+
+/*@ } @*/
+
+impl MessageOutcome {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.sent_at.encode(out);
+        self.step.encode(out);
+        match &self.ended {
+            MessageEnded::Applied => out.push(b'a'),
+            MessageEnded::Refused { reason } => {
+                out.push(b'r');
+                reason.write(out);
+            }
+            MessageEnded::Unknown => out.push(b'u'),
+        }
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+        let sent_at = reader.number()?;
+        let step = reader.number()?;
+        let ended = match reader.byte()? {
+            b'a' => MessageEnded::Applied,
+            b'r' => MessageEnded::Refused {
+                reason: RefusedFor::read(reader)?,
+            },
+            b'u' => MessageEnded::Unknown,
+            _ => {
+                return Err(InputError::Malformed {
+                    reading: "how a message ended",
+                });
+            }
+        };
+        Ok(Self { sent_at, step, ended })
+    }
+}
+
+/*@ data { @*/
+
 /// The whole of one move, as one row of its actor's log.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitRecord {
@@ -561,6 +619,8 @@ pub struct CommitRecord {
     pub fired: Option<Name>,
     /// The position in this log of the commit that armed this move, for work a commit armed (S-COMMIT-05).
     pub caused_by: Option<u64>,
+    /// How one message this actor sent ended, if this commit journals that.
+    pub message_outcome: Option<MessageOutcome>,
 }
 
 /*@ } @*/
@@ -660,6 +720,13 @@ impl CommitRecord {
             None => out.push(0),
         }
         put_position(self.caused_by, &mut out);
+        match &self.message_outcome {
+            Some(outcome) => {
+                out.push(1);
+                outcome.put(&mut out);
+            }
+            None => out.push(0),
+        }
         Ok(out)
     }
 
@@ -707,6 +774,11 @@ impl CommitRecord {
         };
         let fired = if reader.present()? { Some(reader.name()?) } else { None };
         let caused_by = read_position(&mut reader)?;
+        let message_outcome = if reader.present()? {
+            Some(MessageOutcome::read(&mut reader)?)
+        } else {
+            None
+        };
         reader.finished()?;
         Ok(Self {
             position,
@@ -725,6 +797,7 @@ impl CommitRecord {
             refused,
             fired,
             caused_by,
+            message_outcome,
         })
     }
 }
@@ -985,6 +1058,7 @@ struct Stored {
     refused: Option<RefusedFor>,
     fired: Option<Name>,
     caused_by: Option<u64>,
+    message_outcome: Option<MessageOutcome>,
     next_due: Option<Time>,
 }
 
@@ -1013,6 +1087,7 @@ impl Stored {
             refused: None,
             fired: None,
             caused_by: None,
+            message_outcome: None,
             next_due,
         }
     }
@@ -1029,6 +1104,7 @@ impl Stored {
             final(self).refused == old(self).refused,
             final(self).fired == old(self).fired,
             final(self).caused_by == old(self).caused_by,
+            final(self).message_outcome == old(self).message_outcome,
     @*/
     {
         self.follow_ons = moved.into_follow_ons();
@@ -1051,6 +1127,7 @@ impl CommitRecord {
             commit.refused == stored.refused,
             commit.fired == stored.fired,
             commit.caused_by == stored.caused_by,
+            commit.message_outcome == stored.message_outcome,
             commit.action == asked.action,
             commit.principal == asked.principal,
             commit.key == asked.key,
@@ -1076,6 +1153,7 @@ impl CommitRecord {
             refused: stored.refused,
             fired: stored.fired,
             caused_by: stored.caused_by,
+            message_outcome: stored.message_outcome,
         }
     }
 }

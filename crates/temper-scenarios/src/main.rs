@@ -13,6 +13,8 @@ mod host_conformance;
 mod kernel_commit_core;
 #[path = "../../../scenarios/kernel/confirmed-outcomes/mod.rs"]
 mod kernel_confirmed_outcomes;
+#[path = "../../../scenarios/kernel/messages-between-actors/mod.rs"]
+mod kernel_messages_between_actors;
 #[path = "../../../scenarios/kernel/timers/mod.rs"]
 mod kernel_timers;
 mod sample;
@@ -58,6 +60,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_commit_core::SCENARIOS)
         .chain(kernel_confirmed_outcomes::SCENARIOS)
         .chain(kernel_timers::SCENARIOS)
+        .chain(kernel_messages_between_actors::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {

@@ -450,6 +450,21 @@ pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
     Reason::Resource("less than any question costs a solver, so that its budget always runs out"),
 );
 
+/// How far apart two nodes' clocks may be, the one thing a message's at most once rests on.
+pub const ALLOWED_CLOCK_SKEW: Limit<Milliseconds> = Limit::new(
+    "skew allowed between two nodes' clocks",
+    Milliseconds(30_000),
+    Reason::Spec("S-WORK-05: a sender journals unknown only twice this past its message's bound"),
+);
+
+/// How long after its commit a message may be sent, sent again or taken by its receiver.
+pub const MESSAGE_RESEND_BOUND: Limit<Milliseconds> = Limit::new(
+    "time from a message's commit to its last send",
+    Milliseconds(604_800_000),
+    Reason::Spec("S-WORK-05: a week outlasts an outage of its receiver, and ends well inside the 30-day dedup window"),
+);
+const _: () = assert!(MESSAGE_RESEND_BOUND.value().0 > 2 * ALLOWED_CLOCK_SKEW.value().0);
+
 /// How many times a timer's delivery that could not run is tried again before the host gives up on it. With the host's
 /// backoff, 2 s doubling to 2 minutes, that is about six minutes of failing.
 pub const TIMER_DELIVERY_RETRIES: Limit<Count> = Limit::new(
