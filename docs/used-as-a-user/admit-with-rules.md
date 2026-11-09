@@ -23,6 +23,9 @@ One agent, `admit-with-rules`, wrote an app of its own with two rules and took i
 
 ## What it answered
 
+Run 3 is printed below. Run 4, at `2bc74b2ed`, holding main as of `f0af5c571` with the checker under its new key, gave the same answers: admitted under `1-1-6-0-4.verdict`, both rules proven, the one step not run, and over HTTP 200, 200, 422 with the guard's sentence, 200, and `sold 3, capacity 3`. Its node started at the first try each time.
+
+
 - Admission admitted the app, both rules proven, each explored to depth 7 over 136 states, with a proof the small checker accepted. The verdict says what the evolution check compared for a first version, and names one step as not run: the vacuity and seed checks, which Sesh lets a first version with rules and no modules be admitted without (decision 115).
 - The node loaded only what that verdict holds: `serves eedfd32e..., as a verdict holds it`.
 - Over HTTP, a show of 3 seats opened, sold 2, and was refused a sale of 2 more with `422` and the guard's own sentence, "A sale fits in the seats left.", then sold 1 and read back `sold 3, capacity 3`.
