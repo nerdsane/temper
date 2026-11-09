@@ -154,6 +154,25 @@ Every commit row holds its previous hash, and the action and read routes say the
 | `CommitRange`, `links_from_reply`, `chain::verify` | The owner-only read of a range of commits, and what an owner's tool does with it | one owner-only route in `temper-api`, and the tool QA uses | routes-and-webhooks | no |
 | A chain head in a platform log's or a control actor's reply | Their commits are chained as any actor's, and `PlatformReply` and `ControlReply` name no head | the platform and bundle routes | platform-logs-and-apps, deploy-one-node | yes |
 
+## Run only by `checks/49-paths-nothing-else-runs` (decision 109)
+
+Sesh, decision 109, shown "'Run' in 61-no-unrun-code means run on a real path": "all yes". That check holds what each of these does, and its assertions stand, but it is no real path, so `checks/61-no-unrun-code` doesn't count what it runs, and these are on that check's list. Found by that check at `d20ac09b` with `49-paths-nothing-else-runs` left out: no scenario and no other check runs them. Twelve scripts did not pass on that tree, so one of those may yet reach one of these once it passes, and then that check says to take its line out. `NothingStored::set_timer` is here on decision 101's item 11 in place of `get`, which runs now.
+
+| Piece | What it is | What should reach it | Unit |
+|---|---|---|---|
+| `impl From<IoFailure> for JournalFailure` (`temper-admission/src/store.rs`) | A verdict store that can't be written is the store's failure | admission's run on a store it can't write, in a check of the admission program | admission-binary |
+| `Reader::unicode_escape` (`temper-api/src/json.rs`) | A `\u` escape in a request's body | a request a scenario or `checks/44-serve-runs` sends with one | api-and-install |
+| `temper_api::refusal::of_control` | What a caller hears of a control actor's refusal, on the real route | a scenario whose caller is refused by a control actor through `temper_api` | typed-refusals |
+| `TermReader::read` (`temper-check/src/checker/text.rs`) | A proof's term, as the checker reads it | the gate's proof step on a proof that holds such a term | small-checker |
+| `count_binders_over` (`temper-check/src/obligation/questions.rs`) | How many binders range over a table's ids, for the solver's questions | admission's rules step on an app whose rule quantifies over a table | first-path |
+| `tenant_bucket_prefix`, `app_bucket_prefix` | What a scope keeps in the bucket, as in "On a node" above | what exports, restores or deletes a scope's objects | restore-and-export |
+| `escape_unit`, `escaped_char` (`temper-ir/src/json.rs`) | A `\u` escape, and a pair of surrogates, read by the IR's JSON reader | a bundle or an input a scenario sends with one | ir-encoding |
+| `impl Debug for BundleOf` (`temper-kernel/src/commit.rs`) | How a machine's loader prints | a node's own log of what it serves, or deletion with nothing printing it | commit-core |
+| `impl Debug for NodeBundles` (`temper-kernel/src/served.rs`) | How what a node holds prints | the same | start-path |
+| `malformed` (`temper-kernel/src/refusal.rs`) | A reply whose refusal does not read is no reply | a caller that hears such a reply, which only a damaged store or wire gives | typed-refusals |
+| `NothingStored::delete`, `send`, `set_timer`, `cancel_timer` (`temper-kernel/src/start.rs`) | What the door's machine on no rows does if it is asked to write, send or time | a machine's `told_on_nothing` that tries one, which no real machine does, so these may go instead | start-path |
+| `impl Display for Wanted`, `ParseErrorKind`, `ParseError` (`temper-quint-parser/src/error.rs`) | What a parse error says | the gate's refused line for a bundle that does not parse | quint-parser |
+
 ## Read only by checks, and nothing on a path needs them
 
 Each is named by a check, so it stays. A caller would add nothing.
