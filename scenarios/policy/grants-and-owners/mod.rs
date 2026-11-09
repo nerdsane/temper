@@ -4,6 +4,7 @@ use crate::Entry;
 
 mod a_grant_comes_by_its_follow_on;
 mod a_role_called_owner_is_no_owner;
+mod a_role_on_the_log_decides_a_move;
 mod after_the_last_owner_is_erased_the_platform_names_the_next;
 mod an_install_names_its_first_owner;
 mod only_a_current_owner_changes_the_owners;
@@ -39,5 +40,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_grant_comes_by_its_follow_on",
         run: a_grant_comes_by_its_follow_on::run,
+    },
+    Entry {
+        name: "a_role_on_the_log_decides_a_move",
+        run: a_role_on_the_log_decides_a_move::run,
     },
 ];
