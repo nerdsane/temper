@@ -39,7 +39,7 @@ impl FailureCode {
     /// The one sentence an answer gives for this code.
     pub const fn sentence(self) -> &'static str {
         match self {
-            Self::Store => "the store could not answer",
+            Self::Store => "the runtime could not answer",
             Self::Runtime => "the runtime could not answer",
             Self::PolicyEngine => "the policy engine could not answer",
             Self::Module => "a module could not answer",
