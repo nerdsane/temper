@@ -22,6 +22,7 @@ pub mod control;
 pub mod dedup;
 pub mod deploy;
 pub mod effects;
+mod facts;
 pub mod history;
 pub mod journal;
 pub mod keys;

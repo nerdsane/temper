@@ -323,6 +323,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: what `vendor/temperd/crates/runtime/src/node.rs` starts a node on.
 - **Fixed:** this push. `Config::waits_for_its_lease`, on in `Config::of_a_node`, holds what comes in until the node has its lease, as the seam does. It leaves the seam off on a real node, whose runtime answers no `PointerWanted`, and it is one line to take back if the lead turns the seam on there.
 
+## 55. A log the kernel runs committed whatever a caller sent it
+
+- **Scenario:** `caller_text_stops_at_its_type` seed 1, and `a_proposal_holds_only_bundle_hashes` seed 1.
+- **Found at:** 4a47a500, on seeds 1 to 3 of each.
+- **Wrong:** A platform log held any text with something in it as an issuer, an audience, a readable name, a certificate or a sealed subject, so a URL holding a credential or a query went in, and it held anything beside a key's parts and an app's id in any form it read. A control actor journaled any text as a bundle or a parent, and a verdict's text as why it refused. So a secret a caller sent there reached the log as text, against S-DOOR-09 and C-03, and `checks/44-secret-type` had been loosened to let it.
+- **Where:** our code, `crates/temper-kernel/src/platform.rs` and `control.rs`.
+- **Fixed:** this push. Those logs' commits hold only a `Fact`, each part read by its own type first (`crates/temper-kernel/src/facts.rs`), and the check holds that again.
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1
