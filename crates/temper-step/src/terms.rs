@@ -856,10 +856,10 @@ pub open spec fn frees_match(trees: Seq<Tm>, free: Seq<TermId>, t: Tm, bound: in
 }
 
 /// BTreeMap's lookups say what they do only of a key whose order is lawful, and they tell keys apart by
-/// what a proof can tell apart. `Node`'s order is rustc's derived one, which reads a list's items, so two
-/// lists with the same items are one key. Lists of sorts, terms and names are no more than their items.
+/// what a proof can tell apart. A list of terms' order is rustc's derived one, which reads its items, so two
+/// lists with the same items are one key. Lists of sorts, terms and names are no more than their items. An
+/// arena finds its nodes by `Index`, which rests on no order.
 pub open spec fn keys_are_lawful() -> bool {
-    &&& vstd::std_specs::btree::key_obeys_cmp_spec::<Node>()
     &&& vstd::std_specs::btree::key_obeys_cmp_spec::<Vec<TermId>>()
     &&& forall|a: Vec<TermId>, b: Vec<TermId>| #[trigger] same_ids(a, b) ==> a == b
 }
