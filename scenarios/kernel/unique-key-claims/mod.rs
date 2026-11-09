@@ -5,6 +5,7 @@ use crate::Entry;
 mod a_claim_is_released_only_once_its_move_cannot_commit;
 mod a_grant_for_one_value_is_not_taken_for_another;
 mod a_move_whose_position_moved_runs_again;
+mod a_value_given_up_goes_by_the_kernels_own_follow_on;
 mod a_value_given_up_is_released_after_its_move;
 mod a_value_is_claimed_under_the_name_the_door_gives_its_actor;
 mod accounts;
@@ -33,6 +34,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_claim_is_released_only_once_its_move_cannot_commit",
         run: a_claim_is_released_only_once_its_move_cannot_commit::run,
+    },
+    Entry {
+        name: "a_value_given_up_goes_by_the_kernels_own_follow_on",
+        run: a_value_given_up_goes_by_the_kernels_own_follow_on::run,
     },
     Entry {
         name: "a_value_given_up_is_released_after_its_move",

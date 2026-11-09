@@ -568,6 +568,11 @@ pub(crate) fn write_follow_on(follow_on: &Planned<Value>, out: &mut Vec<u8>) -> 
             write_optional(budget.as_ref(), out)?;
             paths(outcomes, out)?;
         }
+        Planned::GiveUp { to, slot } => {
+            out.push(b'u');
+            write_value(to, out)?;
+            put_bytes(slot, out)?;
+        }
     }
     Ok(())
 }
@@ -653,6 +658,10 @@ pub(crate) fn read_follow_on(reader: &mut Reader<'_>) -> Result<Planned<Value>, 
             expiry: read_optional(reader)?,
             budget: read_optional(reader)?,
             paths: paths(reader)?,
+        },
+        b'u' => Planned::GiveUp {
+            to: read_value(reader)?,
+            slot: reader.bytes()?,
         },
         _ => return Err(malformed("a follow-on's kind")),
     })
