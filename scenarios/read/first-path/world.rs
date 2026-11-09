@@ -434,6 +434,7 @@ impl Shell {
         }
         for written in &commit.written {
             if written.record.as_str() == "binding" {
+                eprintln!("  BINDING {actor} pos {} key {:?} issuer {:?} id {:?} read {:?}", commit.position, commit.key, written.fields.get(&name(field::ISSUER)), written.id, commit.platform_positions);
                 let first = self.bound.entry(written.id.clone()).or_insert_with(|| actor.to_owned());
                 if first != actor {
                     return Err(format!("{here}: a pair {first} holds is bound here too"));
