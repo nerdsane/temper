@@ -69,9 +69,9 @@ exit 0
 //!
 //! The node's catalog is `NodeBundles`: the runtime holds one for the whole node, in the host's `Given`, and hands it
 //! to every activation of every tenant, behind no holder. So the host's `Given` holds exactly that catalog, as the
-//! kernel defines it, and where a node finds a bundle it was not started with, which holds no bundle; and the catalog
-//! holds exactly its two `ScopedMap`s, each app's bundle and each app's pace under that app's scope (L2-186: v1's
-//! catalog keyed by bare app name).
+//! kernel defines it, where a node finds a bundle it was not started with, which holds no bundle, and how it follows an
+//! app's grants; and the catalog holds exactly its two `ScopedMap`s, each app's bundle and each app's pace under that
+//! app's scope (L2-186: v1's catalog keyed by bare app name).
 //!
 //! By compiling against the real crate: a value can't become a handle, a handle can't be re-pointed and
 //! reaches no sibling or narrower scope, and a `ScopedMap` can't be walked or reached with anything but its
@@ -84,6 +84,8 @@ exit 0
 //! What this can't see, which S-TENANT-07's run with two tenants has to catch:
 //! - A map or a struct holding one that a long-lived task owns outright, in a local variable and behind no
 //!   holder, and so reaches over a channel, but for the node's catalog above.
+//! - What the trait object in the host's `Given` holds: a `FollowsGrants` is asked by an app's handle, and the serving
+//!   program's and the simulator's each keep what they like.
 //! - A map that reaches a holder by more than one `let` or through a parameter, or sits behind a generic
 //!   parameter. A trait object behind a holder is refused, since nothing can read what it holds. A channel's
 //!   end is the same: `let (tx, rx) = mpsc::channel();` writes no type, so `Arc::new(tx)` is not seen, and
@@ -141,11 +143,12 @@ const SERVED_FILE: &str = "crates/temper-kernel/src/served.rs";
 const NODE_CATALOG: &str = "NodeBundles";
 const NODE_CATALOG_FIELDS: &str = "{ held : ScopedMap < HeldBundle > , overdue : ScopedMap < StatedOverdue > , }";
 const KERNEL_CRATE: &str = "temper-kernel";
-/// What the runtime holds for the node and hands every activation: the host's `Given`, holding the catalog and where a
-/// node finds a bundle it was not started with, which is a place and a fn and holds nothing it read.
+/// What the runtime holds for the node and hands every activation: the host's `Given`, holding the catalog, where a node
+/// finds a bundle it was not started with, which is a place and a fn and holds nothing it read, and how it follows the
+/// grants of an app it finds, which it asks by an app's handle.
 const HOST_GIVEN: &str = "type Given = Given ;";
 const HOST_GIVEN_TYPES: [(&str, &str); 2] = [
-    ("Given", "{ bundles : NodeBundles , store : Option < BundleStore > , }"),
+    ("Given", "{ bundles : NodeBundles , store : Option < BundleStore > , grants : Option < Box < dyn FollowsGrants > > , }"),
     (
         "BundleStore",
         "{ pub at : String , pub read : fn ( at : & str , app : & ScopeHandle < AppScope > , bundle : & str ) - > Option < Vec < u8 > > , }",
