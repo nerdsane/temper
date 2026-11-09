@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use temper_ir::json::Json;
-use temper_ir::limits::{Below, DepthLeft, RECURSION};
+use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::{Int, Name, Value};
 
 /// This JSON as the kernel holds a value, with no type to read it by, since a route holds no app's table: what its
@@ -85,8 +85,8 @@ impl Reader<'_> {
         let below = depth.deeper().ok()?;
         self.skip_space();
         match self.peek()? {
-            b'{' => self.object(&below),
-            b'[' => self.list(&below),
+            b'{' => self.object(below.child()),
+            b'[' => self.list(below.child()),
             b'"' => self.text().map(Json::Text),
             b't' => self.word(b"true").map(|()| Json::Bool(true)),
             b'f' => self.word(b"false").map(|()| Json::Bool(false)),
@@ -96,7 +96,8 @@ impl Reader<'_> {
         }
     }
 
-    fn object(&mut self, below: &Below) -> Option<Json> {
+    fn object(&mut self, depth: DepthLeft) -> Option<Json> {
+        let below = depth.deeper().ok()?;
         self.take(b'{')?;
         let mut fields: Vec<(String, Json)> = Vec::new();
         self.skip_space();
@@ -123,7 +124,8 @@ impl Reader<'_> {
         }
     }
 
-    fn list(&mut self, below: &Below) -> Option<Json> {
+    fn list(&mut self, depth: DepthLeft) -> Option<Json> {
+        let below = depth.deeper().ok()?;
         self.take(b'[')?;
         let mut values = Vec::new();
         self.skip_space();
