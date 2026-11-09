@@ -100,6 +100,7 @@ fn judge(mut run: Run, fixtures: &Path, corpus: Option<&Path>) -> Result<Vec<Str
     quint_files.extend(ill_typed.iter().map(|file| file.written.clone()));
 
     let mut compared_files = tree_quint_files()?;
+    compared_files.extend(fixture_apps(&mut run, fixtures, &tree)?);
     if let Some(corpus) = corpus {
         if !corpus.is_dir() {
             return Err(format!("the corpus is missing at {}", corpus.display()));
@@ -128,6 +129,26 @@ fn judge(mut run: Run, fixtures: &Path, corpus: Option<&Path>) -> Result<Vec<Str
         run.broken.push("no definition was compared with Quint".to_string());
     }
     Ok(run.broken)
+}
+
+/// The whole apps another check runs through the step, each with its marked part written. Each must load.
+fn fixture_apps(run: &mut Run, fixtures: &Path, tree: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut written = Vec::new();
+    for path in sorted_files(&fixtures.join("apps"))? {
+        let shown = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let text = fs::read_to_string(&path).map_err(|e| format!("{shown}: {e}"))?;
+        let generated = with_generated(&text);
+        if let Err(refusal) = read_spec(&generated) {
+            run.broken.push(format!("{shown} is refused: {refusal:?}"));
+        }
+        let copy = tree.join(format!("app_{shown}"));
+        fs::write(&copy, generated).map_err(|e| e.to_string())?;
+        written.push(copy);
+    }
+    if written.is_empty() {
+        return Err("checks/quint-skin/apps holds no fixture".to_string());
+    }
+    Ok(written)
 }
 
 fn closed_list_is_the_librarys(run: &mut Run) {

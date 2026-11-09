@@ -1,22 +1,31 @@
 //! `checks/49-ir-vocabulary`, second half (S-IR-04, S-IR-06): the real loader checks and the real
-//! request check, run on fixture apps with no mock.
+//! request check, run on fixture apps with no mock, and the one loader on a spec through the real skin.
 //!
 //! One whole app that uses every kind must load, and then each way of breaking it must be refused for
 //! its own typed reason, so that a check switched off shows up here even when another would have caught
-//! the same bundle. Requests go through the real schema check the same way. The app stands in for what
-//! the Quint skin will lower, until the skin lands.
+//! the same bundle. Requests go through the real schema check the same way. The app is written as IR, and
+//! not as what the Quint skin lowers, because most of its breaks are IR the skin would never write: a
+//! check that holds only against a skin's mistake has nothing else to show it works. So `through_the_skin`
+//! holds the join: what the skin lowers reaches these same checks through the one loader, each refused as
+//! itself, and the forms this file reads as IR come out of the skin as that IR.
 //!
 //! The script builds this file against the real crates and runs it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
 use std::process::ExitCode;
 
+use temper_check::loader::{BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::{Ceilings, LoaderRefusal, Problem, check_app};
-use temper_ir::errors::LimitReached;
+use temper_check::obligation::aggregate_form;
+use temper_ir::errors::{InputError, LimitReached};
+use temper_ir::json::{Json, JsonRefusal, field_from_json, field_to_json, from_json, to_json};
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
-    Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder, Verifier,
+    Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
+    Verifier,
 };
 use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, MatchArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
@@ -26,28 +35,41 @@ use temper_ir::kinds::policy::{
 };
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{AlternateId, Field, Record, ShortLived, Stamp, Superstate, ThirdParty};
-use temper_ir::kinds::rule::{HelperFact, ProofStep, Rule, RuleForm};
+use temper_ir::kinds::rule::{AGGREGATE_FORMS, AggregateForm, HelperFact, ProofStep, Rule, RuleForm};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
-use temper_ir::kinds::{App, BundleLimit, KINDS, Kind, Sentence};
-use temper_ir::limits::{Bytes, Count, DepthLeft, Milliseconds, RECURSION, Unit};
+use temper_ir::kinds::{App, BundleLimit, KINDS, Kind, ProofMethod, Sentence};
+use temper_ir::limits::{Bytes, Count, DECIMAL_DIGITS, DepthLeft, Milliseconds, RECURSION, Unit};
 use temper_ir::schema::{
     InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerSource, ServerValues,
 };
-use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
+use temper_ir::values::{Blob, ERASED_VALUE, Int, Name, OpaqueId, Time, Type, Value};
 
 const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
 };
 
 fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    let Some(fixtures) = args.get(1) else {
+        eprintln!("ir-vocabulary: needs the checks directory");
+        return ExitCode::from(2);
+    };
     let mut broken = Vec::new();
     proof_methods(&mut broken);
     whole_app_loads(&mut broken);
     each_break_is_refused(&mut broken);
     no_app_declares_the_list(&mut broken);
     every_form_and_place(&mut broken);
+    every_path_of_every_outcome(&mut broken);
+    every_type_nesting(&mut broken);
+    counting_rules(&mut broken);
     requests(&mut broken);
     values(&mut broken);
+    json_table(&mut broken);
+    if let Err(why) = through_the_skin(Path::new(fixtures), &mut broken) {
+        eprintln!("ir-vocabulary: {why}");
+        return ExitCode::from(2);
+    }
     if broken.is_empty() {
         println!("ir-vocabulary: fixtures ok");
         return ExitCode::SUCCESS;
@@ -70,6 +92,11 @@ fn sentence(text: &str) -> Sentence {
 
 fn sum(variants: &[&str]) -> Type {
     Type::Sum(variants.iter().map(|variant| (name(variant), None)).collect())
+}
+
+/// What a personal field of this type is declared as: its value, or the library's erased value.
+fn personal(ty: Type) -> Type {
+    Type::Sum([(name("PersonalValue"), Some(ty)), (name(ERASED_VALUE), None)].into())
 }
 
 fn int(value: i128) -> Value {
@@ -213,6 +240,49 @@ fn destination(destination_name: &str, reach: Reach) -> Door {
     Door::Destination(stated_destination(destination_name, reach))
 }
 
+fn keys_of(table: &str) -> Expr {
+    Expr::Unary(UnaryOp::Keys, Box::new(Expr::Table(name(table))))
+}
+
+fn row_field(table: &str, key: &str, field_name: &str) -> Expr {
+    Expr::Field {
+        of: Box::new(binary(BinaryOp::Get, Expr::Table(name(table)), Expr::Bound(name(key)))),
+        record: name(table),
+        field: name(field_name),
+    }
+}
+
+/// `table.keys().size()`.
+fn count_of_records(table: &str) -> Expr {
+    Expr::Unary(UnaryOp::Size, Box::new(keys_of(table)))
+}
+
+/// `table.keys().filter(id => table.get(id).total > 0).size()`.
+fn count_where(table: &str) -> Expr {
+    let meeting = Expr::Bind {
+        op: BindOp::Filter,
+        over: Box::new(keys_of(table)),
+        bound: name("id"),
+        body: Box::new(binary(BinaryOp::Greater, row_field(table, "id", "total"), number(0))),
+    };
+    Expr::Unary(UnaryOp::Size, Box::new(meeting))
+}
+
+/// `table.keys().fold(0, (sum, id) => sum + table.get(id).field)`.
+fn sum_of_field(table: &str, field_name: &str) -> Expr {
+    Expr::Fold {
+        over: Box::new(keys_of(table)),
+        start: Box::new(number(0)),
+        total: name("sum"),
+        bound: name("id"),
+        body: Box::new(binary(
+            BinaryOp::Add,
+            Expr::Bound(name("sum")),
+            row_field(table, "id", field_name),
+        )),
+    }
+}
+
 /// One app that uses every kind, every mark and every follow-on, and must load.
 fn whole_app() -> App {
     let mut order = record(
@@ -227,7 +297,11 @@ fn whole_app() -> App {
             },
             Field {
                 personal_to: Some(name("owner")),
-                ..field("email", Type::Text)
+                ..field("email", personal(Type::Text))
+            },
+            Field {
+                initial: Some(int(0)),
+                ..field("ledger_number", Type::Int)
             },
             Field {
                 initial: Some(Value::Text(String::new())),
@@ -277,6 +351,11 @@ fn whole_app() -> App {
         parent: Some(name("Order")),
         ..record("Item", &["Held"], vec![field("quantity", Type::Int)])
     };
+    // Three levels: its actor is the Order's, by two steps.
+    let part = Record {
+        parent: Some(name("Item")),
+        ..record("Part", &["Fitted"], vec![field("size", Type::Int)])
+    };
     let attachment = Record {
         parent: Some(name("Order")),
         ..record(
@@ -313,7 +392,13 @@ fn whole_app() -> App {
         set("status", status("Open")),
         set("total", input("total")),
         set("code", input("code")),
-        set("email", input("email")),
+        set(
+            "email",
+            Expr::Variant {
+                name: name("PersonalValue"),
+                payload: Some(Box::new(input("email"))),
+            },
+        ),
         set("customer", input("customer")),
         set(
             "owner",
@@ -454,6 +539,28 @@ fn whole_app() -> App {
         id: binary(BinaryOp::ChildId, Expr::This, input("part")),
         fields: [(name("status"), status("Stored")), (name("file"), input("file"))].into(),
     }];
+    let mut add_part = action(
+        "AddPart",
+        "Order",
+        from(&["Open"]),
+        vec![caller_key("part", Type::Text), caller_key("size", Type::Int)],
+    );
+    add_part.guard = vec![Require {
+        condition: binary(
+            BinaryOp::GreaterOrEqual,
+            Expr::Unary(
+                UnaryOp::Size,
+                Box::new(Expr::Unary(UnaryOp::Keys, Box::new(Expr::Table(name("Part"))))),
+            ),
+            number(0),
+        ),
+        sentence: sentence("A part three levels down is inside what a guard may read."),
+    }];
+    add_part.effects = vec![Effect::Spawn {
+        record: name("Part"),
+        id: binary(BinaryOp::ChildId, Expr::This, input("part")),
+        fields: [(name("status"), status("Fitted")), (name("size"), input("size"))].into(),
+    }];
     let mut greet = action(
         "Greet",
         "Customer",
@@ -505,7 +612,7 @@ fn whole_app() -> App {
     liveness.leads_to_outline = vec![all_totals];
 
     App {
-        records: vec![order, customer, item, attachment],
+        records: vec![order, customer, item, part, attachment],
         actions: vec![
             open_order,
             pay,
@@ -515,6 +622,7 @@ fn whole_app() -> App {
             add_item,
             change_item,
             attach,
+            add_part,
             greet,
         ],
         rules: vec![
@@ -535,6 +643,47 @@ fn whole_app() -> App {
                         BinaryOp::Equal,
                         Expr::Table(name("Item")),
                         Expr::NextTable(name("Item")),
+                    ),
+                },
+            ),
+            rule(
+                "anonymous_never_closes",
+                RuleForm::Policy {
+                    who: Who::Caller(CallerKind::Anonymous),
+                    what: What::Moves {
+                        record: RecordRef(name("Order")),
+                        actions: vec![ActionRef(name("Close"))],
+                    },
+                    decides: Decision::Forbid,
+                },
+            ),
+            rule(
+                "some_orders",
+                RuleForm::CrossRecord {
+                    holds: binary(BinaryOp::GreaterOrEqual, count_of_records("Order"), number(0)),
+                },
+            ),
+            rule(
+                "some_paid_orders",
+                RuleForm::CrossRecord {
+                    holds: binary(BinaryOp::GreaterOrEqual, count_where("Order"), number(0)),
+                },
+            ),
+            rule(
+                "summed_totals",
+                RuleForm::Step {
+                    record: name("Order"),
+                    holds: binary(BinaryOp::GreaterOrEqual, sum_of_field("Order", "total"), number(0)),
+                },
+            ),
+            rule(
+                "few_notes",
+                RuleForm::SingleRecord {
+                    record: name("Order"),
+                    holds: binary(
+                        BinaryOp::LessOrEqual,
+                        Expr::Unary(UnaryOp::Length, Box::new(this_field("Order", "notes"))),
+                        number(100),
                     ),
                 },
             ),
@@ -607,6 +756,24 @@ fn whole_app() -> App {
                     tool: name("send_invite"),
                 },
             ),
+            Door::Mark(DoorMark::KeepsTextForm {
+                record: name("Order"),
+                field: name("ledger_number"),
+            }),
+            Door::Mark(DoorMark::ShortLivedReply {
+                of: name("mailer"),
+                mark: ShortLived {
+                    destroyed_by: Some(name("Close")),
+                    expires_after: None,
+                },
+            }),
+            Door::Mark(DoorMark::ShortLivedReply {
+                of: name("score"),
+                mark: ShortLived {
+                    destroyed_by: None,
+                    expires_after: Some(Milliseconds(60_000)),
+                },
+            }),
         ],
         module_contracts: vec![
             ModuleContract {
@@ -630,7 +797,7 @@ fn whole_app() -> App {
                 input: Type::Int,
                 answer: Type::Int,
                 constraints: Vec::new(),
-            },
+                    },
         ],
         converters: vec![Converter {
             record: name("Order"),
@@ -757,6 +924,15 @@ fn the_endpoint<'a>(app: &'a mut App, destination_name: &str) -> &'a mut Endpoin
     }
 }
 
+/// This reply's mark, and no other, is the one given.
+fn mark_reply(app: &mut App, of: &str, mark: ShortLived) {
+    let wanted = name(of);
+    app.doors.retain(
+        |door| !matches!(door, Door::Mark(DoorMark::ShortLivedReply { of: marked, .. }) if *marked == wanted),
+    );
+    app.doors.push(Door::Mark(DoorMark::ShortLivedReply { of: wanted, mark }));
+}
+
 fn the_contract<'a>(app: &'a mut App, contract_name: &str) -> &'a mut ModuleContract {
     let wanted = name(contract_name);
     app.module_contracts
@@ -790,6 +966,18 @@ fn too_deep() -> LimitReached {
 
 fn close_follows(app: &mut App, follow_on: FollowOn) {
     the_action(app, "Close").follow_ons.push(follow_on);
+}
+
+fn granting(what: Grantable) -> FollowOn {
+    FollowOn::Grant(GrantChange {
+        gives: true,
+        holder: this_field("Order", "owner"),
+        what,
+        scope: None,
+        expiry: None,
+        budget: None,
+        paths: OutcomePaths::default(),
+    })
 }
 
 fn intent_to(action_name: &str, input: BTreeMap<Name, Expr>) -> FollowOn {
@@ -885,6 +1073,52 @@ fn whole_app_loads(broken: &mut Vec<String>) {
     }
     if !destination_of(&app, "mailer").may_repeat() || destination_of(&app, "payments").may_repeat() {
         broken.push("\"may repeat\" must be exactly the destinations that do not honour keys".to_string());
+    }
+    // Two types may share a status's name, and each leaves its own: what another type's action leaves
+    // says nothing of this one.
+    let mut sharing = app.clone();
+    sharing
+        .records
+        .push(record("Ticket", &["Closed", "Done"], vec![field("note", Type::Text)]));
+    sharing
+        .actions
+        .push(action("OpenTicket", "Ticket", Sources::Absent, Vec::new()));
+    the_action(&mut sharing, "OpenTicket").effects = vec![
+        set("status", status("Closed")),
+        set("note", Expr::Literal(Value::Text(String::new()))),
+    ];
+    let mut reopen = action("Reopen", "Ticket", from(&["Closed"]), Vec::new());
+    reopen.effects = vec![set("status", status("Done"))];
+    sharing.actions.push(reopen);
+    if let Err(refusal) = check_app(&sharing, &CEILINGS) {
+        broken.push(format!("two types that share a status's name were refused: {refusal:?}"));
+    }
+    let finals = |type_name: &str| -> Vec<Name> {
+        let declared = sharing.record(&name(type_name)).expect("the fixture declares this type");
+        sharing.final_statuses(declared).into_iter().cloned().collect()
+    };
+    if finals("Order") != vec![name("Closed")] || finals("Ticket") != vec![name("Done")] {
+        broken.push(format!(
+            "a final status is one its own type's actions do not leave, and Order has {:?} and Ticket {:?}",
+            finals("Order"),
+            finals("Ticket")
+        ));
+    }
+    // An entity group goes up as far as it goes, and no further.
+    for (type_name, root) in [
+        ("Part", "Order"),
+        ("Item", "Order"),
+        ("Attachment", "Order"),
+        ("Order", "Order"),
+        ("Customer", "Customer"),
+    ] {
+        let wanted = name(type_name);
+        if *app.group_root(&wanted) != name(root) {
+            broken.push(format!("{type_name}'s group has its top at {:?}, not {root}", app.group_root(&wanted)));
+        }
+    }
+    if !app.same_group(&name("Part"), &name("Attachment")) || app.same_group(&name("Part"), &name("Customer")) {
+        broken.push("two types are in one group exactly when their tops are the same".to_string());
     }
 }
 
@@ -1163,6 +1397,47 @@ fn record_breaks() -> Vec<Break> {
             problem: Problem::OwnershipCycle(name("Order")),
         },
         Break {
+            what: "two superstates with one name",
+            change: |app| {
+                let again = the_record(app, "Order").superstates[0].clone();
+                the_record(app, "Order").superstates.push(again);
+            },
+            kind: Kind::Record,
+            problem: Problem::Repeated(name("Live")),
+        },
+        Break {
+            what: "two alternate ids with one name",
+            change: |app| {
+                let again = the_record(app, "Order").alternate_ids[0].clone();
+                the_record(app, "Order").alternate_ids.push(again);
+            },
+            kind: Kind::Record,
+            problem: Problem::Repeated(name("by_code")),
+        },
+        Break {
+            what: "a personal field whose type has no erased value",
+            change: |app| the_field(app, "Order", "email").ty = Type::Text,
+            kind: Kind::Record,
+            problem: Problem::PersonalFieldCannotBeErased(name("email")),
+        },
+        Break {
+            what: "a personal field whose erased value holds something",
+            change: |app| {
+                the_field(app, "Order", "email").ty = Type::Sum([(name(ERASED_VALUE), Some(Type::Text))].into());
+            },
+            kind: Kind::Record,
+            problem: Problem::PersonalFieldCannotBeErased(name("email")),
+        },
+        Break {
+            what: "a personal field of the library's optional type, which is no erased value",
+            change: |app| {
+                the_field(app, "Order", "email").ty =
+                    Type::Sum([(name("None"), None), (name("Some"), Some(Type::Text))].into());
+            },
+            kind: Kind::Record,
+            problem: Problem::PersonalFieldCannotBeErased(name("email")),
+        },
+        Break {
             what: "a size budget on a field that holds no blob",
             change: |app| {
                 app.limits.push(BundleLimit::BlobSize {
@@ -1302,6 +1577,104 @@ fn action_breaks() -> Vec<Break> {
             },
             kind: Kind::Action,
             problem: Problem::ServerSourceNotOfItsType(name("rate")),
+        },
+        Break {
+            what: "one person's id from a key of another type",
+            change: |app| {
+                the_action(app, "Remind")
+                    .input
+                    .keys
+                    .push(server_key("for_whom", Type::Text, ServerSource::ActingFor));
+            },
+            kind: Kind::Action,
+            problem: Problem::ServerSourceNotOfItsType(name("for_whom")),
+        },
+        Break {
+            what: "stored bytes as a key of another type",
+            change: |app| {
+                the_action(app, "Remind")
+                    .input
+                    .keys
+                    .push(server_key("stored", Type::Text, ServerSource::StoredBytes));
+            },
+            kind: Kind::Action,
+            problem: Problem::ServerSourceNotOfItsType(name("stored")),
+        },
+        Break {
+            what: "one source status twice",
+            change: |app| the_action(app, "Pay").sources = from(&["Open", "Open"]),
+            kind: Kind::Action,
+            problem: Problem::Repeated(name("Open")),
+        },
+        Break {
+            what: "a cron's next time of an undeclared timer",
+            change: |app| {
+                the_action(app, "Pay").guard[0].condition = Expr::CronNext {
+                    timer: name("ghost"),
+                    after: Box::new(Expr::Context(Context::Now)),
+                };
+            },
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("ghost")),
+        },
+        Break {
+            what: "a spawn of a child of another entity group",
+            change: |app| {
+                let tag = Record {
+                    parent: Some(name("Customer")),
+                    ..record("Tag", &["Worn"], Vec::new())
+                };
+                app.records.push(tag);
+                let Effect::Spawn { record, fields, .. } = &mut the_action(app, "AddItem").effects[0] else {
+                    unreachable!("the fixture's effect is a spawn")
+                };
+                *record = name("Tag");
+                *fields = [(name("status"), status("Worn"))].into();
+            },
+            kind: Kind::Action,
+            problem: Problem::OutsideItsActor(name("Tag")),
+        },
+        Break {
+            what: "a grant of an undeclared role",
+            change: |app| close_follows(app, granting(Grantable::Role(RoleRef(name("ghost"))))),
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("ghost")),
+        },
+        Break {
+            what: "a grant of a key's use by an undeclared module",
+            change: |app| {
+                let what = Grantable::KeyUse {
+                    module: name("ghost"),
+                    destination: name("payments"),
+                };
+                close_follows(app, granting(what));
+            },
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("ghost")),
+        },
+        Break {
+            what: "a grant of a key's use for an undeclared destination",
+            change: |app| {
+                let what = Grantable::KeyUse {
+                    module: name("score"),
+                    destination: name("anywhere"),
+                };
+                close_follows(app, granting(what));
+            },
+            kind: Kind::Action,
+            problem: Problem::Undeclared(name("anywhere")),
+        },
+        Break {
+            what: "a grant of a key's use for what is no destination",
+            change: |app| {
+                let what = Grantable::KeyUse {
+                    module: name("score"),
+                    destination: name("hook_key"),
+                };
+                close_follows(app, granting(what));
+            },
+            kind: Kind::Action,
+            problem: Problem::WrongKindOfDoor(name("hook_key")),
         },
         Break {
             what: "an action with a blank sentence",
@@ -1975,6 +2348,128 @@ fn rule_breaks() -> Vec<Break> {
             problem: Problem::RuleReadsFormatText,
         },
         Break {
+            what: "a rule that reads format's text a converter wrote",
+            change: |app| {
+                app.converters[0].fields.insert(name("code"), format_call());
+                rule_reads(app, "Order", "code");
+            },
+            kind: Kind::Rule,
+            problem: Problem::RuleReadsFormatText,
+        },
+        Break {
+            what: "a rule that reads format's text a converter copied from a field that holds it",
+            change: |app| {
+                app.converters[0].fields.insert(name("code"), this_field("Order", "summary"));
+                rule_reads(app, "Order", "code");
+            },
+            kind: Kind::Rule,
+            problem: Problem::RuleReadsFormatText,
+        },
+        Break {
+            what: "a rule that reads format's text copied from a converter's by a later move",
+            change: |app| {
+                app.converters[0].fields.insert(name("code"), format_call());
+                the_action(app, "Remind")
+                    .effects
+                    .push(set("email", this_field("Order", "code")));
+                rule_reads(app, "Order", "email");
+            },
+            kind: Kind::Rule,
+            problem: Problem::RuleReadsFormatText,
+        },
+        Break {
+            what: "two helper facts with one name",
+            change: |app| {
+                let rule = the_rule(app, "totals_hold");
+                let again = rule.helper_facts[0].clone();
+                rule.helper_facts.push(again);
+            },
+            kind: Kind::Rule,
+            problem: Problem::Repeated(name("every_total")),
+        },
+        Break {
+            what: "a step rule on an undeclared record type",
+            change: |app| {
+                the_rule(app, "items_stay").form = RuleForm::Step {
+                    record: name("Ghost"),
+                    holds: number(1),
+                };
+            },
+            kind: Kind::Rule,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a rule about the policy for an undeclared group",
+            change: |app| {
+                the_rule(app, "anonymous_never_closes").form = RuleForm::Policy {
+                    who: Who::Group(GroupRef(name("ghosts"))),
+                    what: What::Moves {
+                        record: RecordRef(name("Order")),
+                        actions: vec![ActionRef(name("Close"))],
+                    },
+                    decides: Decision::Forbid,
+                };
+            },
+            kind: Kind::Rule,
+            problem: Problem::Undeclared(name("ghosts")),
+        },
+        Break {
+            what: "a rule about the policy on an undeclared action",
+            change: |app| {
+                the_rule(app, "anonymous_never_closes").form = RuleForm::Policy {
+                    who: Who::Caller(CallerKind::Anonymous),
+                    what: What::Moves {
+                        record: RecordRef(name("Order")),
+                        actions: vec![ActionRef(name("Ghost"))],
+                    },
+                    decides: Decision::Forbid,
+                };
+            },
+            kind: Kind::Rule,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a rule about the policy on another record type's action",
+            change: |app| {
+                the_rule(app, "anonymous_never_closes").form = RuleForm::Policy {
+                    who: Who::Caller(CallerKind::Anonymous),
+                    what: What::Moves {
+                        record: RecordRef(name("Order")),
+                        actions: vec![ActionRef(name("Greet"))],
+                    },
+                    decides: Decision::Forbid,
+                };
+            },
+            kind: Kind::Rule,
+            problem: Problem::ActionOfAnotherRecord(name("Greet")),
+        },
+        Break {
+            what: "a rule about the policy on an undeclared field",
+            change: |app| {
+                the_rule(app, "anonymous_never_closes").form = RuleForm::Policy {
+                    who: Who::Caller(CallerKind::Anonymous),
+                    what: What::Reads {
+                        record: RecordRef(name("Order")),
+                        fields: ReadFields::Only(vec![name("ghost")]),
+                    },
+                    decides: Decision::Forbid,
+                };
+            },
+            kind: Kind::Rule,
+            problem: Problem::Undeclared(name("ghost")),
+        },
+        Break {
+            what: "a rule about the policy whose helper fact reads a table",
+            change: |app| {
+                the_rule(app, "anonymous_never_closes").helper_facts.push(HelperFact {
+                    name: name("fact"),
+                    holds: Expr::Table(name("Order")),
+                });
+            },
+            kind: Kind::Rule,
+            problem: Problem::OutsideItsActor(name("Order")),
+        },
+        Break {
             what: "an outline on a rule that is no liveness rule",
             change: |app| the_rule(app, "totals_hold").leads_to_outline.push(number(1)),
             kind: Kind::Rule,
@@ -2077,7 +2572,126 @@ fn other_kind_breaks() -> Vec<Break> {
             kind: Kind::Message,
             problem: Problem::Repeated(name("billing")),
         },
+        Break {
+            what: "one action published twice under an import",
+            change: |app| {
+                let again = app.imports[0].contract.inputs[0].clone();
+                app.imports[0].contract.inputs.push(again);
+            },
+            kind: Kind::Message,
+            problem: Problem::Repeated(name("Invoice")),
+        },
+        Break {
+            what: "one published key twice",
+            change: |app| {
+                let again = app.imports[0].contract.inputs[0].keys[0].clone();
+                app.imports[0].contract.inputs[0].keys.push(again);
+            },
+            kind: Kind::Message,
+            problem: Problem::Repeated(name("amount")),
+        },
+        Break {
+            what: "a pinned contract's key of an undeclared type",
+            change: |app| app.imports[0].contract.inputs[0].keys[0].ty = Type::Id(name("Ghost")),
+            kind: Kind::Message,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
         // Door
+        Break {
+            what: "a field that keeps a text form and holds text",
+            change: |app| {
+                app.doors.push(Door::Mark(DoorMark::KeepsTextForm {
+                    record: name("Order"),
+                    field: name("code"),
+                }));
+            },
+            kind: Kind::Door,
+            problem: Problem::TextFormOnNoNumber(name("code")),
+        },
+        Break {
+            what: "a text form on an undeclared record type",
+            change: |app| {
+                app.doors.push(Door::Mark(DoorMark::KeepsTextForm {
+                    record: name("Ghost"),
+                    field: name("total"),
+                }));
+            },
+            kind: Kind::Door,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a text form on an undeclared field",
+            change: |app| {
+                app.doors.push(Door::Mark(DoorMark::KeepsTextForm {
+                    record: name("Order"),
+                    field: name("ghost"),
+                }));
+            },
+            kind: Kind::Door,
+            problem: Problem::Undeclared(name("ghost")),
+        },
+        Break {
+            what: "a short-lived reply that nothing can destroy",
+            change: |app| {
+                let mark = ShortLived {
+                    destroyed_by: None,
+                    expires_after: None,
+                };
+                mark_reply(app, "mailer", mark);
+            },
+            kind: Kind::Door,
+            problem: Problem::NothingDestroysItsKey(name("mailer")),
+        },
+        Break {
+            what: "a short-lived reply destroyed by an undeclared move",
+            change: |app| {
+                let mark = ShortLived {
+                    destroyed_by: Some(name("Ghost")),
+                    expires_after: None,
+                };
+                mark_reply(app, "mailer", mark);
+            },
+            kind: Kind::Door,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a short-lived reply of nothing declared",
+            change: |app| {
+                let mark = ShortLived {
+                    destroyed_by: Some(name("Close")),
+                    expires_after: None,
+                };
+                mark_reply(app, "ghost", mark);
+            },
+            kind: Kind::Door,
+            problem: Problem::Undeclared(name("ghost")),
+        },
+        Break {
+            what: "a short-lived reply of a key handle, which replies to nothing",
+            change: |app| {
+                let mark = ShortLived {
+                    destroyed_by: Some(name("Close")),
+                    expires_after: None,
+                };
+                mark_reply(app, "hook_key", mark);
+            },
+            kind: Kind::Door,
+            problem: Problem::Undeclared(name("hook_key")),
+        },
+        Break {
+            what: "two marks on one reply",
+            change: |app| {
+                app.doors.push(Door::Mark(DoorMark::ShortLivedReply {
+                    of: name("mailer"),
+                    mark: ShortLived {
+                        destroyed_by: None,
+                        expires_after: Some(Milliseconds(1)),
+                    },
+                }));
+            },
+            kind: Kind::Door,
+            problem: Problem::Repeated(name("mailer")),
+        },
         Break {
             what: "two doors with one name",
             change: |app| {
@@ -2195,6 +2809,36 @@ fn other_kind_breaks() -> Vec<Break> {
             problem: Problem::Repeated(name("score")),
         },
         Break {
+            what: "a contract whose input names an undeclared record type",
+            change: |app| the_contract(app, "score").input = Type::Id(name("Ghost")),
+            kind: Kind::ModuleContract,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a short-lived answer that nothing can destroy",
+            change: |app| {
+                let mark = ShortLived {
+                    destroyed_by: None,
+                    expires_after: None,
+                };
+                mark_reply(app, "score", mark);
+            },
+            kind: Kind::Door,
+            problem: Problem::NothingDestroysItsKey(name("score")),
+        },
+        Break {
+            what: "a short-lived answer destroyed by an undeclared move",
+            change: |app| {
+                let mark = ShortLived {
+                    destroyed_by: Some(name("Ghost")),
+                    expires_after: None,
+                };
+                mark_reply(app, "score", mark);
+            },
+            kind: Kind::Door,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
             what: "a contract whose answer names an undeclared record type",
             change: |app| the_contract(app, "score").answer = Type::Id(name("Ghost")),
             kind: Kind::ModuleContract,
@@ -2279,6 +2923,34 @@ fn other_kind_breaks() -> Vec<Break> {
             change: |app| app.policy.groups.push(name("staff")),
             kind: Kind::Policy,
             problem: Problem::Repeated(name("staff")),
+        },
+        Break {
+            what: "two roles with one name",
+            change: |app| app.policy.roles.push(name("admin")),
+            kind: Kind::Policy,
+            problem: Problem::Repeated(name("admin")),
+        },
+        Break {
+            what: "a statement on the moves of an undeclared record type, naming no action",
+            change: |app| {
+                app.policy.statements[0].what = What::Moves {
+                    record: RecordRef(name("Ghost")),
+                    actions: Vec::new(),
+                };
+            },
+            kind: Kind::Policy,
+            problem: Problem::Undeclared(name("Ghost")),
+        },
+        Break {
+            what: "a statement on the reads of an undeclared record type",
+            change: |app| {
+                app.policy.statements[1].what = What::Reads {
+                    record: RecordRef(name("Ghost")),
+                    fields: ReadFields::All,
+                };
+            },
+            kind: Kind::Policy,
+            problem: Problem::Undeclared(name("Ghost")),
         },
         Break {
             what: "a statement for an undeclared group",
@@ -3142,6 +3814,479 @@ fn every_form_and_place(broken: &mut Vec<String>) {
     }
 }
 
+// ---- every outcome's path ----
+
+/// Every follow-on that ends in a typed outcome, with these paths.
+fn with_paths() -> Vec<(&'static str, fn(OutcomePaths) -> FollowOn)> {
+    vec![
+        ("a message", |paths| FollowOn::Message {
+            action: name("Greet"),
+            to: this_field("Order", "customer"),
+            input: [(name("note"), number(1))].into(),
+            paths,
+        }),
+        ("a send", |paths| {
+            FollowOn::ToOtherApp(AppMessage {
+                alias: name("billing"),
+                action: name("Invoice"),
+                foreign_id: None,
+                input: [(name("amount"), number(1))].into(),
+                paths,
+            })
+        }),
+        ("an outside call", |paths| FollowOn::OutsideCall {
+            destination: name("payments"),
+            request: number(1),
+            paths,
+        }),
+        ("a module call", |paths| FollowOn::ModuleCall {
+            module: name("score"),
+            input: number(1),
+            paths,
+        }),
+        ("a grant", |paths| {
+            FollowOn::Grant(GrantChange {
+                gives: true,
+                holder: this_field("Order", "owner"),
+                what: Grantable::Group(GroupRef(name("staff"))),
+                scope: None,
+                expiry: None,
+                budget: None,
+                paths,
+            })
+        }),
+    ]
+}
+
+/// A path to this action for this one outcome.
+fn one_path(outcome: &str, action: &str) -> OutcomePaths {
+    let named = Some(name(action));
+    match outcome {
+        "applied" => OutcomePaths {
+            applied: named,
+            ..OutcomePaths::default()
+        },
+        "failed" => OutcomePaths {
+            failed: named,
+            ..OutcomePaths::default()
+        },
+        "unknown" => OutcomePaths {
+            unknown: named,
+            ..OutcomePaths::default()
+        },
+        _ => OutcomePaths {
+            refused: named,
+            ..OutcomePaths::default()
+        },
+    }
+}
+
+/// Each outcome of each follow-on goes on to an action of the sender's own actor, and no other.
+fn every_path_of_every_outcome(broken: &mut Vec<String>) {
+    for (what, follow_on) in with_paths() {
+        for outcome in ["applied", "failed", "unknown", "refused"] {
+            let mut app = whole_app();
+            close_follows(&mut app, follow_on(one_path(outcome, "Greet")));
+            let said = format!("{what} whose {outcome} goes on to another actor's action");
+            let problem = Problem::OutsideItsActor(name("Greet"));
+            expect_refusal(said, &app, Kind::Action, problem, broken);
+
+            let mut app = whole_app();
+            close_follows(&mut app, follow_on(one_path(outcome, "Ghost")));
+            let said = format!("{what} whose {outcome} goes on to an undeclared action");
+            expect_refusal(said, &app, Kind::Action, Problem::Undeclared(name("Ghost")), broken);
+
+            let mut app = whole_app();
+            close_follows(&mut app, follow_on(one_path(outcome, "Settled")));
+            if let Err(refusal) = check_app(&app, &CEILINGS) {
+                broken.push(format!("{what} whose {outcome} goes on to its own actor was refused: {refusal:?}"));
+            }
+        }
+    }
+}
+
+// ---- every type, however deep ----
+
+/// Every type that holds another, once for each place it holds one, with `inner` there.
+fn type_nestings(inner: &Type) -> Vec<(&'static str, Type)> {
+    let held = || Box::new(inner.clone());
+    vec![
+        ("a list's item", Type::List(held())),
+        ("a set's item", Type::Set(held())),
+        ("a map's key", Type::Map(held(), Box::new(Type::Int))),
+        ("a map's value", Type::Map(Box::new(Type::Int), held())),
+        ("a record's field", Type::Record([(name("a"), inner.clone())].into())),
+        ("a sum's payload", Type::Sum([(name("A"), Some(inner.clone()))].into())),
+        (
+            "an optional's payload",
+            Type::Sum([(name("None"), None), (name("Some"), Some(inner.clone()))].into()),
+        ),
+    ]
+}
+
+/// How many places `type_nestings` gives this type. A new type does not build until it is added here.
+fn type_places(ty: &Type) -> usize {
+    match ty {
+        Type::Bool
+        | Type::Int
+        | Type::Text
+        | Type::Time
+        | Type::Milliseconds
+        | Type::Blob
+        | Type::Id(_)
+        | Type::ForeignId(_)
+        | Type::User
+        | Type::Principal => 0,
+        Type::List(_) | Type::Set(_) => 1,
+        Type::Record(_) => 1,
+        Type::Map(..) => 2,
+        Type::Sum(_) => 2,
+    }
+}
+
+fn every_type_nesting(broken: &mut Vec<String>) {
+    for (place, ty) in type_nestings(&Type::Principal) {
+        let inside = ty.parts();
+        if !inside.contains(&&Type::Principal) {
+            broken.push(format!("Type::parts leaves out {place}"));
+        }
+        let same_form = |other: &&(&str, Type)| std::mem::discriminant(&other.1) == std::mem::discriminant(&ty);
+        if type_nestings(&Type::Principal).iter().filter(same_form).count() != type_places(&ty) {
+            broken.push(format!("type_nestings does not give every place of the type of {place}"));
+        }
+    }
+    // What a caller may not give, wherever it sits and however deep.
+    for server_only in [Type::Principal, Type::Blob] {
+        let once = type_nestings(&server_only);
+        let twice = once.iter().flat_map(|(_, ty)| type_nestings(ty));
+        for (place, ty) in once.iter().cloned().chain(twice) {
+            let mut app = whole_app();
+            the_action(&mut app, "AddItem").input.keys.push(caller_key("claim", ty));
+            let what = format!("a key a caller gives that holds {server_only:?} in {place}");
+            let problem = Problem::CallerKeyHoldsServerValue(name("claim"));
+            expect_refusal(what, &app, Kind::Action, problem, broken);
+        }
+    }
+    // A name no one declared, wherever it sits, in every place a type is written.
+    let ghosts = [
+        (Type::Id(name("Ghost")), Problem::Undeclared(name("Ghost"))),
+        (Type::ForeignId(name("nowhere")), Problem::Undeclared(name("nowhere"))),
+    ];
+    let places: [(&str, Kind, fn(&mut App, Type)); 6] = [
+        ("a field", Kind::Record, |app, ty| {
+            the_field(app, "Order", "customer").ty = ty;
+        }),
+        ("a key", Kind::Action, |app, ty| {
+            the_action(app, "Remind")
+                .input
+                .keys
+                .push(server_key("ghost", ty, ServerSource::StoredBytes));
+        }),
+        ("a contract's input", Kind::ModuleContract, |app, ty| {
+            the_contract(app, "score").input = ty;
+        }),
+        ("a contract's answer", Kind::ModuleContract, |app, ty| {
+            the_contract(app, "score").answer = ty;
+        }),
+        ("a pinned key", Kind::Message, |app, ty| {
+            app.imports[0].contract.inputs[0].keys[0].ty = ty;
+        }),
+        ("a pinned key of a second action", Kind::Message, |app, ty| {
+            app.imports[0].contract.inputs.push(PublishedInput {
+                action: name("Refund"),
+                keys: vec![PublishedKey {
+                    name: name("amount"),
+                    ty,
+                    personal: false,
+                }],
+            });
+        }),
+    ];
+    for (ghost, problem) in &ghosts {
+        for (place, kind, write) in places {
+            for (nesting, ty) in type_nestings(ghost) {
+                let mut app = whole_app();
+                write(&mut app, ty);
+                let what = format!("{place} whose type names {ghost:?} in {nesting}");
+                expect_refusal(what, &app, kind, problem.clone(), broken);
+            }
+        }
+    }
+    // What holds nothing the kernel gives is no server-only value, however it is nested.
+    for (place, ty) in type_nestings(&Type::Int) {
+        if ty.holds_server_only_value() {
+            broken.push(format!("{place} of a number is read as holding what only the kernel gives"));
+        }
+    }
+}
+
+// ---- counting ----
+
+/// What a rule may not count with, each one short of a form in the way a real one would be.
+fn counts_outside_the_forms() -> Vec<(&'static str, Expr)> {
+    let fold = |over: Expr, start: Expr, body: Expr| Expr::Fold {
+        over: Box::new(over),
+        start: Box::new(start),
+        total: name("sum"),
+        bound: name("id"),
+        body: Box::new(body),
+    };
+    let total = || Expr::Bound(name("sum"));
+    let field = || row_field("Order", "id", "total");
+    let filtered = |op: BindOp| Expr::Bind {
+        op,
+        over: Box::new(keys_of("Order")),
+        bound: name("id"),
+        body: Box::new(binary(BinaryOp::Greater, field(), number(0))),
+    };
+    vec![
+        (
+            "a fold that multiplies",
+            fold(keys_of("Order"), number(0), binary(BinaryOp::Multiply, total(), field())),
+        ),
+        ("a fold that adds one", fold(keys_of("Order"), number(0), binary(BinaryOp::Add, total(), number(1)))),
+        (
+            "a fold that adds two fields",
+            fold(
+                keys_of("Order"),
+                number(0),
+                binary(BinaryOp::Add, field(), row_field("Order", "id", "ledger_number")),
+            ),
+        ),
+        (
+            "a fold of another table's field",
+            fold(
+                keys_of("Order"),
+                number(0),
+                binary(BinaryOp::Add, total(), row_field("Customer", "id", "nick")),
+            ),
+        ),
+        (
+            "a fold that picks the largest",
+            fold(
+                keys_of("Order"),
+                number(0),
+                Expr::If {
+                    condition: Box::new(binary(BinaryOp::Greater, field(), total())),
+                    then: Box::new(field()),
+                    otherwise: Box::new(total()),
+                },
+            ),
+        ),
+        (
+            "a fold from another count",
+            fold(keys_of("Order"), count_of_records("Order"), binary(BinaryOp::Add, total(), field())),
+        ),
+        (
+            "a fold from no number",
+            fold(
+                keys_of("Order"),
+                Expr::Literal(Value::Bool(true)),
+                binary(BinaryOp::Add, total(), field()),
+            ),
+        ),
+        (
+            "a fold over part of a table",
+            fold(filtered(BindOp::Filter), number(0), binary(BinaryOp::Add, total(), field())),
+        ),
+        (
+            "a fold over a literal that reads a table",
+            fold(
+                Expr::Literal(Value::Set(BTreeSet::new())),
+                number(0),
+                binary(BinaryOp::Add, total(), field()),
+            ),
+        ),
+        ("a count of what a table is mapped to", Expr::Unary(UnaryOp::Size, Box::new(filtered(BindOp::Transform)))),
+        (
+            "a count of a union of tables",
+            Expr::Unary(
+                UnaryOp::Size,
+                Box::new(binary(BinaryOp::Union, keys_of("Order"), keys_of("Customer"))),
+            ),
+        ),
+        (
+            "a count of a list made from a table",
+            Expr::Unary(UnaryOp::Length, Box::new(Expr::Many(ManyOp::MakeList, vec![keys_of("Order")]))),
+        ),
+    ]
+}
+
+/// A rule counts only through the closed forms, whatever it wraps them in, and each form is what it says.
+fn counting_rules(broken: &mut Vec<String>) {
+    for (what, count) in counts_outside_the_forms() {
+        let problem = || Problem::CountOutsideTheAggregateForms;
+        let holds = |app: &mut App, holds: Expr| {
+            the_rule(app, "totals_hold").form = RuleForm::CrossRecord { holds };
+        };
+        let mut app = whole_app();
+        holds(&mut app, count.clone());
+        expect_refusal(format!("{what}, in a cross-record rule"), &app, Kind::Rule, problem(), broken);
+        for (place, nested) in nestings(&count) {
+            // What one of the library's opaque functions reads is refused as its text before anything else
+            // reads it.
+            if matches!(nested, Expr::Format { .. } | Expr::Digest(_) | Expr::Calendar { .. }) {
+                let mut app = whole_app();
+                holds(&mut app, nested);
+                let what = format!("{what}, in {place}");
+                expect_refusal(what, &app, Kind::Rule, Problem::RuleReadsFormatText, broken);
+                continue;
+            }
+            let mut app = whole_app();
+            holds(&mut app, nested);
+            expect_refusal(format!("{what}, in {place}"), &app, Kind::Rule, problem(), broken);
+        }
+        let mut app = whole_app();
+        the_rule(&mut app, "paid_closes").form = RuleForm::Liveness {
+            when: count.clone(),
+            leads_to: filler(),
+        };
+        expect_refusal(format!("{what}, where a liveness rule starts"), &app, Kind::Rule, problem(), broken);
+        let mut app = whole_app();
+        the_rule(&mut app, "totals_hold").helper_facts.push(HelperFact {
+            name: name("fact"),
+            holds: count.clone(),
+        });
+        expect_refusal(format!("{what}, in a helper fact"), &app, Kind::Rule, problem(), broken);
+        let mut app = whole_app();
+        the_rule(&mut app, "totals_hold").proof_steps.push(ProofStep {
+            claim: count.clone(),
+            cites: Vec::new(),
+        });
+        expect_refusal(format!("{what}, in a proof step"), &app, Kind::Rule, problem(), broken);
+    }
+    let said = Problem::CountOutsideTheAggregateForms.suggestion().unwrap_or_default();
+    if !(said.contains("message") && said.contains("index")) {
+        broken.push(format!("a refused count must suggest a message or an index, and says {said:?}"));
+    }
+    if Problem::NoSentence.suggestion().is_some() {
+        broken.push("only a refused count has this suggestion".to_string());
+    }
+
+    // Each form is itself, and nothing but itself.
+    let of_each = [
+        (AggregateForm::CountOfRecords, count_of_records("Order")),
+        (AggregateForm::CountWhere, count_where("Order")),
+        (AggregateForm::SumOfField, sum_of_field("Order", "total")),
+    ];
+    if of_each.len() != AGGREGATE_FORMS.len() {
+        broken.push("every aggregate form is read here".to_string());
+    }
+    for (form, expr) in of_each {
+        if aggregate_form(&expr) != Some(form) {
+            broken.push(format!("{expr:?} is the form {form:?}, and reads as {:?}", aggregate_form(&expr)));
+        }
+        if !AGGREGATE_FORMS.contains(&form) {
+            broken.push(format!("AGGREGATE_FORMS leaves out {form:?}"));
+        }
+        if !matches!(form.proof_method(), ProofMethod::ExploreThenCheckedProof) {
+            broken.push(format!("{form:?} goes as a rule goes, and says {:?}", form.proof_method()));
+        }
+        // After the move, as a step rule reads it, it is the same form.
+        let after = next_table_form(&expr);
+        if aggregate_form(&after) != Some(form) {
+            broken.push(format!("{form:?} over the records after a move reads as {:?}", aggregate_form(&after)));
+        }
+        // Under another expression it is still counted, and still loads.
+        let mut app = whole_app();
+        the_rule(&mut app, "totals_hold").form = RuleForm::CrossRecord {
+            holds: binary(BinaryOp::LessOrEqual, expr, number(100)),
+        };
+        if let Err(refusal) = check_app(&app, &CEILINGS) {
+            broken.push(format!("a rule that counts through {form:?} was refused: {refusal:?}"));
+        }
+    }
+    // A sum is added either way round.
+    let Expr::Fold {
+        over,
+        start,
+        total,
+        bound,
+        body,
+    } = sum_of_field("Order", "total")
+    else {
+        unreachable!("a sum is a fold")
+    };
+    let Expr::Binary(op, one, two) = *body else {
+        unreachable!("a sum adds")
+    };
+    let flipped = Expr::Fold {
+        over,
+        start,
+        total,
+        bound,
+        body: Box::new(Expr::Binary(op, two, one)),
+    };
+    if aggregate_form(&flipped) != Some(AggregateForm::SumOfField) {
+        broken.push("a sum is the same sum added the other way round".to_string());
+    }
+    // How many items one record's field holds is one stored value, in any rule, and no count of records.
+    let row_list = Expr::Unary(UnaryOp::Length, Box::new(row_field("Order", "id", "notes")));
+    let row_keys = Expr::Unary(
+        UnaryOp::Size,
+        Box::new(Expr::Unary(UnaryOp::Keys, Box::new(row_field("Order", "id", "notes")))),
+    );
+    for one_value in [row_list, row_keys] {
+        let mut app = whole_app();
+        the_rule(&mut app, "totals_hold").form = RuleForm::CrossRecord {
+            holds: Expr::Bind {
+                op: BindOp::ForAll,
+                over: Box::new(keys_of("Order")),
+                bound: name("id"),
+                body: Box::new(binary(BinaryOp::LessOrEqual, one_value, number(100))),
+            },
+        };
+        if let Err(refusal) = check_app(&app, &CEILINGS) {
+            broken.push(format!("how many items one field holds is no count of records: {refusal:?}"));
+        }
+    }
+    // A guard counts what it likes: this holds rules, which S-VERIFY-03 gives a verdict.
+    let mut app = whole_app();
+    the_action(&mut app, "Pay").guard[0].condition = binary(
+        BinaryOp::Equal,
+        Expr::Unary(UnaryOp::Size, Box::new(Expr::Many(ManyOp::MakeSet, vec![keys_of("Item")]))),
+        number(1),
+    );
+    if let Err(refusal) = check_app(&app, &CEILINGS) {
+        broken.push(format!("a guard's count over its own actor was refused: {refusal:?}"));
+    }
+}
+
+/// This form with each table read after the move.
+fn next_table_form(expr: &Expr) -> Expr {
+    let next = |expr: &Expr| Box::new(next_table_form(expr));
+    match expr {
+        Expr::Table(record) => Expr::NextTable(record.clone()),
+        Expr::Unary(op, one) => Expr::Unary(*op, next(one)),
+        Expr::Binary(op, one, two) => Expr::Binary(*op, next(one), next(two)),
+        Expr::Field { of, record, field } => Expr::Field {
+            of: next(of),
+            record: record.clone(),
+            field: field.clone(),
+        },
+        Expr::Bind { op, over, bound, body } => Expr::Bind {
+            op: *op,
+            over: next(over),
+            bound: bound.clone(),
+            body: next(body),
+        },
+        Expr::Fold {
+            over,
+            start,
+            total,
+            bound,
+            body,
+        } => Expr::Fold {
+            over: next(over),
+            start: start.clone(),
+            total: total.clone(),
+            bound: bound.clone(),
+            body: next(body),
+        },
+        other => other.clone(),
+    }
+}
+
 // ---- requests ----
 
 fn open_order_schema() -> InputSchema {
@@ -3413,6 +4558,11 @@ fn requests(broken: &mut Vec<String>) {
             ]
             .into(),
         ),
+        // Of the same shape, with other names.
+        Type::Sum([(name("Nope"), None), (name("Yes"), Some(Type::Int))].into()),
+        Type::Sum([(name("Absent"), None), (name("Some"), Some(Type::Int))].into()),
+        Type::Sum([(name("None"), None), (name("Other"), Some(Type::Int))].into()),
+        Type::Sum([(name("Empty"), None), (name("Some"), Some(Type::Int))].into()),
     ];
     for ty in not_optional {
         let schema = InputSchema {
@@ -3574,10 +4724,33 @@ fn values(broken: &mut Vec<String>) {
         (optional.clone(), with_payload(None)),
         (optional.clone(), with_payload(Some(Box::new(Value::Bool(true))))),
         (
-            optional,
+            optional.clone(),
             Value::Sum {
                 variant: name("Other"),
                 payload: None,
+            },
+        ),
+        // A payload on a variant that holds none.
+        (
+            optional,
+            Value::Sum {
+                variant: name("None"),
+                payload: Some(Box::new(int(1))),
+            },
+        ),
+        // An id is of its own record type, and a foreign id of its own alias.
+        (
+            Type::ForeignId(name("billing")),
+            Value::ForeignId {
+                alias: name("shipping"),
+                id: OpaqueId::new("o".to_string()),
+            },
+        ),
+        (
+            Type::Id(name("Order")),
+            Value::Id {
+                record: name("Customer"),
+                id: OpaqueId::new("o".to_string()),
             },
         ),
         (
@@ -3619,5 +4792,587 @@ fn values(broken: &mut Vec<String>) {
         if Name::parse(bad).is_ok() {
             broken.push(format!("{bad:?} was read as a declared name"));
         }
+    }
+}
+
+// ---- the JSON table ----
+
+fn text(value: &str) -> Json {
+    Json::Text(value.to_string())
+}
+
+fn json_number(value: i128) -> Json {
+    Json::Number(Int::from_i128(value))
+}
+
+/// S-IR-06's table, type by type, both ways.
+fn json_table(broken: &mut Vec<String>) {
+    let depth = || DepthLeft::of(RECURSION);
+    let id = |id: &str| OpaqueId::new(id.to_string());
+    let some = |value: Value| Value::Sum {
+        variant: name("Some"),
+        payload: Some(Box::new(value)),
+    };
+    let none = Value::Sum {
+        variant: name("None"),
+        payload: None,
+    };
+    let optional = Type::Sum([(name("None"), None), (name("Some"), Some(Type::Int))].into());
+    let rows: Vec<(Type, Value, Json)> = vec![
+        (Type::Bool, Value::Bool(true), Json::Bool(true)),
+        (Type::Bool, Value::Bool(false), Json::Bool(false)),
+        (Type::Int, int(-3), json_number(-3)),
+        (Type::Int, int(i128::MAX), json_number(i128::MAX)),
+        (Type::Text, Value::Text("a".to_string()), text("a")),
+        (Type::Time, Value::Time(Time(Int::from_i128(5))), json_number(5)),
+        (Type::Milliseconds, Value::Milliseconds(Int::from_i128(7)), json_number(7)),
+        (
+            Type::Record([(name("a"), Type::Int), (name("b"), Type::Text)].into()),
+            Value::Record([(name("a"), int(1)), (name("b"), Value::Text("x".to_string()))].into()),
+            Json::Object(vec![("a".to_string(), json_number(1)), ("b".to_string(), text("x"))]),
+        ),
+        (
+            Type::List(Box::new(Type::Int)),
+            Value::List(vec![int(2), int(1), int(2)]),
+            Json::Array(vec![json_number(2), json_number(1), json_number(2)]),
+        ),
+        (
+            Type::Set(Box::new(Type::Int)),
+            Value::Set([int(2), int(1)].into()),
+            Json::Array(vec![json_number(1), json_number(2)]),
+        ),
+        (
+            Type::Map(Box::new(Type::Int), Box::new(Type::Text)),
+            Value::Map([(int(2), Value::Text("b".to_string())), (int(1), Value::Text("a".to_string()))].into()),
+            Json::Array(vec![
+                Json::Array(vec![json_number(1), text("a")]),
+                Json::Array(vec![json_number(2), text("b")]),
+            ]),
+        ),
+        (optional.clone(), none.clone(), text("None")),
+        (
+            optional.clone(),
+            some(int(4)),
+            Json::Object(vec![("Some".to_string(), json_number(4))]),
+        ),
+        (
+            Type::Id(name("Order")),
+            Value::Id {
+                record: name("Order"),
+                id: id("o-1"),
+            },
+            text("o-1"),
+        ),
+        (
+            Type::ForeignId(name("billing")),
+            Value::ForeignId {
+                alias: name("billing"),
+                id: id("f-1"),
+            },
+            text("f-1"),
+        ),
+        (Type::User, Value::User(id("u-1")), text("u-1")),
+    ];
+    for (ty, value, form) in &rows {
+        match to_json(value, depth()) {
+            Ok(said) if said == *form => {}
+            other => broken.push(format!("{value:?} must have the JSON form {form:?}, and has {other:?}")),
+        }
+        match from_json(form, ty, depth()) {
+            Ok(said) if said == *value => {
+                if said.conforms_to(ty, depth()) != Ok(true) {
+                    broken.push(format!("{form:?} read as {ty:?} gives a value of no such type"));
+                }
+            }
+            other => broken.push(format!("{form:?} must read as {value:?} of {ty:?}, and gives {other:?}")),
+        }
+    }
+    // What only the kernel gives leaves in its form and never comes back in.
+    let blob = Value::Blob(Blob {
+        hash: vec![0x0a, 0xff],
+        size: Bytes(4),
+    });
+    let blob_form = Json::Object(vec![("hash".to_string(), text("0aff")), ("size".to_string(), json_number(4))]);
+    let principal = Value::Principal(a_principal());
+    let principal_form = Json::Object(vec![
+        ("kind".to_string(), text("person")),
+        ("id".to_string(), text("person-1")),
+        ("acting_for".to_string(), text("person-1")),
+    ]);
+    for (ty, value, form) in [(Type::Blob, blob, blob_form), (Type::Principal, principal, principal_form)] {
+        match to_json(&value, depth()) {
+            Ok(said) if said == form => {}
+            other => broken.push(format!("{value:?} must have the JSON form {form:?}, and has {other:?}")),
+        }
+        let inside = Type::List(Box::new(ty.clone()));
+        for (expected, given) in [(&ty, form.clone()), (&inside, Json::Array(vec![form.clone()]))] {
+            if from_json(&given, expected, depth()) != Err(JsonRefusal::OnlyTheKernelGives) {
+                broken.push(format!("{given:?} was read as {expected:?}, which only the kernel gives"));
+            }
+        }
+    }
+    // What is no value of its type is refused, each for its reason.
+    let record_of_a = Type::Record([(name("a"), Type::Int)].into());
+    let set_of_int = Type::Set(Box::new(Type::Int));
+    let map_of_int = Type::Map(Box::new(Type::Int), Box::new(Type::Int));
+    let pair = |key: i128, value: i128| Json::Array(vec![json_number(key), json_number(value)]);
+    let refused: Vec<(Type, Json, JsonRefusal)> = vec![
+        (Type::Bool, json_number(1), JsonRefusal::NotOfItsType),
+        (Type::Bool, text("true"), JsonRefusal::NotOfItsType),
+        (Type::Int, text("1"), JsonRefusal::NotOfItsType),
+        (Type::Int, Json::Bool(true), JsonRefusal::NotOfItsType),
+        (Type::Text, json_number(1), JsonRefusal::NotOfItsType),
+        (Type::Time, text("1"), JsonRefusal::NotOfItsType),
+        (Type::Milliseconds, json_number(-1), JsonRefusal::NotOfItsType),
+        (Type::User, json_number(1), JsonRefusal::NotOfItsType),
+        (Type::Id(name("Order")), json_number(1), JsonRefusal::NotOfItsType),
+        (Type::ForeignId(name("billing")), json_number(1), JsonRefusal::NotOfItsType),
+        (Type::List(Box::new(Type::Int)), json_number(1), JsonRefusal::NotOfItsType),
+        (Type::List(Box::new(Type::Int)), Json::Array(vec![text("1")]), JsonRefusal::NotOfItsType),
+        (set_of_int.clone(), json_number(1), JsonRefusal::NotOfItsType),
+        (
+            set_of_int.clone(),
+            Json::Array(vec![json_number(1), json_number(1)]),
+            JsonRefusal::Repeated,
+        ),
+        (map_of_int.clone(), Json::Array(vec![json_number(1)]), JsonRefusal::NotOfItsType),
+        (
+            map_of_int.clone(),
+            Json::Array(vec![Json::Array(vec![json_number(1)])]),
+            JsonRefusal::NotOfItsType,
+        ),
+        (map_of_int.clone(), Json::Array(vec![pair(1, 1), pair(1, 2)]), JsonRefusal::Repeated),
+        (record_of_a.clone(), json_number(1), JsonRefusal::NotOfItsType),
+        (
+            record_of_a.clone(),
+            Json::Object(vec![("a".to_string(), json_number(1)), ("b".to_string(), json_number(1))]),
+            JsonRefusal::UndeclaredKey("b".to_string()),
+        ),
+        (record_of_a.clone(), Json::Object(Vec::new()), JsonRefusal::MissingKey(name("a"))),
+        (
+            record_of_a.clone(),
+            Json::Object(vec![("a".to_string(), json_number(1)), ("a".to_string(), json_number(2))]),
+            JsonRefusal::Repeated,
+        ),
+        (optional.clone(), text("Other"), JsonRefusal::NotOfItsType),
+        (optional.clone(), text("Some"), JsonRefusal::NotOfItsType),
+        (
+            optional.clone(),
+            Json::Object(vec![("None".to_string(), json_number(1))]),
+            JsonRefusal::NotOfItsType,
+        ),
+        (optional.clone(), Json::Object(Vec::new()), JsonRefusal::NotOfItsType),
+        (
+            optional.clone(),
+            Json::Object(vec![("Some".to_string(), json_number(1)), ("Some".to_string(), json_number(2))]),
+            JsonRefusal::NotOfItsType,
+        ),
+        (
+            optional.clone(),
+            Json::Object(vec![("Some".to_string(), text("1"))]),
+            JsonRefusal::NotOfItsType,
+        ),
+    ];
+    for (ty, form, reason) in refused {
+        let said = from_json(&form, &ty, depth());
+        if said != Err(reason.clone()) {
+            broken.push(format!("{form:?} as {ty:?} must be refused as {reason:?}, and gives {said:?}"));
+        }
+    }
+    // No type's form is null.
+    let mut every_type: Vec<Type> = vec![
+        Type::Bool,
+        Type::Int,
+        Type::Text,
+        Type::Time,
+        Type::Milliseconds,
+        Type::Id(name("Order")),
+        Type::ForeignId(name("billing")),
+        Type::User,
+    ];
+    every_type.extend(type_nestings(&Type::Int).into_iter().map(|(_, ty)| ty));
+    for ty in every_type {
+        if from_json(&Json::Null, &ty, depth()).is_ok() {
+            broken.push(format!("null was read as {ty:?}, and it is no type's form"));
+        }
+    }
+    // A value nested past the limit is a typed refusal, both ways, not a crash.
+    let mut deep_type = Type::Int;
+    let mut deep_value = int(1);
+    let mut deep_form = json_number(1);
+    for _ in 0..levels_past_the_limit() {
+        deep_type = Type::List(Box::new(deep_type));
+        deep_value = Value::List(vec![deep_value]);
+        deep_form = Json::Array(vec![deep_form]);
+    }
+    if to_json(&deep_value, depth()) != Err(too_deep()) {
+        broken.push("a value nested past the limit must be refused, on its way out".to_string());
+    }
+    if from_json(&deep_form, &deep_type, depth()) != Err(JsonRefusal::Limit(too_deep())) {
+        broken.push("a value nested past the limit must be refused, on its way in".to_string());
+    }
+
+    // A field that keeps a text form has its number's digits, both ways, and a plain one the table's.
+    let numbers = [
+        (Type::Int, int(-12)),
+        (Type::Int, int(0)),
+        (Type::Time, Value::Time(Time(Int::from_i128(12)))),
+        (Type::Milliseconds, Value::Milliseconds(Int::from_i128(12))),
+    ];
+    let order = name("Order");
+    // The whole app with one more number field, marked or not.
+    let with_number = |ty: &Type, marked: bool| {
+        let mut app = whole_app();
+        the_record(&mut app, "Order").fields.push(field("n", ty.clone()));
+        if marked {
+            app.doors.push(Door::Mark(DoorMark::KeepsTextForm {
+                record: name("Order"),
+                field: name("n"),
+            }));
+        }
+        app
+    };
+    for (ty, value) in numbers {
+        let number = field("n", ty.clone());
+        let plain = with_number(&ty, false);
+        let marked = with_number(&ty, true);
+        let digits = match &value {
+            Value::Int(number) | Value::Milliseconds(number) | Value::Time(Time(number)) => number.to_decimal(),
+            other => unreachable!("{other:?} is a number here"),
+        };
+        match field_to_json(&marked, &order, &number, &value) {
+            Ok(said) if said == text(&digits) => {}
+            other => broken.push(format!("{value:?} that keeps a text form must be {digits:?}, and is {other:?}")),
+        }
+        match field_from_json(&marked, &order, &number, &text(&digits)) {
+            Ok(said) if said == value => {}
+            other => broken.push(format!("{digits:?} must read as {value:?}, and gives {other:?}")),
+        }
+        if let Ok(Json::Text(_)) = field_to_json(&plain, &order, &number, &value) {
+            broken.push(format!("{value:?} with no mark must have the table's form, and has text"));
+        }
+        if let Ok(form) = field_to_json(&marked, &order, &number, &value)
+            && field_from_json(&plain, &order, &number, &form).is_ok()
+        {
+            broken.push(format!("{form:?} read as {ty:?} with no mark, and it holds a number's digits"));
+        }
+        if let Ok(form) = field_to_json(&plain, &order, &number, &value)
+            && field_from_json(&marked, &order, &number, &form).is_ok()
+        {
+            broken.push(format!("{form:?} read as a field that keeps a text form, and it is a number"));
+        }
+        // The mark is this field's, of this record type's, and no other's.
+        if field_from_json(&marked, &name("Customer"), &number, &text(&digits)).is_ok() {
+            broken.push(format!("{digits:?} read as text on a record type with no mark"));
+        }
+    }
+    let millis = field("n", Type::Milliseconds);
+    let marked_millis = with_number(&Type::Milliseconds, true);
+    if field_from_json(&marked_millis, &order, &millis, &text("-1")) != Err(JsonRefusal::NotOfItsType) {
+        broken.push("a count of milliseconds below zero is of no type, in text too".to_string());
+    }
+
+    // A number has one decimal form, and comes back from it whatever its size.
+    for number in [0_i128, 1, -1, 9, 10, 255, 256, -256, 1_000_000, i128::MAX, i128::MIN + 1] {
+        let held = Int::from_i128(number);
+        if held.to_decimal() != number.to_string() {
+            broken.push(format!("{number} is written {:?}", held.to_decimal()));
+        }
+        if Int::from_decimal(&number.to_string()).as_ref() != Ok(&held) {
+            broken.push(format!("{number} does not come back from its digits"));
+        }
+    }
+    let many_digits = "1".repeat(usize::try_from(DECIMAL_DIGITS.value().0).expect("the limit fits") + 1);
+    let not_one_form = ["", "-", "+1", "01", "-0", "-01", "1a", " 1", "1 ", "1.5"];
+    for bad in not_one_form {
+        if !matches!(Int::from_decimal(bad), Err(InputError::Malformed { .. })) {
+            broken.push(format!("{bad:?} is no number's one form, and it was read as one"));
+        }
+    }
+    if !matches!(Int::from_decimal(&many_digits), Err(InputError::Limit(_))) {
+        broken.push("a number past the limit on its digits must be refused before it is read".to_string());
+    }
+}
+
+// ---- through the skin ----
+
+/// The whole form, as an author writes it, through the one loader, with one change.
+fn loaded_with(spec: &str, score: &str, charge: &str, from: &str, to: &str) -> Result<LoadRefusal, String> {
+    if !spec.contains(from) {
+        return Err(format!("the whole-form fixture no longer holds {from:?}"));
+    }
+    let edited = spec.replacen(from, to, 1);
+    let bundle = [
+        BundleFile {
+            path: "shop.qnt".to_string(),
+            text: edited,
+        },
+        BundleFile {
+            path: "score.rs".to_string(),
+            text: score.to_string(),
+        },
+        BundleFile {
+            path: "charge.rs".to_string(),
+            text: charge.to_string(),
+        },
+    ];
+    match load(&bundle, &CEILINGS) {
+        Ok(_) => Err(format!("changing {from:?} to {to:?} still loads")),
+        Err(refusal) => Ok(refusal),
+    }
+}
+
+/// What the skin lowers reaches the loader's checks through the one loader, each refused for its own
+/// reason, so that `load` not calling them shows here, and the forms this file reads as IR come out of the
+/// skin as that IR.
+fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), String> {
+    let dir = checks.join("quint-skin/shop");
+    let read = |file: &str| fs::read_to_string(dir.join(file)).map_err(|why| format!("{file}: {why}"));
+    let (spec, score, charge) = (read("shop.qnt")?, read("score.rs")?, read("charge.rs")?);
+    let bundle = [
+        BundleFile {
+            path: "shop.qnt".to_string(),
+            text: spec.clone(),
+        },
+        BundleFile {
+            path: "score.rs".to_string(),
+            text: score.clone(),
+        },
+        BundleFile {
+            path: "charge.rs".to_string(),
+            text: charge.clone(),
+        },
+    ];
+    match load(&bundle, &CEILINGS) {
+        Ok(admitted) => lowered_marks(&admitted.ir, broken),
+        Err(refusal) => broken.push(format!("the whole form was refused through the one loader: {refusal:?}")),
+    }
+    let cases: [(&str, &str, &str, Kind, Problem); 7] = [
+        (
+            "a superstate of an undeclared status",
+            "Superstate({ name: \"Live\", statuses: [\"Open\", \"Paid\"] })",
+            "Superstate({ name: \"Live\", statuses: [\"Open\", \"Lost\"] })",
+            Kind::Record,
+            Problem::Undeclared(name("Lost")),
+        ),
+        (
+            "a personal field with no erased value",
+            "PersonalTo({ field: \"email\", owner: \"owner\" })",
+            "PersonalTo({ field: \"code\", owner: \"owner\" })",
+            Kind::Record,
+            Problem::PersonalFieldCannotBeErased(name("code")),
+        ),
+        (
+            "a field that keeps a text form and holds text",
+            "KeepsTextForm(\"total\")",
+            "KeepsTextForm(\"code\")",
+            Kind::Door,
+            Problem::TextFormOnNoNumber(name("code")),
+        ),
+        (
+            "a rule that counts by a fold of more than one field",
+            "(sum, id) => sum + item_record::item_record_rows.get(id).quantity",
+            "(sum, id) => sum * item_record::item_record_rows.get(id).quantity",
+            Kind::Rule,
+            Problem::CountOutsideTheAggregateForms,
+        ),
+        (
+            "a rule about the policy on another record type's action",
+            "policy_rule(CallerAnonymous, MovesOf({ record: \"Order\", moves: [\"close\"] })",
+            "policy_rule(CallerAnonymous, MovesOf({ record: \"Customer\", moves: [\"close\"] })",
+            Kind::Rule,
+            Problem::ActionOfAnotherRecord(name("close")),
+        ),
+        (
+            "a short-lived reply that nothing can destroy",
+            "{ of: \"stream_out\", destroyed_by: None, expires_after: Some(minutes(1)) }",
+            "{ of: \"stream_out\", destroyed_by: None, expires_after: None }",
+            Kind::Door,
+            Problem::NothingDestroysItsKey(name("stream_out")),
+        ),
+        (
+            "a grant of an undeclared group",
+            "what: GrantGroup(\"staff\")",
+            "what: GrantGroup(\"ghosts\")",
+            Kind::Action,
+            Problem::Undeclared(name("ghosts")),
+        ),
+    ];
+    for (what, from, to, kind, problem) in cases {
+        match loaded_with(&spec, &score, &charge, from, to) {
+            Err(why) => broken.push(format!("{what}: {why}")),
+            Ok(LoadRefusal::Checks(LoaderRefusal {
+                kind: refused_by,
+                problem: found,
+                ..
+            })) if refused_by == kind && found == problem => {}
+            Ok(refusal) => broken.push(format!(
+                "{what}, through the one loader, was refused as {refusal:?}, not {kind:?} {problem:?}"
+            )),
+        }
+    }
+    Ok(())
+}
+
+/// The forms this file reads as IR, as the skin lowers them: every mark, each with what it says, on what it
+/// marks and nowhere else.
+fn lowered_marks(ir: &App, broken: &mut Vec<String>) {
+    let order = ir.record(&name("Order"));
+    let item = ir.record(&name("Item"));
+    let field_of = |field: &str| order.and_then(|order| order.field(&name(field)));
+    let says = |text: &str| Some(sentence(text));
+    let moved_by_close = Some(name("close"));
+    if !field_of("email").is_some_and(|email| email.personal_to == Some(name("owner")) && email.ty.includes_erased_value()) {
+        broken.push("a personal field's mark and its erased value did not come through the skin".to_string());
+    }
+    if !field_of("total").is_some_and(|total| total.index) {
+        broken.push("an indexed field did not come through the skin".to_string());
+    }
+    if !field_of("owner").is_some_and(|owner| owner.server_derived) {
+        broken.push("a server-derived field did not come through the skin".to_string());
+    }
+    if !field_of("notes").is_some_and(|notes| notes.elements_owned_by == Some(name("note_owners"))) {
+        broken.push("a list's element owners did not come through the skin".to_string());
+    }
+    if !field_of("notes").is_some_and(|notes| notes.sentence == says("Notes, each its owner's.")) {
+        broken.push("a field's sentence did not come through the skin".to_string());
+    }
+    let third_party = ThirdParty {
+        owner: Some(name("owner")),
+        destroyed_by: moved_by_close.clone(),
+    };
+    if !field_of("guest_phone").is_some_and(|phone| phone.third_party == Some(third_party.clone())) {
+        broken.push("a third-party value's mark did not come through the skin".to_string());
+    }
+    let short_lived = ShortLived {
+        destroyed_by: moved_by_close.clone(),
+        expires_after: Some(Milliseconds(60_000)),
+    };
+    if !field_of("access_code").is_some_and(|code| code.short_lived == Some(short_lived.clone())) {
+        broken.push("a short-lived field's mark did not come through the skin".to_string());
+    }
+    // A field with none of these has none of them.
+    if !field_of("code").is_some_and(|code| {
+        !code.index
+            && !code.server_derived
+            && code.personal_to.is_none()
+            && code.elements_owned_by.is_none()
+            && code.third_party.is_none()
+            && code.short_lived.is_none()
+            && code.sentence.is_none()
+    }) {
+        broken.push("a field with no marks came through the skin with one".to_string());
+    }
+    if !ir.keeps_text_form(&name("Order"), &name("total")) {
+        broken.push("a field's text form did not come through the skin".to_string());
+    }
+    if ir.keeps_text_form(&name("Order"), &name("code")) {
+        broken.push("a field with no text form came through the skin with one".to_string());
+    }
+    let by_code = AlternateId {
+        name: name("by_code"),
+        fields: vec![name("code")],
+    };
+    if order.is_none_or(|order| order.alternate_ids != [by_code.clone()]) {
+        broken.push("an alternate id did not come through the skin".to_string());
+    }
+    let live = Superstate {
+        name: name("Live"),
+        statuses: vec![name("Opened"), name("Paid")],
+    };
+    if order.is_none_or(|order| order.superstates != [live.clone()]) {
+        broken.push("a superstate did not come through the skin".to_string());
+    }
+    let closed_says = sentence("Nothing more happens to it.");
+    if order.is_none_or(|order| order.status_sentences.get(&name("Closed")) != Some(&closed_says)) {
+        broken.push("a status's sentence did not come through the skin".to_string());
+    }
+    if item.is_none_or(|item| item.parent != Some(name("Order"))) {
+        broken.push("a child type's parent did not come through the skin".to_string());
+    }
+    let action_of = |action: &str| ir.action(&name(action));
+    if action_of("pay").is_none_or(|pay| pay.sentence != says("The customer pays the order.")) {
+        broken.push("a move's sentence did not come through the skin".to_string());
+    }
+    if action_of("close").is_none_or(|close| close.sentence.is_some()) {
+        broken.push("a move with no sentence came through the skin with one".to_string());
+    }
+    if action_of("greet").is_none_or(|greet| !greet.published) {
+        broken.push("a published move did not come through the skin".to_string());
+    }
+    if action_of("pay").is_none_or(|pay| pay.published) {
+        broken.push("a move published by nothing came through the skin as published".to_string());
+    }
+    // Where each key's value comes from, by its own mark: a key the kernel gives can't turn into a caller's.
+    let key_sources = [
+        ("OpenOrder", "at", InputSource::Server(ServerSource::CommitTime)),
+        ("OpenOrder", "who", InputSource::Server(ServerSource::Principal)),
+        ("OpenOrder", "for_whom", InputSource::Server(ServerSource::ActingFor)),
+        ("OpenOrder", "rate", InputSource::Server(ServerSource::Spec(int(5)))),
+        ("add_item", "file", InputSource::Server(ServerSource::StoredBytes)),
+        ("attach", "file", InputSource::Server(ServerSource::StoredBytes)),
+        ("OpenOrder", "total", InputSource::Caller),
+        ("add_item", "part", InputSource::Caller),
+    ];
+    for (action, key, source) in key_sources {
+        let declared = action_of(action).and_then(|action| action.input.keys.iter().find(|one| one.name == name(key)));
+        if declared.map(|one| &one.source) != Some(&source) {
+            broken.push(format!(
+                "{action}'s key {key} must come from {source:?} through the skin, and is {declared:?}"
+            ));
+        }
+    }
+    let reply_of = |of: &str| ir.reply_short_lived(&name(of));
+    let of_stream_out = ShortLived {
+        destroyed_by: None,
+        expires_after: Some(Milliseconds(60_000)),
+    };
+    if reply_of("stream_out") != Some(&of_stream_out) {
+        broken.push("a destination's short-lived replies did not come through the skin".to_string());
+    }
+    if reply_of("payments").is_some() {
+        broken.push("a destination with no mark came through the skin with one".to_string());
+    }
+    let of_score = ShortLived {
+        destroyed_by: moved_by_close,
+        expires_after: None,
+    };
+    if reply_of("score") != Some(&of_score) {
+        broken.push("a module's short-lived answers did not come through the skin".to_string());
+    }
+    let policy_rule = ir.rules.iter().find(|rule| rule.name == name("anonymous_never_closes"));
+    if !policy_rule.is_some_and(|rule| {
+        matches!(
+            &rule.form,
+            RuleForm::Policy {
+                who: Who::Caller(CallerKind::Anonymous),
+                decides: Decision::Forbid,
+                ..
+            }
+        )
+    }) {
+        broken.push("a rule about the policy did not come through the skin".to_string());
+    }
+    let forms: Vec<Option<AggregateForm>> = ["item_count", "large_item_count", "item_total"]
+        .into_iter()
+        .map(|rule_name| {
+            let rule = ir.rules.iter().find(|rule| rule.name == name(rule_name));
+            let holds = rule.and_then(|rule| match &rule.form {
+                RuleForm::CrossRecord { holds } => Some(holds),
+                _ => None,
+            });
+            holds.and_then(|holds| match holds {
+                Expr::Binary(_, one, _) => aggregate_form(one),
+                _ => None,
+            })
+        })
+        .collect();
+    let expected = vec![
+        Some(AggregateForm::CountOfRecords),
+        Some(AggregateForm::CountWhere),
+        Some(AggregateForm::SumOfField),
+    ];
+    if forms != expected {
+        broken.push(format!("the counts the library writes lowered to {forms:?}, not {expected:?}"));
     }
 }
