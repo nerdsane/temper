@@ -19,15 +19,22 @@ use temper_host::Hosted;
 use temper_host::node_task::{AskFailed, Asking, NodeSeam, NodeWork, Running, Waiting};
 use temper_ir::hash::sha256;
 use temper_ir::kinds::door::Door;
-use temper_ir::limits::{MODULE_DEADLINE_TICK, Milliseconds};
+use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
 use temper_ir::values::{Name, Value};
 use temper_kernel::control::CONTROL_ACTOR;
+use temper_kernel::module_call::{FailedCall, ModuleEnded};
 use temper_kernel::platform::PlatformMachine;
+use temper_kernel::scope::{AppScope, ScopeHandle, ScopedMap};
 use temper_kernel::seal::KeyBytes;
 use temper_wasm::{AppModules, DeadlineClock};
 use temperd_runtime::node::{Asked, Confirmed, Node, on_a_thread, run_here};
 
+use crate::WillNotServe;
+
 type ThisNode = Node<Hosted<PlatformMachine>>;
+
+/// What says which app an actor's name is of, from the one door that reads a name.
+type AppOf = fn(&str) -> Option<ScopeHandle<AppScope>>;
 
 /// The node part of what one app's outside work needs. Each pass and each call has a clone of its own, and no two share
 /// a door.
@@ -35,19 +42,27 @@ struct OnThisHost {
     node: ThisNode,
     doors: Vec<Door>,
     door: EgressDoor,
-    modules: Arc<AppModules>,
+    /// Every app's modules on this node, each reached only through its app's handle.
+    modules: Arc<ScopedMap<AppModules>>,
+    app_of: AppOf,
     /// What makes each draw of jitter its own: a digest of the root key's file and this boot.
     seed: KeyBytes,
     draws: AtomicU64,
 }
 
 impl OnThisHost {
-    fn of(node: ThisNode, doors: &[Door], modules: Arc<AppModules>, seed: KeyBytes) -> Self {
+    fn of(
+        node: ThisNode,
+        doors: &[Door],
+        (modules, app_of): (Arc<ScopedMap<AppModules>>, AppOf),
+        seed: KeyBytes,
+    ) -> Self {
         Self {
             node,
             door: EgressDoor::new(Client::on_this_host(), doors, &[]),
             doors: doors.to_vec(),
             modules,
+            app_of,
             seed,
             draws: AtomicU64::new(0),
         }
@@ -62,7 +77,12 @@ impl OnThisHost {
 
 impl Clone for OnThisHost {
     fn clone(&self) -> Self {
-        Self::of(self.node.clone(), &self.doors, Arc::clone(&self.modules), self.drawn())
+        Self::of(
+            self.node.clone(),
+            &self.doors,
+            (Arc::clone(&self.modules), self.app_of),
+            self.drawn(),
+        )
     }
 }
 
@@ -99,9 +119,20 @@ impl NodeSeam for OnThisHost {
     /// This node has no way yet to keep an actor loaded, so the wake-up behind what is pending brings it back.
     fn keep_loaded(&self, _actor: &str, _keep: bool) {}
 
-    fn run_module<'a>(&'a self, _actor: &'a str, module: &'a Name, input: &'a Value) -> Running<'a> {
-        let (modules, module, input) = (Arc::clone(&self.modules), module.clone(), input.clone());
-        Box::pin(on_a_thread(move || modules.run(&module, &input)))
+    /// A call reaches the modules of its actor's own app, or none, and fails as one that could not be made.
+    fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value) -> Running<'a> {
+        let (modules, app, module, input) = (
+            Arc::clone(&self.modules),
+            (self.app_of)(actor),
+            module.clone(),
+            input.clone(),
+        );
+        Box::pin(on_a_thread(move || {
+            match app.as_ref().and_then(|app| modules.get(app)) {
+                Some(held) => held.run(&module, &input),
+                None => (ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0)),
+            }
+        }))
     }
 }
 
@@ -112,30 +143,44 @@ struct AppsWork {
     work: NodeWork<OnThisHost>,
 }
 
-/// What this node's outside work holds of one app: its key prefix, its doors and its modules.
+/// What this node's outside work holds of one app: its key prefix and handle, its doors and its modules.
 pub struct AppHeld {
     pub prefix: String,
+    pub app: ScopeHandle<AppScope>,
     pub doors: Vec<Door>,
     pub modules: AppModules,
 }
 
-/// Starts this node's outside work: each app here, the clock its module calls' deadlines count, a seed of jitter, and what
-/// else hears of each commit, since a node tells one reader. An app that declares no destination and no module can ask
-/// nothing, so its commits cost nothing here.
+/// Starts this node's outside work: each app here and what says which app an actor is of, the clock its module calls'
+/// deadlines count, a seed of jitter, and what else hears of each commit, since a node tells one reader. An app that
+/// declares no destination and no module can ask nothing, so its commits cost nothing here.
 pub fn start(
     node: &ThisNode,
-    apps: Vec<AppHeld>,
+    (apps, app_of): (Vec<AppHeld>, AppOf),
     clock: DeadlineClock,
     seed: KeyBytes,
     mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
-) -> std::io::Result<()> {
-    let mut works: Vec<AppsWork> = apps
+) -> Result<(), WillNotServe> {
+    let mut held = ScopedMap::default();
+    let mut asking = Vec::new();
+    for app in apps {
+        if !app.modules.is_empty() || app.doors.iter().any(|door| matches!(door, Door::Destination(..))) {
+            asking.push((app.prefix, app.doors));
+        }
+        held.insert(&app.app, app.modules);
+    }
+    let modules = Arc::new(held);
+    let mut works: Vec<AppsWork> = asking
         .into_iter()
-        .filter(|app| !app.modules.is_empty() || app.doors.iter().any(|door| matches!(door, Door::Destination(_))))
-        .map(|app| AppsWork {
-            control: format!("{}{CONTROL_ACTOR}", app.prefix),
-            work: NodeWork::new(OnThisHost::of(node.clone(), &app.doors, Arc::new(app.modules), seed)),
-            prefix: app.prefix,
+        .map(|(prefix, doors)| AppsWork {
+            control: format!("{prefix}{CONTROL_ACTOR}"),
+            work: NodeWork::new(OnThisHost::of(
+                node.clone(),
+                &doors,
+                (Arc::clone(&modules), app_of),
+                seed,
+            )),
+            prefix,
         })
         .collect();
     // A module call stops at its deadline only if this goes on (S-MODULE-09). It never ends, and dies with the process.
@@ -159,4 +204,5 @@ pub fn start(
             app.work.turn(turn);
         }
     })
+    .map_err(|_| WillNotServe::Node)
 }
