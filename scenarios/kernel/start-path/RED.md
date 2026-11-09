@@ -243,3 +243,10 @@ scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=173a2e2e7a1f1aa4ce3
 scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=173a2e2e7a1f1aa4ce3032b575215273675ec25c assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
 scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=173a2e2e7a1f1aa4ce3032b575215273675ec25c assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
 scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=173a2e2e7a1f1aa4ce3032b575215273675ec25c assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+
+Main took `a_read_of_no_control_actor_claims_nothing` out of this folder's `mod.rs` after the lines above, so they stop counting. The commit below is main's tree with `Sim::call`'s listing back to reading the bucket's keys for one commit, and the scenario failed on the same 4 seeds the same way, through `ws-run`. The next commit puts the listing's request back.
+
+scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
