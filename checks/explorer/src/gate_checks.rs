@@ -272,10 +272,19 @@ fn the_gate_writes_each_verdict(tools: &Tools, log: &mut Log) -> Result<(), Stri
         !first.is_admitting(),
         "and it is not admitted while a step after it has not landed",
     );
-    let after_the_rules: Vec<String> = STEPS.iter().skip_while(|step| **step != "the evolution check against stored records").map(ToString::to_string).collect();
+    // The evolution check runs on a first version and names what it compared; the vacuity and seed checks have not landed.
+    let not_landed: Vec<String> = STEPS.iter().skip_while(|step| **step != "the vacuity and seed checks").map(ToString::to_string).collect();
     log.check(
-        first.basis.steps_not_run == after_the_rules && !after_the_rules.is_empty(),
-        format!("its basis names each step after this one as not run: {:?}", first.basis.steps_not_run),
+        first.basis.steps_not_run == not_landed && not_landed.len() == 1,
+        format!("its basis names each step not run, and the evolution check ran: {:?}", first.basis.steps_not_run),
+    );
+    log.check(
+        first.refused_at.as_deref().is_some_and(|step| step.starts_with("the vacuity and seed checks")),
+        format!("it stops at the first step that has not landed: {:?}", first.refused_at),
+    );
+    log.check(
+        first.basis.bounds.iter().any(|bound| bound.starts_with("the evolution check against stored records: a first version") && bound.contains("read at no log position")),
+        format!("its basis says what the evolution check compared: {:?}", first.basis.bounds),
     );
     let lamps = spec_of(LAMPS)?;
     let record = verdict_with(lamps.as_bytes(), Vec::new(), tools);
