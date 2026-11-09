@@ -30,7 +30,7 @@ use temper_step::terms::{
 use super::Why;
 use super::hash::{Hash, sha256};
 
-/*@ use temper_step::terms::{Head, NameId, Tm, Ty, V, declarations_are_lawful, is_said_before, keys_are_lawful, name_said, op_named, says_each_name_once, vars_of}; @*/
+/*@ use temper_step::terms::{Head, NameId, Signature, Tm, Ty, V, declarations_are_lawful, is_said_before, keys_are_lawful, name_said, op_named, says_each_name_once, vars_of}; @*/
 /*@ use super::steps::names_are_ordered; @*/
 /*@ use vstd::std_specs::iter::*; @*/
 /*@ use vstd::string::*; @*/
@@ -2381,6 +2381,55 @@ pub open spec fn facts_said(reads: Seq<Read>, upto: int) -> Seq<Read>
     }
 }
 
+/// These sorts say these `Ty`s, one for each.
+pub open spec fn say_tys(reads: Seq<Read>, tys: Seq<Ty>) -> bool {
+    &&& tys.len() == reads.len()
+    &&& forall|at: int| 0 <= at < reads.len() ==> says_ty(#[trigger] reads[at], tys[at])
+}
+
+/// `constructor`, as `Signature` holds one: its name, and its fields' sorts by position.
+pub open spec fn says_constructor(read: Read, entry: (Seq<char>, Seq<Ty>)) -> bool {
+    &&& entry.0 == text_of_word(read->List_0[0])
+    &&& entry.1.len() == read->List_0.len() - 1
+    &&& forall|at: int| 0 <= at < entry.1.len() ==> says_ty(read->List_0[at + 1]->List_0[1], #[trigger] entry.1[at])
+}
+
+/// This `Ty` is what this field's sort says.
+pub open spec fn says_field_sort_of(field: Read, ty: Ty) -> bool {
+    says_ty(field->List_0[1], ty)
+}
+
+/// This `Ty` is what the sort of this constructor's field, at this place, says.
+pub open spec fn says_field_sort(constructor: Read, place: int, ty: Ty) -> bool {
+    says_field_sort_of(constructor->List_0[place + 1], ty)
+}
+
+/// What `Signature` holds of what this command declares is what it says.
+pub open spec fn holds_what_it_says(sig: Signature, read: Read) -> bool {
+    match read {
+        Read::List(items) => {
+            let name = text_of_word(items[1]);
+            if is_declare_sort(items) {
+                sig.sorts.contains(name)
+            } else if is_declare_const(items) {
+                &&& sig.symbol_of(name) is Some
+                &&& sig.symbol_of(name)->Some_0.0.len() == 0
+                &&& says_ty(items[2], sig.symbol_of(name)->Some_0.1)
+            } else if is_declare_fun(items) {
+                &&& sig.symbol_of(name) is Some
+                &&& say_tys(items[2]->List_0, sig.symbol_of(name)->Some_0.0)
+                &&& says_ty(items[3], sig.symbol_of(name)->Some_0.1)
+            } else if is_declare_datatype(items) {
+                &&& sig.ctors_of(name).len() == items[2]->List_0.len()
+                &&& forall|at: int| 0 <= at < items[2]->List_0.len() ==> says_constructor(#[trigger] items[2]->List_0[at], sig.ctors_of(name)[at])
+            } else {
+                true
+            }
+        },
+        _ => true,
+    }
+}
+
 /// These are the terms this question's facts say, one for each and in their order.
 pub open spec fn are_the_facts_of(facts: Seq<TermId>, reads: Seq<Read>, terms: &Terms) -> bool {
     let said = facts_said(reads, reads.len() as int);
@@ -2597,6 +2646,22 @@ proof fn scope_of_binders<'t>(scope: Seq<(&'t str, TermId)>, above: Seq<(&'t str
         }
     }
     assert(scope_of(scope, terms) =~= said);
+}
+
+/// What `Signature` holds of a command it goes on holding as an arena grows.
+proof fn holds_what_it_says_stays(read: Read, before: &Terms, after: &Terms)
+    requires
+        holds_what_it_says(before.signature(), read),
+        after.extends(before),
+        before.ready(),
+        after.ready(),
+    ensures
+        holds_what_it_says(after.signature(), read),
+{
+    if let Read::List(items) = read {
+        let name = text_of_word(items[1]);
+        after.signature_stays(before, name);
+    }
 }
 
 /// A quantifier's parts say what it says.
@@ -2848,6 +2913,8 @@ pub fn read_question_by<C: Cut>(
             &&& final(terms).says_only_what_lean_can()
             &&& forall|at: int| 0 <= at < question.facts@.len() ==> final(terms).is_a_formula(#[trigger] question.facts@[at])
             &&& are_the_facts_of(question.facts@, all_at(text.spec_bytes(), 0, top.levels())->0, final(terms))
+            &&& forall|at: int| 0 <= at < all_at(text.spec_bytes(), 0, top.levels())->0.len()
+                ==> holds_what_it_says(final(terms).signature(), #[trigger] all_at(text.spec_bytes(), 0, top.levels())->0[at])
         },
 @*/ {
     /*@ proof { old(terms).extends_itself(); old(terms).ready_holds(); } @*/
@@ -2889,6 +2956,7 @@ pub fn read_question_by<C: Cut>(
             forall|at: int| 0 <= at < commands@.len() ==> #[trigger] reads[at] == shape(commands@[at]),
             facts@.len() == facts_said(reads, one.index@ as int).len(),
             forall|at: int| 0 <= at < facts@.len() ==> terms.holds(#[trigger] facts@[at]) && says_term(facts_said(reads, one.index@ as int)[at], Seq::empty(), terms, terms.tm(facts@[at])),
+            forall|at: int| 0 <= at < one.index@ ==> holds_what_it_says(terms.signature(), #[trigger] reads[at]),
     @*/
     {
         /*@ let ghost at = one.index@ as int; @*/
@@ -2968,6 +3036,11 @@ pub fn read_question_by<C: Cut>(
                         assert(place == facts@.len() - 1);
                     }
                 }
+                assert forall|place: int| 0 <= place < at + 1 implies holds_what_it_says(terms.signature(), #[trigger] reads[place]) by {
+                    if place < at {
+                        holds_what_it_says_stays(reads[place], &before, terms);
+                    }
+                }
             }
         }
         @*/
@@ -3019,6 +3092,7 @@ fn read_command<'t>(
                 },
                 None => final(facts)@ == old(facts)@,
             }
+            &&& holds_what_it_says(final(terms).signature(), shape(*command))
         },
 @*/ {
     /*@ proof { old(terms).extends_itself(); old(terms).read_nothing_more(); old(terms).ready_holds(); heads_are_different_words(); } @*/
@@ -3056,6 +3130,9 @@ fn read_command<'t>(
                 assert(!said_in(old(sorts_said)@, (*name)@));
                 assert(said_in(sorts_said@, (*name)@));
                 assert(functions_said@ == old(functions_said)@);
+                if declared is Ok {
+                    terms.signature_says_sort(declared->Ok_0, (*name)@);
+                }
             }
             @*/
             declared?;
@@ -3079,7 +3156,9 @@ fn read_command<'t>(
         /*@ proof { terms.a_read_extends(old(terms)); terms.ready_carries_on(old(terms)); terms.ready_holds(); } @*/
         let result = result?;
         /*@ let ghost sorted = *terms; @*/
-        let declared = terms.declare_function(name, Vec::new(), result);
+        let no_params: Vec<SortId> = Vec::new();
+        /*@ let ghost params_said = no_params@; @*/
+        let declared = terms.declare_function(name, no_params, result);
         /*@
         proof {
             terms.extends_on(&sorted, old(terms));
@@ -3103,6 +3182,11 @@ fn read_command<'t>(
             assert(said_in(functions_said@, (*name)@));
             assert(sorts_said@ == old(sorts_said)@);
             assert forall|at: int| 0 <= at < facts@.len() implies terms.is_a_formula(#[trigger] facts@[at]) by {}
+            if declared is Ok {
+                terms.ty_stays(&sorted, result);
+                terms.signature_says_function(declared->Ok_0, (*name)@, params_said, result);
+                assert(params_said.map_values(|param: SortId| terms.ty_of(param)).len() == 0);
+            }
         }
         @*/
         declared?;
@@ -3129,20 +3213,37 @@ fn read_command<'t>(
                 forall|at: int| 0 <= at < sorts@.len() ==> terms.holds_sort(#[trigger] sorts@[at]),
                 reading_is_ordered(),
                 forall|at: int| 0 <= at < each.index@ ==> reads_as_sort(#[trigger] shape(params@[at])),
+                sorts@.len() == each.index@,
+                forall|at: int| 0 <= at < each.index@ ==> says_ty(#[trigger] shape(params@[at]), terms.ty_of(sorts@[at])),
         @*/
         {
             /*@ let ghost before_param = *terms; @*/
+            /*@ let ghost sorts_before = sorts@; @*/
+            /*@ let ghost place_of_this = each.index@ as int; @*/
             /*@ proof { terms.ready_holds(); } @*/
             let one = read_sort(terms, param, DepthLeft::of(top));
-            /*@ proof { terms.read_more_on(&before_param, old(terms)); terms.ready_carries_on(&before_param); terms.a_read_extends(&before_param); terms.sorts_are_held_on(&before_param, sorts@); terms.a_read_extends(old(terms)); terms.ready_holds(); } @*/
+            /*@ proof { terms.read_more_on(&before_param, old(terms)); terms.ready_carries_on(&before_param); terms.a_read_extends(&before_param); terms.sorts_are_held_on(&before_param, sorts@); terms.a_read_extends(old(terms)); terms.ready_holds(); before_param.ready_holds(); } @*/
             sorts.push(one?);
+            /*@
+            proof {
+                assert forall|at: int| 0 <= at < place_of_this + 1 implies says_ty(#[trigger] shape(params@[at]), terms.ty_of(sorts@[at])) by {
+                    if at < place_of_this {
+                        assert(sorts@[at] == sorts_before[at]);
+                        assert(before_param.holds_sort(sorts_before[at]));
+                        terms.ty_stays(&before_param, sorts_before[at]);
+                    }
+                }
+            }
+            @*/
         }
         /*@ let ghost before_result = *terms; @*/
         /*@ proof { terms.ready_holds(); } @*/
         let result = read_sort(terms, result, DepthLeft::of(top));
-        /*@ proof { terms.read_more_on(&before_result, old(terms)); terms.ready_carries_on(&before_result); terms.a_read_extends(&before_result); terms.sorts_are_held_on(&before_result, sorts@); terms.a_read_extends(old(terms)); terms.ready_holds(); } @*/
+        /*@ proof { terms.read_more_on(&before_result, old(terms)); terms.ready_carries_on(&before_result); terms.a_read_extends(&before_result); terms.sorts_are_held_on(&before_result, sorts@); terms.a_read_extends(old(terms)); terms.ready_holds(); before_result.ready_holds(); } @*/
         let result = result?;
         /*@ let ghost sorted = *terms; @*/
+        /*@ let ghost params_said = sorts@; @*/
+        /*@ let ghost result_said = items@[3]; @*/
         let declared = terms.declare_function(name, sorts, result);
         /*@
         proof {
@@ -3173,6 +3274,19 @@ fn read_command<'t>(
             assert(said_in(functions_said@, (*name)@));
             assert(sorts_said@ == old(sorts_said)@);
             assert forall|at: int| 0 <= at < facts@.len() implies terms.is_a_formula(#[trigger] facts@[at]) by {}
+            if declared is Ok {
+                terms.ty_stays(&sorted, result);
+                terms.signature_says_function(declared->Ok_0, (*name)@, params_said, result);
+                terms.extends_on(&sorted, &before_result);
+                let tys = params_said.map_values(|param: SortId| terms.ty_of(param));
+                assert forall|at: int| 0 <= at < r[2]->List_0.len() implies says_ty(#[trigger] r[2]->List_0[at], tys[at]) by {
+                    assert(r[2]->List_0[at] == shape(params@[at]));
+                    assert(sorted.holds_sort(params_said[at]));
+                    assert(before_result.holds_sort(params_said[at])) by { }
+                    terms.ty_stays(&before_result, params_said[at]);
+                    assert(says_ty(shape(params@[at]), before_result.ty_of(params_said[at])));
+                }
+            }
         }
         @*/
         declared?;
@@ -3196,6 +3310,12 @@ fn read_command<'t>(
             if declared is Ok {
                 terms.ready_holds();
                 terms.formulas_stay(old(terms), facts@);
+                a_word_reads_as_itself(*name);
+                let reads = shape(items@[2])->List_0;
+                a_list_reads_as_its_items(items@[2]);
+                assert forall|at: int| 0 <= at < reads.len() implies says_constructor(#[trigger] reads[at], terms.signature().ctors_of((*name)@)[at]) by {
+                    assert(reads[at] == shape(constructors@[at]));
+                }
             }
             a_word_reads_as_itself(*head);
             a_word_reads_as_itself(*name);
@@ -3298,6 +3418,8 @@ fn declare_datatype(top: Limit<Levels>, terms: &mut Terms, name: &str, construct
             &&& constructors@.len() > 0
             &&& forall|at: int| 0 <= at < constructors@.len() ==> reads_as_constructor(#[trigger] shape(constructors@[at]))
             &&& says_each_name_once_as_read(shapes(constructors@, constructors@.len() as int))
+            &&& final(terms).signature().ctors_of(name@).len() == constructors@.len()
+            &&& forall|at: int| 0 <= at < constructors@.len() ==> says_constructor(#[trigger] shape(constructors@[at]), final(terms).signature().ctors_of(name@)[at])
         },
 @*/ {
     /*@ proof { old(terms).ready_holds(); } @*/
@@ -3323,6 +3445,9 @@ fn declare_datatype(top: Limit<Levels>, terms: &mut Terms, name: &str, construct
             forall|place: int| 0 <= place < one.index@ ==> declaration_says(#[trigger] declared@[place], shape(constructors@[place])),
             forall|place: int, each: int| 0 <= place < declared@.len() && 0 <= each < declared@[place].fields@.len()
                 ==> terms.holds_sort(#[trigger] declared@[place].fields@[each].sort),
+            opened.is_named(datatype, name@),
+            forall|place: int, each: int| 0 <= place < declared@.len() && 0 <= each < declared@[place].fields@.len()
+                ==> says_field_sort(shape(constructors@[place]), each, terms.ty_of(#[trigger] declared@[place].fields@[each].sort)),
     @*/
     {
         /*@ let ghost place_of_this = one.index@ as int; @*/
@@ -3357,6 +3482,10 @@ fn declare_datatype(top: Limit<Levels>, terms: &mut Terms, name: &str, construct
                 forall|each: int| 0 <= each < read_fields@.len() ==> field_says(#[trigger] read_fields@[each], shape(items@[each + 1])),
                 forall|place: int, each: int| 0 <= place < declared@.len() && 0 <= each < declared@[place].fields@.len()
                     ==> terms.holds_sort(#[trigger] declared@[place].fields@[each].sort),
+                opened.is_named(datatype, name@),
+                forall|place: int, each: int| 0 <= place < declared@.len() && 0 <= each < declared@[place].fields@.len()
+                    ==> says_field_sort(shape(constructors@[place]), each, terms.ty_of(#[trigger] declared@[place].fields@[each].sort)),
+                forall|each: int| 0 <= each < read_fields@.len() ==> #[trigger] says_field_sort_of(shape(items@[each + 1]), terms.ty_of(read_fields@[each].sort)),
             decreases items@.len() - at,
         @*/
         {
@@ -3369,6 +3498,7 @@ fn declare_datatype(top: Limit<Levels>, terms: &mut Terms, name: &str, construct
             };
             refuse_datatype_name(selector)?;
             /*@ let ghost before_field = *terms; @*/
+            /*@ let ghost sort_said = *sort; @*/
             let sort_read = read_sort(terms, sort, DepthLeft::of(top));
             /*@
             proof {
@@ -3379,6 +3509,11 @@ fn declare_datatype(top: Limit<Levels>, terms: &mut Terms, name: &str, construct
                 terms.fields_are_held_on(&before_field, read_fields@);
                 terms.declared_are_held_on(&before_field, declared@);
                 terms.ready_but_holds(datatype);
+                before_field.ready_but_holds(datatype);
+                assert forall|place: int, each: int| 0 <= place < declared@.len() && 0 <= each < declared@[place].fields@.len()
+                    implies says_field_sort(shape(constructors@[place]), each, terms.ty_of(#[trigger] declared@[place].fields@[each].sort)) by {
+                    terms.ty_stays(&before_field, declared@[place].fields@[each].sort);
+                }
             }
             @*/
             let sort_read = sort_read?;
@@ -3397,12 +3532,23 @@ fn declare_datatype(top: Limit<Levels>, terms: &mut Terms, name: &str, construct
                         assert(read_fields@[each] == fields_before[each]);
                     }
                 }
+                assert forall|each: int| 0 <= each < read_fields@.len() implies #[trigger] says_field_sort_of(shape(items@[each + 1]), terms.ty_of(read_fields@[each].sort)) by {
+                    if each < fields_before.len() {
+                        assert(read_fields@[each] == fields_before[each]);
+                        assert(before_field.holds_sort(fields_before[each].sort));
+                        assert(says_field_sort_of(shape(items@[each + 1]), before_field.ty_of(fields_before[each].sort)));
+                        terms.ty_stays(&before_field, fields_before[each].sort);
+                    } else {
+                        assert(shape(*field)->List_0[1] == shape(sort_said));
+                    }
+                }
             }
             @*/
             at = at.saturating_add(1);
         }
         /*@ let ghost declared_before = declared@; @*/
         /*@ let ghost fields_said = read_fields@; @*/
+        /*@ let ghost read_fields_view = read_fields@; @*/
         let said = (*constructor_name).to_string();
         declared.push(ConstructorDeclaration {
             name: said,
@@ -3426,6 +3572,17 @@ fn declare_datatype(top: Limit<Levels>, terms: &mut Terms, name: &str, construct
                     assert(declared@[place] == declared_before[place]);
                 }
             }
+            assert forall|place: int, each: int| 0 <= place < declared@.len() && 0 <= each < declared@[place].fields@.len()
+                implies says_field_sort(shape(constructors@[place]), each, terms.ty_of(#[trigger] declared@[place].fields@[each].sort)) by {
+                if place < declared_before.len() {
+                    assert(declared@[place] == declared_before[place]);
+                } else {
+                    assert(declared@[place].fields@ == fields_said);
+                    assert(fields_said[each] == read_fields_view[each]);
+                    assert(says_field_sort_of(shape(items@[each + 1]), terms.ty_of(fields_said[each].sort)));
+                    assert(read->List_0[each + 1] == shape(items@[each + 1]));
+                }
+            }
         }
         @*/
     }
@@ -3440,6 +3597,25 @@ fn declare_datatype(top: Limit<Levels>, terms: &mut Terms, name: &str, construct
         terms.keeps_on(&opened, old(terms));
         if done is Ok {
             what_is_said_once_reads_once(declared@, constructors@);
+            terms.ready_holds();
+            opened.ready_but_holds(datatype);
+            before_declaring.ready_but_holds(datatype);
+            terms.extends_on(&before_declaring, &opened);
+            terms.is_named_carries_on(&opened, datatype, name@);
+            terms.is_datatype_carries_on(&opened, datatype);
+            terms.signature_says_datatype(datatype, name@, declared@);
+            assert forall|at: int| 0 <= at < constructors@.len() implies says_constructor(#[trigger] shape(constructors@[at]), terms.signature().ctors_of(name@)[at]) by {
+                let entry = terms.signature().ctors_of(name@)[at];
+                assert(terms.says_constructor_as_declared(entry, declared@[at]));
+                terms.a_constructor_as_declared(entry, declared@[at]);
+                assert(declaration_says(declared@[at], shape(constructors@[at])));
+                assert forall|each: int| 0 <= each < entry.1.len() implies says_ty(shape(constructors@[at])->List_0[each + 1]->List_0[1], #[trigger] entry.1[each]) by {
+                    assert(entry.1[each] == terms.ty_of(declared@[at].fields@[each].sort));
+                    assert(before_declaring.holds_sort(declared@[at].fields@[each].sort));
+                    terms.ty_stays(&before_declaring, declared@[at].fields@[each].sort);
+                    assert(says_field_sort(shape(constructors@[at]), each, before_declaring.ty_of(declared@[at].fields@[each].sort)));
+                }
+            }
         }
     }
     @*/

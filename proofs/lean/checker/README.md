@@ -145,7 +145,9 @@ panic, on any text. What it takes is stated, in three layers, and `read_question
   (`is_a_formula`), and it `says_only_what_lean_can`: `Terms::signature` is what the arena declares as `Signature` says
   it, and it is `well_formed`, as Lean's checker asks of a signature with a model. `Signature` in `terms.rs` is
   `Checker/Syntax.lean`'s, line for line, under the same names, down to `List.lookup` and `Nat.repeat`. Each selector
-  reads the one field at its own place (`each_selector_reads_one_field`), which `Signature` can't say.
+  reads the one field at its own place (`each_selector_reads_one_field`), which `Signature` can't say. What `sorts`,
+  `symbolOf` and `ctorsOf` hold of each thing a question declares is what its text says (`holds_what_it_says`). That
+  they hold nothing else is not stated yet.
 
 Those are claims about this code and that grammar. No proof can say that cvc5 and Z3 read the grammar's language as this
 reader does, since neither is modelled. That stays differential testing, over a language kept small enough to test: it

@@ -26,7 +26,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
-use temper_ir::limits::{Below, Count, DepthLeft, Levels, Limit, POLYNOMIAL_TERMS, RECURSION, TERM_NODES};
+use temper_ir::limits::{Count, DepthLeft, Levels, Limit, POLYNOMIAL_TERMS, RECURSION, TERM_NODES};
 
 /*@ use alloc::boxed::Box; @*/
 /*@ use vstd::iset::ISet; @*/
@@ -1747,18 +1747,22 @@ fn merged(left: &[TermId], right: &[TermId]) -> Vec<TermId> /*@ named out @*/
     @*/
     {
         /*@ let ghost before = out@; let ghost (i0, j0) = (i as int, j as int); @*/
-        let take_left = if i == left.len() {
-            false
-        } else if j == right.len() {
-            true
-        } else {
-            left[i].0 <= right[j].0
+        let here = left.get(i);
+        let there = right.get(j);
+        let take_left = match (here, there) {
+            (Some(one), Some(other)) => one.0 <= other.0,
+            (Some(_), None) => true,
+            (None, _) => false,
         };
-        let next = if take_left { left[i] } else { right[j] };
+        let Some(next) = (if take_left { here } else { there }) else {
+            return out;
+        };
+        let next = *next;
         out.push(next);
         if take_left {
-            if j < right.len() && right[j].0 == left[i].0 {
-                j = j.saturating_add(1);
+            match (here, there) {
+                (Some(one), Some(other)) if other.0 == one.0 => j = j.saturating_add(1),
+                _ => {}
             }
             i = i.saturating_add(1);
         } else {
@@ -2110,6 +2114,25 @@ impl Signature {
 // ---- what makes a signature well formed, from what the arena holds ----
 
 /// A name's entry is the one `lookup` finds, in a list that says no name twice.
+proof fn lookup_comes_from<B>(list: Seq<(Name, B)>, key: Name) -> (at: int)
+    requires
+        list_lookup(list, key) is Some,
+    ensures
+        0 <= at < list.len(),
+        list[at].0 == key,
+        list_lookup(list, key) == Some(list[at].1),
+    decreases list.len(),
+{
+    if list[0].0 == key {
+        0
+    } else {
+        let rest = list.drop_first();
+        let below = lookup_comes_from(rest, key);
+        assert(rest[below] == list[below + 1]);
+        below + 1
+    }
+}
+
 proof fn lookup_finds_its_entry<B>(list: Seq<(Name, B)>, at: int)
     requires
         0 <= at < list.len(),
@@ -3016,9 +3039,9 @@ impl Terms {
             decreases self.sorts@.len() - at,
         @*/
         {
-            let keyed = match &self.sorts[at] {
-                SortNode::Array { index, .. } => *index == sort,
-                SortNode::Bool | SortNode::Int | SortNode::Declared(_) | SortNode::Datatype(_) => false,
+            let keyed = match self.sorts.get(at) {
+                Some(SortNode::Array { index, .. }) => *index == sort,
+                Some(SortNode::Bool | SortNode::Int | SortNode::Declared(_) | SortNode::Datatype(_)) | None => false,
             };
             if keyed {
                 /*@
@@ -3046,11 +3069,7 @@ impl Terms {
                 Err(_) => !self.holds(term),
             },
     @*/ {
-        if term.0 < self.entries.len() {
-            Ok(&self.entries[term.0])
-        } else {
-            Err(TermError::NotInThisArena)
-        }
+        self.entries.get(term.0).ok_or(TermError::NotInThisArena)
     }
 
     /// What a term is.
@@ -3141,7 +3160,10 @@ impl Terms {
         @*/
         {
             let middle = low.saturating_add(high.saturating_sub(low) / 2);
-            if free[middle].0 == var.0 {
+            let Some(here) = free.get(middle) else {
+                return Err(TermError::NotInThisArena);
+            };
+            if here.0 == var.0 {
                 /*@
                 proof {
                     assert(free@[middle as int] == var);
@@ -3150,7 +3172,7 @@ impl Terms {
                 }
                 @*/
                 return Ok(true);
-            } else if free[middle].0 < var.0 {
+            } else if here.0 < var.0 {
                 low = middle.saturating_add(1);
             } else {
                 high = middle;
@@ -3371,7 +3393,10 @@ impl Terms {
             decreases parts@.len() - at,
         @*/
         {
-            nodes = nodes.saturating_add(self.entry(parts[at])?.nodes);
+            let Some(part) = parts.get(at) else {
+                return Err(TermError::NotInThisArena);
+            };
+            nodes = nodes.saturating_add(self.entry(*part)?.nodes);
             at = at.saturating_add(1);
         }
         self.limits.nodes.within(Count(nodes))?;
@@ -3399,7 +3424,10 @@ impl Terms {
             decreases terms@.len() - at,
         @*/
         {
-            let next = self.free_vars(terms[at])?;
+            let Some(term) = terms.get(at) else {
+                return Err(TermError::NotInThisArena);
+            };
+            let next = self.free_vars(*term)?;
             let joined = merged(free.as_slice(), next);
             /*@
             proof {
@@ -3538,7 +3566,10 @@ impl Terms {
             decreases args@.len() - at,
         @*/
         {
-            if self.sort_of(args[at])? != sort {
+            let Some(arg) = args.get(at) else {
+                return Err(TermError::NotInThisArena);
+            };
+            if self.sort_of(*arg)? != sort {
                 return Ok(false);
             }
             at = at.saturating_add(1);
@@ -3612,7 +3643,10 @@ impl Terms {
                 if args.len() <= 1 {
                     return Err(illsorted);
                 }
-                let first = self.sort_of(args[0])?;
+                let Some(first) = args.first() else {
+                    return Err(illsorted);
+                };
+                let first = self.sort_of(*first)?;
                 if self.all_of_sort(args, first)? {
                     /*@ proof { self.lemma_all_sorted(args@, first); } @*/
                     Ok(BOOL)
@@ -3682,11 +3716,7 @@ impl Terms {
                 Err(_) => sort_node_of(self.sig(), sort) is None,
             },
     @*/ {
-        if sort.0 < self.sorts.len() {
-            Ok(&self.sorts[sort.0])
-        } else {
-            Err(TermError::NotInThisArena)
-        }
+        self.sorts.get(sort.0).ok_or(TermError::NotInThisArena)
     }
 
     /// `not`, a common enough case to save a call's vector.
@@ -3776,7 +3806,10 @@ impl Terms {
                 if args.len() != 1 {
                     return Err(TermError::IllSorted);
                 }
-                if self.sort_of(args[0])? != *datatype {
+                let Some(only) = args.first() else {
+                    return Err(TermError::IllSorted);
+                };
+                if self.sort_of(*only)? != *datatype {
                     return Err(TermError::IllSorted);
                 }
                 /*@ proof { self.lemma_sorted_list(args@, seq![*datatype]); } @*/
@@ -3818,7 +3851,10 @@ impl Terms {
             decreases params@.len() - at,
         @*/
         {
-            if self.sort_of(args[at])? != params[at] {
+            let (Some(arg), Some(param)) = (args.get(at), params.get(at)) else {
+                return Err(TermError::IllSorted);
+            };
+            if self.sort_of(*arg)? != *param {
                 return Err(TermError::IllSorted);
             }
             at = at.saturating_add(1);
@@ -3840,7 +3876,9 @@ impl Terms {
             decreases ids@.len() - at,
         @*/
         {
-            out.push(ids[at]);
+            if let Some(id) = ids.get(at) {
+                out.push(*id);
+            }
             at = at.saturating_add(1);
             /*@ proof { assert(out@ =~= ids@.take(at as int)); } @*/
         }
@@ -3928,9 +3966,12 @@ impl Terms {
             decreases vars@.len() - at,
         @*/
         {
-            let is_var = matches!(self.node(vars[at])?, Node::Var { .. });
+            let Some(var) = vars.get(at) else {
+                return Err(TermError::BadBinder);
+            };
+            let is_var = matches!(self.node(*var)?, Node::Var { .. });
             /*@ let ghost seen = distinct@; let ghost so_far = vars@.take(at as int); @*/
-            if !is_var || !distinct.insert(vars[at]) {
+            if !is_var || !distinct.insert(*var) {
                 return Err(TermError::BadBinder);
             }
             at = at.saturating_add(1);
@@ -3970,7 +4011,10 @@ impl Terms {
         @*/
         {
             /*@ let ghost before = free@; let ghost at0 = at_free as int; @*/
-            let next = held[at_free];
+            let Some(next) = held.get(at_free) else {
+                return Err(TermError::BadBinder);
+            };
+            let next = *next;
             if !distinct.contains(&next) {
                 free.push(next);
             }
@@ -4161,10 +4205,10 @@ impl Terms {
         else {
             return Err(TermError::BadBinder);
         };
-        if index >= vars.len() {
+        let Some(var) = vars.get(index) else {
             return Err(TermError::BadBinder);
-        }
-        let sort = self.sort_of(vars[index])?;
+        };
+        let sort = self.sort_of(*var)?;
         /*@
         proof {
             let sig = self.sig();
@@ -4448,7 +4492,10 @@ impl Terms {
             decreases free@.len() - at,
         @*/
         {
-            if map.contains_key(&free[at]) {
+            let Some(var) = free.get(at) else {
+                return Err(TermError::NotInThisArena);
+            };
+            if map.contains_key(var) {
                 any = true;
             }
             at = at.saturating_add(1);
@@ -4499,14 +4546,118 @@ impl Terms {
                 }
             }
             Node::Op { op, args } => {
-                let changed = self.substitute_all(args.as_slice(), map, seen, /*@ Ghost(sigma), @*/ &below)?;
+                /*@ let ghost ts = start.tms(args@); @*/
+                let mut changed: Vec<TermId> = Vec::new();
+                let mut at_arg: usize = 0;
+                while at_arg < args.len()
+                /*@
+                    invariant
+                        self.well(),
+                        start == *old(self),
+                        start.well(),
+                        start.keeps(&*self),
+                        start.all_held(args@),
+                        ts == start.tms(args@),
+                        tree == start.tm(term),
+                        tree == Tm::App(Head::Op(op), ts),
+                        start.holds(term),
+                        below.levels() < depth.levels(),
+                        vstd::laws_cmp::obeys_cmp::<TermId>(),
+                        self.map_says(map@, sigma),
+                        self.memo_says(seen@, sigma),
+                        0 <= at_arg <= args@.len(),
+                        changed@.len() == at_arg,
+                        forall|k: int| 0 <= k < at_arg ==> self.holds(#[trigger] changed@[k]) && subst(sigma, ts[k]) == Some(self.tm(changed@[k])),
+                    decreases args@.len() - at_arg,
+                @*/
+                {
+                    /*@ let ghost mid = *self; let ghost was = changed@; let ghost memo = seen@; proof { assert(start.holds(args@[at_arg as int])); assert(ts[at_arg as int] == start.tm(args@[at_arg as int])); } @*/
+                    let Some(arg) = args.get(at_arg) else {
+                        return Err(TermError::NotInThisArena);
+                    };
+                    let one = self.substitute_in(*arg, map, seen, /*@ Ghost(sigma), @*/ below.child())?;
+                    changed.push(one);
+                    at_arg = at_arg.saturating_add(1);
+                    /*@
+                    proof {
+                        mid.lemma_map_grows(&*self, map@, sigma);
+                        assert forall|k: int| 0 <= k < at_arg implies self.holds(#[trigger] changed@[k]) && subst(sigma, ts[k]) == Some(self.tm(changed@[k])) by {
+                            if k < at_arg - 1 {
+                                assert(changed@[k] == was[k]);
+                                assert(mid.holds(was[k]));
+                            }
+                        }
+                    }
+                    @*/
+                }
+                /*@
+                proof {
+                    let rs = self.tms(changed@);
+                    assert forall|i: int| 0 <= i < ts.len() implies subst(sigma, #[trigger] ts[i]) == Some(rs[i]) by {
+                        assert(rs[i] == self.tm(changed@[i]));
+                    }
+                    lemma_subst_list(sigma, ts, rs);
+                }
+                @*/
                 /*@ let ghost mid = *self; @*/
                 let rebuilt = self.op(op, changed)?;
                 /*@ proof { mid.lemma_memo_grows(&*self, seen@, sigma); } @*/
                 rebuilt
             }
             Node::Call { symbol, args } => {
-                let changed = self.substitute_all(args.as_slice(), map, seen, /*@ Ghost(sigma), @*/ &below)?;
+                /*@ let ghost ts = start.tms(args@); @*/
+                let mut changed: Vec<TermId> = Vec::new();
+                let mut at_arg: usize = 0;
+                while at_arg < args.len()
+                /*@
+                    invariant
+                        self.well(),
+                        start == *old(self),
+                        start.well(),
+                        start.keeps(&*self),
+                        start.all_held(args@),
+                        ts == start.tms(args@),
+                        tree == start.tm(term),
+                        tree == Tm::App(Head::Symbol(symbol), ts),
+                        start.holds(term),
+                        below.levels() < depth.levels(),
+                        vstd::laws_cmp::obeys_cmp::<TermId>(),
+                        self.map_says(map@, sigma),
+                        self.memo_says(seen@, sigma),
+                        0 <= at_arg <= args@.len(),
+                        changed@.len() == at_arg,
+                        forall|k: int| 0 <= k < at_arg ==> self.holds(#[trigger] changed@[k]) && subst(sigma, ts[k]) == Some(self.tm(changed@[k])),
+                    decreases args@.len() - at_arg,
+                @*/
+                {
+                    /*@ let ghost mid = *self; let ghost was = changed@; let ghost memo = seen@; proof { assert(start.holds(args@[at_arg as int])); assert(ts[at_arg as int] == start.tm(args@[at_arg as int])); } @*/
+                    let Some(arg) = args.get(at_arg) else {
+                        return Err(TermError::NotInThisArena);
+                    };
+                    let one = self.substitute_in(*arg, map, seen, /*@ Ghost(sigma), @*/ below.child())?;
+                    changed.push(one);
+                    at_arg = at_arg.saturating_add(1);
+                    /*@
+                    proof {
+                        mid.lemma_map_grows(&*self, map@, sigma);
+                        assert forall|k: int| 0 <= k < at_arg implies self.holds(#[trigger] changed@[k]) && subst(sigma, ts[k]) == Some(self.tm(changed@[k])) by {
+                            if k < at_arg - 1 {
+                                assert(changed@[k] == was[k]);
+                                assert(mid.holds(was[k]));
+                            }
+                        }
+                    }
+                    @*/
+                }
+                /*@
+                proof {
+                    let rs = self.tms(changed@);
+                    assert forall|i: int| 0 <= i < ts.len() implies subst(sigma, #[trigger] ts[i]) == Some(rs[i]) by {
+                        assert(rs[i] == self.tm(changed@[i]));
+                    }
+                    lemma_subst_list(sigma, ts, rs);
+                }
+                @*/
                 /*@ let ghost mid = *self; @*/
                 let rebuilt = self.call(symbol, changed)?;
                 /*@ proof { mid.lemma_memo_grows(&*self, seen@, sigma); } @*/
@@ -4542,7 +4693,10 @@ impl Terms {
                 @*/
                 {
                     /*@ let ghost was = inner@; let ghost so_far = vars@.take(at_var as int); @*/
-                    inner.remove(&vars[at_var]);
+                    let Some(var) = vars.get(at_var) else {
+                        return Err(TermError::BadBinder);
+                    };
+                    inner.remove(var);
                     at_var = at_var.saturating_add(1);
                     /*@
                     proof {
@@ -4592,7 +4746,10 @@ impl Terms {
                     decreases held@.len() - at_held,
                 @*/
                 {
-                    if let Some(replacement) = inner.get(&held[at_held]) {
+                    let Some(var) = held.get(at_held) else {
+                        return Err(TermError::BadBinder);
+                    };
+                    if let Some(replacement) = inner.get(var) {
                         /*@ proof { assert(inner@.contains_key(held@[at_held as int])); assert(start.holds(*replacement)); } @*/
                         let mut at_binder: usize = 0;
                         while at_binder < vars.len()
@@ -4610,7 +4767,10 @@ impl Terms {
                         @*/
                         {
                             /*@ proof { let n = at_binder as int; assert(start.holds(vars@[n])); assert(start.tms(vars@)[n] == start.tm(vars@[n])); assert(start.tm(vars@[n]) is Var); assert(vs[n] == start.tm(vars@[n])->Var_0); } @*/
-                            if self.is_free_in(vars[at_binder], *replacement)? {
+                            let Some(binder) = vars.get(at_binder) else {
+                                return Err(TermError::BadBinder);
+                            };
+                            if self.is_free_in(*binder, *replacement)? {
                                 return Err(TermError::WouldCapture);
                             }
                             at_binder = at_binder.saturating_add(1);
@@ -4691,78 +4851,6 @@ impl Terms {
         }
         @*/
         Ok(rebuilt)
-    }
-
-    /// Each of these, substituted.
-    fn substitute_all(
-        &mut self,
-        args: &[TermId],
-        map: &BTreeMap<TermId, TermId>,
-        seen: &mut BTreeMap<TermId, TermId>,
-        /*@ Ghost(sigma): Ghost<Map<V, Tm>>, @*/
-        below: &Below,
-    ) -> Result<Vec<TermId>, TermError> /*@ named made @*/
-    /*@
-        requires
-            old(self).well(),
-            old(self).all_held(args@),
-            old(self).map_says(map@, sigma),
-            old(self).memo_says(old(seen)@, sigma),
-        ensures
-            final(self).well(),
-            old(self).keeps(final(self)),
-            made matches Ok(changed) ==> final(self).all_held(changed@)
-                && subst_list(sigma, old(self).tms(args@)) == Some(final(self).tms(changed@))
-                && final(self).memo_says(final(seen)@, sigma),
-        decreases
-            below.levels() + 1, 0nat,
-    @*/ {
-        /*@ let ghost start = *self; let ghost ts = start.tms(args@); @*/
-        let mut changed: Vec<TermId> = Vec::new();
-        let mut at: usize = 0;
-        while at < args.len()
-        /*@
-            invariant
-                self.well(),
-                start == *old(self),
-                start.well(),
-                start.keeps(&*self),
-                start.all_held(args@),
-                ts == start.tms(args@),
-                self.map_says(map@, sigma),
-                self.memo_says(seen@, sigma),
-                0 <= at <= args@.len(),
-                changed@.len() == at,
-                forall|k: int| 0 <= k < at ==> self.holds(#[trigger] changed@[k]) && subst(sigma, ts[k]) == Some(self.tm(changed@[k])),
-            decreases args@.len() - at,
-        @*/
-        {
-            /*@ let ghost mid = *self; let ghost was = changed@; let ghost memo = seen@; proof { assert(start.holds(args@[at as int])); assert(ts[at as int] == start.tm(args@[at as int])); } @*/
-            let one = self.substitute_in(args[at], map, seen, /*@ Ghost(sigma), @*/ below.child())?;
-            changed.push(one);
-            at = at.saturating_add(1);
-            /*@
-            proof {
-                mid.lemma_map_grows(&*self, map@, sigma);
-                assert forall|k: int| 0 <= k < at implies self.holds(#[trigger] changed@[k]) && subst(sigma, ts[k]) == Some(self.tm(changed@[k])) by {
-                    if k < at - 1 {
-                        assert(changed@[k] == was[k]);
-                        assert(mid.holds(was[k]));
-                    }
-                }
-            }
-            @*/
-        }
-        /*@
-        proof {
-            let rs = self.tms(changed@);
-            assert forall|i: int| 0 <= i < ts.len() implies subst(sigma, #[trigger] ts[i]) == Some(rs[i]) by {
-                assert(rs[i] == self.tm(changed@[i]));
-            }
-            lemma_subst_list(sigma, ts, rs);
-        }
-        @*/
-        Ok(changed)
     }
 
     /*@
@@ -7245,6 +7333,320 @@ impl Terms {
             } else {
                 assert(self.functions_said(upto) == before);
             }
+        }
+    }
+
+    /// The functions said go up by name, and each function below this is among them.
+    proof fn functions_said_rise(&self, upto: int)
+        requires
+            0 <= upto <= self.names@.len(),
+        ensures
+            forall|at: int| 0 <= at < self.functions_said(upto).len() ==> (#[trigger] self.functions_said(upto)[at]).0 < upto,
+            forall|one: int, other: int| 0 <= one < other < self.functions_said(upto).len()
+                ==> #[trigger] self.functions_said(upto)[one].0 < #[trigger] self.functions_said(upto)[other].0,
+            forall|name: NameId| name.0 < upto && self.names_a_function(name) ==> #[trigger] self.functions_said(upto).contains(name),
+        decreases upto,
+    {
+        self.counts_fit();
+        if upto > 0 {
+            self.functions_said_rise(upto - 1);
+            let before = self.functions_said(upto - 1);
+            let last = NameId((upto - 1) as usize);
+            if self.names_a_function(last) {
+                let now = before.push(last);
+                assert(self.functions_said(upto) == now);
+                assert forall|at: int| 0 <= at < now.len() implies (#[trigger] now[at]).0 < upto by {
+                    if at < before.len() {
+                        assert(now[at] == before[at]);
+                    }
+                }
+                assert forall|one: int, other: int| 0 <= one < other < now.len() implies #[trigger] now[one].0 < #[trigger] now[other].0 by {
+                    assert(now[one] == before[one]);
+                    if other < before.len() {
+                        assert(now[other] == before[other]);
+                    } else {
+                        assert(now[other] == last);
+                    }
+                }
+                assert forall|name: NameId| name.0 < upto && self.names_a_function(name) implies #[trigger] now.contains(name) by {
+                    if name.0 == upto - 1 {
+                        assert(name == last);
+                        assert(now[before.len() as int] == name);
+                    } else {
+                        assert(before.contains(name));
+                        let at = choose|at: int| 0 <= at < before.len() && before[at] == name;
+                        assert(now[at] == name);
+                    }
+                }
+            } else {
+                assert(self.functions_said(upto) == before);
+                assert forall|name: NameId| name.0 < upto && self.names_a_function(name) implies #[trigger] before.contains(name) by {
+                    if name.0 == upto - 1 {
+                        assert(name == last);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `symbolOf` finds a function an arena holds.
+    proof fn symbol_of_a_function(&self, name: NameId)
+        requires
+            self.reads_well(),
+            self.holds_name(name),
+            self.names_a_function(name),
+        ensures
+            self.signature().symbol_of(self.text_of(name)) == Some(self.function_entry(name).1),
+    {
+        let upto = self.names@.len() as int;
+        self.functions_said_rise(upto);
+        self.functions_said_hold(upto);
+        let names = self.functions_said(upto);
+        let list = self.signature().symbols;
+        assert(names.contains(name));
+        let at = choose|at: int| 0 <= at < names.len() && names[at] == name;
+        assert(list[at] == self.function_entry(name));
+        assert forall|one: int, other: int| 0 <= one < other < list.len() implies #[trigger] list[one].0 != #[trigger] list[other].0 by {
+            assert(names[one].0 < names[other].0);
+            assert(names[one].0 < upto);
+            assert(names[other].0 < upto);
+            assert(self.names_a_function(names[one]));
+            assert(self.names_a_function(names[other]));
+            assert(list[one] == self.function_entry(names[one]));
+            assert(list[other] == self.function_entry(names[other]));
+            self.names_have_their_own_text(names[one], names[other]);
+        }
+        lookup_finds_its_entry(list, at);
+    }
+
+    /// What `Signature` holds of a function is what it was declared with.
+    pub proof fn signature_says_function(&self, id: NameId, text: Name, params: Seq<SortId>, result: SortId)
+        requires
+            self.reads_well(),
+            self.declares_function(id, text, params, result),
+        ensures
+            self.signature().symbol_of(text) == Some((params.map_values(|param: SortId| self.ty_of(param)), self.ty_of(result))),
+    {
+        self.symbol_of_a_function(id);
+    }
+
+    /// `Signature` holds a sort that was declared.
+    pub proof fn signature_says_sort(&self, sort: SortId, text: Name)
+        requires
+            self.declares_sort(sort, text),
+        ensures
+            self.signature().sorts.contains(text),
+    {
+        self.sorts_said_hold(self.sorts@.len() as int, sort.0 as int, self.sorts@[sort.0 as int]->Declared_0);
+    }
+
+    /// What `Signature` holds of a datatype is what it was declared with: each constructor's name, and its fields'
+    /// sorts by position.
+    pub proof fn signature_says_datatype(&self, datatype: SortId, text: Name, declared: Seq<ConstructorDeclaration>)
+        requires
+            self.reads_well(),
+            self.is_datatype(datatype),
+            self.is_named(datatype, text),
+            self.holds_declared_datatype(datatype, declared),
+        ensures
+            self.signature().ctors_of(text).len() == declared.len(),
+            forall|at: int| 0 <= at < declared.len() ==> self.says_constructor_as_declared(#[trigger] self.signature().ctors_of(text)[at], declared[at]),
+    {
+        assert(SortId(datatype.at() as usize) == datatype);
+        self.ctors_of_a_datatype(datatype);
+        let names = self.constructors@[datatype]@;
+        assert forall|at: int| 0 <= at < declared.len() implies self.says_constructor_as_declared(#[trigger] self.signature().ctors_of(text)[at], declared[at]) by {
+            assert(self.holds_declared_constructor(names[at], datatype, declared[at]));
+            assert(self.signature().ctors_of(text)[at] == self.constructor_entry(names[at]));
+            let fields = self.fields_at(names[at]);
+            assert forall|each: int| 0 <= each < declared[at].fields@.len()
+                implies #[trigger] self.constructor_entry(names[at]).1[each] == self.ty_of(declared[at].fields@[each].sort) by {
+                assert(fields[each] == declared[at].fields@[each].sort);
+            }
+        }
+    }
+
+    /// This is what `Signature` holds of this constructor as it was declared.
+    pub closed spec fn says_constructor_as_declared(&self, entry: (Name, Seq<Ty>), declared: ConstructorDeclaration) -> bool {
+        &&& entry.0 == declared.name@
+        &&& entry.1.len() == declared.fields@.len()
+        &&& forall|each: int| 0 <= each < declared.fields@.len() ==> #[trigger] entry.1[each] == self.ty_of(declared.fields@[each].sort)
+    }
+
+    /// What `says_constructor_as_declared` says.
+    pub proof fn a_constructor_as_declared(&self, entry: (Name, Seq<Ty>), declared: ConstructorDeclaration)
+        requires
+            self.says_constructor_as_declared(entry, declared),
+        ensures
+            entry.0 == declared.name@,
+            entry.1.len() == declared.fields@.len(),
+            forall|each: int| 0 <= each < declared.fields@.len() ==> #[trigger] entry.1[each] == self.ty_of(declared.fields@[each].sort),
+    {
+    }
+
+    /// A sort `Signature` holds was declared, at a place below this.
+    proof fn sorts_said_come_from(&self, upto: int, text: Name) -> (place: int)
+        requires
+            self.sorts_said(upto).contains(text),
+        ensures
+            0 <= place < upto <= self.sorts@.len(),
+            self.sorts@[place] is Declared,
+            self.text_of(self.sorts@[place]->Declared_0) == text,
+        decreases upto,
+    {
+        let before = self.sorts_said(upto - 1);
+        let at = choose|at: int| 0 <= at < self.sorts_said(upto).len() && self.sorts_said(upto)[at] == text;
+        match self.sorts@[upto - 1] {
+            SortNode::Declared(name) => {
+                assert(self.sorts_said(upto) == before.push(self.text_of(name)));
+                if at == before.len() {
+                    upto - 1
+                } else {
+                    assert(before[at] == text);
+                    assert(before.contains(text));
+                    self.sorts_said_come_from(upto - 1, text)
+                }
+            }
+            _ => {
+                assert(self.sorts_said(upto) == before);
+                self.sorts_said_come_from(upto - 1, text)
+            }
+        }
+    }
+
+    proof fn sort_of_signature_stays(&self, before: &Terms, text: Name)
+        requires
+            self.extends(before),
+            before.reads_well(),
+            before.signature().sorts.contains(text),
+        ensures
+            self.signature().sorts.contains(text),
+    {
+        let place = before.sorts_said_come_from(before.sorts@.len() as int, text);
+        let name = before.sorts@[place]->Declared_0;
+        assert(before.node_fits(before.sorts@[place], place));
+        assert(self.sorts@[place] == before.sorts@[place]);
+        self.name_stays(before, name);
+        self.sorts_said_hold(self.sorts@.len() as int, place, name);
+    }
+
+    proof fn symbol_of_signature_stays(&self, before: &Terms, text: Name)
+        requires
+            self.extends(before),
+            before.reads_well(),
+            self.reads_well(),
+            before.signature().symbol_of(text) is Some,
+        ensures
+            self.signature().symbol_of(text) == before.signature().symbol_of(text),
+    {
+        let upto = before.names@.len() as int;
+        let at = lookup_comes_from(before.signature().symbols, text);
+        before.functions_said_hold(upto);
+        before.functions_said_rise(upto);
+        let names = before.functions_said(upto);
+        let name = names[at];
+        assert(before.names_a_function(name));
+        assert(name.0 < upto);
+        assert(before.signature().symbols[at] == before.function_entry(name));
+        before.symbol_of_a_function(name);
+        self.name_stays(before, name);
+        assert(self.symbols@[name] == before.symbols@[name]);
+        assert(self.names_a_function(name));
+        self.symbol_of_a_function(name);
+        assert(before.symbol_fits(symbol_view(before.symbols@[name])));
+        if let SymbolView::Function { params, result } = symbol_view(before.symbols@[name]) {
+            self.ty_stays(before, result);
+            let now = params.map_values(|param: SortId| self.ty_of(param));
+            let then = params.map_values(|param: SortId| before.ty_of(param));
+            assert forall|place: int| 0 <= place < params.len() implies #[trigger] now[place] == then[place] by {
+                self.ty_stays(before, params[place]);
+            }
+            assert(now =~= then);
+        }
+    }
+
+    proof fn ctors_of_signature_stay(&self, before: &Terms, text: Name)
+        requires
+            self.extends(before),
+            before.ready(),
+            self.ready(),
+            before.signature().ctors_of(text).len() > 0,
+        ensures
+            self.signature().ctors_of(text) == before.signature().ctors_of(text),
+    {
+        let at = lookup_comes_from(before.signature().datatypes, text);
+        before.datatype_places_hold(before.sorts@.len() as int);
+        let datatype = before.datatypes_held()[at];
+        let place = datatype.at();
+        assert(before.sorts@[place] is Datatype);
+        assert(self.sorts@[place] == before.sorts@[place]);
+        assert(before.signature().datatypes[at] == before.datatype_entry(datatype));
+        before.ctors_of_a_datatype(datatype);
+        self.ctors_of_a_datatype(datatype);
+        assert(before.node_fits(before.sorts@[place], place));
+        self.name_stays(before, before.sorts@[place]->Datatype_0);
+        assert(SortId(place as usize) == datatype);
+        assert(before.constructors@.contains_key(datatype));
+        assert(before.is_closed(datatype));
+        let names = before.constructors@[datatype]@;
+        assert(self.constructors@[datatype]@ == names);
+        assert forall|one: int| 0 <= one < names.len() implies #[trigger] self.datatype_entry(datatype).1[one] == before.datatype_entry(datatype).1[one] by {
+            let name = names[one];
+            assert(before.is_constructor_of(name, datatype));
+            self.name_stays(before, name);
+            assert(self.symbols@[name] == before.symbols@[name]);
+            assert(before.symbol_fits(symbol_view(before.symbols@[name])));
+            let fields = before.fields_at(name);
+            assert(self.fields_at(name) == fields);
+            let now = fields.map_values(|field: SortId| self.ty_of(field));
+            let then = fields.map_values(|field: SortId| before.ty_of(field));
+            assert forall|each: int| 0 <= each < fields.len() implies #[trigger] now[each] == then[each] by {
+                self.ty_stays(before, fields[each]);
+            }
+            assert(now =~= then);
+        }
+        assert(self.datatype_entry(datatype).1 =~= before.datatype_entry(datatype).1);
+    }
+
+    /// What `Signature` holds of a declaration it goes on holding as an arena grows.
+    pub proof fn signature_stays(&self, before: &Terms, text: Name)
+        requires
+            self.extends(before),
+            before.ready(),
+            self.ready(),
+        ensures
+            before.signature().sorts.contains(text) ==> self.signature().sorts.contains(text),
+            before.signature().symbol_of(text) is Some ==> self.signature().symbol_of(text) == before.signature().symbol_of(text),
+            before.signature().ctors_of(text).len() > 0 ==> self.signature().ctors_of(text) == before.signature().ctors_of(text),
+    {
+        if before.signature().sorts.contains(text) {
+            self.sort_of_signature_stays(before, text);
+        }
+        if before.signature().symbol_of(text) is Some {
+            self.symbol_of_signature_stays(before, text);
+        }
+        if before.signature().ctors_of(text).len() > 0 {
+            self.ctors_of_signature_stay(before, text);
+        }
+    }
+
+    /// A datatype's name stays what it said as more is declared.
+    pub proof fn is_named_carries_on(&self, before: &Terms, sort: SortId, text: Name)
+        requires
+            self.extends(before),
+            before.reads_well(),
+            before.is_named(sort, text),
+        ensures
+            self.is_named(sort, text),
+    {
+        let at = sort.0 as int;
+        assert(self.sorts@[at] == before.sorts@[at]);
+        assert(before.node_fits(before.sorts@[at], at));
+        match before.sorts@[at] {
+            SortNode::Declared(name) | SortNode::Datatype(name) => {
+                self.name_stays(before, name);
+            }
+            SortNode::Bool | SortNode::Int | SortNode::Array { .. } => {}
         }
     }
     @*/
