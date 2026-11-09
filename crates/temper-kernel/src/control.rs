@@ -18,7 +18,6 @@
 //! (S-POLICY-09). An erased owner's id is the pseudonym the door never gives out again (S-AUTH-01), so its row stays and
 //! no one acts as it. What a tenant's log says of an app's owners reaches this log by [`owner_news`].
 
-use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
