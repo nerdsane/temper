@@ -754,7 +754,7 @@ pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
 /// accepts, and `small-checker-` with this number is what the checker calls itself.
 pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     "version of the proof checker",
-    Count(3),
+    Count(5),
     Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
 );
 
@@ -763,7 +763,7 @@ pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(4),
+    Count(5),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 
@@ -918,6 +918,13 @@ pub const EFFECT_JOURNAL_ASKS: Limit<Count> = Limit::new(
     "asks to journal an attempt's end",
     Count(3),
     Reason::Resource("what a node cut off from its actor's holder spends before that attempt ends unknown"),
+);
+
+/// How long a node waits to ask an app's control actor again what its log holds of the app's grants.
+pub const GRANTS_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
+    "a wait to ask an app's control actor again what its log holds of its grants",
+    Milliseconds(10_000),
+    Reason::Spec("S-POLICY-04: as long as a change may take to reach a node while no barrier brings it"),
 );
 
 /// How long a node waits to ask the cluster's log again when what it asked at boot came to nothing.
