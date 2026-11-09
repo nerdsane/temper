@@ -31,7 +31,7 @@ use crate::grants::{HeldGrants, reads_grants};
 use crate::overdue::{OverduePace, StatedOverdue};
 use crate::policy::MakesDoors;
 use crate::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
-use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
+use crate::start::{BundleUnreadable, NotRecovered, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
 /// One app's bundle as a node holds it: its table, or why what its store holds is none, and what its moves run under.
@@ -208,27 +208,24 @@ impl ServedMachine {
         }
     }
 
-    /// Its moves, deciding under what its node has adopted of its app's grants by now, at this time (S-POLICY-04). Until it
+    /// Its moves decide under what its node has adopted of its app's grants by now, at this time (S-POLICY-04). Until it
     /// has adopted any they decide nothing: that fails, so nothing commits and a caller or a timer's retry comes again.
-    fn moves_under_the_grants(&mut self, now_ms: u64) -> Result<&mut MoveMachine, MachineError> {
-        let adopted = self.grants.as_ref().map(|grants| {
-            let adopted = grants.adopted();
-            if adopted.is_none() {
-                grants.need();
-            }
-            adopted
-        });
-        let Some(adopted) = adopted else {
-            return self.moves();
+    /// What fails says so in words, and the moves its caller runs next are reached apart from them.
+    fn decide_under_the_grants(&mut self, now_ms: u64) -> Result<(), MachineError> {
+        let Some(grants) = &self.grants else {
+            return Ok(());
         };
-        let Some(adopted) = adopted else {
+        let Some(adopted) = grants.adopted() else {
+            grants.need();
             return Err(MachineError(String::from(
                 "this node has not yet heard what this app's control actor holds of its grants",
             )));
         };
-        let moves = self.moves()?;
-        moves.decides_under(adopted.authority_at(&Time(Int::from_i128(i128::from(now_ms)))));
-        Ok(moves)
+        let authority = adopted.authority_at(&Time(Int::from_i128(i128::from(now_ms))));
+        if let Some(moves) = &mut self.moves {
+            moves.decides_under(authority);
+        }
+        Ok(())
     }
 
     fn moves(&mut self) -> Result<&mut MoveMachine, MachineError> {
@@ -270,10 +267,10 @@ impl ActorMachine for ServedMachine {
         }
     }
 
-    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), NotRecovered> {
         // Its control actor stands as this too, since what an app stands as is what that actor's start came to.
         if self.unreadable.is_some() {
-            return Err(StartFailure::MalformedBundle);
+            return Err(StartFailure::MalformedBundle.into());
         }
         if is_control_actor(running) {
             // What an app stands as is what its control actor's start came to, so a bundle that can't be loaded shows.
@@ -285,7 +282,7 @@ impl ActorMachine for ServedMachine {
         }
         match &mut self.moves {
             Some(moves) => moves.recovered(running, txn),
-            None => Err(StartFailure::RecoveryFailed),
+            None => Err(StartFailure::RecoveryFailed.into()),
         }
     }
 
@@ -323,14 +320,17 @@ impl ActorMachine for ServedMachine {
             let nothing = NodeHolds::nothing();
             return run_control(self.holds.as_ref().unwrap_or(&nothing), request, txn);
         }
-        self.moves_under_the_grants(txn.now())?.handle(request, txn)
+        self.decide_under_the_grants(txn.now())?;
+        self.moves()?.handle(request, txn)
     }
 
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.moves_under_the_grants(txn.now())?.on_timer(timer, txn)
+        self.decide_under_the_grants(txn.now())?;
+        self.moves()?.on_timer(timer, txn)
     }
 
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
-        self.moves_under_the_grants(txn.now())?.on_give_up(timer, txn)
+        self.decide_under_the_grants(txn.now())?;
+        self.moves()?.on_give_up(timer, txn)
     }
 }

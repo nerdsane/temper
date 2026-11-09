@@ -57,7 +57,7 @@ use crate::policy::MakesDoors;
 pub use crate::presentation::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
 use crate::served::{HeldBundle, ServedMachine};
-use crate::start::{NothingStored, ReadAnswer, StartFailure, StartRead};
+use crate::start::{NotRecovered, NothingStored, ReadAnswer, StartFailure, StartRead};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
 /// The actor the cluster's platform log is the log of.
@@ -1708,7 +1708,7 @@ impl ActorMachine for PlatformMachine {
     /// Reads what this log says of the platform issuer, as the platform. A tenant's log refuses, which shows the
     /// read path works as well as any answer (S-CLUSTER-03). It folds the whole log to say so, as every request of a
     /// platform log does, so this start reads its history (`checks/83-start-read-idle` prints it as not yet).
-    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), NotRecovered> {
         if let Some(app) = self.of_an_app() {
             return app.recovered(running, txn);
         }
@@ -1720,7 +1720,7 @@ impl ActorMachine for PlatformMachine {
             verified_under: None,
         };
         self.read_at_start = match self.what_a_read_finds(&read, txn) {
-            Err(_) => read_that_did_not_answer(txn)?,
+            Err(why) => read_that_did_not_answer(why, txn)?,
             Ok(Ok(_)) => Ok(ReadAnswer::Found),
             Ok(Err(PlatformRefusal::NoSuch)) => Ok(ReadAnswer::Absent),
             Ok(Err(_)) => Ok(ReadAnswer::Refused),

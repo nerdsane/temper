@@ -49,7 +49,7 @@ use crate::platform::field_in;
 use crate::policy::{Authority, HeldGrant};
 use crate::refusal::{Asked, may_ask};
 use crate::scope::RunningScope;
-use crate::start::{ReadAnswer, StartFailure};
+use crate::start::{NotRecovered, ReadAnswer, StartFailure};
 use crate::{MachineError, Txn};
 
 /// What an app's control actor is called, under the app's prefix.
@@ -1311,14 +1311,15 @@ impl<'a> Control<'a> {
         last_owner.then_some(ControlRefusal::LastOwner)
     }
 
-    /// One row of a grant, given or taken, as the next move of this log.
+    /// One row of a grant, given or taken, as the next move of this log, at the position this log says is next and not
+    /// one read back out of the row a caller's grant made.
     fn grant_move(
         &self,
         request: &MoveRequest,
         row: GrantRow,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
-        let position = row.at;
+        let position = self.log.next_position;
         self.append(position, request, Cause::Request, Fact::Grant(row), txn)?;
         Ok(ControlReply::Committed { position })
     }
@@ -1506,11 +1507,11 @@ pub(crate) fn is_control_actor(running: Option<&RunningScope>) -> bool {
 
 /// What the start of an actor that holds no record of an app's comes to, a control actor or a platform log. It reads the
 /// end of its log, and no read door has anything to decide (S-CLUSTER-06).
-pub(crate) fn read_of_its_log(txn: &mut impl Txn) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
+pub(crate) fn read_of_its_log(txn: &mut impl Txn) -> Result<Result<ReadAnswer, StartFailure>, NotRecovered> {
     Ok(match commits_of_the_tail(txn) {
         Ok(commits) if commits.is_empty() => Ok(ReadAnswer::Absent),
         Ok(_) => Ok(ReadAnswer::Found),
-        Err(_) => read_that_did_not_answer(txn)?,
+        Err(why) => read_that_did_not_answer(why, txn)?,
     })
 }
 
