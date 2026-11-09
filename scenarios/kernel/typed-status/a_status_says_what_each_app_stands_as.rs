@@ -43,7 +43,10 @@ fn holders(world: &World, app: &App) -> Vec<u64> {
 /// refused as the last owner's.
 fn just_made(world: &mut World, app: &App, readable: &str, maker: &str, credential: &str) -> Result<(), Stop> {
     let status = world.app_status(app)?;
-    status.is_in_state("ready", &format!("{readable}, just made, whose control actor took its first owner"))?;
+    status.is_in_state(
+        "ready",
+        &format!("{readable}, just made, whose control actor took its first owner"),
+    )?;
     if status.says("readable_name").as_deref() != Some(readable)
         || !status.holds("bundle", "null")
         || !status.holds("next_due_ms", "null")
