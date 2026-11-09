@@ -12,7 +12,6 @@ use temper_ir::kinds::record::{Field, Record, Stamp};
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::Bytes;
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 use temper_step::{ActorRecords, Move};

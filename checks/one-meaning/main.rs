@@ -28,7 +28,7 @@ use temper_ir::kinds::action::{Action, Effect, FollowOn, Target};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
-use temper_ir::values::{Int, Name, OpaqueId, Value};
+use temper_ir::values::{Int, OpaqueId, Value};
 use temper_quint::library::TEXT as LIBRARY;
 use temper_step::interpret::{Decided, Refusal};
 use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable, step};
@@ -244,12 +244,20 @@ fn evaluator_against_a_solver(
         ));
     }
     for (question, answer) in questions.iter().zip(said) {
-        if answer != "unsat" {
+        if answer != "true" {
             broken.push(format!(
                 "{}: Z3 says {answer} of what the evaluator said",
                 question.what
             ));
         }
+    }
+    // That it can say otherwise: a value none of these is.
+    let not_so = solver::Question {
+        what: "a term that is not what is asked".to_owned(),
+        text: "(check-sat)\n(eval (= (number_of (of_number 1)) 2))\n".to_owned(),
+    };
+    if solver::ask(solver_path, &[not_so])? != ["false"] {
+        broken.push("Z3's evaluation does not say false of what is false".to_owned());
     }
     Ok(())
 }

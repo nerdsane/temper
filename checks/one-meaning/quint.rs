@@ -20,8 +20,6 @@ use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable, step};
 
 use super::itf::Json;
 
-pub const STUB_FUNCTIONS: [&str; 2] = ["format", "cron_next"];
-
 fn name(text: &str) -> Name {
     Name::parse(text).expect("a name Quint gives back is a name")
 }
