@@ -38,3 +38,7 @@ These scenarios' own files changed for one reason: the IR's text and maps became
 scenario=a_condition_with_no_form_is_never_dropped seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: alice moving GaugeOpen on g0 must end as Applied, and it answered Refused { reason: NoKey }
 scenario=a_request_is_weighed_before_it_is_read seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: a move that must end as Applied answered Refused { reason: NoKey }
 scenario=one_action_has_one_spelling seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: alice moving NoteOpen on note-n0 must end as Applied, and it answered Refused { reason: NoKey }
+
+A permit for a record of another actor (S-COMMIT-04), on `twins.rs` as it names an actor now: as the door does. The machine doesn't read a move's record against its actor at this commit.
+
+scenario=a_permit_moves_only_a_record_of_its_actor seed=1 commit=343efa922292d912ab0f10e2e6905a2d651905cf assertion=transition 154: alice moving NoteOpen on Note-there must end as NoSuchRecord, and it answered Applied { position: 1 }
