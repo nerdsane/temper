@@ -673,7 +673,9 @@ pub(crate) fn key_changes(
             .flat_map(|record| &record.alternate_ids);
         for alternate in declared {
             let now = slot_of(alternate, &one.fields)?;
-            let old = was.as_ref().map_or(Ok(None), |stored| slot_of(alternate, &stored.fields))?;
+            let old = was
+                .as_ref()
+                .map_or(Ok(None), |stored| slot_of(alternate, &stored.fields))?;
             if now == old {
                 continue;
             }
