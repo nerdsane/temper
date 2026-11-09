@@ -1597,6 +1597,10 @@ fn put_value(value: &Value, depth: DepthLeft, out: &mut Vec<u8>) {
             if let Some(person) = principal.acting_for() {
                 put_id(person, out);
             }
+            out.push(u8::from(principal.agent_kind().is_some()));
+            if let Some(kind) = principal.agent_kind() {
+                put_name(kind, out);
+            }
         }
     }
 }
@@ -1817,7 +1821,11 @@ impl<'a> Reader<'a> {
                 let kind = self.caller()?;
                 let id = self.id()?;
                 let acting_for = if self.flag()? { Some(self.id()?) } else { None };
-                Value::Principal(Principal::verified(kind, id, acting_for))
+                let agent_kind = if self.flag()? { Some(self.name()?) } else { None };
+                Value::Principal(match (agent_kind, acting_for) {
+                    (Some(agent_kind), Some(person)) => Principal::verified_agent(id, person, Some(agent_kind)),
+                    (_, acting_for) => Principal::verified(kind, id, acting_for),
+                })
             }
             _ => return None,
         })

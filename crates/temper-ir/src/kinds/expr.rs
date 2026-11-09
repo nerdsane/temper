@@ -39,6 +39,9 @@ pub enum Expr {
     CausedBy(Cause),
     /// Is the move's principal of this kind?
     CallerIs(CallerKind),
+    /// Is the move's principal an agent known to be of this kind (S-AUTH-08)? For anyone else it is false, so where
+    /// its truth would stop a move the loader refuses it (`Problem::AgentKindReadStops`).
+    AgentKindIs(Name),
     /// One field of a record value of a declared type.
     Field {
         of: Box<Expr>,
@@ -231,7 +234,8 @@ impl Expr {
             | Expr::Input(_)
             | Expr::Context(_)
             | Expr::CausedBy(_)
-            | Expr::CallerIs(_) => Vec::new(),
+            | Expr::CallerIs(_)
+            | Expr::AgentKindIs(_) => Vec::new(),
             Expr::Field { of, .. }
             | Expr::Stamp { of, .. }
             | Expr::CronNext { after: of, .. }
