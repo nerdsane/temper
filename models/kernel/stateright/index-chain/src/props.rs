@@ -195,28 +195,6 @@ fn sometimes(name: &'static str, reached: fn(&IndexModel, &State) -> bool) -> Pr
 
 fn witnesses(size: &Size) -> Vec<Property<IndexModel>> {
     let mut all = vec![
-        // The limit S-LOG-07 states: a relinked edit past the head a tool kept shows nothing to that tool.
-        sometimes("W-unseen a_tamper_past_every_kept_head_stays_unseen", |m, s| {
-            s.logs.iter().any(|log| {
-                !each_tamper(m, log, |p, tamper, forged| {
-                    !matches!(tamper, Tamper::EditAndRelink(_))
-                        || (log.base + 1..p).all(|q| {
-                            m.verify(&forged, log.base, s.erased, &[(q, m.head_at(log, q))]) != Verdict::Holds
-                        })
-                })
-            })
-        }),
-        // Root rewrote the later hashes, so the tool says which kept head differs, not which entry changed.
-        sometimes("W-relink a_relinked_edit_is_named_only_by_its_kept_head", |m, s| {
-            s.logs.iter().any(|log| {
-                !each_tamper(m, log, |p, tamper, forged| {
-                    !matches!(tamper, Tamper::EditAndRelink(_))
-                        || (p + 1..=log.confirmed).all(|q| {
-                            m.verify(&forged, log.base, s.erased, &[(q, m.head_at(log, q))]) != Verdict::HeadDiffersAt(q)
-                        })
-                })
-            })
-        }),
         // S-LOG-03: a minimum position not reached yet gets the typed retryable outcome.
         sometimes("W-retry a_min_position_read_gets_a_retryable", |m, s| {
             let served = m.served(s);
@@ -232,6 +210,30 @@ fn witnesses(size: &Size) -> Vec<Property<IndexModel>> {
             })
         }),
     ];
+    if size.tamper {
+        // The limit S-LOG-07 states: a relinked edit past the head a tool kept shows nothing to that tool.
+        all.push(sometimes("W-unseen a_tamper_past_every_kept_head_stays_unseen", |m, s| {
+            s.logs.iter().any(|log| {
+                !each_tamper(m, log, |p, tamper, forged| {
+                    !matches!(tamper, Tamper::EditAndRelink(_))
+                        || (log.base + 1..p).all(|q| {
+                            m.verify(&forged, log.base, s.erased, &[(q, m.head_at(log, q))]) != Verdict::Holds
+                        })
+                })
+            })
+        }));
+        // Root rewrote the later hashes, so the tool says which kept head differs, not which entry changed.
+        all.push(sometimes("W-relink a_relinked_edit_is_named_only_by_its_kept_head", |m, s| {
+            s.logs.iter().any(|log| {
+                !each_tamper(m, log, |p, tamper, forged| {
+                    !matches!(tamper, Tamper::EditAndRelink(_))
+                        || (p + 1..=log.confirmed).all(|q| {
+                            m.verify(&forged, log.base, s.erased, &[(q, m.head_at(log, q))]) != Verdict::HeadDiffersAt(q)
+                        })
+                })
+            })
+        }));
+    }
     if size.actors.iter().any(|spec| spec.work.iter().filter(|(_, op)| *op != Op::Nop).count() >= 3) {
         // S-READ-04: a later commit's feed merged into what waited.
         all.push(sometimes("W-merge feeds_waiting_behind_another_merged", |m, s| {
@@ -318,12 +320,16 @@ pub fn all(size: &Size) -> Vec<Property<IndexModel>> {
         Property::always("R-6 a_filled_index_misses_no_row", a_filled_index_misses_no_row),
         Property::always("F-1 feeds_come_only_from_changes_and_unknowns", feeds_come_only_from_changes_and_unknowns),
         Property::always("F-2 a_head_feed_follows_the_actors_own_commit", a_head_feed_follows_the_actors_own_commit),
-        Property::always("T-0 an_honest_log_verifies", an_honest_log_verifies),
-        Property::always("T-1 a_tamper_shows_against_a_head_kept_at_or_after_it", a_tamper_shows_against_a_head_kept_at_or_after_it),
-        Property::always("T-2 an_in_place_edit_is_named", an_in_place_edit_is_named),
         Property::always("T-3 the_anchor_names_each_actors_true_head", the_anchor_names_each_actors_true_head),
         Property::always("X-1 at_rest_a_list_naming_any_receipt_is_answered", at_rest_a_list_naming_any_receipt_is_answered),
     ];
+    if size.tamper {
+        properties.extend([
+            Property::always("T-0 an_honest_log_verifies", an_honest_log_verifies as fn(&IndexModel, &State) -> bool),
+            Property::always("T-1 a_tamper_shows_against_a_head_kept_at_or_after_it", a_tamper_shows_against_a_head_kept_at_or_after_it),
+            Property::always("T-2 an_in_place_edit_is_named", an_in_place_edit_is_named),
+        ]);
+    }
     properties.extend(witnesses(size));
     properties
 }

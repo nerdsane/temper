@@ -104,6 +104,8 @@ pub struct Size {
     pub fill_fails: u8,
     pub compactions: u8,
     pub erases: u8,
+    /// Whether to try every tampering on every state, which costs far more than all else and rests on no interleaving.
+    pub tamper: bool,
     /// No log grows past this, so a run whose feeds never end stops here, with its outbox not empty.
     pub cap: usize,
     pub without: Vec<Rule>,

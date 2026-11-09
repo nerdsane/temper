@@ -35,38 +35,50 @@ fn size(name: &str) -> Option<Size> {
         fill_fails: 0,
         compactions: 0,
         erases: 0,
+        tamper: false,
         cap: 12,
         without: vec![],
     };
     Some(match name {
-        // A group of two records beside a record of its own, one lost tail and one feed that ends unknown.
-        "feeds" => Size {
+        // A group of two records, one lost tail and one feed that ends unknown: merging, a stale create racing a
+        // delete, and a record that did not change answered at its actor's newest feed.
+        "group" => Size { actors: vec![records(&[0, 1], &[(0, Set(1)), (1, Set(1)), (0, Delete)])], losses: 1, unknowns: 1, tamper: true, ..base },
+        // Two actors, so one position can't stand for both.
+        "actors" => Size {
+            actors: vec![records(&[0], &[(0, Set(1)), (0, Set(2))]), records(&[1], &[(1, Set(1)), (1, Set(2))])],
+            losses: 1,
+            unknowns: 1,
+            ..base
+        },
+        // A group's next due time moves, and with it every row of the group.
+        "due" => Size { actors: vec![records(&[0, 1], &[(0, Set(1)), (1, Set(1)), (0, Arm(1)), (0, Fire)])], unknowns: 1, tamper: true, ..base },
+        // A control or registry actor beside a record, over more periods than it has commits.
+        "heads" => Size { actors: vec![head_only(2), records(&[0], &[(0, Set(1))])], periods: 3, unknowns: 1, tamper: true, ..base },
+        // A deploy with a converter and a newly declared index, whose first fill fails.
+        "deploy" => Size {
+            actors: vec![head_only(0), records(&[0], &[(0, Set(1))]), records(&[1], &[(1, Set(1))])],
+            periods: 1,
+            deploys: 1,
+            fill_fails: 1,
+            ..base
+        },
+        // Compaction and erasure under the chain, with a commit that feeds nothing, so only a receipt's head covers it.
+        "chain" => Size {
+            actors: vec![head_only(1), records(&[0], &[(0, Set(1)), (0, Set(2)), (0, Nop)])],
+            periods: 1,
+            compactions: 2,
+            erases: 1,
+            tamper: true,
+            ..base
+        },
+        // The first two together, once, not at the gate.
+        "full" => Size {
             actors: vec![
                 records(&[0, 1], &[(0, Set(1)), (1, Set(1)), (0, Delete)]),
                 records(&[2], &[(2, Set(1)), (2, Set(2)), (2, Nop)]),
             ],
             losses: 1,
             unknowns: 1,
-            ..base
-        },
-        // A group's next due time moves, and with it every row of the group.
-        "due" => Size { actors: vec![records(&[0, 1], &[(0, Set(1)), (1, Set(1)), (0, Arm(1)), (0, Fire)])], unknowns: 1, ..base },
-        // A control or registry actor beside a record, over more periods than it has commits.
-        "heads" => Size { actors: vec![head_only(2), records(&[0], &[(0, Set(1))])], periods: 3, unknowns: 1, ..base },
-        // A deploy with a converter and a newly declared index, whose first fill fails.
-        "deploy" => Size {
-            actors: vec![head_only(0), records(&[0], &[(0, Set(1)), (0, Set(2))]), records(&[1], &[(1, Set(1))])],
-            periods: 1,
-            deploys: 1,
-            fill_fails: 1,
-            ..base
-        },
-        // Compaction and erasure under the chain, with a position only a receipt's head covers.
-        "chain" => Size {
-            actors: vec![head_only(1), records(&[0], &[(0, Set(1)), (0, Set(2)), (0, Nop)])],
-            periods: 1,
-            compactions: 2,
-            erases: 1,
             ..base
         },
         _ => return None,
@@ -267,14 +279,14 @@ fn run_shortest(m: IndexModel, stop: &str) {
 }
 
 fn main() {
-    let usage = "usage: index-chain-model check [--size=feeds|due|heads|deploy|chain] [--without=RULE ...] [--set NAME=N ...] [--mode=bfs|dfs|shortest] [--stop=ID] [--time=S] [--threads=N]";
+    let usage = "usage: index-chain-model check [--size=group|actors|due|heads|deploy|chain|full] [--without=RULE ...] [--set NAME=N ...] [--mode=bfs|dfs|shortest] [--stop=ID] [--time=S] [--threads=N]";
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) != Some("check") {
         eprintln!("{usage}");
         std::process::exit(2);
     }
     let (mut size_name, mut sets, mut without, mut mode, mut stop, mut time, mut threads) =
-        ("feeds".to_string(), vec![], vec![], "bfs".to_string(), String::new(), 1200, 4);
+        ("group".to_string(), vec![], vec![], "bfs".to_string(), String::new(), 1200, 4);
     let mut rest = args[1..].iter();
     while let Some(a) = rest.next() {
         let value = |prefix: &str| a.strip_prefix(prefix).map(str::to_string);
