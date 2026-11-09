@@ -216,7 +216,7 @@ fn opaque_id(json: &Json) -> Option<OpaqueId> {
     let parts = parts.as_array()?;
     let mut made = parts.first()?.as_str()?.to_owned();
     for part in &parts[1..] {
-        made = format!("{}:{made}{}", made.len(), part.as_str()?);
+        made = format!("{made}.{}", part.as_str()?);
     }
     Some(OpaqueId::new(made))
 }
