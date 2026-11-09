@@ -1,7 +1,10 @@
-//! The small real app this door's scenarios run: orders with lines, under statements that say who reads what, made the
-//! way a node makes a machine, by a table that says its door.
+//! The small real app this door's scenarios run: orders with lines, under statements that say who reads what. A node
+//! serves it as a node that ships does: the machine every node runs, over the app's IR as admission stores it, read
+//! through the one decoder. Its door is the one that machine's host makes, and the grants it decides under are what the
+//! app's control actor's log holds, which its owner gives there first, as a caller of a real node would.
 use std::collections::BTreeMap;
 
+use temper_ir::encoding::value_to_ir_bytes;
 use temper_ir::kinds::action::{Action, Effect, Require, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, Context, Expr, UnaryOp};
 use temper_ir::kinds::policy::{
@@ -10,14 +13,17 @@ use temper_ir::kinds::policy::{
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::POLICY_WORK;
+use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Name, OpaqueId, Type, Value};
-use temper_kernel::commit::{MachineFrom, MoveRequest, MoveTable, Serving};
+use temper_kernel::commit::{MoveRequest, Serving};
+use temper_kernel::control::GrantAsked;
 use temper_kernel::outcome::ReadRequest;
-use temper_kernel::policy::{Authority, HeldGrant, PolicyDoor};
-use temper_policy::CedarDoor;
-use temper_step::TransitionTable;
+use temper_kernel::platform::PlatformMachine;
+use temper_kernel::served::HeldBundle;
+use temper_sim::{Failure, Options, Scenario, Sim};
+
+use crate::grants::{CONTROL, owner_gives};
 
 pub const ORDER: &str = "Order";
 pub const LINE: &str = "Line";
@@ -44,6 +50,11 @@ pub const CLERK: &str = "clerk";
 pub const AUDITOR: &str = "auditor";
 /// Reads nothing.
 pub const STRANGER: &str = "stranger";
+/// The app's first owner, who gives its grants.
+const OLGA: &str = "olga";
+/// The tenant and app this app is, as the kernel writes a name.
+const TENANT: u128 = 7;
+const APP: u128 = 71;
 const CLERKS: &str = "clerks";
 const AUDITORS: &str = "auditors";
 const LIVE: &str = "Live";
@@ -244,33 +255,54 @@ fn app() -> App {
     }
 }
 
-fn the_grants() -> Authority {
-    let grant = |holder: &str, of: &str| HeldGrant {
-        holder: id(holder),
-        gives: Grantable::Group(GroupRef(name(of))),
+/// What the app's owner gives on its control actor's log: each group these scenarios name, to who is in it.
+fn the_grants() -> Vec<GrantAsked> {
+    let grant = |holder: &str, of: &str| GrantAsked::of(id(holder), Grantable::Group(GroupRef(name(of))));
+    vec![grant(CLERK, CLERKS), grant(AUDITOR, AUDITORS)]
+}
+
+/// The machine every node runs, for every platform log and every actor of every app it holds.
+pub type Node = PlatformMachine;
+
+/// The name a node holds an actor of this app under, as the kernel writes it.
+pub fn actor_of(called: &str) -> String {
+    format!("t{TENANT:032x}-a{APP:032x}-{called}")
+}
+
+/// The order's actor.
+pub fn the_order() -> String {
+    actor_of(THE_ORDER)
+}
+
+/// What every node is started with: this app's IR as admission stores it, under the bundle it serves.
+fn held() -> HeldBundle {
+    let depth = || DepthLeft::of(RECURSION);
+    let stored = value_to_ir_bytes(&app(), depth(), depth()).expect("this app has a stored form");
+    let serving = Serving {
+        bundle: "bundle-of-orders-under-a-door".to_owned(),
+        control_position: 1,
     };
-    Authority::of(vec![grant(CLERK, CLERKS), grant(AUDITOR, AUDITORS)])
+    HeldBundle::of_stored(stored.as_slice(), serving)
 }
 
-/// The app, as a node serves it.
-pub struct Served;
-
-impl MoveTable for Served {
-    fn table() -> TransitionTable {
-        TransitionTable::new(app())
-    }
-    fn serving() -> Serving {
-        Serving {
-            bundle: "bundle-of-orders-under-a-door".to_owned(),
-            control_position: 1,
-        }
-    }
-    fn policy() -> Option<(Box<dyn PolicyDoor>, Authority)> {
-        Some((Box::new(CedarDoor::new(&app(), POLICY_WORK.value())), the_grants()))
+/// A run's options with this app held on every node, over these.
+pub fn serving(options: Options) -> Options {
+    Options {
+        apps: vec![(actor_of("any"), held())],
+        ..options
     }
 }
 
-pub type Node = MachineFrom<Served>;
+/// The app's owner gives its grants, before anything else is asked: what went wrong, if something did.
+pub fn the_owner_gives_its_grants(sim: &mut Sim<Node>, scenario: &mut impl Scenario, seed: u64) -> Result<(), Failure> {
+    let gave = owner_gives(sim, scenario, (&actor_of(CONTROL), &person(OLGA)), the_grants())?;
+    gave.map_err(|message| Failure {
+        seed,
+        transition: sim.world().transition(),
+        message: format!("the app's owner gave its grants, and {message}"),
+        trace: sim.trace_hash(),
+    })
+}
 
 pub fn person(called: &str) -> Principal {
     Principal::verified(CallerKind::Person, id(called), Some(id(called)))
