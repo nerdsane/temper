@@ -212,9 +212,11 @@ impl HistoryReply {
     fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let malformed = |reading| MachineError::from(InputError::Malformed { reading });
         let mut reader = Reader::over(bytes);
-        let time = |reader: &mut Reader<'_>| match read_value(reader)? {
-            Value::Time(time) => Ok(time),
-            _ => Err(malformed("a page's time")),
+        let time = |reader: &mut Reader<'_>| {
+            let Value::Time(time) = read_value(reader)? else {
+                return Err(malformed("a page's time"));
+            };
+            Ok(time)
         };
         let reply = match reader.byte()? {
             b'p' => {
@@ -305,7 +307,7 @@ pub(crate) fn history_page(
             fields,
         });
     }
-    let reach = asked.after.is_none().then(|| match oldest {
+    let reach = asked.after.is_none().then_some(match oldest {
         Some((position, time)) => HistoryReach {
             since: time,
             oldest: Some(position),
