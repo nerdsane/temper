@@ -75,3 +75,9 @@ scenario=a_failed_commit_says_what_failed seed=0 commit=cfe28386685879c13b459634
 Again beside main as it stood when this landed, since `scenarios/read/first-path/` gained a scenario of policy-first's while this waited, on the merge commit below, before the code.
 
 scenario=a_failed_commit_says_what_failed seed=0 commit=e6b7545b7c099895f8a75a54e8383e535e1c6de1 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
+
+Its retry once the disks have room never went through, on any seed tried, since the platform logs never ran again (DST-FINDINGS 67), so the scenario now stops at what the failed move is told. It took a new red at the commit below, which reads how a call ended as only its reply for that one commit, and the commit after this line puts that line back byte for byte (decision 106).
+
+scenario=a_failed_commit_says_what_failed seed=0 commit=2fba0f988daff75a231dfcc82973d90c550ea8d0 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
+scenario=a_failed_commit_says_what_failed seed=1 commit=2fba0f988daff75a231dfcc82973d90c550ea8d0 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
+scenario=a_failed_commit_says_what_failed seed=2 commit=2fba0f988daff75a231dfcc82973d90c550ea8d0 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
