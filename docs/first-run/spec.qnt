@@ -78,8 +78,10 @@ module notes {
   import temper.* from "./temper"
   import note_record as note_record
 
+  pure val roles: List[str] = ["closer"]
   pure val statements: List[Statement] = [
-    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Note", moves: ["write", "amend", "close"] }), when: Always },
+    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Note", moves: ["write", "amend"] }), when: Always },
+    { decide: Permit, who: HasRole("closer"), what: MovesOf({ record: "Note", moves: ["close"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Note", fields: AllFields }), when: Always },
   ]
   // temper:generated begin
