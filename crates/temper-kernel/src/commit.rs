@@ -42,6 +42,7 @@ use core::marker::PhantomData;
 
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
+use temper_ir::kinds::action::Action;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
@@ -52,11 +53,12 @@ use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, Tran
 
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::log::{
-    LOG_PREFIX, Reader, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
+    Reader, commit_rows, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
     read_optional, read_position, read_value, write_follow_on, write_optional, write_value,
 };
 use crate::outcome::{ReadReply, ReadRequest};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
+use crate::policy::{Authority, PolicyAnswer, PolicyDoor, PolicyRequest};
 use crate::read_models::store_rows_of;
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 
@@ -355,6 +357,13 @@ pub enum RefusedFor {
     CouldNotRun {
         why: String,
     },
+    /// The app's policy decided, and it did not permit (S-POLICY-02).
+    PolicyRefused,
+    /// The app's policy could not decide: an evaluation error or an exhausted budget. It is distinct from a
+    /// refusal, and never a permit (S-AUTH-11).
+    EngineError {
+        why: String,
+    },
     /// It came with no idempotency key, or with one past the limit, which counts as none (S-COMMIT-03).
     NoKey,
     /// Its key already names another write on this actor: another action, other params or another principal
@@ -404,6 +413,8 @@ impl RefusedFor {
             Self::RuleUnreadable { rule, why } => (b'R', Some(rule), Some(why)),
             Self::EffectCannotApply { effect } => (b'E', Some(effect), None),
             Self::CouldNotRun { why } => (b'f', None, Some(why)),
+            Self::PolicyRefused => (b'p', None, None),
+            Self::EngineError { why } => (b'P', None, Some(why)),
             Self::NoKey => (b'K', None, None),
             Self::KeyConflict => (b'C', None, None),
             Self::RecordMoved => (b'M', None, None),
@@ -439,6 +450,8 @@ impl RefusedFor {
             },
             b'E' => Self::EffectCannotApply { effect: reader.name()? },
             b'f' => Self::CouldNotRun { why: reader.text()? },
+            b'p' => Self::PolicyRefused,
+            b'P' => Self::EngineError { why: reader.text()? },
             b'K' => Self::NoKey,
             b'C' => Self::KeyConflict,
             b'M' => Self::RecordMoved,
@@ -995,7 +1008,7 @@ impl LogSoFar {
     /// is said from the rows before it.
     fn read(app: &App, txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut log = Self::default();
-        for (_, row) in txn.list(LOG_PREFIX, b"", usize::MAX)? {
+        for (_, row) in commit_rows(txn)? {
             let commit = CommitRecord::from_row(&row)?;
             log.next_position = commit
                 .position
@@ -1267,7 +1280,15 @@ pub trait MoveWatch: core::fmt::Debug + Send {
 pub struct MoveMachine {
     table: TransitionTable,
     serving: Serving,
+    door: Option<UnderPolicy>,
     watch: Option<Box<dyn MoveWatch>>,
+}
+
+/// The door a machine's moves pass through, and the grants it reads.
+#[derive(Debug)]
+struct UnderPolicy {
+    door: Box<dyn PolicyDoor>,
+    authority: Authority,
 }
 
 impl MoveMachine {
@@ -1275,7 +1296,28 @@ impl MoveMachine {
         Self {
             table,
             serving,
+            door: None,
             watch: None,
+        }
+    }
+
+    /// Every move of this machine goes through this door, under these grants.
+    #[must_use]
+    pub fn under_policy(mut self, door: Box<dyn PolicyDoor>, authority: Authority) -> Self {
+        self.door = Some(UnderPolicy { door, authority });
+        self
+    }
+
+    /// Does the app's policy let this move go on?
+    fn ask_policy(&self, one: &Move, action: &Action, records: &ActorRecords, moved: &Moved) -> Result<(), RefusedFor> {
+        let Some(under) = &self.door else {
+            return Ok(());
+        };
+        let request = PolicyRequest::for_move(one, action, records, moved, &under.authority);
+        match under.door.decide(&request) {
+            PolicyAnswer::Permit => Ok(()),
+            PolicyAnswer::Refuse => Err(RefusedFor::PolicyRefused),
+            PolicyAnswer::EngineError { why } => Err(RefusedFor::EngineError { why }),
         }
     }
 }
@@ -1344,7 +1386,10 @@ impl MoveMachine {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
             StepOutcome::Applied(moved) => match timer_changes(moved.follow_ons()) {
                 Err(timer) => Err(RefusedFor::EffectCannotApply { effect: timer.clone() }),
-                Ok(_) => Ok(moved),
+                Ok(_) => {
+                    self.ask_policy(&one, declared, records, &moved)?;
+                    Ok(moved)
+                }
             },
         }
     }
@@ -1599,6 +1644,11 @@ pub(crate) fn append_platform_move(
 /// The id of the platform principal a kernel commit acts as.
 const PLATFORM: &str = "platform";
 
+/// The platform principal, which a kernel commit and a verified platform credential both act as.
+pub(crate) fn platform_principal() -> Principal {
+    Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None)
+}
+
 /// What a commit the kernel makes on its own asks for: no action of an app and no record, as the platform. Its
 /// key is a digest of its cause, which the machine stores.
 fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
@@ -1606,7 +1656,7 @@ fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
         action: Name::parse(KERNEL_COMMIT_ACTION)?,
         record: OpaqueId::new(String::new()),
         input: Vec::new(),
-        principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+        principal: platform_principal(),
         key: String::new(),
         trace_context,
         platform_positions: Vec::new(),

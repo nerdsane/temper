@@ -57,6 +57,15 @@ const KERNEL_THAT_SEALS: &[Rule] = &[
     NoSuppression,
     NoPanic,
 ];
+/// The crate that evaluates policy: it decides, and asks Cedar, the one engine it may call (S-POLICY-02), by Cedar's
+/// syntax tree, whose names are made of this string type.
+const POLICY: &[Rule] = &[
+    NoTests,
+    NoWorld(&[]),
+    ListedReach(&["cedar_policy_core", "smol_str::SmolStr"]),
+    NoSuppression,
+    NoPanic,
+];
 /// The crate that decides, and alone touches the operating system or the network.
 const KERNEL_WITH_IO: &[Rule] = &[NoTests, ListedReach(&[]), NoSuppression, NoPanic];
 /// A crate that decides, and goes out only through that crate, whose failures say which
@@ -188,7 +197,7 @@ static CRATES: &[(&str, &[Rule])] = &[
     ("temper-host", HOST),
     ("temper-api", KERNEL),
     ("temper-wasm", KERNEL),
-    ("temper-policy", KERNEL),
+    ("temper-policy", POLICY),
     ("temper-serve", KERNEL),
     ("temper-admission", ADMISSION),
     ("temper-bundle", THROUGH_IO),

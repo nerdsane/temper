@@ -156,7 +156,7 @@ fn verdicts_name_the_hash(spec: &str, other_spec: &str, broken: &mut Vec<String>
     if judged.key.bundle != one {
         broken.push(format!("a verdict names {}, and the bundle's hash is {one}", judged.key.bundle));
     }
-    // What a passing verdict comes to, since no real one passes until the verifier lands.
+    // What a passing verdict comes to, since no real one passes until every step has landed.
     let admitting = VerdictRecord {
         key: VerdictKey {
             bundle: one.clone(),
