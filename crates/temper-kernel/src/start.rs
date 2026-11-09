@@ -127,8 +127,8 @@ impl StartFailure {
         }
     }
 
-    /// Why a hook that ended with this error failed. Any error but these words is a panic's own message, since all
-    /// a hook's other endings say one of them.
+    /// Why a hook that ended with this error failed: the word its machine said, or a panic, whose message the runtime
+    /// starts with that word. Anything else is its store's, or the hook being cancelled, which say nothing of the actor.
     pub fn of_hook(error: &str) -> Self {
         let every = [
             Self::CorruptRecord,
@@ -136,8 +136,25 @@ impl StartFailure {
             Self::StoreCannotWrite,
             Self::RecoveryFailed,
         ];
-        let said = every.into_iter().find(|why| why.word() == error);
-        said.unwrap_or(Self::Panicked)
+        if let Some(said) = every.into_iter().find(|why| why.word() == error) {
+            return said;
+        }
+        if error.starts_with(Self::Panicked.word()) {
+            return Self::Panicked;
+        }
+        Self::of_store(&[&MachineError(String::from(error))])
+    }
+
+    /// Why a start whose store gave up on it failed, as the runtime words that. Only a file that doesn't read as one
+    /// says anything of what the actor holds. A disk that failed doesn't.
+    fn of_stored_files(reason: &str) -> Self {
+        if reason.starts_with(STORED_FILE_UNREADABLE) {
+            Self::CorruptRecord
+        } else if store_is_out_of_room(reason) {
+            Self::StoreCannotWrite
+        } else {
+            Self::RecoveryFailed
+        }
     }
 }
 
@@ -279,11 +296,7 @@ impl NodeStarts {
 
     /// This actor's store gave up on it here, for this reason as the runtime words it.
     pub fn store_failed(&mut self, actor: &str, reason: &str) {
-        let why = if store_is_out_of_room(reason) {
-            StartFailure::StoreCannotWrite
-        } else {
-            StartFailure::CorruptRecord
-        };
+        let why = StartFailure::of_stored_files(reason);
         self.ended.insert(String::from(actor), StartEnded::Failed { why });
     }
 
@@ -318,8 +331,10 @@ impl NodeStarts {
     }
 }
 
-/// Whether what a store said means it has no room, in the words a file system and SQLite use for that. A failure of
-/// any other kind is taken for what a restore can't read.
+/// How the runtime starts its reason when a restore met a stored file that doesn't read as one.
+const STORED_FILE_UNREADABLE: &str = "a stored file does not read";
+
+/// Whether what a store said means it has no room, in the words a file system and SQLite use for that.
 fn store_is_out_of_room(reason: &str) -> bool {
     let reason = reason.to_ascii_lowercase();
     ["no space", "disk is full", "disk i/o", "full"]

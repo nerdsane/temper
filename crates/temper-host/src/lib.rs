@@ -128,6 +128,18 @@ impl Txn for StartTxn<'_, '_> {
     }
 }
 
+/// Tells a machine what its node holds of its app, before it decides anything. A start and a door each do this, so what
+/// a door says of an actor is what that actor's own machine would.
+pub(crate) fn told_what_it_serves(
+    machine: &mut impl ActorMachine,
+    given: &NodeBundles,
+    running: &Result<RunningScope, InputError>,
+) {
+    if let Ok(RunningScope::Actor(actor)) = running {
+        machine.serves(given.held(&actor.app()));
+    }
+}
+
 impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     /// What this node's program started it with.
     type Given = NodeBundles;
@@ -136,9 +148,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         let mut machine = M::machine();
         let mut txn = HandlerTxn::new(ctx);
         machine.runs_in(txn.scope.clone()).map_err(|e| e.0)?;
-        if let Ok(RunningScope::Actor(actor)) = &txn.scope {
-            machine.serves(given.held(&actor.app()));
-        }
+        told_what_it_serves(&mut machine, given, &txn.scope);
         let running = txn.scope.clone().ok();
         let mut starting = StartTxn {
             txn: &mut txn,
