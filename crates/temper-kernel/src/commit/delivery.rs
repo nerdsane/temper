@@ -19,6 +19,7 @@
 //! another actor's group, and a message to another app and a module are not delivered here (S-WORK-06, S-MODULE-11),
 //! so their follow-ons wait in their commit. An outside call goes by [`effects`](crate::effects).
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
@@ -130,7 +131,7 @@ impl Pending {
                 ..
             } => {
                 let request = self.move_of(action.clone(), OpaqueId::new(String::from(to)), input);
-                (record, Asks::Move(request))
+                (record, Asks::Move(Box::new(request)))
             }
             Planned::GiveUp { to: record, slot } => (record, Asks::GiveUp(Slot(slot.clone()))),
             Planned::Intent { .. }
@@ -174,7 +175,7 @@ struct Copy {
 /// What a copy of a message asks of its receiver.
 enum Asks {
     /// This move.
-    Move(MoveRequest),
+    Move(Box<MoveRequest>),
     /// To give up this value of a unique key, for the actor that sent it (S-COMMIT-04). It runs no action of the app's.
     GiveUp(Slot),
 }
@@ -221,7 +222,7 @@ impl Copy {
         };
         let control_position = reader.number()?;
         let asks = match reader.byte()? {
-            b'm' => Asks::Move(MoveRequest::from_bytes(&reader.bytes()?)?),
+            b'm' => Asks::Move(Box::new(MoveRequest::from_bytes(&reader.bytes()?)?)),
             b'u' => Asks::GiveUp(Slot(reader.bytes()?)),
             _ => {
                 return Err(InputError::Malformed {
@@ -551,7 +552,7 @@ impl MoveMachine {
                         key: copy.key.clone(),
                         message_outcome: None,
                     };
-                    let asked = (request, Cause::Message, None, Some(carried));
+                    let asked = (request.as_ref(), Cause::Message, None, Some(carried));
                     let position = log.next_position;
                     match self.commit_journaling(position, log, asked, None, Vec::new(), txn)?.0 {
                         MoveReply::Refused { reason } => MessageEnded::Refused { reason },
