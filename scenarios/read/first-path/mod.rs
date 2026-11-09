@@ -11,6 +11,7 @@ mod marks_say_who_makes_an_app;
 mod read_route_answers_what_the_door_minted;
 mod two_tenants_race_for_one_pair;
 mod world;
+pub use world::{Claims, Issuer, Marks, bind_body};
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {

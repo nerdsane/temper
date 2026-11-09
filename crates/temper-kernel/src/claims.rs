@@ -34,7 +34,7 @@ use temper_step::Planned;
 
 use crate::MachineError;
 use crate::commit::{
-    ClaimId, CommitKey, CommitRecord, MoveReply, MoveRequest, NeededClaim, RefusedFor, Slot, WrittenRecord,
+    ClaimId, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, NeededClaim, RefusedFor, Slot, WrittenRecord,
 };
 use crate::log::{Reader, feed, put_bytes, put_count, put_text, write_value};
 use crate::outcome::{CallEnded, ReadOutcome, ReadRequest, read_outcome};
@@ -776,6 +776,8 @@ enum Asked {
 pub struct ClaimedMove {
     actor: String,
     request: MoveRequest,
+    /// What it asks its actor under, if it said (S-READ-03): the position it saw and the bundle it was built for.
+    conditions: Option<(Option<u64>, Option<String>)>,
     /// This attempt's number, which a claim request carries.
     attempt: u64,
     /// How many attempts it has begun, against the bound.
@@ -788,9 +790,25 @@ impl ClaimedMove {
     /// A task of this move on this actor, whose first attempt has this number, as its node counts them, and what
     /// it does first.
     pub fn start(actor: &str, request: MoveRequest, attempt: u64) -> Result<(Self, TaskStep), MachineError> {
+        Self::under(actor, request, None, attempt)
+    }
+
+    /// The same, of a write with what its caller made it depend on, which its actor reads at each of its asks: if the
+    /// position moved, the step runs again, and hears of it.
+    pub fn start_conditional(actor: &str, asked: Conditional, attempt: u64) -> Result<(Self, TaskStep), MachineError> {
+        Self::under(actor, asked.request, Some((asked.if_match, asked.pinned)), attempt)
+    }
+
+    fn under(
+        actor: &str,
+        request: MoveRequest,
+        conditions: Option<(Option<u64>, Option<String>)>,
+        attempt: u64,
+    ) -> Result<(Self, TaskStep), MachineError> {
         let mut task = Self {
             actor: String::from(actor),
             request,
+            conditions,
             attempt,
             begun: 0,
             named: Vec::new(),
@@ -802,9 +820,18 @@ impl ClaimedMove {
 
     fn ask_actor(&mut self, asked: Asked, after_ms: u64) -> Result<TaskStep, MachineError> {
         self.asked = asked;
+        let body = match &self.conditions {
+            Some((if_match, pinned)) => Conditional {
+                request: self.request.clone(),
+                if_match: *if_match,
+                pinned: pinned.clone(),
+            }
+            .to_bytes()?,
+            None => self.request.to_bytes()?,
+        };
         Ok(TaskStep::Ask {
             actor: self.actor.clone(),
-            body: self.request.to_bytes()?,
+            body,
             after_ms,
         })
     }
