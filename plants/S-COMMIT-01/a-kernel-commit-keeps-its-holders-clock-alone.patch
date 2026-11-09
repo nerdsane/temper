@@ -2,15 +2,15 @@ check: a_kernel_commit_holds_its_time_due_and_bundle
 why: S-COMMIT-01: a commit the kernel makes on its own is stamped with its holder's clock alone, so with that clock stepped back or after a takeover by a node behind, a kernel commit has an earlier time than the one before it. From RED.md's table in scenarios/kernel/commit-core: a kernel commit keeps its holder's clock alone.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index 9a32eb3d4..e23c89b9c 100644
+index 9a32eb3d4..3357f933f 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -2060,7 +2060,7 @@ impl MoveMachine {
-     /// This log with what its bundle's converters take appended first, as one commit of the kernel's, if they take
-     /// anything. Each such record is then under this bundle, so nothing converts it again.
-     fn converted_first(&self, position: u64, mut log: LogSoFar, txn: &mut impl Txn) -> Result<LogSoFar, MachineError> {
+@@ -3045,7 +3045,7 @@ impl MoveMachine {
+             let log = self.converted_first(log.next_position, log, txn)?;
+             return Ok(MoveReply::of_commit(log.last_position().unwrap_or_default(), None));
+         }
 -        let commit_time = log.commit_time(txn.now());
 +        let commit_time = commit_time_after(None, txn.now());
-         let Some(authorized) = self.conversions(position, &log, &commit_time)? else {
-             return Ok(log);
-         };
+         let cause = CommitCause::Kernel(asked.cause);
+         let request = kernel_request(Vec::new())?;
+         let key = request.commit_key(cause);
