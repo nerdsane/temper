@@ -535,8 +535,7 @@ fn run_batch(
     stop_at_red: bool,
 ) -> Result<Vec<CheckRun>> {
     let cores = thread::available_parallelism().map_or(1, |n| n.get());
-    // A third of the cores left half of them idle: 13,855 CPU seconds over 1,753 s of a run is 8 of 16 cores in use.
-    let workers = (cores * 2 / 3).clamp(1, batch.len());
+    let workers = (cores / 3).clamp(1, batch.len());
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let done = Mutex::new(Vec::new());
