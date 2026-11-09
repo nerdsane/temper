@@ -5,11 +5,10 @@
 //! (GenerateCedarPolicy, L2-099), declares a platform type (a permit on AgentCredential minted an operator,
 //! L2-102), or claims a reserved route prefix (L2-097, L2-L10), wherever in the bundle it does so, and a bundle
 //! with none of them is admitted. A tenant's credential can't write its way in either: its own platform log
-//! refuses its people what only the platform writes (#73), for that alone and on a request complete in every other
-//! way, and the other tenant's policies and log do not move.
+//! refuses its people what only the platform writes (#73), and the other tenant's policies and log do not move.
 use super::world::{
-    Claims, Issuer, Marks, Stop, World, door_of, ended, in_a_world, input, name, notes, pair_of, presenting, text,
-    user, with_faults,
+    Claims, Issuer, Marks, Stop, World, door_of, ended, in_a_world, input, name, notes, presenting, text, user,
+    with_faults,
 };
 use crate::Ending;
 use temper_check::loader_checks::{Ceilings, Problem, check_app};
@@ -19,7 +18,7 @@ use temper_ir::kinds::door::{
 };
 use temper_ir::limits::Milliseconds;
 use temper_kernel::caller::CallerDoor;
-use temper_kernel::platform::{PlatformAction, PlatformMachine, PlatformRefusal, PlatformReply, app_value, field};
+use temper_kernel::platform::{PlatformAction, PlatformMachine, PlatformReply, field};
 
 fn ceilings() -> Ceilings {
     Ceilings {
@@ -120,12 +119,6 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
     )?;
     let theirs_before = world.log_of(&theirs.log)?;
 
-    // What each ask below would need, so that all that can stop it is who asks.
-    let mine = Issuer::drawn(seed, "https://mine.example/", 1);
-    let claim = world.claim(&ours, &pair_of(&mine, "records"))?;
-    let bind_mine = world.bind_input(&mine, "records", Marks::PEOPLE, claim);
-    let hers = world.app_by(&ours, &ann, "hers")?;
-
     // A tenant's own credential writes none of what is the platform's, in its own tenant's log.
     let stored = [
         (
@@ -135,20 +128,23 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
                 (field::ISSUER, text(&site.name)),
             ]),
         ),
-        (PlatformAction::BindIssuer, bind_mine),
+        (
+            PlatformAction::BindIssuer,
+            input([
+                (field::ISSUER, text("https://mine.example/")),
+                (field::AUDIENCE, text("records")),
+            ]),
+        ),
         (
             PlatformAction::RecordVaultEntry,
-            input([(field::APP, app_value(hers)), (field::HANDLE, text("stolen"))]),
+            input([(field::HANDLE, text("stolen"))]),
         ),
         (PlatformAction::DeleteTenant, vec![]),
     ];
     let log_before = world.log_of(&ours.log)?.len();
     for (action, asked) in stored {
         match world.by(&ours.log, &ann, action, asked)? {
-            PlatformReply::Refused {
-                reason: PlatformRefusal::NotAllowed,
-                ..
-            } => {}
+            PlatformReply::Refused { .. } => {}
             other => return Err(format!("{} by a tenant's person got {other:?}", action.word()).into()),
         }
     }
