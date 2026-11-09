@@ -72,7 +72,7 @@ f3b8ccb4a000c75259f1763979de63cfe1695e189547198ffa3d39e8e7dd23f8 Rules/Datatypes
 9244ea55227e889549dca84c883706d6e053c3359278b92558bbeefde9ab0c2e Rules/Schema.lean:Kind,rowVar,Row,Matching,matchShape,matchShapes <= RowKind,kind_named,is_row_var,is_list_var,Shape,shape_of,shapes_of,RowText,vars_of_row,row_of,match_shape,match_shapes
 f396f97d40d6cca448c858f507e47e2be2345cd70ed8380754769874f56e06a9 Rules/Schema.lean:buildShape,buildShapes,Kind.fits,Row.kindsFit,Row.apply <= list_items,identity_of,singleton_elim,build_shape,build_shapes,kind_fits,kinds_fit,row_apply,row_text_apply
 10944cfcc3b7b7a07aa92b7f500e3fe46302931d4d175b1c5db4092839f8cc66 Rules/Lists.lean:listUnderOr,listUnderAnd,orOfList,andOfList,boolOrDeMorgan,boolAndDeMorgan,boolOrAndDistrib,boolImpliesOrDistrib <= list_items,singleton_elim,build_shape
-205141345f7bb5c04c07894d706f7662f11607e5d0a9fed3195d4217c947c105 @proofs/lean/checker/translate/rows_from_table.py <= kind_named,is_row_var,is_list_var,Shape,shape_of,shapes_of,vars_of_row,row_of
+be2c034781f53ea591fb94432571cfb7f31fa6d53a7b290128e6e01c4e181edc @proofs/lean/checker/translate/rows_from_table.py <= kind_named,is_row_var,is_list_var,Shape,shape_of,shapes_of,vars_of_row,row_of
 none Rules/Schema.lean:Kind.Holds what a kind means, for Lean's soundness proof
 none Rules/Schema.lean:Row.Valid what a row means, for Lean's soundness proof
 none Rules/Schema.lean:Grows what a row means, for Lean's soundness proof
