@@ -2151,7 +2151,7 @@ impl MoveMachine {
                 .iter()
                 .map(|(key, value)| (String::from(key.as_str()), value.clone()))
                 .collect(),
-            principal: armed_by.principal.clone(),
+            principal: platform_principal()?,
             key: fire_key(armed_at, timer),
             trace_context: armed_by.trace_context.clone(),
             platform_positions: Vec::new(),
