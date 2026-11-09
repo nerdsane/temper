@@ -2,7 +2,7 @@
 
 One agent, using Temper from outside as an author and a person would. Everything below is the real `temper-admission` and real HTTP from `curl`, a separate process, to a real `temper-serve` on a real SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, as `checks/44-serve-runs` pins it) and real disk, on `workspace-temper-v2-7`, whose load stayed between 85 and 140 on 16 threads. What ran is `docs/used-as-a-user/wire-node-a.sh`, and its app `docs/used-as-a-user/wire-node-a.qnt`, an invented members app whose `tell` hands a member's email to a door called `mailer`. The notes app is `docs/first-run/spec.qnt`. Keys were made for each run, in files, and none was printed.
 
-The answers below are from the run on `389344a9`, whose code is `c4609dfc`'s, the code of this push (they differ only in a `RED.md`), about 21:00 UTC on 9 November 2026.
+The answers below are from the run on `389344a9`, about 21:00 UTC on 9 November 2026. This push holds that code merged with main once more, on which the build and both scenarios ran again (`4fa38d6e`, below); the run as a user did not.
 
 ## Admission: a member's email by a door not declared to carry it (S-LOG-08)
 
@@ -42,8 +42,8 @@ This is policy-first's, here only to look at what the bucket holds after it.
 
 ## What ran, on what, and what didn't
 
-- DST, through `temper-v2 dst --seeds 3 --twice` on `389344a9`: `a_failed_commit_says_what_failed` and `a_personal_value_leaves_only_by_a_declared_door`, seeds 0 to 2, each twice, all passing. The first's reds are at `1c4b05f6`, the second's at `e6b7545b`.
-- `cargo build --workspace` and `cargo fmt --all --check` on `389344a9`: both clean. `cargo clippy` with every warning an error on `temper-api`, `temper-check`, `temper-serve` and `temper-kernel`, all targets, with only `manual_is_multiple_of` allowed, since `temper-egress` stops it there: clean.
+- DST, through `temper-v2 dst --seeds 3 --twice` on `389344a9` and again on `4fa38d6e`, whose code this push holds: `a_failed_commit_says_what_failed` and `a_personal_value_leaves_only_by_a_declared_door`, seeds 0 to 2, each twice, all passing. Their reds are at `1c4b05f6` and `9e9a5beb`, seeds 0 to 2 each.
+- `cargo build --workspace` and `cargo fmt --all --check` on `389344a9`, and the build again on `4fa38d6e`: clean. `cargo clippy` with every warning an error on `temper-api`, `temper-check`, `temper-serve` and `temper-kernel`, all targets, with only `manual_is_multiple_of` allowed, since `temper-egress` stops it there: clean.
 - The first try of this run, on `27aa5363`, stopped at admission (`the proof checker is not the one this release's key names`, finding 64) and at the node's start (`S3 startup conditional-write probe failed`, finding 62). Both were fixed on main before the runs above.
 - Not run: `checks/49-ir-vocabulary`, `checks/20-lint` and `checks/44-serve-runs` on the pushed commit. On `27aa5363`, `49-policy-sheet` and `49-quint-skin` passed; `49-ir-vocabulary` failed on lines in `explore_app.rs`, `loader_checks.rs` and `temper-ir/src/json.rs` that are not this push's, and is red on main's gate too; `20-lint` stopped at `temper-egress`'s `manual_is_multiple_of`, red on main's gate too; and `44-serve-runs` failed as the first try did.
 - A retry once every simulated disk had room again never went through: DST-FINDINGS 86. Nothing above is that case.
