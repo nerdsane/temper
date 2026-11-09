@@ -16,7 +16,9 @@ use alloc::vec::Vec;
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Sources, Target};
 use temper_ir::kinds::converter::Converter;
-use temper_ir::kinds::door::{Destination, Door, Endpoint, Reach, Route};
+use temper_ir::kinds::door::{
+    Destination, Door, Endpoint, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Reach, Route,
+};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
@@ -59,9 +61,9 @@ pub enum Problem {
     RecordTakesKernelName(Name),
     /// A declaration takes a name only the kernel writes or knows.
     DeclaresKernelName(Name),
-    /// A declaration names a hook or a type of the platform's (S-AUTH-03). Not checked yet.
+    /// A declaration names a hook or a type of the platform's (S-AUTH-03).
     NamesPlatform(Name),
-    /// A route claims a prefix reserved for the platform (S-AUTH-03). Not checked yet.
+    /// A route claims a prefix reserved for the platform (S-AUTH-03).
     ClaimsReservedRoute(Name),
     /// A record's status mark names a field that is not a payload-free sum.
     StatusNotPayloadFree(Name),
@@ -1332,8 +1334,31 @@ fn check_doors(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
     Ok(())
 }
 
+/// Whether a route's path, read as a path is, falls under a prefix reserved for the platform (S-AUTH-03).
+fn claims_reserved_prefix(path: &str) -> bool {
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in path.split('/').filter(|segment| !segment.is_empty() && *segment != ".") {
+        if segment == ".." {
+            segments.pop();
+        } else {
+            segments.push(segment);
+        }
+    }
+    RESERVED_ROUTE_PREFIXES.iter().any(|prefix| {
+        let mut reserved = prefix.split('/').filter(|segment| !segment.is_empty());
+        let mut held = segments.iter();
+        reserved.all(|wanted| held.next().is_some_and(|segment| segment.eq_ignore_ascii_case(wanted)))
+    })
+}
+
 fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
     let kind = Kind::Door;
+    refuse_if(
+        claims_reserved_prefix(&route.path),
+        kind,
+        &route.name,
+        Problem::ClaimsReservedRoute(route.name.clone()),
+    )?;
     must_declare(app.action(&route.action).is_some(), kind, &route.name, &route.action)?;
     match app.door(&route.verifier.key) {
         None => refuse(kind, &route.name, Problem::Undeclared(route.verifier.key.clone())),
@@ -1661,6 +1686,15 @@ fn check_no_kernel_name(app: &App) -> Result<(), LoaderRefusal> {
             kind,
             name,
             Problem::DeclaresKernelName(name.clone()),
+        )?;
+        refuse_if(
+            PLATFORM_HOOKS
+                .iter()
+                .chain(PLATFORM_TYPES.iter())
+                .any(|word| name.as_str().eq_ignore_ascii_case(word)),
+            kind,
+            name,
+            Problem::NamesPlatform(name.clone()),
         )?;
     }
     Ok(())
