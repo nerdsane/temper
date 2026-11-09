@@ -1003,8 +1003,8 @@ impl LogSoFar {
                 .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
             let changes = timer_changes(&commit.follow_ons)
                 .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
-            log.spend_arming(commit.fired.as_ref());
             log.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
+            log.spend_arming(commit.fired.as_ref());
             for written in &commit.written {
                 log.records = log
                     .records
@@ -1370,7 +1370,7 @@ impl MoveMachine {
                 .collect(),
             principal: armed_by.principal.clone(),
             key: fire_key(armed_at, timer),
-            trace_context: armed_by.trace_context.clone(),
+            trace_context: Vec::new(),
             platform_positions: Vec::new(),
         })
     }
