@@ -46,6 +46,8 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_drawn_fault_reaches_a_doors_listing",
         run: a_drawn_fault_reaches_a_doors_listing::run,
+    },
+    Entry {
         name: "a_door_lists_its_own_actors_files_alone",
         run: a_door_lists_its_own_actors_files_alone::run,
     },
