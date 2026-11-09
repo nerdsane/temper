@@ -53,13 +53,14 @@ use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, heard_refusal
 use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::refusal::TypedRefusal;
-use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, mint_running};
+use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, ScopedMap, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{
     AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, StoreSaid, app_status_of,
 };
 use temper_kernel::status::{ActorReport, Placed};
 use temper_kernel::{ActorMachine, MakesMachine, Row};
+use temper_wasm::{AppModules, ModuleHost};
 pub use temperd_dst::exec::JobKind;
 use temperd_dst::exec::{ExecTuning, Op};
 use temperd_dst::messaging::MessagingTuning;
@@ -474,6 +475,27 @@ pub struct Options {
     /// takes it, and a node that boots starts it again. What a node hears of its actors' commits is the seam's node
     /// part, so such a run has `seam` on.
     pub outside: Option<OutsideWork>,
+    /// What each node finds of each app's modules. A node's outside work runs them, so a run with these has `outside` too.
+    pub modules: Vec<ModulesOfApp>,
+}
+
+/// What a node finds of one app's modules, each as a verdict named it: the name of an actor of that app, the app, and for each
+/// module what admission compiled.
+#[derive(Clone)]
+pub struct ModulesOfApp {
+    pub of: String,
+    pub app: temper_ir::kinds::App,
+    pub artefacts: Vec<temper_wasm::NamedArtefact>,
+}
+
+/// One module call a node's outside work carried out, which is what a scenario can see of a call that left no commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleRun {
+    pub node: u64,
+    pub actor: String,
+    pub module: temper_ir::values::Name,
+    /// An instance ran: its inputs were not refused first.
+    pub ran: bool,
 }
 
 /// The outside world of a run, and what its nodes' doors declare.
@@ -505,6 +527,7 @@ impl Default for Options {
             plant_illegal_steps: None,
             keep_log: false,
             outside: None,
+            modules: vec![],
             bundle: None,
             apps: vec![],
             stored_apps: vec![],
@@ -1336,6 +1359,8 @@ pub struct Sim<M: MakesMachine> {
     grant_calls: BTreeMap<u64, (u64, u64, String)>,
     /// What came of those asks, for that life's next turn.
     grant_replies: Vec<(u64, String, Option<Vec<u8>>)>,
+    /// What each node runs of each app's modules, as a verdict named them.
+    modules: Arc<node_work::HeldModules>,
     /// What each life of each node keeps of its starts. A boot starts its node's over.
     starts: BTreeMap<u64, NodeStarts>,
     /// The asks of the cluster's log out now, by call: the node, and its life, each was made on.
@@ -1463,6 +1488,7 @@ impl<M: MakesMachine> Sim<M> {
             learned: BTreeMap::new(),
             grant_calls: BTreeMap::new(),
             grant_replies: vec![],
+            modules: Arc::default(),
         };
         sim.cluster.record_outputs();
         sim.cluster.validate_cores_every(sim.options.steps_between_whole_looks);
@@ -1494,6 +1520,29 @@ impl<M: MakesMachine> Sim<M> {
                 holds_any = true;
             }
         }
+        // What each node finds of an app's modules is what its verdict named, or that app is one no node can serve (C-15).
+        let mut modules = ScopedMap::new();
+        if !sim.options.modules.is_empty() {
+            let host = ModuleHost::new().map_err(|refused| sim.failure(format!("no module engine: {refused:?}")))?;
+            for of_app in sim.options.modules.clone() {
+                if let Ok(RunningScope::Actor(actor)) = mint_running(&of_app.of) {
+                    match AppModules::load(&host, &of_app.app, &of_app.artefacts) {
+                        Ok(loaded) => {
+                            modules.insert(&actor.app(), loaded);
+                        }
+                        Err(_) => {
+                            let serving = Serving {
+                                bundle: String::new(),
+                                control_position: 0,
+                            };
+                            held.hold(&actor.app(), HeldBundle::modules_refused(serving));
+                            holds_any = true;
+                        }
+                    }
+                }
+            }
+        }
+        sim.modules = Arc::new(node_work::HeldModules(modules));
         let mut held = Given::from(held);
         if let Some(store) = sim.options.store.clone() {
             held = held.finding_others_in(store);
@@ -1926,6 +1975,12 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
         Ok(())
+    }
+
+    /// Which module calls have run on any node, in order.
+    #[must_use]
+    pub fn module_runs(&self) -> Vec<ModuleRun> {
+        self.outside_work.runs()
     }
 
     /// The hash of every step and everything every node said.
@@ -2874,7 +2929,9 @@ impl<M: MakesMachine> Sim<M> {
             }
             for (node, actor, epoch) in std::mem::take(&mut self.confirmed_heard) {
                 if self.cluster.booted(node) {
-                    self.outside_work.heard((node, self.seed), outside, &actor, epoch);
+                    let modules = Arc::clone(&self.modules);
+                    self.outside_work
+                        .heard((node, self.seed), (outside, &modules), &actor, epoch);
                 }
             }
             let mut asked = vec![];
