@@ -32,8 +32,8 @@ use temper_step::Planned;
 use temper_step::explore::{FollowOn, PendingRow, may_go_next};
 
 use super::{
-    CommitCause, CommitKey, CommitRecord, LogSoFar, MessageEnded, MessageOutcome, MoveMachine, MoveReply, MoveRequest,
-    Origin, Stored, kernel_request, seam_ms, wake_for_work,
+    CommitCause, CommitKey, CommitRecord, KernelCause, LogSoFar, MessageEnded, MessageOutcome, MoveMachine, MoveReply,
+    MoveRequest, Origin, Stored, kernel_request, seam_ms, wake_for_work,
 };
 use crate::dedup::{Settled, outcome_key};
 use crate::log::{Reader, put_bytes, put_text, read_value, write_value};
@@ -261,18 +261,25 @@ impl LogSoFar {
 
     /// The pending work as `may_go_next` reads it: in log order, each actor it goes to a lane of its own, and an intent
     /// a message from this actor to itself. A message that names no actor is in no lane, and waits to end unknown.
-    fn rows(&self, me: &str) -> Vec<PendingRow<&Pending>> {
-        let mut lanes = BTreeMap::from([(me, 0_u64)]);
+    fn rows(&self, me: Option<&str>) -> Vec<PendingRow<&Pending>> {
+        const MY_LANE: u64 = 0;
+        let mut lanes: BTreeMap<&str, u64> = me.map(|me| (me, MY_LANE)).into_iter().collect();
         let mut rows = Vec::new();
         for (place, one) in (0_u64..).zip(self.pending.values()) {
-            let to = if one.is_message() { one.receiver() } else { Some(me) };
-            let Some(to) = to else {
-                continue;
+            let lane = if one.is_message() {
+                let Some(to) = one.receiver() else {
+                    continue;
+                };
+                let next = u64::try_from(lanes.len()).unwrap_or(u64::MAX).saturating_add(1);
+                *lanes.entry(to).or_insert(next)
+            } else {
+                MY_LANE
             };
-            let next = u64::try_from(lanes.len()).unwrap_or(u64::MAX);
-            let lane = *lanes.entry(to).or_insert(next);
             rows.push(PendingRow {
-                follow_on: FollowOn::Queued { from: 0, to: lane },
+                follow_on: FollowOn::Queued {
+                    from: MY_LANE,
+                    to: lane,
+                },
                 position: place,
                 held: false,
                 journal_only: None,
@@ -313,7 +320,6 @@ impl MoveMachine {
         if log.pending.is_empty() {
             return Ok(());
         }
-        let me = self.named()?;
         let now_ms = ms_of(&log.commit_time(txn.now()))?;
         let unknown_after = message_ends_unknown_after().0;
         let mut past_its_bound = None;
@@ -329,11 +335,12 @@ impl MoveMachine {
             return if left { wake_for_work(now_ms, txn) } else { Ok(()) };
         }
         let intent = {
-            let rows = log.rows(&me);
+            let rows = log.rows(self.actor.as_deref());
             let allowed = may_go_next(&rows);
             let intent = allowed.iter().find(|row| !row.delivers.is_message());
             let intent = intent.map(|row| row.delivers.clone());
-            if intent.is_none() {
+            if intent.is_none() && !allowed.is_empty() {
+                let me = self.named()?;
                 for row in &allowed {
                     if let Some((to, body)) = row.delivers.copy_from(&me, now_ms)? {
                         txn.send(&to, row.delivers.position, body);
@@ -381,7 +388,7 @@ impl MoveMachine {
     }
 
     /// How a message ended, in the one commit that journals it with its cause and takes the path its sender declared
-    /// for that end. With no such path it is a row that says so and writes nothing.
+    /// for that end. With no such path it is a bookkeeping commit about the move that sent it, and writes nothing.
     fn end_message(
         &mut self,
         log: LogSoFar,
@@ -420,7 +427,9 @@ impl MoveMachine {
         stored.caused_by = Some(message.position);
         stored.message_outcome = Some(outcome);
         let request = kernel_request(message.trace_context.clone())?;
-        let cause = CommitCause::Move(Cause::Message);
+        let cause = CommitCause::Kernel(KernelCause::Move {
+            position: message.position,
+        });
         Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
         Ok(())
     }
@@ -485,7 +494,7 @@ impl MoveMachine {
         let me = self.named()?;
         let now_ms = ms_of(&log.commit_time(txn.now()))?;
         let next = {
-            let rows = log.rows(&me);
+            let rows = log.rows(Some(&me));
             let allowed = may_go_next(&rows);
             let next = allowed
                 .iter()

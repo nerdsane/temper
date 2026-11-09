@@ -165,6 +165,17 @@ fn app() -> App {
                 input: BTreeMap::new(),
             }],
         ),
+        action(
+            "Hold",
+            "Sink",
+            from(SINK),
+            vec![],
+            vec![FollowOn::Intent {
+                action: name("Jam"),
+                on: Target::This,
+                input: BTreeMap::new(),
+            }],
+        ),
         action("Note", "Sink", from(SINK), vec![], vec![]),
         action("Passed", "Sink", from(SINK), vec![], vec![]),
     ];
@@ -216,7 +227,7 @@ fn app() -> App {
 
 /// What the actors serve: this app's table, under this bundle and control position.
 #[derive(Debug)]
-struct RelayApp;
+pub struct RelayApp;
 impl MoveTable for RelayApp {
     fn table() -> TransitionTable {
         TransitionTable::new(app())
@@ -230,9 +241,9 @@ impl MoveTable for RelayApp {
 }
 
 /// The real machine serving that app, as a host makes one.
-type Relay = MachineFrom<RelayApp>;
+pub type Relay = MachineFrom<RelayApp>;
 
-fn stopped(sim: &Sim<Relay>, seed: u64, message: String) -> Failure {
+pub fn stopped(sim: &Sim<Relay>, seed: u64, message: String) -> Failure {
     Failure {
         seed,
         transition: sim.world().transition(),
@@ -242,7 +253,13 @@ fn stopped(sim: &Sim<Relay>, seed: u64, message: String) -> Failure {
 }
 
 /// A move a script needs, which must commit. Returns its position, read from its log.
-fn moved(sim: &mut Sim<Relay>, checks: &mut Watching, seed: u64, actor: &str, called: &str) -> Result<u64, Failure> {
+pub fn moved(
+    sim: &mut Sim<Relay>,
+    checks: &mut Watching,
+    seed: u64,
+    actor: &str,
+    called: &str,
+) -> Result<u64, Failure> {
     let key = checks.next_key();
     sim.send(1, actor, &move_of(called, actor, &key), checks)?;
     sim.drive(checks, |_| true, |_| false)?;
