@@ -12,7 +12,6 @@ use super::parcels::{
     faults_here, move_of, name, outcomes_of, receiver_of,
 };
 use crate::Ending;
-use std::collections::BTreeMap;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, Expr};
