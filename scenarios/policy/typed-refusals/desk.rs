@@ -4,7 +4,6 @@
 //! A ticket is an actor of its own. `Open` writes a note and an amount, which are what no refusal may ever hold. Staff
 //! may make every move and read every field, a reviewer may only `Hold`, anyone may `Visit` with the right number, and
 //! two forbids stand over them: `Purge` for every person, and `Cap` for staff past a line.
-use std::collections::BTreeMap;
 
 use temper_ir::kinds::action::{Action, Effect, Require, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, Expr};
@@ -204,7 +203,7 @@ fn app_under(statements: Vec<Statement>) -> App {
     let mut close = action("Close", from(&["Open", "Held"]), vec![], vec![to_status("Closed")]);
     close.guard = vec![Require {
         condition: compare(BinaryOp::Equal, own("amount"), number(0)),
-        sentence: Sentence(GUARD_SENTENCE.to_owned()),
+        sentence: Sentence(GUARD_SENTENCE.into()),
     }];
     let actions = vec![
         action(
@@ -237,7 +236,7 @@ fn app_under(statements: Vec<Statement>) -> App {
                 field("amount", Type::Int),
             ],
             status: name("status"),
-            status_sentences: BTreeMap::new(),
+            status_sentences: Default::default(),
             superstates: vec![],
             alternate_ids: vec![],
             parent: None,
@@ -245,7 +244,7 @@ fn app_under(statements: Vec<Statement>) -> App {
         actions,
         rules: vec![Rule {
             name: name(RULE),
-            sentence: Sentence(RULE_SENTENCE.to_owned()),
+            sentence: Sentence(RULE_SENTENCE.into()),
             form: RuleForm::SingleRecord {
                 record: name(TICKET),
                 holds: compare(BinaryOp::GreaterOrEqual, own("amount"), number(0)),
@@ -585,7 +584,7 @@ impl<T: MoveTable> Script<T> {
 
     /// A ticket Bob opens.
     pub fn opened(&mut self, ticket: &str, amount: i128) -> Result<(), Failure> {
-        let input = vec![("note", Value::Text(THE_NOTE.to_owned())), ("amount", int(amount))];
+        let input = vec![("note", Value::Text(THE_NOTE.into())), ("amount", int(amount))];
         self.applies(&person(BOB), "Open", ticket, input)
     }
 

@@ -58,3 +58,7 @@ scenario=door_says_failed_only_when_nothing_left seed=0 commit=c4b9f331f8f84508d
 Credentials in a `Location` go on to be read as a host.
 
 scenario=door_says_why_the_one_parse_refused seed=0 commit=c4b9f331f8f84508da02327cf463f6b8d9c05789 assertion=http://user:secret@api.declared.example/v1/x had to be refused for Credentials, and was refused at hop 1: NoParse(Port)
+
+These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
+
+scenario=door_reads_a_path_as_its_far_side_would seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=asking for a call was refused: NoKey

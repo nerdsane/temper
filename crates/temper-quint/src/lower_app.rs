@@ -27,6 +27,7 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, Sentence};
 use temper_ir::limits::{Bytes, Count, DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
+use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_quint_parser::{
     BinaryOperator, Expr, ExprKind, OperatorDefinition, QualifiedName, Qualifier, Span, Type, TypeKind,
@@ -481,7 +482,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     let name = self.lowering.wire(module, field.label.text, field.label.span)?;
                     fields.insert(name, self.ir_type(module, &field.field_type, held, below.child())?);
                 }
-                IrType::Record(fields)
+                IrType::Record(fields.into())
             }
             TypeKind::Application { constructor, arguments } => {
                 let mut given = Vec::new();
@@ -602,7 +603,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         payload,
                     );
                 }
-                Ok(IrType::Sum(made))
+                Ok(IrType::Sum(made.into()))
             }
         }
     }
@@ -647,7 +648,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             name,
             fields,
             status: self.lowering.wire(index, status, span)?,
-            status_sentences: BTreeMap::new(),
+            status_sentences: BTreeMap::new().into(),
             superstates: Vec::new(),
             alternate_ids: Vec::new(),
             parent: None,
@@ -700,7 +701,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let int_of = |value: i128| Int::from_i128(value);
         Ok(match (&expr.kind, ty) {
             (ExprKind::Boolean(value), IrType::Bool) => Value::Bool(*value),
-            (ExprKind::Text(text), IrType::Text) => Value::Text(text.text.to_string()),
+            (ExprKind::Text(text), IrType::Text) => Value::Text(text.text.to_string().into()),
             (ExprKind::Integer(_) | ExprKind::Negate(_), IrType::Int) => {
                 Value::Int(int_of(self.literal_int(module, expr)?))
             }
@@ -720,12 +721,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                 for each in arguments {
                     made.insert(self.literal_value(module, each, item, below.child())?);
                 }
-                Value::Set(made)
+                Value::Set(made.into())
             }
             (ExprKind::Call { operator, arguments }, IrType::Map(..))
                 if operator.last().text == "Map" && arguments.is_empty() =>
             {
-                Value::Map(BTreeMap::new())
+                Value::Map(BTreeMap::new().into())
             }
             (ExprKind::Record { spread: None, fields }, IrType::Record(declared)) => {
                 let mut made = BTreeMap::new();
@@ -739,7 +740,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         self.literal_value(module, &field.value, field_type, below.child())?,
                     );
                 }
-                Value::Record(made)
+                Value::Record(made.into())
             }
             (_, IrType::Sum(variants)) => {
                 let Some((label, payload)) = constructor_of(expr) else {
@@ -820,12 +821,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                 self.marked_field(index, record, field, span)?;
             }
             "FieldSays" => {
-                let says = Sentence(self.literal_text(index, payload, "says")?.to_string());
+                let says = Sentence((self.literal_text(index, payload, "says")?.to_string()).into());
                 let field = self.literal_text(index, payload, "field")?;
                 self.marked_field(index, record, field, span)?.sentence = Some(says);
             }
             "StatusSays" => {
-                let says = Sentence(self.literal_text(index, payload, "says")?.to_string());
+                let says = Sentence((self.literal_text(index, payload, "says")?.to_string()).into());
                 let status = self.field_wire(index, payload, "status")?;
                 record.status_sentences.insert(status, says);
             }
@@ -1092,7 +1093,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                     Some(("MoveSays", Some(payload)))
                         if field_of(payload, "move").and_then(text_of) == Some(one.name) =>
                     {
-                        sentence = Some(Sentence(self.literal_text(index, payload, "says")?.to_string()));
+                        sentence = Some(Sentence(
+                            (self.literal_text(index, payload, "says")?.to_string()).into(),
+                        ));
                     }
                     Some(_) | None => {}
                 }
@@ -1134,7 +1137,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let IrType::Record(fields) = lowered else {
             return Ok(InputSchema { keys });
         };
-        for (name, key_type) in fields {
+        for (name, key_type) in by_name(fields) {
             let source = self.source_of_key(index, module, one.name, name.as_str())?;
             keys.push(InputKey {
                 name,
@@ -1205,7 +1208,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         };
         match (form, &inner.kind) {
             ("SpecInt", _) => Ok(Value::Int(Int::from_i128(self.literal_int(index, inner)?))),
-            ("SpecText", ExprKind::Text(text)) => Ok(Value::Text(text.text.to_string())),
+            ("SpecText", ExprKind::Text(text)) => Ok(Value::Text(text.text.to_string().into())),
             ("SpecBool", ExprKind::Boolean(value)) => Ok(Value::Bool(*value)),
             _ => self.not_literal(index, held.span, form),
         }
@@ -1275,7 +1278,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             let condition = self.lowering.lower_value(module, condition, env, below.child())?;
             out.push(Require {
                 condition: condition.expr,
-                sentence: Sentence(sentence.to_string()),
+                sentence: Sentence(sentence.to_string().into()),
             });
             return Ok(());
         }
@@ -1671,7 +1674,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 FollowOn::Intent {
                     action,
                     on: Target::This,
-                    input,
+                    input: input.into(),
                 }
             }
             "IntentOnChild" => {
@@ -1689,7 +1692,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 FollowOn::Intent {
                     action,
                     on: Target::Child { record, id: id.expr },
-                    input,
+                    input: input.into(),
                 }
             }
             "SendToRecord" => {
@@ -1700,7 +1703,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 FollowOn::Message {
                     action,
                     to: to.expr,
-                    input,
+                    input: input.into(),
                     paths,
                 }
             }
@@ -1717,7 +1720,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     alias,
                     action,
                     foreign_id,
-                    input,
+                    input: input.into(),
                     paths,
                 })
             }
@@ -1730,7 +1733,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                     below.child(),
                 )?;
                 self.armed.push((timer.clone(), action, module, expr.span));
-                FollowOn::ArmTimer { timer, input }
+                FollowOn::ArmTimer {
+                    timer,
+                    input: input.into(),
+                }
             }
             "CancelTimer" => {
                 let Some(timer) = text_of(payload) else {
@@ -1990,7 +1996,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .map_err(|reached| self.lowering.limit_at(index, span, reached))?;
         let sentence_of = |reading: &Self, expr: &'a Expr<'a>| -> Result<Sentence, Refusal> {
             match text_of(expr) {
-                Some(text) => Ok(Sentence(text.to_string())),
+                Some(text) => Ok(Sentence(text.to_string().into())),
                 None => reading.lowering.refuse(index, expr.span, Reason::SentenceNotLiteral),
             }
         };
@@ -2204,7 +2210,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.lowering.used.insert((index, definition.name.last().text));
         Ok(Rule {
             name,
-            sentence: Sentence(sentence.to_string()),
+            sentence: Sentence(sentence.to_string().into()),
             form: RuleForm::Step {
                 record,
                 holds: every_record,
@@ -2252,8 +2258,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                     TimerWhen::Wait { after }
                 }
                 ("CronAt", Some(cron)) => TimerWhen::Cron {
-                    schedule: self.literal_text(index, cron, "schedule")?.to_string(),
-                    zone: self.literal_text(index, cron, "zone")?.to_string(),
+                    schedule: (self.literal_text(index, cron, "schedule")?.to_string()).into(),
+                    zone: (self.literal_text(index, cron, "zone")?.to_string()).into(),
                 },
                 _ => return self.not_literal(index, when.span, form),
             };
@@ -2351,7 +2357,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         .lowering
                         .refuse_named(index, input.span, Reason::TypeNotInTheIr, shape);
                 };
-                let keys = fields
+                let keys = by_name(fields)
                     .into_iter()
                     .map(|(name, ty)| PublishedKey {
                         personal: personal.contains(&name),
@@ -2361,9 +2367,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .collect();
                 inputs.push(PublishedInput { action, keys });
             }
+            let app = self.literal_text(index, item, "app")?;
+            let Ok(app_id) = OpaqueId::parse(app) else {
+                return self.lowering.refuse_named(index, item.span, Reason::NotAName, app);
+            };
             made.push(Import {
                 alias: self.literal_name(index, item, "alias")?,
-                app_id: OpaqueId::new(self.literal_text(index, item, "app")?.to_string()),
+                app_id,
                 contract: PinnedContract { inputs },
             });
         }
@@ -2396,7 +2406,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             made.push(match form {
                 "RouteDoor" => Door::Route(Route {
                     name: self.literal_name(index, payload, "name")?,
-                    path: self.literal_text(index, payload, "path")?.to_string(),
+                    path: (self.literal_text(index, payload, "path")?.to_string()).into(),
                     verifier: Verifier {
                         name: self.literal_name(index, payload, "verifier")?,
                         key: self.literal_name(index, payload, "key")?,
@@ -2478,11 +2488,11 @@ impl<'p, 'a> Reading<'p, 'a> {
         let place = self.literal_field(index, payload, "place")?;
         match constructor_of(place) {
             Some(("InHeader", Some(inner))) => match text_of(inner) {
-                Some(text) => Ok(KeyPlace::Header(text.to_string())),
+                Some(text) => Ok(KeyPlace::Header(text.to_string().into())),
                 None => self.not_literal(index, inner.span, "place"),
             },
             Some(("InQuery", Some(inner))) => match text_of(inner) {
-                Some(text) => Ok(KeyPlace::QueryParameter(text.to_string())),
+                Some(text) => Ok(KeyPlace::QueryParameter(text.to_string().into())),
                 None => self.not_literal(index, inner.span, "place"),
             },
             _ => self.not_literal(index, place.span, "place"),
@@ -2496,7 +2506,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         };
         let status_query = match self.literal_option(index, payload, "status_query")? {
             Some(inner) => match text_of(inner) {
-                Some(path) => Some(StatusQuery { path: path.to_string() }),
+                Some(path) => Some(StatusQuery {
+                    path: path.to_string().into(),
+                }),
                 None => return self.not_literal(index, inner.span, "status_query"),
             },
             None => None,
@@ -2542,9 +2554,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                 };
                 Ok(Reach::Endpoint(Endpoint {
                     scheme,
-                    host: self.literal_text(index, payload, "host")?.to_string(),
+                    host: (self.literal_text(index, payload, "host")?.to_string()).into(),
                     port,
-                    path_prefix: self.literal_text(index, payload, "path_prefix")?.to_string(),
+                    path_prefix: (self.literal_text(index, payload, "path_prefix")?.to_string()).into(),
                     streamed,
                 }))
             }
@@ -2716,7 +2728,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             made.push(Converter {
                 record,
                 from_version: self.literal_hash(index, item, "from_version")?,
-                fields: lowered,
+                fields: lowered.into(),
             });
         }
         Ok(made)
@@ -2987,4 +2999,12 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         Ok(made)
     }
+}
+
+/// A record type's fields in the order of their names, where a list holds them: a sorted map keeps the order of
+/// their forms, which is no order a spec says anything about.
+fn by_name(fields: SortedMap<Name, IrType>) -> Vec<(Name, IrType)> {
+    let mut entries = fields.into_entries();
+    entries.sort_by(|one, two| one.0.cmp(&two.0));
+    entries
 }

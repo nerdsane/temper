@@ -156,11 +156,16 @@ const PROBE_HEAD: &str = "#![allow(unused)]\nuse temper_ir::ids::{ActionName, Ke
     fn probe(name: ActionName, other: ActionName, event: KernelEvent, text: &str) {\n";
 /// What must compile, so a refusal above is about the rule and not about a name that moved.
 const MUST_COMPILE: &str = "let _ = ActionName::parse(text.as_bytes()); let _ = name.to_string(); let _ = name == other; \
-    let _ = event == KernelEvent::Deleted; let _ = temper_ir::encoding::to_ir_bytes(&name);";
+    let _ = event == KernelEvent::Deleted; let _ = temper_ir::encoding::value_to_ir_bytes(&name, temper_ir::limits::DepthLeft::of(temper_ir::limits::RECURSION), temper_ir::limits::DepthLeft::of(temper_ir::limits::RECURSION));";
 /// What must hold when it runs.
 const RUNS: &str = r#"
-use temper_ir::encoding::{Canonical, from_ir_bytes, to_ir_bytes};
+use temper_ir::encoding::{Canonical, from_ir_bytes, value_to_ir_bytes};
 use temper_ir::ids::{ActionName, KernelEvent};
+use temper_ir::limits::{DepthLeft, RECURSION};
+
+fn depth() -> DepthLeft {
+    DepthLeft::of(RECURSION)
+}
 
 fn main() {
     let mut failed = false;
@@ -197,13 +202,16 @@ fn main() {
     }
     match name("approve") {
         Some(found) => {
-            let bytes = to_ir_bytes(&found);
-            if from_ir_bytes::<ActionName>(bytes.as_slice()).ok().as_ref() != Some(&found) {
+            let Ok(bytes) = value_to_ir_bytes(&found, depth(), depth()) else {
+                println!("a name has no form");
+                std::process::exit(1);
+            };
+            if from_ir_bytes::<ActionName>(bytes.as_slice(), depth()).ok().as_ref() != Some(&found) {
                 println!("a name does not come back through its encoder");
                 failed = true;
             }
             // The tag of a kernel event is not any name's form, and the other way round.
-            if from_ir_bytes::<KernelEvent>(bytes.as_slice()).is_ok() {
+            if from_ir_bytes::<KernelEvent>(bytes.as_slice(), depth()).is_ok() {
                 println!("a name's encoding decodes as a kernel event");
                 failed = true;
             }
@@ -211,8 +219,8 @@ fn main() {
         None => failed = true,
     }
     let mut event_form = Vec::new();
-    KernelEvent::Deleted.encode(&mut event_form);
-    if ActionName::decode(&event_form, 0).is_ok() {
+    let _ = KernelEvent::Deleted.encode(&mut event_form, depth());
+    if ActionName::decode(&event_form, 0, depth()).is_ok() {
         println!("a kernel event's encoding decodes as a name");
         failed = true;
     }

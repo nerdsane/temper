@@ -61,7 +61,7 @@ fn script(run: &mut Run) -> Result<(), Failure> {
             "Post",
             ACCOUNT,
             "post",
-            vec![("amount", int(4)), ("part", Value::Text("p".to_owned()))],
+            vec![("amount", int(4)), ("part", Value::Text("p".into()))],
         ),
     )?;
     let last = run.moved(1, &move_of("Deposit", ACCOUNT, "deposit", vec![("amount", int(3))]))?;

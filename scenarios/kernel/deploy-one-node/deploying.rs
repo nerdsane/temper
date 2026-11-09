@@ -92,7 +92,7 @@ fn field(called: &str, ty: Type, initial: Option<Value>) -> Field {
 }
 
 fn text(value: &str) -> Value {
-    Value::Text(value.to_owned())
+    Value::Text(value.into())
 }
 
 fn set(called: &str, value: Expr) -> Effect {
@@ -143,7 +143,7 @@ pub fn app(bundle: &str) -> App {
             name: name("Order"),
             fields: vec![field("status", open, None), field("served_by", Type::Text, None)],
             status: name("status"),
-            status_sentences: BTreeMap::new(),
+            status_sentences: Default::default(),
             superstates: vec![],
             alternate_ids: vec![],
             parent: None,

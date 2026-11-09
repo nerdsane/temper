@@ -76,7 +76,7 @@ fn id(text: &str) -> OpaqueId {
 }
 
 fn literal(value: &str) -> Expr {
-    Expr::Literal(Value::Text(value.to_owned()))
+    Expr::Literal(Value::Text(value.into()))
 }
 
 fn field(called: &str, ty: Type) -> Field {
@@ -96,13 +96,13 @@ fn field(called: &str, ty: Type) -> Field {
 
 fn record_type(called: &str, parent: Option<&str>, more: Vec<Field>) -> Record {
     let live: BTreeMap<Name, Option<Type>> = [(name(LIVE), None)].into();
-    let mut fields = vec![field(STATUS, Type::Sum(live))];
+    let mut fields = vec![field(STATUS, Type::Sum(live.into()))];
     fields.extend(more);
     Record {
         name: name(called),
         fields,
         status: name(STATUS),
-        status_sentences: BTreeMap::new(),
+        status_sentences: Default::default(),
         superstates: vec![],
         alternate_ids: vec![],
         parent: parent.map(name),
@@ -299,12 +299,12 @@ pub fn open(order: &str) -> Vec<u8> {
 
 /// A new title, under a key of its own.
 pub fn rename(order: &str, key: &str, title: &str) -> Vec<u8> {
-    a_move(RENAME, order, key, vec![(TITLE, Value::Text(title.to_owned()))])
+    a_move(RENAME, order, key, vec![(TITLE, Value::Text(title.into()))])
 }
 
 /// A move whose input goes nowhere.
 pub fn note(order: &str, key: &str) -> Vec<u8> {
-    a_move(NOTE, order, key, vec![(MEMO, Value::Text(AN_INPUT.to_owned()))])
+    a_move(NOTE, order, key, vec![(MEMO, Value::Text(AN_INPUT.into()))])
 }
 
 pub fn add_the_line(order: &str) -> Vec<u8> {

@@ -76,7 +76,7 @@ pub fn write(action: &str, order: &str, value: i128) -> Vec<u8> {
 
 /// A `Note` with this text.
 pub fn note(order: &str, value: i128, text: &str) -> Vec<u8> {
-    let text = ("text", Value::Text(text.to_owned()));
+    let text = ("text", Value::Text(text.into()));
     write_as(the_agent(), "Note", order, value, vec![text])
 }
 

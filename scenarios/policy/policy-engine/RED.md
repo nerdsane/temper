@@ -32,3 +32,9 @@ Each of these at a commit that takes its behaviour out: the approver's grant mak
 scenario=a_grant_gives_only_what_it_names seed=1 commit=93dd88210789735ce792dd5d42590dce3357a020 assertion=transition 644: desk-0 on node 1: ByOwners by apra is in its log at 9, and nothing that policy lets through asked it
 scenario=a_request_is_weighed_before_it_is_read seed=1 commit=93dd88210789735ce792dd5d42590dce3357a020 assertion=transition 168: a move that must end as EngineError answered Applied { position: 3 }
 scenario=a_fire_is_decided_under_every_fault seed=1 commit=93dd88210789735ce792dd5d42590dce3357a020 assertion=transition 256: note-stamped on node 2: NoteStamp by alice is in its log at 2, and nothing that policy lets through asked it
+
+These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
+
+scenario=a_condition_with_no_form_is_never_dropped seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: alice moving GaugeOpen on g0 must end as Applied, and it answered Refused { reason: NoKey }
+scenario=a_request_is_weighed_before_it_is_read seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: a move that must end as Applied answered Refused { reason: NoKey }
+scenario=one_action_has_one_spelling seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: alice moving NoteOpen on note-n0 must end as Applied, and it answered Refused { reason: NoKey }

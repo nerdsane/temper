@@ -32,6 +32,7 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, KINDS, Kind};
 use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputSchema, InputSource, ServerSource};
+use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, Type};
 use temper_step::interpret::connective_parts;
 
@@ -1023,7 +1024,12 @@ fn check_target<'a>(app: &'a App, action: &Action, on: &Target, site: &Site<'_>)
     }
 }
 
-fn check_spawn(app: &App, action: &Action, spawned: &Name, fields: &BTreeMap<Name, Expr>) -> Result<(), LoaderRefusal> {
+fn check_spawn(
+    app: &App,
+    action: &Action,
+    spawned: &Name,
+    fields: &SortedMap<Name, Expr>,
+) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
     let Some(record) = app.record(spawned) else {
         return refuse(kind, &action.name, Problem::Undeclared(spawned.clone()));
@@ -1171,7 +1177,7 @@ fn check_action_input(
     app: &App,
     action: &Action,
     target: &Name,
-    input: &BTreeMap<Name, Expr>,
+    input: &SortedMap<Name, Expr>,
 ) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
     let Some(declared) = app.action(target) else {

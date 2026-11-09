@@ -9,7 +9,6 @@ use super::world::{
     the_platform, with_faults,
 };
 use crate::Ending;
-use std::collections::BTreeMap;
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::values::Value;
 use temper_kernel::caller::CallerDoor;
@@ -34,7 +33,7 @@ fn off_the_curve(key: &Value) -> Value {
     let Value::Record(parts) = key else {
         return key.clone();
     };
-    let mut parts: BTreeMap<_, _> = parts.clone();
+    let mut parts = parts.clone();
     parts.insert(name("y"), text(&"1".repeat(64)));
     Value::Record(parts)
 }
