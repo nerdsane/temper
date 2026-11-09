@@ -8,6 +8,8 @@
 # no source makes.
 # covers = ["C-15"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/module-host", "tools/module-compile", "scenarios", "crate:temper-ir", "crate:temper-kernel", "crate:temper-policy", "crate:temper-wasm", ".cargo"]
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT

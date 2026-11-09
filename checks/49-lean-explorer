@@ -7,6 +7,8 @@
 # Exit 1 means a proof or a planted bug failed, and exit 2 means this could not run.
 # covers = ["C-12"]
 # route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["proofs/lean/explorer", "version:git", "outside:/home/user/opt/lean-4.34.0-linux"]
 set -uo pipefail
 
 # A workspace keeps Lean under ~/opt, beside its other tools, and the laptop where it first landed.
