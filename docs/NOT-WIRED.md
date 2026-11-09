@@ -136,7 +136,7 @@ Delivery is on the real path: a commit's intents and messages go from the log, t
 | The wake timer does not count in a commit's `next_due` (S-WORK-01): commit-core's and the timers' scenarios hold `next_due` to the soonest arming | those scenarios, then one line in `LogSoFar::next_due` | pending-work | no |
 | A message's receiver is the actor its id names, so a message reaches a child of another actor's group only when the child's id is its actor's name | entity groups' addressing | none names it; the nearest is read-door | no |
 | `G-CP` compares a copy with the control position the machine was built with, and drops what is ahead of it for the sender's next copy. Nothing takes up the later position | what serves an admitted bundle | deploy-one-node | yes |
-| `ToOtherApp`, `OutsideCall`, `ModuleCall` and `Grant` follow-ons wait in their commit, delivered by nothing here | S-WORK-06, S-WORK-07, S-MODULE-11, S-POLICY-03 | other-apps, outside-effects, modules, grants | yes; yes; no; no |
+| `ToOtherApp`, `ModuleCall` and `Grant` follow-ons wait in their commit, delivered by nothing here. An `OutsideCall` goes by `effects`, on the same wake-up | S-WORK-06, S-MODULE-11, S-POLICY-03 | other-apps, modules, grants | yes; no; no |
 | An outcome's path takes no input, since `OutcomePaths` names only an action. Its values come to the record through a later read | a path's form with the message's result | none names it; the nearest is S-MODULE-06's handlers | no |
 | No row is ever held: a quarantined record's work goes like any other (S-EVOLVE-15) | quarantine | quarantine | no |
 

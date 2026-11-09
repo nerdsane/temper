@@ -1197,6 +1197,8 @@ struct LogSoFar {
     grants: Vec<ClaimId>,
     /// Its intents and messages that have not ended, by their commit's position and their step, so in log order.
     pending: BTreeMap<(u64, u64), Pending>,
+    /// The first record it wrote, whose id names this actor (section 0): a group's parent comes before its children.
+    own_name: Option<OpaqueId>,
     /// The effects its commits asked that have no outcome yet (S-WORK-07).
     effects: EffectsSoFar,
     /// When the actor wakes behind those, if any waits.
@@ -1586,8 +1588,8 @@ pub struct MoveMachine {
     bundle_of: Option<BundleOf>,
     /// What this holder's start read through the read door came to.
     read_at_start: Result<ReadAnswer, StartFailure>,
-    /// This actor's bare name, which another actor's `send` reaches it by, from the scope its start was told. An actor
-    /// in no app's scope has none, and neither has a machine with no host behind it.
+    /// This actor's bare name, from the scope its start was told, which a claim or a grant has to name. An actor in no
+    /// app's scope has none, and neither has a machine with no host behind it.
     own_name: Option<String>,
 }
 

@@ -149,7 +149,17 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** in the commit that adds this entry. It reads `Principal::person()`, as the step does.
 
-## 33. A claim that reached another actor ran there
+## 33. How long ago something was read below zero in a policy statement
+
+- **Scenario:** `a_condition_decides_what_it_says` seeds 1 and 2. An audit of the policy engine found the same bug by a scratch scenario.
+- **Found at:** bcd9c2d2, in the second round of wrong changes in `docs/DST-STRENGTH.md`.
+- **Wrong:** `crates/temper-step/src/interpret/cedar_form.rs` gave a time between two times Cedar's subtraction. The step and the library read the count between them whichever comes first, so `between(this.created, now)` was the time since in a guard and that time below zero in a statement. A permit on it never held. A forbid on it never fired, which lets a caller past policy.
+- **Shown:** on seed 1, `alice moving SinceMade on d0 must end as Applied, and it answered Refused { reason: PolicyRefused }`. The audit's scratch scenario showed the forbid: a move it should have stopped in its log.
+- **Why nothing caught it:** `checks/49-policy-typed`'s one case of it compares two equal times, so the answer is zero either way.
+- **Where:** our code.
+- **Fixed:** in the commit that adds this entry. Cedar reads the later less the earlier.
+
+## 40. A claim that reached another actor ran there
 
 - **Scenario:** `each_value_stays_with_one_record_under_faults`, seeds 782, 799, 813, 839 and 848, among 14 of 1000.
 - **Found at:** 3f671143.
@@ -157,7 +167,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `MoveMachine::handle`.
 - **Fixed:** 80be6785, where each runs only on the actor it names.
 
-## 34. After the faults, some actors stay unreachable with a node lost for good
+## 41. After the faults, some actors stay unreachable with a node lost for good
 
 - **Scenario:** `each_value_stays_with_one_record_under_faults` with its reads retried across nodes, as written in that unit's issue to its scenario writer, seeds 94 and 119 of 300.
 - **Found at:** bca5a991, on a scratch copy of the scenario.
