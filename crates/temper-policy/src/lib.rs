@@ -471,20 +471,24 @@ fn reached(
 ) -> Result<Reached, Undecided> {
     let known = |uid| cedar::EntityUIDEntry::known(uid, None);
     let request = cedar::Request::new_unchecked(known(principal), known(action), known(resource), Some(context));
-    // Cedar's `is_authorized` is this, with the statements that decided put in a set in hash order. Nothing here is
-    // unknown, so nothing is left to decide, and what could be left is never a permit (S-AUTH-11).
-    let response = Authorizer::new().is_authorized_core(request, &compiled.set, entities);
-    if let Some(AuthorizationError::PolicyEvaluationError { id, .. }) = response.errors.first() {
+    let authorizer = Authorizer::new();
+    let response = authorizer.is_authorized(request.clone(), &compiled.set, entities);
+    if let Some(AuthorizationError::PolicyEvaluationError { id, .. }) = response.diagnostics.errors.first() {
         return Err(Undecided::Evaluation(id.clone()));
     }
-    Ok(match response.decision() {
-        Some(Decision::Allow) => Reached {
+    Ok(match response.decision {
+        Decision::Allow => Reached {
             allowed: true,
             forbids: Vec::new(),
         },
-        Some(Decision::Deny) | None => {
-            let holds_a_permit = !response.satisfied_permits.is_empty();
-            let by_name: BTreeSet<String> = response
+        // Which statements decided it, as what that answer is made from says: its own set of them reads in hash order.
+        Decision::Deny => {
+            let core = authorizer.is_authorized_core(request, &compiled.set, entities);
+            // Read through Cedar's own iterator, so no hash map is walked here and no order of one is relied on.
+            let holds_a_permit = core
+                .definitely_satisfied()
+                .any(|statement| statement.effect() == cedar::Effect::Permit);
+            let by_name: BTreeSet<String> = core
                 .must_be_determining()
                 .map(|statement| statement.id().to_string())
                 .collect();
