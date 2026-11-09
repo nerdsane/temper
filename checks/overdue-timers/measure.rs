@@ -55,16 +55,18 @@ const FIRST_RATE: u64 = 8;
 /// #122's canary, for actors in memory.
 const LOADED_P50_MS: u64 = 5_000;
 const LOADED_P90_MS: u64 = 9_000;
-/// Each of these is set from a first measurement on seed `SEED`, a little rounded up.
+/// Each of these is the first measurement on seed `SEED`, of 9 November, a little rounded up: the largest on time on an
+/// actor in memory, 3.5 s; on time on one a scan wakes, 15.4, 36.4 and 48.5 s; a backlog from its due time, with the nodes
+/// back 300 s after it, 631.5, 982.6 and 1,059.8 s; other moves through it, 0.9 and 1 s.
 const LOADED_MOST_MS: u64 = 5_000;
 const UNLOADED_P50_MS: u64 = 20_000;
 const UNLOADED_P90_MS: u64 = 45_000;
 const UNLOADED_MOST_MS: u64 = 60_000;
-const BACKLOG_P50_MS: u64 = 1_000_000;
-const BACKLOG_P90_MS: u64 = 1_500_000;
-const BACKLOG_MOST_MS: u64 = 2_000_000;
-const MOVES_P99_MS: u64 = 5_000;
-const MOVES_MOST_MS: u64 = 10_000;
+const BACKLOG_P50_MS: u64 = 700_000;
+const BACKLOG_P90_MS: u64 = 1_100_000;
+const BACKLOG_MOST_MS: u64 = 1_200_000;
+const MOVES_P99_MS: u64 = 1_200;
+const MOVES_MOST_MS: u64 = 1_500;
 
 // ---- The fixture ----
 
