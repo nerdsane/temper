@@ -23,8 +23,8 @@ scenario=each_value_stays_with_one_record_under_faults seed=1 commit=615d9063e38
 
 Each waits on something not on the machine's path, and goes in `docs/NOT-WIRED.md` with the build:
 
-- The conflict names the holder "when the caller may read it". Every caller of this app may, since no read decision reaches the machine (S-READ-01), so withholding the name is untested, and until the door decides it the machine's answer names the record to anyone.
+- The conflict names the holder "when the caller may read it". The task asks the holder under the caller's read door, and every caller of this app may read, so withholding the name is untested.
 - A value sealed under an erased user's key no longer counts as held (S-LOG-08). Here only: a registry actor's rows and every actor's name hold no personal value in the clear.
 - A value stays held for good if its release message ends unknown unapplied, which takes a message's whole bound.
-- Each attempt of a re-run move is authorized afresh, since no policy reaches the machine.
+- Each attempt of a re-run move is authorized afresh, by the one `decide`, and this app runs under no policy door.
 - The typed conflict for an id stays `RecordExists` and `ChildExists`, as the scenarios of other units already match them. `RecordExists` names no record, since the caller gave the id, and `ChildExists` names the type.

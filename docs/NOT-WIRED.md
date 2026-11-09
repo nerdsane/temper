@@ -136,8 +136,7 @@ A registry actor holds each value, a move commits only while holding its claim, 
 
 | What is thin | What it waits for | Unit | Route |
 |---|---|---|---|
-| A conflict names the holder to any caller, since no read decision reaches the machine (S-READ-01), and it names the holder's actor, which is the record's id only for a root | the read door | read-door | no |
-| Each attempt of a re-run move is not authorized afresh, since no policy reaches the machine | the door | policy-engine, authorized-door | yes |
+| A conflict names the holder's actor, under the caller's own read door, so a value a child of a group holds is named by no one, since its id is not its actor's | child ids at the door, with S-IR-02's form | first-path | yes |
 | A slot is a plain digest of the value, not a keyed digest under the app's data key, so whoever reads a registry row can test a guess. A value sealed under an erased user's key still counts as held (S-LOG-08) | the app's data key reaching the machine, then erasure | log-schema-and-key-table, erasure | yes; no |
 | A move the kernel makes on its own that would give a value has no task to claim for it, so it commits its refusal, `NeedsClaims`. Nothing at admission refuses such an action | a rule at admission, or a task for kernel moves | none names it; the nearest is S-WORK-09's | no |
 | An If-Match or a pin is read at a write's first ask only, since `GrantedMove` holds a plain `MoveRequest` | conditional writes at the door | read-door | no |

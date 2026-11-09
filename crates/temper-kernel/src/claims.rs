@@ -37,6 +37,7 @@ use crate::commit::{
     ClaimId, CommitKey, CommitRecord, MoveReply, MoveRequest, NeededClaim, RefusedFor, Slot, WrittenRecord,
 };
 use crate::log::{Reader, put_bytes, put_count, put_text, write_value};
+use crate::outcome::{CallEnded, ReadOutcome, ReadRequest, read_outcome};
 
 /// The bare name of the registry actor its app, record type and key name. The app is what the name sits under, and
 /// no value is in it, since a value may be personal.
@@ -582,6 +583,7 @@ impl ClaimsSoFar {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct KeyedValue {
     pub(crate) holder: String,
+    pub(crate) record: Name,
     pub(crate) key: Name,
     pub(crate) slot: Slot,
 }
@@ -621,7 +623,7 @@ pub(crate) fn give_up_message(given: &KeyedValue) -> Result<Planned<Value>, Mach
     Ok(Planned::Message {
         action: Name::parse(KERNEL_COMMIT_ACTION)?,
         to: Value::Id {
-            record: given.key.clone(),
+            record: given.record.clone(),
             id: OpaqueId::new(given.holder.clone()),
         },
         input: BTreeMap::from([(Name::parse(GIVEN_UP_SLOT)?, Value::Text(slot))]),
@@ -675,6 +677,7 @@ pub(crate) fn key_changes(
             }
             let value = |slot| KeyedValue {
                 holder: registry_actor(&one.record, &alternate.name),
+                record: one.record.clone(),
                 key: alternate.name.clone(),
                 slot,
             };
@@ -720,7 +723,10 @@ enum Asked {
     Commit,
     /// The actor again, having heard its value is taken: `GotClaim`'s last look, so a repeat of a write that has
     /// committed by now hears its first receipt and never a conflict with itself (S-2(f)).
-    Confirming { key: Name, by: String },
+    Confirming { record: Name, key: Name, by: String },
+    /// The actor that holds the value, under the caller's own read door: a conflict names the record holding it only
+    /// when the caller may read it (S-READ-01).
+    Naming { key: Name, by: String },
 }
 
 /// The node-local task of one move that may need claims, as a pure step. A shell moves its bytes, so it dies with
@@ -820,11 +826,11 @@ impl ClaimedMove {
             // Another attempt's answer, about the slot when it was sent, says nothing to this one.
             ClaimAnswer::Taken { attempt, .. } if attempt != self.attempt => self.ask_holder(at),
             ClaimAnswer::Taken { by, .. } => {
-                let key = self.named.get(at).map(|one| one.key.clone());
-                let Some(key) = key else {
+                let Some(one) = self.named.get(at) else {
                     return Err(MachineError(format!("an answer for no claim the task named, at {at}")));
                 };
-                self.ask_actor(Asked::Confirming { key, by }, 0)
+                let (record, key) = (one.record.clone(), one.key.clone());
+                self.ask_actor(Asked::Confirming { record, key, by }, 0)
             }
             // The claim is gone, and its abandon moved the position, so the step runs again.
             ClaimAnswer::Released => self.ask_actor(Asked::Actor, 0),
@@ -838,30 +844,49 @@ impl ClaimedMove {
         match self.asked.clone() {
             Asked::Actor | Asked::Commit => self.heard_move(MoveReply::from_bytes(reply)?),
             Asked::Holder(at) => self.heard_claim(at, ClaimAnswer::from_bytes(reply)?),
-            Asked::Confirming { key, by } => {
+            Asked::Confirming { record, key, by } => {
                 let reply = MoveReply::from_bytes(reply)?;
-                let needs_claims = matches!(
+                if !matches!(
                     reply,
                     MoveReply::Refused {
                         reason: RefusedFor::NeedsClaims { .. }
                     }
-                );
-                Ok(TaskStep::Answer(if needs_claims {
-                    MoveReply::Refused {
-                        reason: RefusedFor::KeyHeld {
-                            key,
-                            by: Some(OpaqueId::new(by)),
-                        },
-                    }
-                } else {
-                    reply
-                }))
+                ) {
+                    return Ok(TaskStep::Answer(reply));
+                }
+                let read = ReadRequest {
+                    record,
+                    id: OpaqueId::new(by.clone()),
+                    principal: self.request.principal.clone(),
+                };
+                let step = TaskStep::Ask {
+                    actor: by.clone(),
+                    body: read.to_bytes()?,
+                    after_ms: 0,
+                };
+                self.asked = Asked::Naming { key, by };
+                Ok(step)
+            }
+            Asked::Naming { key, by } => {
+                let may_read = matches!(read_outcome(&by, CallEnded::Replied(reply)), ReadOutcome::Found { .. });
+                Ok(held(key, may_read.then(|| OpaqueId::new(by))))
             }
         }
     }
 
-    /// What it last asked was not answered, and may have run.
-    pub const fn not_heard(&mut self) -> TaskStep {
-        TaskStep::NoAnswer
+    /// What it last asked was not answered, and may have run. Only the move's own asks leave its end unknown: with the
+    /// conflict known and only who may be named missing, it names no one.
+    pub fn not_heard(&mut self) -> TaskStep {
+        match &self.asked {
+            Asked::Naming { key, .. } => held(key.clone(), None),
+            Asked::Actor | Asked::Holder(_) | Asked::Commit | Asked::Confirming { .. } => TaskStep::NoAnswer,
+        }
     }
+}
+
+/// The typed conflict: another record holds this value of this key, and every record is untouched.
+fn held(key: Name, by: Option<OpaqueId>) -> TaskStep {
+    TaskStep::Answer(MoveReply::Refused {
+        reason: RefusedFor::KeyHeld { key, by },
+    })
 }

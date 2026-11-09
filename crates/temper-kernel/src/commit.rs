@@ -350,7 +350,8 @@ pub struct Slot(pub Vec<u8>);
 pub struct NeededClaim {
     pub claim: ClaimId,
     pub holder: String,
-    /// The unique key it is a value of, which a conflict names.
+    /// The record type and unique key it is a value of, which a conflict names.
+    pub record: Name,
     pub key: Name,
     pub slot: Slot,
 }
@@ -483,6 +484,7 @@ impl RefusedFor {
                 for one in claims {
                     put_text(&one.claim.0, out);
                     put_text(&one.holder, out);
+                    put_text(one.record.as_str(), out);
                     put_text(one.key.as_str(), out);
                     put_bytes(&one.slot.0, out);
                 }
@@ -546,6 +548,7 @@ impl RefusedFor {
                     claims.push(NeededClaim {
                         claim: ClaimId(reader.text()?),
                         holder: reader.text()?,
+                        record: reader.name()?,
                         key: reader.name()?,
                         slot: Slot(reader.bytes()?),
                     });
@@ -1811,6 +1814,7 @@ impl MoveMachine {
                     position,
                 }),
                 holder: given.holder.clone(),
+                record: given.record.clone(),
                 key: given.key.clone(),
                 slot: given.slot.clone(),
             })
