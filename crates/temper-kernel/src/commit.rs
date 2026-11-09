@@ -1251,10 +1251,6 @@ impl MoveMachine {
                 }
                 let written = written_records(&moved)?;
                 stored.holding_move(moved, written, log.next_due());
-                // Taken out on purpose, to see a scenario fail: a fire's follow-ons stay out of its row.
-                if fired.is_some() {
-                    stored.follow_ons = Vec::new();
-                }
             }
         }
         let reply = Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
