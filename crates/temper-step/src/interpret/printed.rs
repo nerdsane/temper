@@ -5,9 +5,9 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::kinds::expr::{Context, Expr};
-use crate::limits::{DepthLeft, RECURSION};
-use crate::values::{Time, Value};
+use temper_ir::kinds::expr::Expr;
+use temper_ir::limits::{DepthLeft, RECURSION};
+use temper_ir::values::{Time, Value};
 
 /// What a part past the depth limit prints as. A loaded condition is within that limit, so none does.
 const CUT_SHORT: &str = "...";
@@ -26,14 +26,6 @@ fn literal(value: &Value) -> String {
     }
 }
 
-const fn context(which: Context) -> &'static str {
-    match which {
-        Context::Now => "now",
-        Context::Principal => "principal",
-        Context::ActingFor => "acting_for",
-    }
-}
-
 fn printed_within(expr: &Expr, depth: DepthLeft) -> String {
     let Ok(below) = depth.deeper() else {
         return String::from(CUT_SHORT);
@@ -46,7 +38,7 @@ fn printed_within(expr: &Expr, depth: DepthLeft) -> String {
         Expr::This => String::from("this"),
         Expr::NextTable(name) => format!("next({})", name.as_str()),
         Expr::Input(key) => format!("input.{}", key.as_str()),
-        Expr::Context(which) => String::from(context(*which)),
+        Expr::Context(which) => format!("{which:?}"),
         Expr::CausedBy(cause) => format!("caused_by({cause:?})"),
         Expr::CallerIs(kind) => format!("caller_is({kind:?})"),
         Expr::AgentKindIs(kind) => format!("agent_kind_is({})", kind.as_str()),

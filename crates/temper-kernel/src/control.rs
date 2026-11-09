@@ -7,6 +7,9 @@
 //! bundle was admitted against, so its commit and its answer are two things: [`ControlReply::Committed`] says the
 //! move is in the log, and [`ControlRequest::AnswerOf`] asks whether the barrier has answered it.
 //!
+//! A caller's own ask files a pending decision here (S-POLICY-06), so that at most one waits per caller, action and
+//! record, by the one actor's log. A refusal files none, and no move answers one yet (`docs/NOT-WIRED.md`).
+//!
 //! [`ServedMachine`](crate::served::ServedMachine) runs this for the actor named [`CONTROL_ACTOR`], and runs every other
 //! actor of the app under what its node was started with. No node takes up a move of the pointer yet, for the reason
 //! `docs/NOT-WIRED.md` gives, so no node has adopted any deploy, and [`ControlRequest::AnswerOf`] says
@@ -789,12 +792,7 @@ impl Control<'_> {
                 asked,
                 record,
                 principal,
-            } => {
-                let _ = (asked, record, principal);
-                Ok(ControlReply::Refused {
-                    reason: ControlRefusal::Caller,
-                })
-            }
+            } => self.ask_decision(asked, record, principal, txn),
         }
     }
 }

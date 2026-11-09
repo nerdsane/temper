@@ -11,7 +11,6 @@ pub mod ids;
 pub mod json;
 pub mod kinds;
 pub mod limits;
-pub mod printed;
 pub mod schema;
 pub mod scope;
 pub mod values;

@@ -44,6 +44,10 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | `CommitRecord::caused_by`, `CommitCause::of_move` | A log row's cause. Only scenarios read it | the history reader | history-reads | no |
 | `offered_moves` | Which moves a record offers | the list and read answers | lists-and-offered-moves | no |
 | `Limit::resource`, `Limit::reason` | A limit's own words. Only checks read them | a typed refusal that names its limit | typed-refusals | no |
+| `heard_refusal`, `TypedRefusal`, `TypedRefusal::words` | What a refused caller reads (S-POLICY-06): what refused, what would pass, how to ask. A machine puts it in every refused reply, and only `temper_sim::Event` reads one, since `crates/temper-api` is on `work/first-path`. Its `of_move` answers from `RefusedFor`, which still says a guard or a status to a caller who may not make the move, so that route answers from `heard_refusal` instead | the action and read routes | first-path | yes |
+| `ControlRequest::AskDecision`, `ControlReply::DecisionWaits`, `pending_decisions`, `PendingDecision` | A caller's ask, and the one decision that waits on it (S-POLICY-06). Only scenarios ask | a route for the ask, beside the action routes | first-path | yes |
+| The approval that names a pending decision by its id | No move answers one, so every decision filed waits for good, and an ask only ever finds it. S-POLICY-05 says who may answer, and it reads owner grants the control actor's log doesn't hold yet | the approval move | approvals | no |
+| A statement's scope in its name | `CedarDoor::new` names a statement from what it says, in no scope, so the same words in two apps have one name until a door is made for the app serving it (S-POLICY-01). `CedarDoor::serving`, on `work/authorized-door`, is that door | what hands a machine its door | authorized-door | yes |
 
 ## The door
 

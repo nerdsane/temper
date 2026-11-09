@@ -17,9 +17,9 @@ use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::policy::{Decision, GroupRef, RoleRef, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::printed::printed;
 use temper_ir::schema::{InputRefusal, InputRefusalReason};
 use temper_ir::values::{Name, OpaqueId};
+use temper_step::interpret::printed::printed;
 use temper_step::rule_checks::Reads;
 
 use crate::commit::{MoveRequest, RefusedFor};

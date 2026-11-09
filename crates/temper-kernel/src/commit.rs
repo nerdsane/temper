@@ -29,6 +29,10 @@
 //! A caller's write is answered from the dedup index the same fold gives, before anything reads the move, so a
 //! repeat of a committed write gets its first receipt (S-COMMIT-03, see [`dedup`](crate::dedup)).
 //!
+//! A refused caller's reply also holds what that caller reads of it (S-POLICY-06, see [`refusal`](crate::refusal)):
+//! the same request is put to the step and the door once more on the same log, which names what decided it and says
+//! whether this caller may make the move at all, and so may hear what the record's state had to do with it.
+//!
 //! An outside effect (S-WORK-07) is stored in the commit that asks it, with its key and its label, and the actor's
 //! one wake-up behind pending work is set in that same transaction (S-WORK-01). What happens to it after that is what
 //! a node-local task asks of this machine, in [`EffectAsk`](crate::effects::EffectAsk), and each step of it is a commit
@@ -2002,7 +2006,11 @@ impl MoveMachine {
             StepOutcome::Applied(moved) => {
                 PolicyRequest::for_move(one, declared, &log.records, &moved, &under.authority)
             }
-            StepOutcome::Refused(_) => PolicyRequest::for_refused_move(one, declared, &log.records, &under.authority),
+            StepOutcome::Refused(_) => {
+                let stands = log.stored(&declared.record, &one.record);
+                let fields = stands.as_ref().map(|stored| &stored.fields);
+                PolicyRequest::for_refused_move(one, declared, fields, &under.authority)
+            }
         };
         Some(under.door.decided_by(&request))
     }
