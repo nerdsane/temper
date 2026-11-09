@@ -8,6 +8,7 @@ pub mod encoding;
 pub mod errors;
 pub mod hash;
 pub mod ids;
+pub mod json;
 pub mod kinds;
 pub mod limits;
 pub mod schema;
