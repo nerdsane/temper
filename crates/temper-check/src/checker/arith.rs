@@ -9,6 +9,8 @@ use temper_step::terms::{FALSE, INT, Node, Op, TRUE, TermId, Terms};
 
 use super::{Arg, Why};
 
+/*@ use temper_step::terms::Tm; @*/
+
 /// A value `evaluate` can reach.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Value {
@@ -408,19 +410,41 @@ pub fn are_distinct_values(terms: &Terms, left: TermId, right: TermId, depth: De
     }
 }
 
+/*@ verus! { @*/
+
 /// The literals the two truth values are, for what is read off a polarity.
-pub fn polarity(term: TermId) -> Result<bool, Why> {
-    match term {
-        TRUE => Ok(true),
-        FALSE => Ok(false),
-        _ => Err(Why::ArgumentsDoNotFit),
+pub fn polarity(term: TermId) -> Result<bool, Why> /*@ named read @*/
+/*@
+    ensures
+        read matches Ok(side) ==> term == (if side { TRUE } else { FALSE }),
+@*/ {
+    if term == TRUE {
+        Ok(true)
+    } else if term == FALSE {
+        Ok(false)
+    } else {
+        Err(Why::ArgumentsDoNotFit)
     }
 }
 
 /// An index a rule's argument gives.
-pub fn index_of(terms: &Terms, term: TermId) -> Result<usize, Why> {
+pub fn index_of(terms: &Terms, term: TermId) -> Result<usize, Why> /*@ named read @*/
+/*@
+    requires
+        terms.well(),
+    ensures
+        read matches Ok(at) ==> terms.holds(term) && terms.tm(term) == Tm::Int(at as int),
+@*/ {
     let Node::Int(value) = terms.node(term)? else {
         return Err(Why::ArgumentsDoNotFit);
     };
-    usize::try_from(*value).map_err(|_| Why::ArgumentsDoNotFit)
+    match usize::try_from(*value) {
+        Ok(at) => {
+            /*@ proof { assert(at as int == *value as int) } @*/
+            Ok(at)
+        }
+        Err(_) => Err(Why::ArgumentsDoNotFit),
+    }
 }
+
+/*@ } @*/
