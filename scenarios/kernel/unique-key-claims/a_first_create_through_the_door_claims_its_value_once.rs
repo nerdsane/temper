@@ -36,7 +36,9 @@ fn script(run: &mut Run) -> Result<(), Failure> {
             TaskStep::Ask { actor, body, after_ms } => {
                 asks += 1;
                 if asks > MOST_ASKS {
-                    return run.stop(format!("a create with nobody else asking was still asking after {MOST_ASKS} asks"));
+                    return run.stop(format!(
+                        "a create with nobody else asking was still asking after {MOST_ASKS} asks"
+                    ));
                 }
                 run.pass(after_ms)?;
                 let reply = run.through_the_door(1, &actor, &body)?;
@@ -50,8 +52,13 @@ fn script(run: &mut Run) -> Result<(), Failure> {
         ));
     }
     let log = run.log(&actor)?;
-    if !log.iter().any(|commit| email_written(commit, RECORD).as_deref() == Some(EMAIL)) {
-        return run.stop(format!("{actor} answered its create applied and holds no record with {EMAIL}"));
+    if !log
+        .iter()
+        .any(|commit| email_written(commit, RECORD).as_deref() == Some(EMAIL))
+    {
+        return run.stop(format!(
+            "{actor} answered its create applied and holds no record with {EMAIL}"
+        ));
     }
     let abandoned: Vec<ClaimFact> = run
         .facts(&actor)?
