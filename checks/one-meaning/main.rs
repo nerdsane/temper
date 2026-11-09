@@ -392,7 +392,7 @@ fn fields_in_the_key(next: &[String; 4]) -> Result<BTreeMap<Name, Value>, String
 /// The explorer's replay of the fixture's list, on the real step the explorer drives, against the key: the third reading
 /// beside the machine's, which the scenario holds, and Quint's.
 fn explorer_against_the_key(app: App, lines: &[quint::Line], broken: &mut Vec<String>) -> Result<(), String> {
-    let stepper = AppOnTheStep::new(app);
+    let stepper = AppOnTheStep::new(app.clone());
     let facts = stepper.facts();
     let numbers: BTreeSet<i128> = lines
         .iter()
@@ -423,7 +423,7 @@ fn explorer_against_the_key(app: App, lines: &[quint::Line], broken: &mut Vec<St
     let mut state = starts.pop().ok_or("the explorer's step starts nowhere")?;
     let mut read = 0_u64;
     for (index, line) in lines.iter().enumerate() {
-        if stepper.app().action(&name(&line.action)).is_none() {
+        if app.action(&name(&line.action)).is_none() {
             continue;
         }
         let mut input = BTreeMap::new();
