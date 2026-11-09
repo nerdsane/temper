@@ -3,12 +3,14 @@
 //!
 //! A due arming ends in a journaled outcome even if it can never fire. Every delivery of one timer fails, under the
 //! seed's faults, until the runtime has spent its retries and gives up. The actor's log must then hold one
-//! `GiveUp` commit that names the arming, however many deliveries failed, with no request asking for it. It
-//! consumes the arming: once the ticket is mended, so a delivery would commit, and a long time has passed, the
-//! timer has not fired after all.
+//! `GiveUp` commit that names the arming, however many deliveries failed, with no request asking for it. A view may
+//! see it first, and where no view did, since the node that wrote it was lost first, it is read from the log, from
+//! before anyone asked. It consumes the arming: once the ticket is mended, so a delivery would commit, and a long
+//! time has passed, the timer has not fired after all.
+use super::real_log::log_from_before_asking;
 use super::tickets::{
-    IDLE_MS, MINUTE_MS, Tickets, WATCHED_MS, Watching, ask_again, faults_here, is_fire, live_armings, log_when_asked,
-    move_of, moved, scripted, settle, stopped, watch,
+    IDLE_MS, MINUTE_MS, Tickets, WATCHED_MS, Watching, ask_again, faults_here, is_fire, is_give_up, live_armings,
+    log_when_asked, move_of, moved, scripted, settle, stopped, watch,
 };
 use crate::Ending;
 use temper_kernel::commit::{CommitCause, KernelCause};
@@ -38,12 +40,16 @@ fn script(sim: &mut Sim<Tickets>, checks: &mut Watching, seed: u64) -> Result<()
             format!("{DOOMED} was armed and no delivery of its timer ever began: nothing tested"),
         ));
     }
-    if !checks.first_give_up_ms.contains_key(DOOMED) {
+    if !checks.first_give_up_ms.contains_key(DOOMED)
+        && !log_from_before_asking(sim, checks, seed, DOOMED)?
+            .iter()
+            .any(is_give_up)
+    {
         return Err(stopped(
             sim,
             seed,
             format!(
-                "{deliveries} deliveries of {DOOMED}'s timer failed, and in {} ms no view of its log held a give-up",
+                "{deliveries} deliveries of {DOOMED}'s timer failed, and in {} ms its log held no give-up",
                 sim.world().elapsed_ms()
             ),
         ));
