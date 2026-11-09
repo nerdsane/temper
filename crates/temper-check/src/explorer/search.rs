@@ -800,7 +800,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     fn note_refused_send(&mut self, state: &S::State, index: u32, ordinal: u32, one_move: &S::Move) -> bool
 /*@ ensures Self::stores_the_same(*old(self), *final(self)), @*/ {
         let mut rows = Vec::new();
-        self.step.pending(state, &mut rows);
+        self.step.pending(self.instance, state, &mut rows);
         let mut sentence = None;
         let mut found = false;
         for row in rows.iter() {

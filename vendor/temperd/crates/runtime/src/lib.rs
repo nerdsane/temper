@@ -41,7 +41,7 @@ use temperd_ownership::{Activation, Now, Process};
 use temperd_s3::Bucket;
 use temperd_storage::db::LocalDisk;
 use temperd_storage::local::{LocalActors, Slot};
-use temperd_storage::node::IoId;
+use temperd_storage::node::{IoId, Notice};
 use tokio::runtime::{Builder, Handle, Runtime as Tokio};
 use tokio::task::AbortHandle;
 
@@ -111,6 +111,18 @@ pub enum Event {
     Stopped(String),
     /// A planned handoff of this actor finished.
     HandedOff(String),
+    /// This actor's activation hook ended, with what its instance says of its start or why there
+    /// is no instance.
+    StartEnded {
+        actor: String,
+        epoch: u64,
+        ended: Result<Vec<u8>, String>,
+    },
+    /// Storage gave up on this actor here, for this reason.
+    StoreFailed {
+        actor: String,
+        reason: String,
+    },
     /// A call this node's code made through Messaging has ended.
     Finished {
         call: u64,
@@ -723,6 +735,19 @@ impl<A: Actor> Executor<A> {
             Output::Wake { actor, entry } => {
                 let _ = self.to_core.send(Msg::Input(Input::Wake { actor, entry }));
             }
+            Output::StartEnded { activation, ended } => {
+                let _ = self.to_owner.send(Event::StartEnded {
+                    actor: activation.actor,
+                    epoch: activation.epoch,
+                    ended,
+                });
+            }
+            Output::Notice(Notice::Failed { activation, reason }) => {
+                let _ = self.to_owner.send(Event::StoreFailed {
+                    actor: activation.actor,
+                    reason,
+                });
+            }
             Output::Owner(_)
             | Output::Notice(_)
             | Output::Held { .. }
@@ -971,16 +996,20 @@ impl<A: Actor> Executor<A> {
         let to_core = self.to_core.clone();
         spawn::task(&self.control(), async move {
             let (result, instance) = match hook.await {
-                Ok((Ok(Ok(instance)), Ok(change))) => (Ok(change), Some((actor, instance))),
+                Ok((Ok(Ok(instance)), Ok(change))) => {
+                    let said = instance.said_at_start();
+                    (Ok((change, said)), Some((actor, instance)))
+                }
                 Ok((_, Err(error)) | (Ok(Err(error)), _)) => (Err(error), None),
                 Ok((Err(Panicked(error)), _)) => (Err(error), None),
                 Err(_) => (Err("the activation hook was cancelled".to_owned()), None),
             };
             let done = match result {
-                Ok(change) => Done::Built {
+                Ok((change, said)) => Done::Built {
                     work,
                     activation,
                     change,
+                    said,
                 },
                 Err(error) => Done::BuildFailed {
                     work,

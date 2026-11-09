@@ -75,7 +75,7 @@ impl ExploreStep for Plain {
         moves.extend(from_here.map(|edge| edge as u32));
     }
 
-    fn pending(&self, _: &u8, _: &mut Vec<PendingRow<u32>>) {}
+    fn pending(&self, _: &Instance<Self::Value>, _: &u8, _: &mut Vec<PendingRow<u32>>) {}
 
     fn step(&self, state: &u8, one_move: &u32, _: &mut Taken) -> Option<u8> {
         let (from, to) = *self.edges.get(*one_move as usize)?;
@@ -153,7 +153,7 @@ impl ExploreStep for Records {
         moves.extend(0..9);
     }
 
-    fn pending(&self, _: &[u8; 3], _: &mut Vec<PendingRow<u32>>) {}
+    fn pending(&self, _: &Instance<Self::Value>, _: &[u8; 3], _: &mut Vec<PendingRow<u32>>) {}
 
     fn step(&self, state: &[u8; 3], one_move: &u32, _: &mut Taken) -> Option<[u8; 3]> {
         let (slot, value) = ((*one_move / 3) as usize, (*one_move % 3) as u8);

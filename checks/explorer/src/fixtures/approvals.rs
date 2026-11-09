@@ -94,7 +94,7 @@ impl ExploreStep for Approvals {
         }
     }
 
-    fn pending(&self, state: &Vec<Asker>, rows: &mut Vec<PendingRow<Move>>) {
+    fn pending(&self, _: &Instance<Self::Value>, state: &Vec<Asker>, rows: &mut Vec<PendingRow<Move>>) {
         for (slot, asker) in state.iter().enumerate() {
             if asker.answer_row {
                 rows.push(PendingRow {
