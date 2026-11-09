@@ -141,3 +141,12 @@ scenario=an_input_option_takes_what_it_holds seed=3 commit=7d92da68fd6a14caad157
 
 - A key typed `User` given as a person's subject, for the door to turn into an id (S-AUTH-01's default). The route holds no types and the machine holds no identity key. It is in `docs/NOT-WIRED.md`.
 - A real bundle swap. `a_repeat_is_read_as_it_was_sent` has a host load another table at each actor's next start, through `MoveTable`, the seam a node's bundles come through, since no running node follows the pointer yet.
+
+## A child reached by its id
+
+A real Quint app of orders with lines, at a commit where the step wrote a child's id as `<length>:<parent><own>`, which no code read back, and the door refused `Line('o1.l1')` as an undeclared route. The invariant on every row reads an id from the right as SPEC's default writes it, so each of these stops at the first line an order's move made.
+
+scenario=a_child_is_reached_by_its_id seed=1 commit=0dfb80024d3bca665ea066eb8b13140a92abacfc assertion=transition 805: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote 2:o1l1 under an id that names no parent
+scenario=any_id_names_one_actor seed=1 commit=0dfb80024d3bca665ea066eb8b13140a92abacfc assertion=transition 858: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-plain, add_line at position 1: it wrote 5:plainl under an id that names no parent
+scenario=a_conflict_names_the_child_that_holds_a_value seed=1 commit=0dfb80024d3bca665ea066eb8b13140a92abacfc assertion=transition 805: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote 2:o1l1 under an id that names no parent
+scenario=a_message_reaches_a_child_of_another_group seed=1 commit=0dfb80024d3bca665ea066eb8b13140a92abacfc assertion=transition 805: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o3, add_line at position 1: it wrote 2:o3l1 under an id that names no parent

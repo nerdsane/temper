@@ -8,3 +8,9 @@ These scenarios' own files changed for one reason: the IR's text and maps became
 
 scenario=a_read_is_decided_for_who_asks seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: BookOpen must apply, and it answered Ok(Refused { reason: NoKey })
 scenario=reads_and_guards_go_through_the_door seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 92: ann's read of a Order heard Absent { reflects: Reflects { actor: "order-1", position: None } }, and must hear Some({"created", "owner", "secret", "status", "title", "updated"})
+
+## A child's id as the wire writes it
+
+Its entries' ids now say `<parent>.<own>`, SPEC's form, with the step still writing the old one.
+
+scenario=a_read_is_decided_for_who_asks seed=1 commit=0dfb80024d3bca665ea066eb8b13140a92abacfc assertion=transition 249: pricer's peek at an entry heard Refused { reason: CouldNotRun { why: "NoSuchKey" } }
