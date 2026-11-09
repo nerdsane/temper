@@ -201,7 +201,7 @@ pub struct Shell {
     work: VecDeque<Work>,
     unread: BTreeSet<(u64, String)>,
     /// Replies to what a script asked an actor itself.
-    raw: BTreeMap<Vec<u8>, Vec<u8>>,
+    raw: BTreeMap<(String, Vec<u8>), Vec<u8>>,
     /// What a transition's event found broken, for the next hook that can say so.
     broken: Option<String>,
     /// What no row of any log and no answer may ever hold.
@@ -495,7 +495,7 @@ impl Scenario for Shell {
         let now_ms = world.elapsed_ms();
         match event {
             Event::Answered { actor, body, reply, .. } => {
-                self.raw.insert(body.clone(), reply.clone());
+                self.raw.insert((actor.clone(), body.clone()), reply.clone());
                 self.reply_came(actor, body, Some(reply), now_ms)?;
             }
             Event::NotAnswered { actor, body, .. } => {
@@ -609,18 +609,19 @@ impl World {
 
     /// Asks one actor one thing, sent again as it was if time has to pass, and `None` if nothing ever answered.
     fn ask_now(&mut self, actor: &str, body: &[u8]) -> Result<Option<Vec<u8>>, Stop> {
-        self.shell.raw.remove(body);
+        let asked = (actor.to_owned(), body.to_vec());
+        self.shell.raw.remove(&asked);
         for _ in 0..ATTEMPTS {
             let up = self.up();
             if let Some(from) = up.get(self.turns.choose(up.len().max(1))).copied() {
                 self.sim.send(from, actor, body, &mut self.shell)?;
             }
             self.sim.drive(&mut self.shell, |_| true, |_| false)?;
-            if let Some(reply) = self.shell.raw.remove(body) {
+            if let Some(reply) = self.shell.raw.remove(&asked) {
                 return Ok(Some(reply));
             }
             self.sim.pass(LEASE_PASSED_MS, &up, &mut self.shell)?;
-            if let Some(reply) = self.shell.raw.remove(body) {
+            if let Some(reply) = self.shell.raw.remove(&asked) {
                 return Ok(Some(reply));
             }
         }
