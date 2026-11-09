@@ -187,7 +187,7 @@ PLANTS = [
     ("skolem-intro-other",A,"    let of = *of;\n    Ok(terms.equals(*purified, of)?)","    let of = *of;\n    let _ = of;\n    Ok(terms.equals(*purified, *purified)?)"),
     ("mult-pos-condition-negative",AR,"let sign = if positive { Op::Gt } else { Op::Lt };","let sign = if positive { Op::Ge } else { Op::Lt };"),
     ("sum-ub-eq-any",AR,"} else if !(*op == Op::Le || *op == Op::Eq) {","} else if !(*op == Op::Le || *op == Op::Eq || *op == Op::Ge) {"),
-    ("question-facts-any-sort",X,"        let sort = terms.sort_of(fact_read)?;\n        let of_bool = sort == BOOL;\n        if !of_bool {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n",""),
+    ("question-facts-any-sort",X,"        let sort = terms.sort_of(fact_read)?;\n        let of_bool = sort == BOOL;\n        if !of_bool {\n            /*@\n            proof {\n                if in_grammar {\n                    assert(says_term(command_read->List_0[1], Seq::empty(), as_a_question(), terms, terms.tm(fact_read)));\n                    assert(sort_of(terms.sig(), terms.tm(fact_read)) != Some(BOOL));\n                }\n            }\n            @*/\n            return Err(Why::Term(TermError::IllSorted));\n        }\n",""),
     ("suppose-any-sort",J,"        if self.terms.sort_of(supposed)? != BOOL {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n",""),
     ("lemma-any-checker",M,"        hashes_agree(&self.hashing.hash(canonical), &lemma.accepted.obligation)\n            && is_this_checker(self.hashing, &lemma.accepted.checker)\n","        hashes_agree(&self.hashing.hash(canonical), &lemma.accepted.obligation)\n"),
     ("datatype-redeclare-any",T,"        let held = self.constructors.get(&datatype);\n        let clashes = match held {\n            Some(existing) => !same_list(existing.as_slice(), names.as_slice()),\n            None => false,\n        };\n        if clashes {\n            return Err(TermError::DeclaredTwice);\n        }\n        if held.is_none() {\n            self.constructors.insert(datatype, names);\n        }\n","        self.constructors.insert(datatype, names);\n"),
@@ -214,10 +214,7 @@ PLANTS = [
         return Err(Why::ReservedName);
     }
 """, "    let _ = is_builtin_sort(name);\n"),
-    ("a-binder-named-as-a-reserved-word", X, """                            if self.in_question {
-                                refuse_reserved(name)?;
-                            }
-""", ""),
+    ("a-binder-named-as-a-reserved-word",X,"            if self.in_question {\n                refuse_reserved(name)?;\n            }\n",""),
     ("a-name-past-a-number-is-a-name", X, "        || is_number_of_any_size(word)\n", ""),
     ("a-step-concludes-what-is-no-formula",J,"is no conclusion, as Lean's checker has it.\n        if self.terms.sort_of(concluded)? != BOOL {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n        Ok(concluded)","is no conclusion, as Lean's checker has it.\n        Ok(concluded)"),
     # What a solver reads otherwise, or refuses.
@@ -229,7 +226,7 @@ PLANTS = [
     ("a-no-break-space-is-plain", X, "matches!(c, ' '..='~' | '\\n' | '\\t')", "matches!(c, ' '..='~' | '\\n' | '\\t' | '\\u{a0}')"),
     ("a-question-says-a-name-twice",X,"    if said.insert(name) {\n        Ok(())\n    } else {\n        Err(Why::Term(TermError::DeclaredTwice))\n    }\n","    said.insert(name);\n    Ok(())\n"),
     ("a-question-says-a-sort-twice",X,"            said_once(sorts_said, name)?;\n            let declared = terms.declare_sort(name);\n","            let declared = terms.declare_sort(name);\n"),
-    ("a-question-says-a-datatype-twice",X,"        said_once(sorts_said, name)?;\n        let declared = declare_datatype(top, terms, name, constructors.as_slice());\n","        let declared = declare_datatype(top, terms, name, constructors.as_slice());\n"),
+    ("a-question-says-a-datatype-twice",X,"        refuse_reserved_sort(name)?;\n        said_once(sorts_said, name)?;\n","        refuse_reserved_sort(name)?;\n"),
     ("let-is-a-name",X,"        || word == \"let\"\n",""),
     ("a-dot-is-a-letter",X,"        || starts_with(word, \".\")\n",""),
     ("a-solvers-sort-is-a-name",X,"        || word == \"RoundingMode\"\n",""),
