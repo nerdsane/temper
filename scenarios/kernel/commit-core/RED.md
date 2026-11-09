@@ -145,9 +145,38 @@ The store's failure says the runtime's sentence.
 
 scenario=a_failure_says_its_own_sentence seed=0 commit=245c02bea957d940a0e57e483a6eba54fb28b4db assertion=transition 52: Store says "the runtime could not answer", which names no store
 
+## Under the door
+
+These four add actions to the books' app, and now give those actions `books::everyone_moves`' permits, so they run under a real default deny and each asserts what it did. Editing a scenario needs a new red, so the commit named below took out what each tests, on a tree with no door and main merged in. Each failed on its own assertion. The commit after these lines puts the code back byte for byte.
+
+A time off the calendar is put down to the effect that read it.
+
+scenario=a_time_off_the_calendar_is_no_effects_fault seed=0 commit=f31ef6bdf38cab301895718f9d97637412760852 assertion=transition 105: a move off the calendar was refused for EffectCannotApply { effect: Name("year") }, which is no effect's doing
+
+What the kernel gives an input is the platform's, not the verified caller's.
+
+scenario=an_action_takes_only_its_closed_input seed=0 commit=f31ef6bdf38cab301895718f9d97637412760852 assertion=transition 138: Sign on signed should have committed, and answered Ok(Refused { reason: BadInput { why: "InputRefusal { key: \"for_whom\", reason: NoServerValue }" } })
+
+A blob's size is lost when a row is read.
+
+scenario=a_row_reads_back_as_it_was_written seed=0 commit=f31ef6bdf38cab301895718f9d97637412760852 assertion=transition 88: kinds on node 1, Everything at position 1: its effect wrote Blob(Blob { hash: [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7], size: Bytes(4242) }) on file, and its row holds Some(Blob(Blob { hash: [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7], size: Bytes(0) }))
+
+A fold spends a fire's arming after what its own move armed, so a timer that arms itself fires once.
+
+scenario=a_fire_that_arms_itself_keeps_firing seed=0 commit=f31ef6bdf38cab301895718f9d97637412760852 assertion=transition 349: a timer whose fire arms it, armed 60000 ms ago and due every 2000 ms, has fired 1 times
+
 `answers_hold_under_heavy_load` again at the commit below, once it also held each order's real log, read by a look that a check let go, and with the driver put back to unfinished as before. It failed on its floor. A later commit puts the driver back.
 
 scenario=answers_hold_under_heavy_load seed=0 commit=3dd5cb99e8857aec5f36995b6318911e8ee43b4f assertion=over 3 seeds under faults callers were answered 146 times over 3 runs, under its floor of 190 a run: Shown { runs: 3, answered: 146, answered_on_a_repeat: 0, attempts_lost: 4777, receipts: 148, repeats_replayed: 4, restores_checked: 196, killed_in_recovery: 302, harm: 3456, harm_in_recovery: 2759, fires: 0, give_ups: 0, ended_with_nothing_asking: 0, chosen_deliveries: 0, real_rows: 187, longest_real_log: 11, stops: 515, lease_ms: 40000, transitions: 77274, elapsed_ms: 7872010 }
+
+## Under the door, on this main
+
+Main's merge changed `crates/temper-scenarios/src/heavy.rs`, so the lines at `f31ef6bd` stop counting. These ran as they stand at the commit below, where no machine has a door and a machine with none moves nothing, on seed 1, through `ws-run`.
+
+scenario=a_fire_that_arms_itself_keeps_firing seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 76: Open on keeps should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=a_row_reads_back_as_it_was_written seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 76: Open on kinds should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=a_time_off_the_calendar_is_no_effects_fault seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 76: Open on dated should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=an_action_takes_only_its_closed_input seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 76: Open on signed should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
 
 The builder of messages between actors found that `a_rule_refuses_what_would_break_it` took the first commit caused by `Tell` for its fire. `Tell` leaves a `Settle` intent too, and now that intents are delivered, that intent's commit runs first and is caused by the same position. So the scenario looks for the commit caused by `Tell` that holds a fire now, and the lines above for it can no longer count. A commit caused by `Tell` that holds no fire was never what it asks about, and a fire that names no rule, writes a record or leaves its arming still fails on the same assertion. Its red is the second kind again, since the code is on main. The commit below drops a refused fire's refusal in `crates/temper-kernel/src/commit.rs`, on a branch from the last commit before that machine, and the scenario failed on that assertion on all three seeds from 0 to 2. A later commit on that branch puts the code back exactly. It says what the lines above for this scenario say, and no more. This ran on a build workspace, through `ws-run`, so the simulator's record of it starts in that workspace's clone.
 
@@ -156,6 +185,14 @@ scenario=a_rule_refuses_what_would_break_it seed=0 commit=10b5c801ccad54c18bbc27
 What a guard says, at a commit that takes its behaviour out: a quotient takes its dividend's sign. The next commit but one puts it back.
 
 scenario=a_guard_means_what_it_says seed=1 commit=d2dd0d4b79b3abab41765c2afd59c8ab6ce95e79 assertion=transition 118: DivideDivisorNegative by ann must end as Holds, and it answered Refused { reason: Guard { sentence: Sentence("says no") } }
+
+Under a real default deny, `a_guard_means_what_it_says` now gives its app the permits its callers need, and asserts what it did. The other four passed before their last red lines reached the first parent, so each took a line of comment and a new red. Here no host hands a machine its door, so no move commits, on seed 1, through `ws-run`.
+
+scenario=a_guard_means_what_it_says seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 84: DivideDown by ann must end as Holds, and it answered Refused { reason: NoSuchRecord }
+scenario=a_fire_that_arms_itself_keeps_firing seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on keeps should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=a_row_reads_back_as_it_was_written seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on kinds should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=a_time_off_the_calendar_is_no_effects_fault seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on dated should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=an_action_takes_only_its_closed_input seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on signed should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
 
 These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
 
@@ -168,3 +205,9 @@ scenario=a_repeat_must_ask_what_its_first_asked seed=0 commit=f38459681d8a000007
 scenario=a_row_reads_back_as_it_was_written seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: Open on kinds should have committed, and answered Ok(Refused { reason: NoKey })
 scenario=a_rule_refuses_what_would_break_it seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: Open on ruled should have committed, and answered Ok(Refused { reason: NoKey })
 scenario=an_action_takes_only_its_closed_input seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: Open on signed should have committed, and answered Ok(Refused { reason: NoKey })
+
+Merging main's S-IR-03 changed the files of three of these, for the type, beside the door's permits, so each needs a new red. Here again no host hands a machine its door, on seed 1, through `ws-run`.
+
+scenario=a_guard_means_what_it_says seed=1 commit=3a1319fbda57714e878afcf0fa847c87c890f144 assertion=transition 84: DivideDown by ann must end as Holds, and it answered Refused { reason: NoSuchRecord }
+scenario=a_row_reads_back_as_it_was_written seed=1 commit=3a1319fbda57714e878afcf0fa847c87c890f144 assertion=transition 76: Open on kinds should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=an_action_takes_only_its_closed_input seed=1 commit=3a1319fbda57714e878afcf0fa847c87c890f144 assertion=transition 76: Open on signed should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })

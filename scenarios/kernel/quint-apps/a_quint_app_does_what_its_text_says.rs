@@ -149,6 +149,7 @@ const DIALS: Sample = Sample {
     text: TEXT,
     modules: &[],
     leaves_its_marked_part: true,
+    permits_every_move: false,
 };
 
 /// A guard, a level, and whether the guard lets it through: written by hand, so no reading of the text stands beside

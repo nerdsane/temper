@@ -43,8 +43,8 @@ use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use crate::admitted::{Load, decide_load};
 use crate::commit::{
     CommitKey, CommitRecord, MessageCopy, MessageEnded, MoveRequest, RefusedFor, Serving, WrittenRecord,
-    append_control_message, append_control_move, commit_time_after, every_commit, kernel_request, platform_principal,
-    read_that_did_not_answer,
+    append_control_message, append_control_move, commit_time_after, commits_of_the_tail, every_commit, kernel_request,
+    platform_principal, read_that_did_not_answer,
 };
 use crate::dedup::{fingerprint, params_digest};
 use crate::log::{
@@ -1754,11 +1754,11 @@ pub(crate) fn is_control_actor(running: Option<&RunningScope>) -> bool {
     matches!(running, Some(RunningScope::Actor(actor)) if actor.scope().actor().as_str() == CONTROL_ACTOR)
 }
 
-/// What a control actor's start comes to. Its log holds no record of the app's, so it reads that log, and no read door
-/// has anything to decide.
+/// What the start of an actor that holds no record of an app's comes to, a control actor or a platform log. It reads the
+/// end of its log, and no read door has anything to decide (S-CLUSTER-06).
 pub(crate) fn read_of_its_log(txn: &mut impl Txn) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
-    Ok(match ControlLog::read(txn) {
-        Ok(log) if log.commits.is_empty() => Ok(ReadAnswer::Absent),
+    Ok(match commits_of_the_tail(txn) {
+        Ok(commits) if commits.is_empty() => Ok(ReadAnswer::Absent),
         Ok(_) => Ok(ReadAnswer::Found),
         Err(why) => read_that_did_not_answer(&why, txn)?,
     })
