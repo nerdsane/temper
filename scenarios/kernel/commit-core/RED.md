@@ -205,3 +205,9 @@ scenario=a_repeat_must_ask_what_its_first_asked seed=0 commit=f38459681d8a000007
 scenario=a_row_reads_back_as_it_was_written seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: Open on kinds should have committed, and answered Ok(Refused { reason: NoKey })
 scenario=a_rule_refuses_what_would_break_it seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: Open on ruled should have committed, and answered Ok(Refused { reason: NoKey })
 scenario=an_action_takes_only_its_closed_input seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: Open on signed should have committed, and answered Ok(Refused { reason: NoKey })
+
+Merging main's S-IR-03 changed the files of three of these, for the type, beside the door's permits, so each needs a new red. Here again no host hands a machine its door, on seed 1, through `ws-run`.
+
+scenario=a_guard_means_what_it_says seed=1 commit=3a1319fbda57714e878afcf0fa847c87c890f144 assertion=transition 84: DivideDown by ann must end as Holds, and it answered Refused { reason: NoSuchRecord }
+scenario=a_row_reads_back_as_it_was_written seed=1 commit=3a1319fbda57714e878afcf0fa847c87c890f144 assertion=transition 76: Open on kinds should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=an_action_takes_only_its_closed_input seed=1 commit=3a1319fbda57714e878afcf0fa847c87c890f144 assertion=transition 76: Open on signed should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
