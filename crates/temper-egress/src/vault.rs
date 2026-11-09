@@ -28,10 +28,6 @@ const STORE_BOUNDS: Bounds = Bounds {
     step: VAULT_STORE_STEP,
     addresses: Addresses::Any,
 };
-/// A store that holds nothing at a name says so with this.
-const NOT_FOUND: u16 = 404;
-/// A store that kept what it held already, since a make writes only if nothing is there, says so with this.
-const ALREADY_THERE: u16 = 412;
 
 /// Why the vault did not do what it was asked. It holds no text from what it read, and no value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +139,10 @@ impl<W: KeyWrapper> Vault<W> {
         let bound = bound_to(key, version);
         let sealing = (&data_key, &nonce, bound.as_slice());
         let reply = send_sealed(&self.client, &request, value, sealing, STORE_BOUNDS).await;
-        answered(reply.map_err(VaultFailed::Store)?.status)
+        match store_said(reply.map_err(VaultFailed::Store)?.status) {
+            StoreSaid::Did => Ok(()),
+            StoreSaid::HoldsNothing | StoreSaid::HoldsItAlready | StoreSaid::Other => Err(misread("a store's answer")),
+        }
     }
 
     /// The value sealed under exactly this key at this version, with no fallback to any other (S-DOOR-03), under its
@@ -177,11 +176,11 @@ impl<W: KeyWrapper> Vault<W> {
     async fn get(&self, object: &str) -> Result<Option<Vec<u8>>, VaultFailed> {
         let target = self.target(object)?;
         let reply = self.send(Method::Get, &target, &[], &[]).await?;
-        if reply.status == NOT_FOUND {
-            return Ok(None);
+        match store_said(reply.status) {
+            StoreSaid::Did => Ok(Some(reply.body)),
+            StoreSaid::HoldsNothing => Ok(None),
+            StoreSaid::HoldsItAlready | StoreSaid::Other => Err(misread("a store's answer")),
         }
-        answered(reply.status)?;
-        Ok(Some(reply.body))
     }
 
     /// Does this one thing to the store.
@@ -192,10 +191,10 @@ impl<W: KeyWrapper> Vault<W> {
         };
         let target = self.target(object)?;
         let reply = self.send(method, &target, headers, body).await?;
-        match reply.status {
-            NOT_FOUND if method == Method::Delete => Ok(()),
-            ALREADY_THERE => Ok(()),
-            status => answered(status),
+        match store_said(reply.status) {
+            StoreSaid::Did | StoreSaid::HoldsItAlready => Ok(()),
+            StoreSaid::HoldsNothing if method == Method::Delete => Ok(()),
+            StoreSaid::HoldsNothing | StoreSaid::Other => Err(misread("a store's answer")),
         }
     }
 
@@ -259,12 +258,20 @@ fn misread(reading: &'static str) -> VaultFailed {
     VaultFailed::Store(ClientError::Reply(InputError::Malformed { reading }))
 }
 
-/// A store's answer that says it did what it was asked, or says what it did is not known.
-fn answered(status: u16) -> Result<(), VaultFailed> {
-    if status / 100 == 2 {
-        Ok(())
-    } else {
-        Err(misread("a store's answer"))
+/// What a store's status says. A make writes only if nothing is there, so a store that kept what it held says so.
+enum StoreSaid {
+    Did,
+    HoldsNothing,
+    HoldsItAlready,
+    Other,
+}
+
+fn store_said(status: u16) -> StoreSaid {
+    match status {
+        200 | 201 | 204 => StoreSaid::Did,
+        404 => StoreSaid::HoldsNothing,
+        412 => StoreSaid::HoldsItAlready,
+        _ => StoreSaid::Other,
     }
 }
 

@@ -5,15 +5,14 @@ use temper_ir::kinds::door::KeyPlace;
 use super::Secret;
 use crate::client::{Bounds, Client, ClientError, Reply, Request};
 
-const HEX: &[u8; 16] = b"0123456789abcdef";
-const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-const BASE64_URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const HEX: &[u8] = b"0123456789abcdef";
+const BASE64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const BASE64_URL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 /// What URL escaping leaves as it is, besides letters and digits.
 const UNRESERVED: &[u8] = b"-._~";
-/// Where a base64 form of a key can start inside a larger text, as in `user:password`: 0, 1 or 2 bytes in.
-const ALIGNMENTS: [usize; 3] = [0, 1, 2];
-/// How many letters at a base64 form's end the text after it also decides.
-const SHARED_AT_THE_END: usize = 2;
+/// What can stand before a key inside a larger text, as `user:` does in `user:password`, for what base64 reads: none,
+/// one byte or two.
+const LEADS: [&[u8]; 3] = [&[], &[0], &[0, 0]];
 
 /// Sends `request` with `key` attached in the one place its handle declares, in place of anything the caller put
 /// there, and with nothing of it anywhere else. What comes back holds nothing of the key, in any common encoding,
@@ -169,23 +168,25 @@ fn hex(bytes: &[u8]) -> Vec<u8> {
 }
 
 /// These bytes in base64 under these letters, with nothing for what a shorter tail would need.
-fn base64(bytes: &[u8], letters: &[u8; 64]) -> Vec<u8> {
+fn base64(bytes: &[u8], letters: &[u8]) -> Vec<u8> {
+    let bits_a_letter = letters.len().ilog2();
     let letter = |bits: u32| {
-        let at = usize::try_from(bits & 0x3f).unwrap_or(0);
-        letters.get(at).copied().unwrap_or(b'A')
+        let at = usize::try_from(bits).unwrap_or(0) & letters.len().saturating_sub(1);
+        letters.get(at).copied().unwrap_or_default()
     };
     let mut out = Vec::new();
-    for three in bytes.chunks(3) {
-        let at = |index: usize| u32::from(three.get(index).copied().unwrap_or(0));
-        let whole = (at(0) << 16) | (at(1) << 8) | at(2);
-        out.push(letter(whole >> 18));
-        out.push(letter(whole >> 12));
-        if three.len() > 1 {
-            out.push(letter(whole >> 6));
+    let (mut held, mut count) = (0_u32, 0_u32);
+    for byte in bytes {
+        held = (held << u8::BITS) | u32::from(*byte);
+        count = count.saturating_add(u8::BITS);
+        while count >= bits_a_letter {
+            count = count.saturating_sub(bits_a_letter);
+            out.push(letter(held >> count));
         }
-        if three.len() > 2 {
-            out.push(letter(whole));
-        }
+        held &= (1_u32 << count).saturating_sub(1);
+    }
+    if count > 0 {
+        out.push(letter(held << bits_a_letter.saturating_sub(count)));
     }
     out
 }
@@ -228,12 +229,13 @@ fn forms_of(plain: &[u8]) -> Vec<Form> {
             any_case: true,
         },
     ];
-    for lead in ALIGNMENTS {
-        let aligned: Vec<u8> = core::iter::repeat_n(0, lead).chain(plain.iter().copied()).collect();
+    for lead in LEADS {
+        let aligned = [lead, plain].concat();
         for letters in [BASE64, BASE64_URL] {
             let written = base64(&aligned, letters);
-            let end = written.len().saturating_sub(SHARED_AT_THE_END);
-            let inner = written.get(lead.saturating_add(1)..end).unwrap_or_default();
+            // The last two letters can hold what comes after it, and each byte before it reads into one more.
+            let end = written.len().saturating_sub(1).saturating_sub(1);
+            let inner = written.get(lead.len().saturating_add(1)..end).unwrap_or_default();
             forms.push(Form {
                 bytes: inner.to_vec(),
                 any_case: false,
