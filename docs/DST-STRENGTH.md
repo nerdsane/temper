@@ -384,6 +384,23 @@ The two heavy scenarios, `answers_hold_under_heavy_load` over commit-core's orde
 
 A seed takes one run, and takes another only if that run is under a floor, so the most is what a second or third run costs: 11 of 200 seeds of the first took more than one, and 17 of 200 of the second. Together they add about 8 CPU-seconds per seed to the suite's 62.5. The timers' before spends its simulated time waiting with no asks, and its seconds include that.
 
+### With the bucket's ceiling
+
+Finding 50: the simulated bucket served about 30 requests a simulated second however many waited, and that is what stopped nodes. `Options::bucket_ceiling` lifts it, 1 by default so no other schedule moves, and both heavy scenarios ask for 4. The orders' also runs 28,000 steps and 128 last asks. The timers' has the floors it first had, which were lowered to fit bad seeds. No floor went down. Over 1,000 seeds of each at 7410524e, per run, median (lowest to highest):
+
+| Per run | `answers_hold_under_heavy_load` | `timers_fire_once_under_heavy_load` |
+|---|---|---|
+| Looks that failed | 0 | 0 |
+| Looks that took more than one seed | 14 | 127 |
+| Answered under faults | 329 (135 to 699) | 524 (196 to 1,030) |
+| A caller told of a commit | 293 (127 to 595) | 326 (99 to 769) |
+| Killed in recovery | 27 (6 to 57) | 21 (6 to 44) |
+| Stops after the faults | 0.57 | 0.49 |
+| Last arming ended after the asking stopped, minutes | | 9.3 (most 12.6) |
+| CPU-seconds per seed | 4.78 (p90 5.65, most 12.02) | 5.75 (p90 9.35, most 20.35) |
+
+The timers' costs more than 5 CPU-seconds, because a seed under a floor takes another whole run, and 127 of 1,000 do. The numbers in "After" above are from before this.
+
 ### What the scenarios read
 
 A view is a node's database as it stands, and it can hold a tail no one was told of, which is then lost with its node. So in both scenarios a view only ever breaks a rule that holds of any log: a key in it twice, a fire before its time or twice, a row out of place, a commit not naming its next due time, or a receipt its epoch owes that isn't there. A view never says that something happened.
@@ -398,9 +415,9 @@ Each heavy scenario's `enough` runs seeds until they have shown what it looks fo
 
 | Per run | `answers_hold_under_heavy_load` | `timers_fire_once_under_heavy_load` |
 |---|---|---|
-| Answered under faults | 190 | 280 |
-| A caller told of a commit | 170 | 150 |
-| Killed in recovery | 11 | 9 |
+| Answered under faults | 190 | 320 |
+| A caller told of a commit | 170 | 160 |
+| Killed in recovery | 11 | 11 |
 | Repeats told their first receipt | 145 | |
 | Restores holding a receipt | 115 | |
 | Armings fired, in the real logs | | 47 |
