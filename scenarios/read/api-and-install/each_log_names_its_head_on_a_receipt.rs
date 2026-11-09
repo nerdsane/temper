@@ -147,7 +147,7 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
 
     let request = world.post(&grants, Some(&stranger), r#"{"holder":"another","approver":true}"#);
     let answer = world.http(&request)?;
-    refused(&answer, "not_allowed", "a stranger's grant")?;
+    refused(&answer, "not_an_owner", "a stranger's grant")?;
     if text_at(&answer, "chain_head").is_some() {
         return Err(format!("a refusal commits nothing and names no head: {}", shown(&answer)).into());
     }
