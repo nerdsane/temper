@@ -4,8 +4,9 @@
 //! else: a second spec, a rules file or any other authored file is refused, a named module that is missing is
 //! refused, and a module the spec does not name is refused (S-IR-01). A serving node links none of this.
 //!
-//! What this does not do yet: the kernel's hash over a bundle's canonical bytes, which needs the IR's encoder of
-//! its whole `App` (S-EVOLVE-08, S-IR-03). So `Admitted` holds what those bytes will, and nothing hashes it here.
+//! What this does not do yet: the kernel's hash over a bundle's canonical bytes (S-EVOLVE-08). A proposal's hash is
+//! taken where it comes in, by a route that can't lower a spec, so that waits on a route that proposes those bytes.
+//! So `Admitted` holds what they will, and nothing hashes it here.
 
 use alloc::collections::BTreeSet;
 use alloc::string::String;
