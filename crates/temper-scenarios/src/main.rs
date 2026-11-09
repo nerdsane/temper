@@ -13,11 +13,15 @@ mod host_conformance;
 mod kernel_commit_core;
 #[path = "../../../scenarios/kernel/confirmed-outcomes/mod.rs"]
 mod kernel_confirmed_outcomes;
+#[path = "../../../scenarios/kernel/timers/mod.rs"]
+mod kernel_timers;
 mod sample;
 #[path = "../../../scenarios/sim/foundation/mod.rs"]
 mod sim_foundation;
 #[path = "../../../scenarios/sim/trace_check/mod.rs"]
 mod sim_trace_check;
+#[path = "../../../scenarios/tenant/platform-logs-and-apps/mod.rs"]
+mod tenant_platform_logs_and_apps;
 mod trace_check;
 mod workload;
 
@@ -49,9 +53,11 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .iter()
         .chain(host_conformance::SCENARIOS)
         .chain(sim_trace_check::SCENARIOS)
+        .chain(tenant_platform_logs_and_apps::SCENARIOS)
         .chain(door_declared_destinations::SCENARIOS)
         .chain(kernel_commit_core::SCENARIOS)
         .chain(kernel_confirmed_outcomes::SCENARIOS)
+        .chain(kernel_timers::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {
