@@ -67,7 +67,7 @@ below, as far as it reaches.
     reader's refusal.
   - 3 proofs citing a real lemma the Rust checker must not hold, under declarations they can't share or as
     another checker's, are refused by it. Lean's reader refuses the first kind too and doesn't model the second.
-  - 342 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
+  - 344 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
     differently, and shapes that a plant in the Rust would otherwise slip past. Each is marked and goes through
     both. They hold no row's whole behaviour: `plants/rust.py` plants 132 bugs in the Rust, each caught by
     a case or a stored proof, and a bug it doesn't list may still go unseen.
@@ -365,7 +365,11 @@ Verus can say there are no others.
   pins each pair's text in `mirror.txt`, so neither side moves without someone saying they read the two again, and it
   fails on a definition of the Lean a rule's code answers to with no pair and no reason. That forces the reading and
   doesn't do it. And the cases in `both/` run the Rust, which Verus holds to `lean.rs`, against Lean's own checker on
-  342 edges, which is what catches a mirror that says something else where a case reaches it.
+  344 edges, which is what catches a mirror that says something else where a case reaches it.
+- **Where `lean.rs` says more than Lean on what no run reaches.** `build_shape` reads a row's `(and)` as `true`, where Lean
+  has `.app .and []`, and a row of `Singleton` or `List` has no `Row` in Lean: no row of the table writes either but as
+  `Lists.lean` does, and that is read off the table, not proved. `is_key` answers for a sort outside the table where Lean
+  has no such sort, and `sig_fits` is why a run has none. An independent read of the two, rule by rule, found no other.
 - **The gate runs these only where it has Lean.** `checks/49-lean-checker` runs `check.sh`, and a machine with
   no Lean can't pass it. So `checks/43-small-checker` also holds the Rust checker to every case here, with no
   Lean, though only `check.sh` holds the two to each other.

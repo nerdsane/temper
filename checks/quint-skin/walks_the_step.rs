@@ -377,7 +377,10 @@ fn stored_fields(app: &App, record: &Name, row: &Json, wires: &Wires) -> Result<
     let declared = app.record(record).ok_or_else(|| format!("{} is not declared", record.as_str()))?;
     let mut fields = BTreeMap::new();
     for field in &declared.fields {
-        fields.insert(field.name.clone(), value_of(row.get(field.name.as_str()), &field.ty, wires)?);
+        // A row holds a field by its Quint name, where the spec gives it another on the wire.
+        let quint = wires.iter().find(|(_, wire)| wire.as_str() == field.name.as_str());
+        let label = quint.map_or(field.name.as_str(), |(quint, _)| quint.as_str());
+        fields.insert(field.name.clone(), value_of(row.get(label), &field.ty, wires)?);
     }
     for stamp in STAMPS {
         fields.insert(name(stamp)?, Value::Time(Time(Int::from_i128(0))));
@@ -611,7 +614,9 @@ fn one_move(spec: &Spec, before: &Json, after: &Json, count: &mut Count) -> Resu
     let mut input = Vec::new();
     let mut stored_bytes = None;
     for key in &action.input.keys {
-        let picked = picks.get(&format!("k_{}", key.name.as_str())).some();
+        let quint = spec.wires.iter().find(|(_, wire)| wire.as_str() == key.name.as_str());
+        let label = quint.map_or(key.name.as_str(), |(quint, _)| quint.as_str());
+        let picked = picks.get(&format!("k_{label}")).some();
         match (&key.source, picked) {
             (InputSource::Caller, Some(picked)) => {
                 input.push((key.name.as_str().to_string(), value_of(picked, &key.ty, &spec.wires)?));

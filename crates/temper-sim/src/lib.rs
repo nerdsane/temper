@@ -1167,7 +1167,12 @@ impl<M: MakesMachine> Sim<M> {
 
     /// Run the seed's schedule under this scenario, until it is done or its steps are used.
     pub fn run(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
-        for _ in 0..self.options.steps {
+        self.run_for(self.options.steps, scenario)
+    }
+
+    /// As [`Self::run`], for this many steps at most.
+    pub fn run_for(&mut self, steps: usize, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        for _ in 0..steps {
             if scenario.done(&self.world()) {
                 return Ok(());
             }
@@ -1455,6 +1460,17 @@ impl<M: MakesMachine> Sim<M> {
     /// brings back what is down.
     pub fn faults_end(&mut self) {
         self.options.faults.clear();
+    }
+
+    /// Every node's clock goes back to agreeing, which no fault's end does: a skew is the machine's, and it stays.
+    pub fn clocks_agree(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        let skews: Vec<(u64, i64)> = self.skews.iter().map(|(node, skew)| (*node, *skew)).collect();
+        for (node, skew) in skews {
+            if skew != 0 && self.cluster.booted(node) {
+                self.take(Step::SkewWall(node, -skew), scenario)?;
+            }
+        }
+        Ok(())
     }
 
     /// The hash of every step and everything every node said.

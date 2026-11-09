@@ -11,18 +11,20 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
+use temper_ir::kinds::action::Action;
 use temper_ir::kinds::expr::{CalendarPart, Expr};
 use temper_ir::kinds::principal::{Cause, Principal};
+use temper_ir::limits::{Below, DepthLeft, RECURSION};
 use temper_ir::schema::{CheckedInput, InputSchema, ServerValues};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 
-use crate::interpret::{Decided, Frame, Planned, Refusal, Tables, evaluate, transition};
+use crate::interpret::{Decided, Frame, Planned, Refusal, Tables, Transition, evaluate, transition};
 use crate::on_values::{MoveFacts, OnValues};
 use crate::rule_checks::{GeneratedCheck, generate_checks};
-use crate::value_side::{StepError, ValueSide};
-/*@ use crate::interpret::{names_are_ordered, plans}; @*/
+use crate::value_side::{Step, StepError, ValueSide};
+/*@ use crate::interpret::{decides_as, names_are_ordered, plans}; @*/
+/*@ use crate::value_side::{Asked, side_terms_behave}; @*/
 /*@ use crate::rule_checks::{all_passed, passed}; @*/
-/*@ use temper_ir::kinds::action::Action; @*/
 
 /*@ data { @*/
 
@@ -272,23 +274,82 @@ fn now_is_off_the_calendar<S: ValueSide>(side: &mut S) -> bool {
 /*@
 /// A move that happened is a declared action's, it left what that action declares, and every rule check
 /// held on the records it left (S-VERIFY-06).
-pub open spec fn applied_as_declared(table: TransitionTable, one: Move, moved: Moved) -> bool {
-    exists|action: Action, before: Tables<Value>| {
+pub open spec fn applied_as_declared(table: TransitionTable, one: Move, moved: Moved, levels: nat) -> bool {
+    exists|action: Action, before: Tables<Value>, answers: spec_fn(Asked<Value>) -> Option<Value>| {
         &&& table.the_app().declares(one.action, action)
         &&& leaves_what_it_declares(action, moved.planned())
-        &&& #[trigger] all_passed::<OnValues>(table.the_checks(), table.the_app(), action, before, moved.next_tables(), moved.wrote())
+        &&& #[trigger] all_passed::<OnValues>(answers, table.the_checks(), table.the_app(), action, before, moved.next_tables(), moved.wrote(), levels)
     }
 }
 @*/
 
-/// One move: the one step, then every generated rule check on the records it computed. A refused move
-/// changes nothing, and what could not be read refuses too, so this has no error to return.
-pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOutcome /*@ named outcome @*/
+/// The one step, then every generated rule check on the records it computed, over whatever it runs over: what the
+/// move does, why it is refused, or what stopped it.
+fn checked_transition<S: ValueSide>(
+    side: &mut S,
+    table: &TransitionTable,
+    action: &Action,
+    before: &Tables<S::Term>,
+    id: &S::Term,
+    depth: &Below,
+) -> Step<Result<Transition<S::Term>, Refusal>> /*@ named done @*/
 /*@
     requires
         names_are_ordered(),
+        side_terms_behave::<S>(),
     ensures
-        outcome matches StepOutcome::Applied(moved) ==> applied_as_declared(*table, *one, moved),
+        done matches Ok(Ok(moved)) ==> {
+            &&& moved.follow_ons@.len() == action.follow_ons@.len()
+            &&& forall|at: int| 0 <= at < action.follow_ons@.len()
+                ==> plans(action.follow_ons@[at], #[trigger] moved.follow_ons@[at])
+            &&& exists|answers: spec_fn(Asked<S::Term>) -> Option<S::Term>| #[trigger] all_passed::<S>(
+                answers, table.checks@, table.app, *action, *before, moved.next, moved.written@, depth.levels(),
+            )
+            &&& exists|answers: spec_fn(Asked<S::Term>) -> Option<S::Term>| decides_as::<S>(
+                answers, table.app, *action, *before, *id, depth.levels(), Decided::Applied(moved),
+            )
+        },
+@*/
+{
+    /*@ let ghost answers = side.answers(); @*/
+    let moved = match transition(side, table.app(), action, before, id, depth)? {
+        Decided::Applied(moved) => moved,
+        Decided::Refused(refusal) => return Ok(Err(refusal)),
+    };
+    for check in /*@ it: @*/ table.checks.iter()
+    /*@
+        invariant
+            names_are_ordered(),
+            side_terms_behave::<S>(),
+            (*side).answers() == answers,
+            forall|at: int| 0 <= at < it.index@ ==> passed::<S>(
+                answers, #[trigger] table.checks@[at], table.app, *action, *before, moved.next, moved.written@, depth.levels(),
+            ),
+    @*/
+    {
+        if let Some(refusal) = check.run_within(side, table.app(), action, before, &moved, depth) {
+            return Ok(Err(refusal));
+        }
+        /*@ proof { assert(table.checks@[it.index@ as int] == *check); } @*/
+    }
+    /*@
+    proof {
+        assert(all_passed::<S>(answers, table.checks@, table.app, *action, *before, moved.next, moved.written@, depth.levels()));
+        assert(decides_as::<S>(answers, table.app, *action, *before, *id, depth.levels(), Decided::Applied(moved)));
+    }
+    @*/
+    Ok(Ok(moved))
+}
+
+/// One move: the one step, then every generated rule check on the records it computed. A refused move
+/// changes nothing, and what could not be read refuses too, so this has no error to return.
+fn step_within(table: &TransitionTable, actor: &ActorRecords, one: &Move, depth: &Below) -> StepOutcome /*@ named outcome @*/
+/*@
+    requires
+        names_are_ordered(),
+        side_terms_behave::<OnValues<'_>>(),
+    ensures
+        outcome matches StepOutcome::Applied(moved) ==> applied_as_declared(*table, *one, moved, depth.levels()),
 @*/
 {
     let app = table.app();
@@ -303,12 +364,9 @@ pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOu
         cause: one.cause,
     });
     let id = id_value(&action.record, &one.record);
-    let moved = match transition(&mut side, app, action, &before, &id) {
-        Ok(Decided::Applied(moved)) => {
-            /*@ proof { assert(leaves_what_it_declares(*action, moved.follow_ons@)); } @*/
-            moved
-        }
-        Ok(Decided::Refused(refusal)) => return refused(one, refusal),
+    let moved = match checked_transition(&mut side, table, action, &before, &id, depth) {
+        Ok(Ok(moved)) => moved,
+        Ok(Err(refusal)) => return refused(one, refusal),
         // A time the calendar can't say is the move's and no effect's.
         Err(StepError::EffectCannotApply { .. }) if now_is_off_the_calendar(&mut side) => {
             return refused(one, Refusal::CouldNotRun(StepError::TimeOffTheCalendar));
@@ -316,23 +374,6 @@ pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOu
         Err(StepError::EffectCannotApply { effect }) => return refused(one, Refusal::EffectCannotApply { effect }),
         Err(why) => return refused(one, Refusal::CouldNotRun(why)),
     };
-    for check in /*@ it: @*/ table.checks.iter()
-    /*@
-        invariant
-            names_are_ordered(),
-            *app == table.app,
-            app.declares(one.action, *action),
-            leaves_what_it_declares(*action, moved.follow_ons@),
-            forall|at: int| 0 <= at < it.index@ ==> passed::<OnValues>(
-                #[trigger] table.checks@[at], table.app, *action, before, moved.next, moved.written@,
-            ),
-    @*/
-    {
-        if let Some(refusal) = check.run(&mut side, app, action, &before, &moved) {
-            return refused(one, refusal);
-        }
-        /*@ proof { assert(table.checks@[it.index@ as int] == *check); } @*/
-    }
     let left = Moved {
         next: ActorRecords { tables: moved.next },
         written: moved.written,
@@ -340,16 +381,25 @@ pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOu
     };
     /*@
     proof {
-        assert(all_passed::<OnValues>(table.the_checks(), table.the_app(), *action, before, left.next_tables(), left.wrote()));
+        let answers = choose|answers: spec_fn(Asked<Value>) -> Option<Value>| #[trigger] all_passed::<OnValues>(
+            answers, table.checks@, table.app, *action, before, left.next_tables(), left.wrote(), depth.levels(),
+        );
+        assert(all_passed::<OnValues>(answers, table.the_checks(), table.the_app(), *action, before, left.next_tables(), left.wrote(), depth.levels()));
         assert(leaves_what_it_declares(*action, left.planned()));
         assert(table.the_app().declares(one.action, *action));
-        assert(applied_as_declared(*table, *one, left));
+        assert(applied_as_declared(*table, *one, left, depth.levels()));
     }
     @*/
     StepOutcome::Applied(left)
 }
 
 /*@ } @*/
+
+/// One move: the one step, then every generated rule check on the records it computed. A refused move
+/// changes nothing, and what could not be read refuses too, so this has no error to return.
+pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOutcome {
+    step_within(table, actor, one, &DepthLeft::whole(RECURSION))
+}
 
 /// Is this expression of a rule true on these tables, for a search over values? `this` is the record and the id
 /// a rule about one record reads. It reads as the rule's own check does, and what can't be read is not true.
@@ -381,7 +431,7 @@ pub fn rule_reads_true(
         Some((this, id)) => frame.reading_this(this, id),
         None => frame,
     };
-    let Ok(value) = evaluate(&mut side, expr, &frame) else {
+    let Ok(value) = evaluate(&mut side, expr, &frame, DepthLeft::of(RECURSION)) else {
         return false;
     };
     side.may_go_on(&value).unwrap_or(false)
@@ -412,7 +462,7 @@ pub fn step_rule_reads_true(
         cause: Cause::Request,
     });
     let frame = Frame::over(table.app(), before).reading_next(after);
-    let Ok(value) = evaluate(&mut side, expr, &frame) else {
+    let Ok(value) = evaluate(&mut side, expr, &frame, DepthLeft::of(RECURSION)) else {
         return false;
     };
     side.may_go_on(&value).unwrap_or(false)
