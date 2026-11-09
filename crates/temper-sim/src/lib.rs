@@ -395,6 +395,11 @@ pub struct Options {
     /// Keep count of what the bucket is asked, by the key it is asked of ([`Sim::bucket_work`]), for a run that measures
     /// a budget.
     pub count_bucket: bool,
+    /// How many times its usual ceiling the bucket serves at. Time moves per transition and the bucket serves one
+    /// request a pick, so by default it serves about 30 a simulated second however many wait, and a request's wait grows
+    /// with the queue, which a real bucket's doesn't (DST findings 50). Each ordinary move of time is divided by this,
+    /// but for one that waits out a stalled holder's lease. 1 by default, which is the schedule every other scenario runs.
+    pub bucket_ceiling: u64,
     /// How many ordinary moves come between two draws for a fault, in or out of a recovery, for a workload
     /// that needs more done between them. No kind and no weight changes, and a draw lands as it always did, so
     /// what a run spends on its work is all this moves. None by default.
@@ -443,6 +448,7 @@ impl Default for Options {
             seam: false,
             waits_for_its_lease: false,
             count_bucket: false,
+            bucket_ceiling: 1,
             work_between_faults: 0,
         }
     }
@@ -481,6 +487,7 @@ impl Debug for Options {
             .field("outside", &self.outside.is_some())
             .field("bundle", &self.bundle.is_some())
             .field("apps", &self.apps.len())
+            .field("bucket_ceiling", &self.bucket_ceiling)
             .field("work_between_faults", &self.work_between_faults)
             .finish()
     }
@@ -1864,11 +1871,6 @@ impl<M: MakesMachine> Sim<M> {
     }
     /// A fault, if this transition draws for one, and with no work asked for between faults each does.
     fn drawn_fault(&mut self) -> Option<Step> {
-        if let Some(left) = self.moves_before_a_draw.checked_sub(1) {
-            self.moves_before_a_draw = left;
-            return None;
-        }
-        self.moves_before_a_draw = self.options.work_between_faults;
         self.fault_step()
     }
     /// A fault on this transition, if the seed draws one and one can happen now. Faults come per

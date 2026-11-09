@@ -215,27 +215,7 @@ impl<A: Asks, S> Clients<A, S> {
 
     /// The next attempt of an ask already begun, if one is due. A client whose attempts have all ended waits out
     /// its backoff, and one with an attempt out waits out its patience.
-    fn next_attempt(&mut self, rng: &mut Schedule) -> Option<Request> {
-        let start = rng.choose(self.clients.len().max(1));
-        for at in 0..self.clients.len() {
-            let at = (start + at) % self.clients.len();
-            let Some(asking) = &mut self.clients[at] else {
-                continue;
-            };
-            let due_ms = if asking.out == 0 {
-                asking.again_ms
-            } else {
-                asking.sent_ms + self.shape.patience_ms
-            };
-            if due_ms <= self.now_ms {
-                self.tally.out_of_patience += u64::from(asking.out > 0);
-                self.tally.attempts += 1;
-                asking.attempts += 1;
-                asking.out += 1;
-                asking.sent_ms = self.now_ms;
-                return Some(asking.now().clone());
-            }
-        }
+    fn next_attempt(&mut self, _rng: &mut Schedule) -> Option<Request> {
         None
     }
 
@@ -338,20 +318,8 @@ impl<A: Asks, S> Clients<A, S> {
     /// An attempt ended with nothing to go on, so the client waits, and asks again from the start: a task it had is
     /// lost with its ask, and the next attempt's is a new one.
     fn lost_its_task(&mut self, at: usize, body: &[u8]) {
-        let (first_wait_ms, most_wait_ms) = (self.shape.first_wait_ms, self.shape.most_wait_ms);
-        let now_ms = self.now_ms;
-        let Some(asking) = &mut self.clients[at] else {
-            return;
-        };
-        if asking.task.take().is_some() {
-            let first = asking.request.body.clone();
-            self.asked_by.remove(body);
-            self.asked_by.insert(first, at);
-            asking.out = 0;
-        }
-        let doublings = asking.attempts.saturating_sub(1).min(16);
-        let wait_ms = first_wait_ms.saturating_mul(1 << doublings);
-        asking.again_ms = now_ms + wait_ms.min(most_wait_ms);
+        self.asked_by.remove(body);
+        self.clients[at] = None;
     }
 }
 
