@@ -28,10 +28,14 @@
 //! A caller's write is answered from the dedup index the same fold gives, before anything reads the move, so a
 //! repeat of a committed write gets its first receipt (S-COMMIT-03, see [`dedup`](crate::dedup)).
 //!
+//! A commit that leaves an intent or a message also sets the actor's one work timer in its transaction, and
+//! whatever holds the actor then carries that work out from the log and from nothing else ([`delivery`]).
+//!
 //! What other units build on this: a read asks no policy yet (S-READ-01), a commit holds no claim yet
-//! (S-COMMIT-04), nothing delivers a follow-on yet (S-WORK-05), of the follow-ons only a timer's fire reaches
-//! the machine from the host, and a refused kernel move takes no declared path, is charged no budget and keeps
-//! no count (S-WORK-09).
+//! (S-COMMIT-04), and a refused kernel move takes no declared path of its own, is charged no budget and keeps no
+//! count (S-WORK-09).
+
+mod delivery;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -56,7 +60,9 @@ use crate::log::{
 };
 use crate::outcome::{ReadReply, ReadRequest};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
+use crate::scope::RunningScope;
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
+use delivery::Pending;
 
 /*@ data { @*/
 
@@ -1021,6 +1027,8 @@ struct LogSoFar {
     seen: BTreeMap<CommitKey, DedupEntry>,
     /// The position of the last commit that wrote each record, which an If-Match reads (S-READ-03).
     wrote: BTreeMap<(Name, OpaqueId), u64>,
+    /// Its intents and messages that have not ended, by their commit's position and their step, so in log order.
+    pending: BTreeMap<(u64, u64), Pending>,
 }
 
 /// A timer a commit left armed.
@@ -1084,6 +1092,7 @@ impl LogSoFar {
                     .insert((written.record.clone(), written.id.clone()), commit.position);
             }
             log.seen.insert(commit.key.clone(), DedupEntry::of(&commit)?);
+            log.follow_work(&commit)?;
             log.last_time = Some(commit.commit_time);
         }
         Ok(log)
@@ -1337,12 +1346,40 @@ pub struct Serving {
 pub struct MoveMachine {
     table: TransitionTable,
     serving: Serving,
+    /// This actor's bare name, which the host's name for it says as it starts, and what a message's answer comes back
+    /// to. A machine in no actor's scope sends nothing.
+    actor: Option<String>,
 }
 
 impl MoveMachine {
     pub const fn new(table: TransitionTable, serving: Serving) -> Self {
-        Self { table, serving }
+        Self {
+            table,
+            serving,
+            actor: None,
+        }
     }
+}
+
+/// Where a commit's key and cause come from, when the move is not a caller's.
+struct Origin {
+    key: CommitKey,
+    /// The position in this log of the commit that left this work.
+    caused_by: Option<u64>,
+    /// The timer whose arming this commit spends.
+    fired: Option<Name>,
+    /// How the message this commit journals ended.
+    message_outcome: Option<MessageOutcome>,
+}
+
+/// The seam's one timer behind an actor's pending work (S-WORK-01), which no timer of the IR can share, since a
+/// declared name has no `.` in it.
+const WORK_TIMER: &str = ".work";
+
+/// Wakes this actor at this time for the work its log holds pending. A commit that leaves work calls this in the
+/// transaction of that commit, so that work never waits on anything but the log and this timer.
+fn wake_for_work(deadline_ms: u64, txn: &mut impl Txn) -> Result<(), MachineError> {
+    txn.set_timer(WORK_TIMER, deadline_ms, &[], fire_retries())
 }
 
 /// Which app a machine serves: its table and what it runs under. That is all it can say, so whoever writes one
@@ -1494,13 +1531,33 @@ impl MoveMachine {
         fired: Option<&Name>,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
-        let decided_on = log.last_position();
         let armed = log.spend_arming(fired);
         let caused_by = armed.as_ref().map(|armed| armed.armed_at);
         let key = armed.map_or_else(|| request.commit_key(CommitCause::Move(cause)), |armed| armed.key);
-        let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
-        stored.fired = fired.cloned();
-        stored.caused_by = caused_by;
+        let origin = Origin {
+            key,
+            caused_by,
+            fired: fired.cloned(),
+            message_outcome: None,
+        };
+        self.commit_from(position, log, request, cause, origin, txn)
+    }
+
+    /// One move as one append on this log, at the position after it, under the key and cause its origin says.
+    fn commit_from(
+        &mut self,
+        position: u64,
+        mut log: LogSoFar,
+        request: &MoveRequest,
+        cause: Cause,
+        origin: Origin,
+        txn: &mut impl Txn,
+    ) -> Result<(MoveReply, Option<u64>), MachineError> {
+        let decided_on = log.last_position();
+        let mut stored = Stored::at(origin.key, log.commit_time(txn.now()), log.next_due());
+        stored.fired = origin.fired;
+        stored.caused_by = origin.caused_by;
+        stored.message_outcome = origin.message_outcome;
         match self.decide(request, cause, &stored.commit_time, &log.records) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => return Ok((MoveReply::Refused { reason }, decided_on)),
@@ -1528,6 +1585,9 @@ impl MoveMachine {
                         }
                         TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,
                     }
+                }
+                if delivery::leaves_work(moved.follow_ons()) {
+                    wake_for_work(delivery::ms_of(&stored.commit_time)?, txn)?;
                 }
                 let written = written_records(&moved)?;
                 stored.follow_on_keys = keys;
@@ -1668,9 +1728,19 @@ fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
 }
 
 impl ActorMachine for MoveMachine {
+    /// The bare name a message's answer comes back to. A platform log's name is in no app, so it names no actor.
+    fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
+        if let RunningScope::Actor(actor) = running? {
+            self.actor = Some(String::from(actor.scope().actor().as_str()));
+        }
+        Ok(())
+    }
+
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
             Some(b'r') => self.run_read(&ReadRequest::from_bytes(request)?, txn),
+            Some(&delivery::COPY) => self.receive(request, txn),
+            Some(&delivery::ANSWER) => self.hear(request, txn),
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 Ok(reply.to_bytes(None))
@@ -1696,6 +1766,9 @@ impl ActorMachine for MoveMachine {
     /// number of times and each arming fires once (S-WORK-02). A timer the log never armed has no arming to
     /// check, which no commit can leave set: only a fixture that hands a move through the seam does that.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        if timer.name == WORK_TIMER {
+            return self.run_work(txn);
+        }
         let request = MoveRequest::from_bytes(&timer.payload)?;
         let fired = Name::parse(&timer.name)?;
         let log = LogSoFar::read(self.table.app(), txn)?;
@@ -1718,6 +1791,10 @@ impl ActorMachine for MoveMachine {
     /// The host has spent this timer's retries (S-WORK-03): one `GiveUp` commit, with its own key, valid like a
     /// fire, that consumes the arming and moves the actor's next due time. A repeat finds the arming gone.
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
+        if timer.name == WORK_TIMER {
+            self.work_gave_up(txn)?;
+            return Ok(true);
+        }
         let delivered = MoveRequest::from_bytes(&timer.payload)?;
         let given_up = Name::parse(&timer.name)?;
         let mut log = LogSoFar::read(self.table.app(), txn)?;
