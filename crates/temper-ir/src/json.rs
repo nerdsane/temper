@@ -517,18 +517,20 @@ impl TextReader<'_> {
     /// A `\u` escape past its mark, with its other half if it is one half of a character.
     fn escaped_char(&mut self) -> Result<char, JsonRefusal> {
         let first = self.escape_unit()?;
-        let whole = if first & 0xfc00 == 0xd800 {
-            self.expect(b'\\')?;
-            self.expect(b'u')?;
-            let second = self.escape_unit()?;
-            if second & 0xfc00 != 0xdc00 {
-                return Err(JsonRefusal::NotOfItsType);
+        let whole = match first & 0xfc00 {
+            0xd800 => {
+                self.expect(b'\\')?;
+                self.expect(b'u')?;
+                let second = self.escape_unit()?;
+                let low = match second & 0xfc00 {
+                    0xdc00 => second & 0x3ff,
+                    _ => return Err(JsonRefusal::NotOfItsType),
+                };
+                (1_u32 << 0x10)
+                    .saturating_add((first & 0x3ff) << 0xa)
+                    .saturating_add(low)
             }
-            0x1_0000_u32
-                .saturating_add((first & 0x3ff) << 10)
-                .saturating_add(second & 0x3ff)
-        } else {
-            first
+            _ => first,
         };
         char::from_u32(whole).ok_or(JsonRefusal::NotOfItsType)
     }
@@ -538,7 +540,9 @@ impl TextReader<'_> {
         let mut made = String::new();
         loop {
             let rest = self.text.get(self.at..).unwrap_or_default();
-            let found = rest.char_indices().find(|(_, one)| matches!(one, '"' | '\\') || one.is_control());
+            let found = rest
+                .char_indices()
+                .find(|(_, one)| matches!(one, '"' | '\\') || one.is_control());
             let Some((plain, stop)) = found else {
                 return Err(JsonRefusal::NotOfItsType);
             };

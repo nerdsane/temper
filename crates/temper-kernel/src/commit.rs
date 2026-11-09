@@ -1608,7 +1608,8 @@ impl MoveMachine {
                 }
                 let asked = self.effects_of(request, moved.follow_ons(), &keys);
                 let asker = (&request.principal, request.trace_context.as_slice());
-                log.effects.asked_now(&asked, moved.follow_ons(), asker, (position, time_ms));
+                log.effects
+                    .asked_now(&asked, moved.follow_ons(), asker, (position, time_ms));
                 log.wake_due = log.effects.wake_at(self.table.app());
                 stored.asked_effects = asked;
                 let written = written_records(&moved)?;
@@ -1654,7 +1655,9 @@ impl MoveMachine {
                 }
                 .to_bytes())
             }
-            EffectAsk::Begin { key, attempt, epoch } => self.begin_attempt(log, &key, (attempt, epoch), txn)?.to_bytes(),
+            EffectAsk::Begin { key, attempt, epoch } => {
+                self.begin_attempt(log, &key, (attempt, epoch), txn)?.to_bytes()
+            }
             EffectAsk::End {
                 key,
                 attempt,
@@ -1894,7 +1897,14 @@ impl MoveMachine {
             platform_positions: Vec::new(),
         };
         let (position, asked_by) = (log.next_position, Some(effect.position));
-        self.commit_journaling(position, log, (&request, Cause::EffectAnswer, asked_by), None, journal, txn)?;
+        self.commit_journaling(
+            position,
+            log,
+            (&request, Cause::EffectAnswer, asked_by),
+            None,
+            journal,
+            txn,
+        )?;
         Ok(())
     }
 

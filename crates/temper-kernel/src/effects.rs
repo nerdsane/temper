@@ -18,7 +18,7 @@ use temper_ir::kinds::action::{Action, OutcomePaths};
 use temper_ir::kinds::door::{Destination, Door};
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
-    Count, DESTINATION_DEADLINE_CEILING, DepthLeft, EFFECT_ATTEMPTS, EFFECT_BACKOFF_CAP, EFFECT_BACKOFF_FIRST,
+    Count, DESTINATION_DEADLINE_CEILING, DepthLeft, EFFECT_ATTEMPTS, EFFECT_FIRST_RESEND_WAIT, EFFECT_LONGEST_WAIT,
     EFFECT_RETRY_SPAN, EFFECT_WAKE_AFTER, Milliseconds, RECURSION,
 };
 use temper_ir::schema::InputSource;
@@ -472,11 +472,7 @@ impl EffectAsk {
             b'q' => Self::Queried {
                 key: reader.text()?,
                 attempt: read_attempt(&mut reader)?,
-                done: if reader.present()? {
-                    Some(reader.bytes()?)
-                } else {
-                    None
-                },
+                done: if reader.present()? { Some(reader.bytes()?) } else { None },
                 jitter: reader.number()?,
             },
             _ => {
@@ -634,11 +630,7 @@ impl GoAhead {
             b's' => Self::Send {
                 destination: reader.name()?,
                 request: read_value(&mut reader)?,
-                refused_path: if reader.present()? {
-                    Some(reader.name()?)
-                } else {
-                    None
-                },
+                refused_path: if reader.present()? { Some(reader.name()?) } else { None },
                 deadline: Milliseconds(reader.number()?),
             },
             b'n' => Self::No,
@@ -698,11 +690,13 @@ pub(crate) fn deadline_of(destination: Option<&Destination>) -> Milliseconds {
 
 /// The wait before the attempt after this one, jittered, doubling up to its cap.
 fn backoff_after(attempt: u32, jitter: u64) -> u64 {
-    let first = EFFECT_BACKOFF_FIRST.value().0;
+    let first = EFFECT_FIRST_RESEND_WAIT.value().0;
     let doubled = 1_u64
         .checked_shl(attempt.saturating_sub(1))
         .and_then(|times| first.checked_mul(times));
-    let wait = doubled.map_or(EFFECT_BACKOFF_CAP.value().0, |wait| wait.min(EFFECT_BACKOFF_CAP.value().0));
+    let wait = doubled.map_or(EFFECT_LONGEST_WAIT.value().0, |wait| {
+        wait.min(EFFECT_LONGEST_WAIT.value().0)
+    });
     // Up to half as long again, by the randomness the shell handed in (C-02).
     let spread = (wait >> 1).saturating_add(1);
     wait.saturating_add(jitter.checked_rem(spread).unwrap_or(0))
@@ -738,7 +732,10 @@ impl WaitingEffect {
             return EffectWork::Close { key, attempt };
         }
         if self.query_due(destination) {
-            let (deadline, query) = (deadline_of(destination), destination.and_then(|one| one.status_query.as_ref()));
+            let (deadline, query) = (
+                deadline_of(destination),
+                destination.and_then(|one| one.status_query.as_ref()),
+            );
             if let Some(query) = query {
                 return EffectWork::Query {
                     key,
@@ -798,7 +795,12 @@ impl EffectsSoFar {
     /// Folds in what one commit, at this time, asks and journals.
     pub(crate) fn fold(&mut self, commit: &CommitRecord, time: u64) {
         let asker = (&commit.principal, commit.trace_context.as_slice());
-        self.asked_now(&commit.asked_effects, &commit.follow_ons, asker, (commit.position, time));
+        self.asked_now(
+            &commit.asked_effects,
+            &commit.follow_ons,
+            asker,
+            (commit.position, time),
+        );
         self.journal(&commit.effect_journal, time);
     }
 

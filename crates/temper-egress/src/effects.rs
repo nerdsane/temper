@@ -62,10 +62,13 @@ fn field<'a>(request: &'a Value, name: &str) -> Option<&'a str> {
 /// 5xx is not known, and any other is a typed failure.
 fn heard_of_status(status: u16, body: Vec<u8>) -> AttemptHeard {
     match status {
-        429 | 503 => AttemptHeard::Transient,
-        status if status / 100 == 2 => AttemptHeard::Answered(body),
-        status if status / 100 == 5 => AttemptHeard::Unknown,
-        _ => AttemptHeard::Failed,
+        429 => AttemptHeard::Transient,
+        503 => AttemptHeard::Transient,
+        _ => match status / 100 {
+            2 => AttemptHeard::Answered(body),
+            5 => AttemptHeard::Unknown,
+            _ => AttemptHeard::Failed,
+        },
     }
 }
 
@@ -134,9 +137,11 @@ pub async fn ask_status(
         headers: &headers,
         body: &[],
     };
-    let reply = match within(door.call(&descriptor), deadline).await {
-        Some(Outcome::Answered(reply)) => reply,
-        Some(Outcome::Refused(_) | Outcome::Failed(_) | Outcome::Unknown(_)) | None => return None,
+    let Some(Outcome::Answered(reply)) = within(door.call(&descriptor), deadline).await else {
+        return None;
     };
-    (reply.status / 100 == 2).then_some(reply.body)
+    match heard_of_status(reply.status, reply.body) {
+        AttemptHeard::Answered(body) => Some(body),
+        AttemptHeard::Transient | AttemptHeard::Unknown | AttemptHeard::Failed | AttemptHeard::Refused(_) => None,
+    }
 }

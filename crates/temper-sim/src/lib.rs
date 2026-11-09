@@ -15,10 +15,10 @@
 
 pub mod assertions;
 pub mod clients;
+mod node_work;
 pub mod outside;
 pub mod protocol;
 pub mod protocol_log;
-mod node_work;
 mod recording;
 mod roll;
 mod runs;

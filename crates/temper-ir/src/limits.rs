@@ -519,14 +519,14 @@ pub const EFFECT_ATTEMPTS: Limit<Count> = Limit::new(
 );
 
 /// How long the kernel waits before its first resend of an effect. Each next wait is twice the last.
-pub const EFFECT_BACKOFF_FIRST: Limit<Milliseconds> = Limit::new(
+pub const EFFECT_FIRST_RESEND_WAIT: Limit<Milliseconds> = Limit::new(
     "the wait before an effect's first resend",
     Milliseconds(1_000),
     Reason::Spec("S-WORK-07: an effect is resent at a stated backoff"),
 );
 
 /// The longest wait between two attempts of one effect, before its jitter.
-pub const EFFECT_BACKOFF_CAP: Limit<Milliseconds> = Limit::new(
+pub const EFFECT_LONGEST_WAIT: Limit<Milliseconds> = Limit::new(
     "the longest wait between an effect's attempts",
     Milliseconds(21_600_000),
     Reason::Spec("S-WORK-07: an effect is resent at a stated backoff, so a long outage costs few attempts"),
@@ -554,7 +554,9 @@ pub const EFFECT_WAKE_AFTER: Limit<Milliseconds> = Limit::new(
 pub const EFFECT_ASK_TRIES: Limit<Count> = Limit::new(
     "tries to journal an attempt's end",
     Count(3),
-    Reason::Resource("a node cut off from its actor's holder, whose attempt then ends unknown, so waiting longer buys little"),
+    Reason::Resource(
+        "a node cut off from its actor's holder, whose attempt then ends unknown, so waiting longer buys little",
+    ),
 );
 
 /// How many times a timer's delivery that could not run is tried again before the host gives up on it. With the host's
