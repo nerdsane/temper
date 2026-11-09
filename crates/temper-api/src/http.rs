@@ -28,7 +28,7 @@ fn fits(limit: temper_ir::limits::Limit<Bytes>, length: usize) -> bool {
     limit.within(Bytes(u64::try_from(length).unwrap_or(u64::MAX))).is_ok()
 }
 
-fn malformed() -> Framing {
+fn bad_request() -> Framing {
     Framing::Refused(refused(Status::Malformed, "malformed_request"))
 }
 
@@ -82,13 +82,13 @@ pub fn frame(held: &[u8]) -> Framing {
         return Framing::Refused(refused(Status::HeadTooLong, "head_past_its_limit"));
     }
     let Some(head) = held.get(..body_at).and_then(read_head) else {
-        return malformed();
+        return bad_request();
     };
     if !fits(REQUEST_BODY, head.length) {
         return Framing::Refused(refused(Status::BodyTooLong, "body_past_its_limit"));
     }
     let Some(whole) = body_at.checked_add(head.length) else {
-        return malformed();
+        return bad_request();
     };
     let Some(body) = held.get(body_at..whole) else {
         return Framing::More;

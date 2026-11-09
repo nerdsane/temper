@@ -1417,12 +1417,35 @@ impl Default for PlatformMachine {
         Self {
             running: None,
             read_at_start: Ok(ReadAnswer::Absent),
-            apps: ServedMachine::default(),
+            apps: ServedMachine::empty(),
         }
     }
 }
 
 impl PlatformMachine {
+    /// What this log says to a request that writes nothing, which a start asks with no bytes on the way. One that
+    /// would move says so as no read.
+    fn what_a_read_finds(
+        &self,
+        request: &PlatformRequest,
+        txn: &mut impl Txn,
+    ) -> Result<Result<Fields, PlatformRefusal>, MachineError> {
+        let log = self.log()?;
+        let facts = Facts::fold(txn)?;
+        let asked = Asked {
+            request,
+            log,
+            facts: &facts,
+            who: Standing::of(request, &facts),
+            epoch: txn.epoch(),
+        };
+        match asked.decide() {
+            Err(reason) => Ok(Err(reason)),
+            Ok(Decided::Found(fact)) => Ok(Ok(fact)),
+            Ok(Decided::Moved { .. }) => Err(MachineError(String::from("a read would move this log"))),
+        }
+    }
+
     /// A node's machine whose actors of apps are served by this, whatever its node was started with.
     pub(crate) fn beside(apps: ServedMachine) -> Self {
         Self {
@@ -1481,18 +1504,11 @@ impl ActorMachine for PlatformMachine {
             principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from("platform")), None),
             verified_under: None,
         };
-        let body = read.to_bytes().map_err(|_| StartFailure::RecoveryFailed)?;
-        self.read_at_start = match self.handle(&body, txn) {
+        self.read_at_start = match self.what_a_read_finds(&read, txn) {
             Err(why) => read_that_did_not_answer(&why, txn)?,
-            Ok(reply) => match PlatformReply::from_bytes(&reply) {
-                Ok(PlatformReply::Found { .. }) => Ok(ReadAnswer::Found),
-                Ok(PlatformReply::Refused {
-                    reason: PlatformRefusal::NoSuch,
-                    ..
-                }) => Ok(ReadAnswer::Absent),
-                Ok(PlatformReply::Refused { .. }) => Ok(ReadAnswer::Refused),
-                Ok(PlatformReply::Applied { .. }) | Err(_) => return Err(StartFailure::RecoveryFailed),
-            },
+            Ok(Ok(_)) => Ok(ReadAnswer::Found),
+            Ok(Err(PlatformRefusal::NoSuch)) => Ok(ReadAnswer::Absent),
+            Ok(Err(_)) => Ok(ReadAnswer::Refused),
         };
         Ok(())
     }

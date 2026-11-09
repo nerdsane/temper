@@ -48,7 +48,7 @@ struct Watch {
 }
 
 impl Watch {
-    fn of(stream: &TcpStream) -> Option<Self> {
+    fn over(stream: &TcpStream) -> Option<Self> {
         let held = stream.try_clone().ok()?;
         let finished = Arc::new(AtomicBool::new(false));
         let told = finished.clone();
@@ -78,7 +78,7 @@ fn one_connection(mut stream: TcpStream, on_connection: &impl Fn(&mut TcpStream)
     let deadlines = stream
         .set_read_timeout(Some(duration(REQUEST_READ_WITHIN)))
         .and_then(|()| stream.set_write_timeout(Some(duration(REQUEST_ANSWER_WITHIN))));
-    let Some(watch) = deadlines.ok().and_then(|()| Watch::of(&stream)) else {
+    let Some(watch) = deadlines.ok().and_then(|()| Watch::over(&stream)) else {
         return;
     };
     on_connection(&mut stream);

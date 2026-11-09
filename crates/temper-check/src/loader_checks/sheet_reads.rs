@@ -59,17 +59,44 @@ fn statuses_of(value: &Expr) -> StatusAfter {
     let mut found = BTreeSet::new();
     let mut waiting = vec![value];
     while let Some(one) = waiting.pop() {
-        if let Expr::Variant { name, payload: None } = one {
-            found.insert(name.clone());
-        } else if let Expr::Literal(Value::Sum { variant, payload: None }) = one {
-            found.insert(variant.clone());
-        } else if let Expr::If { then, otherwise, .. } = one {
-            waiting.push(then);
-            waiting.push(otherwise);
-        } else if let Expr::Match { arms, .. } = one {
-            waiting.extend(arms.iter().map(|arm| &arm.body));
-        } else {
-            return StatusAfter::Computed;
+        match one {
+            Expr::Variant { name, payload: None } => {
+                found.insert(name.clone());
+            }
+            Expr::Literal(Value::Sum { variant, payload: None }) => {
+                found.insert(variant.clone());
+            }
+            Expr::If { then, otherwise, .. } => {
+                waiting.push(then);
+                waiting.push(otherwise);
+            }
+            Expr::Match { arms, .. } => waiting.extend(arms.iter().map(|arm| &arm.body)),
+            Expr::Variant { .. }
+            | Expr::Literal(..)
+            | Expr::Bound(..)
+            | Expr::This
+            | Expr::Table(..)
+            | Expr::NextTable(..)
+            | Expr::Input(..)
+            | Expr::Context(..)
+            | Expr::CausedBy(..)
+            | Expr::CallerIs(..)
+            | Expr::AgentKindIs(..)
+            | Expr::Field { .. }
+            | Expr::Stamp { .. }
+            | Expr::Unary(..)
+            | Expr::Binary(..)
+            | Expr::Many(..)
+            | Expr::MakeRecord(..)
+            | Expr::With { .. }
+            | Expr::MakeMap(..)
+            | Expr::Put { .. }
+            | Expr::Bind { .. }
+            | Expr::Fold { .. }
+            | Expr::Format { .. }
+            | Expr::CronNext { .. }
+            | Expr::Digest(..)
+            | Expr::Calendar { .. } => return StatusAfter::Computed,
         }
     }
     StatusAfter::OneOf(found)
@@ -147,7 +174,8 @@ fn personal_reads<'a>(app: &'a App, action: &'a Action, expr: &'a Expr) -> BTree
         if !field_of_it {
             if matches!(one, Expr::This) {
                 found.extend(personal_fields_of(app, &action.record));
-            } else if let Expr::Table(record) = one {
+            }
+            if let Expr::Table(record) = one {
                 found.extend(personal_fields_of(app, record));
             }
         }

@@ -6,10 +6,13 @@
 //! handler, so it goes again until its time is up. Nothing else is sent twice, since a handler may
 //! have run.
 use std::collections::BTreeMap;
+use std::future::{Future, poll_fn};
 use std::io;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 use temperd_execution::actor::Actor;
 use temperd_execution::{Config, Message, Outcome, RefuseReason};
@@ -55,23 +58,63 @@ enum Heard {
 
 type Waiting = Arc<Mutex<BTreeMap<u64, Sender<Heard>>>>;
 
+/// A commit this node confirmed: of this actor, which it holds under this epoch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Confirmed {
+    pub actor: String,
+    pub epoch: u64,
+}
+
+/// What a node's work off any handler is told.
+enum Told {
+    Commit(Confirmed),
+    /// Something it waits on has come.
+    Turn,
+}
+
+type Telling = Arc<Mutex<Option<Sender<Told>>>>;
+
+/// Wakes a node's work off any handler.
+struct Turns(Sender<Told>);
+
+impl Wake for Turns {
+    fn wake(self: Arc<Self>) {
+        let _ = self.0.send(Told::Turn);
+    }
+}
+
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A running node, as what asks it sees it. Any thread may ask.
+/// A running node, as what asks it sees it. Any thread may ask, and a clone is the same node.
 #[derive(Debug)]
-pub struct Node<A: Actor> {
+pub struct Node<A: Actor>(Arc<Running<A>>);
+
+impl<A: Actor> Clone for Node<A> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+#[derive(Debug)]
+struct Running<A: Actor> {
     runtime: Mutex<Runtime<A>>,
     waiting: Waiting,
+    telling: Telling,
     next: AtomicU64,
 }
 
 /// A node that stopped holds nothing and never will again, so its process goes, for whatever
 /// restarts it to start a new one.
-fn hear_events(events: &Receiver<Event>, waiting: &Waiting) {
+fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
     while let Ok(event) = events.recv() {
         match event {
+            Event::Confirmed { actor, epoch } => {
+                if let Some(tell) = &*held(telling) {
+                    let _ = tell.send(Told::Commit(Confirmed { actor, epoch }));
+                }
+            }
             Event::Reply { message, outcome } => {
                 if let Some(asker) = held(waiting).remove(&message) {
                     let _ = asker.send(Heard::Ended(outcome));
@@ -95,7 +138,6 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting) {
                 ..
             } => eprintln!("node: the start of {actor} failed: {why}"),
             Event::StartEnded { .. }
-            | Event::Confirmed { .. }
             | Event::HandedOff(_)
             | Event::Deliver { .. }
             | Event::Finished { .. }
@@ -117,6 +159,7 @@ impl<A: Actor> Node<A> {
             root: settings.root,
             execution: Config {
                 start_after_snapshot: true,
+                tell_commits: true,
                 ..Config::default()
             },
             storage: temperd_storage::Config::default(),
@@ -133,15 +176,40 @@ impl<A: Actor> Node<A> {
             .take_events()
             .ok_or_else(|| io::Error::other("a new node's events were taken"))?;
         let waiting = Waiting::default();
-        let hearing = waiting.clone();
+        let telling = Telling::default();
+        let (hearing, tells) = (waiting.clone(), telling.clone());
         spawn::thread("node-events".to_owned(), move || {
-            hear_events(&events, &hearing);
+            hear_events(&events, &hearing, &tells);
         })?;
-        Ok(Self {
+        Ok(Self(Arc::new(Running {
             runtime: Mutex::new(runtime),
             waiting,
+            telling,
             next: AtomicU64::new(1),
-        })
+        })))
+    }
+
+    /// Runs `work` off any handler, on a thread of its own, one call at a time: with each commit this node confirms
+    /// from now on, and with none when something it waits on has come. Its context wakes it for that, so nothing looks
+    /// again on a clock.
+    pub fn run_off_handlers(
+        &self,
+        mut work: impl FnMut(Option<Confirmed>, &mut Context<'_>) + Send + 'static,
+    ) -> io::Result<()> {
+        let (tell, told) = mpsc::channel();
+        *held(&self.0.telling) = Some(tell.clone());
+        let waker = Waker::from(Arc::new(Turns(tell)));
+        spawn::thread("node-work".to_owned(), move || {
+            let mut turn = Context::from_waker(&waker);
+            while let Ok(next) = told.recv() {
+                let commit = match next {
+                    Told::Commit(commit) => Some(commit),
+                    Told::Turn => None,
+                };
+                work(commit, &mut turn);
+            }
+        })?;
+        Ok(())
     }
 
     /// Sends this to this actor, and goes on sending it while it is refused, until it ends or its
@@ -174,10 +242,10 @@ impl<A: Actor> Node<A> {
 
     /// One send, and how it ended, or nothing if no end came in this long.
     fn send_once(&self, actor: &str, body: &[u8], within_ms: u64) -> Result<Heard, ()> {
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let id = self.0.next.fetch_add(1, Ordering::Relaxed);
         let (asker, ended) = mpsc::channel();
-        held(&self.waiting).insert(id, asker);
-        held(&self.runtime).send(Message {
+        held(&self.0.waiting).insert(id, asker);
+        held(&self.0.runtime).send(Message {
             id,
             actor: actor.to_owned(),
             body: body.to_vec(),
@@ -187,7 +255,7 @@ impl<A: Actor> Node<A> {
         match ended.recv_timeout(Duration::from_millis(within_ms)) {
             Ok(heard) => Ok(heard),
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
-                held(&self.waiting).remove(&id);
+                held(&self.0.waiting).remove(&id);
                 Err(())
             }
         }
@@ -202,5 +270,68 @@ impl<A: Actor> Node<A> {
     /// Ends this long from now.
     pub fn wait_ms(ms: u64) {
         std::thread::sleep(Duration::from_millis(ms));
+    }
+}
+
+/// Where a thread's work lands.
+struct Landing<T> {
+    done: Option<T>,
+    turn: Option<Waker>,
+}
+
+/// This work, on a thread of its own from the first time anyone asks how it is going, so that whatever waits for it can
+/// stop waiting. Dropped first, it runs on to its end and nothing reads what it comes to. With no thread to be had, it
+/// runs here.
+pub fn on_a_thread<T, F>(work: F) -> impl Future<Output = T> + Send
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    let unstarted = Arc::new(Mutex::new(Some(work)));
+    let landing = Arc::new(Mutex::new(Landing {
+        done: None,
+        turn: None,
+    }));
+    let mut started = false;
+    poll_fn(move |turn| {
+        {
+            let mut held_now = held(&landing);
+            if let Some(done) = held_now.done.take() {
+                return Poll::Ready(done);
+            }
+            held_now.turn = Some(turn.waker().clone());
+        }
+        if !started {
+            started = true;
+            let (work, lands) = (unstarted.clone(), landing.clone());
+            let spawned = spawn::thread("node-wait".to_owned(), move || {
+                let Some(work) = held(&work).take() else {
+                    return;
+                };
+                let done = work();
+                let mut held_now = held(&lands);
+                held_now.done = Some(done);
+                if let Some(turn) = held_now.turn.take() {
+                    turn.wake();
+                }
+            });
+            if spawned.is_err()
+                && let Some(work) = held(&unstarted).take()
+            {
+                return Poll::Ready(work());
+            }
+        }
+        Poll::Pending
+    })
+}
+
+/// This work to its end, on this thread, whose steps hold it: what a thread of its own runs.
+pub fn run_here<T>(mut work: Pin<Box<dyn Future<Output = T> + Send>>) -> T {
+    let mut turn = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(done) = work.as_mut().poll(&mut turn) {
+            return done;
+        }
+        std::thread::sleep(Duration::from_millis(ASK_AGAIN_MS));
     }
 }
