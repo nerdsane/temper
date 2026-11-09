@@ -1,17 +1,19 @@
-//! What a node runs off any handler to carry its actors' outside effects out (S-WORK-07, S-DOOR-12): one pass at a
-//! time per actor it holds, each asking its actor through the seam and doing what the answer says.
+//! What a node runs off any handler to carry its actors' outside effects out (S-WORK-07, S-DOOR-12): for each actor it
+//! holds, a look at what comes next, and one step at a time per record, each asking its actor through the seam and
+//! doing what the answer says.
 //!
 //! Nothing is kept here that matters: what comes next is in the actor's log, and the machine reads it in the
-//! transaction each ask runs in. The gated reply to a start is the go-ahead, so a pass sends only what its own node
-//! journaled, once. A pass that loses its way, since its actor moved or an ask found no holder, ends, and the actor's
-//! wake-up behind pending work starts another on whichever node holds it by then (S-WORK-01).
+//! transaction each ask runs in. The gated reply to a start is the go-ahead, so a step sends only what its own node
+//! journaled, once. Work that loses its way, since its actor moved or an ask found no holder, ends, and the actor's
+//! wake-up behind pending work starts another look on whichever node holds it by then (S-WORK-01).
 //!
-//! A slow destination delays only its own: a pass waits on its own call, and every pass of this node takes its turn.
+//! A slow destination delays only its own: a record's step waits on its own call, while the actor's other records
+//! take theirs, and every actor of this node takes its turn.
 
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::task::Context;
+use std::task::{Context, Poll};
 
 use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard};
 use temper_ir::limits::{Count, EFFECT_JOURNAL_ASKS, Milliseconds};
@@ -52,13 +54,23 @@ pub trait NodeSeam: Send + Sync {
     fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value) -> Running<'a>;
 }
 
-/// One actor's work on this node: the pass going, and the epoch of what was heard since it began.
+/// One step of one record's effect under way. A step that loses its way ends, and the next look finds where that
+/// effect stands.
+type Step = Pin<Box<dyn Future<Output = Result<Vec<u8>, AskFailed>> + Send>>;
+/// A look at what comes next, under way.
+type Look = Pin<Box<dyn Future<Output = Option<Working>> + Send>>;
+
+/// One actor's work on this node: the look under way, if one is, and the step under way of each record, by its id.
 struct Going {
-    pass: Pin<Box<dyn Future<Output = ()> + Send>>,
-    heard_since: Option<u64>,
+    /// The epoch this node holds the actor under, as last heard.
+    epoch: u64,
+    look: Option<Look>,
+    /// A commit was heard, or a step ended, since the look under way began, so another follows it.
+    again: bool,
+    steps: BTreeMap<String, Step>,
 }
 
-/// A node's outside work. It dies with its node, and what its passes left in the logs is what the next one reads.
+/// A node's outside work. It dies with its node, and what its steps left in the logs is what the next look reads.
 pub struct NodeWork<S> {
     seam: S,
     going: BTreeMap<String, Going>,
@@ -72,43 +84,81 @@ impl<S: NodeSeam + Clone + 'static> NodeWork<S> {
         }
     }
 
-    fn pass_of(&self, actor: &str, epoch: u64) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+    fn look_of(&self, actor: &str) -> Look {
         let (seam, actor) = (self.seam.clone(), actor.to_owned());
-        Box::pin(async move { one_pass(&seam, &actor, epoch).await })
+        Box::pin(async move {
+            let body = EffectAsk::Next.to_bytes().ok()?;
+            let said = seam.ask(&actor, body).await.ok()?;
+            Working::from_bytes(&said).ok()
+        })
+    }
+
+    fn step_of(&self, actor: &str, work: EffectWork, epoch: u64) -> Step {
+        let (seam, actor) = (self.seam.clone(), actor.to_owned());
+        Box::pin(async move { one_step(&seam, &actor, work, epoch).await })
     }
 
     /// A commit of this actor, which this node holds under this epoch, is confirmed (section 0's way for a node-local
-    /// task to hear each commit). Its pass looks at what that left when it next can.
+    /// task to hear each commit). A look at what that left starts when it next can.
     pub fn heard(&mut self, actor: &str, epoch: u64) {
-        if let Some(going) = self.going.get_mut(actor) {
-            going.heard_since = Some(epoch);
-            return;
-        }
-        let pass = self.pass_of(actor, epoch);
-        self.going.insert(
-            actor.to_owned(),
-            Going {
-                pass,
-                heard_since: None,
-            },
-        );
+        let going = self.going.entry(actor.to_owned()).or_insert_with(|| Going {
+            epoch,
+            look: None,
+            again: false,
+            steps: BTreeMap::new(),
+        });
+        going.epoch = epoch;
+        going.again = true;
     }
 
-    /// Moves every pass as far as it goes. A pass that ends with more heard since it began goes again.
+    /// Moves every look and step as far as it goes. A record whose step ends, or an actor heard of since its look
+    /// began, is looked at again, and an actor with nothing under way is done with here.
     pub fn turn(&mut self, cx: &mut Context<'_>) {
         let actors: Vec<String> = self.going.keys().cloned().collect();
         for actor in actors {
-            let Some(going) = self.going.get_mut(&actor) else {
+            let Some(mut going) = self.going.remove(&actor) else {
                 continue;
             };
-            if going.pass.as_mut().poll(cx).is_pending() {
+            loop {
+                let before = going.steps.len();
+                going.steps.retain(|_, step| step.as_mut().poll(cx).is_pending());
+                going.again |= going.steps.len() != before;
+                let mut moved = false;
+                if let Some(look) = going.look.as_mut()
+                    && let Poll::Ready(answer) = look.as_mut().poll(cx)
+                {
+                    going.look = None;
+                    moved = true;
+                    // Another holder answered, so what comes next is not this node's to do.
+                    if let Some(working) = answer.filter(|working| working.epoch == going.epoch) {
+                        self.seam.keep_loaded(&actor, !working.slots.is_empty());
+                        self.start_steps(&actor, &mut going, working);
+                    }
+                }
+                if going.look.is_none() && going.again {
+                    going.again = false;
+                    going.look = Some(self.look_of(&actor));
+                    moved = true;
+                }
+                if !moved {
+                    break;
+                }
+            }
+            if going.look.is_some() || !going.steps.is_empty() {
+                self.going.insert(actor, going);
+            }
+        }
+    }
+
+    /// Starts what each record of this answer needs, unless it waits for its time or a step of that record is under
+    /// way here, whose start is this node's own and no other's to close.
+    fn start_steps(&self, actor: &str, going: &mut Going, working: Working) {
+        for (record, work) in working.slots {
+            let record = String::from(record.as_str());
+            if matches!(work, EffectWork::Later) || going.steps.contains_key(&record) {
                 continue;
             }
-            let heard = going.heard_since.take();
-            self.going.remove(&actor);
-            if let Some(epoch) = heard {
-                self.heard(&actor, epoch);
-            }
+            going.steps.insert(record, self.step_of(actor, work, working.epoch));
         }
     }
 }
@@ -127,57 +177,39 @@ async fn ask_again(seam: &dyn NodeSeam, actor: &str, asked: &EffectAsk) -> Resul
     }
 }
 
-/// Takes this actor's effects as far as they go now: only ever one step of one effect at a time.
-async fn one_pass(seam: &dyn NodeSeam, actor: &str, epoch: u64) {
-    loop {
-        let Ok(body) = EffectAsk::Next.to_bytes() else {
-            return;
-        };
-        let Ok(said) = seam.ask(actor, body).await else {
-            return;
-        };
-        let Ok(answer) = Working::from_bytes(&said) else {
-            return;
-        };
-        // Another holder answered, so what comes next is not this node's to do.
-        if answer.epoch != epoch {
-            return;
-        }
-        seam.keep_loaded(actor, !matches!(answer.work, EffectWork::Idle));
-        let went = match answer.work {
-            EffectWork::Idle | EffectWork::Later => return,
-            EffectWork::Close { key, attempt } => close(seam, actor, key, (attempt, epoch)).await,
-            EffectWork::Begin { key, attempt } => attempt_once(seam, actor, key, (attempt, epoch)).await,
-            EffectWork::Query {
+/// Takes one step of one record's work: closes a start no task here is running, begins an attempt, asks a status
+/// query, or runs a module call.
+async fn one_step(seam: &dyn NodeSeam, actor: &str, work: EffectWork, epoch: u64) -> Result<Vec<u8>, AskFailed> {
+    match work {
+        EffectWork::Later => Ok(Vec::new()),
+        EffectWork::Close { key, attempt } => close(seam, actor, key, (attempt, epoch)).await,
+        EffectWork::Begin { key, attempt } => attempt_once(seam, actor, key, (attempt, epoch)).await,
+        EffectWork::Query {
+            key,
+            attempt,
+            destination,
+            path,
+            deadline,
+        } => {
+            let call = DoorCall::of_status(&destination, (&path, &key));
+            let done = status_heard(seam.send(call), seam.after(deadline)).await;
+            let asked = EffectAsk::Queried {
                 key,
                 attempt,
-                destination,
-                path,
-                deadline,
-            } => {
-                let call = DoorCall::of_status(&destination, (&path, &key));
-                let done = status_heard(seam.send(call), seam.after(deadline)).await;
-                let asked = EffectAsk::Queried {
-                    key,
-                    attempt,
-                    done,
-                    jitter: seam.random(),
-                };
-                ask_again(seam, actor, &asked).await
-            }
-            EffectWork::RunModule { key, module, input } => {
-                let (ended, instructions) = seam.run_module(actor, &module, &input).await;
-                let asked = EffectAsk::ModuleEnded {
-                    key,
-                    module,
-                    ended,
-                    instructions,
-                };
-                ask_again(seam, actor, &asked).await
-            }
-        };
-        if went.is_err() {
-            return;
+                done,
+                jitter: seam.random(),
+            };
+            ask_again(seam, actor, &asked).await
+        }
+        EffectWork::RunModule { key, module, input } => {
+            let (ended, instructions) = seam.run_module(actor, &module, &input).await;
+            let asked = EffectAsk::ModuleEnded {
+                key,
+                module,
+                ended,
+                instructions,
+            };
+            ask_again(seam, actor, &asked).await
         }
     }
 }

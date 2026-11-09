@@ -12,6 +12,8 @@
 # Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["S-VERIFY-03"]
 # route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-admission", "crates/temper-check", "proofs/checker", "proofs/lean/checker", "spec", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
 set -uo pipefail
 
 # The pinned solver set, with the proof checkers and the calculus that ship beside it, in the folder

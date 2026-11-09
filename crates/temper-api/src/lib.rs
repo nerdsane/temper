@@ -55,7 +55,7 @@ use temper_kernel::caller::{
     ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_read,
 };
 use temper_kernel::chain::{CommitRange, Link, links_from_reply};
-use temper_kernel::claims::{ClaimedMove, TaskStep};
+use temper_kernel::claims::{ClaimedMove, TaskStep, actor_at_the_door};
 use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, PlatformPosition, RefusedFor};
 use temper_kernel::control::{
     AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest, GrantAsked,
@@ -84,7 +84,7 @@ use crate::json::{as_value, object, parse, quoted, written, written_object};
 use crate::kernel_routes::{KERNEL_ROUTES, VAULT_EXPECTED_HEADER, VAULT_USER_HEADER};
 use crate::query::{CHECK_ONLY, EXPAND, ListAsk, Options, PageAsked, SELECT};
 use crate::refusal::{
-    Status, answer, by_policy, document, of_caller, of_control, of_move, of_platform, refused, refused_for,
+    Status, answer, by_policy, document, failed, of_caller, of_control, of_move, of_platform, refused, refused_for,
     refused_naming, refused_past, telling, unavailable,
 };
 use crate::route::{Describing, Route, actor_of, route_of};
@@ -1706,7 +1706,9 @@ impl Api {
     }
 
     /// What the actor answered, or `None` when no answer came.
-    pub fn heard(&self, asked: Asking, reply: Option<&[u8]>, now_ms: u64) -> Turn {
+    pub fn heard<'a>(&self, asked: Asking, ended: impl Into<CallEnded<'a>>, now_ms: u64) -> Turn {
+        let ended = ended.into();
+        let reply = ended.reply();
         match *asked.at {
             At::Verifying { door, job } => self.go_on_from(self.door.heard(door, reply), job, now_ms),
             At::MakingTenant => Self::heard_tenant(platform_reply(reply)),
@@ -1741,7 +1743,7 @@ impl Api {
             At::PointerOfMove { moving, actors } => {
                 self.heard_pointer_of_move(control_reply(reply), moving, &actors, now_ms)
             }
-            At::Moving(moving) => Self::heard_of_task(reply, *moving),
+            At::Moving(moving) => Self::heard_of_task(ended, *moving),
             At::AppToAsk {
                 principal,
                 asked,
@@ -1767,18 +1769,18 @@ impl Api {
             }
             At::HolderOfOwnership { change, control } => Self::heard_holder(platform_reply(reply), *change, &control),
             At::GrantChanged => Self::heard_grant_change(control_reply(reply)),
-            At::UnlessARepeat { actor, served, code } => Self::heard_if_repeat(reply, &actor, &served, code),
+            At::UnlessARepeat { actor, served, code } => Self::heard_if_repeat(ended, &actor, &served, code),
             At::AppToRead { reading } => Self::heard_app_to_read(platform_reply(reply), reading),
             At::PointerOfRead { reading, actors } => {
                 self.heard_pointer_of_read(control_reply(reply), *reading, &actors)
             }
-            At::Reading { actor, bundle, ask } => self.heard_read(reply, &actor, &bundle, &ask),
+            At::Reading { actor, bundle, ask } => self.heard_read(ended, &actor, &bundle, &ask),
             At::ReadingHistory {
                 actor,
                 bundle,
                 actors,
                 set,
-            } => self.heard_history(reply, &actor, &bundle, &actors, &set),
+            } => self.heard_history(ended, &actor, &bundle, &actors, &set),
             At::ReadingCommits { bundle } => Self::heard_commits(reply, &bundle),
             At::AppToServe { serving } => Self::heard_app_to_serve(platform_reply(reply), serving),
             At::GrantsToServe { serving, actors } => {
@@ -1789,9 +1791,9 @@ impl Api {
             }
             At::AppToAuthorize { authorizing } => Self::heard_app_to_authorize(platform_reply(reply), authorizing),
             At::PointerToAuthorize { authorizing, actors } => {
-                Self::heard_pointer_to_authorize(control_reply(reply), authorizing, actors)
+                self.heard_pointer_to_authorize(control_reply(reply), authorizing, actors)
             }
-            At::Authorizing { authorizing, actors } => Self::heard_authorizing(reply, authorizing, actors),
+            At::Authorizing { authorizing, actors } => self.heard_authorizing(reply, authorizing, actors),
             At::ProposalToRead { proposal } => Self::heard_proposal_to_read(platform_reply(reply), proposal),
             At::Proposal => Self::heard_proposal(control_reply(reply)),
             At::AppNamed { rest } => Self::heard_app_named(platform_reply(reply), &rest),
@@ -2308,6 +2310,16 @@ impl Api {
         is_internal(&app.policy, &moving.action).then_some("internal_action")
     }
 
+    /// The actor a record of this set and id is in, under the version serving. A set's parents are that version's to say, and
+    /// a child of an entity group is in its root's actor (S-COMMIT-04), so a program that holds no IR for it has only what the
+    /// path says.
+    fn actor_serving(&self, bundle: &str, set: &Name, record: &str, by_its_path: &ActorId) -> ActorId {
+        self.held
+            .get(bundle)
+            .and_then(|held| ActorId::new(&actor_at_the_door(&held.app, set, &OpaqueId::new(record.to_owned()))).ok())
+            .unwrap_or_else(|| by_its_path.clone())
+    }
+
     /// With no deploy yet, no move has anything to run under.
     fn heard_pointer_of_move(
         &self,
@@ -2320,7 +2332,7 @@ impl Api {
             Ok(pointer) => pointer,
             Err(turn) => return turn,
         };
-        let bare = moving.actor.clone();
+        let bare = self.actor_serving(&bundle, &moving.set, &moving.record, &moving.actor);
         let actor = format!("{actors}{}", bare.as_str());
         let by_version = self.refused_by_version(actors, &bundle, &moving);
         let Moving {
@@ -2373,15 +2385,16 @@ impl Api {
             actor,
             served,
         };
-        Self::next_of_task(first, moving)
+        Self::next_of_task(first, moving, CallEnded::MayHaveRun)
     }
 
     /// The task hears how what it asked ended. A reply it can't read is what any caller hears of such a reply.
-    fn heard_of_task(reply: Option<&[u8]>, mut moving: MoveTask) -> Turn {
+    fn heard_of_task(ended: CallEnded<'_>, mut moving: MoveTask) -> Turn {
+        let reply = ended.reply();
         let step = match reply {
             Some(bytes) => match moving.task.heard(bytes) {
                 Ok(step) => step,
-                Err(_) => return Self::heard_move(reply, &moving.actor, &moving.served),
+                Err(_) => return Self::heard_move(ended, &moving.actor, &moving.served),
             },
             None => moving.task.not_heard(),
         };
@@ -2389,13 +2402,14 @@ impl Api {
         if let (TaskStep::Answer(said @ MoveReply::Refused { .. }), Some(bytes)) = (&step, reply)
             && MoveReply::from_bytes(bytes).as_ref() == Ok(said)
         {
-            return Self::heard_move(reply, &moving.actor, &moving.served);
+            return Self::heard_move(ended, &moving.actor, &moving.served);
         }
-        Self::next_of_task(step, moving)
+        Self::next_of_task(step, moving, ended)
     }
 
-    /// What the task does next: asks an actor of this app, or ends, and that answers the caller.
-    fn next_of_task(step: TaskStep, moving: MoveTask) -> Turn {
+    /// What the task does next: asks an actor of this app, or ends, and that answers the caller. If it has no answer to
+    /// give, what its caller hears is how its last ask ended.
+    fn next_of_task(step: TaskStep, moving: MoveTask, ended: CallEnded<'_>) -> Turn {
         match step {
             TaskStep::Ask { actor, body, after_ms } => Turn::Ask(Asking {
                 actor: format!("{}{actor}", moving.actors),
@@ -2404,9 +2418,10 @@ impl Api {
                 at: Box::new(At::Moving(Box::new(moving))),
             }),
             TaskStep::Answer(reply) => {
-                Self::heard_move(reply.to_bytes(None).ok().as_deref(), &moving.actor, &moving.served)
+                let bytes = reply.to_bytes(None).ok();
+                Self::heard_move(bytes.as_deref().into(), &moving.actor, &moving.served)
             }
-            TaskStep::NoAnswer => Self::heard_move(None, &moving.actor, &moving.served),
+            TaskStep::NoAnswer => Self::heard_move(ended, &moving.actor, &moving.served),
         }
     }
 
@@ -2435,7 +2450,8 @@ impl Api {
             let answered = Self::of_a_read(refusal, reading.pinned.as_deref(), &bundle);
             return done(under_bundle(answered, &bundle));
         }
-        let actor = format!("{actors}{}", reading.actor.as_str());
+        let bare = self.actor_serving(&bundle, &reading.set, &reading.record, &reading.actor);
+        let actor = format!("{actors}{}", bare.as_str());
         let Reading {
             principal,
             set,
@@ -2515,23 +2531,21 @@ impl Api {
 
     /// The page the door let this caller have, or the outcome that says why not. A page that can't be served is
     /// unavailable and may be asked again, and a page at the window's edge is a page, which says so.
-    fn heard_history(&self, reply: Option<&[u8]>, actor: &str, bundle: &str, actors: &str, set: &Name) -> Turn {
-        let ended = reply.map_or(CallEnded::MayHaveRun, CallEnded::Replied);
+    fn heard_history(&self, ended: CallEnded<'_>, actor: &str, bundle: &str, actors: &str, set: &Name) -> Turn {
         let held = self.held_of(actors, bundle);
         let app = held.as_ref().map(|held| &held.app);
         let answered = match history_outcome(actor, ended) {
             HistoryOutcome::Page(page) => page_answer(&page, bundle, app, set).unwrap_or_else(unavailable),
             HistoryOutcome::Absent { .. } => refused(Status::NotFound, "no_such_record"),
             HistoryOutcome::Refused { .. } => refused(Status::NotAllowed, "not_allowed"),
-            HistoryOutcome::Unavailable { .. } => unavailable(),
+            HistoryOutcome::Unavailable { code, .. } => failed(code),
         };
         done(under_bundle(answered, bundle))
     }
 
     /// What the door let this caller have, at the position it names, of what the caller selected, or the outcome that says
     /// why not. A read that names a least position it is not at yet hears that, which it may ask again for (S-LOG-03).
-    fn heard_read(&self, reply: Option<&[u8]>, actor: &str, bundle: &str, ask: &ReadAsked) -> Turn {
-        let ended = reply.map_or(CallEnded::MayHaveRun, CallEnded::Replied);
+    fn heard_read(&self, ended: CallEnded<'_>, actor: &str, bundle: &str, ask: &ReadAsked) -> Turn {
         let not_there_yet = |position: Option<u64>| ask.least.is_some_and(|least| position.is_none_or(|at| at < least));
         let answered = match read_outcome(actor, ended) {
             ReadOutcome::Found { reflects, .. } if not_there_yet(reflects.position) => {
@@ -2569,25 +2583,27 @@ impl Api {
                 vec![("code", quoted("not_allowed"))],
                 heard_refusal(ended).as_ref(),
             ),
-            ReadOutcome::Failed { .. } => unavailable(),
+            ReadOutcome::Failed { code, .. } => failed(code),
         };
         done(under_bundle(answered, bundle))
     }
 
     /// A repeat of a committed move gets what it would have heard, and anything else the refusal it was going to get.
-    fn heard_if_repeat(reply: Option<&[u8]>, actor: &str, served: &MoveServed, code: &str) -> Turn {
-        let heard = reply.map(AskedAnswer::from_bytes);
+    fn heard_if_repeat(ended: CallEnded<'_>, actor: &str, served: &MoveServed, code: &str) -> Turn {
+        let heard = ended.reply().map(AskedAnswer::from_bytes);
         match heard {
             Some(Ok(AskedAnswer::Repeat(first))) => {
-                Self::heard_move(first.to_bytes(None).ok().as_deref(), actor, served)
+                let bytes = first.to_bytes(None).ok();
+                Self::heard_move(bytes.as_deref().into(), actor, served)
             }
             Some(Ok(AskedAnswer::NotARepeat)) => done(under_bundle(
                 refused_naming(Status::NotAllowed, code, served.action.as_str()),
                 &served.bundle,
             )),
-            Some(Ok(AskedAnswer::Allowed { .. } | AskedAnswer::Refused { .. }) | Err(_)) | None => {
-                Self::heard_move(None, actor, served)
+            Some(Ok(AskedAnswer::Allowed { .. } | AskedAnswer::Refused { .. }) | Err(_)) => {
+                Self::heard_move(CallEnded::MayHaveRun, actor, served)
             }
+            None => Self::heard_move(ended, actor, served),
         }
     }
 
@@ -2764,6 +2780,7 @@ impl Api {
     }
 
     fn heard_pointer_to_authorize(
+        &self,
         reply: Option<ControlReply>,
         mut authorizing: Box<Authorizing>,
         actors: String,
@@ -2772,12 +2789,12 @@ impl Api {
             Ok((bundle, _)) => authorizing.bundle = bundle,
             Err(turn) => return turn,
         }
-        Self::authorize_next(authorizing, actors)
+        self.authorize_next(authorizing, actors)
     }
 
     /// The next move asked about goes to its actor. Once all have, the caller hears them in the order it asked, and who it
     /// is, since it may ask only about itself.
-    fn authorize_next(mut authorizing: Box<Authorizing>, actors: String) -> Turn {
+    fn authorize_next(&self, mut authorizing: Box<Authorizing>, actors: String) -> Turn {
         let Some(asked) = authorizing.moves.get(authorizing.next) else {
             let answers = json_array(authorizing.answers.iter().cloned());
             return done(under_bundle(
@@ -2800,7 +2817,8 @@ impl Api {
             trace_context: Vec::new(),
             platform_positions: authorizing.read.clone(),
         };
-        let actor = format!("{actors}{}", asked.actor.as_str());
+        let bare = self.actor_serving(&authorizing.bundle, &asked.set, &asked.id, &asked.actor);
+        let actor = format!("{actors}{}", bare.as_str());
         let asked = AskedMove {
             request,
             repeat_only: false,
@@ -2816,7 +2834,7 @@ impl Api {
 
     /// One answer, as what its actor said of the move, for the move it asked about. An actor that said nothing is no
     /// verdict on it.
-    fn heard_authorizing(reply: Option<&[u8]>, mut authorizing: Box<Authorizing>, actors: String) -> Turn {
+    fn heard_authorizing(&self, reply: Option<&[u8]>, mut authorizing: Box<Authorizing>, actors: String) -> Turn {
         let asked = authorizing.next.checked_sub(1).and_then(|at| authorizing.moves.get(at));
         let Some(asked) = asked else {
             return done(unavailable());
@@ -2845,7 +2863,7 @@ impl Api {
         authorizing
             .answers
             .push(String::from_utf8_lossy(&object(&fields)).into_owned());
-        Self::authorize_next(authorizing, actors)
+        self.authorize_next(authorizing, actors)
     }
 
     fn heard_proposal_to_read(reply: Option<PlatformReply>, proposal: u64) -> Turn {
@@ -2893,13 +2911,12 @@ impl Api {
     }
 
     /// The move's receipt, or its typed outcome, and never its record's data.
-    fn heard_move(reply: Option<&[u8]>, actor: &str, served: &MoveServed) -> Turn {
+    fn heard_move(ended: CallEnded<'_>, actor: &str, served: &MoveServed) -> Turn {
         let bundle = served.bundle.as_str();
-        let ended = reply.map_or(CallEnded::MayHaveRun, CallEnded::Replied);
         done(under_bundle(
             match write_outcome(actor, ended) {
                 WriteOutcome::Committed { receipt } => {
-                    let replayed = reply.and_then(|bytes| MoveReply::from_bytes(bytes).ok());
+                    let replayed = ended.reply().and_then(|bytes| MoveReply::from_bytes(bytes).ok());
                     let mark = if matches!(replayed, Some(MoveReply::Replayed { .. })) {
                         "replayed"
                     } else {
@@ -2919,7 +2936,7 @@ impl Api {
                 WriteOutcome::Refused { reason, .. } => {
                     Self::of_refused_move(&reason, served, heard_refusal(ended).as_ref())
                 }
-                WriteOutcome::Failed { .. } => unavailable(),
+                WriteOutcome::Failed { code, .. } => failed(code),
                 WriteOutcome::Unknown { .. } => refused(Status::Unavailable, "unknown"),
             },
             bundle,
