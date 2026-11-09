@@ -392,22 +392,6 @@ pub fn field_to_json(app: &App, record: &Name, field: &Field, value: &Value) -> 
     to_json(value, DepthLeft::of(RECURSION))
 }
 
-/// A record's fields as a read answers them: what its record declares by [`field_to_json`]'s rule, so a form a read gives
-/// can be sent back as it is, and anything else, a stamp of its commit's, by the table's.
-pub fn fields_to_json(app: &App, record: &Name, fields: &BTreeMap<Name, Value>) -> Result<Json, LimitReached> {
-    let declared = app.record(record);
-    let mut made = Vec::new();
-    for (name, held) in fields {
-        let field = declared.and_then(|declared| declared.fields.iter().find(|field| field.name == *name));
-        let form = match field {
-            Some(field) => field_to_json(app, record, field, held)?,
-            None => to_json(held, DepthLeft::of(RECURSION))?,
-        };
-        made.push((name.as_str().to_string(), form));
-    }
-    Ok(Json::Object(made))
-}
-
 /// The value of a field a JSON form is, by [`field_to_json`]'s rule, or why it is none.
 pub fn field_from_json(app: &App, record: &Name, field: &Field, json: &Json) -> Result<Value, JsonRefusal> {
     if !app.keeps_text_form(record, &field.name) {

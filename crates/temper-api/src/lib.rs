@@ -38,7 +38,7 @@ use std::collections::BTreeMap;
 
 use temper_ir::encoding::write_u64;
 use temper_ir::hash::{bundle_hash, sha256};
-use temper_ir::json::{Json, fields_to_json, from_json, to_json};
+use temper_ir::json::{Json, from_json, to_json};
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::Principal;
@@ -461,11 +461,13 @@ enum At {
         actors: String,
     },
     Reading {
-        of: ReadOf,
+        actor: String,
+        bundle: String,
         ask: ReadAsked,
     },
     ReadingHistory {
-        of: ReadOf,
+        actor: String,
+        bundle: String,
     },
     Status(StatusAt),
     /// What the version serving refuses, unless it repeats a committed key.
@@ -561,14 +563,6 @@ struct Reading {
 struct ReadAsked {
     select: Vec<String>,
     least: Option<u64>,
-}
-
-/// Whose record a read asks for, and under what, which says what its fields read as.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ReadOf {
-    actor: String,
-    bundle: String,
-    set: Name,
 }
 
 /// A move on its way to its actor.
@@ -936,11 +930,7 @@ fn control_key(key: &str, what: &str, attempt: u64) -> String {
 
 /// A page of history as its answer says it, or `None` if a value goes deeper than a value may. Each value is written
 /// from the top of that limit, so a move holds what a read of its record could.
-fn page_answer(
-    page: &HistoryPage,
-    bundle: &str,
-    fields: impl Fn(&BTreeMap<Name, Value>) -> Option<String>,
-) -> Option<ApiAnswer> {
+fn page_answer(page: &HistoryPage, bundle: &str) -> Option<ApiAnswer> {
     let form = |value: Value| {
         written(
             &to_json(&value, DepthLeft::of(RECURSION)).ok()?,
@@ -954,7 +944,7 @@ fn page_answer(
             ("position", one.position.to_string()),
             ("action", quoted(one.action.as_str())),
             ("time", form(Value::Time(one.time.clone()))?),
-            ("fields", fields(&one.fields)?),
+            ("fields", form(Value::Record(one.fields.clone().into()))?),
         ]);
         moves.push(String::from_utf8(parts).ok()?);
     }
@@ -1736,8 +1726,8 @@ impl Api {
             At::PointerOfRead { reading, actors } => {
                 self.heard_pointer_of_read(control_reply(reply), *reading, &actors)
             }
-            At::Reading { of, ask } => self.heard_read(reply, &of, &ask),
-            At::ReadingHistory { of } => self.heard_history(reply, &of),
+            At::Reading { actor, bundle, ask } => Self::heard_read(reply, &actor, &bundle, &ask),
+            At::ReadingHistory { actor, bundle } => Self::heard_history(reply, &actor, &bundle),
             At::AppToServe { serving } => Self::heard_app_to_serve(platform_reply(reply), serving),
             At::PointerToServe { serving } => self.heard_pointer_to_serve(control_reply(reply), &serving),
             At::AppToAuthorize { authorizing } => Self::heard_app_to_authorize(platform_reply(reply), authorizing),
@@ -2385,11 +2375,6 @@ impl Api {
             page,
             ..
         } = reading;
-        let of = ReadOf {
-            actor: actor.clone(),
-            bundle,
-            set: set.clone(),
-        };
         if let Some(PageAsked { after, most }) = page {
             let asked = HistoryRequest {
                 record: set,
@@ -2399,7 +2384,7 @@ impl Api {
                 most,
             };
             return match asked.to_bytes() {
-                Ok(body) => asking(actor, body, At::ReadingHistory { of }),
+                Ok(body) => asking(actor.clone(), body, At::ReadingHistory { actor, bundle }),
                 Err(_) => done(unavailable()),
             };
         }
@@ -2413,19 +2398,9 @@ impl Api {
             least,
         };
         match asked.to_bytes() {
-            Ok(body) => asking(actor, body, At::Reading { of, ask }),
+            Ok(body) => asking(actor.clone(), body, At::Reading { actor, bundle, ask }),
             Err(_) => done(unavailable()),
         }
-    }
-
-    /// A record's fields as this bundle says they read, or `None` if a value goes deeper than a value may: under the IR
-    /// this program holds, a field that keeps a text form reads as that text (S-IR-06), and with none held, by the table.
-    fn fields_form(&self, bundle: &str, set: &Name, fields: &BTreeMap<Name, Value>) -> Option<String> {
-        let form = match self.held.get(bundle) {
-            Some(held) => fields_to_json(&held.app, set, fields),
-            None => to_json(&Value::Record(fields.clone().into()), DepthLeft::of(RECURSION)),
-        };
-        written(&form.ok()?, DepthLeft::of(RECURSION))
     }
 
     /// What the version serving refuses of a read for what it declares. With no IR held, a read that asks anything of it
@@ -2446,14 +2421,10 @@ impl Api {
 
     /// The page the door let this caller have, or the outcome that says why not. A page that can't be served is
     /// unavailable and may be asked again, and a page at the window's edge is a page, which says so.
-    fn heard_history(&self, reply: Option<&[u8]>, of: &ReadOf) -> Turn {
-        let ReadOf { actor, bundle, set } = of;
+    fn heard_history(reply: Option<&[u8]>, actor: &str, bundle: &str) -> Turn {
         let ended = reply.map_or(CallEnded::MayHaveRun, CallEnded::Replied);
         let answered = match history_outcome(actor, ended) {
-            HistoryOutcome::Page(page) => {
-                let fields = |fields: &BTreeMap<Name, Value>| self.fields_form(bundle, set, fields);
-                page_answer(&page, bundle, fields).unwrap_or_else(unavailable)
-            }
+            HistoryOutcome::Page(page) => page_answer(&page, bundle).unwrap_or_else(unavailable),
             HistoryOutcome::Absent { .. } => refused(Status::NotFound, "no_such_record"),
             HistoryOutcome::Refused { .. } => telling(
                 Status::NotAllowed,
@@ -2467,8 +2438,7 @@ impl Api {
 
     /// What the door let this caller have, at the position it names, of what the caller selected, or the outcome that says
     /// why not. A read that names a least position it is not at yet hears that, which it may ask again for (S-LOG-03).
-    fn heard_read(&self, reply: Option<&[u8]>, of: &ReadOf, ask: &ReadAsked) -> Turn {
-        let ReadOf { actor, bundle, set } = of;
+    fn heard_read(reply: Option<&[u8]>, actor: &str, bundle: &str, ask: &ReadAsked) -> Turn {
         let ended = reply.map_or(CallEnded::MayHaveRun, CallEnded::Replied);
         let not_there_yet = |position: Option<u64>| ask.least.is_some_and(|least| position.is_none_or(|at| at < least));
         let answered = match read_outcome(actor, ended) {
@@ -2482,7 +2452,9 @@ impl Api {
                 if !ask.select.is_empty() {
                     fields.retain(|name, _| ask.select.iter().any(|one| one == name.as_str()));
                 }
-                match (self.fields_form(bundle, set, &fields), reflects.position) {
+                let form = to_json(&Value::Record(fields.into()), DepthLeft::of(RECURSION)).ok();
+                let form = form.and_then(|form| written(&form, DepthLeft::of(RECURSION)));
+                match (form, reflects.position) {
                     (Some(form), Some(position)) => answer(
                         Status::Done,
                         &[

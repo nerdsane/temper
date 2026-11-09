@@ -164,7 +164,7 @@ fn script(world: &mut World<SampleNode>, seed: u64) -> Result<(), Stop> {
     let mut records = Vec::new();
     for at in 0..WORK {
         let id = format!("w{at}");
-        let digits = format!("{at}{BIG}");
+        let digits = format!("{}{BIG}", at + 1);
         let write = world.post(
             &move_path(&app, NOTE, &id, "write"),
             Some(&ann),
