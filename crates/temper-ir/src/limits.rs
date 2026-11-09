@@ -9,7 +9,8 @@
 //! is none of these. An invented limit is removed, never turned into a setting.
 //!
 //! A number SPEC calls stated is added here, with its reason, by the unit that builds its promise. A
-//! relation SPEC states between two of them is a `const _: () = assert!(...)` here, so it fails the build.
+//! relation SPEC states between two of them is a `const _: [(); 1]` here, an array of one only if it holds, so it fails
+//! the build and reaches no panic.
 
 use crate::errors::LimitReached;
 
@@ -616,6 +617,50 @@ pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
     "resource units of a question that asks to run out",
     Count(5),
     Reason::Resource("less than any question costs a solver, so that its budget always runs out"),
+);
+
+/// How far apart two nodes' clocks may be, the one thing a message's at most once rests on.
+pub const ALLOWED_CLOCK_SKEW: Limit<Milliseconds> = Limit::new(
+    "skew allowed between two nodes' clocks",
+    Milliseconds(30_000),
+    Reason::Spec("S-WORK-05: a sender journals unknown only twice this past its message's bound"),
+);
+
+/// How long after its commit a message may be sent, sent again or taken by its receiver.
+pub const MESSAGE_RESEND_BOUND: Limit<Milliseconds> = Limit::new(
+    "time from a message's commit to its last send",
+    Milliseconds(604_800_000),
+    Reason::Spec("S-WORK-05: a week outlasts an outage of its receiver, and ends well inside the 30-day dedup window"),
+);
+const _: [(); 1] = [(); if MESSAGE_RESEND_BOUND.value().0 > ALLOWED_CLOCK_SKEW.value().0.saturating_mul(2) {
+    1
+} else {
+    0
+}];
+const _: [(); 1] = [(); if message_ends_unknown_after().0 < HISTORY_WINDOW.value().0 {
+    1
+} else {
+    0
+}];
+
+/// How long after its commit a pending message's sender journals unknown: past the bound and twice the skew, when no
+/// receiver can still decide a copy (S-WORK-05).
+pub const fn message_ends_unknown_after() -> Milliseconds {
+    Milliseconds(
+        MESSAGE_RESEND_BOUND
+            .value()
+            .0
+            .saturating_add(ALLOWED_CLOCK_SKEW.value().0.saturating_mul(2)),
+    )
+}
+
+/// How long a sender waits for an answer before it sends a message again. A copy's answer takes a commit on each side,
+/// and a message's first copy is one the host keeps trying for 20 s, so a shorter wait mostly sends copies the first
+/// answer is about to end, and a week of a receiver's outage costs a send per wait.
+pub const MESSAGE_COPY_WAIT: Limit<Milliseconds> = Limit::new(
+    "wait between two copies of a message",
+    Milliseconds(30_000),
+    Reason::Resource("a commit on each side of a message, each with its bucket write and ownership check"),
 );
 
 /// How long a caller's idempotency key may be. A longer one is refused like a missing one (S-COMMIT-03).

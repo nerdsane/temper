@@ -794,6 +794,7 @@ fn armed_in_the_log(one: &MoveRequest, rows: &mut Rows<'_>) -> Result<MoveReques
         refused: None,
         fired: None,
         caused_by: None,
+        message_outcome: None,
         asked_effects: Vec::new(),
         effect_journal: Vec::new(),
     };
