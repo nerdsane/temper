@@ -124,10 +124,9 @@ each promise below holds of it.
 panic, on any text. What it takes is stated, layer by layer, and `read_question_by` promises each of a text it takes:
 
 - *The S-expressions.* `read_sexps_by` takes exactly what the spec function `all_at` takes and reads what it reads, byte
-  for byte. That it reads only that needs nothing past the proof: the reader holds each word it cuts to the bytes it
-  asked for, since Verus has no statement of `str::get`. Only that it takes all the grammar does leans on `str::get`
-  doing as it says (`cuts_right`). `whitespace_width` is Unicode's `White_Space` in UTF-8, as a reader can check against
-  Unicode's table: Verus has no statement of `char::is_whitespace`. A question holds only a space, a tab and a line's end.
+  for byte, and it cuts each word with `str::split_at` on an edge `str::is_char_boundary` says it is, which `vstd` states.
+  `whitespace_width` is Unicode's `White_Space` in UTF-8, as a reader can check against `vstd`'s `is_white_space`. A
+  question holds only a space, a tab and a line's end.
 - *The words and commands* (`is_a_question`). The text is `plain_text`, every word `plain_word`, and each command one of
   the five `reads_as_command` says, whose sorts and terms are what `reads_as_sort` and `reads_as_term` say. A sort's name
   is no `refused_sort_name`, a function's no `reserved_word`, and a constructor's or selector's no

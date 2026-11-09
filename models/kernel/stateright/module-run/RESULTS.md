@@ -1,15 +1,15 @@
 # Results of the module-run model
 
-Run on a the upstream team workspace at commit `96acf22f`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
+Run on a workspace at commit `013c9cc71`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
 
 ## Searches
 
 | Arguments | States | Generated | Depth | Seconds | Properties | Witnesses not reached |
 |---|---:|---:|---:|---:|---|---|
-| `--size=default` | 27 | 27 | 11 | 0.0 | 12 hold | `a_replay_is_handed_back_its_reply`, `a_start_with_no_end_is_journaled_unknown`, `a_request_that_differs_ends_the_run`, `a_claim_refused_reaches_the_module`, `a_cancel_leaves_a_call_already_sent`, `an_erasure_ends_the_run`, `a_late_outcome_is_journaled_refused` |
-| `--size=crash` | 320 | 491 | 13 | 0.0 | 12 hold | `a_request_that_differs_ends_the_run`, `a_claim_refused_reaches_the_module`, `a_cancel_leaves_a_call_already_sent`, `an_erasure_ends_the_run`, `a_late_outcome_is_journaled_refused` |
+| `--size=default` | 27 | 27 | 11 | 0.1 | 12 hold | `a_replay_is_handed_back_its_reply`, `a_start_with_no_end_is_journaled_unknown`, `a_request_that_differs_ends_the_run`, `a_claim_refused_reaches_the_module`, `a_cancel_leaves_a_call_already_sent`, `an_erasure_ends_the_run`, `a_late_outcome_is_journaled_refused` |
+| `--size=crash` | 320 | 491 | 13 | 0.1 | 12 hold | `a_request_that_differs_ends_the_run`, `a_claim_refused_reaches_the_module`, `a_cancel_leaves_a_call_already_sent`, `an_erasure_ends_the_run`, `a_late_outcome_is_journaled_refused` |
 | `--size=drift` | 180 | 250 | 12 | 0.0 | 12 hold | `a_claim_refused_reaches_the_module`, `a_cancel_leaves_a_call_already_sent`, `an_erasure_ends_the_run`, `a_late_outcome_is_journaled_refused` |
-| `--size=budget` | 64 | 87 | 10 | 0.0 | 12 hold | `a_run_pages_through_two_calls`, `a_run_past_its_most_calls_ends_failed`, `a_request_that_differs_ends_the_run`, `a_cancel_leaves_a_call_already_sent`, `an_erasure_ends_the_run`, `a_late_outcome_is_journaled_refused` |
+| `--size=budget` | 64 | 87 | 10 | 0.2 | 12 hold | `a_run_pages_through_two_calls`, `a_run_past_its_most_calls_ends_failed`, `a_request_that_differs_ends_the_run`, `a_cancel_leaves_a_call_already_sent`, `an_erasure_ends_the_run`, `a_late_outcome_is_journaled_refused` |
 | `--size=cancel` | 582 | 890 | 12 | 0.0 | 12 hold | `a_request_that_differs_ends_the_run`, `a_claim_refused_reaches_the_module`, `a_late_outcome_is_journaled_refused` |
 | `--size=removal` | 263 | 467 | 13 | 0.0 | 12 hold | `a_request_that_differs_ends_the_run`, `a_cancel_leaves_a_call_already_sent`, `an_erasure_ends_the_run`, `a_late_outcome_is_journaled_refused` |
 | `--size=late` | 655 | 904 | 13 | 0.0 | 12 hold | `a_request_that_differs_ends_the_run`, `a_claim_refused_reaches_the_module`, `a_cancel_leaves_a_call_already_sent`, `an_erasure_ends_the_run` |
