@@ -330,11 +330,29 @@ impl Taken {
         }
     }
 
-    pub fn was_taken(&self, branch: usize) -> bool {
+    pub fn was_taken(&self, branch: usize) -> bool /*@ named taken @*/
+    /*@ ensures taken == self.went_down(branch as int), @*/ {
         self.marks.get(branch).copied().unwrap_or(false)
     }
 
     /*@
+    /// How many branches this has room to say of. With no memory for its marks it says of none.
+    pub closed spec fn notes(&self) -> nat {
+        self.marks@.len()
+    }
+
+    /// It says a move went down this branch.
+    pub closed spec fn went_down(&self, branch: int) -> bool {
+        0 <= branch < self.marks@.len() && self.marks@[branch]
+    }
+
+    /// It says of branches what that one says.
+    pub open spec fn same_marks(&self, other: Taken) -> bool {
+        &&& self.notes() == other.notes()
+        &&& forall|branch: int| #[trigger] self.went_down(branch) ==> other.went_down(branch)
+        &&& forall|branch: int| #[trigger] other.went_down(branch) ==> self.went_down(branch)
+    }
+
     /// An action was refused since this was last asked.
     pub closed spec fn holds_a_refused_action(&self) -> bool {
         self.refused_action
@@ -342,7 +360,8 @@ impl Taken {
     @*/
 
     /// Whether a send was refused since this was last asked.
-    pub fn take_refused_send(&mut self) -> bool {
+    pub fn take_refused_send(&mut self) -> bool
+/*@ ensures final(self).same_marks(*old(self)), @*/ {
         let refused = self.refused_send;
         self.refused_send = false;
         refused
@@ -354,6 +373,7 @@ impl Taken {
         ensures
             refused == old(self).holds_a_refused_action(),
             !final(self).holds_a_refused_action(),
+            final(self).same_marks(*old(self)),
     @*/ {
         let refused = self.refused_action;
         self.refused_action = false;
@@ -687,6 +707,9 @@ pub trait ExploreStep: Sized {
     /// `action_of`, as a proof reads it.
     spec fn action_is(&self, one_move: Self::Move) -> usize;
 
+    /// This move goes down this branch from this state, as `step` marks it.
+    spec fn goes_down(&self, state: Self::State, one_move: Self::Move, branch: int) -> bool;
+
     /// The step takes this move only to journal that it refuses it, which `Taken::refuse_action` says.
     spec fn journals_a_refusal(&self, state: Self::State, one_move: Self::Move) -> bool;
 
@@ -728,6 +751,11 @@ pub trait ExploreStep: Sized {
             next is None ==> forall|other: Self::State| !self.gives(*state, *one_move, other),
             final(taken).holds_a_refused_action()
                 == (old(taken).holds_a_refused_action() || self.journals_a_refusal(*state, *one_move)),
+            final(taken).notes() == old(taken).notes(),
+            forall|branch: int| #[trigger] final(taken).went_down(branch) ==> old(taken).went_down(branch) || self.goes_down(*state, *one_move, branch),
+            forall|branch: int| #[trigger] old(taken).went_down(branch) ==> final(taken).went_down(branch),
+            forall|branch: int| 0 <= branch < old(taken).notes() && #[trigger] self.goes_down(*state, *one_move, branch)
+                ==> final(taken).went_down(branch),
     @*/;
 
     /// Can this action run at all in this instance? One on a type the instance holds none of has none of its
