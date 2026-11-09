@@ -111,6 +111,7 @@ pub enum Fact {
     ActingFor,
     CausedBy(Cause),
     CallerIs(CallerKind),
+    AgentKindIs(Name),
 }
 
 impl Fact {
@@ -123,6 +124,7 @@ impl Fact {
             Fact::ActingFor => one.principal.acting_for().cloned().map(Value::User),
             Fact::CausedBy(cause) => Some(Value::Bool(one.cause == *cause)),
             Fact::CallerIs(kind) => Some(Value::Bool(one.principal.kind() == *kind)),
+            Fact::AgentKindIs(kind) => Some(Value::Bool(one.principal.agent_kind() == Some(kind))),
         }
     }
 }
@@ -487,6 +489,15 @@ impl ValueSide for OnTerms {
 
     fn caller_is(&mut self, kind: CallerKind) -> Step<TermId> {
         let var = self.fact(&format!("caller_is_{kind:?}"), BOOL, Fact::CallerIs(kind));
+        self.of_truth(var)
+    }
+
+    fn agent_kind_is(&mut self, kind: &Name) -> Step<TermId> {
+        let var = self.fact(
+            &format!("agent_kind_is_{}", kind.as_str()),
+            BOOL,
+            Fact::AgentKindIs(kind.clone()),
+        );
         self.of_truth(var)
     }
 
