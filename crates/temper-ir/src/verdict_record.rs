@@ -38,7 +38,7 @@ pub const THIS_RELEASE: Versions = Versions {
 
 /// The hash of this release's rule table. Admission won't run unless it is its checker's, so a table that
 /// changes can't keep the old key: move `proof_checker` with this.
-pub const PROOF_CHECKER_TABLE: &str = "fe9f90dd8cee07771ba78ef20f6b554fc84025300e942d4ba97e2d10e4e6401c";
+pub const PROOF_CHECKER_TABLE: &str = "363e1314370811d4779b3235f60ddb65f7e7cf2c2d549899ee579cf5a389122b";
 
 /// The hash of B-04's work limits as `limits.rs` holds them, as the admission check takes it. A verdict's key
 /// names the budget it was worked out under, so values that change can't keep the old key: move `calibration`
