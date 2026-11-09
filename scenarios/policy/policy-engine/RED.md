@@ -46,3 +46,7 @@ scenario=a_permit_moves_only_a_record_of_its_actor seed=1 commit=343efa922292d91
 `cause_is_in_every_request`'s own file changed to name its look at a note by the record, at a commit that takes its behaviour out: a fire's cause reads as a request. The commit after next puts it back.
 
 scenario=cause_is_in_every_request seed=1 commit=d12ffc164c6d475281dfc4dd76ae8f2ffd2773ea assertion=transition 184: Note-stamped on node 1: NoteStamp by alice is in its log at 2, and nothing that policy lets through asked it
+
+The same scenario after no move ran at the other type's own actor any more, since a fault that re-aimed one rightly made it there, at a commit that takes the machine's hold out. The commit after next puts it back.
+
+scenario=a_permit_moves_only_a_record_of_its_actor seed=1 commit=9dbc7c84fe8efd56cb938def31cce178f1d6047f assertion=transition 154: alice moving NoteOpen on Note-there must end as NoSuchRecord, and it answered Applied { position: 1 }
