@@ -56,6 +56,13 @@ pub trait Txn {
     /// `retries` times.
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError>;
     fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError>;
+    /// What this life of the node holds under this key: the node part of the seam, outside this transaction,
+    /// so it is not rolled back and does not last past the process.
+    fn on_node(&self, _key: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+    /// Tells this life of the node something under this key, outside this transaction.
+    fn tell_node(&mut self, _key: &[u8], _value: &[u8]) {}
 }
 
 /// A timer that has come due. It may come again after a crash, so a run must cope with a repeat.
@@ -89,6 +96,11 @@ pub trait ActorMachine {
     /// runs in no scope only if it says so.
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         running.map(drop).map_err(MachineError::from)
+    }
+    /// Whether this holder knows what it serves under. Until it does its start hook waits, and it serves nothing.
+    /// A machine that says no has told the node what it waits for.
+    fn can_serve(&mut self, _txn: &mut impl Txn) -> bool {
+        true
     }
     /// Runs before this holder serves anything, with what a restore gave it.
     fn start(&mut self, _txn: &mut impl Txn) -> Result<(), MachineError> {

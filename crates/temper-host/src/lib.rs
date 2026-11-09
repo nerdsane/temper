@@ -2,7 +2,11 @@
 //! context. The runtime gives one handler at a time, the transaction, the fence and the timers.
 #![forbid(unsafe_code)]
 
+pub mod pointers;
 pub mod scope;
+
+use core::future::poll_fn;
+use core::task::Poll;
 
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temperd_execution::actor::{Actor, Ctx, Timer};
@@ -67,6 +71,12 @@ impl Txn for HandlerTxn<'_> {
     fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError> {
         self.ctx.cancel_timer(name).map_err(MachineError)
     }
+    fn on_node(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.ctx.board().get(key)
+    }
+    fn tell_node(&mut self, key: &[u8], value: &[u8]) {
+        self.ctx.board().put(key, value);
+    }
 }
 
 impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
@@ -74,6 +84,15 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         let mut machine = M::machine();
         let mut txn = HandlerTxn::new(ctx);
         machine.runs_in(txn.scope.clone()).map_err(|e| e.0)?;
+        // The node wakes this once what it waits for is there. Past the runtime's limit on a hook, it gives up.
+        poll_fn(|waiting| {
+            if machine.can_serve(&mut txn) {
+                return Poll::Ready(());
+            }
+            txn.ctx.board().wake_me(waiting.waker());
+            Poll::Pending
+        })
+        .await;
         machine.start(&mut txn).map_err(|e| e.0)?;
         Ok(Self(machine))
     }
