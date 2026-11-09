@@ -14,9 +14,6 @@ use super::table_workload::scripted_on;
 pub const WATCHED_MS: u64 = 5 * 60_000;
 /// What a booking makes: a ticket and a pass, and its venue if missing, in that order.
 pub const MAKES: u64 = 3;
-pub const TICKET_STEP: u64 = 0;
-pub const PASS_STEP: u64 = 1;
-pub const VENUE_STEP: u64 = 2;
 
 pub fn text(said: &str) -> Value {
     Value::Text(said.into())
