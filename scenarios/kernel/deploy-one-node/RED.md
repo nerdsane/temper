@@ -9,6 +9,11 @@ scenario=a_deploy_on_an_old_base_is_a_conflict seed=1 commit=cd7ac90f3e61571cbc5
 scenario=a_start_with_no_end_ends_unknown seed=1 commit=cd7ac90f3e61571cbc518f5faa74e86e261ab495 assertion=transition 855: a proposal whose admission's holder died stands at Running, its end sent: true
 scenario=the_pointer_moves_from_its_head_under_faults seed=17 commit=cd7ac90f3e61571cbc518f5faa74e86e261ab495 assertion=transition 259: t00000000000000000000000000000007-a00000000000000000000000000000001-control at position 5: the pointer moved to a bundle no verdict admits
 
+With those judged again and every deploy in the log saying `Answered`, what a deploy may say with no node adopting it is what fails:
+
+scenario=a_deploy_on_an_old_base_is_a_conflict seed=1 commit=b6fe40c7c803f5a74d69cdd2712855d3d678f556 assertion=transition 288: no node has adopted the deploy at position 6, and its answer was asked for: Answered { position: 6, bundle: "bundle-second" }
+scenario=the_pointer_moves_from_its_head_under_faults seed=1 commit=b6fe40c7c803f5a74d69cdd2712855d3d678f556 assertion=transition 3290: no node has adopted the deploy at position 2, and its answer was asked for: Answered { position: 2, bundle: "bundle-second" }
+
 ## What the scenarios need of the machine
 
 - `ServedMachine` is one machine for every actor, the one a node's bundles are served by. It tells a control actor from the others by the name the runtime holds it under, `t<tenant>-a<app>-control`, as its start is told it.
