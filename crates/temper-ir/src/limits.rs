@@ -510,6 +510,20 @@ pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-LOG-10: the one 30-day history window, which dedup shares"),
 );
 
+/// How long a node waits to ask the cluster's log again when what it asked at boot came to nothing.
+pub const BOOT_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
+    "a wait to ask the cluster's log again at boot",
+    Milliseconds(1_000),
+    Reason::Spec("S-CLUSTER-02: a first start that met a node's own recovery still records its issuer"),
+);
+
+/// How long a node waits for a reply to what it asked at boot before it asks again. A late reply still counts.
+pub const BOOT_ASK_LASTS: Limit<Milliseconds> = Limit::new(
+    "a wait for the cluster's log at boot",
+    Milliseconds(30_000),
+    Reason::Spec("S-CLUSTER-02: a call can end in no reply, and a first start must still end"),
+);
+
 /// How many times a timer's delivery that could not run is tried again before the host gives up on it. With the host's
 /// backoff, 2 s doubling to 2 minutes, that is about six minutes of failing.
 pub const TIMER_DELIVERY_RETRIES: Limit<Count> = Limit::new(

@@ -6,10 +6,12 @@
 //! else, and no kernel code may add to what an app's IR holds: a route as an ordinary record, a label or a setting
 //! would be one of those. Reading them, as every door does, is what they are for.
 //!
-//! What this can't see: a second type that plays a route and is none. Whatever that serves is outside the IR's
+//! Each of them must be seen built at least once, so one that is renamed can't go on being built unread. What this
+//! can't see: a second type that plays a route and is none. Whatever that serves is outside the IR's
 //! `doors`, which is what S-DOOR-11's serving reads, and SPEC's plant for this entry is a route made of the IR's
 //! own kinds. The script builds this file alone, as a program.
 
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -60,26 +62,26 @@ fn check(built: &Path) -> Result<Vec<String>> {
     if kernel.is_empty() {
         return Err("no kernel crate is in the workspace, so there is nothing to read".to_string());
     }
-    let mut builds_seen = 0;
+    let mut seen_built: BTreeSet<&str> = BTreeSet::new();
     for krate in &kernel {
         functions += read_dump(&ws, &metadata, krate, built, &mut |line, in_pattern, is_struct_expr, owner, span| {
             let Some(path) = into_the_ir(line) else { return };
-            let is_power = POWERS.iter().any(|power| {
+            let power = POWERS.iter().find(|power| {
                 if power.ends_with("::") {
-                    path.starts_with(power)
+                    path.starts_with(*power)
                 } else {
-                    path == *power || path.strip_prefix(power).is_some_and(|rest| rest.starts_with("::{constructor"))
+                    path == **power || path.strip_prefix(**power).is_some_and(|rest| rest.starts_with("::{constructor"))
                 }
             });
-            if !is_power {
+            let Some(power) = power else {
                 return;
-            }
+            };
             // Naming a type is no building. A struct's expression and a variant's constructor outside a pattern are.
             let builds = !in_pattern && (is_struct_expr || path.contains("{constructor"));
             if !builds {
                 return;
             }
-            builds_seen += 1;
+            seen_built.insert(*power);
             let allowed = MAY_BUILD
                 .iter()
                 .any(|(name, module)| krate.name == *name && owner.starts_with(module))
@@ -113,8 +115,12 @@ fn check(built: &Path) -> Result<Vec<String>> {
         return Err("the compiler's dumps hold no function, so this read nothing".to_string());
     }
     // The skin's lowering and the decoder do build them, so a dump that shows none has lost its way.
-    if builds_seen == 0 {
+    if seen_built.is_empty() {
         return Err("the dumps show no power built at all, so this read nothing".to_string());
+    }
+    // And one that shows none of one kind has lost that kind: a type renamed is a power this no longer reads.
+    for power in POWERS.iter().filter(|power| !seen_built.contains(*power)) {
+        broken.push(format!("no kernel crate builds {power}, so what holds that power now goes unread"));
     }
     Ok(broken)
 }

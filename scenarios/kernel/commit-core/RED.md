@@ -69,6 +69,74 @@ A fire is decided on the log one row back:
 
 scenario=a_fire_is_checked_at_the_position_it_fills seed=1 commit=09d9822756666bf225fa90c9cdb45b8800e12a15 assertion=transition 107: held on node 1, Expired at position 2: on the state at the position it fills it writes [WrittenRecord { record: Name("Order"), id: OpaqueId("held"), fields: {Name("created"): Time(Time(Int { negative: false, magnitude: [] })), Name("first_line"): Sum { variant: Name("None"), payload: None }, Name("reminded"): Time(Time(Int { negative: false, magnitude: [] })), Name("seen"): Time(Time(Int { negative: false, magnitude: [1, 244] })), Name("seen_then"): Time(Time(Int { negative: false, magnitude: [1, 244] })), Name("status"): Sum { variant: Name("Lapsed"), payload: None }, Name("updated"): Time(Time(Int { negative: false, magnitude: [13, 172] }))} }, WrittenRecord { record: Name("Line"), id: OpaqueId("4:heldlapse"), fields: {Name("created"): Time(Time(Int { negative: false, magnitude: [13, 172] })), Name("status"): Sum { variant: Name("Fresh"), payload: None }, Name("updated"): Time(Time(Int { negative: false, magnitude: [13, 172] }))} }], and its commit holds [WrittenRecord { record: Name("Order"), id: OpaqueId("held"), fields: {Name("created"): Time(Time(Int { negative: false, magnitude: [] })), Name("first_line"): Sum { variant: Name("None"), payload: None }, Name("reminded"): Time(Time(Int { negative: false, magnitude: [] })), Name("seen"): Time(Time(Int { negative: false, magnitude: [] })), Name("seen_then"): Time(Time(Int { negative: false, magnitude: [] })), Name("status"): Sum { variant: Name("Lapsed"), payload: None }, Name("updated"): Time(Time(Int { negative: false, magnitude: [13, 172] }))} }, WrittenRecord { record: Name("Line"), id: OpaqueId("4:heldlapse"), fields: {Name("created"): Time(Time(Int { negative: false, magnitude: [13, 172] })), Name("status"): Sum { variant: Name("Fresh"), payload: None }, Name("updated"): Time(Time(Int { negative: false, magnitude: [13, 172] }))} }]
 
+## What wrong kernel code passed
+
+Wrong changes that passed every scenario, from `docs/DST-STRENGTH.md`. The commit named below took these out of code that exists: a guard's reading, every rule check, the stamp of a move with no effect, the order of a commit's follow-ons, the whole of a long log, the retries of a timer delivered early, the host's record of a give-up, a blob's size in a row, what the kernel gives an input, the type of a record a read names, the calendar's own refusal, and the door to a scope. Each scenario ran there and failed on its own assertion. The commit after these lines puts the code back byte for byte. So they show that each scenario can fail on what it is for, on the same simulator and machine it now passes on, and not a run before the code was first written. They ran on a build workspace through `ws-run`.
+
+A guard goes unread, so a move past it commits.
+
+scenario=a_move_is_refused_by_what_its_app_declares seed=0 commit=a82e73073753263d0f934f98a478ac49071decaa assertion=transition 102: declared on node 1, Deposit at position 1: Deposit of 0 committed past the guard that says "an amount is more than nothing"
+
+No generated rule check runs, so a move that breaks a rule commits.
+
+scenario=a_rule_refuses_what_would_break_it seed=0 commit=a82e73073753263d0f934f98a478ac49071decaa assertion=transition 86: ruled on node 1, Withdraw at position 1: it left a balance of -1, under the first rule
+
+A move with no effect leaves its record's updated time as it was.
+
+scenario=a_commit_stamps_each_record_it_writes_once seed=0 commit=a82e73073753263d0f934f98a478ac49071decaa assertion=transition 87: stamped on node 1, Note at position 1: it wrote Account stamped updated at Some(Time(Int { negative: false, magnitude: [] })), and its time is Time(Int { negative: false, magnitude: [3, 232] })
+
+A move's follow-ons are stored backwards.
+
+scenario=a_commit_holds_each_follow_on_as_declared seed=0 commit=a82e73073753263d0f934f98a478ac49071decaa assertion=transition 86: followed on node 1, ArmAndDrop at position 1: its commit names None next due, and its log's rows leave {Name("payday"): Time(Int { negative: false, magnitude: [7, 208] })} armed
+
+A fold reads one page of its log.
+
+scenario=a_long_log_is_read_whole seed=0 commit=a82e73073753263d0f934f98a478ac49071decaa assertion=transition 668: deposit 41 answered position 40, the log's next being 41
+
+A blob's size is lost when a row is read.
+
+scenario=a_row_reads_back_as_it_was_written seed=0 commit=a82e73073753263d0f934f98a478ac49071decaa assertion=transition 86: kinds on node 1, Everything at position 1: its effect wrote Blob(Blob { hash: [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7], size: Bytes(4242) }) on file, and its row holds Some(Blob(Blob { hash: [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7], size: Bytes(0) }))
+
+What the kernel gives an input is the platform's, not the verified caller's.
+
+scenario=an_action_takes_only_its_closed_input seed=0 commit=a82e73073753263d0f934f98a478ac49071decaa assertion=transition 136: Sign on signed should have committed, and answered Ok(Refused { reason: BadInput { why: "InputRefusal { key: \"for_whom\", reason: NoServerValue }" } })
+
+A read finds a record of any type under that id.
+
+scenario=a_read_finds_only_the_record_it_names seed=0 commit=a82e73073753263d0f934f98a478ac49071decaa assertion=transition 132: a read of Entry named, which is not there, answered Found { fields: {Name("balance"): Int(Int { negative: false, magnitude: [7] }), Name("created"): Time(Time(Int { negative: false, magnitude: [] })), Name("seen"): Time(Time(Int { negative: false, magnitude: [] })), Name("status"): Sum { variant: Name("Active"), payload: None }, Name("updated"): Time(Time(Int { negative: false, magnitude: [] }))}, reflects: Reflects { actor: "named", position: Some(2) } }, on a log whose last position is 2
+
+A time off the calendar is put down to the effect that read it.
+
+scenario=a_time_off_the_calendar_is_no_effects_fault seed=0 commit=a82e73073753263d0f934f98a478ac49071decaa assertion=transition 103: a move off the calendar was refused for EffectCannotApply { effect: Name("year") }, which is no effect's doing
+
+An activation goes on past a name in no scope.
+
+scenario=an_actor_in_no_scope_serves_nothing seed=0 commit=a82e73073753263d0f934f98a478ac49071decaa assertion=transition 113: an app's machine under a name no handle wrote answered 3 moves
+
+## What wrong fires passed
+
+Wrong changes that passed every scenario, from `docs/DST-STRENGTH.md`. The commit named below took these out of code that exists: the trace context a fire takes from its arming, and the order a fold spends a fire's arming and what its move armed. Each scenario ran there and failed on its own assertion. The commit after these lines puts the code back byte for byte. So they show that each scenario can fail on what it is for, on the same simulator and machine it now passes on, and not a run before the code was first written. They ran on a build workspace through `ws-run`.
+
+A fire loses the trace context its arming stored.
+
+scenario=a_fire_takes_what_its_arming_stored seed=0 commit=674acc94851d2c7e79b7805351ac399a9995061a assertion=transition 108: takes on node 1, the fire at position 2: it holds the trace context [], and its arming stored [116, 114, 97, 99, 101, 32, 111, 102, 32, 115, 99, 114, 105, 112, 116, 45, 50]
+
+A fold spends a fire's arming after what its own move armed, so a timer that arms itself fires once.
+
+scenario=a_fire_that_arms_itself_keeps_firing seed=0 commit=674acc94851d2c7e79b7805351ac399a9995061a assertion=transition 347: a timer whose fire arms it, armed 60000 ms ago and due every 2000 ms, has fired 1 times
+
 `answers_hold_under_heavy_load` ran at the commit below with the driver in `temper-sim` put back to unfinished: a client whose attempt fails asks something new instead of asking again under the same key, and `Options::work_between_faults` does nothing. It failed on its floor. The commit after this line puts the driver back.
 
 scenario=answers_hold_under_heavy_load seed=0 commit=7a8496f70b80bb393f054d078a39e9911e7649d8 assertion=over 3 seeds under faults callers were answered 194 times over 3 runs, under its floor of 190 a run: Shown { runs: 3, answered: 194, answered_on_a_repeat: 0, attempts_lost: 4654, receipts: 201, repeats_replayed: 15, restores_checked: 176, killed_in_recovery: 337, harm: 3165, harm_in_recovery: 2492, fires: 0, stops: 499, lease_ms: 40000, transitions: 76088, elapsed_ms: 7357241 }
+
+## A repeat and a failure's sentence
+
+Wrong changes that passed every scenario, from `docs/DST-STRENGTH.md`. The commit named below had a repeat's params leave out the record they are for, and gave the store's failure the runtime's sentence. Each scenario ran there and failed on its own assertion. The commit after these lines puts the code back byte for byte. So they show that each scenario can fail on what it is for, and not a run before the code was first written. They ran on a build workspace through `ws-run`.
+
+A repeat's params leave out the record they are for, so one key on another record reads as a repeat.
+
+scenario=a_repeat_must_ask_what_its_first_asked seed=0 commit=245c02bea957d940a0e57e483a6eba54fb28b4db assertion=transition 130: one key on another record answered Replayed { position: 3 }, and the first it holds is at 3
+
+The store's failure says the runtime's sentence.
+
+scenario=a_failure_says_its_own_sentence seed=0 commit=245c02bea957d940a0e57e483a6eba54fb28b4db assertion=transition 52: Store says "the runtime could not answer", which names no store

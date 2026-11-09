@@ -17,14 +17,16 @@
 //! - A timer is one arming per actor and timer: arming it again replaces it, and a cancel takes it away. Its fire
 //!   runs on the record that armed it.
 //! - An outside call, a module call, a message to another app and a grant each wait for an answer, which comes
-//!   when it comes: the search tries each path the call names, and the outcome that names no path.
+//!   when it comes: the search tries each path the call names, with each value the instance gives what that path
+//!   takes, and the outcome that names no path.
 //!
 //! A row that delivers a copy of itself is named by which of two armings it is, so a loop of one move is a cycle
 //! of two states, and fairness can tell the row that went from the row it left behind (`run_is_fair`).
 //!
 //! The bounds it holds to, each printed: one commit time and one principal for every move, one id per slot of the
 //! instance as a move's own record (a slot no first move has used is a fresh id, and one no move can reach a
-//! missing one), and for each caller's input what [`InputKind`] says of its type. What this does not model yet:
+//! missing one), and for each input what [`InputKind`] says of its type, whether a caller or an answer gives it.
+//! What this does not model yet:
 //! the kernel-run actors behind unique keys and grants, policy, a Quarantine's hold, and the moves that retry,
 //! cancel or fail pending work.
 
@@ -35,7 +37,7 @@ use std::hash::{Hash, Hasher};
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, OutcomePaths, Sources};
-use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::expr::{Context, Expr};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::limits::{Bytes, DepthLeft, RECURSION};
@@ -192,9 +194,9 @@ impl Pick {
             Value::Milliseconds(number) => moved(number)
                 .filter(|number| !number.is_negative())
                 .map(Value::Milliseconds),
+            Value::Time(Time(number)) => moved(number).map(|number| Value::Time(Time(number))),
             Value::Bool(_)
             | Value::Text(_)
-            | Value::Time(_)
             | Value::Blob(_)
             | Value::Record(_)
             | Value::List(_)
@@ -347,6 +349,11 @@ impl AppState {
         &self.lanes
     }
 
+    /// Each timer's one live arming.
+    pub fn timers(&self) -> impl Iterator<Item = &TimerRow> {
+        self.timers.values()
+    }
+
     fn renamed(&self, renaming: &Renaming) -> Self {
         let renamed_actor = |actor: &Actor| Actor {
             record: actor.record.clone(),
@@ -451,6 +458,7 @@ impl Hash for AppMove {
 struct Compared {
     numbers: Vec<Pick>,
     milliseconds: Vec<Pick>,
+    times: Vec<Pick>,
     texts: Vec<Pick>,
 }
 
@@ -459,9 +467,9 @@ impl Compared {
         let list = match value {
             Value::Int(_) => &mut self.numbers,
             Value::Milliseconds(_) => &mut self.milliseconds,
+            Value::Time(_) => &mut self.times,
             Value::Text(_) => &mut self.texts,
             Value::Bool(_)
-            | Value::Time(_)
             | Value::Blob(_)
             | Value::Record(_)
             | Value::List(_)
@@ -480,6 +488,10 @@ impl Compared {
         for value in compared_literals(expr) {
             self.note(value);
         }
+        // Every move here runs at one moment, so what reads `now` compares with that constant.
+        if reads_now(expr) {
+            self.note(&Value::Time(search_time()));
+        }
     }
 
     fn of(app: &App) -> Self {
@@ -492,12 +504,29 @@ impl Compared {
                 compared.read(expr);
             }
         }
-        for list in [&mut compared.numbers, &mut compared.milliseconds, &mut compared.texts] {
+        for list in [
+            &mut compared.numbers,
+            &mut compared.milliseconds,
+            &mut compared.times,
+            &mut compared.texts,
+        ] {
             list.sort();
             list.dedup();
         }
         compared
     }
+}
+
+/// Does this read the commit's time anywhere?
+fn reads_now(expr: &Expr) -> bool {
+    let mut left = vec![expr];
+    while let Some(current) = left.pop() {
+        if matches!(current, Expr::Context(Context::Now)) {
+            return true;
+        }
+        left.extend(current.parts());
+    }
+    false
 }
 
 /// What a rule reads.
@@ -658,9 +687,9 @@ fn names_a_first_move(app: &App, action: &Action, key: &Name) -> bool {
     actions_it_sends_to_input(action, key).iter().any(is_first_move)
 }
 
-/// What one input key of an action tries (S-VERIFY-04): a whole number or a count of milliseconds, the constants
-/// that guards and rules compare it with, each plus and minus one, and one fresh value; a boolean, a sum and a
-/// text, each picked whole from a small set; an id, each id of the instance; and anything else, one value.
+/// What one input key of an action tries (S-VERIFY-04): a whole number, a count of milliseconds or a time, the
+/// constants that guards and rules compare it with, each plus and minus one, and one fresh value; a boolean, a sum and
+/// a text, each picked whole from a small set; an id, each id of the instance; and anything else, one value.
 fn kind_of_key(
     app: &App,
     compared: &Compared,
@@ -680,6 +709,11 @@ fn kind_of_key(
         Type::Milliseconds if compared.milliseconds.is_empty() => InputKind::Unbounded { constants: one_of(ty) },
         Type::Milliseconds => InputKind::Unbounded {
             constants: compared.milliseconds.clone(),
+        },
+        // With nothing to compare it with, one value is the one fresh value.
+        Type::Time if compared.times.is_empty() => InputKind::Wide { small_set: one_of(ty) },
+        Type::Time => InputKind::Unbounded {
+            constants: compared.times.clone(),
         },
         Type::Bool => InputKind::Wide {
             small_set: vec![Pick::Value(Value::Bool(false)), Pick::Value(Value::Bool(true))],
@@ -707,8 +741,7 @@ fn kind_of_key(
             },
             None => InputKind::Wide { small_set: Vec::new() },
         },
-        Type::Time
-        | Type::Blob
+        Type::Blob
         | Type::Record(_)
         | Type::List(_)
         | Type::Set(_)
@@ -737,7 +770,8 @@ fn facts_of(app: &App, principal: &Principal) -> AppFacts<Pick> {
         for (key, ty) in caller_keys(&action.input) {
             action_inputs.push((index, inputs.len()));
             inputs.push(InputFacts {
-                name: format!("{}.{}", action.name.as_str(), key.as_str()),
+                // Words for a report's reader: no code reads this back, so it is no identifier.
+                name: format!("{} of {}", key.as_str(), action.name.as_str()),
                 kind: kind_of_key(app, &compared, action, key, ty, principal),
             });
         }
@@ -1097,32 +1131,16 @@ impl AppOnTheStep {
         assignments
     }
 
-    /// An answer's assignments of what its path takes, which come from the app and from no instance. An id comes
-    /// from no answer's choosing here, and an action that needs one refuses.
-    fn answer_inputs(&self, path: &Name) -> Vec<BTreeMap<Name, Value>> {
-        let place = self.action_place(path);
-        let mut assignments = vec![BTreeMap::new()];
+    /// What an answer may carry on its path: the values this instance gives that action's inputs, as a request's
+    /// are, so that what the report prints is what runs (S-VERIFY-04). An input with no value to try still has its
+    /// outcome come, and the path refuses it.
+    fn answer_inputs(&self, instance: &Instance<Pick>, path: &Name) -> Vec<BTreeMap<Name, Value>> {
         let Some(action) = self.app().action(path) else {
-            return assignments;
+            return vec![BTreeMap::new()];
         };
-        let inputs = self.facts.action_inputs.iter().filter(|(of, _)| *of == place);
-        for ((key, ty), (_, input)) in caller_keys(&action.input).zip(inputs) {
-            let picks = self.facts.inputs.get(*input).map(|facts| match &facts.kind {
-                InputKind::Wide { small_set } => small_set.as_slice(),
-                InputKind::Unbounded { constants } => constants.as_slice(),
-                InputKind::Id { .. } => &[],
-            });
-            let picks = picks.unwrap_or(&[]);
-            let mut values: Vec<Value> = picks.iter().filter_map(|pick| pick.value(ty)).collect();
-            if values.is_empty()
-                && let Ok(Some(one)) = some_value(ty, &self.principal, DepthLeft::of(RECURSION))
-                && !matches!(ty, Type::Id(_))
-            {
-                values.push(one);
-            }
-            if !values.is_empty() {
-                assignments = extended(&assignments, key, &values);
-            }
+        let assignments = self.assignments(instance, action, self.action_place(path));
+        if assignments.is_empty() {
+            return vec![BTreeMap::new()];
         }
         assignments
     }
@@ -1219,7 +1237,7 @@ impl ExploreStep for AppOnTheStep {
         }
     }
 
-    fn pending(&self, state: &AppState, rows: &mut Vec<PendingRow<AppMove>>) {
+    fn pending(&self, instance: &Instance<Pick>, state: &AppState, rows: &mut Vec<PendingRow<AppMove>>) {
         let row_of = |follow_on, position, delivers| PendingRow {
             follow_on,
             position,
@@ -1250,7 +1268,7 @@ impl ExploreStep for AppOnTheStep {
         }
         for row in &state.answers {
             for path in &row.paths {
-                for input in self.answer_inputs(path) {
+                for input in self.answer_inputs(instance, path) {
                     let delivers = AppMove::Answer {
                         row: row.clone(),
                         path: Some(path.clone()),

@@ -26,7 +26,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
-use temper_ir::limits::{Below, Count, DepthLeft, Levels, Limit, POLYNOMIAL_TERMS, RECURSION, TERM_NODES};
+use temper_ir::limits::{Count, DepthLeft, Levels, Limit, POLYNOMIAL_TERMS, RECURSION, TERM_NODES};
 
 /*@ use alloc::boxed::Box; @*/
 
@@ -101,6 +101,12 @@ impl TermId {
         self.0 as int
     }
     @*/
+
+    /// Whether this id comes before that one, or is it.
+    pub fn comes_before(self, other: TermId) -> bool /*@ named before @*/
+    /*@ ensures before == (self.at() <= other.at()), @*/ {
+        self.0 <= other.0
+    }
 
     /// Is this the term `false`? Terms share an arena, so a term is `false` exactly when its id is.
     pub fn is_false(self) -> bool /*@ named is_false @*/
@@ -236,32 +242,102 @@ pub enum Quantifier {
 
 /*@ } @*/
 
+/*@ verus! { @*/
+
+/*@
+/// What `Op::named` reads, and `OPS` in `translate/rows_from_table.py`.
+pub open spec fn op_named(word: Seq<char>) -> Option<Op> {
+    if word == "not"@ {
+        Some(Op::Not)
+    } else if word == "and"@ {
+        Some(Op::And)
+    } else if word == "or"@ {
+        Some(Op::Or)
+    } else if word == "=>"@ {
+        Some(Op::Implies)
+    } else if word == "xor"@ {
+        Some(Op::Xor)
+    } else if word == "="@ {
+        Some(Op::Eq)
+    } else if word == "distinct"@ {
+        Some(Op::Distinct)
+    } else if word == "ite"@ {
+        Some(Op::Ite)
+    } else if word == "+"@ {
+        Some(Op::Add)
+    } else if word == "-"@ {
+        Some(Op::Sub)
+    } else if word == "*"@ {
+        Some(Op::Mul)
+    } else if word == "<"@ {
+        Some(Op::Lt)
+    } else if word == "<="@ {
+        Some(Op::Le)
+    } else if word == ">"@ {
+        Some(Op::Gt)
+    } else if word == ">="@ {
+        Some(Op::Ge)
+    } else if word == "select"@ {
+        Some(Op::Select)
+    } else if word == "store"@ {
+        Some(Op::Store)
+    } else {
+        None
+    }
+}
+@*/
+
 impl Op {
     /// The operator a word of the language's text names. `-` names `Sub` here, and a reader that finds
     /// it with one argument means `Neg`.
-    pub fn named(word: &str) -> Option<Op> {
-        Some(match word {
-            "not" => Op::Not,
-            "and" => Op::And,
-            "or" => Op::Or,
-            "=>" => Op::Implies,
-            "xor" => Op::Xor,
-            "=" => Op::Eq,
-            "distinct" => Op::Distinct,
-            "ite" => Op::Ite,
-            "+" => Op::Add,
-            "-" => Op::Sub,
-            "*" => Op::Mul,
-            "<" => Op::Lt,
-            "<=" => Op::Le,
-            ">" => Op::Gt,
-            ">=" => Op::Ge,
-            "select" => Op::Select,
-            "store" => Op::Store,
-            _ => return None,
-        })
+    pub fn named(word: &str) -> Option<Op> /*@ named op @*/
+    /*@
+        ensures
+            op == op_named(word@),
+    @*/ {
+        if word == "not" {
+            Some(Op::Not)
+        } else if word == "and" {
+            Some(Op::And)
+        } else if word == "or" {
+            Some(Op::Or)
+        } else if word == "=>" {
+            Some(Op::Implies)
+        } else if word == "xor" {
+            Some(Op::Xor)
+        } else if word == "=" {
+            Some(Op::Eq)
+        } else if word == "distinct" {
+            Some(Op::Distinct)
+        } else if word == "ite" {
+            Some(Op::Ite)
+        } else if word == "+" {
+            Some(Op::Add)
+        } else if word == "-" {
+            Some(Op::Sub)
+        } else if word == "*" {
+            Some(Op::Mul)
+        } else if word == "<" {
+            Some(Op::Lt)
+        } else if word == "<=" {
+            Some(Op::Le)
+        } else if word == ">" {
+            Some(Op::Gt)
+        } else if word == ">=" {
+            Some(Op::Ge)
+        } else if word == "select" {
+            Some(Op::Select)
+        } else if word == "store" {
+            Some(Op::Store)
+        } else {
+            None
+        }
     }
+}
 
+/*@ } @*/
+
+impl Op {
     /// The word the language's text writes this operator with.
     pub fn word(self) -> &'static str {
         match self {
@@ -782,6 +858,7 @@ pub open spec fn frees_match(trees: Seq<Tm>, free: Seq<TermId>, t: Tm, bound: in
 /// lists with the same items are one key. Lists of sorts, terms and names are no more than their items.
 pub open spec fn keys_are_lawful() -> bool {
     &&& vstd::std_specs::btree::key_obeys_cmp_spec::<Node>()
+    &&& vstd::std_specs::btree::key_obeys_cmp_spec::<Vec<TermId>>()
     &&& forall|a: Vec<TermId>, b: Vec<TermId>| #[trigger] same_ids(a, b) ==> a == b
 }
 
@@ -1055,6 +1132,15 @@ impl Terms {
             self.tm(a) == self.tm(b),
         ensures
             a == b,
+    {
+    }
+
+    /// What a well arena rests on holds.
+    pub proof fn lemma_keys_lawful(&self)
+        requires
+            self.well(),
+        ensures
+            keys_are_lawful(),
     {
     }
 
@@ -1619,6 +1705,21 @@ spec fn ids_contain(ids: Seq<TermId>, id: TermId) -> bool {
 }
 @*/
 
+/// The id at this place of a list, which its caller has shown the list has: Verus holds every caller to that, so the
+/// other arm is never taken, and nothing here can panic.
+pub fn id_at(ids: &[TermId], at: usize) -> TermId /*@ named id @*/
+/*@
+    requires
+        at < ids@.len(),
+    ensures
+        id == ids@[at as int],
+@*/ {
+    match ids.get(at) {
+        Some(id) => *id,
+        None => TRUE,
+    }
+}
+
 /// Two sorted lists of ids as one, each once.
 fn merged(left: &[TermId], right: &[TermId]) -> Vec<TermId> /*@ named out @*/
 /*@
@@ -1653,12 +1754,12 @@ fn merged(left: &[TermId], right: &[TermId]) -> Vec<TermId> /*@ named out @*/
         } else if j == right.len() {
             true
         } else {
-            left[i].0 <= right[j].0
+            id_at(left, i).0 <= id_at(right, j).0
         };
-        let next = if take_left { left[i] } else { right[j] };
+        let next = if take_left { id_at(left, i) } else { id_at(right, j) };
         out.push(next);
         if take_left {
-            if j < right.len() && right[j].0 == left[i].0 {
+            if j < right.len() && id_at(right, j).0 == id_at(left, i).0 {
                 j = j.saturating_add(1);
             }
             i = i.saturating_add(1);
@@ -1888,6 +1989,44 @@ impl Terms {
         self.limits.monomials
     }
 
+    /// Whether a map in this arena is keyed by this sort, which it can be only if this sort is a key.
+    pub fn keys_a_map(&self, sort: SortId) -> bool /*@ named keys @*/
+    /*@
+        requires
+            self.well(),
+        ensures
+            keys ==> is_key(self.sig(), sort),
+    @*/ {
+        let mut at: usize = 0;
+        while at < self.sorts.len()
+        /*@
+            invariant
+                self.well(),
+                0 <= at <= self.sorts@.len(),
+            decreases self.sorts@.len() - at,
+        @*/
+        {
+            let Some(node) = self.sorts.as_slice().get(at) else {
+                return false;
+            };
+            let keyed = match node {
+                SortNode::Array { index, .. } => *index == sort,
+                SortNode::Bool | SortNode::Int | SortNode::Declared(_) | SortNode::Datatype(_) => false,
+            };
+            if keyed {
+                /*@
+                proof {
+                    assert(sig_right(self.sig()));
+                    assert(self.sig().sorts[at as int] == self.sorts@[at as int]);
+                }
+                @*/
+                return true;
+            }
+            at = at.saturating_add(1);
+        }
+        false
+    }
+
     // ---- reading a term ----
 
     fn entry(&self, term: TermId) -> Result<&Entry, TermError> /*@ named found @*/
@@ -1900,10 +2039,9 @@ impl Terms {
                 Err(_) => !self.holds(term),
             },
     @*/ {
-        if term.0 < self.entries.len() {
-            Ok(&self.entries[term.0])
-        } else {
-            Err(TermError::NotInThisArena)
+        match self.entries.as_slice().get(term.0) {
+            Some(entry) => Ok(entry),
+            None => Err(TermError::NotInThisArena),
         }
     }
 
@@ -1995,7 +2133,7 @@ impl Terms {
         @*/
         {
             let middle = low.saturating_add(high.saturating_sub(low) / 2);
-            if free[middle].0 == var.0 {
+            if id_at(free, middle).0 == var.0 {
                 /*@
                 proof {
                     assert(free@[middle as int] == var);
@@ -2004,7 +2142,7 @@ impl Terms {
                 }
                 @*/
                 return Ok(true);
-            } else if free[middle].0 < var.0 {
+            } else if id_at(free, middle).0 < var.0 {
                 low = middle.saturating_add(1);
             } else {
                 high = middle;
@@ -2225,7 +2363,7 @@ impl Terms {
             decreases parts@.len() - at,
         @*/
         {
-            nodes = nodes.saturating_add(self.entry(parts[at])?.nodes);
+            nodes = nodes.saturating_add(self.entry(id_at(parts, at))?.nodes);
             at = at.saturating_add(1);
         }
         self.limits.nodes.within(Count(nodes))?;
@@ -2253,7 +2391,7 @@ impl Terms {
             decreases terms@.len() - at,
         @*/
         {
-            let next = self.free_vars(terms[at])?;
+            let next = self.free_vars(id_at(terms, at))?;
             let joined = merged(free.as_slice(), next);
             /*@
             proof {
@@ -2392,7 +2530,7 @@ impl Terms {
             decreases args@.len() - at,
         @*/
         {
-            if self.sort_of(args[at])? != sort {
+            if self.sort_of(id_at(args, at))? != sort {
                 return Ok(false);
             }
             at = at.saturating_add(1);
@@ -2466,7 +2604,7 @@ impl Terms {
                 if args.len() <= 1 {
                     return Err(illsorted);
                 }
-                let first = self.sort_of(args[0])?;
+                let first = self.sort_of(id_at(args, 0))?;
                 if self.all_of_sort(args, first)? {
                     /*@ proof { self.lemma_all_sorted(args@, first); } @*/
                     Ok(BOOL)
@@ -2533,10 +2671,9 @@ impl Terms {
         ensures
             read matches Ok(node) ==> sort_node_of(self.sig(), sort) == Some(*node),
     @*/ {
-        if sort.0 < self.sorts.len() {
-            Ok(&self.sorts[sort.0])
-        } else {
-            Err(TermError::NotInThisArena)
+        match self.sorts.as_slice().get(sort.0) {
+            Some(node) => Ok(node),
+            None => Err(TermError::NotInThisArena),
         }
     }
 
@@ -2627,7 +2764,7 @@ impl Terms {
                 if args.len() != 1 {
                     return Err(TermError::IllSorted);
                 }
-                if self.sort_of(args[0])? != *datatype {
+                if self.sort_of(id_at(args.as_slice(), 0))? != *datatype {
                     return Err(TermError::IllSorted);
                 }
                 /*@ proof { self.lemma_sorted_list(args@, seq![*datatype]); } @*/
@@ -2669,7 +2806,10 @@ impl Terms {
             decreases params@.len() - at,
         @*/
         {
-            if self.sort_of(args[at])? != params[at] {
+            let Some(param) = params.get(at) else {
+                return Err(TermError::IllSorted);
+            };
+            if self.sort_of(id_at(args, at))? != *param {
                 return Err(TermError::IllSorted);
             }
             at = at.saturating_add(1);
@@ -2691,7 +2831,7 @@ impl Terms {
             decreases ids@.len() - at,
         @*/
         {
-            out.push(ids[at]);
+            out.push(id_at(ids, at));
             at = at.saturating_add(1);
             /*@ proof { assert(out@ =~= ids@.take(at as int)); } @*/
         }
@@ -2779,9 +2919,9 @@ impl Terms {
             decreases vars@.len() - at,
         @*/
         {
-            let is_var = matches!(self.node(vars[at])?, Node::Var { .. });
+            let is_var = matches!(self.node(id_at(vars.as_slice(), at))?, Node::Var { .. });
             /*@ let ghost seen = distinct@; let ghost so_far = vars@.take(at as int); @*/
-            if !is_var || !distinct.insert(vars[at]) {
+            if !is_var || !distinct.insert(id_at(vars.as_slice(), at)) {
                 return Err(TermError::BadBinder);
             }
             at = at.saturating_add(1);
@@ -2821,7 +2961,7 @@ impl Terms {
         @*/
         {
             /*@ let ghost before = free@; let ghost at0 = at_free as int; @*/
-            let next = held[at_free];
+            let next = id_at(held, at_free);
             if !distinct.contains(&next) {
                 free.push(next);
             }
@@ -3015,7 +3155,7 @@ impl Terms {
         if index >= vars.len() {
             return Err(TermError::BadBinder);
         }
-        let sort = self.sort_of(vars[index])?;
+        let sort = self.sort_of(id_at(vars, index))?;
         /*@
         proof {
             let sig = self.sig();
@@ -3276,7 +3416,7 @@ impl Terms {
             made matches Ok(id) ==> final(self).holds(id) && subst(sigma, old(self).tm(term)) == Some(final(self).tm(id))
                 && final(self).memo_says(final(seen)@, sigma),
         decreases
-            depth.levels(), 1nat,
+            depth.levels(),
     @*/ {
         /*@
         let ghost start = *self;
@@ -3299,7 +3439,7 @@ impl Terms {
             decreases free@.len() - at,
         @*/
         {
-            if map.contains_key(&free[at]) {
+            if map.contains_key(&id_at(free, at)) {
                 any = true;
             }
             at = at.saturating_add(1);
@@ -3331,6 +3471,60 @@ impl Terms {
             assert(self.tm(term) == self.lift(node));
         }
         @*/
+        // What a head over a list of parts has of them, substituted.
+        let mut changed: Vec<TermId> = Vec::new();
+        if let Node::Op { args, .. } | Node::Call { args, .. } = &node {
+            /*@ let ghost ts = start.tms(args@); @*/
+            let mut at: usize = 0;
+            while at < args.len()
+            /*@
+                invariant
+                    self.well(),
+                    start == *old(self),
+                    start.well(),
+                    start.keeps(&*self),
+                    start.all_held(args@),
+                    ts == start.tms(args@),
+                    self.map_says(map@, sigma),
+                    self.memo_says(seen@, sigma),
+                    0 <= at <= args@.len(),
+                    changed@.len() == at,
+                    below.levels() < depth.levels(),
+                    forall|k: int| 0 <= k < at ==> self.holds(#[trigger] changed@[k]) && subst(sigma, ts[k]) == Some(self.tm(changed@[k])),
+                decreases args@.len() - at,
+            @*/
+            {
+                /*@ let ghost mid = *self; let ghost was = changed@; let ghost memo = seen@; proof { assert(start.holds(args@[at as int])); assert(ts[at as int] == start.tm(args@[at as int])); } @*/
+                let one = self.substitute_in(
+                    id_at(args.as_slice(), at),
+                    map,
+                    seen,
+                    /*@ Ghost(sigma), @*/ below.child(),
+                )?;
+                changed.push(one);
+                at = at.saturating_add(1);
+                /*@
+                proof {
+                    mid.lemma_map_grows(&*self, map@, sigma);
+                    assert forall|k: int| 0 <= k < at implies self.holds(#[trigger] changed@[k]) && subst(sigma, ts[k]) == Some(self.tm(changed@[k])) by {
+                        if k < at - 1 {
+                            assert(changed@[k] == was[k]);
+                            assert(mid.holds(was[k]));
+                        }
+                    }
+                }
+                @*/
+            }
+            /*@
+            proof {
+                let rs = self.tms(changed@);
+                assert forall|i: int| 0 <= i < ts.len() implies subst(sigma, #[trigger] ts[i]) == Some(rs[i]) by {
+                    assert(rs[i] == self.tm(changed@[i]));
+                }
+                lemma_subst_list(sigma, ts, rs);
+            }
+            @*/
+        }
         let rebuilt = match node {
             Node::Bool(_) | Node::Int(_) => term,
             Node::Var { .. } => {
@@ -3349,15 +3543,13 @@ impl Terms {
                     None => term,
                 }
             }
-            Node::Op { op, args } => {
-                let changed = self.substitute_all(args.as_slice(), map, seen, /*@ Ghost(sigma), @*/ &below)?;
+            Node::Op { op, .. } => {
                 /*@ let ghost mid = *self; @*/
                 let rebuilt = self.op(op, changed)?;
                 /*@ proof { mid.lemma_memo_grows(&*self, seen@, sigma); } @*/
                 rebuilt
             }
-            Node::Call { symbol, args } => {
-                let changed = self.substitute_all(args.as_slice(), map, seen, /*@ Ghost(sigma), @*/ &below)?;
+            Node::Call { symbol, .. } => {
                 /*@ let ghost mid = *self; @*/
                 let rebuilt = self.call(symbol, changed)?;
                 /*@ proof { mid.lemma_memo_grows(&*self, seen@, sigma); } @*/
@@ -3382,6 +3574,7 @@ impl Terms {
                     invariant
                         vstd::laws_cmp::obeys_cmp::<TermId>(),
                         *self == start,
+                        start == *old(self),
                         start.well(),
                         start.all_held(vars@),
                         all_vars(start.tms(vars@)),
@@ -3393,7 +3586,7 @@ impl Terms {
                 @*/
                 {
                     /*@ let ghost was = inner@; let ghost so_far = vars@.take(at_var as int); @*/
-                    inner.remove(&vars[at_var]);
+                    inner.remove(&id_at(vars.as_slice(), at_var));
                     at_var = at_var.saturating_add(1);
                     /*@
                     proof {
@@ -3430,6 +3623,7 @@ impl Terms {
                     invariant
                         vstd::laws_cmp::obeys_cmp::<TermId>(),
                         *self == start,
+                        start == *old(self),
                         start.well(),
                         start.all_held(vars@),
                         all_vars(start.tms(vars@)),
@@ -3443,13 +3637,14 @@ impl Terms {
                     decreases held@.len() - at_held,
                 @*/
                 {
-                    if let Some(replacement) = inner.get(&held[at_held]) {
+                    if let Some(replacement) = inner.get(&id_at(held, at_held)) {
                         /*@ proof { assert(inner@.contains_key(held@[at_held as int])); assert(start.holds(*replacement)); } @*/
                         let mut at_binder: usize = 0;
                         while at_binder < vars.len()
                         /*@
                             invariant
                                 *self == start,
+                                start == *old(self),
                                 start.well(),
                                 start.all_held(vars@),
                                 all_vars(start.tms(vars@)),
@@ -3461,7 +3656,7 @@ impl Terms {
                         @*/
                         {
                             /*@ proof { let n = at_binder as int; assert(start.holds(vars@[n])); assert(start.tms(vars@)[n] == start.tm(vars@[n])); assert(start.tm(vars@[n]) is Var); assert(vs[n] == start.tm(vars@[n])->Var_0); } @*/
-                            if self.is_free_in(vars[at_binder], *replacement)? {
+                            if self.is_free_in(id_at(vars.as_slice(), at_binder), *replacement)? {
                                 return Err(TermError::WouldCapture);
                             }
                             at_binder = at_binder.saturating_add(1);
@@ -3542,78 +3737,6 @@ impl Terms {
         }
         @*/
         Ok(rebuilt)
-    }
-
-    /// Each of these, substituted.
-    fn substitute_all(
-        &mut self,
-        args: &[TermId],
-        map: &BTreeMap<TermId, TermId>,
-        seen: &mut BTreeMap<TermId, TermId>,
-        /*@ Ghost(sigma): Ghost<Map<V, Tm>>, @*/
-        below: &Below,
-    ) -> Result<Vec<TermId>, TermError> /*@ named made @*/
-    /*@
-        requires
-            old(self).well(),
-            old(self).all_held(args@),
-            old(self).map_says(map@, sigma),
-            old(self).memo_says(old(seen)@, sigma),
-        ensures
-            final(self).well(),
-            old(self).keeps(final(self)),
-            made matches Ok(changed) ==> final(self).all_held(changed@)
-                && subst_list(sigma, old(self).tms(args@)) == Some(final(self).tms(changed@))
-                && final(self).memo_says(final(seen)@, sigma),
-        decreases
-            below.levels() + 1, 0nat,
-    @*/ {
-        /*@ let ghost start = *self; let ghost ts = start.tms(args@); @*/
-        let mut changed: Vec<TermId> = Vec::new();
-        let mut at: usize = 0;
-        while at < args.len()
-        /*@
-            invariant
-                self.well(),
-                start == *old(self),
-                start.well(),
-                start.keeps(&*self),
-                start.all_held(args@),
-                ts == start.tms(args@),
-                self.map_says(map@, sigma),
-                self.memo_says(seen@, sigma),
-                0 <= at <= args@.len(),
-                changed@.len() == at,
-                forall|k: int| 0 <= k < at ==> self.holds(#[trigger] changed@[k]) && subst(sigma, ts[k]) == Some(self.tm(changed@[k])),
-            decreases args@.len() - at,
-        @*/
-        {
-            /*@ let ghost mid = *self; let ghost was = changed@; let ghost memo = seen@; proof { assert(start.holds(args@[at as int])); assert(ts[at as int] == start.tm(args@[at as int])); } @*/
-            let one = self.substitute_in(args[at], map, seen, /*@ Ghost(sigma), @*/ below.child())?;
-            changed.push(one);
-            at = at.saturating_add(1);
-            /*@
-            proof {
-                mid.lemma_map_grows(&*self, map@, sigma);
-                assert forall|k: int| 0 <= k < at implies self.holds(#[trigger] changed@[k]) && subst(sigma, ts[k]) == Some(self.tm(changed@[k])) by {
-                    if k < at - 1 {
-                        assert(changed@[k] == was[k]);
-                        assert(mid.holds(was[k]));
-                    }
-                }
-            }
-            @*/
-        }
-        /*@
-        proof {
-            let rs = self.tms(changed@);
-            assert forall|i: int| 0 <= i < ts.len() implies subst(sigma, #[trigger] ts[i]) == Some(rs[i]) by {
-                assert(rs[i] == self.tm(changed@[i]));
-            }
-            lemma_subst_list(sigma, ts, rs);
-        }
-        @*/
-        Ok(changed)
     }
 
     /*@

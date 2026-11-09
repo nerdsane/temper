@@ -18,7 +18,6 @@
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
-use alloc::rc::Rc;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -45,7 +44,7 @@ pub enum Sort {
     /// A count of milliseconds, which is an integer to a solver, and which a step stops on below zero.
     Count,
     /// A sort or a datatype, by the name it is declared under.
-    Named(Rc<str>),
+    Named(String),
 }
 
 impl Sort {
@@ -68,7 +67,7 @@ impl Sort {
 /// Text of the proof language, of one sort.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Written {
-    pub text: Rc<str>,
+    pub text: String,
     pub sort: Sort,
 }
 
@@ -95,7 +94,7 @@ pub enum Term {
     },
     /// One of two values that have no one sort to write them in.
     Choice {
-        condition: Rc<str>,
+        condition: String,
         then: Box<Term>,
         otherwise: Box<Term>,
     },
@@ -120,7 +119,7 @@ fn is_false(text: &str) -> bool {
 
 fn boolean(text: &str) -> Term {
     Term::Written(Written {
-        text: Rc::from(text),
+        text: String::from(text),
         sort: Sort::Bool,
     })
 }
@@ -264,7 +263,7 @@ fn type_text(ty: &Type, depth: DepthLeft) -> Step<String> {
 #[derive(Clone, Debug)]
 struct Declared {
     text: String,
-    needs: Vec<Rc<str>>,
+    needs: Vec<String>,
     is_sort: bool,
 }
 
@@ -272,16 +271,16 @@ struct Declared {
 #[derive(Clone, Debug, Default)]
 pub struct Declarations {
     /// Each declaration, by the name it declares.
-    all: BTreeMap<Rc<str>, Declared>,
+    all: BTreeMap<String, Declared>,
     /// What a word needs declared: a datatype for its constructors and selectors, or itself.
-    word_of: BTreeMap<Rc<str>, Rc<str>>,
+    word_of: BTreeMap<String, String>,
     /// Every text literal, whose values differ.
-    texts: BTreeMap<Rc<str>, ()>,
+    texts: BTreeMap<String, ()>,
 }
 
 impl Declarations {
-    fn add(&mut self, name: &str, text: String, needs: Vec<Rc<str>>, is_sort: bool) -> Rc<str> {
-        let name: Rc<str> = Rc::from(name);
+    fn add(&mut self, name: &str, text: String, needs: Vec<String>, is_sort: bool) -> String {
+        let name: String = String::from(name);
         self.all
             .entry(name.clone())
             .or_insert(Declared { text, needs, is_sort });
@@ -293,8 +292,8 @@ impl Declarations {
     /// facts about literals they call for. A question holds nothing it doesn't name, so a change to an app that
     /// doesn't touch a question leaves its hash as it was.
     pub fn for_facts(&self, facts: &str) -> String {
-        let mut wanted: BTreeMap<Rc<str>, ()> = BTreeMap::new();
-        let mut literals: Vec<Rc<str>> = Vec::new();
+        let mut wanted: BTreeMap<String, ()> = BTreeMap::new();
+        let mut literals: Vec<String> = Vec::new();
         for word in facts.split(|c: char| c == '(' || c == ')' || c.is_ascii_whitespace()) {
             if word.is_empty() {
                 continue;
@@ -309,8 +308,8 @@ impl Declarations {
                 literals.push(literal.clone());
             }
         }
-        let mut pending: Vec<Rc<str>> = wanted.keys().cloned().collect();
-        let mut order: Vec<Rc<str>> = Vec::new();
+        let mut pending: Vec<String> = wanted.keys().cloned().collect();
+        let mut order: Vec<String> = Vec::new();
         // Each name goes in after those it needs, and only so many rounds can be needed.
         for _ in 0..self.all.len().saturating_add(1) {
             let mut still = Vec::new();
@@ -320,7 +319,7 @@ impl Declarations {
                     .get(&name)
                     .map(|declared| declared.needs.as_slice())
                     .unwrap_or_default();
-                let not_in: Vec<Rc<str>> = needs.iter().filter(|need| !order.contains(need)).cloned().collect();
+                let not_in: Vec<String> = needs.iter().filter(|need| !order.contains(need)).cloned().collect();
                 if not_in.is_empty() {
                     if !order.contains(&name) {
                         order.push(name);
@@ -362,14 +361,14 @@ pub struct OnSortedTerms<'a> {
     /// Does the move's own record exist? It is known once a move's case is, and is asked otherwise.
     own: Option<(Name, bool)>,
     declared: Declarations,
-    sums: BTreeMap<Rc<str>, BTreeMap<Name, Option<Type>>>,
-    records: BTreeMap<Rc<str>, BTreeMap<Name, Type>>,
+    sums: BTreeMap<String, BTreeMap<Name, Option<Type>>>,
+    records: BTreeMap<String, BTreeMap<Name, Type>>,
     /// Whether what is read now can stop the move, which a rule's reading can't.
     in_a_move: bool,
     /// The conditions the path is under, innermost last. `None` is one this language can't write, or a binder's:
     /// nothing under one can be said of the move as a whole.
-    under: Vec<Option<Rc<str>>>,
-    conditions: Vec<Rc<str>>,
+    under: Vec<Option<String>>,
+    conditions: Vec<String>,
     next_binder: u64,
     next_fresh: u64,
 }
@@ -432,7 +431,7 @@ impl<'a> OnSortedTerms<'a> {
     }
 
     /// Ends a move: all it must meet to go through.
-    pub fn end_move(&mut self) -> Vec<Rc<str>> {
+    pub fn end_move(&mut self) -> Vec<String> {
         self.in_a_move = false;
         self.under.clear();
         core::mem::take(&mut self.conditions)
@@ -445,13 +444,13 @@ impl<'a> OnSortedTerms<'a> {
     }
 
     /// That the moved record is or is not there, as a fact.
-    pub fn own_record_fact(&mut self, record: &Name, exists: bool) -> Rc<str> {
+    pub fn own_record_fact(&mut self, record: &Name, exists: bool) -> String {
         let sort = self.id_sort();
         let moved = self.constant(MOVED, &sort);
         let moved = Written { text: moved, sort };
         let name = format!("p_{}", record.as_str());
         let there = self.applied(&name, &[&moved], &Sort::Bool).text;
-        if exists { there } else { Rc::from(not_text(&there)) }
+        if exists { there } else { not_text(&there) }
     }
 
     /// The bound variables of what is read next start again, so a rule read twice is one text if nothing it
@@ -461,11 +460,11 @@ impl<'a> OnSortedTerms<'a> {
     }
 
     /// A term's truth as text, if it can be written.
-    pub fn truth_text(&self, term: &Term) -> Option<Rc<str>> {
+    pub fn truth_text(&self, term: &Term) -> Option<String> {
         Self::truth_within(term, DepthLeft::of(RECURSION))
     }
 
-    fn truth_within(term: &Term, depth: DepthLeft) -> Option<Rc<str>> {
+    fn truth_within(term: &Term, depth: DepthLeft) -> Option<String> {
         let below = depth.deeper().ok()?;
         match term {
             Term::Written(Written { text, sort: Sort::Bool }) => Some(text.clone()),
@@ -476,7 +475,7 @@ impl<'a> OnSortedTerms<'a> {
             } => {
                 let then = Self::truth_within(then, below.child())?;
                 let otherwise = Self::truth_within(otherwise, below.child())?;
-                Some(Rc::from(choose_truth(condition, &then, &otherwise)))
+                Some(choose_truth(condition, &then, &otherwise))
             }
             Term::Written(_)
             | Term::Record(_)
@@ -534,9 +533,9 @@ impl<'a> OnSortedTerms<'a> {
                     if let Sort::Named(named) = &sort {
                         needs.push(named.clone());
                     }
-                    let selector = format!("r_{hash}_{}", field.as_str());
-                    parts.push_str(&format!(" ({selector} {})", sort.word()));
-                    words.push(selector);
+                    let reader = format!("r_{hash}_{}", field.as_str());
+                    parts.push_str(&format!(" ({reader} {})", sort.word()));
+                    words.push(reader);
                 }
                 let constructor = format!("n_{hash}");
                 let text = format!("(declare-datatype {name} (({constructor}{parts})))");
@@ -563,9 +562,9 @@ impl<'a> OnSortedTerms<'a> {
                             if let Sort::Named(named) = &sort {
                                 needs.push(named.clone());
                             }
-                            let selector = format!("d_{hash}_{}", variant.as_str());
-                            parts.push_str(&format!(" ({constructor} ({selector} {}))", sort.word()));
-                            words.push(selector);
+                            let reader = format!("d_{hash}_{}", variant.as_str());
+                            parts.push_str(&format!(" ({constructor} ({reader} {}))", sort.word()));
+                            words.push(reader);
                         }
                         None => parts.push_str(&format!(" ({constructor})")),
                     }
@@ -580,14 +579,14 @@ impl<'a> OnSortedTerms<'a> {
         })
     }
 
-    fn own_words(&mut self, owner: &Rc<str>, words: Vec<String>) {
+    fn own_words(&mut self, owner: &str, words: Vec<String>) {
         for word in words {
-            self.declared.word_of.insert(Rc::from(word), owner.clone());
+            self.declared.word_of.insert(word, owner.to_string());
         }
     }
 
     /// A declared constant.
-    fn constant(&mut self, name: &str, sort: &Sort) -> Rc<str> {
+    fn constant(&mut self, name: &str, sort: &Sort) -> String {
         let needs = named(sort);
         self.declared
             .add(name, format!("(declare-const {name} {})", sort.word()), needs, false)
@@ -610,7 +609,7 @@ impl<'a> OnSortedTerms<'a> {
         let text = if args.is_empty() {
             declared
         } else {
-            Rc::from(format!("({declared} {})", texts.join(" ")))
+            format!("({declared} {})", texts.join(" "))
         };
         Written {
             text,
@@ -662,7 +661,7 @@ impl<'a> OnSortedTerms<'a> {
             whens.push(when.clone());
         }
         let when = all_of(whens.iter().map(|when| &**when));
-        let said: Rc<str> = Rc::from(implies_text(&when, text));
+        let said: String = implies_text(&when, text);
         if !self.conditions.contains(&said) {
             self.conditions.push(said);
         }
@@ -739,10 +738,7 @@ impl<'a> OnSortedTerms<'a> {
                 } else {
                     format!("(ite {condition} {} {})", then.text, otherwise.text)
                 };
-                Term::Written(Written {
-                    text: Rc::from(text),
-                    sort: then.sort,
-                })
+                Term::Written(Written { text, sort: then.sort })
             }
             (Term::Record(then), Term::Record(otherwise)) if then.keys().eq(otherwise.keys()) => {
                 let mut made = BTreeMap::new();
@@ -775,7 +771,7 @@ impl<'a> OnSortedTerms<'a> {
                 }
             }
             (then, otherwise) => Term::Choice {
-                condition: Rc::from(condition),
+                condition: String::from(condition),
                 then: Box::new(then),
                 otherwise: Box::new(otherwise),
             },
@@ -810,7 +806,7 @@ impl<'a> OnSortedTerms<'a> {
             (None, Some(_)) | (Some(_), None) => return Ok(None),
         };
         Ok(Some(Written {
-            text: Rc::from(text),
+            text,
             sort: sort.clone(),
         }))
     }
@@ -830,11 +826,11 @@ impl<'a> OnSortedTerms<'a> {
                 let otherwise = self.written_as(otherwise, sort, below.child())?;
                 match (then, otherwise) {
                     (Some(then), Some(otherwise)) if *sort == Sort::Bool => Some(Written {
-                        text: Rc::from(choose_truth(condition, &then.text, &otherwise.text)),
+                        text: choose_truth(condition, &then.text, &otherwise.text),
                         sort: sort.clone(),
                     }),
                     (Some(then), Some(otherwise)) => Some(Written {
-                        text: Rc::from(format!("(ite {condition} {} {})", then.text, otherwise.text)),
+                        text: format!("(ite {condition} {} {})", then.text, otherwise.text),
                         sort: sort.clone(),
                     }),
                     _ => None,
@@ -859,7 +855,7 @@ impl<'a> OnSortedTerms<'a> {
                 }
                 parts.push(')');
                 Some(Written {
-                    text: Rc::from(parts),
+                    text: parts,
                     sort: sort.clone(),
                 })
             }
@@ -878,15 +874,15 @@ impl<'a> OnSortedTerms<'a> {
         Ok(match value {
             Value::Bool(holds) => truth(*holds),
             Value::Int(number) => Term::Written(Written {
-                text: Rc::from(number_literal(number)),
+                text: number_literal(number),
                 sort: Sort::Int,
             }),
             Value::Milliseconds(number) => Term::Written(Written {
-                text: Rc::from(number_literal(number)),
+                text: number_literal(number),
                 sort: Sort::Count,
             }),
             Value::Time(time) => Term::Written(Written {
-                text: Rc::from(number_literal(&time.0)),
+                text: number_literal(&time.0),
                 sort: Sort::Time,
             }),
             Value::Text(text) => self.text_literal(text),
@@ -1051,7 +1047,7 @@ impl<'a> OnSortedTerms<'a> {
             None => format!("({word} {} {})", first.text, second.text),
         };
         Term::Written(Written {
-            text: Rc::from(text),
+            text,
             sort: first.sort.clone(),
         })
     }
@@ -1079,7 +1075,7 @@ impl<'a> OnSortedTerms<'a> {
                 let name = format!("v{at}");
                 let sort = self.id_sort();
                 let var = Written {
-                    text: Rc::from(name.as_str()),
+                    text: String::from(name.as_str()),
                     sort: sort.clone(),
                 };
                 let there = self.is_there(table, &var);
@@ -1124,7 +1120,7 @@ impl<'a> OnSortedTerms<'a> {
     }
 }
 
-fn named(sort: &Sort) -> Vec<Rc<str>> {
+fn named(sort: &Sort) -> Vec<String> {
     match sort {
         Sort::Named(name) => alloc::vec![name.clone()],
         Sort::Bool | Sort::Int | Sort::Time | Sort::Count => Vec::new(),
@@ -1269,7 +1265,7 @@ impl ValueSide for OnSortedTerms<'_> {
         self.under.push(Some(text.clone()));
         let first = then(self);
         self.under.pop();
-        self.under.push(Some(Rc::from(not_text(&text))));
+        self.under.push(Some(not_text(&text)));
         let second = otherwise(self);
         self.under.pop();
         self.merged(&text, first?, second?, DepthLeft::of(RECURSION))
@@ -1328,7 +1324,7 @@ impl ValueSide for OnSortedTerms<'_> {
     fn negate(&mut self, one: &Term) -> Step<Term> {
         Ok(match Self::number_of(one) {
             Some(number) => Term::Written(Written {
-                text: Rc::from(format!("(- {})", number.text)),
+                text: format!("(- {})", number.text),
                 sort: number.sort.clone(),
             }),
             None => Term::Unknown,
@@ -1380,7 +1376,7 @@ impl ValueSide for OnSortedTerms<'_> {
             return Ok(Term::Unknown);
         };
         Ok(Term::Written(Written {
-            text: Rc::from(format!("(+ {} {})", moment.text, amount.text)),
+            text: format!("(+ {} {})", moment.text, amount.text),
             sort: Sort::Time,
         }))
     }
@@ -1390,11 +1386,11 @@ impl ValueSide for OnSortedTerms<'_> {
             return Ok(Term::Unknown);
         };
         Ok(Term::Written(Written {
-            text: Rc::from(format!(
+            text: format!(
                 "(ite (< {a} {b}) (- {b} {a}) (- {a} {b}))",
                 a = first.text,
                 b = second.text
-            )),
+            ),
             sort: Sort::Count,
         }))
     }
@@ -1652,7 +1648,7 @@ fn field_of(side: &mut OnSortedTerms<'_>, of: &Term, field: &Name, depth: DepthL
             let sort = side.sort_of(ty, below.child())?;
             let hash = sort_name(&written.sort).strip_prefix("s_r").unwrap_or_default();
             Ok(Term::Written(Written {
-                text: Rc::from(format!("(r_{hash}_{} {})", field.as_str(), written.text)),
+                text: format!("(r_{hash}_{} {})", field.as_str(), written.text),
                 sort,
             }))
         }
@@ -1735,7 +1731,7 @@ fn payload_within(side: &mut OnSortedTerms<'_>, on: &Term, name: &Name, depth: D
             let sort = side.sort_of(&ty, below.child())?;
             let hash = sort_name(&written.sort).strip_prefix("s_u").unwrap_or_default();
             Ok(Term::Written(Written {
-                text: Rc::from(format!("(d_{hash}_{} {})", name.as_str(), written.text)),
+                text: format!("(d_{hash}_{} {})", name.as_str(), written.text),
                 sort,
             }))
         }

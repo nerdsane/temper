@@ -74,7 +74,7 @@ impl ExploreStep for Quarantine {
         }
     }
 
-    fn pending(&self, state: &Vec<Record>, rows: &mut Vec<PendingRow<Move>>) {
+    fn pending(&self, _: &Instance<Self::Value>, state: &Vec<Record>, rows: &mut Vec<PendingRow<Move>>) {
         for (slot, record) in state.iter().enumerate() {
             let lane = FollowOn::Queued {
                 from: slot as u64,

@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use temper_kernel::Row;
 use temper_kernel::commit::CommitRecord;
 use temper_kernel::log::{LOG_PREFIX, log_key};
+use temperd_execution::READ_POINTER;
 
 use super::sealed::Sealed;
 use super::{Backend, Judged, Library, Outcome, Sighting};
@@ -74,7 +75,10 @@ pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, wo
             body,
         } => {
             show_holder(library, *node, actor, *epoch, world);
-            library.see(&Sighting::Arrived { actor, message: body });
+            // A start hook's read of the app's pointer is the host's own, and no machine hears it.
+            if body != READ_POINTER {
+                library.see(&Sighting::Arrived { actor, message: body });
+            }
         }
         Event::Committing {
             node,

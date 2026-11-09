@@ -105,7 +105,7 @@ impl ExploreStep for Registry {
         }
     }
 
-    fn pending(&self, state: &State, rows: &mut Vec<PendingRow<Move>>) {
+    fn pending(&self, _: &Instance<Self::Value>, state: &State, rows: &mut Vec<PendingRow<Move>>) {
         for (slot, asker) in state.askers.iter().enumerate() {
             for position in 0..asker.to_registry.len() {
                 rows.push(PendingRow {

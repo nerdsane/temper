@@ -18,8 +18,9 @@ use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePat
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Reach, Route,
+    SHIPPED_VERIFIERS,
 };
-use temper_ir::kinds::expr::{BinaryOp, Expr, ManyOp, UnaryOp};
+use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Decision, Grantable, ReadFields, Statement, What, Who};
@@ -32,6 +33,7 @@ use temper_ir::kinds::{App, BundleLimit, KINDS, Kind};
 use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputSchema, InputSource, ServerSource};
 use temper_ir::values::{Name, Type};
+use temper_step::interpret::connective_parts;
 
 use crate::obligation::{aggregate_form, counts_records};
 
@@ -141,6 +143,13 @@ pub enum Problem {
     HostNotFixed,
     /// A destination's path prefix is not a plain absolute path.
     PathPrefixNotFixed,
+    /// A route names a verifier the kernel does not ship.
+    VerifierNotShipped(Name),
+    /// A route's path is not a plain absolute path.
+    RoutePathNotPlain,
+    /// Two routes share one path, so what reaches it could run under either's verifier and action. This names
+    /// the first.
+    TwoRoutesOnOnePath(Name),
     /// This name is a key handle's and not what it is used as, or the other way round.
     WrongKindOfDoor(Name),
     /// A calling module's contract names a streamed destination (S-DOOR-13).
@@ -1392,6 +1401,7 @@ fn check_app_message(app: &App, action: &Action, message: &AppMessage) -> Result
 fn check_doors(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
     no_repeats(Kind::Door, app.doors.iter().filter_map(Door::name))?;
     no_repeats(Kind::Door, app.doors.iter().filter_map(reply_mark_of))?;
+    check_route_paths(app)?;
     for door in &app.doors {
         match door {
             Door::Route(route) => check_route(app, route)?,
@@ -1464,6 +1474,20 @@ fn check_door_mark(app: &App, mark: &DoorMark) -> Result<(), LoaderRefusal> {
     }
 }
 
+/// One path, one route. Two spellings of one path are one path, since a slash more or less names nothing else.
+fn check_route_paths(app: &App) -> Result<(), LoaderRefusal> {
+    let mut seen: BTreeMap<Vec<&str>, &Name> = BTreeMap::new();
+    for door in &app.doors {
+        if let Door::Route(route) = door {
+            let path = route.path.split('/').filter(|segment| !segment.is_empty()).collect();
+            if let Some(first) = seen.insert(path, &route.name) {
+                return refuse(Kind::Door, &route.name, Problem::TwoRoutesOnOnePath(first.clone()));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
     let kind = Kind::Door;
     refuse_if(
@@ -1473,6 +1497,18 @@ fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
         Problem::ClaimsReservedRoute(route.name.clone()),
     )?;
     must_declare(app.action(&route.action).is_some(), kind, &route.name, &route.action)?;
+    refuse_if(
+        !is_plain_path(&route.path),
+        kind,
+        &route.name,
+        Problem::RoutePathNotPlain,
+    )?;
+    refuse_if(
+        !SHIPPED_VERIFIERS.contains(&route.verifier.name.as_str()),
+        kind,
+        &route.name,
+        Problem::VerifierNotShipped(route.verifier.name.clone()),
+    )?;
     match app.door(&route.verifier.key) {
         None => refuse(kind, &route.name, Problem::Undeclared(route.verifier.key.clone())),
         Some(Door::KeyHandle(_)) => Ok(()),
@@ -1678,6 +1714,14 @@ impl Leaning {
 fn check_agent_kind_reads(expr: &Expr, leaning: Leaning, kind: Kind, within: &Name) -> Result<(), LoaderRefusal> {
     let mut pending = alloc::vec![(expr, leaning)];
     while let Some((one, leaning)) = pending.pop() {
+        if let Some(parts) = connective_parts(one) {
+            pending.extend(
+                parts
+                    .into_iter()
+                    .map(|(part, against)| (part, if against { leaning.denied() } else { leaning })),
+            );
+            continue;
+        }
         match one {
             Expr::AgentKindIs(read) => refuse_if(
                 leaning != Leaning::LetsThrough,
@@ -1685,12 +1729,6 @@ fn check_agent_kind_reads(expr: &Expr, leaning: Leaning, kind: Kind, within: &Na
                 within,
                 Problem::AgentKindReadStops(read.clone()),
             )?,
-            Expr::Unary(UnaryOp::Not, inner) => pending.push((inner, leaning.denied())),
-            Expr::Binary(BinaryOp::Implies, given, then) => {
-                pending.push((given, leaning.denied()));
-                pending.push((then, leaning));
-            }
-            Expr::Many(ManyOp::And | ManyOp::Or, items) => pending.extend(items.iter().map(|item| (item, leaning))),
             Expr::If {
                 condition,
                 then,
