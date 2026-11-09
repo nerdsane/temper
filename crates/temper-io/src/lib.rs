@@ -3,6 +3,7 @@
 pub mod listen;
 pub mod log;
 pub mod net;
+pub mod shared;
 
 use std::env;
 use std::fs::{self, File};

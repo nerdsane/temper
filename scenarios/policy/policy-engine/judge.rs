@@ -46,6 +46,8 @@ pub enum Ends {
     Undeclared,
     /// The action's closed schema refused the input.
     BadInput,
+    /// This actor holds no record of what it names, and makes none.
+    NoSuchRecord,
 }
 
 impl Ends {
@@ -56,6 +58,7 @@ impl Ends {
             Self::EngineError => matches!(reason, RefusedFor::EngineError { .. }),
             Self::Undeclared => matches!(reason, RefusedFor::UndeclaredAction),
             Self::BadInput => matches!(reason, RefusedFor::BadInput { .. }),
+            Self::NoSuchRecord => matches!(reason, RefusedFor::NoSuchRecord),
         }
     }
 
