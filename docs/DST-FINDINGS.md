@@ -301,7 +301,6 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** in the push that adds this line: policy decides first (Sesh, decision 99). The raw reply of a refused move keeps the position it was decided on, which a node's checks read, and what a caller hears (`write_outcome`) says none. Still open: a record past the policy's limit on values answers an engine error where a small one is refused, whoever asks.
 
-
 ## 55. A 409 on a timer's entry left an armed timer with nothing to wake it
 
 - **Scenario:** `a_409_on_a_timers_entry_loses_no_timer` seed 0.
@@ -509,7 +508,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-serve/src/main.rs`.
 - **Fixed:** in the push that adds this line. The nonce is a digest of `nonce`, the root key's file, the node's number, the boot's clock and a count, so it is also never the vault's draw from the same inputs. One node's clock set back to the same millisecond can still repeat one, as `docs/NOT-WIRED.md` says.
 
-## 87. A move with input its action doesn't take, at another actor's record, was refused as no record there
+## 86. A platform log took a second write under one key, and told another write the first one's receipt
+
+- **Scenario:** `another_move_under_a_key_is_no_second_delivery` seed 0, at 514435c4. An audit of this unit wrote it.
+- **Found at:** 514435c4.
+- **Wrong:** a retry after another move under its key ran again, since a log's fold kept the last commit under a key, and made a second app. The same key, caller and move with other input was told the first receipt and did nothing, since `handle` committed no input and so a commit's digest covered nothing: a rotation read as done while the old keys stayed. S-LOG-11 puts a platform log under the commit rules of any other actor, where either is a typed conflict.
+- **Where:** our code, `PlatformMachine::handle`.
+- **Fixed:** f0593ea2 on the branch `work/platform-logs-and-apps`. A commit's digest covers its input, a log's fold keeps the first commit under a key, its own write again is told that commit's receipt, and every other write under that key is `KeyConflict`, before anything else is looked at. A read writes nothing and stays out of it.
+
+## 88. A move with input its action doesn't take, at another actor's record, was refused as no record there
 
 - **Scenario:** at a24e6008, six quint-app scenarios on 65 seeds, each "`<actor>`: scan was refused for NoSuchRecord on the log at ..., and the step says otherwise", or repoint for the registry. They are `a_quint_move_is_what_the_step_says` seeds 22, 40, 47, 51, 63, 85, 98, 104, 113, 146, 150, 177 and 185, and `a_quint_apps_answers_survive_recovery` seeds 10, 22, 29, 40, 43, 44, 47, 51, 63, 85, 98, 100, 104, 106, 113, 146, 149, 150, 168, 177 and 185. They are also `a_quint_apps_rules_hold_on_every_commit` seeds 3, 5, 11, 16, 40, 47, 66, 80, 84, 101, 113, 129, 179 and 184, `a_quint_repeat_gets_its_first_receipt` seeds 16, 56, 72, 84, 113, 129, 139, 175, 184 and 197, `a_quint_timer_fires_on_its_own` seeds 18, 40, 56, 137, 138 and 182, and `a_quint_registry_runs_under_faults` seed 143.
 - **Found at:** the gate's `60-dst` at a24e6008, 200 seeds, which keeps no reasons. Every seed replayed at a24e6008 with the line above, and the 16 sampled at 309354f8 did the same. A bisect over main's tips from 9cb95458, where all passed, put the first failing tip at e1d1f34c, at 15:59. The tip before it, 644680db, passes on the same seeds. Within that push, e18eae67 is the first commit that fails: of 9 seeds that pass at its parent 093c0efc, 7 fail there.
@@ -519,7 +526,7 @@ This record starts from what was written down by 9 November, so some details are
 
 # Part 2: bugs in the DST harness itself
 
-## 86. The chain's floor met a seed that drew no fault that brings a holder back
+## 87. The chain's floor met a seed that drew no fault that brings a holder back
 
 - **Scenario:** `the_chain_stays_whole_across_restarts` seed 36: "no holder came up on a log a caller had a head of: Reached { receipts: 145, repeats: 40, reads: 34, ranges: 34, walks: 298, restores_with_a_head: 0, tails_replaced: 0 }".
 - **Found at:** the gate's `60-dst` at a24e6008, 1 seed of 200. Replayed at a24e6008, 309354f8, 57f27606 and f69445b1, the same each time. The scenario came to main at a524e9bb, so no commit before it can say.
@@ -606,6 +613,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** a platform request is not a move on its own actor, so 855f8714 doesn't cover it. An answer could come from another tenant's log, which gave a false "a deleted tenant's binding was read". A relay in `fault_list` hit the same thing, in 12a1b097.
 - **Where:** the simulator.
 - **Fixed:** in the first-path push: a request that names its actor whole is never re-aimed. Before it, `two_tenants_race_for_one_pair` seeds 108 and 134 saw one tenant's binding request committed in another tenant's log. 028b845d worked around it: the workload reads an answer only from the log it asked.
+- **Also fixed:** for a platform request, 07ce9d8b on the branch `work/platform-logs-and-apps`, which keeps it on the log it names. The workload's way around it, 028b845d, is gone, and an answer from any other log now fails its run. Any other request a move's check doesn't recognise, like the relay in `fault_list`, is still re-aimed, so that part is open.
 
 ## 16. A timer storm's third node had nobody looking after it
 
@@ -715,6 +723,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** `Sim::call` read `stored_keys` with no step, and failed only on a script's `fail_listings`, so a partition or a lost reply never touched a listing. A node cut off from the bucket told a read of an actor with no files it was absent, which a real listing could not have said. So the door's "never absent" had been checked only when a script asked.
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
 - **Fixed:** this push. A listing behind a cut sits where it is, as any request of the bucket does, and the seed's schedule goes on until it can end. On a node that dies with one out, it asks again when the node is back.
+
+## 86. A door's listing in the simulator was code no node ran
+
+- **Scenario:** `a_drawn_fault_reaches_a_doors_listing` seeds 0 to 3 at 4299ad59, and the DST review's R-7.
+- **Found at:** ddf7b982, 3663cb3e and 1ee9bdc6, by the DST review reading `Sim::call`.
+- **Wrong:** after finding 53 `Sim::call` still took `has_files` from `stored_keys`, and rules of its own said what a listing did behind a cut and when its node died, and that a node holding an actor needs no listing. No request reached the simulated bucket, so no fault drawn could reach a listing but a cut, and `listings_fail` was a flag read in the same place.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
+- **Fixed:** this push. A real node has asked through its door since 30bd3500. Both now go through `temperd_storage::names::Listing` and `temper_host::door::at_the_door`, and each page is a request of the bucket: `Node::has_files` on a real node, `Step::ListFiles` in the simulator, where the seed carries, loses or drops it. `listings_fail` now drops that request. What a caller does when a door has failed is the caller's own, in `Run::through_the_door`.
 
 ## 50. The simulated bucket serves about 30 requests a simulated second, however many wait
 

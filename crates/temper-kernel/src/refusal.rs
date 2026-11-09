@@ -12,11 +12,13 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::policy::{Decision, GroupRef, RoleRef, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::{App, Sentence};
+use temper_ir::limits::{Amount, Limit, Reason, Unit};
 use temper_ir::schema::{InputRefusal, InputRefusalReason};
 use temper_ir::values::{Name, OpaqueId};
 use temper_step::interpret::printed_form::printed;
@@ -85,6 +87,24 @@ pub enum RefusedBy {
     CouldNotRun { action: Name },
     /// What the request carried beside its move: its key or its If-Match.
     Request,
+    /// This limit of the kernel's, by its resource, how much of it it allows and what sets it (C-04).
+    Limit {
+        resource: String,
+        unit: Unit,
+        most: u64,
+        set_by: LimitSetBy,
+    },
+}
+
+/// What sets a limit, in the limit's own words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LimitSetBy {
+    /// What a provider or a resource can hold.
+    Resource(String),
+    /// The attack it stops, by name.
+    Attack(String),
+    /// The SPEC entry whose promise sets it, by ID, and what it sets.
+    Spec(String),
 }
 
 /// What the typed-refusal scenarios call these, whose files stay as their reds saw them: a word for who a decision
@@ -124,6 +144,8 @@ pub enum WouldLetThrough {
     AnotherKey,
     /// An If-Match at the position the record stands at now.
     TheRecordAsItStands,
+    /// The same request within the limit that refused it.
+    WithinTheLimit,
     /// Nothing in this version would.
     Nothing,
 }
@@ -289,12 +311,58 @@ impl RefusedBy {
                 put_text(action.as_str(), out)?;
             }
             Self::Request => out.push(b'q'),
+            Self::Limit {
+                resource,
+                unit,
+                most,
+                set_by,
+            } => {
+                let unit_tag = match unit {
+                    Unit::Bytes => b'b',
+                    Unit::Milliseconds => b'm',
+                    Unit::Count => b'c',
+                    Unit::Levels => b'v',
+                };
+                let (set_tag, words) = match set_by {
+                    LimitSetBy::Resource(words) => (b'r', words),
+                    LimitSetBy::Attack(words) => (b'a', words),
+                    LimitSetBy::Spec(words) => (b's', words),
+                };
+                out.extend([b'l', unit_tag]);
+                put_text(resource, out)?;
+                write_u64(*most, out);
+                out.push(set_tag);
+                put_text(words, out)?;
+            }
         }
         Ok(())
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
         Ok(match reader.byte()? {
+            b'l' => {
+                let unit = match reader.byte()? {
+                    b'b' => Unit::Bytes,
+                    b'm' => Unit::Milliseconds,
+                    b'c' => Unit::Count,
+                    b'v' => Unit::Levels,
+                    _ => return Err(malformed("what a limit is counted in")),
+                };
+                let resource = reader.text()?;
+                let most = reader.number()?;
+                let set_by = match reader.byte()? {
+                    b'r' => LimitSetBy::Resource(reader.text()?),
+                    b'a' => LimitSetBy::Attack(reader.text()?),
+                    b's' => LimitSetBy::Spec(reader.text()?),
+                    _ => return Err(malformed("what sets a limit")),
+                };
+                Self::Limit {
+                    resource,
+                    unit,
+                    most,
+                    set_by,
+                }
+            }
             b'g' => Self::Guard {
                 action: reader.name()?,
                 sentence: Sentence(reader.read()?),
@@ -351,6 +419,43 @@ impl RefusedBy {
                 alloc::format!("what {} reads, which could not be evaluated", action.as_str())
             }
             Self::Request => String::from("what the request carried"),
+            Self::Limit {
+                resource,
+                unit,
+                most,
+                set_by,
+            } => alloc::format!(
+                "the limit on {resource}, at most {most}{}, {}",
+                unit_words(*unit),
+                set_by.words()
+            ),
+        }
+    }
+}
+
+const fn unit_words(unit: Unit) -> &'static str {
+    match unit {
+        Unit::Bytes => " bytes",
+        Unit::Milliseconds => " milliseconds",
+        Unit::Count => "",
+        Unit::Levels => " levels",
+    }
+}
+
+impl LimitSetBy {
+    fn of(reason: Reason) -> Self {
+        match reason {
+            Reason::Resource(words) => Self::Resource(String::from(words)),
+            Reason::Attack(words) => Self::Attack(String::from(words)),
+            Reason::Spec(words) => Self::Spec(String::from(words)),
+        }
+    }
+
+    fn words(&self) -> String {
+        match self {
+            Self::Resource(words) => alloc::format!("because {words}"),
+            Self::Attack(words) => alloc::format!("against {words}"),
+            Self::Spec(words) => alloc::format!("as {words}"),
         }
     }
 }
@@ -476,6 +581,7 @@ impl WouldLetThrough {
             Self::AKey => out.push(b'k'),
             Self::AnotherKey => out.push(b'K'),
             Self::TheRecordAsItStands => out.push(b'r'),
+            Self::WithinTheLimit => out.push(b'l'),
             Self::Nothing => out.push(b'n'),
         }
         Ok(())
@@ -509,6 +615,7 @@ impl WouldLetThrough {
             b'k' => Self::AKey,
             b'K' => Self::AnotherKey,
             b'r' => Self::TheRecordAsItStands,
+            b'l' => Self::WithinTheLimit,
             b'n' => Self::Nothing,
             _ => return Err(malformed("what would pass")),
         })
@@ -533,6 +640,7 @@ impl WouldLetThrough {
             Self::AKey => String::from("a request with an idempotency key would pass"),
             Self::AnotherKey => String::from("another idempotency key would pass"),
             Self::TheRecordAsItStands => String::from("an If-Match at the position the record stands at would pass"),
+            Self::WithinTheLimit => String::from("the same request within that limit would pass"),
             Self::Nothing => String::from("nothing in this version would pass"),
         }
     }
@@ -584,6 +692,21 @@ impl TypedRefusal {
                 by: by.cloned(),
             },
             WouldLetThrough::AnotherValueOfTheKey,
+        )
+    }
+
+    /// What a caller reads of a request that went past this limit: the limit, in its own words, and that the same
+    /// request within it would pass.
+    #[must_use]
+    pub fn of_limit<A: Amount>(limit: Limit<A>) -> Self {
+        by_a_declaration(
+            RefusedBy::Limit {
+                resource: String::from(limit.resource()),
+                unit: A::unit(),
+                most: limit.value().get(),
+                set_by: LimitSetBy::of(limit.reason()),
+            },
+            WouldLetThrough::WithinTheLimit,
         )
     }
 
