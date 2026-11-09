@@ -876,7 +876,7 @@ fn checked_transition(
     id: &TermId,
 ) -> Step<Decided<TermId>> {
     let app = table.app();
-    let moved = match transition(side, app, action, before, id)? {
+    let moved = match transition(side, app, action, before, id, &DepthLeft::whole(RECURSION))? {
         Decided::Applied(moved) => moved,
         Decided::Refused(refusal) => return Ok(Decided::Refused(refusal)),
     };
