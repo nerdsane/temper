@@ -512,8 +512,9 @@ impl<T: Clone> Part<T> {
 impl<T: Writes> Part<T> {
     fn plain_bytes(&self) -> &[u8] {
         self.held.plain.get_or_init(|| {
-            let mut bytes = Vec::new();
+            let mut bytes = Vec::with_capacity(BYTES_OF_A_PART);
             self.held.value.put(&mut bytes);
+            bytes.shrink_to_fit();
             bytes
         })
     }
@@ -1245,7 +1246,7 @@ impl AppOnTheStep {
             return Ran::Refused;
         };
         let actor = self.actor_of(&declared.record, record);
-        let mut key = Vec::new();
+        let mut key = Vec::with_capacity(BYTES_OF_A_PART);
         key.push(cause_tag(cause));
         put_name(action, &mut key);
         put_id(record, &mut key);
@@ -2416,6 +2417,8 @@ thread_local! {
     static READ_ANSWERS: PartsMet<Vec<AnswerRow>> = RefCell::new(HashMap::new());
 }
 
+/// What a part's bytes start with room for, which is most parts' whole size.
+const BYTES_OF_A_PART: usize = 512;
 /// How many of each part of a state a thread keeps from what it read. It only costs time to forget one.
 const PARTS_KEPT: usize = 1 << 14;
 
