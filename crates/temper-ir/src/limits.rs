@@ -156,10 +156,13 @@ pub const RECORD_ID: Limit<Bytes> = Limit::new(
 
 /// Does this many bytes fit `RECORD_ID`? A proof can't read a `Limit`'s value, so this says it in a form a
 /// proof can read, and `checks/48-typed-ids` holds the two to one number.
-pub const fn fits_a_record_id(length: usize) -> bool
-//@ ensures result == (length <= record_id_most()),
+pub const fn fits_a_record_id(length: usize) -> Option<usize>
+//@ ensures result is Some == (length <= record_id_most()),
 {
-    matches!(length, 0x0..=0x400)
+    match length {
+        0x0..=0x400 => Some(length),
+        _ => None,
+    }
 }
 
 //@ } // verus!
@@ -468,19 +471,12 @@ pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
 );
 
-//@ verus! {
-
-/// The number `IR_ENCODING_VERSION` holds, where the proof of the encoding can read it.
-pub const IR_ENCODING_NUMBER: u64 = 2;
-
-//@ } // verus!
-
 /// Which version of the IR's encoding this is, which every hash over its bytes holds, and which also versions the
 /// Temper library for Quint. It holds nothing back, and it is here since C-04 lets no other kernel file hold a
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(IR_ENCODING_NUMBER),
+    Count(2),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 

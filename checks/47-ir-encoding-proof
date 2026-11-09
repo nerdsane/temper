@@ -119,6 +119,10 @@ const MUST_BE_ENCODED: [(&str, &str); 2] = [("enum", "Value"), ("struct", "App")
 const LIBRARY_FILE: &str = "crates/temper-quint/src/library.rs";
 /// Each version's digest of the library, oldest first. A row never changes: the library changes only with a new
 /// `IR_VERSION`, so a bundle's hash holds it, and that version adds its own row and its own theorems below.
+/// Where the number `IR_VERSION` holds is written.
+const LIMITS_FILE: &str = "crates/temper-ir/src/limits.rs";
+/// The version the theorems below state the forms of, with a row of its own in `LIBRARY_BY_VERSION`.
+const STATED_VERSION: u64 = 2;
 const LIBRARY_BY_VERSION: [(u64, &str); 2] = [
     (1, "0e63731888669f6d151c2703478cc07c42baace3746a83b93b3941339db958bc"),
     (2, "361caee90841ae370c858c9a0980d54bbe1b7fbf12106ffdc439fb0edafba048"),
@@ -141,7 +145,14 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match prove(&source, &target).map(|proved| [library, proved].concat()) {
+    let version = match the_crates_version(Path::new(root)) {
+        Ok(broken) => broken,
+        Err(message) => {
+            eprintln!("ir-encoding-proof: {message}");
+            return ExitCode::from(2);
+        }
+    };
+    match prove(&source, &target).map(|proved| [library, version, proved].concat()) {
         Ok(broken) if broken.is_empty() => ExitCode::SUCCESS,
         Ok(broken) => {
             for line in broken {
@@ -154,6 +165,24 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// The number the crate's `IR_VERSION` holds, against the version whose forms this file states.
+fn the_crates_version(root: &Path) -> Result<Vec<String>, String> {
+    let text = fs::read_to_string(root.join(LIMITS_FILE)).map_err(|e| format!("{LIMITS_FILE}: {e}"))?;
+    let tokens = source::scan(&text).tokens;
+    let at = tokens.iter().position(|token| token == "IR_ENCODING_VERSION");
+    let number = at.and_then(|at| tokens[at..].windows(3).find(|w| w[0] == "Count" && w[1] == "(").map(|w| w[2].clone()));
+    let Some(number) = number.and_then(|number| number.parse::<u64>().ok()) else {
+        return Err(format!("{LIMITS_FILE} holds no IR_ENCODING_VERSION with a Count, so its form has changed"));
+    };
+    Ok(if number == STATED_VERSION {
+        Vec::new()
+    } else {
+        vec![format!(
+            "{LIMITS_FILE} says version {number} and this file states version {STATED_VERSION}: a new version adds its own forms and its library's row here"
+        )]
+    })
 }
 
 /// The library's text, as the compiler reads its file, against the digest of the version it ships under.
@@ -190,12 +219,12 @@ fn library_is_pinned(root: &Path, built: &Path) -> Result<Vec<String>, String> {
     let Some(found) = said.split_whitespace().next().filter(|_| digest.status.success()) else {
         return Err(format!("sha256sum gave no digest: {said}"));
     };
-    let held = LIBRARY_BY_VERSION.iter().find(|row| row.0 == 2).map(|row| row.1);
+    let held = LIBRARY_BY_VERSION.iter().find(|row| row.0 == STATED_VERSION).map(|row| row.1);
     Ok(if held == Some(found) {
         Vec::new()
     } else {
         vec![format!(
-            "the library's digest is {found} and version 2 pins {held:?}: a library that changes under one version changes outside a bundle's hash, so a new library takes a new IR_ENCODING_NUMBER and a new row here"
+            "the library's digest is {found} and version {STATED_VERSION} pins {held:?}: a library that changes under one version changes outside a bundle's hash, so a new library takes a new IR_ENCODING_NUMBER and a new row here"
         )]
     })
 }
@@ -478,12 +507,12 @@ pub mod encoding_theorems {
     verus! {
 
     /// Decoding the encoding of any IR value gives back exactly that value.
-    fn decoding_the_encoding_gives_back_the_value<T: Canonical>(value: &T, one: DepthLeft, two: DepthLeft, three: DepthLeft)
+    fn decoding_the_encoding_gives_back_the_value<T: Canonical>(version: IrVersion, value: &T, one: DepthLeft, two: DepthLeft, three: DepthLeft)
         requires value.is_value(one.left()), two.left() == one.left(), three.left() == one.left(),
     {
-        match value_to_ir_bytes(value, one, two) {
+        match value_bytes_under(version, value, one, two) {
             Ok(bytes) => {
-                let decoded = from_ir_bytes::<T>(bytes.as_slice(), three);
+                let decoded = read_under::<T>(version, bytes.as_slice(), three);
                 assert(decoded matches Ok(found) && found.same_as(value));
             }
             Err(_) => assert(false),
@@ -493,18 +522,18 @@ pub mod encoding_theorems {
     /// Whatever gets bytes, however it was built, has the form of a value, and they read back as a value with that
     /// form. This is what makes `SortedMap::insert` and `Int::from_i128`, which no proof reads, unable to give
     /// bytes no decoder takes.
-    fn what_gets_bytes_reads_back<T: Canonical>(value: &T, one: DepthLeft, two: DepthLeft, three: DepthLeft)
+    fn what_gets_bytes_reads_back<T: Canonical>(version: IrVersion, value: &T, one: DepthLeft, two: DepthLeft, three: DepthLeft)
         requires two.left() == one.left(), three.left() == one.left(),
     {
         let levels = Ghost(one.left());
-        if let Ok(bytes) = value_to_ir_bytes(value, one, two) {
-            let decoded = from_ir_bytes::<T>(bytes.as_slice(), three);
+        if let Ok(bytes) = value_bytes_under(version, value, one, two) {
+            let decoded = read_under::<T>(version, bytes.as_slice(), three);
             assert(decoded matches Ok(back) && back.is_value(levels@) && back.encoded() == value.encoded()) by {
                 let witness = choose|found: T| found.is_value(levels@) && #[trigger] found.encoded() == value.encoded();
-                assert(bytes.view() == highest_first(IR_VERSION.0) + witness.encoded());
+                assert(bytes.view() == highest_first(version.0) + witness.encoded());
                 assert(decoded is Ok);
                 let back = decoded->Ok_0;
-                assert(bytes.view() == highest_first(IR_VERSION.0) + back.encoded());
+                assert(bytes.view() == highest_first(version.0) + back.encoded());
                 assert(back.encoded() =~= bytes.view().subrange(8, bytes.view().len() as int));
                 assert(value.encoded() =~= bytes.view().subrange(8, bytes.view().len() as int));
             }
@@ -512,11 +541,11 @@ pub mod encoding_theorems {
     }
 
     /// Bytes that are not the canonical encoding of what they decode to are refused.
-    fn what_decodes_is_the_canonical_encoding<T: Canonical>(bytes: &[u8], one: DepthLeft, two: DepthLeft, three: DepthLeft)
+    fn what_decodes_is_the_canonical_encoding<T: Canonical>(version: IrVersion, bytes: &[u8], one: DepthLeft, two: DepthLeft, three: DepthLeft)
         requires two.left() == one.left(), three.left() == one.left(),
     {
-        if let Ok(value) = from_ir_bytes::<T>(bytes, one) {
-            match value_to_ir_bytes(&value, two, three) {
+        if let Ok(value) = read_under::<T>(version, bytes, one) {
+            match value_bytes_under(version, &value, two, three) {
                 Ok(again) => assert(again.view() == bytes@),
                 Err(_) => assert(false),
             }
@@ -524,47 +553,40 @@ pub mod encoding_theorems {
     }
 
     /// The version is the first thing in what gets hashed.
-    fn the_version_comes_first<T: Canonical>(value: &T, depth: DepthLeft, check: DepthLeft)
+    fn the_version_comes_first<T: Canonical>(version: IrVersion, value: &T, depth: DepthLeft, check: DepthLeft)
         requires check.left() == depth.left(),
     {
-        if let Ok(bytes) = value_to_ir_bytes(value, depth, check) {
-            assert(bytes.view().subrange(0, 8) =~= highest_first(IR_VERSION.0));
+        if let Ok(bytes) = value_bytes_under(version, value, depth, check) {
+            assert(bytes.view().subrange(0, 8) =~= highest_first(version.0));
         }
     }
 
     /// What a bundle's hash takes is the version, how many bytes, then the bytes, in that order and nothing
     /// else: the version of the encoding, and of the library it versions, is inside every bundle hash.
-    fn a_bundles_form_is_its_version_its_count_and_its_bytes(bundle: &Vec<u8>) {
-        let bytes = to_ir_bytes(bundle);
-        assert(bytes.view() =~= highest_first(2) + highest_first(bundle@.len() as u64) + bundle@) by {
-            assert(IR_VERSION.0 == 2);
-        }
+    fn a_bundles_form_is_its_version_its_count_and_its_bytes(version: IrVersion, bundle: &Vec<u8>) {
+        let bytes = bytes_under(version, bundle);
+        assert(bytes.view() =~= highest_first(version.0) + highest_first(bundle@.len() as u64) + bundle@);
     }
 
     /// Bytes of another version are refused.
-    fn another_version_is_refused<T: Canonical>(bytes: &[u8], depth: DepthLeft)
-        requires 8 <= bytes@.len(), bytes@.subrange(0, 8) != highest_first(IR_VERSION.0),
+    fn another_version_is_refused<T: Canonical>(version: IrVersion, bytes: &[u8], depth: DepthLeft)
+        requires 8 <= bytes@.len(), bytes@.subrange(0, 8) != highest_first(version.0),
     {
-        let decoded = from_ir_bytes::<T>(bytes, depth);
+        let decoded = read_under::<T>(version, bytes, depth);
         assert(decoded is Err) by {
             if decoded is Ok {
-                assert((highest_first(IR_VERSION.0) + decoded->Ok_0.encoded()).subrange(0, 8)
-                    =~= highest_first(IR_VERSION.0));
+                assert((highest_first(version.0) + decoded->Ok_0.encoded()).subrange(0, 8)
+                    =~= highest_first(version.0));
             }
         }
     }
 
     // ---- what version 2 is ----
     //
-    // A form written here can't change while the version stands: a new form takes a new `IR_VERSION`, and a
+    // `STATED_VERSION` above says which this is, and the crate's number is held to it there, since no proof can
+    // read a limit. A form written here can't change while the version stands: a new form takes a new number, and a
     // new version adds its own forms here. Each kind is named with all its fields, so a field added to a kind
     // and left out here stops Verus reading this at all, and one left out of the encoder fails the proof.
-
-    /// This file states version 2.
-    proof fn the_version_is_two()
-        ensures IR_VERSION.0 == 2,
-    {
-    }
 
     proof fn pins_of_the_small_forms()
         ensures

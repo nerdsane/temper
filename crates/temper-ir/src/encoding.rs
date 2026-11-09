@@ -28,7 +28,7 @@ pub(crate) mod values;
 use alloc::vec::Vec;
 
 use crate::errors::{InputError, LimitReached};
-use crate::limits::{DepthLeft, IR_ENCODING_NUMBER};
+use crate::limits::{DepthLeft, IR_ENCODING_VERSION};
 //@ use vstd::prelude::*;
 
 //@ verus! {
@@ -36,11 +36,6 @@ use crate::limits::{DepthLeft, IR_ENCODING_NUMBER};
 /// A version of this encoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IrVersion(pub u64);
-
-/// The version of this encoding, the first thing in every `IrBytes`, so inside every hash taken over
-/// them. It also versions the Temper library for Quint that ships with the kernel, so that library
-/// can't change outside a bundle's hash.
-pub const IR_VERSION: IrVersion = IrVersion(IR_ENCODING_NUMBER);
 
 //@ /// `bytes` sit in `input` from `at` on, whatever comes after them.
 //@ pub open spec fn holds_at(input: Seq<u8>, at: int, bytes: Seq<u8>) -> bool {
@@ -880,52 +875,57 @@ pub fn write_read_back<T: Canonical>(
     Ok(())
 }
 
-/// A value's whole canonical form, or the refusal of what has none: a value nested past `depth`, or one that
-/// does not read back (`write_read_back`).
-pub fn value_to_ir_bytes<T: Canonical>(value: &T, depth: DepthLeft, check: DepthLeft) -> Result<IrBytes, InputError>
+/// A value's whole canonical form under a version, or the refusal of what has none: a value nested past `depth`,
+/// or one that does not read back (`write_read_back`).
+pub fn value_bytes_under<T: Canonical>(
+    version: IrVersion,
+    value: &T,
+    depth: DepthLeft,
+    check: DepthLeft,
+) -> Result<IrBytes, InputError>
 //@ requires check.left() == depth.left(),
 //@ ensures
 //@     value.is_value(depth.left()) ==> result is Ok,
-//@     result matches Ok(bytes) ==> bytes.view() == highest_first(IR_VERSION.0) + value.encoded(),
+//@     result matches Ok(bytes) ==> bytes.view() == highest_first(version.0) + value.encoded(),
 //@     result is Ok ==> exists|found: T| found.is_value(depth.left()) && #[trigger] found.encoded() == value.encoded(),
 {
     let mut bytes = Vec::new();
-    write_u64(IR_VERSION.0, &mut bytes);
+    write_u64(version.0, &mut bytes);
     write_read_back(value, &mut bytes, depth, check)?;
-    //@ assert(bytes@ =~= highest_first(IR_VERSION.0) + value.encoded());
+    //@ assert(bytes@ =~= highest_first(version.0) + value.encoded());
     Ok(IrBytes { bytes })
 }
 
-/// The whole canonical form of some bytes: the version, how many, then the bytes. Over a bundle's own
-/// bytes this is what its hash takes, and it can't be refused.
-pub fn to_ir_bytes(value: &Vec<u8>) -> IrBytes
-//@ ensures result.view() == highest_first(IR_VERSION.0) + counted(value@),
+/// The whole canonical form of some bytes under a version: the version, how many, then the bytes. Over a
+/// bundle's own bytes this is what its hash takes, and it can't be refused.
+pub fn bytes_under(version: IrVersion, value: &Vec<u8>) -> IrBytes
+//@ ensures result.view() == highest_first(version.0) + counted(value@),
 {
     let mut bytes = Vec::new();
-    write_u64(IR_VERSION.0, &mut bytes);
+    write_u64(version.0, &mut bytes);
     write_bytes(value.as_slice(), &mut bytes);
-    //@ assert(bytes@ =~= highest_first(IR_VERSION.0) + counted(value@));
+    //@ assert(bytes@ =~= highest_first(version.0) + counted(value@));
     IrBytes { bytes }
 }
 
 /// The value these bytes are the canonical form of, in this version. Any other bytes are refused:
 /// another version, a form no value has, or anything left over after the value.
-pub fn from_ir_bytes<T: Canonical>(bytes: &[u8], depth: DepthLeft) -> Result<T, InputError>
+pub fn read_under<T: Canonical>(version: IrVersion, bytes: &[u8], depth: DepthLeft) -> Result<T, InputError>
 //@ ensures
-//@     result matches Ok(value) ==> value.is_value(depth.left()) && bytes@ == highest_first(IR_VERSION.0) + value.encoded(),
-//@     forall|value: T| value.is_value(depth.left()) && bytes@ == highest_first(IR_VERSION.0) + #[trigger] value.encoded()
+//@     result matches Ok(value) ==> value.is_value(depth.left()) && bytes@ == highest_first(version.0) + value.encoded(),
+//@     forall|value: T| value.is_value(depth.left()) && bytes@ == highest_first(version.0) + #[trigger] value.encoded()
 //@         ==> (result matches Ok(found) && found.same_as(&value)),
 {
     let length = bytes.len();
     //@ proof {
-    //@     assert forall|value: T| bytes@ == highest_first(IR_VERSION.0) + #[trigger] value.encoded()
-    //@         implies holds_at(bytes@, 0, highest_first(IR_VERSION.0)) && holds_at(bytes@, 8, value.encoded()) by {
-    //@         assert(bytes@.subrange(0, (highest_first(IR_VERSION.0) + value.encoded()).len() as int) =~= bytes@);
-    //@         lemma_holds_at_both(bytes@, 0, highest_first(IR_VERSION.0), value.encoded());
+    //@     assert forall|value: T| bytes@ == highest_first(version.0) + #[trigger] value.encoded()
+    //@         implies holds_at(bytes@, 0, highest_first(version.0)) && holds_at(bytes@, 8, value.encoded()) by {
+    //@         assert(bytes@.subrange(0, (highest_first(version.0) + value.encoded()).len() as int) =~= bytes@);
+    //@         lemma_holds_at_both(bytes@, 0, highest_first(version.0), value.encoded());
     //@     }
     //@ }
     let (version, at) = read_u64(bytes, 0)?;
-    if version != IR_VERSION.0 {
+    if version != version.0 {
         return Err(InputError::Malformed {
             reading: "the encoding's version",
         });
@@ -944,3 +944,24 @@ pub fn from_ir_bytes<T: Canonical>(bytes: &[u8], depth: DepthLeft) -> Result<T, 
 }
 
 //@ } // verus!
+
+/// The version of this encoding, the first thing in every `IrBytes`, so inside every hash taken over them. It also
+/// versions the Temper library for Quint that ships with the kernel, so that library can't change outside a
+/// bundle's hash. Its number is a limit, and no proof can read a limit, so the theorems hold of every version, and
+/// `checks/47-ir-encoding-proof` holds this number to the forms it states and to the library's digest.
+pub const IR_VERSION: IrVersion = IrVersion(IR_ENCODING_VERSION.value().0);
+
+/// A value's whole canonical form in this version, or the refusal of what has none.
+pub fn value_to_ir_bytes<T: Canonical>(value: &T, depth: DepthLeft, check: DepthLeft) -> Result<IrBytes, InputError> {
+    value_bytes_under(IR_VERSION, value, depth, check)
+}
+
+/// The whole canonical form of some bytes in this version.
+pub fn to_ir_bytes(value: &Vec<u8>) -> IrBytes {
+    bytes_under(IR_VERSION, value)
+}
+
+/// The value these bytes are the canonical form of, in this version.
+pub fn from_ir_bytes<T: Canonical>(bytes: &[u8], depth: DepthLeft) -> Result<T, InputError> {
+    read_under(IR_VERSION, bytes, depth)
+}

@@ -82,7 +82,7 @@ pub(crate) fn id_text(text: &[u8]) -> bool
 {
     //@ reveal(is_id_text);
     let length = text.len();
-    if length == 0 || !fits_a_record_id(length) || !utf8(text) {
+    if length == 0 || fits_a_record_id(length).is_none() || !utf8(text) {
         return false;
     }
     let mut done: usize = 0;
