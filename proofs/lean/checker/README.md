@@ -61,7 +61,7 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   gate's translator wrote cvc5's proofs into the one proof language, kept in `stored/`, and Lean's kernel
   runs Lean's checker on them, on the very text the Rust checker reads:
   - 17 solver proofs and 5 agent's proofs, all the manifest accepts, are accepted by both (`Replay/`).
-  - 131 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
+  - 132 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
     command, but for what "Where the two differ" lists. Of a question it can't read, Lean's side is the
     reader's refusal.
   - 3 proofs citing a real lemma the Rust checker must not hold, under declarations they can't share or as

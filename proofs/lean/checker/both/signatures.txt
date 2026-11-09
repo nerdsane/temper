@@ -348,6 +348,6 @@ reads (assert (= 1 1)); |
 ; solvers refuse each of the first four, and read the last, whose `(= x 0)` is about the outer `x` ----
 Unsupported (assert (and (forall ((x Int)) true) (= x 0)))
 Unsupported (assert (and (exists ((x Int)) true) (= x 0)))
-Unsupported (assert (and (forall ((x Int) (y Int)) true) (= x y)))
+Unsupported (assert (and (forall ((x Int) (y Int)) true) (= x 0)))
 Unsupported (assert (and (forall ((x Int)) (forall ((y Int)) true)) (= y 0)))
 reads (assert (forall ((x Int)) (and (forall ((x Bool)) x) (= x 0))))
