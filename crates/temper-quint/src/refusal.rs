@@ -44,6 +44,8 @@ impl From<ParseError> for Refusal {
     }
 }
 
+/*@ data { @*/
+
 /// What a type is, for a reason to say which two met. It holds no text from the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TypeWord {
@@ -214,6 +216,8 @@ pub enum Reason {
     /// A function passed where only a literal lambda or a helper's name can go.
     FunctionNotLiteral,
 }
+
+/*@ } @*/
 
 impl From<LimitReached> for Reason {
     fn from(reached: LimitReached) -> Self {
