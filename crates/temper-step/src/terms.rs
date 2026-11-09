@@ -1718,6 +1718,21 @@ spec fn ids_contain(ids: Seq<TermId>, id: TermId) -> bool {
 }
 @*/
 
+/// The id at this place of a list, which its caller has shown the list has: Verus holds every caller to that, so the
+/// other arm is never taken, and nothing here can panic.
+pub fn id_at(ids: &[TermId], at: usize) -> TermId /*@ named id @*/
+/*@
+    requires
+        at < ids@.len(),
+    ensures
+        id == ids@[at as int],
+@*/ {
+    match ids.get(at) {
+        Some(id) => *id,
+        None => TRUE,
+    }
+}
+
 /// Two sorted lists of ids as one, each once.
 fn merged(left: &[TermId], right: &[TermId]) -> Vec<TermId> /*@ named out @*/
 /*@
@@ -1747,22 +1762,18 @@ fn merged(left: &[TermId], right: &[TermId]) -> Vec<TermId> /*@ named out @*/
     @*/
     {
         /*@ let ghost before = out@; let ghost (i0, j0) = (i as int, j as int); @*/
-        let here = left.get(i);
-        let there = right.get(j);
-        let take_left = match (here, there) {
-            (Some(one), Some(other)) => one.0 <= other.0,
-            (Some(_), None) => true,
-            (None, _) => false,
+        let take_left = if i == left.len() {
+            false
+        } else if j == right.len() {
+            true
+        } else {
+            id_at(left, i).0 <= id_at(right, j).0
         };
-        let Some(next) = (if take_left { here } else { there }) else {
-            return out;
-        };
-        let next = *next;
+        let next = if take_left { id_at(left, i) } else { id_at(right, j) };
         out.push(next);
         if take_left {
-            match (here, there) {
-                (Some(one), Some(other)) if other.0 == one.0 => j = j.saturating_add(1),
-                _ => {}
+            if j < right.len() && id_at(right, j).0 == id_at(left, i).0 {
+                j = j.saturating_add(1);
             }
             i = i.saturating_add(1);
         } else {
@@ -3039,9 +3050,12 @@ impl Terms {
             decreases self.sorts@.len() - at,
         @*/
         {
-            let keyed = match self.sorts.get(at) {
-                Some(SortNode::Array { index, .. }) => *index == sort,
-                Some(SortNode::Bool | SortNode::Int | SortNode::Declared(_) | SortNode::Datatype(_)) | None => false,
+            let Some(node) = self.sorts.as_slice().get(at) else {
+                return false;
+            };
+            let keyed = match node {
+                SortNode::Array { index, .. } => *index == sort,
+                SortNode::Bool | SortNode::Int | SortNode::Declared(_) | SortNode::Datatype(_) => false,
             };
             if keyed {
                 /*@
@@ -3069,7 +3083,10 @@ impl Terms {
                 Err(_) => !self.holds(term),
             },
     @*/ {
-        self.entries.get(term.0).ok_or(TermError::NotInThisArena)
+        match self.entries.as_slice().get(term.0) {
+            Some(entry) => Ok(entry),
+            None => Err(TermError::NotInThisArena),
+        }
     }
 
     /// What a term is.
@@ -3160,10 +3177,7 @@ impl Terms {
         @*/
         {
             let middle = low.saturating_add(high.saturating_sub(low) / 2);
-            let Some(here) = free.get(middle) else {
-                return Err(TermError::NotInThisArena);
-            };
-            if here.0 == var.0 {
+            if id_at(free, middle).0 == var.0 {
                 /*@
                 proof {
                     assert(free@[middle as int] == var);
@@ -3172,7 +3186,7 @@ impl Terms {
                 }
                 @*/
                 return Ok(true);
-            } else if here.0 < var.0 {
+            } else if id_at(free, middle).0 < var.0 {
                 low = middle.saturating_add(1);
             } else {
                 high = middle;
@@ -3393,10 +3407,7 @@ impl Terms {
             decreases parts@.len() - at,
         @*/
         {
-            let Some(part) = parts.get(at) else {
-                return Err(TermError::NotInThisArena);
-            };
-            nodes = nodes.saturating_add(self.entry(*part)?.nodes);
+            nodes = nodes.saturating_add(self.entry(id_at(parts, at))?.nodes);
             at = at.saturating_add(1);
         }
         self.limits.nodes.within(Count(nodes))?;
@@ -3424,10 +3435,7 @@ impl Terms {
             decreases terms@.len() - at,
         @*/
         {
-            let Some(term) = terms.get(at) else {
-                return Err(TermError::NotInThisArena);
-            };
-            let next = self.free_vars(*term)?;
+            let next = self.free_vars(id_at(terms, at))?;
             let joined = merged(free.as_slice(), next);
             /*@
             proof {
@@ -3566,10 +3574,7 @@ impl Terms {
             decreases args@.len() - at,
         @*/
         {
-            let Some(arg) = args.get(at) else {
-                return Err(TermError::NotInThisArena);
-            };
-            if self.sort_of(*arg)? != sort {
+            if self.sort_of(id_at(args, at))? != sort {
                 return Ok(false);
             }
             at = at.saturating_add(1);
@@ -3643,10 +3648,7 @@ impl Terms {
                 if args.len() <= 1 {
                     return Err(illsorted);
                 }
-                let Some(first) = args.first() else {
-                    return Err(illsorted);
-                };
-                let first = self.sort_of(*first)?;
+                let first = self.sort_of(id_at(args, 0))?;
                 if self.all_of_sort(args, first)? {
                     /*@ proof { self.lemma_all_sorted(args@, first); } @*/
                     Ok(BOOL)
@@ -3716,7 +3718,10 @@ impl Terms {
                 Err(_) => sort_node_of(self.sig(), sort) is None,
             },
     @*/ {
-        self.sorts.get(sort.0).ok_or(TermError::NotInThisArena)
+        match self.sorts.as_slice().get(sort.0) {
+            Some(node) => Ok(node),
+            None => Err(TermError::NotInThisArena),
+        }
     }
 
     /// `not`, a common enough case to save a call's vector.
@@ -3806,10 +3811,7 @@ impl Terms {
                 if args.len() != 1 {
                     return Err(TermError::IllSorted);
                 }
-                let Some(only) = args.first() else {
-                    return Err(TermError::IllSorted);
-                };
-                if self.sort_of(*only)? != *datatype {
+                if self.sort_of(id_at(args.as_slice(), 0))? != *datatype {
                     return Err(TermError::IllSorted);
                 }
                 /*@ proof { self.lemma_sorted_list(args@, seq![*datatype]); } @*/
@@ -3851,10 +3853,10 @@ impl Terms {
             decreases params@.len() - at,
         @*/
         {
-            let (Some(arg), Some(param)) = (args.get(at), params.get(at)) else {
+            let Some(param) = params.get(at) else {
                 return Err(TermError::IllSorted);
             };
-            if self.sort_of(*arg)? != *param {
+            if self.sort_of(id_at(args, at))? != *param {
                 return Err(TermError::IllSorted);
             }
             at = at.saturating_add(1);
@@ -3876,9 +3878,7 @@ impl Terms {
             decreases ids@.len() - at,
         @*/
         {
-            if let Some(id) = ids.get(at) {
-                out.push(*id);
-            }
+            out.push(id_at(ids, at));
             at = at.saturating_add(1);
             /*@ proof { assert(out@ =~= ids@.take(at as int)); } @*/
         }
@@ -3966,12 +3966,9 @@ impl Terms {
             decreases vars@.len() - at,
         @*/
         {
-            let Some(var) = vars.get(at) else {
-                return Err(TermError::BadBinder);
-            };
-            let is_var = matches!(self.node(*var)?, Node::Var { .. });
+            let is_var = matches!(self.node(id_at(vars.as_slice(), at))?, Node::Var { .. });
             /*@ let ghost seen = distinct@; let ghost so_far = vars@.take(at as int); @*/
-            if !is_var || !distinct.insert(*var) {
+            if !is_var || !distinct.insert(id_at(vars.as_slice(), at)) {
                 return Err(TermError::BadBinder);
             }
             at = at.saturating_add(1);
@@ -4011,10 +4008,7 @@ impl Terms {
         @*/
         {
             /*@ let ghost before = free@; let ghost at0 = at_free as int; @*/
-            let Some(next) = held.get(at_free) else {
-                return Err(TermError::BadBinder);
-            };
-            let next = *next;
+            let next = id_at(held, at_free);
             if !distinct.contains(&next) {
                 free.push(next);
             }
@@ -4207,8 +4201,8 @@ impl Terms {
         };
         let Some(var) = vars.get(index) else {
             return Err(TermError::BadBinder);
-        };
-        let sort = self.sort_of(*var)?;
+        }
+        let sort = self.sort_of(id_at(vars, index))?;
         /*@
         proof {
             let sig = self.sig();
@@ -4469,7 +4463,7 @@ impl Terms {
             made matches Ok(id) ==> final(self).holds(id) && subst(sigma, old(self).tm(term)) == Some(final(self).tm(id))
                 && final(self).memo_says(final(seen)@, sigma),
         decreases
-            depth.levels(), 1nat,
+            depth.levels(),
     @*/ {
         /*@
         let ghost start = *self;
@@ -4492,10 +4486,7 @@ impl Terms {
             decreases free@.len() - at,
         @*/
         {
-            let Some(var) = free.get(at) else {
-                return Err(TermError::NotInThisArena);
-            };
-            if map.contains_key(var) {
+            if map.contains_key(&id_at(free, at)) {
                 any = true;
             }
             at = at.saturating_add(1);
@@ -4527,6 +4518,60 @@ impl Terms {
             assert(self.tm(term) == self.lift(node));
         }
         @*/
+        // What a head over a list of parts has of them, substituted.
+        let mut changed: Vec<TermId> = Vec::new();
+        if let Node::Op { args, .. } | Node::Call { args, .. } = &node {
+            /*@ let ghost ts = start.tms(args@); @*/
+            let mut at: usize = 0;
+            while at < args.len()
+            /*@
+                invariant
+                    self.well(),
+                    start == *old(self),
+                    start.well(),
+                    start.keeps(&*self),
+                    start.all_held(args@),
+                    ts == start.tms(args@),
+                    self.map_says(map@, sigma),
+                    self.memo_says(seen@, sigma),
+                    0 <= at <= args@.len(),
+                    changed@.len() == at,
+                    below.levels() < depth.levels(),
+                    forall|k: int| 0 <= k < at ==> self.holds(#[trigger] changed@[k]) && subst(sigma, ts[k]) == Some(self.tm(changed@[k])),
+                decreases args@.len() - at,
+            @*/
+            {
+                /*@ let ghost mid = *self; let ghost was = changed@; let ghost memo = seen@; proof { assert(start.holds(args@[at as int])); assert(ts[at as int] == start.tm(args@[at as int])); } @*/
+                let one = self.substitute_in(
+                    id_at(args.as_slice(), at),
+                    map,
+                    seen,
+                    /*@ Ghost(sigma), @*/ below.child(),
+                )?;
+                changed.push(one);
+                at = at.saturating_add(1);
+                /*@
+                proof {
+                    mid.lemma_map_grows(&*self, map@, sigma);
+                    assert forall|k: int| 0 <= k < at implies self.holds(#[trigger] changed@[k]) && subst(sigma, ts[k]) == Some(self.tm(changed@[k])) by {
+                        if k < at - 1 {
+                            assert(changed@[k] == was[k]);
+                            assert(mid.holds(was[k]));
+                        }
+                    }
+                }
+                @*/
+            }
+            /*@
+            proof {
+                let rs = self.tms(changed@);
+                assert forall|i: int| 0 <= i < ts.len() implies subst(sigma, #[trigger] ts[i]) == Some(rs[i]) by {
+                    assert(rs[i] == self.tm(changed@[i]));
+                }
+                lemma_subst_list(sigma, ts, rs);
+            }
+            @*/
+        }
         let rebuilt = match node {
             Node::Bool(_) | Node::Int(_) => term,
             Node::Var { .. } => {
@@ -4545,119 +4590,13 @@ impl Terms {
                     None => term,
                 }
             }
-            Node::Op { op, args } => {
-                /*@ let ghost ts = start.tms(args@); @*/
-                let mut changed: Vec<TermId> = Vec::new();
-                let mut at_arg: usize = 0;
-                while at_arg < args.len()
-                /*@
-                    invariant
-                        self.well(),
-                        start == *old(self),
-                        start.well(),
-                        start.keeps(&*self),
-                        start.all_held(args@),
-                        ts == start.tms(args@),
-                        tree == start.tm(term),
-                        tree == Tm::App(Head::Op(op), ts),
-                        start.holds(term),
-                        below.levels() < depth.levels(),
-                        vstd::laws_cmp::obeys_cmp::<TermId>(),
-                        self.map_says(map@, sigma),
-                        self.memo_says(seen@, sigma),
-                        0 <= at_arg <= args@.len(),
-                        changed@.len() == at_arg,
-                        forall|k: int| 0 <= k < at_arg ==> self.holds(#[trigger] changed@[k]) && subst(sigma, ts[k]) == Some(self.tm(changed@[k])),
-                    decreases args@.len() - at_arg,
-                @*/
-                {
-                    /*@ let ghost mid = *self; let ghost was = changed@; let ghost memo = seen@; proof { assert(start.holds(args@[at_arg as int])); assert(ts[at_arg as int] == start.tm(args@[at_arg as int])); } @*/
-                    let Some(arg) = args.get(at_arg) else {
-                        return Err(TermError::NotInThisArena);
-                    };
-                    let one = self.substitute_in(*arg, map, seen, /*@ Ghost(sigma), @*/ below.child())?;
-                    changed.push(one);
-                    at_arg = at_arg.saturating_add(1);
-                    /*@
-                    proof {
-                        mid.lemma_map_grows(&*self, map@, sigma);
-                        assert forall|k: int| 0 <= k < at_arg implies self.holds(#[trigger] changed@[k]) && subst(sigma, ts[k]) == Some(self.tm(changed@[k])) by {
-                            if k < at_arg - 1 {
-                                assert(changed@[k] == was[k]);
-                                assert(mid.holds(was[k]));
-                            }
-                        }
-                    }
-                    @*/
-                }
-                /*@
-                proof {
-                    let rs = self.tms(changed@);
-                    assert forall|i: int| 0 <= i < ts.len() implies subst(sigma, #[trigger] ts[i]) == Some(rs[i]) by {
-                        assert(rs[i] == self.tm(changed@[i]));
-                    }
-                    lemma_subst_list(sigma, ts, rs);
-                }
-                @*/
+            Node::Op { op, .. } => {
                 /*@ let ghost mid = *self; @*/
                 let rebuilt = self.op(op, changed)?;
                 /*@ proof { mid.lemma_memo_grows(&*self, seen@, sigma); } @*/
                 rebuilt
             }
-            Node::Call { symbol, args } => {
-                /*@ let ghost ts = start.tms(args@); @*/
-                let mut changed: Vec<TermId> = Vec::new();
-                let mut at_arg: usize = 0;
-                while at_arg < args.len()
-                /*@
-                    invariant
-                        self.well(),
-                        start == *old(self),
-                        start.well(),
-                        start.keeps(&*self),
-                        start.all_held(args@),
-                        ts == start.tms(args@),
-                        tree == start.tm(term),
-                        tree == Tm::App(Head::Symbol(symbol), ts),
-                        start.holds(term),
-                        below.levels() < depth.levels(),
-                        vstd::laws_cmp::obeys_cmp::<TermId>(),
-                        self.map_says(map@, sigma),
-                        self.memo_says(seen@, sigma),
-                        0 <= at_arg <= args@.len(),
-                        changed@.len() == at_arg,
-                        forall|k: int| 0 <= k < at_arg ==> self.holds(#[trigger] changed@[k]) && subst(sigma, ts[k]) == Some(self.tm(changed@[k])),
-                    decreases args@.len() - at_arg,
-                @*/
-                {
-                    /*@ let ghost mid = *self; let ghost was = changed@; let ghost memo = seen@; proof { assert(start.holds(args@[at_arg as int])); assert(ts[at_arg as int] == start.tm(args@[at_arg as int])); } @*/
-                    let Some(arg) = args.get(at_arg) else {
-                        return Err(TermError::NotInThisArena);
-                    };
-                    let one = self.substitute_in(*arg, map, seen, /*@ Ghost(sigma), @*/ below.child())?;
-                    changed.push(one);
-                    at_arg = at_arg.saturating_add(1);
-                    /*@
-                    proof {
-                        mid.lemma_map_grows(&*self, map@, sigma);
-                        assert forall|k: int| 0 <= k < at_arg implies self.holds(#[trigger] changed@[k]) && subst(sigma, ts[k]) == Some(self.tm(changed@[k])) by {
-                            if k < at_arg - 1 {
-                                assert(changed@[k] == was[k]);
-                                assert(mid.holds(was[k]));
-                            }
-                        }
-                    }
-                    @*/
-                }
-                /*@
-                proof {
-                    let rs = self.tms(changed@);
-                    assert forall|i: int| 0 <= i < ts.len() implies subst(sigma, #[trigger] ts[i]) == Some(rs[i]) by {
-                        assert(rs[i] == self.tm(changed@[i]));
-                    }
-                    lemma_subst_list(sigma, ts, rs);
-                }
-                @*/
+            Node::Call { symbol, .. } => {
                 /*@ let ghost mid = *self; @*/
                 let rebuilt = self.call(symbol, changed)?;
                 /*@ proof { mid.lemma_memo_grows(&*self, seen@, sigma); } @*/
@@ -4682,6 +4621,7 @@ impl Terms {
                     invariant
                         vstd::laws_cmp::obeys_cmp::<TermId>(),
                         *self == start,
+                        start == *old(self),
                         start.well(),
                         start.all_held(vars@),
                         all_vars(start.tms(vars@)),
@@ -4693,10 +4633,7 @@ impl Terms {
                 @*/
                 {
                     /*@ let ghost was = inner@; let ghost so_far = vars@.take(at_var as int); @*/
-                    let Some(var) = vars.get(at_var) else {
-                        return Err(TermError::BadBinder);
-                    };
-                    inner.remove(var);
+                    inner.remove(&id_at(vars.as_slice(), at_var));
                     at_var = at_var.saturating_add(1);
                     /*@
                     proof {
@@ -4733,6 +4670,7 @@ impl Terms {
                     invariant
                         vstd::laws_cmp::obeys_cmp::<TermId>(),
                         *self == start,
+                        start == *old(self),
                         start.well(),
                         start.all_held(vars@),
                         all_vars(start.tms(vars@)),
@@ -4746,16 +4684,14 @@ impl Terms {
                     decreases held@.len() - at_held,
                 @*/
                 {
-                    let Some(var) = held.get(at_held) else {
-                        return Err(TermError::BadBinder);
-                    };
-                    if let Some(replacement) = inner.get(var) {
+                    if let Some(replacement) = inner.get(&id_at(held, at_held)) {
                         /*@ proof { assert(inner@.contains_key(held@[at_held as int])); assert(start.holds(*replacement)); } @*/
                         let mut at_binder: usize = 0;
                         while at_binder < vars.len()
                         /*@
                             invariant
                                 *self == start,
+                                start == *old(self),
                                 start.well(),
                                 start.all_held(vars@),
                                 all_vars(start.tms(vars@)),
@@ -4767,10 +4703,7 @@ impl Terms {
                         @*/
                         {
                             /*@ proof { let n = at_binder as int; assert(start.holds(vars@[n])); assert(start.tms(vars@)[n] == start.tm(vars@[n])); assert(start.tm(vars@[n]) is Var); assert(vs[n] == start.tm(vars@[n])->Var_0); } @*/
-                            let Some(binder) = vars.get(at_binder) else {
-                                return Err(TermError::BadBinder);
-                            };
-                            if self.is_free_in(*binder, *replacement)? {
+                            if self.is_free_in(id_at(vars.as_slice(), at_binder), *replacement)? {
                                 return Err(TermError::WouldCapture);
                             }
                             at_binder = at_binder.saturating_add(1);

@@ -207,20 +207,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         }
     }
 
-    /// All that one state's moves do, kept out of the budget's reach: it stores nothing.
-    fn note_coverage(&mut self, state: &S::State) {
-        offered_moves(self.step, self.instance, state, &mut self.offered);
-        for one_move in &self.offered {
-            let went = self.step.step(state, one_move, &mut self.taken).is_some();
-            if !self.taken.take_refused_action()
-                && went
-                && let Some(enabled) = self.enabled.get_mut(self.step.action_of(one_move))
-            {
-                *enabled = true;
-            }
-        }
-    }
-
     /// The report on the levels it finished. The last of them may not have been expanded, or only in
     /// part, and what the report says it never reached must hold for every state it claims.
     pub(super) fn into_searched(mut self, rule: Option<usize>, ending: Ending<S::Move>) -> Searched<S::Move> {
@@ -247,16 +233,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         {
             ending = Ending::SendRefused(run);
         }
-        if !matches!(ending, Ending::Exhausted) {
-            for index in self.level_start..self.level_end {
-                if let Ok(state) = self.decode(index) {
-                    self.note_coverage(&state);
-                }
-            }
-        }
+        self.note_the_last_level();
         let name = |index: usize, names: &[String]| names.get(index).cloned();
-        let never_enabled = self.enabled.iter().enumerate().filter(|(_, enabled)| !**enabled);
-        let never_enabled = never_enabled.filter_map(|(index, _)| name(index, &self.facts.actions));
         let never_taken = (0..self.facts.branches.len()).filter(|branch| !self.taken.was_taken(*branch));
         let never_taken = never_taken.filter_map(|branch| name(branch, &self.facts.branches));
         let report = Report {
@@ -267,7 +245,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             tried: self.tried,
             stored_bytes: self.stored_bytes(),
             bounds: self.bounds(),
-            never_enabled: never_enabled.collect(),
+            never_enabled: self.never_enabled(),
             never_taken: never_taken.collect(),
             refused_sends,
             ending,
@@ -509,10 +487,20 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         &&& after.depth == before.depth
     }
 
-    /// `walks_the_same`, with nothing more stored either.
+    /// This is the name of an action no state it has gone on from enables.
+    spec fn names_one_never_enabled(self, name: String) -> bool {
+        exists|action: int| {
+            &&& 0 <= action < self.enabled@.len()
+            &&& !self.enabled@[action]
+            &&& #[trigger] self.facts.actions@[action] == name
+        }
+    }
+
+    /// `walks_the_same`, with nothing more stored, and no more said to be enabled, either.
     spec fn stores_the_same(before: Self, after: Self) -> bool {
         &&& Self::walks_the_same(before, after)
         &&& after.store == before.store
+        &&& after.enabled == before.enabled
     }
 
     spec fn canonical_of(self, state: S::State) -> Seq<u8> {
@@ -526,6 +514,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         ensures
             state matches Ok(state) ==> index < self.store.held()
                 && self.step.decoded(self.store.state_at(index as int)) == Some(state),
+            self.store.well() && state is Err
+                ==> index >= self.store.held() || self.step.decoded(self.store.state_at(index as int)) is None,
     @*/ {
         let Some(bytes) = self.store.state(index) else {
             return Err(Defect::StateNotStored);
@@ -610,6 +600,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             old(self).depth == 0,
         ensures
             final(self).store.well(),
+            enabled_says_all_of(*final(self).step, *final(self).instance, final(self).enabled@, final(self).store, final(self).level_start as int),
+            final(self).level_start <= final(self).level_end <= final(self).store.held(),
             match end {
                 LevelsEnd::Exhausted => {
                     &&& levels_hold(*final(self).step, *final(self).instance, final(self).renamings.all@, final(self).store, final(self).level_start, final(self).level_end)
@@ -655,6 +647,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 self.level_end == 0,
                 self.depth == 0,
                 self.step == old(self).step,
+                enabled_says_all_of(*self.step, *self.instance, self.enabled@, self.store, self.level_start as int),
                 self.instance == old(self).instance,
                 self.renamings == old(self).renamings,
                 starts@ == self.step.starts_at(*self.instance),
@@ -707,6 +700,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 self.level_end == self.store.held(),
                 self.level_start <= self.level_end,
                 levels_hold(*self.step, *self.instance, self.renamings.all@, self.store, self.level_start, self.level_end),
+                enabled_says_all_of(*self.step, *self.instance, self.enabled@, self.store, self.level_start as int),
                 renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
                     ==> covers_to_depth(*self.step, *self.instance, self.renamings.all@, self.store, self.depth, self.level_end),
                 renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
@@ -722,6 +716,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                     invariant
                         self.store.well(),
                         levels_hold(*self.step, *self.instance, self.renamings.all@, self.store, self.level_start, self.level_end),
+                        enabled_says_all_of(*self.step, *self.instance, self.enabled@, self.store, self.level_start as int),
+                        self.level_start <= self.level_end <= self.store.held(),
                         renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
                             ==> covers_to_depth(*self.step, *self.instance, self.renamings.all@, self.store, self.depth, self.level_end),
                         renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
@@ -790,6 +786,154 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         }
     }
 
+    /// All that one state's moves do, kept out of the budget's reach: it stores nothing.
+    fn note_coverage(&mut self, state: &S::State)
+    /*@
+        ensures
+            Self::walks_the_same(*old(self), *final(self)),
+            final(self).store == old(self).store,
+            keeps_said(*final(self).step, old(self).enabled@, final(self).enabled@),
+            notes_each_way_on(*final(self).step, *final(self).instance, final(self).enabled@, *state),
+    @*/
+    {
+        let mut offered = Vec::new();
+        offered_moves(self.step, self.instance, state, &mut offered);
+        for one_move in /*@ it: @*/ offered.iter()
+        /*@
+            invariant
+                Self::walks_the_same(*old(self), *self),
+                self.store == old(self).store,
+                keeps_said(*self.step, old(self).enabled@, self.enabled@),
+                forall|at: int| 0 <= at < it.index@
+                    ==> says_it_is_enabled(*self.step, self.enabled@, *state, #[trigger] offered@[at]),
+        @*/
+        {
+            /*@ let ghost said_before = self.enabled@; @*/
+            // What an earlier move left is no refusal of this one.
+            self.taken.take_refused_action();
+            let went = self.step.step(state, one_move, &mut self.taken).is_some();
+            let refused = self.taken.take_refused_action();
+            if !refused && went {
+                let action = self.step.action_of(one_move);
+                if let Some(enabled) = self.enabled.get_mut(action) {
+                    *enabled = true;
+                }
+            }
+            /*@
+            proof {
+                assert(keeps_said(*self.step, said_before, self.enabled@));
+                assert forall|at: int| 0 <= at < it.index@ + 1
+                    implies says_it_is_enabled(*self.step, self.enabled@, *state, #[trigger] offered@[at]) by {
+                    if at < it.index@ {
+                        assert(says_it_is_enabled(*self.step, said_before, *state, offered@[at]));
+                    } else {
+                        assert(offered@[at] == *one_move);
+                    }
+                }
+            }
+            @*/
+        }
+        /*@ proof { saying_by_these_moves(*self.step, *self.instance, self.enabled@, *state, offered@); } @*/
+        self.offered = offered;
+    }
+
+    /// What the last level's moves do. It may not have been expanded, or only in part, and what the report says it
+    /// never reached must hold for every state it claims.
+    pub(super) fn note_the_last_level(&mut self)
+    /*@
+        requires
+            enabled_says_all_of(*old(self).step, *old(self).instance, old(self).enabled@, old(self).store, old(self).level_start as int),
+            old(self).level_start <= old(self).level_end,
+            old(self).level_end <= old(self).store.held(),
+            old(self).store.well(),
+        ensures
+            final(self).store == old(self).store,
+            final(self).level_end == old(self).level_end,
+            final(self).enabled@.len() == old(self).enabled@.len(),
+            enabled_says_all_of(*final(self).step, *final(self).instance, final(self).enabled@, final(self).store, final(self).level_end as int),
+    @*/
+    {
+        for index in self.level_start..self.level_end
+        /*@
+            invariant
+                Self::walks_the_same(*old(self), *self),
+                self.store == old(self).store,
+                keeps_said(*self.step, old(self).enabled@, self.enabled@),
+                enabled_says_all_of(*self.step, *self.instance, self.enabled@, self.store, index as int),
+                self.level_end <= self.store.held(),
+                self.store.well(),
+        @*/
+        {
+            /*@ let ghost said_before = self.enabled@; @*/
+            if let Ok(state) = self.decode(index) {
+                self.note_coverage(&state);
+                /*@
+                proof {
+                    saying_stays_of_all(*self.step, *self.instance, said_before, self.enabled@, self.store, self.store, index as int);
+                    assert forall|at: int| 0 <= at < index + 1 implies match self.step.decoded(#[trigger] self.store.state_at(at)) {
+                        Some(one) => notes_each_way_on(*self.step, *self.instance, self.enabled@, one),
+                        None => true,
+                    } by {
+                        if at < index {
+                            assert(match self.step.decoded(self.store.state_at(at)) {
+                                Some(one) => notes_each_way_on(*self.step, *self.instance, self.enabled@, one),
+                                None => true,
+                            });
+                        }
+                    }
+                }
+                @*/
+            }
+        }
+    }
+
+    /// The name of each action no state it has gone on from enables, in the app's order: the report's "actions never
+    /// enabled", and no others.
+    fn never_enabled(&self) -> Vec<String> /*@ named never @*/
+    /*@
+        ensures
+            forall|place: int| 0 <= place < never@.len() ==> self.names_one_never_enabled(#[trigger] never@[place]),
+            forall|action: int| 0 <= action < self.enabled@.len() && action < self.facts.actions@.len()
+                && !#[trigger] self.enabled@[action] ==> never@.contains(self.facts.actions@[action]),
+    @*/ {
+        let mut never = Vec::new();
+        for action in 0..self.enabled.len()
+        /*@
+            invariant
+                forall|place: int| 0 <= place < never@.len() ==> self.names_one_never_enabled(#[trigger] never@[place]),
+                forall|one: int| 0 <= one < action && one < self.facts.actions@.len()
+                    && !#[trigger] self.enabled@[one] ==> never@.contains(self.facts.actions@[one]),
+        @*/
+        {
+            /*@ let ghost before = never@; @*/
+            if let (Some(false), Some(name)) = (self.enabled.get(action).copied(), self.facts.actions.get(action)) {
+                never.push(name.clone());
+                /*@
+                proof {
+                    assert(never@.last() == self.facts.actions@[action as int]);
+                    assert(self.names_one_never_enabled(self.facts.actions@[action as int]));
+                    assert forall|place: int| 0 <= place < never@.len()
+                        implies self.names_one_never_enabled(#[trigger] never@[place]) by {
+                        if place < before.len() {
+                            assert(never@[place] == before[place]);
+                        }
+                    }
+                    assert forall|one: int| 0 <= one < action + 1 && one < self.facts.actions@.len()
+                        && !#[trigger] self.enabled@[one] implies never@.contains(self.facts.actions@[one]) by {
+                        if one < action {
+                            let place = choose|place: int| 0 <= place < before.len() && before[place] == self.facts.actions@[one];
+                            assert(never@[place] == before[place]);
+                        } else {
+                            assert(never@[before.len() as int] == self.facts.actions@[one]);
+                        }
+                    }
+                }
+                @*/
+            }
+        }
+        never
+    }
+
     /// Whether what it has stored has reached the budget per stored state.
     fn past_bytes_budget(&self) -> bool {
         let bytes_at_the_budget = u64::from(self.store.len()).saturating_mul(self.limits.bytes_per_state.0);
@@ -800,7 +944,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     fn note_refused_send(&mut self, state: &S::State, index: u32, ordinal: u32, one_move: &S::Move) -> bool
 /*@ ensures Self::stores_the_same(*old(self), *final(self)), @*/ {
         let mut rows = Vec::new();
-        self.step.pending(state, &mut rows);
+        self.step.pending(self.instance, state, &mut rows);
         let mut sentence = None;
         let mut found = false;
         for row in rows.iter() {
@@ -874,6 +1018,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     fn next_level(&mut self) -> Option<LevelsEnd> /*@ named stopped @*/
     /*@
         requires
+            enabled_says_all_of(*old(self).step, *old(self).instance, old(self).enabled@, old(self).store, old(self).level_start as int),
             old(self).store.well(),
             old(self).level_start <= old(self).level_end,
             old(self).level_end == old(self).store.held(),
@@ -888,6 +1033,9 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             stopped matches Some(end) ==> end is RanOutOfBudget || end is Defect,
             stopped is None ==> forall|at: int| old(self).level_start <= at < old(self).level_end
                 ==> #[trigger] gone_on_from_index(*final(self).step, *final(self).instance, final(self).renamings.all@, final(self).store, at),
+            keeps_said(*final(self).step, old(self).enabled@, final(self).enabled@),
+            enabled_says_all_of(*final(self).step, *final(self).instance, final(self).enabled@, final(self).store, old(self).level_start as int),
+            stopped is None ==> enabled_says_all_of(*final(self).step, *final(self).instance, final(self).enabled@, final(self).store, old(self).level_end as int),
     @*/ {
         /*@
         proof {
@@ -905,6 +1053,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 self.level_start <= self.level_end <= old(self).store.held(),
                 forall|at: int| self.level_start <= at < index
                     ==> #[trigger] gone_on_from_index(*self.step, *self.instance, self.renamings.all@, self.store, at),
+                keeps_said(*self.step, old(self).enabled@, self.enabled@),
+                enabled_says_all_of(*self.step, *self.instance, self.enabled@, self.store, index as int),
                 renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
                     ==> claims_only_runs(*self.step, *self.instance, self.renamings.all@, self.store, self.depth + 1, self.store.held() as int),
                 renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
@@ -920,6 +1070,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             core::mem::swap(&mut offered, &mut self.offered);
             offered_moves(self.step, self.instance, &state, &mut offered);
             /*@ let ghost before_this_state = self.store; @*/
+            /*@ let ghost said_before_this_state = self.enabled@; @*/
             let mut ordinal = 0_usize;
             for one_move in /*@ it: @*/ offered.iter()
             /*@
@@ -929,7 +1080,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                     before_this_state.keeps(old(self).store),
                     self.store.keeps(before_this_state),
                     self.store.keeps(old(self).store),
-                    index < self.level_end,
+                    self.level_start <= index < self.level_end,
                     self.level_end == old(self).store.held(),
                     self.step.decoded(self.store.state_at(index as int)) == Some(state),
                     forall|at: int| 0 <= at < offered@.len()
@@ -941,15 +1092,26 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                     forall|at: int| 0 <= at < it.index@ ==> gives_only_stored(
                         *self.step, self.renamings.all@, self.store, state, #[trigger] offered@[at],
                     ),
+                    keeps_said(*self.step, old(self).enabled@, said_before_this_state),
+                    keeps_said(*self.step, said_before_this_state, self.enabled@),
+                    keeps_said(*self.step, old(self).enabled@, self.enabled@),
+                    enabled_says_all_of(*self.step, *self.instance, said_before_this_state, before_this_state, index as int),
+                    enabled_says_all_of(*self.step, *self.instance, self.enabled@, self.store, index as int),
+                    forall|at: int| 0 <= at < it.index@
+                        ==> says_it_is_enabled(*self.step, self.enabled@, state, #[trigger] offered@[at]),
             @*/
             {
                 /*@ let ghost before_this_move = self.store; @*/
+                /*@ let ghost said_before_this_move = self.enabled@; @*/
                 if self.tried >= self.limits.max_states.0 {
                     return Some(LevelsEnd::RanOutOfBudget(self.limits.states_budget));
                 }
                 self.tried = self.tried.saturating_add(1);
+                // What an earlier move left is no refusal of this one.
+                self.taken.take_refused_action();
                 let next = self.step.step(&state, one_move, &mut self.taken);
                 let refused_action = self.taken.take_refused_action();
+                /*@ let ghost goes_on = next is Some; @*/
                 // Read here too, as one level can keep any number of these, each holding a run of its whole depth.
                 if self.taken.take_refused_send()
                     && self.note_refused_send(&state, index, ordinal_of(ordinal), one_move)
@@ -966,6 +1128,12 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                             *enabled = true;
                         }
                     }
+                    /*@
+                    proof {
+                        assert(keeps_said(*self.step, said_before_this_move, self.enabled@));
+                        assert(self.step.gives(state, *one_move, next));
+                    }
+                    @*/
                     self.canonicalize(&next);
                     let mut best = Vec::new();
                     core::mem::swap(&mut best, &mut self.best);
@@ -974,6 +1142,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                     self.best = best;
                     /*@
                     proof {
+                        saying_stays_of_all(*self.step, *self.instance, said_before_this_move, self.enabled@, before_this_move, self.store, index as int);
                         if renamings_are_lawful(*self.step, *self.instance, self.renamings.all@) {
                             let renamings = self.renamings.all@;
                             assert(offered@[it.index@ as int] == *one_move);
@@ -1015,6 +1184,21 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 }
                 /*@
                 proof {
+                    assert(keeps_said(*self.step, said_before_this_move, self.enabled@));
+                    assert(says_it_is_enabled(*self.step, self.enabled@, state, *one_move));
+                    saying_stays_of_all(*self.step, *self.instance, said_before_this_move, self.enabled@, before_this_move, self.store, index as int);
+                    assert forall|at: int| 0 <= at < it.index@ + 1
+                        implies says_it_is_enabled(*self.step, self.enabled@, state, #[trigger] offered@[at]) by {
+                        if at < it.index@ {
+                            assert(says_it_is_enabled(*self.step, said_before_this_move, state, offered@[at]));
+                        } else {
+                            assert(offered@[at] == *one_move);
+                        }
+                    }
+                }
+                @*/
+                /*@
+                proof {
                     keeps_on(before_this_state, before_this_move, self.store);
                     keeps_on(old(self).store, before_this_move, self.store);
                     assert(offered@[it.index@ as int] == *one_move);
@@ -1036,6 +1220,19 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             proof {
                 let renamings = self.renamings.all@;
                 gone_on_by_these_moves(*self.step, *self.instance, renamings, self.store, index as int, state, offered@);
+                saying_by_these_moves(*self.step, *self.instance, self.enabled@, state, offered@);
+                saying_stays_of_all(*self.step, *self.instance, said_before_this_state, self.enabled@, before_this_state, self.store, index as int);
+                assert forall|at: int| 0 <= at < index + 1 implies match self.step.decoded(#[trigger] self.store.state_at(at)) {
+                    Some(one) => notes_each_way_on(*self.step, *self.instance, self.enabled@, one),
+                    None => true,
+                } by {
+                    if at < index {
+                        assert(match self.step.decoded(self.store.state_at(at)) {
+                            Some(one) => notes_each_way_on(*self.step, *self.instance, self.enabled@, one),
+                            None => true,
+                        });
+                    }
+                }
                 assert forall|at: int| self.level_start <= at < index + 1
                     implies #[trigger] gone_on_from_index(*self.step, *self.instance, renamings, self.store, at) by {
                     if at < index {

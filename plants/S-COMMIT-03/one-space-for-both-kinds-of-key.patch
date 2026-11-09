@@ -1,0 +1,43 @@
+check: a_caller_cannot_take_a_kernel_key
+why: S-COMMIT-03: a caller's key and the kernel's share one space in the dedup index, so a request under the text of a follow-on's digest takes its key, and that follow-on is answered from the request's entry and never applies.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 074d64f5..260e9226 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -1025,5 +1025,5 @@ impl LogSoFar {
+                     .insert((written.record.clone(), written.id.clone()), commit.position);
+             }
+-            log.seen.insert(commit.key.clone(), DedupEntry::of(&commit)?);
++            log.seen.insert(one_space(&commit.key), DedupEntry::of(&commit)?);
+             log.last_time = Some(commit.commit_time);
+         }
+@@ -1080,5 +1080,5 @@ impl LogSoFar {
+     /// The entry of this key that still answers a move at this time, if one does.
+     fn answering(&self, key: &CommitKey, now: &Time) -> Result<Option<&DedupEntry>, MachineError> {
+-        let Some(entry) = self.seen.get(key) else {
++        let Some(entry) = self.seen.get(&one_space(key)) else {
+             return Ok(None);
+         };
+@@ -1266,4 +1266,12 @@ impl CommitRecord {
+ /*@ } @*/
+ 
++/// The one space both kinds of key are kept in: a key as its text.
++fn one_space(key: &CommitKey) -> CommitKey {
++    match key {
++        CommitKey::Kernel(digest) => CommitKey::Caller(digest.iter().map(|byte| format!("{byte:02x}")).collect()),
++        CommitKey::Caller(_) => key.clone(),
++    }
++}
++
+ /// How many times the host tries a fire again before it gives up on it, as the seam counts them.
+ fn fire_retries() -> u32 {
+@@ -1740,4 +1748,8 @@ impl ActorMachine for MoveMachine {
+             return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
+         }
++        let now = log.commit_time(txn.now());
++        if log.answering(&armed.key, &now)?.is_some() {
++            return Ok(());
++        }
+         self.commit_move(log.next_position, log, &request, Cause::TimerFire, Some(&fired), txn)?;
+         Ok(())
