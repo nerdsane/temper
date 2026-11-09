@@ -244,7 +244,7 @@ impl Journal {
                     self.add(req.process.node, Fact::CheckResponse { seq: req.sequence });
                 } else if matches!(
                     (&f.op, &f.result),
-                    (Operation::Put { key, .. }, Some(Response::Conflict))
+                    (Operation::Put { key, .. }, Some(Response::Conflict | Response::Contended))
                         if key == &owner_key(&self.actor)
                 ) {
                     self.add(req.process.node, Fact::RetryClaim);
