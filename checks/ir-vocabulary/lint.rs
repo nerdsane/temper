@@ -3,15 +3,22 @@
 //! The IR's kinds and value types are closed, and a new one is a SPEC change. So is what the closed
 //! input schema holds. These lists are SPEC's, kept here because a change to `checks/` needs Sesh's
 //! words, which is what a SPEC change needs. Past the lists, no code in a kernel crate may read these
-//! types with a catch-all arm, since that is how a new kind would pass unchecked (v1: "A rule it cannot
-//! check still counts as a pass").
+//! types with a catch-all arm, or a `let`'s or an `if let`'s `else`, or an `if` on `==` with an `else`,
+//! since that is how a new kind would pass unchecked (v1: "A rule it cannot check still counts as a
+//! pass").
 //!
-//! The operator lists hold the starting set until the Temper library's normative file lands with the
-//! parser (S-IR-02). That file, once it is in the tree, is the list to hold them to.
+//! The expression operators are not this file's to list. The Temper library's normative file is
+//! (S-IR-02), through `crates/temper-quint/src/closed.rs`, which `checks/49-quint-skin` holds to it. Here
+//! each operator it lists has the one form it lowers to, so an operator the library gains, or an IR form
+//! it does not reach, fails this.
 //!
-//! What this can't see: dispatch written as `if` and `==`, which the fixtures run against instead, a
-//! type renamed by a `type` alias, and a tuple pattern with `..` before the item it means, whose later
-//! items it counts from the wrong end.
+//! What this can't see: an `if let` or an `if` on `==` with no `else`, and `matches!`, none of which says
+//! what happens to the rest, a type renamed by a `type` alias, and a tuple pattern with `..` before the
+//! item it means, whose later items it counts from the wrong end. A bare name is all it reads, so a type
+//! of another crate with one of these names is read as that name, and must be matched whole too. The
+//! fixtures run the loader and the request check on every case, so what they do with the rest shows
+//! there. What the step does with it shows in `step_fixtures.rs` and `checks/49-rules-on-every-move`. What
+//! the checker and the verdict code do with it is theirs to show (`checks/43-small-checker`), and not this.
 //!
 //! The script builds this file alone, as a program.
 
@@ -26,9 +33,11 @@ use reading::{Result, finish, scans, workspace};
 
 const IR_CRATE: &str = "temper-ir";
 const SKIN_CRATE: &str = "temper-quint";
+/// Where the library's closed operators are, as code the skin compiles.
+const CLOSED_OPERATORS_FILE: &str = "crates/temper-quint/src/closed.rs";
 
 /// Every closed enum, with exactly the variants it may have.
-const CLOSED_ENUMS: [(&str, &[&str]); 26] = [
+const CLOSED_ENUMS: [(&str, &[&str]); 24] = [
     (
         "Kind",
         &[
@@ -136,42 +145,6 @@ const CLOSED_ENUMS: [(&str, &[&str]); 26] = [
         &["Year", "Month", "Day", "Hour", "Minute", "Second", "Weekday"],
     ),
     ("Context", &["Now", "Principal", "ActingFor"]),
-    (
-        "UnaryOp",
-        &["Not", "Negate", "Size", "Length", "Head", "Tail", "Keys", "PersonOf"],
-    ),
-    (
-        "BinaryOp",
-        &[
-            "Implies",
-            "Iff",
-            "Equal",
-            "NotEqual",
-            "Add",
-            "Subtract",
-            "Multiply",
-            "Divide",
-            "Remainder",
-            "Less",
-            "LessOrEqual",
-            "Greater",
-            "GreaterOrEqual",
-            "TimePlus",
-            "TimeBetween",
-            "Contains",
-            "Union",
-            "Intersection",
-            "Difference",
-            "IsSubset",
-            "Append",
-            "Concat",
-            "At",
-            "Get",
-            "ChildId",
-        ],
-    ),
-    ("ManyOp", &["And", "Or", "MakeSet", "MakeList"]),
-    ("BindOp", &["ForAll", "Exists", "Filter", "Transform"]),
     ("Sources", &["Absent", "Statuses", "Opening"]),
     ("Effect", &["Set", "Spawn"]),
     ("Target", &["This", "Child"]),
@@ -188,9 +161,11 @@ const CLOSED_ENUMS: [(&str, &[&str]); 26] = [
             "Grant",
         ],
     ),
-    ("RuleForm", &["SingleRecord", "CrossRecord", "Liveness", "Step"]),
+    ("RuleForm", &["SingleRecord", "CrossRecord", "Liveness", "Step", "Policy"]),
+    ("AggregateForm", &["CountOfRecords", "CountWhere", "SumOfField"]),
     ("TimerWhen", &["Wait", "Cron"]),
-    ("Door", &["Route", "KeyHandle", "Destination"]),
+    ("Door", &["Route", "KeyHandle", "Destination", "Mark"]),
+    ("DoorMark", &["KeepsTextForm", "ShortLivedReply"]),
     ("Reach", &["Endpoint", "ConnectionService"]),
     (
         "StreamDecoder",
@@ -225,7 +200,7 @@ const CLOSED_ENUMS: [(&str, &[&str]); 26] = [
 
 /// The enums code must read whole, since each is what a tool has to treat case by case. `Value` is
 /// left out: a function of two values refuses a pair it has no meaning for, and the type says which.
-const NO_CATCH_ALL: [&str; 17] = [
+const NO_CATCH_ALL: [&str; 19] = [
     "Kind",
     "ProofMethod",
     "Type",
@@ -239,11 +214,113 @@ const NO_CATCH_ALL: [&str; 17] = [
     "Effect",
     "FollowOn",
     "RuleForm",
+    "AggregateForm",
     "TimerWhen",
     "Door",
+    "DoorMark",
     "Reach",
     "InputSource",
 ];
+
+/// Each operator and form the library lists, and the one thing it lowers to. A word with no `::` is what
+/// the skin reads whole, with no operator of the IR's own: a value it computes as it lowers, or a form.
+const LIBRARY_OPERATORS: [(&str, &str); 91] = [
+    ("and", "ManyOp::And"),
+    ("or", "ManyOp::Or"),
+    ("not", "UnaryOp::Not"),
+    ("implies", "BinaryOp::Implies"),
+    ("iff", "BinaryOp::Iff"),
+    ("eq", "BinaryOp::Equal"),
+    ("neq", "BinaryOp::NotEqual"),
+    ("if", "Expr::If"),
+    ("match", "Expr::Match"),
+    ("iadd", "BinaryOp::Add"),
+    ("isub", "BinaryOp::Subtract"),
+    ("imul", "BinaryOp::Multiply"),
+    ("idiv", "BinaryOp::Divide"),
+    ("imod", "BinaryOp::Remainder"),
+    ("iuminus", "UnaryOp::Negate"),
+    ("ilt", "BinaryOp::Less"),
+    ("ilte", "BinaryOp::LessOrEqual"),
+    ("igt", "BinaryOp::Greater"),
+    ("igte", "BinaryOp::GreaterOrEqual"),
+    ("Set", "ManyOp::MakeSet"),
+    ("contains", "BinaryOp::Contains"),
+    ("in", "BinaryOp::Contains"),
+    ("union", "BinaryOp::Union"),
+    ("intersect", "BinaryOp::Intersection"),
+    ("exclude", "BinaryOp::Difference"),
+    ("subseteq", "BinaryOp::IsSubset"),
+    ("size", "UnaryOp::Size"),
+    ("filter", "BindOp::Filter"),
+    ("map", "BindOp::Transform"),
+    ("forall", "BindOp::ForAll"),
+    ("exists", "BindOp::Exists"),
+    ("fold", "Expr::Fold"),
+    ("List", "ManyOp::MakeList"),
+    ("nth", "BinaryOp::At"),
+    ("append", "BinaryOp::Append"),
+    ("concat", "BinaryOp::Concat"),
+    ("head", "UnaryOp::Head"),
+    ("tail", "UnaryOp::Tail"),
+    ("length", "UnaryOp::Length"),
+    ("select", "BindOp::Filter"),
+    ("foldl", "Expr::Fold"),
+    ("Map", "Expr::MakeMap"),
+    ("keys", "UnaryOp::Keys"),
+    ("get", "BinaryOp::Get"),
+    ("put", "Expr::Put"),
+    ("set", "Expr::Put"),
+    ("setBy", "Expr::Put"),
+    ("mapBy", "Expr::MakeMap"),
+    ("field", "Expr::Field"),
+    ("with", "Expr::With"),
+    ("after", "BinaryOp::TimePlus"),
+    ("between", "BinaryOp::TimeBetween"),
+    ("milliseconds", "a literal"),
+    ("seconds", "a literal"),
+    ("minutes", "a literal"),
+    ("hours", "a literal"),
+    ("whole_days", "a literal"),
+    ("format", "Expr::Format"),
+    ("as_text", "a place in a format"),
+    ("child_id", "BinaryOp::ChildId"),
+    ("person_of", "UnaryOp::PersonOf"),
+    ("acting_for", "Expr::Context"),
+    ("created_at", "Expr::Stamp"),
+    ("updated_at", "Expr::Stamp"),
+    ("cron_next", "Expr::CronNext"),
+    ("is_person", "Expr::CallerIs"),
+    ("is_agent", "Expr::CallerIs"),
+    ("is_app", "Expr::CallerIs"),
+    ("is_platform", "Expr::CallerIs"),
+    ("is_anonymous", "Expr::CallerIs"),
+    ("by_request", "Expr::CausedBy"),
+    ("by_timer", "Expr::CausedBy"),
+    ("by_intent", "Expr::CausedBy"),
+    ("by_message", "Expr::CausedBy"),
+    ("digest", "Expr::Digest"),
+    ("utc_year", "Expr::Calendar"),
+    ("utc_month", "Expr::Calendar"),
+    ("utc_day", "Expr::Calendar"),
+    ("utc_hour", "Expr::Calendar"),
+    ("utc_minute", "Expr::Calendar"),
+    ("utc_second", "Expr::Calendar"),
+    ("utc_weekday", "Expr::Calendar"),
+    ("by_module_answer", "Expr::CausedBy"),
+    ("by_effect_answer", "Expr::CausedBy"),
+    ("require", "a guard's link"),
+    ("rule", "a rule"),
+    ("rule_proved", "a rule"),
+    ("step_rule", "a rule"),
+    ("leads_to", "a rule"),
+    ("leads_to_by", "a rule"),
+    ("policy_rule", "a rule"),
+];
+/// The closed enums whose every variant is an operator the library lists.
+const OPERATOR_ENUMS: [&str; 4] = ["UnaryOp", "BinaryOp", "ManyOp", "BindOp"];
+/// The names in the skin's lists of what it lowers.
+const CLOSED_OPERATOR_LISTS: [&str; 2] = ["OPERATORS", "FORMS"];
 
 /// Every closed struct, with exactly the fields it may have: one app's lists, one row of the transition
 /// table, and what a request and the kernel's values reach a move through.
@@ -287,6 +364,10 @@ const CLOSED_STRUCTS: [(&str, &[&str]); 6] = [
 const HOST_CODE: [&str; 4] = ["dyn", "Fn", "FnMut", "FnOnce"];
 /// A map no schema closes: its keys are any text.
 const TEXT_KEYED: [&str; 2] = ["BTreeMap", "HashMap"];
+/// A key's words that make it text, on whatever path.
+const TEXT_KEY_WORDS: [&str; 2] = ["String", "str"];
+/// What a map outside the IR holds, if it can carry an undeclared key to a move.
+const REACHES_A_MOVE: [&str; 2] = ["Value", "Expr"];
 
 fn main() -> ExitCode {
     finish("ir-vocabulary", check())
@@ -300,7 +381,11 @@ fn check() -> Result<Vec<String>> {
     for member in workspace.crates.iter().filter(|member| member.is_kernel()) {
         let files = scans(root, &member.dir);
         for (file, scan) in &files {
-            let found = catch_alls(&scan.tokens).into_iter().chain(hidden_names(&scan.tokens));
+            let found = catch_alls(&scan.tokens)
+                .into_iter()
+                .chain(else_catch_alls(&scan.tokens))
+                .chain(hidden_names(&scan.tokens))
+                .chain(text_keyed_maps(&scan.tokens, member.name == IR_CRATE));
             broken.extend(found.map(|line| format!("{file}: {line}")));
         }
         if member.name == SKIN_CRATE {
@@ -319,6 +404,7 @@ fn check() -> Result<Vec<String>> {
                 .map(|(file, scan)| (file.as_str(), scan.tokens.as_slice()))
                 .collect();
             broken.extend(closed_lists(&tokens));
+            broken.extend(operators_are_the_librarys(root, &tokens)?);
             for (file, scan) in &files {
                 broken.extend(
                     ir_holds_only_data(&scan.tokens)
@@ -490,6 +576,108 @@ fn struct_fields(tokens: &[String], at: usize) -> Vec<String> {
 
 // ---- what the IR may hold ----
 
+/// Holds the library's operators to the IR's: each the library lists lowers to something this file names,
+/// each the file names is one the library lists, and each operator of the IR is reached by one.
+fn operators_are_the_librarys(root: &std::path::Path, files: &[(&str, &[String])]) -> Result<Vec<String>> {
+    let path = root.join(CLOSED_OPERATORS_FILE);
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{CLOSED_OPERATORS_FILE}: {e}"))?;
+    let listed = closed_names(&reading::source::scan(&text).tokens);
+    if listed.is_empty() {
+        return Err(format!("{CLOSED_OPERATORS_FILE} lists no closed operator, so there is nothing to read"));
+    }
+    let mine: BTreeSet<&str> = LIBRARY_OPERATORS.iter().map(|(name, _)| *name).collect();
+    let mut broken = Vec::new();
+    for name in listed.iter().map(String::as_str).filter(|name| !mine.contains(name)) {
+        broken.push(format!(
+            "the library lists the operator {name}, which this file does not say the form of"
+        ));
+    }
+    for name in mine.iter().filter(|name| !listed.iter().any(|one| one == *name)) {
+        broken.push(format!("this file says the form of {name}, which the library does not list"));
+    }
+    for op_enum in OPERATOR_ENUMS {
+        let reached: Vec<&str> = LIBRARY_OPERATORS
+            .iter()
+            .filter_map(|(_, form)| form.split_once("::"))
+            .filter(|(of, _)| *of == op_enum)
+            .map(|(_, variant)| variant)
+            .collect();
+        match definition(files, "enum", op_enum) {
+            Ok((tokens, at)) => broken.extend(differs(op_enum, "variant", &reached, &enum_variants(tokens, at))),
+            Err(why) => broken.push(why),
+        }
+    }
+    for (name, form) in LIBRARY_OPERATORS {
+        if let Some((of, variant)) = form.split_once("::") {
+            let declared = definition(files, "enum", of).map(|(tokens, at)| enum_variants(tokens, at));
+            if !declared.is_ok_and(|variants| variants.iter().any(|one| one == variant)) {
+                broken.push(format!("{name} lowers to {form}, which the IR does not have"));
+            }
+        }
+    }
+    Ok(broken)
+}
+
+/// The words in the skin's lists, each quoted as the source writes it.
+fn closed_names(tokens: &[String]) -> Vec<String> {
+    let mut found = Vec::new();
+    for list in CLOSED_OPERATOR_LISTS {
+        let Some(at) = tokens.windows(2).position(|pair| pair[0] == "const" && pair[1] == list) else {
+            continue;
+        };
+        let Some(equals) = (at..tokens.len()).find(|&i| tokens[i] == "=") else {
+            continue;
+        };
+        let Some(close) = closer(tokens, equals + 1) else {
+            continue;
+        };
+        found.extend(
+            tokens[equals + 1..close]
+                .iter()
+                .filter_map(|token| token.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')))
+                .map(str::to_string),
+        );
+    }
+    found
+}
+
+/// A map keyed by text, on whatever path its key type is written. In the IR any such map holds keys no
+/// schema closes. Past it, one that holds what a move reads is how an undeclared key would reach one.
+fn text_keyed_maps(tokens: &[String], in_the_ir: bool) -> Vec<String> {
+    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let mut found = Vec::new();
+    for (at, token) in tokens.iter().enumerate() {
+        if !TEXT_KEYED.contains(&token.as_str()) || word(at + 1) != "<" {
+            continue;
+        }
+        let end = generics_end(tokens, at + 1);
+        let held = &tokens[at + 2..end.saturating_sub(1).max(at + 2)];
+        let key_end = {
+            let mut depth = 0;
+            held.iter()
+                .position(|word| {
+                    match word.as_str() {
+                        "<" | "(" | "[" => depth += 1,
+                        ">" | ")" | "]" => depth -= 1,
+                        _ => {}
+                    }
+                    depth == 0 && word == ","
+                })
+                .unwrap_or(held.len())
+        };
+        let (key, value) = held.split_at(key_end);
+        let text_key = key.iter().any(|word| TEXT_KEY_WORDS.contains(&word.as_str()));
+        let reaches_a_move = value.iter().any(|word| REACHES_A_MOVE.contains(&word.as_str()));
+        if text_key && (in_the_ir || reaches_a_move) {
+            found.push(format!(
+                "{token}<{}, ...> holds keys no schema closes, which is how an undeclared key reaches a move",
+                key.concat()
+            ));
+        }
+    }
+    found
+}
+
 fn ir_holds_only_data(tokens: &[String]) -> Vec<String> {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     let mut found = Vec::new();
@@ -507,11 +695,6 @@ fn ir_holds_only_data(tokens: &[String]) -> Vec<String> {
             found.push(
                 "a function pointer would let host-language code sit in the IR: an expression is data".to_string(),
             );
-        }
-        if TEXT_KEYED.contains(&token) && word(i + 1) == "<" && word(i + 2) == "String" {
-            found.push(format!(
-                "{token}<String, ...> holds keys no schema closes, which is how an undeclared key reaches a move"
-            ));
         }
     }
     found
@@ -634,18 +817,97 @@ fn arms(tokens: &[String], open: usize, close: usize) -> Vec<Arm> {
                 continue;
             }
         }
-        depth = 0;
-        while i < close && (tokens[i] != "," || depth != 0) {
-            match tokens[i].as_str() {
-                "(" | "[" | "{" => depth += 1,
-                ")" | "]" | "}" => depth -= 1,
-                _ => {}
+        i = arm_body_end(tokens, i, close) + 1;
+    }
+    arms
+}
+
+/// The comma that ends an arm's body, or where the match closes. A comma inside a bracket, a type's
+/// generics or a closure's parameters is not it.
+fn arm_body_end(tokens: &[String], start: usize, close: usize) -> usize {
+    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let mut i = start;
+    let mut depth = 0;
+    while i < close && (tokens[i] != "," || depth != 0) {
+        match tokens[i].as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth -= 1,
+            "::" if word(i + 1) == "<" => {
+                i = generics_end(tokens, i + 1);
+                continue;
             }
-            i += 1;
+            "as" => {
+                i = past_type_path(tokens, i + 1);
+                continue;
+            }
+            "<" if i == start || matches!(word(i - 1), "(" | "[" | "{" | "," | "&" | "=" | ">") => {
+                i = generics_end(tokens, i);
+                continue;
+            }
+            "|" if word(i + 1) != "|" && starts_a_closure(word(i.wrapping_sub(1)), i == start) => {
+                i = closure_parameters_end(tokens, i, close);
+                continue;
+            }
+            _ => {}
         }
         i += 1;
     }
-    arms
+    i
+}
+
+/// Past the `<...>` that opens at `open`. An arrow's `>` closes nothing.
+fn generics_end(tokens: &[String], open: usize) -> usize {
+    let mut depth = 0;
+    for (i, token) in tokens.iter().enumerate().skip(open) {
+        match token.as_str() {
+            ">" if i > 0 && matches!(tokens[i - 1].as_str(), "-" | "=") => {}
+            "<" => depth += 1,
+            ">" => {
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1;
+                }
+            }
+            ";" | "{" | "}" => return i,
+            _ => {}
+        }
+    }
+    tokens.len()
+}
+
+/// Past a type's path and generics, as a cast writes it.
+fn past_type_path(tokens: &[String], start: usize) -> usize {
+    let mut i = start;
+    while i < tokens.len() {
+        match tokens[i].as_str() {
+            "&" | "::" | "mut" => i += 1,
+            "<" => i = generics_end(tokens, i),
+            word if word.starts_with(|c: char| c.is_alphanumeric() || c == '_') => i += 1,
+            _ => break,
+        }
+        if !tokens.get(i).is_some_and(|next| matches!(next.as_str(), "::" | "<")) {
+            break;
+        }
+    }
+    i
+}
+
+/// A `|` that opens a closure's parameters follows no value, so an `or` of two values does not open one.
+fn starts_a_closure(before: &str, at_the_start: bool) -> bool {
+    at_the_start || matches!(before, "(" | "[" | "{" | "," | "=" | ">" | "move" | "&" | "return")
+}
+
+fn closure_parameters_end(tokens: &[String], open: usize, close: usize) -> usize {
+    let mut depth = 0;
+    for i in open + 1..close {
+        match tokens[i].as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth -= 1,
+            "|" if depth == 0 => return i + 1,
+            _ => {}
+        }
+    }
+    close
 }
 
 /// A `match` whose arms name a closed enum in some place of the pattern, and which also has an arm that
@@ -697,6 +959,143 @@ fn catch_alls(tokens: &[String]) -> Vec<String> {
         }
     }
     found
+}
+
+/// A `let` or an `if let` whose pattern names a closed enum, with an `else`: that `else` takes all the rest
+/// at once, as a catch-all arm does. And an `if` on `==` or `!=` with a closed enum's case, with an `else`.
+fn else_catch_alls(tokens: &[String]) -> Vec<String> {
+    let self_type = self_types(tokens);
+    let mut found = Vec::new();
+    for at in 0..tokens.len() {
+        let name = match tokens[at].as_str() {
+            "let" => pattern_with_an_else(tokens, &self_type, at),
+            "if" => comparison_with_an_else(tokens, &self_type, at),
+            _ => None,
+        };
+        if let Some(name) = name {
+            found.push(format!(
+                "an else on {name} takes every other case, so a new case would pass it unchecked: \
+                 match it and name each"
+            ));
+        }
+    }
+    found
+}
+
+/// The closed enum this `let`'s pattern names, if the `let` has an `else`.
+fn pattern_with_an_else(tokens: &[String], self_type: &[Option<String>], at: usize) -> Option<String> {
+    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let mut depth = 0;
+    let mut pattern_end = None;
+    let mut equals = None;
+    for i in at + 1..tokens.len() {
+        match tokens[i].as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth -= 1,
+            ";" if depth == 0 => return None,
+            ":" if depth == 0 && pattern_end.is_none() => pattern_end = Some(i),
+            "=" if depth == 0 && !matches!(word(i + 1), "=" | ">") => {
+                equals = Some(i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let equals = equals?;
+    let mut reading = Reading {
+        tokens,
+        self_type,
+        named: Vec::new(),
+        takes_all: Vec::new(),
+    };
+    reading.pattern(at + 1, pattern_end.unwrap_or(equals), &Vec::new());
+    let (_, name) = reading.named.into_iter().next()?;
+    let in_a_condition = at > 0 && matches!(tokens[at - 1].as_str(), "if" | "&" | "while");
+    let has_else = if in_a_condition {
+        block_then_else(tokens, equals + 1)
+    } else {
+        let_has_else(tokens, equals + 1)
+    };
+    has_else.then_some(name)
+}
+
+/// Whether the `{` that ends a condition from here opens a block with an `else` after it.
+fn block_then_else(tokens: &[String], start: usize) -> bool {
+    let mut depth = 0;
+    for i in start..tokens.len() {
+        match tokens[i].as_str() {
+            "(" | "[" => depth += 1,
+            ")" | "]" => depth -= 1,
+            "{" if depth == 0 => {
+                return closer(tokens, i).is_some_and(|close| tokens.get(close + 1).is_some_and(|next| next == "else"));
+            }
+            ";" if depth == 0 => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether a plain `let`'s value, from here, ends in an `else` that is the `let`'s own.
+fn let_has_else(tokens: &[String], start: usize) -> bool {
+    let mut depth = 0;
+    let mut open_ifs = 0;
+    for token in tokens.iter().skip(start) {
+        match token.as_str() {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth -= 1,
+            "if" if depth == 0 => open_ifs += 1,
+            "else" if depth == 0 => {
+                if open_ifs == 0 {
+                    return true;
+                }
+                open_ifs -= 1;
+            }
+            ";" if depth == 0 => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The closed enum whose case this `if` compares with, if the `if` has an `else`.
+fn comparison_with_an_else(tokens: &[String], self_type: &[Option<String>], at: usize) -> Option<String> {
+    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let mut depth = 0;
+    let mut open = None;
+    for i in at + 1..tokens.len() {
+        match tokens[i].as_str() {
+            "let" if depth == 0 => return None,
+            "(" | "[" => depth += 1,
+            ")" | "]" => depth -= 1,
+            "{" if depth == 0 => {
+                open = Some(i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let open = open?;
+    if !block_then_else(tokens, at + 1) {
+        return None;
+    }
+    let compares = (at + 1..open).any(|i| word(i + 1) == "=" && matches!(word(i), "=" | "!"));
+    if !compares {
+        return None;
+    }
+    (at + 1..open).find_map(|i| {
+        if word(i + 1) != "::" {
+            return None;
+        }
+        let resolved = if word(i) == "Self" {
+            self_type[i].as_deref()
+        } else {
+            Some(word(i))
+        };
+        resolved
+            .filter(|resolved| NO_CATCH_ALL.contains(resolved))
+            .map(str::to_string)
+    })
 }
 
 /// Where in a pattern a value is read: the tuple items and wrappers that lead to it.
@@ -791,16 +1190,22 @@ fn split_at(tokens: &[String], start: usize, end: usize, separator: &str) -> Vec
     let mut stretches = Vec::new();
     let mut from = start;
     let mut depth = 0;
-    for at in start..end {
+    let mut at = start;
+    while at < end {
         match tokens[at].as_str() {
             "(" | "[" | "{" => depth += 1,
             ")" | "]" | "}" => depth -= 1,
+            "::" if tokens.get(at + 1).is_some_and(|next| next == "<") => {
+                at = generics_end(tokens, at + 1);
+                continue;
+            }
             word if depth == 0 && word == separator => {
                 stretches.push((from, at));
                 from = at + 1;
             }
             _ => {}
         }
+        at += 1;
     }
     stretches.push((from, end));
     stretches
@@ -810,7 +1215,26 @@ fn split_at(tokens: &[String], start: usize, end: usize, separator: &str) -> Vec
 
 /// What the catch-all rule must say of each shape of match, tried on its own text, so that a rule
 /// switched off shows up whatever the tree holds today.
-const SHAPES: [(&str, bool); 17] = [
+const SHAPES: [(&str, bool); 34] = [
+    // An arm's body that holds a comma outside any bracket ends where that body ends.
+    ("match k { Kind::Record => f::<A, B>(), _ => 2 }", true),
+    ("match k { Kind::Record => x.collect::<BTreeMap<A, B>>(), other => 2 }", true),
+    ("match k { Kind::Record => x as BTreeMap<A, B>, _ => 2 }", true),
+    ("match k { Kind::Record => <A as T<B, C>>::f(), _ => 2 }", true),
+    ("match k { Kind::Record => |a, b| a, _ => 2 }", true),
+    ("match k { Kind::Record => a < b, _ => 2 }", true),
+    ("match k { Kind::Record => a < b, Kind::Action => c > d }", false),
+    // An `else` takes the rest as a catch-all does.
+    ("let Kind::Record = k else { return };", true),
+    ("let (Kind::Record, _) = k else { return };", true),
+    ("let Some(Kind::Record) = k else { return };", true),
+    ("if let Kind::Record = k { a } else { b }", true),
+    ("if let Kind::Record = k && d { a } else { b }", true),
+    ("if d && let Kind::Record = k { a } else { b }", true),
+    ("if k == Kind::Record { a } else { b }", true),
+    ("if let Kind::Record = k { a }", false),
+    ("if k == Kind::Record { a }", false),
+    ("let Foo::Bar(k) = f else { return };", false),
     ("match k { Kind::Record => 1, _ => 2 }", true),
     ("match k { Kind::Record => 1, other => 2 }", true),
     ("match k { Self::Record => 1, _ => 2 }", false),
@@ -842,10 +1266,41 @@ const SHAPES: [(&str, bool); 17] = [
     ("match k { Kind::Record => 1, _ if d => 2, Kind::Action => 3 }", false),
 ];
 
-fn rule_reads_each_shape() -> Vec<String> {
+/// What the text-key rule must say of each map, tried on its own text: inside the IR, and past it.
+const MAP_SHAPES: [(&str, bool, bool); 11] = [
+    ("x: BTreeMap<String, Value>", true, true),
+    ("x: BTreeMap<alloc::string::String, Value>", true, true),
+    ("x: HashMap<std::string::String, Value>", true, true),
+    ("x: BTreeMap<&str, Value>", true, true),
+    ("x: BTreeMap<&'a str, Expr>", true, true),
+    ("x: BTreeMap<Box<str>, Value>", true, true),
+    ("x: BTreeMap<String, Vec<Value>>", true, true),
+    ("x: BTreeMap<String, Ty>", true, false),
+    ("x: BTreeMap<&'a str, Vec<String>>", true, false),
+    ("x: BTreeMap<Name, Value>", false, false),
+    ("x: BTreeMap<Value, String>", false, false),
+];
+
+fn rule_reads_each_map() -> Vec<String> {
     let mut broken = Vec::new();
+    for (shape, in_the_ir, past_it) in MAP_SHAPES {
+        let tokens = reading::scan(shape).tokens;
+        for (inside, caught) in [(true, in_the_ir), (false, past_it)] {
+            if text_keyed_maps(&tokens, inside).is_empty() == caught {
+                let says = if caught { "misses" } else { "wrongly refuses" };
+                broken.push(format!("the text-key rule {says} `{shape}`, in the IR: {inside}"));
+            }
+        }
+    }
+    broken
+}
+
+fn rule_reads_each_shape() -> Vec<String> {
+    let mut broken = rule_reads_each_map();
     for (shape, caught) in SHAPES {
-        if catch_alls(&reading::scan(shape).tokens).is_empty() == caught {
+        let tokens = reading::scan(shape).tokens;
+        let missed = catch_alls(&tokens).is_empty() && else_catch_alls(&tokens).is_empty();
+        if missed == caught {
             let says = if caught { "misses" } else { "wrongly refuses" };
             broken.push(format!("the catch-all rule {says} `{shape}`"));
         }
