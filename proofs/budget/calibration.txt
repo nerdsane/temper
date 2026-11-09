@@ -4,7 +4,8 @@
 # size, so the second holds whichever way an app spends those units. The explorer's rate is the widest fixture's,
 # about 2 KB of heap a state: a state nearer B-04's bytes limit is slower, and how slow on a real app is
 # what B-04's Status still waits on. `checks/82-proof-budget` holds crates/temper-ir's numbers to this. Moving a
-# row up needs Sesh's approval, and a change to any number the verdict key hashes moves the version with it.
+# row up, or the version, needs Sesh's approval, and a change to any number the verdict key hashes moves the
+# version with it.
 version 2
 machine Intel(R) Xeon(R) Platinum 8259CL CPU @ 2.50GHz, 16 CPUs, the workspace the build runs on
 measured 2026-11-08, cvc5 1.4.2, z3 4.15.4, this checker and explorer in a release build
