@@ -957,7 +957,9 @@ impl World<'_> {
         let control = format!("{app}{CONTROL_ACTOR}");
         let nodes = self.nodes();
         app_status_of(nodes.iter().map(|node| {
-            let ended = node.starts.and_then(|starts| starts.ended_under(&runtime_name(&control)));
+            let ended = node
+                .starts
+                .and_then(|starts| starts.ended_under(&runtime_name(&control)));
             (node.start_status(&control), ended)
         }))
     }
