@@ -9,6 +9,11 @@ scenario=a_deploy_on_an_old_base_is_a_conflict seed=1 commit=c523cf78694e504e66d
 scenario=a_start_with_no_end_ends_unknown seed=1 commit=c523cf78694e504e66d5257186bf5185d7dedda3 assertion=transition 845: a proposal whose admission's holder died stands at Running, its end sent: true
 scenario=the_pointer_moves_from_its_head_under_faults seed=4 commit=c523cf78694e504e66d5257186bf5185d7dedda3 assertion=transition 245: t00000000000000000000000000000007-a00000000000000000000000000000001-control at position 5: the pointer moved to a bundle no verdict admits
 
+With those judged again and every deploy in the log saying `Answered`, what a deploy may say with no node adopting it is what fails:
+
+scenario=a_deploy_on_an_old_base_is_a_conflict seed=1 commit=e6e5003fc7f2642bc75c998c0fe183b6fbba7f7d assertion=transition 284: no node has adopted the deploy at position 6, and its answer was asked for: Answered { position: 6, bundle: "bundle-second" }
+scenario=the_pointer_moves_from_its_head_under_faults seed=1 commit=e6e5003fc7f2642bc75c998c0fe183b6fbba7f7d assertion=transition 3225: no node has adopted the deploy at position 6, and its answer was asked for: Answered { position: 6, bundle: "bundle-third" }
+
 ## What the scenarios need of the machine
 
 - `MachineFrom<T>` is one machine for every actor. It tells a control actor from the others by the name the runtime holds it under, `t<tenant>-a<app>-control`, through `OnNode::running`.
