@@ -60,6 +60,7 @@ impl ExploreStep for Registry {
             kind: RuleKind::Safety,
             mentions: vec![0],
             compares,
+            at_least: 0,
         };
         AppFacts {
             record_types: names(&["Asker"]),

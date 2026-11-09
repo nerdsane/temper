@@ -1,6 +1,7 @@
 //! `temper-v2`: the build's check runner, and the way to main.
 //!
-//! - `check`: run every executable in `checks/`, each in its own memory-limited scope.
+//! - `check`: run every executable in `checks/`, each in its own memory-limited scope. `--only` and
+//!   `--skip` run part of them, for an answer sooner: that is feedback, and it never counts.
 //! - `push`: check what the commits touch, merge main in, and move main, here and on GitHub.
 //! - `gate --watch`: the whole `check` on main's tip, one at a time, in the background.
 //! - `status`: the promise ledger as of the last green gate, what is open, and how the gate stands.
@@ -8,7 +9,8 @@
 //!
 //! Results live in the repository's git directory (`temper-v2/results/<commit>`, `dst/<commit>`
 //! and `plants/<commit>`), shared by every worktree and never committed. A gate's record is
-//! `results/<commit>`, and a `check` of that commit writes `results/<commit>.check` beside it.
+//! `results/<commit>`, and a `check` of that commit writes `results/<commit>.check` beside it, or
+//! `results/<commit>.part` if it ran part of them, naming what it left out.
 
 mod determinism;
 mod dst;
@@ -39,14 +41,17 @@ type Result<T> = std::result::Result<T, String>;
 const USAGE: &str = "\
 usage: temper-v2 <command>
 
-  check                      run every check in checks/ on this tree
+  check [--only a,b | --skip a,b]
+                             run every check in checks/ on this tree, or part of them; a name ending
+                             in * is every check it starts; a part is feedback and counts for nothing
   push [--approved <text>]   check what the commits touch, merge main in, and move main
   gate --watch               the whole check on main's tip, one run at a time; a row counts only here
   status [--json]            the promise ledger as of the last green gate, how the gate stands
-  dst <scenario|a,b|all> [--seeds N] [--seed S] [--twice | --twice-first N]
+  dst <scenario|a,b|all> [--seeds N] [--seed S] [--twice | --twice-first N] [--shard i/n]
                              run DST and print each trace hash; --twice checks each seed repeats;
                              --twice-first N runs each seed once and repeats only the first N and
-                             each seed RED.md names, and its result says twice=false
+                             each seed RED.md names, and its result says twice=false; with all,
+                             --shard i/n runs every nth scenario, each on all its seeds
   plant <ID|ID/name|all>     apply each planted bug in a worktree kept for plants; its check must fail
   core-build                 the core is no_std, with no features or outside dependencies
   crate-graph                the crate-graph rules, from cargo metadata and the sources
@@ -149,7 +154,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]);
     let outcome = match args.first().map(String::as_str) {
-        Some("check") => check_cmd(),
+        Some("check") => check_cmd(rest),
         Some("push") => push::push_cmd(rest),
         Some("gate") => gate::gate_cmd(rest),
         Some("status") => status_cmd(rest),
@@ -158,6 +163,7 @@ fn main() -> ExitCode {
         Some("core-build") => structure::core_build_cmd(),
         Some("crate-graph") => structure::crate_graph_cmd(),
         Some("no-escapes") => structure::no_escapes_cmd(),
+        Some("one-unsafe-call") => structure::one_unsafe_call_cmd(),
         Some("determinism") => determinism::determinism_cmd(),
         Some("ledger-check") => ledger::check_cmd(),
         Some("ids") => ledger::ids_cmd(rest),
@@ -397,6 +403,76 @@ fn run_in_box() -> Result<()> {
 /// only while the tree still is what the first one saw. A check runs from the tree, so a tree that
 /// changed could have changed the checks.
 fn run_checks(tree: &Path, stop_at_red: bool) -> Result<Vec<CheckRun>> {
+    run_part(tree, stop_at_red, &Part::Every)
+}
+
+/// Which of the checks a run takes. Only `check` can ask for less than every one, and the gate never does.
+enum Part {
+    Every,
+    Only(Vec<String>),
+    Skip(Vec<String>),
+}
+
+impl Part {
+    fn parse(args: &[String]) -> Result<Part> {
+        let names = |list: &str| -> Result<Vec<String>> {
+            let names: Vec<String> = list.split(',').map(str::to_string).collect();
+            match names.iter().any(String::is_empty) {
+                true => Err(format!("check: {list:?} holds an empty name")),
+                false => Ok(names),
+            }
+        };
+        match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+            [] => Ok(Part::Every),
+            ["--only", list] => Ok(Part::Only(names(list)?)),
+            ["--skip", list] => Ok(Part::Skip(names(list)?)),
+            _ => Err("usage: temper-v2 check [--only a,b | --skip a,b]".to_string()),
+        }
+    }
+
+    fn names(&self) -> &[String] {
+        match self {
+            Part::Every => &[],
+            Part::Only(names) | Part::Skip(names) => names,
+        }
+    }
+
+    /// Which of these scripts this run takes. A name that is no check stops it: a typo or a check since
+    /// renamed must not leave a check out, or run nothing and say so as a pass, unseen.
+    fn choose(&self, scripts: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
+        let name_of = |script: &PathBuf| script.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let is = |pattern: &str, name: &str| match pattern.strip_suffix('*') {
+            Some(start) => name.starts_with(start),
+            None => name == pattern,
+        };
+        for pattern in self.names() {
+            if !scripts.iter().any(|script| is(pattern, &name_of(script))) {
+                return Err(format!("check: {pattern} names no check in checks/"));
+            }
+        }
+        let named = |script: &PathBuf| self.names().iter().any(|pattern| is(pattern, &name_of(script)));
+        let chosen: Vec<PathBuf> = match self {
+            Part::Every => scripts,
+            Part::Only(_) => scripts.into_iter().filter(named).collect(),
+            Part::Skip(_) => scripts.into_iter().filter(|script| !named(script)).collect(),
+        };
+        if chosen.is_empty() {
+            return Err("check: that leaves no check to run".to_string());
+        }
+        Ok(chosen)
+    }
+
+    /// How a record says what this run left out.
+    fn word(&self) -> String {
+        match self {
+            Part::Every => "every".to_string(),
+            Part::Only(names) => format!("only:{}", names.join(",")),
+            Part::Skip(names) => format!("skip:{}", names.join(",")),
+        }
+    }
+}
+
+fn run_part(tree: &Path, stop_at_red: bool, part: &Part) -> Result<Vec<CheckRun>> {
     let stopped = |name: &str| CheckRun {
         name: name.to_string(),
         ok: false,
@@ -419,7 +495,7 @@ fn run_checks(tree: &Path, stop_at_red: bool) -> Result<Vec<CheckRun>> {
         .transpose()?;
     fs::remove_file(passed_file(&state_dir(tree)?, commit.as_deref().unwrap_or_default())).ok();
     let mut runs = Vec::new();
-    let scripts = check_scripts(tree)?;
+    let scripts = part.choose(check_scripts(tree)?)?;
     for batch in scripts.chunk_by(|a, b| runs_beside_others(a) && runs_beside_others(b)) {
         if tree_hash(tree)? != at_start {
             println!("  {TREE_UNCHANGED} ... FAIL: what the last check built or ran changed the tree");
@@ -597,11 +673,15 @@ fn now() -> u64 {
 
 /// `file` is the commit for a gate, and `<commit>.check` for a check, which never overwrites one.
 fn write_record(state: &Path, file: &str, r: &Record) -> Result<()> {
+    fs::write(state.join("results").join(file), record_text(r)).map_err(|e| e.to_string())
+}
+
+fn record_text(r: &Record) -> String {
     let mut text = format!("commit={}\ntime={}\nok={}\ngate={}\n", r.commit, r.time, r.ok, r.gate);
     for (name, ok, secs) in &r.checks {
         text.push_str(&format!("check={name} {} {secs:.1}\n", if *ok { "ok" } else { "FAIL" }));
     }
-    fs::write(state.join("results").join(file), text).map_err(|e| e.to_string())
+    text
 }
 
 fn read_record(path: &Path) -> Option<Record> {
@@ -647,32 +727,49 @@ fn all_records(state: &Path) -> Vec<Record> {
 
 // ---- commands ----
 
-fn check_cmd() -> Result<bool> {
+fn check_cmd(args: &[String]) -> Result<bool> {
+    let part = Part::parse(args)?;
     let root = repo_root()?;
     let state = state_dir(&root)?;
     let commit = git(&root, &["rev-parse", "HEAD"])?;
     let dirty = !tree_is_commit(&root)?;
     println!(
-        "check {}{}",
+        "check {}{}{}",
         &commit[..12],
-        if dirty { " (with uncommitted changes)" } else { "" }
+        if dirty { " (with uncommitted changes)" } else { "" },
+        if matches!(part, Part::Every) {
+            String::new()
+        } else {
+            format!(" {}", part.word())
+        }
     );
-    let runs = run_checks(&root, false)?;
+    let runs = run_part(&root, false, &part)?;
     let ok = runs.iter().all(|r| r.ok);
-    if !dirty {
-        write_record(
-            &state,
-            &format!("{commit}.check"),
-            &Record {
-                commit: commit.clone(),
-                time: now(),
-                ok,
-                gate: false,
-                checks: runs.iter().map(|r| (r.name.clone(), r.ok, r.secs)).collect(),
-            },
-        )?;
+    let record = Record {
+        commit: commit.clone(),
+        time: now(),
+        ok,
+        gate: false,
+        checks: runs.iter().map(|r| (r.name.clone(), r.ok, r.secs)).collect(),
+    };
+    if matches!(part, Part::Every) {
+        if !dirty {
+            write_record(&state, &format!("{commit}.check"), &record)?;
+        }
+        println!("{}", if ok { "all checks pass" } else { "checks failed" });
+        return Ok(ok);
     }
-    println!("{}", if ok { "all checks pass" } else { "checks failed" });
+    // Part of the checks says nothing of the rest, so nothing here can read as a whole run's answer.
+    if !dirty {
+        let text = format!("{}part={}\n", record_text(&record), part.word());
+        let file = state.join("results").join(format!("{commit}.part"));
+        fs::write(file, text).map_err(|e| e.to_string())?;
+    }
+    println!(
+        "part of the checks, {}: {}. This is feedback, not the gate",
+        part.word(),
+        if ok { "none failed" } else { "some failed" }
+    );
     Ok(ok)
 }
 

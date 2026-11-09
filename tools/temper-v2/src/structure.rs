@@ -119,7 +119,34 @@ const MANIFEST_VARIABLES: &str = "CARGO_PKG_";
 
 // ---- the classification ----
 
-const MAY: [&str; 5] = ["http", "os", "runtime", "entry", "build"];
+const MAY: [&str; 6] = ["http", "os", "runtime", "entry", "build", ONE_UNSAFE_CALL];
+/// What `checks/crates.txt` says of the one crate that may hold one `unsafe` call (Sesh, decision 101's item 14: one small
+/// crate may use `unsafe` to load precompiled modules). `one_unsafe_call_cmd` holds it to that.
+const ONE_UNSAFE_CALL: &str = "one-unsafe-call";
+/// That crate's one source file, its name, and what it is held to: its code token by token and its manifest line by line.
+pub const ONE_UNSAFE_FILE: &str = "crates/temper-module-load/src/lib.rs";
+const ONE_UNSAFE_CRATE: &str = "temper-module-load";
+const ONE_UNSAFE_MANIFEST: &str = "crates/temper-module-load/Cargo.toml";
+const ONE_UNSAFE_PINNED_CODE: &str = "checks/one-unsafe-call/lib.tokens";
+const ONE_UNSAFE_PINNED_MANIFEST: &str = "checks/one-unsafe-call/Cargo.toml.lines";
+/// Where a Rust file of v2's own lives, and nowhere under these holds `unsafe` but that one file.
+const OWN_CODE: [&str; 3] = ["crates", "scenarios", "tools"];
+/// The crate whose source says which engine an artefact is for, with the manifests that pin that engine and the two locks.
+const ENGINE_PIN_FILE: &str = "crates/temper-wasm/src/lib.rs";
+const ENGINE_PIN_NAME: &str = "ENGINE_PIN";
+const ENGINE_MANIFESTS: [&str; 3] = [
+    "crates/temper-wasm/Cargo.toml",
+    "crates/temper-module-load/Cargo.toml",
+    "tools/module-compile/Cargo.toml",
+];
+const ROOT_LOCK: &str = "Cargo.lock";
+const COMPILER_LOCK: &str = "tools/module-compile/Cargo.lock";
+const COMPILER_MANIFEST: &str = "tools/module-compile/Cargo.toml";
+const APPROVED_PACKAGES: &str = "tools/temper-v2/src/outside-packages.txt";
+/// wasmtime's features that bring a compiler. A package has one set of features across the root workspace, so if any crate
+/// there turned one on, `temper-serve` would link the compiler too.
+const COMPILER_FEATURES: [&str; 2] = ["cranelift", "winch"];
+const THE_COMPILING_PROGRAM: &str = "temper-module-compile";
 
 struct Classes {
     crates: BTreeMap<String, (String, Vec<String>)>,
@@ -987,9 +1014,13 @@ pub fn no_escapes_cmd() -> Result<bool> {
         let path = member.dir.join("Cargo.toml");
         let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let entries = toml::entries(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        if !entries
-            .iter()
-            .any(|(key, value)| key == "lints.workspace" && value == "true")
+        // The one crate that may not, since the workspace's forbid can't be lowered for one call: `one-unsafe-call` holds
+        // its manifest to the workspace's list with that one line lowered to deny.
+        let is_the_one_call = classes.may(&member.name, ONE_UNSAFE_CALL);
+        if !is_the_one_call
+            && !entries
+                .iter()
+                .any(|(key, value)| key == "lints.workspace" && value == "true")
         {
             broken.push(format!("{} does not set [lints] workspace = true", member.name));
         }
@@ -1011,7 +1042,12 @@ pub fn no_escapes_cmd() -> Result<bool> {
         let compiled = reads.as_ref().ok().and_then(|r| r.get(&member.dir));
         broken.extend(compiled.map_or(Vec::new(), |r| reads_outside(&root, member, r)));
         for (file, scanned) in scans(&root, member, compiled) {
+            let mut one_expect_left = is_the_one_call;
             for escape in escapes(&scanned.tokens) {
+                // Its one call's own: `one-unsafe-call` says which, token by token, and a second is still an escape.
+                if std::mem::take(&mut one_expect_left) && escape == "lint suppression #[expect]" {
+                    continue;
+                }
                 broken.push(format!("{file}: {escape}"));
             }
             broken.extend(unreadable(&file, &scanned));
@@ -1027,6 +1063,229 @@ pub fn no_escapes_cmd() -> Result<bool> {
         return Err(error.clone());
     }
     verdict("no-escapes", &broken)
+}
+
+/// `checks/49-one-unsafe-call`: the one exception to the rule against `unsafe` is one call in one crate, and it stays that.
+pub fn one_unsafe_call_cmd() -> Result<bool> {
+    let root = repo_root()?;
+    let classes = Classes::load(&root)?;
+    let mut broken = Vec::new();
+    let allowed: Vec<&String> = classes
+        .crates
+        .keys()
+        .filter(|name| classes.may(name, ONE_UNSAFE_CALL))
+        .collect();
+    if allowed.len() != 1 || allowed.first().is_none_or(|name| *name != ONE_UNSAFE_CRATE) {
+        broken.push(format!(
+            "checks/crates.txt lets {allowed:?} hold an unsafe call, and only {ONE_UNSAFE_CRATE} may"
+        ));
+    }
+    broken.extend(unsafe_anywhere_else(&root));
+    broken.extend(the_one_crate_as_pinned(&root)?);
+    broken.extend(the_compiler_stays_apart(&root)?);
+    broken.extend(the_engine_is_pinned(&root)?);
+    verdict("one-unsafe-call", &broken)
+}
+
+fn read_here(root: &Path, file: &str) -> Result<String> {
+    fs::read_to_string(root.join(file)).map_err(|e| format!("{file}: {e}"))
+}
+
+/// `unsafe`, as a word of code, in any Rust file of v2's own: one, in the one file, and none anywhere else.
+fn unsafe_anywhere_else(root: &Path) -> Vec<String> {
+    let mut broken = Vec::new();
+    let mut in_the_one_file = 0_usize;
+    for dir in OWN_CODE {
+        let files = all_files(&root.join(dir), root);
+        for file in files.iter().filter(|file| file.extension().is_some_and(|e| e == "rs")) {
+            let shown = file.strip_prefix(root).unwrap_or(file).display().to_string();
+            let Ok(text) = fs::read_to_string(file) else {
+                broken.push(format!("{shown} does not read, so what it holds is not known"));
+                continue;
+            };
+            let times = scan(&text).tokens.iter().filter(|token| *token == "unsafe").count();
+            if shown == ONE_UNSAFE_FILE {
+                in_the_one_file = times;
+            } else if times > 0 {
+                broken.push(format!("{shown} holds unsafe, and only {ONE_UNSAFE_FILE} may"));
+            }
+        }
+    }
+    if in_the_one_file != 1 {
+        broken.push(format!(
+            "{ONE_UNSAFE_FILE} holds unsafe {in_the_one_file} times, and may hold it once"
+        ));
+    }
+    broken
+}
+
+/// The crate holds its manifest and one source file, each as pinned here: changing what it does means changing a file under
+/// `checks/`, which is a protected change.
+fn the_one_crate_as_pinned(root: &Path) -> Result<Vec<String>> {
+    let mut broken = Vec::new();
+    let dir = root.join(ONE_UNSAFE_MANIFEST.trim_end_matches("/Cargo.toml"));
+    for file in all_files(&dir, root) {
+        let shown = file.strip_prefix(root).unwrap_or(&file).display().to_string();
+        if shown != ONE_UNSAFE_FILE && shown != ONE_UNSAFE_MANIFEST {
+            broken.push(format!(
+                "{shown}: {ONE_UNSAFE_CRATE} holds its manifest and one source file, and no more"
+            ));
+        }
+    }
+    let code = scan(&read_here(root, ONE_UNSAFE_FILE)?).tokens.join(" ");
+    if code != read_here(root, ONE_UNSAFE_PINNED_CODE)?.trim() {
+        broken.push(format!(
+            "{ONE_UNSAFE_FILE} is not what {ONE_UNSAFE_PINNED_CODE} holds, so {ONE_UNSAFE_CRATE} has grown past its one call"
+        ));
+    }
+    let lines_of = |text: &str| -> Vec<String> {
+        let kept = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'));
+        kept.map(str::to_string).collect()
+    };
+    if lines_of(&read_here(root, ONE_UNSAFE_MANIFEST)?) != lines_of(&read_here(root, ONE_UNSAFE_PINNED_MANIFEST)?) {
+        broken.push(format!(
+            "{ONE_UNSAFE_MANIFEST} is not what {ONE_UNSAFE_PINNED_MANIFEST} holds: its lints, its dependencies or their features moved"
+        ));
+    }
+    // Its lints are the workspace's, with the one lowered from forbid to deny.
+    let ours =
+        toml::entries(&read_here(root, ONE_UNSAFE_MANIFEST)?).map_err(|e| format!("{ONE_UNSAFE_MANIFEST}: {e}"))?;
+    let workspace = toml::entries(&read_here(root, "Cargo.toml")?).map_err(|e| format!("Cargo.toml: {e}"))?;
+    let lints_of = |entries: &[(String, String)], prefix: &str| -> BTreeSet<(String, String)> {
+        let each = entries
+            .iter()
+            .filter_map(|(key, value)| Some((key.strip_prefix(prefix)?.to_string(), value.clone())));
+        each.collect()
+    };
+    let as_the_workspace = lints_of(&workspace, "workspace.lints.")
+        .into_iter()
+        .map(|(lint, level)| {
+            let level = if lint == "rust.unsafe_code" {
+                "deny".to_string()
+            } else {
+                level
+            };
+            (lint, level)
+        });
+    if lints_of(&ours, "lints.") != as_the_workspace.collect() {
+        broken.push(format!(
+            "{ONE_UNSAFE_MANIFEST}'s lints are not the workspace's with unsafe_code at deny"
+        ));
+    }
+    Ok(broken)
+}
+
+/// The packages a lock names, each with its version and where it is from.
+fn locked_packages(text: &str) -> Vec<(String, String, Option<String>)> {
+    let mut packages = Vec::new();
+    for block in text.split("[[package]]").skip(1) {
+        let field = |word: &str| {
+            let line = block
+                .lines()
+                .find_map(|line| line.strip_prefix(word)?.strip_prefix(" = "));
+            line.map(|value| value.trim_matches('"').to_string())
+        };
+        if let (Some(name), Some(version)) = (field("name"), field("version")) {
+            packages.push((name, version, field("source")));
+        }
+    }
+    packages
+}
+
+/// No crate of the root workspace turns a compiler on, so nothing there can bring one into what serve links, and the program
+/// that does link one takes only what the root's own list of outside packages allows. A lock can't say this: it lists what a
+/// weak feature might bring, which `wasmtime-cranelift?/component-model` does, and which nothing builds.
+fn the_compiler_stays_apart(root: &Path) -> Result<Vec<String>> {
+    let mut broken = Vec::new();
+    let metadata = cargo_metadata(root, &["--locked"])?;
+    let packages = metadata.get("packages").arr();
+    let id_of = |wanted: &str| packages.iter().find(|p| p.get("name").str() == Some(wanted));
+    let wasmtime = id_of("wasmtime").and_then(|package| package.get("id").str());
+    let nodes = metadata.get("resolve").get("nodes").arr();
+    let node = nodes.iter().find(|node| node.get("id").str() == wasmtime);
+    let Some(node) = node else {
+        return Err("the root workspace's graph holds no wasmtime, so this read nothing".to_string());
+    };
+    let on: Vec<&str> = node
+        .get("features")
+        .arr()
+        .iter()
+        .filter_map(|feature| feature.str())
+        .collect();
+    for feature in COMPILER_FEATURES {
+        if on.contains(&feature) {
+            broken.push(format!(
+                "a crate of the root workspace turns on wasmtime's {feature}, which then reaches temper-serve: only {COMPILER_MANIFEST} may"
+            ));
+        }
+    }
+    if id_of(THE_COMPILING_PROGRAM).is_some() {
+        broken.push(format!(
+            "{THE_COMPILING_PROGRAM} is in the root workspace's graph, and its features with it"
+        ));
+    }
+    let approved = read_here(root, APPROVED_PACKAGES)?;
+    let approved: BTreeSet<&str> = approved.lines().collect();
+    for (name, version, source) in locked_packages(&read_here(root, COMPILER_LOCK)?) {
+        let Some(source) = source else { continue };
+        if !approved.contains(format!("{name} {version} {source}").as_str()) {
+            broken.push(format!(
+                "{COMPILER_LOCK} holds {name} {version}, which {APPROVED_PACKAGES} has no line for"
+            ));
+        }
+    }
+    let manifest =
+        toml::entries(&read_here(root, COMPILER_MANIFEST)?).map_err(|e| format!("{COMPILER_MANIFEST}: {e}"))?;
+    if !manifest
+        .iter()
+        .any(|(key, value)| key == "lints.rust.unsafe_code" && value == "forbid")
+    {
+        broken.push(format!("{COMPILER_MANIFEST} does not forbid unsafe_code"));
+    }
+    Ok(broken)
+}
+
+/// One engine, named the same everywhere: both locks hold one version of wasmtime, each manifest pins exactly it, and the
+/// pin written into each artefact says it.
+fn the_engine_is_pinned(root: &Path) -> Result<Vec<String>> {
+    let mut broken = Vec::new();
+    let versions_in = |lock: &str| -> Result<BTreeSet<String>> {
+        let packages = locked_packages(&read_here(root, lock)?);
+        let wasmtime = packages.into_iter().filter(|(name, ..)| name == "wasmtime");
+        Ok(wasmtime.map(|(_, version, _)| version).collect())
+    };
+    let (in_root, in_compiler) = (versions_in(ROOT_LOCK)?, versions_in(COMPILER_LOCK)?);
+    if in_root.len() != 1 || in_root != in_compiler {
+        broken.push(format!(
+            "{ROOT_LOCK} locks wasmtime {in_root:?} and {COMPILER_LOCK} {in_compiler:?}, and they must be one version"
+        ));
+    }
+    let Some(version) = in_root.first() else {
+        return Ok(broken);
+    };
+    let pinned = format!("version = \"={version}\"");
+    for manifest in ENGINE_MANIFESTS {
+        if !read_here(root, manifest)?
+            .lines()
+            .any(|line| line.starts_with("wasmtime = ") && line.contains(&pinned))
+        {
+            broken.push(format!("{manifest} does not pin wasmtime with {pinned}"));
+        }
+    }
+    let source = scan(&read_here(root, ENGINE_PIN_FILE)?).tokens;
+    let named = source.iter().position(|token| token == ENGINE_PIN_NAME);
+    let literal = named
+        .and_then(|at| source.get(at..))
+        .and_then(|rest| rest.iter().find(|token| token.starts_with('"')));
+    if !literal.is_some_and(|text| text.contains(&format!("wasmtime {version}\""))) {
+        broken.push(format!(
+            "{ENGINE_PIN_FILE}'s {ENGINE_PIN_NAME} says {literal:?}, not wasmtime {version}"
+        ));
+    }
+    Ok(broken)
 }
 
 /// A kernel crate compiles only Rust files in its own directory, and reads no variable but what its

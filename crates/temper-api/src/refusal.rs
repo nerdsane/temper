@@ -195,6 +195,15 @@ pub fn of_control(reason: &ControlRefusal) -> ApiAnswer {
         ControlRefusal::NotAdmitted => refused(Status::Refused, "not_admitted"),
         ControlRefusal::NotCompiled => refused(Status::Refused, "not_compiled"),
         ControlRefusal::KeyConflict => refused(Status::Conflict, "key_conflict"),
+        ControlRefusal::NotAnOwner => refused(Status::NotAllowed, "not_an_owner"),
+        ControlRefusal::LastOwner => refused(Status::Refused, "last_owner"),
+        ControlRefusal::HasOwners => refused(Status::Refused, "has_owners"),
+        ControlRefusal::Erased => refused(Status::Refused, "erased"),
+        ControlRefusal::NoSuchGrant => refused(Status::NotFound, "no_such_grant"),
+        ControlRefusal::BadGrant => refused(Status::Refused, "bad_grant"),
+        ControlRefusal::NotThatContent => refused(Status::Conflict, "not_that_content"),
+        ControlRefusal::NoKey => refused(Status::Refused, "no_key"),
+        ControlRefusal::NotABundle => refused(Status::Refused, "not_a_bundle"),
         ControlRefusal::CouldNotRun { .. } => unavailable(),
     }
 }

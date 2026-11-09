@@ -34,6 +34,9 @@ pub struct RuleFacts {
     pub mentions: Vec<usize>,
     /// Those of them whose records the rule compares with each other.
     pub compares: Vec<usize>,
+    /// How many records of each type it names the rule takes to break, past what naming and comparing them holds: a
+    /// number it compares a count of them with. None says 0.
+    pub at_least: usize,
 }
 
 /// Where one input's values come from (S-VERIFY-04).
@@ -76,12 +79,35 @@ pub struct AppFacts<V> {
 
 /// A value the search can step around: the constant itself, one below it and one above it.
 pub trait InputValue: Clone + Ord + core::fmt::Debug {
+    /*@
+    /// What each of these gives, a function of what it reads, and `docs/TRUSTED-BASE.md` says why that is taken.
+    closed spec fn first_value() -> Self {
+        vstd::pervasive::arbitrary()
+    }
+
+    closed spec fn one_below(self) -> Option<Self> {
+        vstd::pervasive::arbitrary()
+    }
+
+    closed spec fn one_above(self) -> Option<Self> {
+        vstd::pervasive::arbitrary()
+    }
+
+    closed spec fn of_slot(slot: usize) -> Self {
+        vstd::pervasive::arbitrary()
+    }
+    @*/
+
     /// What to try when no guard or rule compares the input with anything.
-    fn first() -> Self;
-    fn minus_one(&self) -> Option<Self>;
-    fn plus_one(&self) -> Option<Self>;
+    fn first() -> Self /*@ named made @*/
+    /*@ ensures made == Self::first_value(), @*/;
+    fn minus_one(&self) -> Option<Self> /*@ named made @*/
+    /*@ ensures made == (*self).one_below(), @*/;
+    fn plus_one(&self) -> Option<Self> /*@ named made @*/
+    /*@ ensures made == (*self).one_above(), @*/;
     /// The id whose record is in this slot. Past the last slot, it is an id no record has.
-    fn id(slot: usize) -> Self;
+    fn id(slot: usize) -> Self /*@ named made @*/
+    /*@ ensures made == Self::of_slot(slot), @*/;
 }
 
 /*@ } @*/
@@ -133,19 +159,47 @@ pub struct Instance<V> {
 
 /*@ } @*/
 
-impl<V> Instance<V> {
-    /// The slots of one type, none if this instance has no record of it.
-    pub fn slots_of(&self, record_type: usize) -> core::ops::Range<usize> {
-        let found = self.records.iter().find(|records| records.record_type == record_type);
-        found.map_or(0..0, |records| {
-            records.first_slot..records.first_slot.saturating_add(records.count)
-        })
-    }
-}
-
 /*@ verus! { @*/
 
+/*@
+/// The first of these of this type gives these slots, or none does and there are none.
+pub open spec fn slots_are(records: Seq<RecordSlots>, record_type: usize, first: usize, past: usize) -> bool {
+    ||| exists|at: int| {
+        &&& 0 <= at < records.len()
+        &&& (#[trigger] records[at]).record_type == record_type
+        &&& forall|before: int| 0 <= before < at ==> (#[trigger] records[before]).record_type != record_type
+        &&& first == records[at].first_slot
+        &&& past as int == if records[at].first_slot + records[at].count > usize::MAX { usize::MAX as int } else { records[at].first_slot + records[at].count }
+    }
+    ||| first == 0 && past == 0 && forall|at: int| 0 <= at < records.len() ==> (#[trigger] records[at]).record_type != record_type
+}
+@*/
+
 impl<V> Instance<V> {
+    /// The slots of one type, none if this instance has no record of it.
+    pub fn slots_of(&self, record_type: usize) -> core::ops::Range<usize> /*@ named slots @*/
+    /*@ ensures slots_are(self.records@, record_type, slots.start, slots.end), @*/ {
+        for records in /*@ it: @*/ self.records.iter()
+        /*@
+            invariant
+                forall|before: int| 0 <= before < it.index@ ==> (#[trigger] self.records@[before]).record_type != record_type,
+        @*/
+        {
+            /*@ proof { assert(self.records@[it.index@ as int] == *records); } @*/
+            if records.record_type == record_type {
+                let slots = records.first_slot..records.first_slot.saturating_add(records.count);
+                /*@
+                proof {
+                    let at = it.index@ as int;
+                    assert(self.records@[at].record_type == record_type);
+                }
+                @*/
+                return slots;
+            }
+        }
+        0..0
+    }
+
     /// How many record slots there are, of every type.
     pub fn slot_count(&self) -> usize {
         let mut total = 0_usize;
@@ -245,20 +299,167 @@ impl Renaming {
 
 /*@ } @*/
 
+/*@ verus! { @*/
+
+/*@
+/// Each of these slots goes to one of them, and no two to one.
+pub open spec fn are_a_renaming(forward: Seq<usize>) -> bool {
+    &&& forall|slot: int| 0 <= slot < forward.len() ==> #[trigger] forward[slot] < forward.len()
+    &&& forall|one: int, two: int| 0 <= one < two < forward.len() ==> forward[one] != forward[two]
+}
+
+/// Each of these slots goes to itself.
+pub open spec fn are_their_own(forward: Seq<usize>) -> bool {
+    forall|slot: int| 0 <= slot < forward.len() ==> #[trigger] forward[slot] == slot
+}
+@*/
+
 impl Renaming {
+    /*@
+    /// Where each slot goes.
+    pub closed spec fn sends(&self) -> Seq<usize> {
+        self.forward@
+    }
+    @*/
+
     /// The renaming that sends each slot `i` to `forward[i]`, if that is one.
-    pub fn sending(forward: Vec<usize>) -> Option<Self> {
-        let mut back: Vec<Option<usize>> = forward.iter().map(|_| None).collect();
-        for (slot, target) in forward.iter().enumerate() {
-            let place = back.get_mut(*target)?;
-            if place.replace(slot).is_some() {
+    pub fn sending(forward: Vec<usize>) -> Option<Self> /*@ named made @*/
+    /*@
+        ensures
+            made matches Some(renaming) ==> renaming.sends() == forward@ && are_a_renaming(forward@),
+            are_their_own(forward@) ==> (made matches Some(renaming) && renaming.renames_nothing(forward@.len() as nat)),
+    @*/ {
+        let length = forward.len();
+        let mut comes: Vec<usize> = Vec::new();
+        let mut target: usize = 0;
+        while target < length
+        /*@
+            invariant
+                length == forward@.len(),
+                target <= length,
+                comes@.len() == target,
+                forall|one: int| 0 <= one < target ==> forward@[#[trigger] comes@[one] as int] == one && comes@[one] < length,
+                forall|one: int, slot: int| 0 <= one < target && 0 <= slot < length && forward@[slot] == one ==> comes@[one] == slot,
+                are_their_own(forward@) ==> forall|one: int| 0 <= one < target ==> #[trigger] comes@[one] == one,
+            decreases length - target,
+        @*/
+        {
+            /*@ let ghost held = comes@; @*/
+            let slot = Self::the_one_sent_to(forward.as_slice(), target)?;
+            comes.push(slot);
+            /*@
+            proof {
+                assert forall|one: int| 0 <= one < target + 1 implies forward@[#[trigger] comes@[one] as int] == one && comes@[one] < length by {
+                    if one < target {
+                        assert(comes@[one] == held[one]);
+                    }
+                }
+                assert forall|one: int, other: int| 0 <= one < target + 1 && 0 <= other < length && forward@[other] == one implies comes@[one] == other by {
+                    if one < target {
+                        assert(comes@[one] == held[one]);
+                    }
+                }
+                if are_their_own(forward@) {
+                    assert forall|one: int| 0 <= one < target + 1 implies #[trigger] comes@[one] == one by {
+                        if one < target {
+                            assert(comes@[one] == held[one]);
+                        } else {
+                            assert(forward@[comes@[one] as int] == one);
+                            assert(forward@[comes@[one] as int] == comes@[one]);
+                        }
+                    }
+                }
+            }
+            @*/
+            target = target.saturating_add(1);
+        }
+        let mut slot: usize = 0;
+        while slot < length
+        /*@
+            invariant
+                length == forward@.len(),
+                slot <= length,
+                forall|one: int| 0 <= one < slot ==> #[trigger] forward@[one] < length,
+                comes@.len() == length,
+                forall|one: int, other: int| 0 <= one < length && 0 <= other < length && forward@[other] == one ==> comes@[one] == other,
+            decreases length - slot,
+        @*/
+        {
+            let place = match forward.get(slot) {
+                Some(place) => *place,
+                None => length,
+            };
+            /*@ proof { assert(forward@[slot as int] == place); } @*/
+            if place >= length {
+                /*@ proof { if are_their_own(forward@) { assert(forward@[slot as int] == slot); } } @*/
                 return None;
             }
+            slot = slot.saturating_add(1);
         }
-        let back: Option<Vec<usize>> = back.into_iter().collect();
-        Some(Self { forward, back: back? })
+        /*@
+        proof {
+            assert forall|one: int, two: int| 0 <= one < two < forward@.len() implies forward@[one] != forward@[two] by {
+                if forward@[one] == forward@[two] {
+                    let place = forward@[one] as int;
+                    assert(forward@[one] < length);
+                    assert(comes@[place] == one);
+                    assert(comes@[place] == two);
+                }
+            }
+        }
+        @*/
+        Some(Self { forward, back: comes })
+    }
+
+    /// The one slot that goes to this target, if just one does.
+    fn the_one_sent_to(forward: &[usize], target: usize) -> Option<usize> /*@ named found @*/
+    /*@
+        ensures
+            found matches Some(slot) ==> {
+                &&& slot < forward@.len()
+                &&& forward@[slot as int] == target
+                &&& forall|other: int| 0 <= other < forward@.len() && forward@[other] == target ==> other == slot
+            },
+            are_their_own(forward@) && target < forward@.len() ==> found is Some,
+    @*/ {
+        let mut found: Option<usize> = None;
+        let mut slot: usize = 0;
+        while slot < forward.len()
+        /*@
+            invariant
+                slot <= forward@.len(),
+                match found {
+                    Some(one) => one < slot && forward@[one as int] == target
+                        && forall|other: int| 0 <= other < slot && forward@[other] == target ==> other == one,
+                    None => forall|other: int| 0 <= other < slot ==> #[trigger] forward@[other] != target,
+                },
+            decreases forward@.len() - slot,
+        @*/
+        {
+            if let Some(place) = forward.get(slot) {
+                /*@ proof { assert(forward@[slot as int] == *place); } @*/
+                if *place == target {
+                    if found.is_some() {
+                        /*@ proof { if are_their_own(forward@) { let one = found->0; assert(forward@[one as int] == one); assert(forward@[slot as int] == slot); } } @*/
+                        return None;
+                    }
+                    found = Some(slot);
+                }
+            }
+            slot = slot.saturating_add(1);
+        }
+        /*@
+        proof {
+            if are_their_own(forward@) && target < forward@.len() {
+                assert(forward@[target as int] == target);
+            }
+        }
+        @*/
+        found
     }
 }
+
+/*@ } @*/
 
 /*@ verus! { @*/
 
