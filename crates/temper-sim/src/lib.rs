@@ -1097,6 +1097,14 @@ impl<M: MakesMachine> Sim<M> {
         self.send(from, actor, body, scenario)
     }
 
+    /// The bucket's copy of this actor's files rots where it lies, so no restore of it can read them, and its owner
+    /// record stays. Says how many files did.
+    pub fn rot_stored_files(&mut self, actor: &str) -> usize {
+        let rotted = self.cluster.rot_stored_files(&runtime_name(actor));
+        self.trace.absorb(&("rot_stored_files", actor, rotted));
+        rotted
+    }
+
     /// What the operator's configuration names from now on, for the nodes that boot after this.
     pub fn configure_operator(&mut self, operator: OperatorConfig) {
         self.options.operator = operator;

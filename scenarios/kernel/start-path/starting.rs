@@ -2,8 +2,7 @@
 //! log, how a caller asks either, and what each node says of each actor's start.
 //!
 //! An order is an actor of its own. `Open` makes one and `Hold` makes one with a timer armed, `Note` adds a commit
-//! to its log, `Say` keeps a text on it, and `Picky` is a first move whose guard never holds, so the step refuses it
-//! on the blank record.
+//! to its log, and `Picky` is a first move whose guard never holds, so the step refuses it on the blank record.
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::App;
@@ -14,7 +13,7 @@ use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
-use temper_ir::schema::{InputKey, InputSchema, InputSource};
+use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveRequest, MoveTable, Serving};
 use temper_kernel::log::LOG_PREFIX;
@@ -70,14 +69,6 @@ fn field_of(called: &str, ty: Type) -> Field {
     }
 }
 
-/// What `Say` keeps, which reads as empty before it has said anything.
-fn said_field() -> Field {
-    Field {
-        initial: Some(Value::Text(String::new())),
-        ..field_of("said", Type::Text)
-    }
-}
-
 fn to_status(variant: &str) -> Vec<Effect> {
     vec![Effect::Set {
         on: Target::This,
@@ -116,24 +107,10 @@ pub fn app() -> App {
         condition: Expr::Literal(Value::Bool(false)),
         sentence: Sentence("this first move never goes through".to_owned()),
     }];
-    let keeps_the_text = vec![Effect::Set {
-        on: Target::This,
-        field: name("said"),
-        value: Expr::Input(name("text")),
-    }];
-    let mut say = action("Say", any(), keeps_the_text, vec![]);
-    say.input = InputSchema {
-        keys: vec![InputKey {
-            name: name("text"),
-            ty: Type::Text,
-            source: InputSource::Caller,
-        }],
-    };
     let actions = vec![
         action("Open", Sources::Absent, to_status("Open"), vec![]),
         action("Hold", Sources::Absent, to_status("Held"), vec![arm_expiry]),
         action("Note", any(), vec![], vec![]),
-        say,
         action(
             "Expire",
             Sources::Statuses([name("Held")].into_iter().collect()),
@@ -155,7 +132,7 @@ pub fn app() -> App {
     App {
         records: vec![Record {
             name: name("Order"),
-            fields: vec![field_of("status", statuses), said_field()],
+            fields: vec![field_of("status", statuses)],
             status: name("status"),
             status_sentences: BTreeMap::new(),
             superstates: vec![],
@@ -222,20 +199,6 @@ pub fn move_of(called: &str, order: &str, key: &str) -> Vec<u8> {
         action: name(called),
         record: OpaqueId::new(order.to_owned()),
         input: vec![],
-        principal: the_agent(),
-        key: key.to_owned(),
-        trace_context: vec![],
-        platform_positions: vec![],
-    };
-    request.to_bytes().expect("a request of this app has a form")
-}
-
-/// `Say`, of this text, on this order, under this key.
-pub fn say_of(text: &str, order: &str, key: &str) -> Vec<u8> {
-    let request = MoveRequest {
-        action: name("Say"),
-        record: OpaqueId::new(order.to_owned()),
-        input: vec![("text".to_owned(), Value::Text(text.to_owned()))],
         principal: the_agent(),
         key: key.to_owned(),
         trace_context: vec![],
@@ -530,15 +493,6 @@ impl<M: MakesMachine> Run<M> {
         match ended.write_outcome() {
             Some(WriteOutcome::Committed { receipt }) => Ok(receipt.position),
             other => self.fail(format!("{action} on {order} from node {from} was told {other:?}")),
-        }
-    }
-
-    /// A move a script needs committed, already in its form.
-    pub fn committed_body(&mut self, from: u64, order: &str, body: &[u8]) -> Result<u64, Failure> {
-        let ended = self.ask(from, order, body)?;
-        match ended.write_outcome() {
-            Some(WriteOutcome::Committed { receipt }) => Ok(receipt.position),
-            other => self.fail(format!("a move on {order} from node {from} was told {other:?}")),
         }
     }
 

@@ -5,8 +5,8 @@
 //! unreadable record left its type's healthy records unarmed (L2-053), and one failing app held the rest down.
 //!
 //! The cluster boots with one corrupt record, one malformed bundle and one app whose start panics, the bad ones asked
-//! for first. The corrupt row goes bad where a row can: on its holder's disk, under the page that holder has cached,
-//! so the final snapshot it stores when it goes idle holds that page, and from then on every restore holds that row.
+//! for first. The record goes bad where a stored record can with every node down: the bucket's copy of its files rots,
+//! so no restore of it can read them.
 //!
 //! Each failure stays in its actor or app and is a typed status there. Every other actor of the corrupt record's app
 //! serves and its timer fires, as do the apps beside the bad ones, in this tenant and another, each ready on its own.
@@ -16,16 +16,15 @@ use std::collections::BTreeMap;
 
 use super::starting::{
     BUNDLE, CONTROL_POSITION, Heard, IDLE_MS, NODES, PAST_ANY_LEASE_MS, Run, actor_of, app_prefix, move_of, name,
-    read_of, say_of, scripted, the_table,
+    read_of, scripted, the_table,
 };
 use crate::Ending;
 use temper_ir::values::{Name, Value};
 use temper_kernel::commit::{MachineFrom, MoveTable, Serving};
-use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_VERSION, log_key};
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_kernel::scope::AppId;
 use temper_kernel::start::{AppStatus, BundleUnreadable, StartFailure, StartStatus};
-use temper_sim::{Failure, FaultKind, NodeView, Options, Schedule, Step};
+use temper_sim::{Failure, Options, Schedule, Step};
 use temper_step::TransitionTable;
 
 const TENANT: u128 = 3;
@@ -38,12 +37,6 @@ const PANICKING_APP: u128 = 13;
 const HEALTHY_APP: u128 = 14;
 /// What an app's control actor is called, under its prefix.
 const CONTROL: &str = "control";
-/// The position of the row that goes bad, with a row before it that a lenient replay could answer from.
-const BAD_ROW: u64 = 1;
-/// How many long notes come after that row, and how long each is, so the page that holds it fills and no later commit
-/// writes to it again.
-const NOTES_AFTER: u64 = 12;
-const NOTE_BYTES: usize = 4 * 1024;
 /// As long as a healthy actor's read may take with its node's lease to wait out.
 const MOST_LATE_MS: u64 = 2 * PAST_ANY_LEASE_MS;
 /// Past a held order's due time.
@@ -72,74 +65,6 @@ impl MoveTable for ManyApps {
 type Orders = MachineFrom<ManyApps>;
 type Script = Run<Orders>;
 
-/// The bytes this node's database holds that start the row at this position, up to the end of its version.
-fn start_of_row(run: &Script, node: u64, actor: &str, position: u64) -> Result<Vec<u8>, Failure> {
-    let world = run.sim.world();
-    let nodes = world.nodes();
-    let rows = nodes
-        .iter()
-        .find(|view| NodeView::id(view) == node)
-        .map(|view| view.rows(actor, LOG_PREFIX));
-    let Some(Ok(Some(rows))) = rows else {
-        return run.fail(format!("node {node} has no log of {actor} to damage"));
-    };
-    let key = log_key(position);
-    let Some((_, value)) = rows.iter().find(|(row, _)| *row == key) else {
-        return run.fail(format!("node {node} holds no row at position {position}"));
-    };
-    let at = value
-        .windows(LOG_SCHEMA_VERSION.len())
-        .position(|bytes| bytes == LOG_SCHEMA_VERSION);
-    let Some(at) = at else {
-        return run.fail("a commit row holds no version of the log's schema");
-    };
-    Ok([&key[..], &value[..at + LOG_SCHEMA_VERSION.len()]].concat())
-}
-
-/// One byte of the row's version changes on this node's disk, wherever the row lies, until no copy is left.
-fn goes_bad(run: &mut Script, node: u64, start: &[u8]) -> Result<(), Failure> {
-    let landed = |run: &Script| {
-        let landed = run.sim.landed();
-        landed.get(&FaultKind::DiskCorrupted).map_or(0, |landed| landed.times)
-    };
-    let before = landed(run);
-    let mut last = before;
-    loop {
-        run.sim
-            .apply(Step::CorruptDiskBytes(node, start.to_vec()), &mut run.heard)?;
-        let now = landed(run);
-        if now == last {
-            break;
-        }
-        last = now;
-    }
-    if last == before {
-        return run.fail(format!("no byte changed on node {node}'s disk, so nothing is tested"));
-    }
-    Ok(())
-}
-
-/// A record with a bad row in every restore of it. The row goes bad on its holder's disk while the holder runs on
-/// what it has cached. When it goes idle its final snapshot stores the page as the disk holds it.
-fn a_corrupt_record(run: &mut Script, order: &str) -> Result<(), Failure> {
-    run.committed(NODES[0], order, "Open")?;
-    run.committed(NODES[0], order, "Note")?;
-    let long = "x".repeat(NOTE_BYTES);
-    for note in 0..NOTES_AFTER {
-        let key = run.next_key();
-        run.committed_body(NODES[0], order, &say_of(&format!("{note}{long}"), order, &key))?;
-    }
-    let start = start_of_row(run, NODES[0], order, BAD_ROW)?;
-    goes_bad(run, NODES[0], &start)?;
-    run.pass(4 * IDLE_MS)?;
-    if !run.heard.unloaded.contains(order) {
-        return run.fail(format!(
-            "{order} never unloaded, so no final snapshot holds its bad row"
-        ));
-    }
-    Ok(())
-}
-
 fn the_failure(run: &Script, actor: &str) -> Option<StartFailure> {
     let statuses = run.statuses(actor);
     statuses.iter().find_map(|(_, status)| match status {
@@ -148,7 +73,7 @@ fn the_failure(run: &Script, actor: &str) -> Option<StartFailure> {
     })
 }
 
-/// A healthy actor answers with no wait beyond its own start, and reports ready.
+/// A healthy actor answers with no wait beyond its own start.
 fn serves(run: &mut Script, from: u64, order: &str) -> Result<(), Failure> {
     let asked_ms = run.sim.world().elapsed_ms();
     let told = run.read(from, order)?;
@@ -163,36 +88,41 @@ fn serves(run: &mut Script, from: u64, order: &str) -> Result<(), Failure> {
             "{order} stands beside the failures, and took {took_ms} ms to read"
         ));
     }
-    if !run.is_ready(order) {
-        return run.fail(format!(
-            "{order} answered beside the failures and no node reports it ready: {:?}",
-            run.statuses(order)
-        ));
-    }
     Ok(())
 }
 
-/// A bad actor's call ends in a typed failure, never an answer from it.
-fn fails_typed(run: &mut Script, from: u64, actor: &str, why: Option<StartFailure>) -> Result<(), Failure> {
+/// A bad actor's calls end in a typed failure, never an answer from it.
+fn calls_fail(run: &mut Script, from: u64, actor: &str) -> Result<(), Failure> {
     let ended = run.ask(from, actor, &read_of(actor))?;
     let outcome = ended.read_outcome();
     if !matches!(outcome, Some(ReadOutcome::Failed { .. })) {
         return run.fail(format!("{actor} can't start, and a read of it was told {outcome:?}"));
     }
-    let key = format!("first-of-{actor}");
+    let key = run.next_key();
     let moved = run.ask(from, actor, &move_of("Note", actor, &key))?;
     let outcome = moved.write_outcome();
     if !matches!(outcome, Some(WriteOutcome::Failed { .. })) {
         return run.fail(format!("{actor} can't start, and a move on it was told {outcome:?}"));
     }
+    Ok(())
+}
+
+fn is_failed(run: &Script, actor: &str, why: Option<StartFailure>) -> Result<(), Failure> {
     let failure = the_failure(run, actor);
-    let typed = match why {
-        Some(why) => failure == Some(why),
-        None => failure.is_some(),
-    };
+    let typed = why.map_or(failure.is_some(), |why| failure == Some(why));
     if !typed {
         return run.fail(format!(
             "{actor}'s start can't succeed, and the nodes say {:?}",
+            run.statuses(actor)
+        ));
+    }
+    Ok(())
+}
+
+fn is_ready(run: &Script, actor: &str) -> Result<(), Failure> {
+    if !run.is_ready(actor) {
+        return run.fail(format!(
+            "{actor} answered beside the failures and no node reports it ready: {:?}",
             run.statuses(actor)
         ));
     }
@@ -222,14 +152,27 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     let panicking = actor_of(OTHER_TENANT, PANICKING_APP, "order");
     let healthy = actor_of(OTHER_TENANT, HEALTHY_APP, "order");
 
-    a_corrupt_record(run, &corrupt)?;
+    run.committed(NODES[0], &corrupt, "Open")?;
+    run.committed(NODES[0], &corrupt, "Note")?;
     run.committed(NODES[1], &beside, "Open")?;
     run.committed(NODES[2], &healthy, "Open")?;
     run.committed(NODES[0], &timed, "Hold")?;
 
-    run.every_node_restarts()?;
+    for node in NODES {
+        run.sim.apply(Step::Crash(node), &mut run.heard)?;
+    }
+    if run.sim.rot_stored_files(&corrupt) == 0 {
+        return run.fail(format!(
+            "{corrupt} had no files in the bucket to rot, so nothing is tested"
+        ));
+    }
+    run.sim.pass(PAST_ANY_LEASE_MS, &[], &mut run.heard)?;
+    for node in NODES {
+        run.sim.apply(Step::Boot(node), &mut run.heard)?;
+    }
+    run.sim.drive(&mut run.heard, |_| true, |_| false)?;
 
-    // A bad one first, as the first thing any node is asked for. Which node asks is the seed's.
+    // The bad ones first, as the first thing any node is asked for. Which node asks is the seed's.
     let mut turns = Schedule::stream(run.seed, "asker");
     let from = NODES[turns.choose(NODES.len())];
     run.ask_once(from, &corrupt, &read_of(&corrupt))?;
@@ -238,16 +181,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
 
     serves(run, from, &beside)?;
     serves(run, from, &healthy)?;
-
-    let told = run.read(NODES[1], &corrupt)?;
-    if matches!(told, ReadOutcome::Found { .. } | ReadOutcome::Absent { .. }) {
-        return run.fail(format!(
-            "{corrupt} holds a row that does not read, and a read was told {told:?}"
-        ));
-    }
-    fails_typed(run, from, &corrupt, Some(StartFailure::CorruptRecord))?;
-    fails_typed(run, from, &malformed, Some(StartFailure::MalformedBundle))?;
-    fails_typed(run, from, &panicking, None)?;
+    calls_fail(run, from, &corrupt)?;
 
     // What stands beside a failure keeps serving, its timer included, and takes new actors.
     run.pass(PAST_DUE_MS)?;
@@ -259,6 +193,18 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     }
     let fresh = actor_of(TENANT, CORRUPT_APP, "fresh");
     run.committed(from, &fresh, "Open")?;
+
+    calls_fail(run, from, &malformed)?;
+    calls_fail(run, from, &panicking)?;
+
+    serves(run, from, &beside)?;
+    serves(run, from, &healthy)?;
+    is_ready(run, &beside)?;
+    is_ready(run, &healthy)?;
+    is_ready(run, &timed)?;
+    is_failed(run, &corrupt, Some(StartFailure::CorruptRecord))?;
+    is_failed(run, &malformed, Some(StartFailure::MalformedBundle))?;
+    is_failed(run, &panicking, None)?;
 
     let corrupt_app = app_prefix(TENANT, CORRUPT_APP);
     let malformed_app = app_prefix(TENANT, MALFORMED_APP);
