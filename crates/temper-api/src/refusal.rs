@@ -203,6 +203,7 @@ pub fn of_control(reason: &ControlRefusal) -> ApiAnswer {
         ControlRefusal::BadGrant => refused(Status::Refused, "bad_grant"),
         ControlRefusal::NotThatContent => refused(Status::Conflict, "not_that_content"),
         ControlRefusal::NoKey => refused(Status::Refused, "no_key"),
+        ControlRefusal::NotABundle => refused(Status::Refused, "not_a_bundle"),
         ControlRefusal::CouldNotRun { .. } => unavailable(),
     }
 }

@@ -22,6 +22,7 @@ pub mod control;
 pub mod dedup;
 pub mod deploy;
 pub mod effects;
+mod facts;
 pub mod grants;
 pub mod history;
 pub mod journal;
@@ -30,6 +31,7 @@ pub mod log;
 pub mod module_call;
 pub mod outcome;
 pub mod outside;
+pub mod overdue;
 pub mod platform;
 pub mod policy;
 mod presentation;
@@ -115,6 +117,13 @@ pub trait ActorMachine {
     /// Told, before it starts, what its node was started with for this actor's app, if anything. Most machines were
     /// made knowing what they serve, and have no use for it.
     fn serves(&mut self, _bundle: Option<&served::HeldBundle>) {}
+    /// Told, before it starts, how its node keeps this actor's overdue timers to a pace (B-10). A machine that says
+    /// nothing of it in [`Self::overdue_pace`] runs each as soon as it can.
+    fn keeps_overdue_to(&mut self, _pace: overdue::OverduePace) {}
+    /// What it was told, which its host says to the runtime as it starts.
+    fn overdue_pace(&self) -> Option<&overdue::OverduePace> {
+        None
+    }
     /// Told, before it starts, what makes the door its moves pass through (S-AUTH-04). A machine that runs no app's
     /// moves has no use for one, and one that wraps another hands this on to it, or none of its moves commit.
     fn answers_through(&mut self, _doors: &impl MakesDoors, _running: &RunningScope) {}
@@ -143,8 +152,14 @@ pub trait ActorMachine {
         StartRead::default()
     }
     /// What a request is told on an actor with no files, with no claim, activation or snapshot (S-CLUSTER-02), or
-    /// `None` if it goes to the actor. A machine that says nothing has every request go there.
-    fn told_on_nothing(&mut self, _request: &[u8], _now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+    /// `None` if it goes to the actor. A machine that says nothing has every request go there. `running` is the scope
+    /// a door minted of that actor's name, as [`Self::recovered`] is given its own.
+    fn told_on_nothing(
+        &mut self,
+        _running: Option<&RunningScope>,
+        _request: &[u8],
+        _now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, MachineError> {
         Ok(None)
     }
     /// Run one request, and return the reply.

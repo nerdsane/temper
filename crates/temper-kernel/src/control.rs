@@ -37,10 +37,11 @@ use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 
 use crate::admitted::{Load, decide_load};
 use crate::commit::{
-    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_control_move, commit_time_after,
+    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after,
     commits_of_the_tail, every_commit, kernel_request, platform_principal, read_that_did_not_answer,
 };
 use crate::dedup::{fingerprint, params_digest};
+use crate::facts::{BundleHash, Fact, GrantGives, GrantRow, Parent, RefusedWhy};
 use crate::log::{
     Reader, put_count, put_text, read_grantable, read_optional, read_value, write_grantable, write_optional,
     write_value,
@@ -393,6 +394,8 @@ pub enum ControlRefusal {
     NoKey,
     /// That key already names another move on this actor: of another kind, by another caller or of something else.
     KeyConflict,
+    /// What it names as a bundle or a parent is no bundle's hash.
+    NotABundle,
     /// The machine could not do this.
     CouldNotRun { why: String },
 }
@@ -439,6 +442,7 @@ impl ControlRefusal {
             Self::NotThatContent => out.push(b't'),
             Self::NoKey => out.push(b'y'),
             Self::KeyConflict => out.push(b'k'),
+            Self::NotABundle => out.push(b'h'),
             Self::CouldNotRun { why } => {
                 out.push(b'x');
                 put_text(why, out)?;
@@ -462,6 +466,7 @@ impl ControlRefusal {
             b't' => Self::NotThatContent,
             b'y' => Self::NoKey,
             b'k' => Self::KeyConflict,
+            b'h' => Self::NotABundle,
             b'x' => Self::CouldNotRun { why: reader.text()? },
             _ => {
                 return Err(InputError::Malformed {
@@ -621,48 +626,48 @@ pub struct PointerMove {
 }
 
 /// What holds a proposal in the log, one row for it and one for its end.
-const PROPOSAL: &str = "Proposal";
+pub(crate) const PROPOSAL: &str = "Proposal";
 /// What holds a move of the pointer in the log.
-const POINTER: &str = "Pointer";
+pub(crate) const POINTER: &str = "Pointer";
 const PROPOSE: &str = "Propose";
 const END_ADMISSION: &str = "EndAdmission";
 const DEPLOY: &str = "Deploy";
-const BUNDLE: &str = "bundle";
-const PARENT: &str = "parent";
-const HOLDER_EPOCH: &str = "holder_epoch";
-const REFUSED_WHY: &str = "refused_why";
-const ADMITTED: &str = "admitted";
+pub(crate) const BUNDLE: &str = "bundle";
+pub(crate) const PARENT: &str = "parent";
+pub(crate) const HOLDER_EPOCH: &str = "holder_epoch";
+pub(crate) const REFUSED_WHY: &str = "refused_why";
+pub(crate) const ADMITTED: &str = "admitted";
 /// What holds a grant given or taken in the log, an erased person, and a diff an owner accepted.
-const GRANT: &str = "Grant";
-const ERASED: &str = "Erased";
-const ACCEPTED: &str = "AcceptedDiff";
+pub(crate) const GRANT: &str = "Grant";
+pub(crate) const ERASED: &str = "Erased";
+pub(crate) const ACCEPTED: &str = "AcceptedDiff";
 const RECORD_OWNER: &str = "RecordOwner";
 const OWNER_ERASED: &str = "OwnerErased";
 const GIVE: &str = "Give";
 const TAKE: &str = "Take";
 const ACCEPT_DIFF: &str = "AcceptDiff";
-const HOLDER: &str = "holder";
-const SCOPE: &str = "scope";
-const EXPIRY: &str = "expiry";
-const USES: &str = "budget";
-const TAKEN: &str = "taken";
-const PERSON: &str = "person";
-const OF_PROPOSAL: &str = "proposal";
-const CONTENT: &str = "content";
+pub(crate) const HOLDER: &str = "holder";
+pub(crate) const SCOPE: &str = "scope";
+pub(crate) const EXPIRY: &str = "expiry";
+pub(crate) const USES: &str = "budget";
+pub(crate) const TAKEN: &str = "taken";
+pub(crate) const PERSON: &str = "person";
+pub(crate) const OF_PROPOSAL: &str = "proposal";
+pub(crate) const CONTENT: &str = "content";
 /// What a grant gives, as a row holds it: the one of these it has.
-const GROUP: &str = "group";
-const ROLE: &str = "role";
-const CLASS: &str = "class";
-const KEY_OF_MODULE: &str = "key_of_module";
-const KEY_FOR_DESTINATION: &str = "key_for_destination";
-const OWNERSHIP: &str = "ownership";
-const APPROVER: &str = "approver";
+pub(crate) const GROUP: &str = "group";
+pub(crate) const ROLE: &str = "role";
+pub(crate) const CLASS: &str = "class";
+pub(crate) const KEY_OF_MODULE: &str = "key_of_module";
+pub(crate) const KEY_FOR_DESTINATION: &str = "key_for_destination";
+pub(crate) const OWNERSHIP: &str = "ownership";
+pub(crate) const APPROVER: &str = "approver";
 /// What holds a pending decision in the log.
-const PENDING_DECISION: &str = "PendingDecision";
+pub(crate) const PENDING_DECISION: &str = "PendingDecision";
 const ASK_DECISION: &str = "AskDecision";
-const ASKED_MOVE: &str = "asked_move";
-const ASKED_READ: &str = "asked_read";
-const ASKED_OF: &str = "asked_of";
+pub(crate) const ASKED_MOVE: &str = "asked_move";
+pub(crate) const ASKED_READ: &str = "asked_read";
+pub(crate) const ASKED_OF: &str = "asked_of";
 
 fn name(text: &str) -> Result<Name, MachineError> {
     Ok(Name::parse(text)?)
@@ -765,31 +770,6 @@ impl Grant {
     }
 }
 
-/// Writes into a grant's row what it gives.
-fn write_gives(gives: &Grantable, fields: &mut BTreeMap<Name, Value>) -> Result<(), MachineError> {
-    let mut named = |word: &str, text: &Name| -> Result<(), MachineError> {
-        fields.insert(name(word)?, Value::Text(text.as_str().into()));
-        Ok(())
-    };
-    match gives {
-        Grantable::Group(GroupRef(group)) => named(GROUP, group),
-        Grantable::Role(RoleRef(role)) => named(ROLE, role),
-        Grantable::ConsequenceClass(class) => named(CLASS, class),
-        Grantable::KeyUse { module, destination } => {
-            named(KEY_OF_MODULE, module)?;
-            named(KEY_FOR_DESTINATION, destination)
-        }
-        Grantable::Ownership => {
-            fields.insert(name(OWNERSHIP)?, Value::Bool(true));
-            Ok(())
-        }
-        Grantable::Approver => {
-            fields.insert(name(APPROVER)?, Value::Bool(true));
-            Ok(())
-        }
-    }
-}
-
 /// What a grant's row gives.
 fn gives_in(fields: &BTreeMap<Name, Value>) -> Option<Grantable> {
     let named = |word: &str| text_of(fields, word).and_then(|text| Name::parse(&text).ok());
@@ -818,30 +798,44 @@ fn user_of(fields: &BTreeMap<Name, Value>, word: &str) -> Option<OpaqueId> {
     }
 }
 
-/// How far a grant reaches: its scope, its expiry and its budget.
-type Reach<'a> = (&'a Option<Value>, &'a Option<Value>, &'a Option<Value>);
-
-/// What a grant's row holds of this holder, what it gives and how far it reaches.
-fn fields_of(
-    holder: Value,
-    gives: &Grantable,
-    (scope, expiry, budget): Reach<'_>,
-) -> Result<BTreeMap<Name, Value>, MachineError> {
-    let mut fields = BTreeMap::new();
-    fields.insert(name(HOLDER)?, holder);
-    write_gives(gives, &mut fields)?;
-    for (word, value) in [(SCOPE, scope), (EXPIRY, expiry), (USES, budget)] {
-        if let Some(value) = value {
-            fields.insert(name(word)?, value.clone());
-        }
-    }
-    Ok(fields)
-}
-
-/// What a grant's row holds, a take's row with the mark that says so.
-fn grant_fields(grant: &GrantAsked) -> Result<BTreeMap<Name, Value>, MachineError> {
-    let holder = Value::User(grant.holder.clone());
-    fields_of(holder, &grant.gives, (&grant.scope, &grant.expiry, &grant.budget))
+/// The row of this grant at this position, given or taken, if what it holds has a form a row can hold: a scope that
+/// names one line of text, an expiry that is a time and a budget that is a number.
+fn grant_row(at: u64, grant: &GrantAsked, taken: bool) -> Option<GrantRow> {
+    let scope = match &grant.scope {
+        None => None,
+        Some(Value::Text(text)) => Some(OpaqueId::parse(text).ok()?),
+        Some(_) => return None,
+    };
+    let expiry = match &grant.expiry {
+        None => None,
+        Some(Value::Time(Time(ends))) => Some(ends.clone()),
+        Some(_) => return None,
+    };
+    let budget = match &grant.budget {
+        None => None,
+        Some(Value::Int(uses)) => Some(uses.clone()),
+        Some(_) => return None,
+    };
+    let gives = match &grant.gives {
+        Grantable::Group(GroupRef(group)) => GrantGives::Group(group.clone()),
+        Grantable::Role(RoleRef(role)) => GrantGives::Role(role.clone()),
+        Grantable::ConsequenceClass(class) => GrantGives::Class(class.clone()),
+        Grantable::KeyUse { module, destination } => GrantGives::KeyUse {
+            module: module.clone(),
+            destination: destination.clone(),
+        },
+        Grantable::Ownership => GrantGives::Ownership,
+        Grantable::Approver => GrantGives::Approver,
+    };
+    Some(GrantRow {
+        at,
+        holder: grant.holder.clone(),
+        gives,
+        scope,
+        expiry,
+        budget,
+        taken,
+    })
 }
 
 /// What the rows of a control actor's log say of who holds what.
@@ -1010,8 +1004,8 @@ pub fn pending_decisions(log: &[CommitRecord]) -> Vec<PendingDecision> {
 
 /// A proposal, as the log holds it.
 struct Proposal {
-    bundle: String,
-    parent: String,
+    bundle: BundleHash,
+    parent: Parent,
     outcome: AdmissionOutcome,
 }
 
@@ -1056,8 +1050,8 @@ impl ControlLog {
             None => AdmissionOutcome::Unknown,
         };
         Some(Proposal {
-            bundle: text_of(fields, BUNDLE)?,
-            parent: text_of(fields, PARENT)?,
+            bundle: BundleHash::parse(&text_of(fields, BUNDLE)?)?,
+            parent: Parent::parse(&text_of(fields, PARENT)?)?,
             outcome,
         })
     }
@@ -1100,24 +1094,19 @@ fn may_change_the_app(principal: &Principal) -> bool {
     matches!(principal.kind(), CallerKind::Person | CallerKind::AgentForPerson)
 }
 
-/// What a verdict record's text comes to for this bundle, by what a serving node does with a bundle (C-15).
-fn outcome_of_verdict(bundle: &str, text: &str) -> AdmissionOutcome {
+/// Why a verdict record's text does not admit this bundle, by what a serving node does with a bundle (C-15), or nothing
+/// if it admits it. The kernel says why in its own words, since a commit holds the answer and no verdict's text.
+fn refusal_of_verdict(bundle: BundleHash, text: &str) -> Option<RefusedWhy> {
     let Some(record) = VerdictRecord::read(text) else {
-        return AdmissionOutcome::Refused {
-            why: String::from("its text is no verdict record"),
-        };
+        return Some(RefusedWhy::NoVerdict);
     };
+    let bundle = bundle.hex();
     if record.key.bundle != bundle {
-        return AdmissionOutcome::Refused {
-            why: format!("its verdict is on {}", record.key.bundle),
-        };
+        return Some(RefusedWhy::OnAnotherBundle);
     }
-    let refused_at = record.refused_at.clone();
-    match decide_load(bundle, &THIS_RELEASE, &[record]) {
-        Load::Serve { .. } => AdmissionOutcome::Admitted,
-        Load::Refused => AdmissionOutcome::Refused {
-            why: refused_at.unwrap_or_else(|| String::from("its verdict does not admit it")),
-        },
+    match decide_load(&bundle, &THIS_RELEASE, &[record]) {
+        Load::Serve { .. } => None,
+        Load::Refused => Some(RefusedWhy::DoesNotAdmit),
     }
 }
 
@@ -1142,20 +1131,12 @@ impl<'a> Control<'a> {
         position: u64,
         request: &MoveRequest,
         cause: Cause,
-        written: WrittenRecord,
+        fact: Fact,
         txn: &mut impl Txn,
     ) -> Result<(), MachineError> {
         let last_time = self.log.commits.last().map(|last| &last.commit_time);
         let commit_time = commit_time_after(last_time, txn.now());
-        append_control_move(
-            request,
-            cause,
-            &self.head,
-            position,
-            commit_time,
-            alloc::vec![written],
-            txn,
-        )
+        append_fact_move(request, cause, &self.head, position, commit_time, &[fact], txn)
     }
 
     fn caller_request(action: Name, principal: &Principal, key: &str) -> Result<MoveRequest, MachineError> {
@@ -1184,6 +1165,11 @@ impl<'a> Control<'a> {
                 reason: ControlRefusal::Caller,
             });
         }
+        let (Some(hash), Some(built_on)) = (BundleHash::parse(bundle), Parent::parse(parent)) else {
+            return Ok(ControlReply::Refused {
+                reason: ControlRefusal::NotABundle,
+            });
+        };
         let this_move = (PROPOSAL, [(BUNDLE, bundle), (PARENT, parent)]);
         match self
             .log
@@ -1193,18 +1179,14 @@ impl<'a> Control<'a> {
             Ok(None) => {}
             Err(reason) => return Ok(ControlReply::Refused { reason }),
         }
-        let fields = [
-            (name(BUNDLE)?, Value::Text(String::from(bundle).into())),
-            (name(PARENT)?, Value::Text(String::from(parent).into())),
-            (name(HOLDER_EPOCH)?, epoch_value(txn.epoch())),
-        ];
-        let written = WrittenRecord {
-            record: name(PROPOSAL)?,
-            id: OpaqueId::parse(&position.to_string())?,
-            fields: fields.into_iter().collect(),
+        let fact = Fact::Proposal {
+            at: position,
+            bundle: hash,
+            parent: built_on,
+            holder_epoch: txn.epoch(),
         };
         let request = Self::caller_request(name(PROPOSE)?, principal, key)?;
-        self.append(position, &request, Cause::Request, written, txn)?;
+        self.append(position, &request, Cause::Request, fact, txn)?;
         Ok(ControlReply::Proposed { position })
     }
 
@@ -1224,24 +1206,17 @@ impl<'a> Control<'a> {
         if asked.outcome != AdmissionOutcome::Running {
             return Ok(ControlReply::Admission { outcome: asked.outcome });
         }
-        let outcome = outcome_of_verdict(&asked.bundle, verdict);
-        let mut fields = BTreeMap::new();
-        if let AdmissionOutcome::Refused { why } = &outcome {
-            fields.insert(name(REFUSED_WHY)?, Value::Text(why.clone().into()));
-        } else {
-            fields.insert(name(ADMITTED)?, Value::Bool(true));
-        }
-        let written = WrittenRecord {
-            record: name(PROPOSAL)?,
-            id: OpaqueId::parse(&proposal.to_string())?,
-            fields,
-        };
+        let refused = refusal_of_verdict(asked.bundle, verdict);
+        let outcome = refused.map_or(AdmissionOutcome::Admitted, |why| AdmissionOutcome::Refused {
+            why: why.text(),
+        });
+        let fact = Fact::AdmissionEnded { proposal, refused };
         let request = MoveRequest {
             action: name(END_ADMISSION)?,
             key: format!("admission/{proposal}"),
             ..kernel_request(Vec::new())?
         };
-        self.append(position, &request, Cause::EffectAnswer, written, txn)?;
+        self.append(position, &request, Cause::EffectAnswer, fact, txn)?;
         Ok(ControlReply::Admission { outcome })
     }
 
@@ -1260,10 +1235,10 @@ impl<'a> Control<'a> {
             return refused(ControlRefusal::Caller);
         }
         let asked = self.log.proposal(proposal, txn.epoch());
-        let bundle_asked = asked.as_ref().map_or("", |one| one.bundle.as_str());
+        let bundle_asked = asked.as_ref().map_or_else(String::new, |one| one.bundle.hex());
         match self
             .log
-            .repeat_of(key, (DEPLOY, principal), (POINTER, &[(BUNDLE, bundle_asked)]))
+            .repeat_of(key, (DEPLOY, principal), (POINTER, &[(BUNDLE, bundle_asked.as_str())]))
         {
             Ok(Some(position)) => return Ok(ControlReply::Committed { position }),
             Ok(None) => {}
@@ -1275,26 +1250,21 @@ impl<'a> Control<'a> {
         if asked.outcome != AdmissionOutcome::Admitted {
             return refused(ControlRefusal::NotAdmitted);
         }
-        if !self.holds.compiled.contains(&asked.bundle) {
+        if !self.holds.compiled.contains(&bundle_asked) {
             return refused(ControlRefusal::NotCompiled);
         }
-        if self.head.bundle != asked.parent {
+        if self.head.bundle != asked.parent.text() {
             return Ok(ControlReply::Conflict {
                 head: self.head.bundle.clone(),
-                parent: asked.parent,
+                parent: asked.parent.text(),
             });
         }
-        let fields = [
-            (name(BUNDLE)?, Value::Text(asked.bundle.into())),
-            (name(PARENT)?, Value::Text(asked.parent.into())),
-        ];
-        let written = WrittenRecord {
-            record: name(POINTER)?,
-            id: OpaqueId::parse(POINTER)?,
-            fields: fields.into_iter().collect(),
+        let fact = Fact::Pointer {
+            bundle: asked.bundle,
+            parent: asked.parent,
         };
         let request = Self::caller_request(name(DEPLOY)?, principal, key)?;
-        self.append(position, &request, Cause::Request, written, txn)?;
+        self.append(position, &request, Cause::Request, fact, txn)?;
         Ok(ControlReply::Committed { position })
     }
 
@@ -1349,19 +1319,14 @@ impl<'a> Control<'a> {
     fn platform_move(
         &self,
         move_name: Name,
-        (record, fields): (&str, BTreeMap<Name, Value>),
+        fact: Fact,
         principal: &Principal,
         key: &str,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
         let position = self.log.next_position;
-        let written = WrittenRecord {
-            record: name(record)?,
-            id: OpaqueId::parse(&position.to_string())?,
-            fields,
-        };
         let request = Self::caller_request(move_name, principal, key)?;
-        self.append(position, &request, Cause::Message, written, txn)?;
+        self.append(position, &request, Cause::Message, fact, txn)?;
         Ok(ControlReply::Committed { position })
     }
 
@@ -1400,7 +1365,12 @@ impl<'a> Control<'a> {
         if principal.kind() != CallerKind::Platform {
             return refused(ControlRefusal::Caller);
         }
-        let fields = grant_fields(&GrantAsked::of(owner.clone(), Grantable::Ownership))?;
+        let grant = GrantAsked::of(owner.clone(), Grantable::Ownership);
+        let Some(row) = grant_row(self.log.next_position, &grant, false) else {
+            return refused(ControlRefusal::BadGrant);
+        };
+        let fact = Fact::Grant(row);
+        let (_, _, fields) = fact.parts()?;
         let move_name = name(RECORD_OWNER)?;
         if let Some(known) = self.known_news(&move_name, GRANT, &fields, key) {
             return Ok(known);
@@ -1411,7 +1381,7 @@ impl<'a> Control<'a> {
         if !owners_in(&self.log.commits).is_empty() {
             return refused(ControlRefusal::HasOwners);
         }
-        self.platform_move(move_name, (GRANT, fields), principal, key, txn)
+        self.platform_move(move_name, fact, principal, key, txn)
     }
 
     /// The tenant's log erased this person: their row stays, and their id counts for nothing here from now on
@@ -1427,7 +1397,11 @@ impl<'a> Control<'a> {
         if principal.kind() != CallerKind::Platform {
             return refused(ControlRefusal::Caller);
         }
-        let fields: BTreeMap<Name, Value> = [(name(PERSON)?, Value::User(person.clone()))].into_iter().collect();
+        let fact = Fact::OwnerErased {
+            at: self.log.next_position,
+            person: person.clone(),
+        };
+        let (_, _, fields) = fact.parts()?;
         let move_name = name(OWNER_ERASED)?;
         if let Some(known) = self.known_news(&move_name, ERASED, &fields, key) {
             return Ok(known);
@@ -1435,7 +1409,7 @@ impl<'a> Control<'a> {
         if self.is_erased(person) {
             return refused(ControlRefusal::Erased);
         }
-        self.platform_move(move_name, (ERASED, fields), principal, key, txn)
+        self.platform_move(move_name, fact, principal, key, txn)
     }
 
     /// What this grant can be: only what the bundle declares, and an ownership only whole and with no end, so that an
@@ -1476,21 +1450,17 @@ impl<'a> Control<'a> {
     fn grant_move(
         &self,
         request: &MoveRequest,
-        fields: BTreeMap<Name, Value>,
+        row: GrantRow,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
-        let position = self.log.next_position;
-        let written = WrittenRecord {
-            record: name(GRANT)?,
-            id: OpaqueId::parse(&position.to_string())?,
-            fields,
-        };
-        self.append(position, request, Cause::Request, written, txn)?;
+        let position = row.at;
+        self.append(position, request, Cause::Request, Fact::Grant(row), txn)?;
         Ok(ControlReply::Committed { position })
     }
 
-    fn grant_params(grant: &GrantAsked) -> Result<Vec<(String, Value)>, MachineError> {
-        let fields = grant_fields(grant)?;
+    /// What a key compares a grant's move by: what its row would hold.
+    fn grant_params(row: &GrantRow) -> Result<Vec<(String, Value)>, MachineError> {
+        let fields = row.fields()?;
         Ok(fields
             .into_iter()
             .map(|(word, value)| (String::from(word.as_str()), value))
@@ -1506,7 +1476,10 @@ impl<'a> Control<'a> {
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
         let refused = |reason| Ok(ControlReply::Refused { reason });
-        let request = Self::asked(name(GIVE)?, Self::grant_params(grant)?, principal, key)?;
+        let Some(row) = grant_row(self.log.next_position, grant, false) else {
+            return refused(ControlRefusal::BadGrant);
+        };
+        let request = Self::asked(name(GIVE)?, Self::grant_params(&row)?, principal, key)?;
         if let Some(known) = self.known_key(&request)? {
             return Ok(known);
         }
@@ -1516,7 +1489,7 @@ impl<'a> Control<'a> {
         if let Some(reason) = self.refuses_giving(grant) {
             return refused(reason);
         }
-        self.grant_move(&request, grant_fields(grant)?, txn)
+        self.grant_move(&request, row, txn)
     }
 
     /// A current owner takes this grant away, and never the last owner's (S-POLICY-09).
@@ -1528,7 +1501,10 @@ impl<'a> Control<'a> {
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
         let refused = |reason| Ok(ControlReply::Refused { reason });
-        let request = Self::asked(name(TAKE)?, Self::grant_params(grant)?, principal, key)?;
+        let Some(row) = grant_row(self.log.next_position, grant, true) else {
+            return refused(ControlRefusal::BadGrant);
+        };
+        let request = Self::asked(name(TAKE)?, Self::grant_params(&row)?, principal, key)?;
         if let Some(known) = self.known_key(&request)? {
             return Ok(known);
         }
@@ -1538,9 +1514,7 @@ impl<'a> Control<'a> {
         if let Some(reason) = self.refuses_taking(grant) {
             return refused(reason);
         }
-        let mut fields = grant_fields(grant)?;
-        fields.insert(name(TAKEN)?, Value::Bool(true));
-        self.grant_move(&request, fields, txn)
+        self.grant_move(&request, row, txn)
     }
 
     /// A current owner says yes to this proposal's permission diff, naming the content it allows, which commits only
@@ -1554,11 +1528,12 @@ impl<'a> Control<'a> {
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
         let refused = |reason| Ok(ControlReply::Refused { reason });
-        let at = Value::Int(Int::from_i128(i128::from(proposal)));
-        let named = Value::Text(content.into());
         let params = alloc::vec![
-            (String::from(OF_PROPOSAL), at.clone()),
-            (String::from(CONTENT), named.clone())
+            (
+                String::from(OF_PROPOSAL),
+                Value::Int(Int::from_i128(i128::from(proposal)))
+            ),
+            (String::from(CONTENT), Value::Text(content.into()))
         ];
         let request = Self::asked(name(ACCEPT_DIFF)?, params, principal, key)?;
         if let Some(known) = self.known_key(&request)? {
@@ -1573,23 +1548,22 @@ impl<'a> Control<'a> {
         if asked.outcome != AdmissionOutcome::Admitted {
             return refused(ControlRefusal::NotAdmitted);
         }
-        if asked.bundle != content {
+        if asked.bundle.hex() != content {
             return refused(ControlRefusal::NotThatContent);
         }
-        if self.head.bundle != asked.parent {
+        if self.head.bundle != asked.parent.text() {
             return Ok(ControlReply::Conflict {
                 head: self.head.bundle.clone(),
-                parent: asked.parent,
+                parent: asked.parent.text(),
             });
         }
         let position = self.log.next_position;
-        let fields = [(name(OF_PROPOSAL)?, at), (name(CONTENT)?, named)];
-        let written = WrittenRecord {
-            record: name(ACCEPTED)?,
-            id: OpaqueId::parse(&position.to_string())?,
-            fields: fields.into_iter().collect(),
+        let fact = Fact::AcceptedDiff {
+            at: position,
+            proposal,
+            content: asked.bundle,
         };
-        self.append(position, &request, Cause::Request, written, txn)?;
+        self.append(position, &request, Cause::Request, fact, txn)?;
         Ok(ControlReply::Committed { position })
     }
 
@@ -1616,18 +1590,13 @@ impl<'a> Control<'a> {
         if let Some(waiting) = waiting {
             return Ok(ControlReply::DecisionWaits { decision: waiting.id });
         }
-        let what = match asked {
-            Asked::Move { action } => (name(ASKED_MOVE)?, Value::Text(action.as_str().into())),
-            Asked::Read { record } => (name(ASKED_READ)?, Value::Text(record.as_str().into())),
-        };
-        let fields = [what, (name(ASKED_OF)?, Value::Text(record.as_str().into()))];
-        let written = WrittenRecord {
-            record: name(PENDING_DECISION)?,
-            id: OpaqueId::parse(&position.to_string())?,
-            fields: fields.into_iter().collect(),
+        let fact = Fact::PendingDecision {
+            at: position,
+            asked: asked.clone(),
+            record: record.clone(),
         };
         let request = Self::caller_request(name(ASK_DECISION)?, caller, &format!("decision/{position}"))?;
-        self.append(position, &request, Cause::Request, written, txn)?;
+        self.append(position, &request, Cause::Request, fact, txn)?;
         Ok(ControlReply::DecisionWaits { decision: position })
     }
 

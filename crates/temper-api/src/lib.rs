@@ -74,12 +74,12 @@ use temper_kernel::status::NodeReport;
 
 use crate::clients::client_from;
 use crate::described::{
-    BUNDLE_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_HEADER, MIN_POSITION_HEADER, PIN_HEADER, WAIT_HEADER, is_internal,
+    BUDGET_HEADER, BUNDLE_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_HEADER, MIN_POSITION_HEADER, PIN_HEADER, is_internal,
     kernel_openapi, metadata, openapi, text_of as document_text,
 };
 use crate::json::{as_value, object, parse, quoted, written};
 use crate::kernel_routes::KERNEL_ROUTES;
-use crate::query::{CHECK_ONLY, EXPAND, ListAsk, Options, PageAsked, SELECT, option_named};
+use crate::query::{CHECK_ONLY, EXPAND, ListAsk, Options, PageAsked, SELECT};
 use crate::refusal::{
     Status, answer, by_policy, document, of_caller, of_control, of_move, of_platform, refused, refused_for,
     refused_naming, telling, unavailable,
@@ -345,6 +345,8 @@ struct Proposing {
     /// It runs the gate, journals nothing and moves no pointer (S-VERIFY-01).
     check_only: bool,
     wait_ms: Option<u64>,
+    /// What the gate said it refused at, which this request's caller hears, and which no commit holds.
+    refused_at: Option<String>,
 }
 
 /// What a reply goes on from.
@@ -655,10 +657,10 @@ fn pin_of(request: &ApiRequest) -> Result<Option<String>, ApiAnswer> {
 
 /// How long a proposal's caller will wait.
 fn budget_of(request: &ApiRequest) -> Result<Option<u64>, ApiAnswer> {
-    match one_header(request, WAIT_HEADER)? {
+    match one_header(request, BUDGET_HEADER)? {
         Some(text) => match text.parse() {
             Ok(wait) => Ok(Some(wait)),
-            Err(_) => Err(refused_naming(Status::Malformed, "malformed_budget", WAIT_HEADER)),
+            Err(_) => Err(refused_naming(Status::Malformed, "malformed_budget", BUDGET_HEADER)),
         },
         None => Ok(None),
     }
@@ -1062,7 +1064,7 @@ impl Api {
                 actor,
             } => {
                 body_empty()?;
-                options.only_system(&[SELECT, EXPAND])?;
+                options.only(&[SELECT, EXPAND])?;
                 let ask = ListAsk::of(options)?;
                 let pinned = pin_of(request)?;
                 let least = match one_header(request, MIN_POSITION_HEADER)? {
@@ -1774,6 +1776,7 @@ impl Api {
             ended_unknown: 0,
             check_only,
             wait_ms,
+            refused_at: None,
         };
         let control = proposing.control.clone();
         Self::ask_control(
@@ -1889,10 +1892,11 @@ impl Api {
     /// What the install gate found, or `None` when it ended without a verdict. Its end goes in the control log whatever
     /// it found, but for a proposal that only checks, which journals nothing.
     pub fn admitted(&self, asked: Admitting, verdict: Option<&VerdictRecord>, _now_ms: u64) -> Turn {
-        let proposing = asked.proposal;
+        let mut proposing = asked.proposal;
         if proposing.check_only {
             return done(Self::check_answer(&proposing, verdict));
         }
+        proposing.refused_at = verdict.and_then(|verdict| verdict.refused_at.clone());
         let text = verdict.map(VerdictRecord::text);
         let Some(Ok(verdict)) = text else {
             return done(refused(Status::Unavailable, "admission_unknown"));
@@ -1921,7 +1925,10 @@ impl Api {
                 let control = proposing.control.clone();
                 Self::ask_control(&control, &deploy, At::Deploying { proposing })
             }
-            AdmissionOutcome::Refused { why } => done(refused_for(Status::Refused, "refused_by_admission", &why)),
+            AdmissionOutcome::Refused { why } => {
+                let why = proposing.refused_at.as_deref().unwrap_or(&why);
+                done(refused_for(Status::Refused, "refused_by_admission", why))
+            }
             // Its holder went before its end came, which refuses that proposal. This request's own turn goes on.
             AdmissionOutcome::Running | AdmissionOutcome::Unknown => {
                 let Some(tries) = proposing.tries.spend() else {
@@ -2282,11 +2289,7 @@ impl Api {
         };
         match reading.ask.held_to(&held.app, record) {
             Err(refusal) => Some(refusal),
-            Ok(()) if reading.ask.expands() => Some(refused_naming(
-                Status::Unavailable,
-                "not_served_yet",
-                &option_named(EXPAND),
-            )),
+            Ok(()) if reading.ask.expands() => Some(refused_naming(Status::Unavailable, "not_served_yet", EXPAND)),
             Ok(()) => None,
         }
     }

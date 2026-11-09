@@ -101,7 +101,8 @@ hash=$(sed -n 's/^admission: admitted \([0-9a-f]*\):.*/\1/p' "$base/out/admissio
 # ---- the node serves what it is started with, so it starts again, told of the app and its verdicts ----
 echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
 # ---- told of a second app too, whose verdicts directory holds none ----
-serving=(--app "$prefix" "$hash" "$store/$hash" --app "$unadmitted_prefix" "$hash" "$base/stores/no-verdict-was-written")
+serving=(--app "$prefix" "$hash" "$store/$hash" --app "$unadmitted_prefix" "$hash" "$base/stores/no-verdict-was-written"
+    --overdue-fires "$prefix" 4 "this first run's one small node" 2 "its bucket is one process on this machine")
 start_node "${serving[@]}"
 wait_for_life 2
 call ann POST "$record/App.write" "$(body '{"says":"before any bundle"}')"

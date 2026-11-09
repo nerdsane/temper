@@ -37,7 +37,7 @@ impl KernelRoute {
     }
 }
 
-use crate::described::WAIT_HEADER;
+use crate::described::BUDGET_HEADER;
 use crate::query::CHECK_ONLY;
 
 const GET: &str = "GET";
@@ -109,7 +109,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         takes_key: true,
         body: RouteBody::Bytes,
         options: &[CHECK_ONLY],
-        headers: &[WAIT_HEADER],
+        headers: &[BUDGET_HEADER],
         outcomes: &[
             "bundle",
             "admission_running",
@@ -118,6 +118,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
             "new_version_not_checked_yet",
             "not_admitted",
             "not_compiled",
+            "not_a_bundle",
             "conflict",
             "not_allowed",
             "no_such",

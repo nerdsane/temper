@@ -39,20 +39,24 @@ impl Ownership {
     pub(super) fn probe_result(&mut self, now: Now, p: Probe, r: Response) {
         match (p, r) {
             (Probe::Create, Response::Stored { etag }) => self.probe(now, Probe::Duplicate(etag)),
-            (Probe::Duplicate(first), Response::Conflict) => self.probe(now, Probe::Replace(first)),
+            (Probe::Duplicate(first), Response::Conflict | Response::Contended) => {
+                self.probe(now, Probe::Replace(first));
+            }
             (Probe::Replace(first), Response::Stored { etag }) if etag != first => {
                 self.probe(now, Probe::Stale(first));
             }
-            (Probe::Stale(_), Response::Conflict) => {
+            (Probe::Stale(_), Response::Conflict | Response::Contended) => {
                 self.send(
                     now,
                     Operation::get(lease_key(self.process.node)),
                     Pending::LeaseRead,
                 );
             }
-            _ => {
+            (p, r) => {
                 self.hit(P::StartupProbeFailed);
-                self.stop("S3 startup conditional-write probe failed");
+                self.stop(format!(
+                    "S3 startup conditional-write probe failed: {p:?} was told {r:?}"
+                ));
             }
         }
     }
