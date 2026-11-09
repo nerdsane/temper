@@ -8,6 +8,8 @@
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["C-15"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-serve", "crate:temper-admission", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers"]
 set -uo pipefail
 image=docker.io/chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
 for tool in docker curl openssl python3 rustup; do
