@@ -1475,7 +1475,7 @@ impl LogSoFar {
     /// is said from the rows before it.
     fn read(app: &App, txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut log = Self::default();
-        for (_, row) in commit_rows(txn)? {
+        for (_, row) in txn.list(crate::log::LOG_PREFIX, b"", 2)? {
             let commit = CommitRecord::from_row(&row)?;
             log.next_position = commit
                 .position
