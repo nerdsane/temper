@@ -597,6 +597,13 @@ pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-LOG-10: the one 30-day history window, which dedup shares"),
 );
 
+/// The most moves one page of a record's history holds, however many its caller asks for.
+pub const HISTORY_PAGE_MOVES: Limit<Count> = Limit::new(
+    "the moves one page of a record's history holds",
+    Count(100),
+    Reason::Attack("a page asked for without end, so that one read copies a whole log into one reply"),
+);
+
 /// How long the kernel waits before its first resend of an effect. Each next wait is twice the last.
 pub const EFFECT_FIRST_RESEND_WAIT: Limit<Milliseconds> = Limit::new(
     "the wait before an effect's first resend",
@@ -646,6 +653,14 @@ pub const BOOT_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
     "a wait to ask the cluster's log again at boot",
     Milliseconds(1_000),
     Reason::Spec("S-CLUSTER-02: a first start that met a node's own recovery still records its issuer"),
+);
+
+/// How much of a request one read of its connection takes. It bounds no request, which [`REQUEST_HEAD`] and
+/// [`REQUEST_BODY`] do, only what one read holds at once.
+pub const A_READ_OF_A_REQUEST: Limit<Bytes> = Limit::new(
+    "one read of a request's connection",
+    Bytes(4_096),
+    Reason::Spec("S-DOOR-06: a request arrives whole however it comes, and a read holds no more than this of it"),
 );
 
 /// How long a node waits for a reply to what it asked at boot before it asks again. A late reply still counts.

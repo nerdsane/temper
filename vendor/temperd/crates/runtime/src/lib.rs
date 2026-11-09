@@ -19,6 +19,7 @@
 //!
 //! See `docs/execution.md`, and `docs/messaging.md` for the transport.
 pub mod net;
+pub mod node;
 pub mod spawn;
 
 use std::collections::BTreeMap;
@@ -122,6 +123,12 @@ pub enum Event {
     StoreFailed {
         actor: String,
         reason: String,
+    },
+    /// A commit of this actor, which this node holds under this epoch, passed its ownership check with its files in
+    /// the bucket. Told only with `Config::seam` or `Config::tell_commits`.
+    Confirmed {
+        actor: String,
+        epoch: u64,
     },
     /// A call this node's code made through Messaging has ended.
     Finished {
@@ -782,6 +789,12 @@ impl<A: Actor> Executor<A> {
                     reason,
                 });
             }
+            Output::Confirmed { activation, .. } => {
+                let _ = self.to_owner.send(Event::Confirmed {
+                    actor: activation.actor,
+                    epoch: activation.epoch,
+                });
+            }
             Output::Owner(_)
             | Output::Notice(_)
             | Output::Held { .. }
@@ -790,8 +803,7 @@ impl<A: Actor> Executor<A> {
             | Output::WakeMoved { .. }
             | Output::EntryTaken { .. }
             | Output::PointerWanted { .. }
-            | Output::StartHook { .. }
-            | Output::Confirmed { .. } => {}
+            | Output::StartHook { .. } => {}
         }
     }
 
