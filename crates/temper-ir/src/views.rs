@@ -1,5 +1,6 @@
 //! What the journal, telemetry and log writers take: typed views, in which a secret is its handle
-//! (S-DOOR-09).
+//! (S-DOOR-09). The journal a move reaches is the commit line, whose typed record names a secret the same
+//! way, by its handle.
 //!
 //! A writer takes a [`View`] and nothing else, so no text or bytes reach one. A view's words are written
 //! in the code, and its fields are typed. This crate can't name the secret type, which sits above it in
