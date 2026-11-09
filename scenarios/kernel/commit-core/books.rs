@@ -98,7 +98,7 @@ pub fn record(called: &str, parent: Option<&str>, statuses: &[&str], fields: Vec
         name: name(called),
         fields: all,
         status: name("status"),
-        status_sentences: BTreeMap::new(),
+        status_sentences: Default::default(),
         superstates: vec![],
         alternate_ids: vec![],
         parent: parent.map(name),
@@ -147,7 +147,7 @@ pub fn own(record: &str, called: &str) -> Expr {
 pub fn arm(timer: &str, input: BTreeMap<Name, Expr>) -> FollowOn {
     FollowOn::ArmTimer {
         timer: name(timer),
-        input,
+        input.into(),
     }
 }
 
@@ -207,11 +207,11 @@ fn guards_on_an_amount() -> Vec<Require> {
     vec![
         Require {
             condition: binary(BinaryOp::Greater, input("amount"), literal(0)),
-            sentence: Sentence(POSITIVE.to_owned()),
+            sentence: Sentence(POSITIVE.into()),
         },
         Require {
             condition: binary(BinaryOp::Less, input("amount"), literal(MOST_IN_ONE_MOVE)),
-            sentence: Sentence(SMALL.to_owned()),
+            sentence: Sentence(SMALL.into()),
         },
     ]
 }
@@ -244,7 +244,7 @@ fn tell_everything() -> Vec<FollowOn> {
                 record: name("Audit"),
                 id: OpaqueId::new(AUDIT.to_owned()),
             }),
-            input: paid,
+            input: paid.into(),
             paths: OutcomePaths {
                 applied: Some(name("Heard")),
                 failed: Some(name("Unheard")),
@@ -258,7 +258,7 @@ fn tell_everything() -> Vec<FollowOn> {
                 record: name("Entry"),
                 id: entry_id(),
             },
-            input: BTreeMap::from([(name("amount"), input("amount"))]),
+            input: BTreeMap::from([(name("amount"), input("amount"))]).into(),
         },
         arm("payday", BTreeMap::from([(name("amount"), input("amount"))])),
     ]
@@ -274,7 +274,7 @@ fn every_action() -> Vec<Action> {
             Effect::Spawn {
                 record: name("Entry"),
                 id: entry_id(),
-                fields: BTreeMap::from([(name("status"), status("Posted")), (name("amount"), input("amount"))]),
+                fields: BTreeMap::from([(name("status"), status("Posted")), (name("amount"), input("amount"))]).into(),
             },
             set("balance", plus_amount()),
         ],
@@ -412,7 +412,7 @@ fn every_action() -> Vec<Action> {
 fn every_rule() -> Vec<Rule> {
     let rule = |called: &str, form| Rule {
         name: name(called),
-        sentence: Sentence(format!("the sentence of {called}")),
+        sentence: Sentence(format!("the sentence of {called}").into()),
         form,
         helper_facts: vec![],
         proof_steps: vec![],

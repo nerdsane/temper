@@ -85,7 +85,7 @@ pub fn name(text: &str) -> Name {
     }
 }
 pub fn text(text: &str) -> Value {
-    Value::Text(text.to_owned())
+    Value::Text(text.into())
 }
 pub fn user(id: &OpaqueId) -> Value {
     Value::User(id.clone())
@@ -490,7 +490,7 @@ impl Issuer {
             (name("crv"), text("P-256")),
             (name("x"), text(&hex(x))),
             (name("y"), text(&hex(y))),
-        ]))
+        ]).into())
     }
 
     pub fn keys(&self) -> Value {
@@ -725,7 +725,7 @@ impl World<PlatformMachine> {
         let Some(Value::Text(log)) = made.get(&name(field::LOG)) else {
             return Err("a new tenant's reply names no log".into());
         };
-        Ok(Tenant { id, log: log.clone() })
+        Ok(Tenant { id, log: log.to_string() })
     }
 
     /// Records the platform issuer, as a cluster's first start does.
@@ -944,7 +944,7 @@ pub fn notes() -> App {
     edit.input = writes_note();
     let nudge = FollowOn::ArmTimer {
         timer: name("nudge"),
-        input: BTreeMap::new(),
+        input: Default::default(),
     };
     let actions = vec![
         write,
@@ -971,7 +971,7 @@ pub fn notes() -> App {
                 },
             ],
             status: name("status"),
-            status_sentences: BTreeMap::new(),
+            status_sentences: Default::default(),
             superstates: vec![],
             alternate_ids: vec![],
             parent: None,

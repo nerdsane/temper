@@ -91,7 +91,7 @@ impl LogRule for StampedOnce {
         let account = ACCOUNTS[rng.choose(ACCOUNTS.len())];
         let keys = match action {
             "Deposit" => vec![("amount", int(3))],
-            "Post" => vec![("amount", int(3)), ("part", Value::Text(format!("p{}", rng.choose(3))))],
+            "Post" => vec![("amount", int(3)), ("part", Value::Text(format!("p{}", rng.choose(3)).into()))],
             _ => vec![],
         };
         Some(request_of(&move_of(action, account, &key, keys)))
@@ -131,7 +131,7 @@ fn script(run: &mut Run) -> Result<(), Failure> {
         ));
     }
     // Two effects on one record are one write of it, and a parent's move stamps the child it sets.
-    let part = ("part", Value::Text("p".to_owned()));
+    let part = ("part", Value::Text("p".into()));
     let post = commits(run, "Post", vec![("amount", int(4)), part.clone()])?;
     if balance_after(run, &post)? != 4 {
         return run.fail(format!("a spawn and a set on one move left {post:?}"));

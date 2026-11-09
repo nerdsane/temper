@@ -99,7 +99,7 @@ fn script(run: &mut Run) -> Going<()> {
         .last()
         .and_then(|commit| commit.written.first().cloned());
     let cause = last.and_then(|written| written.fields.get(&name("cause")).cloned());
-    holds(cause == Some(Value::Text(REFUSED_FOR_ITS_ADDRESS.to_owned())), || {
+    holds(cause == Some(Value::Text(REFUSED_FOR_ITS_ADDRESS.into())), || {
         format!("the refused path's move holds the cause {cause:?}")
     })?;
     let answered = run
@@ -108,7 +108,7 @@ fn script(run: &mut Run) -> Going<()> {
         .last()
         .and_then(|commit| commit.written.first().cloned());
     let receipt = answered.and_then(|written| written.fields.get(&name("receipt")).cloned());
-    holds(receipt == Some(Value::Text("r-1".to_owned())), || {
+    holds(receipt == Some(Value::Text("r-1".into())), || {
         format!("the applied path's move holds the receipt {receipt:?}, decoded from its answer")
     })
 }

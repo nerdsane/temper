@@ -34,7 +34,7 @@ fn off_the_curve(key: &Value) -> Value {
     let Value::Record(parts) = key else {
         return key.clone();
     };
-    let mut parts: BTreeMap<_, _> = parts.clone();
+    let mut parts = parts.clone();
     parts.insert(name("y"), text(&"1".repeat(64)));
     Value::Record(parts)
 }

@@ -58,7 +58,7 @@ fn boots_on(run: &mut Platform, configured: &OperatorConfig) -> Result<(), Failu
 
 fn script(run: &mut Platform) -> Result<(), Failure> {
     let input = vec![
-        (field::ISSUER.to_owned(), Value::Text(ISSUER.to_owned())),
+        (field::ISSUER.to_owned(), Value::Text(ISSUER.into())),
         (field::KEYS.to_owned(), keys(1)),
     ];
     match run.ask_log(CLUSTER_LOG, PlatformAction::RecordPlatformIssuer, input)? {
