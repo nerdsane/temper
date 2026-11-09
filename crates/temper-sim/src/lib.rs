@@ -1419,20 +1419,19 @@ impl<M: MakesMachine> Sim<M> {
     }
 
     /// A caller's request as a node's door takes it, which lists an unloaded actor's files first, and with none
-    /// answers absent and claims nothing (S-CLUSTER-02). The listing reads the bucket at this moment, so a node the
-    /// partition in force keeps from the bucket hears no listing, as a real one would not, and that is a typed failure.
+    /// answers absent and claims nothing (S-CLUSTER-02). The listing reads the bucket, so behind a cut it sits where it
+    /// is, as any request of the bucket does, and the seed's schedule goes on until it can end.
     pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
         let name = runtime_name(actor);
-        let held_here = self
-            .cluster
-            .engine(from)
-            .is_some_and(|engine| engine.execution().view(&name).is_some());
-        if held_here {
+        if self.holds(from, &name) {
+            return self.send(from, actor, body, scenario);
+        }
+        let from = self.where_a_listing_can_end(from, scenario)?;
+        if self.holds(from, &name) {
             return self.send(from, actor, body, scenario);
         }
         let keys = self.cluster.stored_keys(&name);
-        let listed = !self.options.listings_fail && !self.cut_off_from_the_bucket().contains(&from);
-        let has_files = listed.then(|| keys.iter().any(|key| parse_file_key(key).is_some()));
+        let has_files = (!self.options.listings_fail).then(|| keys.iter().any(|key| parse_file_key(key).is_some()));
         let now_ms = self.cluster.elapsed_ms();
         let told = match at_the_door::<M>(&self.bundles, mint_running(&name), has_files, body, now_ms) {
             AtTheDoor::ToTheActor => return self.send(from, actor, body, scenario),
@@ -1463,6 +1462,30 @@ impl<M: MakesMachine> Sim<M> {
         self.trace.absorb(&event);
         let said = scenario.heard(&event, &self.world());
         said.map_err(|message| self.failure(message))
+    }
+
+    /// This node has a place for this actor, so a caller's request needs no listing.
+    fn holds(&self, node: u64, actor: &str) -> bool {
+        let engine = self.cluster.engine(node);
+        engine.is_some_and(|engine| engine.execution().view(actor).is_some())
+    }
+
+    /// The node whose listing ends now: this one, once the cut in force no longer keeps it from the bucket. A node that
+    /// dies has no callers left, so they ask from the first node up.
+    fn where_a_listing_can_end(&mut self, from: u64, scenario: &mut impl Scenario) -> Result<u64, Failure> {
+        let mut from = from;
+        for _ in 0..DRIVE_STEPS {
+            if !self.cluster.booted(from)
+                && let Some(up) = self.up().first()
+            {
+                from = *up;
+            }
+            if !self.cut_off_from_the_bucket().contains(&from) {
+                return Ok(from);
+            }
+            self.scheduled_step(scenario)?;
+        }
+        Err(self.failure(format!("a listing was still out after {DRIVE_STEPS} steps")))
     }
 
     /// The bucket's copy of this actor's files rots where it lies, so no restore of it can read them, and its owner
