@@ -133,7 +133,7 @@ fn read_cvc5_answer(finished: &Finished) -> Result<Answer, SolverFailure> {
         "unknown" => Ok(Answer::Unknown),
         "unsat" => {
             // The proof is one list of commands, and after it comes what the reason's question printed.
-            let start = rest.find('(').ok_or(SolverFailure::NoAnswer)?;
+            let start = rest.find(PROOF_OPENS).ok_or(SolverFailure::NoAnswer)?;
             let body = rest.get(start..).ok_or(SolverFailure::NoAnswer)?;
             let end = body.rfind("\n)").ok_or(SolverFailure::NoAnswer)?;
             let proof = body.get(1..end).ok_or(SolverFailure::NoAnswer)?;
@@ -484,6 +484,28 @@ struct StepParts<'p, 'a> {
     args: &'p [Sexp<'a>],
 }
 
+/// A step this translation writes in place of one premise of a solver's step: that step's name and the premise's
+/// place among those kept, written as the solver writes a step inside another, its name, a dot, its own part. Its
+/// name is written here and nowhere else.
+struct MadeStep<'a> {
+    within: &'a str,
+    at: usize,
+}
+
+/// What stands between the step a made step is within and its own part.
+const MADE_STEP_PART: char = '.';
+/// What a proof's list of commands opens with.
+const PROOF_OPENS: char = '(';
+
+impl MadeStep<'_> {
+    fn name(&self) -> String {
+        let mut name = String::from(self.within);
+        name.push(MADE_STEP_PART);
+        name.push_str(&self.at.to_string());
+        name
+    }
+}
+
 /// Reads what follows a step's name.
 fn step_parts<'p, 'a>(items: &'p [Sexp<'a>]) -> Result<StepParts<'p, 'a>, Why> {
     let mut parts = StepParts {
@@ -705,7 +727,11 @@ impl<'a> Translation<'a> {
                 rest = others;
                 continue;
             }
-            let made = format!("{name}.{}", premises.len());
+            let made = MadeStep {
+                within: name,
+                at: premises.len(),
+            }
+            .name();
             let rest_after = match others {
                 [Sexp::Word(second), after @ ..] if self.is_tightening(second) => {
                     if !self.tightening(&made, first, second, &mut written, &mut read_here)? {

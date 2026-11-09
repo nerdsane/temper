@@ -46,9 +46,12 @@ const SEEDS: &str = "temper-seeds";
 const STAMP_MARK: &[u8] = b"TEMPER-V2-BUILT-FROM:";
 const STAMP_ROOM: usize = 146;
 /// What the admission crate may name of the I/O crate: its declared inputs (its arguments, its bundle, the
-/// search path that finds its pinned tools), the store it journals to and the tools it runs.
-const ADMISSION_MAY_NAME: [&str; 11] = [
+/// search path that finds its pinned tools), the store it journals to and the tools it runs, and the two ways it
+/// shares work among threads, `at_once` for rechecking stored proofs and `shared` for a search's working, each of
+/// which gives the same answer whatever the threads do (Sesh, decision 143, item 3).
+const ADMISSION_MAY_NAME: [&str; 13] = [
     "arguments",
+    "at_once",
     "find_on_path",
     "make_directories",
     "read_bytes",
@@ -56,14 +59,16 @@ const ADMISSION_MAY_NAME: [&str; 11] = [
     // Verus's driver, with the two settings Sesh allowed it (decision 120: "yes, let Verus have those two settings").
     "run_verus_driver",
     "say",
+    "shared",
     "write_durably",
     "write_text",
     "Finished",
     "IoFailure",
 ];
-/// How admission reads a whole file, and what alone may call it, once each: the program's `run`, for the
-/// bundle it was told of, and the library's `tool_lock::compare`, for a tool the lock pins. Any other read is
-/// a settings file, whatever path it was handed, and a setting is what admission must not have.
+/// How admission reads a whole file, and what alone may call it: the program's `run`, for the bundle it was told of and
+/// the stand-in reviewer's list if its command line names one (decision 143, item 10), and the library's
+/// `tool_lock::compare`, once, for a tool the lock pins. Any other read is a settings file, whatever path it was handed,
+/// and a setting is what admission must not have.
 const READS_A_FILE: &str = "temper_io::read_bytes";
 const PROGRAM_READS_IN: &str = "run";
 const LIBRARY_READS_IN: &str = "tool_lock::compare";
@@ -88,6 +93,10 @@ const DECIDE_LOAD: &str = "temper_kernel::admitted::decide_load";
 const MACHINE: [&str; 6] = ["std::env", "std::fs", "std::net", "std::os", "std::thread", "std::time"];
 /// What the I/O functions admission reaches may name of those parts. Anything else there is a clock, a
 /// variable or machine state: `current_dir`, `temp_dir`, `metadata`, `available_parallelism`.
+/// What `temper_io::at_once` alone may name of the machine, and nothing else admission reaches: how many cores there
+/// are and a scope for threads on them. Sesh's yes was to let admission use more than one core, and these two are how
+/// `at_once` does it; its answer is the same whatever their number (decision 143, item 3).
+const AT_ONCE_MAY_NAME: [&str; 2] = ["std::thread::functions::available_parallelism", "std::thread::scoped::scope"];
 const MACHINE_ALLOWED: [&str; 13] = [
     "std::env",
     "std::env::Args",
@@ -613,7 +622,8 @@ fn what_io_reaches(root: &Path, built: &Path) -> Result<Vec<String>> {
             if !["std", "core", "alloc", "temper_ir"].contains(&krate) {
                 broken.push(format!("temper_io::{function} names {name}, a crate this can't read"));
             }
-            if is_machine(name) && !MACHINE_ALLOWED.contains(&name.as_str()) {
+            let at_once_may = function == "at_once" && AT_ONCE_MAY_NAME.contains(&name.as_str());
+            if is_machine(name) && !MACHINE_ALLOWED.contains(&name.as_str()) && !at_once_may {
                 broken.push(format!("temper_io::{function}, which admission reaches, names {name}"));
             }
             if name == "std::env::var_os" && function != READS_THE_PATH {
