@@ -76,7 +76,9 @@ fn script(run: &mut Platform) -> Result<(), Failure> {
         let reports = node.start_reports();
         if !reports.is_empty() {
             let id = node.id();
-            return run.fail(format!("node {id} booted on what the log holds and reported {reports:?}"));
+            return run.fail(format!(
+                "node {id} booted on what the log holds and reported {reports:?}"
+            ));
         }
     }
     Ok(())

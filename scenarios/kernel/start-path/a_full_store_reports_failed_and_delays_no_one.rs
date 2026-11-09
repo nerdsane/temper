@@ -5,27 +5,11 @@
 //! fills and it is asked for an actor it has to start there. Another node goes on making and serving its own actors
 //! with no wait. The actor on the full disk ends with a typed status, failed for its store on that node or ready on
 //! another that took it. When the disk has room again, the actor serves.
-use super::starting::{Heard, IDLE_MS, Run, move_of, scripted, the_table};
+use super::starting::{Heard, Orders, Run, move_of, scripted};
 use crate::Ending;
-use temper_kernel::commit::{MachineFrom, MoveTable, Serving};
 use temper_kernel::start::{StartFailure, StartStatus};
 use temper_sim::{Failure, Options, Step};
-use temper_step::TransitionTable;
 
-#[derive(Debug)]
-pub struct StartsApp;
-impl MoveTable for StartsApp {
-    fn table() -> TransitionTable {
-        the_table()
-    }
-    fn serving() -> Serving {
-        Serving {
-            bundle: "bundle-of-orders".to_owned(),
-            control_position: 1,
-        }
-    }
-}
-type Orders = MachineFrom<StartsApp>;
 type Script = Run<Orders>;
 
 const FULL_NODE: u64 = 1;
@@ -38,7 +22,8 @@ const NO_ROOM: u64 = 0;
 const MOST_LATE_MS: u64 = 30_000;
 
 fn script(run: &mut Script) -> Result<(), Failure> {
-    run.sim.apply(Step::FillDisk(FULL_NODE, Some(NO_ROOM)), &mut run.heard)?;
+    run.sim
+        .apply(Step::FillDisk(FULL_NODE, Some(NO_ROOM)), &mut run.heard)?;
     let body = move_of("Open", ON_THE_FULL_DISK, "open-on-the-full-disk");
     run.ask_once(FULL_NODE, ON_THE_FULL_DISK, &body)?;
 
@@ -46,7 +31,9 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     run.committed(OTHER_NODE, BESIDE, "Open")?;
     let took_ms = run.sim.world().elapsed_ms() - asked_ms;
     if took_ms > MOST_LATE_MS {
-        return run.fail(format!("{BESIDE} took {took_ms} ms to serve, beside a node whose disk is full"));
+        return run.fail(format!(
+            "{BESIDE} took {took_ms} ms to serve, beside a node whose disk is full"
+        ));
     }
     if !run.is_ready(BESIDE) {
         return run.fail(format!(
@@ -83,7 +70,6 @@ fn script(run: &mut Script) -> Result<(), Failure> {
 pub fn run(seed: u64) -> Ending {
     let options = Options {
         faults: vec![],
-        idle_ms: 60 * IDLE_MS,
         ..Options::default()
     };
     scripted::<Orders>(seed, options, Heard::default(), script)

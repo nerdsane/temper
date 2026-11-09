@@ -6,16 +6,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::App;
+use temper_ir::kinds::Sentence;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, Require, Sources, Target};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
-use temper_ir::kinds::Sentence;
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
-use temper_kernel::commit::{CommitRecord, MoveRequest};
+use temper_kernel::commit::{CommitRecord, MachineFrom, MoveRequest, MoveTable, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{ReadOutcome, ReadRequest, WriteOutcome};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, field};
@@ -33,6 +33,10 @@ pub const IDLE_MS: u64 = 5_000;
 pub const PAST_ANY_LEASE_MS: u64 = 25_000;
 /// How long after the move that arms it an order's `expiry` comes due: past an idle order's unload.
 pub const EXPIRY_MS: i128 = 60_000;
+/// The hash of the bundle these actors run under.
+pub const BUNDLE: &str = "bundle-of-orders";
+/// The position of the control actor's log these actors run under.
+pub const CONTROL_POSITION: u64 = 1;
 /// How many times, with time passing, one ask is sent before what it last heard stands.
 const ATTEMPTS: usize = 6;
 
@@ -162,6 +166,24 @@ pub fn the_table() -> TransitionTable {
     TransitionTable::new(app())
 }
 
+/// What the orders' actors serve: this app's table, under this bundle and control position.
+#[derive(Debug)]
+pub struct OrdersApp;
+impl MoveTable for OrdersApp {
+    fn table() -> TransitionTable {
+        the_table()
+    }
+    fn serving() -> Serving {
+        Serving {
+            bundle: BUNDLE.to_owned(),
+            control_position: CONTROL_POSITION,
+        }
+    }
+}
+
+/// The real machine serving that app, as a host makes one.
+pub type Orders = MachineFrom<OrdersApp>;
+
 /// An agent acting for a person, as the door would verify one.
 pub fn the_agent() -> Principal {
     Principal::verified(
@@ -279,22 +301,13 @@ impl Heard {
     pub fn ready_seen(&self) -> usize {
         self.ready_starts.len()
     }
-    /// How the last call with this body ended, if one has.
-    pub fn ended_of(&self, body: &[u8]) -> Option<&Event> {
-        self.ended.get(body)
-    }
     /// A workload's request, which is a caller's like any other.
     pub fn sends(&mut self, request: Request) {
         self.callers.insert(request.body.clone());
         self.work.push(request);
     }
 
-    fn look_at_a_ready_start(
-        &mut self,
-        world: &World<'_>,
-        node: &NodeView<'_>,
-        actor: &str,
-    ) -> Result<(), String> {
+    fn look_at_a_ready_start(&mut self, world: &World<'_>, node: &NodeView<'_>, actor: &str) -> Result<(), String> {
         let Some(epoch) = self.epochs.get(&(node.id(), actor.to_owned())).copied() else {
             return Err(format!(
                 "{actor} is reported ready on node {} and no restore there has ended",
@@ -351,9 +364,7 @@ impl Scenario for Heard {
                 let nodes = world.nodes();
                 let here = nodes.iter().find(|one| one.id() == *node);
                 let status = here.map(|one| one.start_status(actor));
-                if self.holds_ready
-                    && self.callers.contains(body)
-                    && !matches!(status, Some(StartStatus::Ready { .. }))
+                if self.holds_ready && self.callers.contains(body) && !matches!(status, Some(StartStatus::Ready { .. }))
                 {
                     return Err(format!(
                         "a caller's request ran on {actor} on node {node}, whose start there reports {status:?}"

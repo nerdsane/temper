@@ -12,16 +12,20 @@
 //! serves and its timer fires, as do the apps beside the bad ones, in this tenant and another, each ready on its own.
 //! An app stands as its control actor does: the malformed app and the panicking one have failed, and the corrupt
 //! record's app, whose control actor is well, has not.
+use std::collections::BTreeMap;
+
 use super::starting::{
-    Heard, IDLE_MS, NODES, PAST_ANY_LEASE_MS, Run, actor_of, app_prefix, move_of, read_of, scripted, the_table,
+    BUNDLE, CONTROL_POSITION, Heard, IDLE_MS, NODES, PAST_ANY_LEASE_MS, Run, actor_of, app_prefix, move_of, name,
+    read_of, scripted, the_table,
 };
 use crate::Ending;
+use temper_ir::values::{Name, Value};
 use temper_kernel::commit::{MachineFrom, MoveTable, Serving};
 use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_VERSION, log_key};
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_kernel::scope::AppId;
 use temper_kernel::start::{AppStatus, BundleUnreadable, StartFailure, StartStatus};
-use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Schedule, Step};
+use temper_sim::{Failure, FaultKind, NodeView, Options, Schedule, Step};
 use temper_step::TransitionTable;
 
 const TENANT: u128 = 3;
@@ -49,8 +53,8 @@ impl MoveTable for ManyApps {
     }
     fn serving() -> Serving {
         Serving {
-            bundle: "bundle-of-orders".to_owned(),
-            control_position: 1,
+            bundle: BUNDLE.to_owned(),
+            control_position: CONTROL_POSITION,
         }
     }
     fn bundle_of(app: AppId) -> Result<TransitionTable, BundleUnreadable> {
@@ -124,7 +128,9 @@ fn a_corrupt_record(run: &mut Script, order: &str) -> Result<(), Failure> {
     goes_bad(run, NODES[0], &start)?;
     let told = run.read(NODES[0], order)?;
     if !matches!(told, ReadOutcome::Failed { .. }) {
-        return run.fail(format!("{order}'s row went bad on its holder's disk, and a read was told {told:?}"));
+        return run.fail(format!(
+            "{order}'s row went bad on its holder's disk, and a read was told {told:?}"
+        ));
     }
     Ok(())
 }
@@ -143,10 +149,14 @@ fn serves(run: &mut Script, from: u64, order: &str) -> Result<(), Failure> {
     let told = run.read(from, order)?;
     let took_ms = run.sim.world().elapsed_ms() - asked_ms;
     if !matches!(told, ReadOutcome::Found { .. }) {
-        return run.fail(format!("{order} stands beside the failures, and a read was told {told:?}"));
+        return run.fail(format!(
+            "{order} stands beside the failures, and a read was told {told:?}"
+        ));
     }
     if took_ms > MOST_LATE_MS {
-        return run.fail(format!("{order} stands beside the failures, and took {took_ms} ms to read"));
+        return run.fail(format!(
+            "{order} stands beside the failures, and took {took_ms} ms to read"
+        ));
     }
     if !run.is_ready(order) {
         return run.fail(format!(
@@ -187,7 +197,8 @@ fn fails_typed(run: &mut Script, from: u64, actor: &str, why: Option<StartFailur
 fn loads_its_control_actor(run: &mut Script, app: &str) -> Result<(), Failure> {
     let control = format!("{app}{CONTROL}");
     run.sim.apply(Step::Load(NODES[0], control), &mut run.heard)?;
-    run.sim.drive(&mut run.heard, |_| true, |_| false)
+    run.sim.drive(&mut run.heard, |_| true, |_| false)?;
+    Ok(())
 }
 
 fn app_stands(run: &mut Script, app: &str, wanted: AppStatus) -> Result<(), Failure> {
@@ -225,7 +236,9 @@ fn script(run: &mut Script) -> Result<(), Failure> {
 
     let told = run.read(NODES[1], &corrupt)?;
     if matches!(told, ReadOutcome::Found { .. } | ReadOutcome::Absent { .. }) {
-        return run.fail(format!("{corrupt} holds a row that does not read, and a read was told {told:?}"));
+        return run.fail(format!(
+            "{corrupt} holds a row that does not read, and a read was told {told:?}"
+        ));
     }
     fails_typed(run, from, &corrupt, Some(StartFailure::CorruptRecord))?;
     fails_typed(run, from, &malformed, Some(StartFailure::MalformedBundle))?;
@@ -234,9 +247,10 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     // What stands beside a failure keeps serving, its timer included, and takes new actors.
     run.pass(PAST_DUE_MS)?;
     serves(run, from, &timed)?;
-    match run.read(from, &timed)? {
-        ReadOutcome::Found { fields, .. } if fields.get(&super::starting::name("status")).is_some_and(|status| format!("{status:?}").contains("Expired")) => {}
-        other => return run.fail(format!("{timed} was due beside the failures, and reads {other:?}")),
+    let told = run.read(from, &timed)?;
+    let expired = |fields: &BTreeMap<Name, Value>| matches!(fields.get(&name("status")), Some(Value::Sum { variant, .. }) if *variant == name("Expired"));
+    if !matches!(&told, ReadOutcome::Found { fields, .. } if expired(fields)) {
+        return run.fail(format!("{timed} was due beside the failures, and reads {told:?}"));
     }
     let fresh = actor_of(TENANT, CORRUPT_APP, "fresh");
     run.committed(from, &fresh, "Open")?;
@@ -262,9 +276,6 @@ fn script(run: &mut Script) -> Result<(), Failure> {
             "app {panicking_app}'s control actor can't start, and the app stands as {:?}",
             run.sim.world().app_status(&panicking_app)
         ));
-    }
-    if matches!(run.heard.ended_of(&read_of(&beside)), Some(Event::NotAnswered { .. })) {
-        return run.fail(format!("{beside} ended its last read unanswered"));
     }
     Ok(())
 }

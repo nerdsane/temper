@@ -36,8 +36,12 @@ pub enum StartStatus {
     /// This node has no finished start of it: it holds no such actor, or its start path is still going.
     Starting,
     /// Recovered, so it admits outside requests (S-CLUSTER-03).
-    Ready { read: ReadAnswer },
-    Failed { why: StartFailure },
+    Ready {
+        read: ReadAnswer,
+    },
+    Failed {
+        why: StartFailure,
+    },
 }
 
 /// How an app stands: as its control actor does (S-CLUSTER-03, S-TENANT-05).

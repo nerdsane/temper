@@ -10,10 +10,14 @@
 //! every row of every log is what it was: a start stores a first snapshot, and that holds no new fact.
 use std::collections::BTreeMap;
 
-use super::starting::{IDLE_MS, Heard, NODES, PAST_ANY_LEASE_MS, Platform, keys, name, naming, scripted};
+use super::starting::{
+    Heard, IDLE_MS, NODES, PAST_ANY_LEASE_MS, Platform, keys, name, naming, position_value, scripted,
+};
 use crate::Ending;
 use temper_kernel::Row;
-use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, Value, field, tenant_in, tenant_value};
+use temper_kernel::platform::{
+    CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, Value, field, tenant_in, tenant_value,
+};
 use temper_sim::{Failure, Options, Step};
 
 const ISSUER: &str = "https://operator.example/issuer";
@@ -66,7 +70,7 @@ fn a_rotated_tenant(run: &mut Platform) -> Result<String, Failure> {
     let mut bind = with_keys(1);
     bind.push((field::SIGNS_PEOPLE_IN.to_owned(), Value::Bool(true)));
     bind.push((field::MANAGES_APPS.to_owned(), Value::Bool(false)));
-    bind.push((field::CLAIM_POSITION.to_owned(), super::starting::position_value(at)));
+    bind.push((field::CLAIM_POSITION.to_owned(), position_value(at)));
     let bound = run.ask_log(&log, PlatformAction::BindIssuer, bind)?;
     position_of(run, &bound, "a binding")?;
     let rotated = run.ask_log(&log, PlatformAction::RotateKeys, with_keys(2))?;

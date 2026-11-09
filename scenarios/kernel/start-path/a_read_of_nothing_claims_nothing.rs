@@ -6,27 +6,11 @@
 //! activation or snapshot. A first move the step refuses on the blank record gets that refusal the same way. A listing
 //! that fails is a typed failure, never absent. A first move that goes through claims as ever, and an unloaded actor
 //! with files loads as ever.
-use super::starting::{Heard, IDLE_MS, NODES, Run, move_of, read_of, scripted, the_table};
+use super::starting::{Heard, IDLE_MS, NODES, Orders, Run, move_of, read_of, scripted};
 use crate::Ending;
-use temper_kernel::commit::{MachineFrom, MoveTable, Serving};
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_sim::{Event, Failure, Options};
-use temper_step::TransitionTable;
 
-#[derive(Debug)]
-pub struct StartsApp;
-impl MoveTable for StartsApp {
-    fn table() -> TransitionTable {
-        the_table()
-    }
-    fn serving() -> Serving {
-        Serving {
-            bundle: "bundle-of-orders".to_owned(),
-            control_position: 1,
-        }
-    }
-}
-type Orders = MachineFrom<StartsApp>;
 type Script = Run<Orders>;
 
 /// How a call through the door ended.
@@ -81,12 +65,18 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     let ended = through_the_door(run, unlisted, &read_of(unlisted))?;
     no_trace_of(run, unlisted, "a read whose listing failed")?;
     if !matches!(ended.read_outcome(), Some(ReadOutcome::Failed { .. })) {
-        return run.fail(format!("a read whose listing failed was told {:?}", ended.read_outcome()));
+        return run.fail(format!(
+            "a read whose listing failed was told {:?}",
+            ended.read_outcome()
+        ));
     }
     let ended = through_the_door(run, unlisted, &move_of("Note", unlisted, "note-unlisted"))?;
     no_trace_of(run, unlisted, "a move whose listing failed")?;
     if !matches!(ended.write_outcome(), Some(WriteOutcome::Failed { .. })) {
-        return run.fail(format!("a move whose listing failed was told {:?}", ended.write_outcome()));
+        return run.fail(format!(
+            "a move whose listing failed was told {:?}",
+            ended.write_outcome()
+        ));
     }
     run.sim.fail_listings(false);
 
@@ -102,7 +92,10 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     }
     let ended = through_the_door(run, real, &read_of(real))?;
     if !matches!(ended.read_outcome(), Some(ReadOutcome::Found { .. })) {
-        return run.fail(format!("a read of an unloaded actor with files was told {:?}", ended.read_outcome()));
+        return run.fail(format!(
+            "a read of an unloaded actor with files was told {:?}",
+            ended.read_outcome()
+        ));
     }
     Ok(())
 }

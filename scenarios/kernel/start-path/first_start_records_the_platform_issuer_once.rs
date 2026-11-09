@@ -6,7 +6,7 @@
 //! operator's configuration names, as one journaled move in the cluster's platform log, however many nodes boot at
 //! once. No start after it adds that move or any other, under every fault a seed draws. The kernel makes no key here:
 //! what the log holds is what the operator named.
-use super::starting::{NODES, PAST_ANY_LEASE_MS, Platform, Heard, commits_in, keys, name, naming, scripted};
+use super::starting::{Heard, NODES, PAST_ANY_LEASE_MS, Platform, commits_in, keys, name, naming, scripted};
 use crate::Ending;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformMachine};
 use temper_sim::{Failure, Options};
@@ -19,14 +19,18 @@ fn holds_one_move(run: &mut Platform) -> Result<(), Failure> {
     };
     let named = naming(ISSUER, keys(1)).platform_issuer;
     if Some(&stored) != named.as_ref() {
-        return run.fail(format!("the cluster's log holds {stored:?}, and the operator named {named:?}"));
+        return run.fail(format!(
+            "the cluster's log holds {stored:?}, and the operator named {named:?}"
+        ));
     }
     let rows = run.rows_of(CLUSTER_LOG)?;
     let commits = commits_in(&rows).or_else(|why| run.fail(why))?;
     let word = name(PlatformAction::RecordPlatformIssuer.word());
     let names: Vec<&str> = commits.iter().map(|commit| commit.action.as_str()).collect();
     if commits.len() != 1 || commits[0].action != word {
-        return run.fail(format!("the cluster's log holds {names:?}, one journaled move of the issuer being all a start adds"));
+        return run.fail(format!(
+            "the cluster's log holds {names:?}, one journaled move of the issuer being all a start adds"
+        ));
     }
     Ok(())
 }
@@ -40,7 +44,10 @@ fn script(run: &mut Platform) -> Result<(), Failure> {
     run.sim.run(&mut run.heard)?;
     run.sim.quiet(&mut run.heard)?;
     if run.heard.restores < NODES.len() as u64 {
-        return run.fail(format!("{} restores in the whole run: nothing tested", run.heard.restores));
+        return run.fail(format!(
+            "{} restores in the whole run: nothing tested",
+            run.heard.restores
+        ));
     }
     holds_one_move(run)
 }

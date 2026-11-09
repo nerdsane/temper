@@ -10,30 +10,11 @@
 //! ready only with its first snapshot stored and every arming its log leaves live loaded. A read that came early waits
 //! for the ready actor's answer and sees everything answered before the nodes died. A fire runs as the principal that
 //! armed it.
-use super::starting::{
-    EXPIRY_MS, Heard, IDLE_MS, NODES, PAST_ANY_LEASE_MS, Run, commits_in, move_of, name, read_of, scripted, the_agent,
-    the_table,
-};
+use super::starting::{EXPIRY_MS, Heard, NODES, Orders, Run, commits_in, move_of, name, read_of, scripted, the_agent};
 use crate::Ending;
-use temper_kernel::commit::{MachineFrom, MoveTable, Serving};
 use temper_kernel::outcome::ReadOutcome;
 use temper_sim::{Event, Failure, Options, Request, Schedule, Step};
-use temper_step::TransitionTable;
 
-#[derive(Debug)]
-pub struct StartsApp;
-impl MoveTable for StartsApp {
-    fn table() -> TransitionTable {
-        the_table()
-    }
-    fn serving() -> Serving {
-        Serving {
-            bundle: "bundle-of-orders".to_owned(),
-            control_position: 1,
-        }
-    }
-}
-type Orders = MachineFrom<StartsApp>;
 type Script = Run<Orders>;
 
 const HELD: [&str; 3] = ["r1", "r2", "r3"];
@@ -89,7 +70,10 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     run.sim.run(&mut run.heard)?;
     run.sim.quiet(&mut run.heard)?;
     if run.heard.ready_seen() < HELD.len() {
-        return run.fail(format!("{} starts were seen ready: nothing tested", run.heard.ready_seen()));
+        return run.fail(format!(
+            "{} starts were seen ready: nothing tested",
+            run.heard.ready_seen()
+        ));
     }
 
     run.pass(WATCHED_MS)?;
@@ -108,16 +92,15 @@ fn script(run: &mut Script) -> Result<(), Failure> {
             ));
         };
         if fire.principal != the_agent() {
-            return run.fail(format!("{order} fired as {:?}, and was armed by the agent", fire.principal));
+            return run.fail(format!(
+                "{order} fired as {:?}, and was armed by the agent",
+                fire.principal
+            ));
         }
     }
     Ok(())
 }
 
 pub fn run(seed: u64) -> Ending {
-    let options = Options {
-        idle_ms: PAST_ANY_LEASE_MS.max(IDLE_MS),
-        ..Options::default()
-    };
-    scripted::<Orders>(seed, options, Heard::holding_ready_to_its_word(), script)
+    scripted::<Orders>(seed, Options::default(), Heard::holding_ready_to_its_word(), script)
 }
