@@ -77,7 +77,7 @@ use temper_step::authorized::{
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
 use crate::asked::{AskedAnswer, AskedMove};
-use crate::chain::{CommitRange, chain_head, head_at, head_before, range_bytes};
+use crate::chain::{CommitRange, head_at, head_before, range_bytes};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
     GrantedMove, KeyChanges, actor_of_record, claim_commit_key, claim_id, give_up_message, is_actor_of, key_changes,
@@ -1360,8 +1360,6 @@ struct LogSoFar {
     effects: EffectsSoFar,
     /// When the actor wakes behind those, if any waits.
     wake_due: Option<u64>,
-    /// The chain head at its last position (S-LOG-07).
-    head: Vec<u8>,
 }
 
 /// A timer a commit left armed.
@@ -1419,7 +1417,6 @@ impl LogSoFar {
             }
             log.seen.insert(commit.key.clone(), DedupEntry::of(&commit)?);
             log.effects.fold(&commit, seam_ms(&commit.commit_time).unwrap_or(0));
-            log.head = chain_head(&commit.previous_hash, &row);
             log.last_time = Some(commit.commit_time);
         }
         log.wake_due = log.effects.wake_at(app);
@@ -2664,7 +2661,8 @@ impl MoveMachine {
         });
         let mut answer = reply.to_bytes(told.as_ref())?;
         if reply.says_where_it_reads() {
-            put_bytes(&log.head, &mut answer)?;
+            let head = log.last_position().map(|last| head_at(last, txn)).transpose()?;
+            put_bytes(&head.flatten().unwrap_or_default(), &mut answer)?;
         }
         Ok(answer)
     }
