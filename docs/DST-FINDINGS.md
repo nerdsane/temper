@@ -360,7 +360,7 @@ This record starts from what was written down by 9 November, so some details are
 ## 58. An empty record id read as an outage
 
 - **Scenario:** `what_is_no_id_is_no_outage` seed 0, through the production API. Used as a user first, `docs/used-as-a-user/user-first-time.md`: `POST /apps/<id>/tdata/Loan('')/App.lend` and `GET /apps/<id>/tdata/Loan('')` on a real `temper-serve`, 503 each, at d638a821 and again at 18c715b1.
-- **Found at:** d638a821.
+- **Found at:** d638a821. Also at 8fafb5b8, `docs/used-as-a-user/user-breaker.md`: `Tally('')/App.open` 503 `unavailable`, and an id of 5,000 bytes, past `RECORD_ID`'s 1,024, 503 `unavailable` in 100 ms where S-IR-05 wants a typed refusal.
 - **Wrong:** S-IR-05's default says a read on an invalid id is absent with its code before any store is asked, so it never reads as an outage, and a first move naming one is refused with a typed reason. An empty id was told to come back later. The route kept a record's id as text (`record_of` in `crates/temper-api/src/route.rs`), and the API made it an `OpaqueId` by `new`, which gives an invalid one no bytes, so the request the kernel got did not read.
 - **Where:** our code.
 - **Fixed:** this push: the route parses the id with `OpaqueId::parse`, so what is no id is an undeclared route, and no store is asked. `an_id_is_held_at_its_route`, on the local branch `work/uft-red`, also asks that a read of an id at `RECORD_ID`'s limit answers `no_such_record`, and it answers 503 in the simulator too, red at 1406620b: that waits on finding 59.
@@ -383,7 +383,7 @@ This record starts from what was written down by 9 November, so some details are
 ## 62. A node gave up on its bucket's answers after 2 seconds while the bucket had answered in milliseconds
 
 - **Scenario:** none: it is between a real node's socket and its core, which the simulator stands in for. Used as a user, `docs/used-as-a-user/user-big-app.md`, with `user-big-app/tap.py` between `temper-serve` and a real SeaweedFS bucket, logging each request and answer by time. `checks/44-serve-runs` failed on it too, from 30bd3500d on. `vendor/temperd/crates/runtime/tests/node_listing.rs` holds it now, on real threads and loopback HTTP: not DST.
-- **Found at:** 58fe5099, on `workspace-temper-v2-7` with a load of 20 to 120 on 16 threads. It came in at 30bd3500d, which brought in `Node::has_files`: 26e1ae07, before it, never failed so. It failed as often at a load of 16 to 25 on a laptop, 6 starts in 7, so it was never load.
+- **Found at:** 58fe5099, on `workspace-temper-v2-7` with a load of 20 to 120 on 16 threads. Also at 8fafb5b8 on `workspace-temper-v2-4`, load 80 to 110, `docs/used-as-a-user/user-breaker.md`: every start, at first, after `kill -9`, after SIGTERM and after a bucket's pause, stopped 0 to 8 times before one held, and one restart stopped on 8 tries in a row; a second node's lives stopped the same way. It came in at 30bd3500d, which brought in `Node::has_files`: 26e1ae07, before it, never failed so. It failed as often at a load of 16 to 25 on a laptop, 6 starts in 7, so it was never load.
 - **Wrong:** a node's start stopped on 1 to 4 tries in 5, with `S3 startup conditional-write probe failed: Stale("...") was told Failed("deadline elapsed")` (and `Create`, `Duplicate`, `Replace`) about 2.2 s after it began, though the tap shows the bucket answered each of the four probe writes within 10 ms; the lease read that follows `Stale` never went out. Once up, about one move in ten took 2.1 to 2.5 s where the rest took 0.1 to 0.4 s: in the one the tap caught, the node sent nothing to the bucket for 2.25 s after a 200 it had been given, then went on. 2.25 s is `REQUEST_MS` (2000) and `RETRY_MS` (250) in `vendor/temperd/crates/ownership/src/lib.rs`. So an answer that came back was not seen by the core before its deadline.
 - **Why:** `Node::has_files` ran on a current-thread runtime of its own over the node's one bucket client. `temper-serve`'s first asks list the cluster log's files while the start probes are out, and a door lists on every ask after. A connection a listing opened was driven only while a listing ran, so a node call that then took it from the shared pool had its answer arrive on a socket nobody read until its deadline. Instrumented, the probe's call was handed to its task and began, and never returned.
 - **Where:** the pinned runtime, `vendor/temperd/crates/runtime/src/node.rs`.
@@ -476,6 +476,22 @@ This record starts from what was written down by 9 November, so some details are
 - **Also shown, the same run:** an id of 1,024 bytes, `RECORD_ID`'s bound, answered 503 `unknown`, as finding 59's open part says: its actor's keys pass S3's 1,024 bytes, which the simulated bucket now refuses as S3 does.
 - **Where:** our code: `crates/temper-api/src/route.rs` (`actor_of`), `crates/temper-kernel/src/claims.rs` (`name_at_the_door`), `crates/temper-ir/src/scope.rs` (`ActorId::new`).
 - **Fixed:** open. Naming an actor for any valid id needs one encoding the door, the kernel's claims and its sends all read, and a rule for the actors already named, which is the lead's.
+
+## 79. 1,024 connections that send nothing shut every other caller out for 30 s, with no answer
+
+- **Scenario:** none: it is the listener's real sockets, `crates/temper-io/src/listen.rs`, which the simulator doesn't run. Used as a user, `docs/used-as-a-user/user-breaker.md`, `user-breaker/e_idle.py`.
+- **Found at:** 8fafb5b8, whose `temper-serve` is main's b57684ea, on `workspace-temper-v2-4`.
+- **Wrong:** with 1,023 connections open and silent, other callers' reads answered 200. With 1,024, which is `REQUESTS_AT_ONCE`, or 1,100, every other caller's connection was closed with nothing written: `ConnectionResetError` or `RemoteDisconnected`, 4 of 4 tries at 1 s and again at 21 s. At 33 s the node had closed all 1,024, past `REQUEST_READ_WITHIN`'s 30 s, and calls answered 200 again. So one client on a bad network that leaves sockets open, or one that opens 1,024 every 30 s, keeps a node from everyone, and a caller can't tell a full node from a dead one. `take_connections` drops a connection past the cap at accept with no answer, and a connection that has sent no byte holds its place as long as one halfway through a request.
+- **Where:** our code: `take_connections` in `crates/temper-io/src/listen.rs`, with `REQUESTS_AT_ONCE` and `REQUEST_READ_WITHIN` in `crates/temper-ir/src/limits.rs`.
+- **Fixed:** open. What a node owes a caller past its cap, and how long a silent connection may hold a place, are S-DOOR-06's and its limits', not a user's to change.
+
+## 80. An idempotency key past its limit is answered as no key
+
+- **Scenario:** none yet. The simulator can reach it through the production API.
+- **Found at:** 11c17197 and again at 8fafb5b8, used as a user, `docs/used-as-a-user/user-breaker.md`.
+- **Wrong:** a move with an `Idempotency-Key` of 300 bytes or of 8 KB answered 400 `{"code":"no_idempotency_key"}`, the same as a move with none. The limit is 255 bytes (`IDEMPOTENCY_KEY`), and nothing in `docs/` names it. `key_of` in `crates/temper-api/src/lib.rs` gives no key for an empty one, a second header and one past the limit alike, and the route answers all three as missing, so a client that sent a key is told it sent none. Nothing was done.
+- **Where:** our code, `key_of` and its caller in `crates/temper-api/src/lib.rs`.
+- **Fixed:** open.
 
 # Part 2: bugs in the DST harness itself
 
