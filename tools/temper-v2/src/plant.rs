@@ -20,6 +20,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
+use std::time::Instant;
 
 use crate::dst::DstLine;
 use crate::ledger::Tree;
@@ -155,9 +156,15 @@ impl Bench {
                 .args(["--seeds", &self.seeds, "--twice"]);
             dst
         };
-        // A plant is caught by the first seed that fails, and the rest would say nothing more.
+        // A plant is caught by the first seed that fails, and the rest would say nothing more. Those few
+        // seeds take two or three times as long at opt-level 0, and with a plant in, the scenarios build in
+        // a tenth of the CPU, since so little there depends on what changed. Dependencies stay at their own
+        // level, and debug assertions and overflow checks stay on.
         if stop_at_red {
             command.env(STOP_AT_RED, "1");
+            if !self.is_script(check) {
+                command.env("CARGO_PROFILE_DEV_OPT_LEVEL", "0");
+            }
         }
         let out = command.output().map_err(|e| format!("{check}: {e}"))?;
         let text = format!(
@@ -413,30 +420,31 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
             let (chosen, next, done, clean) = (&chosen, &next, &done, &clean);
             scope.spawn(move || {
                 while let Some(plant) = chosen.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let started = Instant::now();
                     let tried = bench.try_plant(plant, clean);
                     if let Ok((verdict, why)) = &tried {
                         println!("{}/{}: {verdict} by {}: {why}", plant.id, plant.name, plant.check);
                     }
                     if let Ok(mut done) = done.lock() {
-                        done.push((plant.file.clone(), tried));
+                        done.push((plant.file.clone(), tried, started.elapsed().as_secs()));
                     }
                 }
             });
         }
     });
-    let mut verdicts: HashMap<String, (&str, String)> = HashMap::new();
-    for (file, tried) in done.into_inner().unwrap_or_default() {
-        verdicts.insert(file, tried?);
+    let mut verdicts: HashMap<String, (&str, u64)> = HashMap::new();
+    for (file, tried, secs) in done.into_inner().unwrap_or_default() {
+        verdicts.insert(file, (tried?.0, secs));
     }
 
     let mut ok = strays.is_empty();
     let mut lines = String::new();
     for plant in chosen {
-        let Some((verdict, _)) = verdicts.get(&plant.file) else {
+        let Some((verdict, secs)) = verdicts.get(&plant.file) else {
             return Err(format!("{}/{} has no verdict", plant.id, plant.name));
         };
         lines.push_str(&format!(
-            "{}/{} {} {verdict} {}\n",
+            "{}/{} {} {verdict} {} {secs}\n",
             plant.id,
             plant.name,
             if plant.check.is_empty() { "-" } else { &plant.check },

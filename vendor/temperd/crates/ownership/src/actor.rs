@@ -173,6 +173,7 @@ impl Ownership {
                     checking: false,
                     retry_at: None,
                     draining: false,
+                    rechecking: false,
                 }),
             );
             self.out.push(Effect::Restore(a));
@@ -181,7 +182,7 @@ impl Ownership {
     /// Its own request, because a rejected handoff unloads the actor, and here that could undo a
     /// claim that won a moment before. The epoch stays as it is: only a claim raises it.
     pub(super) fn give_up(&mut self, now: Now, actor: String, etag: String, epoch: u64) {
-        if self.is_live() && self.lease_expired(now) {
+        if self.stops_at_expiry(now) {
             self.stop("lease expired");
         }
         let result = if !self.is_live() {
@@ -259,13 +260,24 @@ impl Ownership {
         self.out.push(Effect::GaveUp { actor, result });
     }
     pub(super) fn progress(&mut self, now: Now, activation: &Activation) {
+        let seam = self.seam;
         let Some(a) = self.held_mut(activation) else {
             return;
         };
-        let Some(durable) = a.durable else { return };
         if a.checking || a.retry_at.is_some_and(|t| t > now.mono_ms) {
             return;
         }
+        if a.rechecking {
+            a.retry_at = None;
+            a.checking = true;
+            self.send(
+                now,
+                Operation::get(owner_key(&activation.actor)),
+                Pending::Recheck(activation.clone()),
+            );
+            return;
+        }
+        let Some(durable) = a.durable else { return };
         a.retry_at = None;
         // Move the ready prefix into this specific GET. A later read can see the
         // same TXID but cannot join this batch while its GET is in flight.
@@ -278,15 +290,11 @@ impl Ownership {
         }
         if !batch.is_empty() {
             a.checking = true;
-            self.send(
-                now,
-                Operation::get(owner_key(&activation.actor)),
-                Pending::Check {
-                    activation: activation.clone(),
-                    batch,
-                    ready_txid: durable,
-                },
-            );
+            if seam {
+                self.check_lease(now, activation, batch, durable);
+            } else {
+                self.check_owner(now, activation, batch, durable);
+            }
         } else if a.draining && a.waiting.is_empty() && durable >= a.last_txid {
             a.checking = true;
             let tag = a.etag.clone();
@@ -300,6 +308,45 @@ impl Ownership {
             self.change_owner(now, c, Condition::Matches(tag));
         }
     }
+    /// Move this batch into a GET of the owner record. A later read can see the same TXID but cannot
+    /// join it while it is in flight.
+    pub(super) fn check_owner(
+        &mut self,
+        now: Now,
+        activation: &Activation,
+        batch: Vec<u64>,
+        ready_txid: u64,
+    ) {
+        self.send(
+            now,
+            Operation::get(owner_key(&activation.actor)),
+            Pending::Check {
+                activation: activation.clone(),
+                batch,
+                ready_txid,
+            },
+        );
+    }
+    /// A read said nothing about ownership. The replies stay ready and wait for a fresh check. The
+    /// lease timer bounds how long this can last.
+    pub(super) fn check_again(
+        &mut self,
+        now: Now,
+        activation: &Activation,
+        batch: Vec<u64>,
+        ready_txid: u64,
+    ) {
+        let retry_ms = self.timing.retry_ms;
+        let Some(a) = self.held_mut(activation) else {
+            return;
+        };
+        a.checking = false;
+        a.retry_at = Some(now.mono_ms.saturating_add(retry_ms));
+        for &reply in batch.iter().rev() {
+            a.waiting.push_front((reply, ready_txid));
+        }
+        self.hit(P::CheckUnknown);
+    }
     pub(super) fn check_result(
         &mut self,
         now: Now,
@@ -309,26 +356,24 @@ impl Ownership {
         ready_txid: u64,
         r: Response,
     ) {
-        let retry_ms = self.timing.retry_ms;
-        let Some(a) = self.held_mut(activation) else {
+        if self.held_mut(activation).is_none() {
             return;
-        };
+        }
         let expected = Owner {
             holder: Some(activation.holder),
             epoch: activation.epoch,
         };
-        if matches!(r, Response::Failed(_)) {
-            // The GET says nothing about ownership. The replies stay ready and
-            // wait for a fresh GET. The lease timer bounds how long this can last.
-            a.checking = false;
-            a.retry_at = Some(now.mono_ms.saturating_add(retry_ms));
-            for &reply in batch.iter().rev() {
-                a.waiting.push_front((reply, ready_txid));
-            }
-            self.hit(P::CheckUnknown);
+        let failed = matches!(r, Response::Failed(_));
+        let parsed = r.object::<Owner>();
+        // A record that came back torn says no more about ownership than a read that failed.
+        if failed || (self.seam && parsed.is_err()) {
+            self.check_again(now, activation, batch, ready_txid);
             return;
         }
-        match r.object::<Owner>() {
+        let Some(a) = self.held_mut(activation) else {
+            return;
+        };
+        match parsed {
             Ok(Some((actual, _))) if actual == expected => {
                 a.checking = false;
                 if batch.len() > 1 {

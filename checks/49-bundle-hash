@@ -17,7 +17,7 @@ trap 'rm -rf "$built"' EXIT
 libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
 mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
 # Exit 1 means a promise is broken, so a build that fails has to say something else.
-rustc --edition 2024 --cap-lints allow -o "$built/powers" checks/quint-skin/powers_inside.rs || exit 2
+rustc --edition 2024 -C opt-level=2 -C debug-assertions=on --cap-lints allow -o "$built/powers" checks/quint-skin/powers_inside.rs || exit 2
 mkdir -p "$libs/powers" || exit 2
 "$built/powers" "$libs/powers"
 CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-admission -p temper-check -p temper-kernel -p temper-ir || exit 2
