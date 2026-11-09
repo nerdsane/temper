@@ -15,7 +15,6 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt;
 
 use temper_ir::kinds::App;
 use temper_step::TransitionTable;
@@ -75,13 +74,6 @@ impl HeldBundle {
 #[derive(Default)]
 pub struct NodeBundles {
     held: ScopedMap<HeldBundle>,
-}
-
-impl fmt::Debug for NodeBundles {
-    /// Only that there are some: a scope's state can't be walked.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("NodeBundles")
-    }
 }
 
 impl NodeBundles {
