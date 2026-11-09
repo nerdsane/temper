@@ -133,7 +133,7 @@ fn read_cvc5_answer(finished: &Finished) -> Result<Answer, SolverFailure> {
         "unknown" => Ok(Answer::Unknown),
         "unsat" => {
             // The proof is one list of commands, and after it comes what the reason's question printed.
-            let start = rest.find('(').ok_or(SolverFailure::NoAnswer)?;
+            let start = rest.find(PROOF_OPENS).ok_or(SolverFailure::NoAnswer)?;
             let body = rest.get(start..).ok_or(SolverFailure::NoAnswer)?;
             let end = body.rfind("\n)").ok_or(SolverFailure::NoAnswer)?;
             let proof = body.get(1..end).ok_or(SolverFailure::NoAnswer)?;
@@ -494,6 +494,8 @@ struct MadeStep<'a> {
 
 /// What stands between the step a made step is within and its own part.
 const MADE_STEP_PART: char = '.';
+/// What a proof's list of commands opens with.
+const PROOF_OPENS: char = '(';
 
 impl MadeStep<'_> {
     fn name(&self) -> String {
