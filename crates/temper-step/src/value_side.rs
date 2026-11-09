@@ -225,11 +225,12 @@ pub trait ValueSide: Sized {
 
     fn may_go_on(&mut self, condition: &Self::Term) -> Step<bool>
 /*@ ensures final(self).answers() == old(self).answers(), @*/;
-    fn choose<Then, Otherwise>(&mut self, condition: &Self::Term, then: Then, otherwise: Otherwise) -> Step<Self::Term>
-    /*@ named chosen @*/
-    where
-        Then: FnOnce(&mut Self) -> Step<Self::Term>,
-        Otherwise: FnOnce(&mut Self) -> Step<Self::Term>
+    fn choose<Then: FnOnce(&mut Self) -> Step<Self::Term>, Otherwise: FnOnce(&mut Self) -> Step<Self::Term>>(
+        &mut self,
+        condition: &Self::Term,
+        then: Then,
+        otherwise: Otherwise,
+    ) -> Step<Self::Term> /*@ named chosen @*/
         /*@
             requires
                 forall|side: &mut Self| (*side).answers() == old(self).answers() ==> #[trigger] then.requires((side,)),
@@ -243,10 +244,11 @@ pub trait ValueSide: Sized {
                         && #[trigger] otherwise.ensures((side,), Ok::<Self::Term, StepError>(value)) ==> if_not == Some(value))
                     ==> old(self).answers()(Asked::Choice(*condition, if_then, if_not)) == Some(made),
         @*/;
-    fn for_all<Body>(&mut self, over: &Self::Term, body: Body) -> Step<Self::Term>
-    /*@ named made @*/
-    where
-        Body: FnMut(&mut Self, &Self::Term) -> Step<Self::Term>
+    fn for_all<Body: FnMut(&mut Self, &Self::Term) -> Step<Self::Term>>(
+        &mut self,
+        over: &Self::Term,
+        body: Body,
+    ) -> Step<Self::Term> /*@ named made @*/
         /*@
             requires
                 forall|side: &mut Self, item: &Self::Term| (*side).answers() == old(self).answers()
@@ -258,10 +260,11 @@ pub trait ValueSide: Sized {
                         && #[trigger] body.ensures((side, item), Ok::<Self::Term, StepError>(given)) ==> each(*item) == Some(given))
                     ==> Self::for_all_gives(*over, each) == Some(value),
         @*/;
-    fn exists<Body>(&mut self, over: &Self::Term, body: Body) -> Step<Self::Term>
-    /*@ named made @*/
-    where
-        Body: FnMut(&mut Self, &Self::Term) -> Step<Self::Term>
+    fn exists<Body: FnMut(&mut Self, &Self::Term) -> Step<Self::Term>>(
+        &mut self,
+        over: &Self::Term,
+        body: Body,
+    ) -> Step<Self::Term> /*@ named made @*/
         /*@
             requires
                 forall|side: &mut Self, item: &Self::Term| (*side).answers() == old(self).answers()
@@ -273,10 +276,11 @@ pub trait ValueSide: Sized {
                         && #[trigger] body.ensures((side, item), Ok::<Self::Term, StepError>(given)) ==> each(*item) == Some(given))
                     ==> Self::exists_gives(*over, each) == Some(value),
         @*/;
-    fn filter<Body>(&mut self, over: &Self::Term, body: Body) -> Step<Self::Term>
-    /*@ named made @*/
-    where
-        Body: FnMut(&mut Self, &Self::Term) -> Step<Self::Term>
+    fn filter<Body: FnMut(&mut Self, &Self::Term) -> Step<Self::Term>>(
+        &mut self,
+        over: &Self::Term,
+        body: Body,
+    ) -> Step<Self::Term> /*@ named made @*/
         /*@
             requires
                 forall|side: &mut Self, item: &Self::Term| (*side).answers() == old(self).answers()
@@ -288,10 +292,11 @@ pub trait ValueSide: Sized {
                         && #[trigger] body.ensures((side, item), Ok::<Self::Term, StepError>(given)) ==> each(*item) == Some(given))
                     ==> Self::filter_gives(*over, each) == Some(value),
         @*/;
-    fn transform<Body>(&mut self, over: &Self::Term, body: Body) -> Step<Self::Term>
-    /*@ named made @*/
-    where
-        Body: FnMut(&mut Self, &Self::Term) -> Step<Self::Term>
+    fn transform<Body: FnMut(&mut Self, &Self::Term) -> Step<Self::Term>>(
+        &mut self,
+        over: &Self::Term,
+        body: Body,
+    ) -> Step<Self::Term> /*@ named made @*/
         /*@
             requires
                 forall|side: &mut Self, item: &Self::Term| (*side).answers() == old(self).answers()
@@ -303,10 +308,12 @@ pub trait ValueSide: Sized {
                         && #[trigger] body.ensures((side, item), Ok::<Self::Term, StepError>(given)) ==> each(*item) == Some(given))
                     ==> Self::transform_gives(*over, each) == Some(value),
         @*/;
-    fn fold<Body>(&mut self, over: &Self::Term, start: Self::Term, body: Body) -> Step<Self::Term>
-    /*@ named made @*/
-    where
-        Body: FnMut(&mut Self, &Self::Term, &Self::Term) -> Step<Self::Term>
+    fn fold<Body: FnMut(&mut Self, &Self::Term, &Self::Term) -> Step<Self::Term>>(
+        &mut self,
+        over: &Self::Term,
+        start: Self::Term,
+        body: Body,
+    ) -> Step<Self::Term> /*@ named made @*/
         /*@
             requires
                 forall|side: &mut Self, total: &Self::Term, item: &Self::Term| (*side).answers() == old(self).answers()
