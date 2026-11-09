@@ -10,6 +10,8 @@ use super::world::{Claims, Expect, Issuer, Marks, Stop, Work, World, goes, ran, 
 use crate::Ending;
 
 const ANN: &str = "subject-ann-7777";
+/// How long the clock runs before a credential is drawn, so that one can already be past its time.
+const CLOCK_RUNNING_MS: u64 = 60_000;
 /// How many requests each caller sends under the seed's faults.
 const WORK_EACH: u64 = 10;
 
@@ -22,6 +24,7 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
     let site = Issuer::drawn(seed, "https://site.example/", 1);
     world.bind(&tenant, &site, "records", Marks::PEOPLE)?;
 
+    world.time_passes(CLOCK_RUNNING_MS)?;
     let now = world.now_ms();
     let good = site.signed(&Claims::of("records", ANN, now));
     let another_key = Issuer::drawn(seed, "https://site.example/", 2);

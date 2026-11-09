@@ -30,10 +30,13 @@ fn app_request(world: &mut World, credential: &str, readable: &str) -> temper_ap
     )
 }
 
-fn last_commit(commits: &[CommitRecord]) -> Result<&CommitRecord, Stop> {
-    commits
-        .last()
-        .ok_or_else(|| Stop::from("a log that took a move holds no commit"))
+/// The last app a log's commits say was made.
+fn last_made(commits: &[CommitRecord]) -> Result<&CommitRecord, Stop> {
+    let made = commits
+        .iter()
+        .rev()
+        .find(|commit| commit.action.as_str() == "create_app");
+    made.ok_or_else(|| Stop::from("a log that took a create-app holds no commit of one"))
 }
 
 /// That this credential makes an app, and is the kind that made it, with a person behind it as asked.
@@ -46,7 +49,7 @@ fn makes_an_app_as(
 ) -> Result<(), Stop> {
     world.app_by(credential, readable)?;
     let commits = world.commits(log)?;
-    let made = last_commit(&commits)?;
+    let made = last_made(&commits)?;
     if made.principal.kind() != kind {
         return Err(format!(
             "{readable} was made as {:?}, and should have been as {kind:?}",

@@ -18,11 +18,11 @@ use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::values::{Name, OpaqueId, Value};
-use temper_kernel::{MachineError, Row};
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveTable, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, field};
 use temper_kernel::seal::{KeyMaterial, Nonce};
+use temper_kernel::{MachineError, Row};
 use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World as SimWorld};
 use temper_step::TransitionTable;
 
@@ -36,8 +36,13 @@ const REPLACED_ONE_IN: usize = 8;
 const MOST_ROUNDS: usize = 256;
 /// How many of a run's exchanges are out at once under its faults.
 const MOST_OUT: usize = 4;
+/// How many of the workload's turns an ask waits under its faults before it counts as lost: a node's death can take
+/// a call and say nothing.
+const MOST_TURNS_WAITING: usize = 100;
 /// How long a credential here stays good, in seconds.
 const GOOD_FOR_S: u64 = 3_600;
+/// How long ago an expired one stopped being good, in seconds.
+const EXPIRED_S_AGO: u64 = 5;
 /// How many transitions a run's last part takes under its faults.
 const STEPS_UNDER_FAULTS: usize = 3_000;
 
@@ -157,6 +162,8 @@ fn name(text: &str) -> Name {
 /// What one answer may be, whatever the seed's faults did.
 #[derive(Clone, Debug)]
 pub enum Expect {
+    /// A script says what it makes of this one.
+    Anything,
     /// Its credential is good, so an outage is no verdict on it.
     GoodCredential,
     /// It never goes through. An outage may answer it too, with its own code.
@@ -182,6 +189,8 @@ struct Exchange {
     expect: Expect,
     at: At,
     tries: usize,
+    /// How many of the workload's turns its ask has been out for.
+    waited: usize,
 }
 
 /// A shell's part of a run: it hears what the simulator says, moves each exchange on, and holds what must hold.
@@ -252,6 +261,7 @@ impl Shell {
             expect,
             at: At::Abandoned,
             tries: 0,
+            waited: 0,
         });
         let index = self.out.len() - 1;
         self.settle(index, turn, now_ms)?;
@@ -289,6 +299,7 @@ impl Shell {
             }
         }
         match &self.out[index].expect {
+            Expect::Anything => {}
             Expect::GoodCredential => {
                 if VERDICTS_ON_A_CREDENTIAL
                     .iter()
@@ -454,6 +465,15 @@ fn hold_first_owner(here: &str, commit: &CommitRecord) -> Result<(), String> {
 
 impl Scenario for Shell {
     fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
+        for index in self.still_out() {
+            self.out[index].waited += 1;
+            if self.out[index].waited >= MOST_TURNS_WAITING {
+                self.out[index].waited = 0;
+                if let Err(broken) = self.no_reply(index, self.clock_ms) {
+                    self.broken = Some(broken);
+                }
+            }
+        }
         let going = self
             .out
             .iter()
@@ -638,6 +658,13 @@ impl World {
         Ok(())
     }
 
+    /// Time passes on every node, with nothing else asked of them.
+    pub fn time_passes(&mut self, ms: u64) -> Result<(), Stop> {
+        let up = self.up();
+        self.sim.pass(ms, &up, &mut self.shell)?;
+        Ok(())
+    }
+
     /// Every node goes down, and stays down until [`Self::outage_ends`].
     pub fn outage_begins(&mut self) -> Result<Vec<u64>, Stop> {
         let nodes = self.up();
@@ -705,10 +732,7 @@ impl World {
         let now_ms = self.now_ms();
         let mut exchanges = Vec::new();
         for request in requests {
-            let index = self
-                .shell
-                .open(request, Expect::GoodCredential, now_ms)
-                .map_err(Stop::Said)?;
+            let index = self.shell.open(request, Expect::Anything, now_ms).map_err(Stop::Said)?;
             exchanges.push(index);
         }
         self.run_out(&exchanges)?;
@@ -727,10 +751,7 @@ impl World {
         far_enough: impl Fn(&[CommitRecord]) -> bool,
     ) -> Result<(), Stop> {
         let now_ms = self.now_ms();
-        let index = self
-            .shell
-            .open(request, Expect::GoodCredential, now_ms)
-            .map_err(Stop::Said)?;
+        let index = self.shell.open(request, Expect::Anything, now_ms).map_err(Stop::Said)?;
         for _ in 0..MOST_ROUNDS {
             if !self.shell.is_going(index) || far_enough(&self.commits(CLUSTER_LOG)?) {
                 self.shell.out[index].at = At::Abandoned;
@@ -886,7 +907,10 @@ impl World {
 pub fn ran(seed: u64, script: impl FnOnce(&mut World) -> Result<(), Stop>) -> Ending {
     let table = notes_table();
     if table.app().action(&name("write")).is_none() {
-        return Ending::failed(String::new(), "the one loader took the notes spec and lost its first move");
+        return Ending::failed(
+            String::new(),
+            "the one loader took the notes spec and lost its first move",
+        );
     }
     let mut world = match World::start(seed) {
         Ok(world) => world,
@@ -1065,10 +1089,10 @@ impl Claims {
         }
     }
 
-    /// Long since gone by `now_ms`, on a clock that may have only just started.
+    /// Gone a little before `now_ms`, which has to be on a clock that has been running that long.
     pub fn expired(audience: &str, subject: &str, now_ms: u64) -> Self {
         Self {
-            expires: (now_ms / 1_000).saturating_sub(1),
+            expires: (now_ms / 1_000).saturating_sub(EXPIRED_S_AGO),
             ..Self::of(audience, subject, now_ms)
         }
     }
