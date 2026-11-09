@@ -653,7 +653,9 @@ fn position_in_list(position: &Int) -> Option<usize> /*@ named found @*/
             lemma_more_bytes_say_no_less(bytes@, (at + 1) as nat);
         }
         @*/
-        let shifted = total.checked_mul(usize::from(u8::MAX).saturating_add(1))?;
+        let worth_of_a_byte = 1_usize << u8::BITS;
+        /*@ proof { assert(worth_of_a_byte == 256) by (bit_vector) requires worth_of_a_byte == 1usize << 8u32; } @*/
+        let shifted = total.checked_mul(worth_of_a_byte)?;
         total = shifted.checked_add(usize::from(*byte))?;
         at = at.saturating_add(1);
     }

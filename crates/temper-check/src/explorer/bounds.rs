@@ -405,7 +405,8 @@ fn follow_messages(messages: &[(usize, usize)], types: &mut Vec<usize>)
                 None
             };
             if let Some(other) = other {
-                if !is_among(types.as_slice(), other) {
+                let held_already = is_among(types.as_slice(), other);
+                if !held_already {
                     /*@
                     proof {
                         assert(touched_by(messages@, other));
@@ -900,11 +901,11 @@ fn sends_left_over<V>(facts: &AppFacts<V>) -> Vec<Vec<usize>> /*@ named sets @*/
         /*@ proof { assert(facts.messages@[at_message] == *message); } @*/
         let from = message.0;
         if !is_among(reached.as_slice(), from) {
-            let mut starts: Vec<usize> = Vec::new();
-            starts.push(from);
+            let starts = [from];
+            let starts = starts.as_slice();
             let nothing: Vec<usize> = Vec::new();
             /*@ proof { assert(starts@ =~= seq![from]); assert(nothing@ =~= Seq::<usize>::empty()); } @*/
-            let set = reach_from(facts.messages.as_slice(), starts.as_slice(), nothing.as_slice());
+            let set = reach_from(facts.messages.as_slice(), starts, nothing.as_slice());
             add_missing(&mut reached, set.as_slice());
             /*@ let ghost kept = set@; @*/
             sets.push(set);
