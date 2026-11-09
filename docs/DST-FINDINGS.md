@@ -122,14 +122,6 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the pinned runtime, `Execution`'s commit failure and `Timers`' reconcile. A due timer's run whose commit fails with "database or disk is full" rolls back and runs again with no wait, and so does the library run that moves its wake entry, each with its own PUT and DELETE of that entry in the bucket. On a real node that is a loop of bucket writes until the disk has room, and in a run a drive with no time passing never ends ("a drive was still going after 20000 steps").
 - **Fixed:** open in the runtime. The simulator's tick now holds a bounded number of steps while a disk is full, so time does pass and the disk's term ends (finding 26).
 
-## 28. A request no machine can read was told the store had failed
-
-- **Scenario:** `failures_hold_a_code_and_a_fixed_sentence` seed 0, and every seed from 0 to 19 at 26b9765b.
-- **Found at:** bc7bf72c on `work/confirmed-outcomes-audit`.
-- **Wrong:** every failure of a handler reached its caller as `Failed { code: Store }`, since a handler's error says only that it failed. So bytes no machine can read, which the store never saw, were told `the store could not answer`, which claims more than the kernel knows (S-COMMIT-02).
-- **Where:** our code, `MoveMachine::handle` and `write_outcome` in `crates/temper-kernel`.
-- **Fixed:** f6ab6489. A machine that can't read a request replies so, having run nothing, and its caller hears the runtime's failure. A handler's own failure stays the store's, as a failed read or a full disk is.
-
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1
