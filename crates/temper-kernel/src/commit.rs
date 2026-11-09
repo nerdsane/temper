@@ -104,6 +104,7 @@ use crate::read_models::{store_rows_of, tail_from};
 use crate::refusal::{self, TypedRefusal, put_told, read_told};
 use crate::scope::{AppId, RunningScope};
 use crate::served::ServedMachine;
+use crate::module_call::{AskedModule, ModuleEntry, put_modules, read_modules};
 use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 use delivery::Pending;
@@ -987,6 +988,10 @@ pub struct CommitRecord {
     pub effect_journal: Vec<EffectEntry>,
     /// The chain head at the position before it, nothing at a log's first (S-LOG-07).
     pub previous_hash: Vec<u8>,
+    /// The module calls its follow-ons ask for, each with its stored key.
+    pub asked_modules: Vec<AskedModule>,
+    /// How the module calls asked before it ended (S-COMMIT-05, S-WORK-09).
+    pub module_journal: Vec<ModuleEntry>,
 }
 
 /*@ } @*/
@@ -1096,6 +1101,7 @@ impl CommitRecord {
             fact.put(&mut out)?;
         }
         put_effects(&self.asked_effects, &self.effect_journal, &mut out)?;
+        put_modules(&self.asked_modules, &self.module_journal, &mut out)?;
         match &self.message_outcome {
             Some(outcome) => {
                 out.push(1);
@@ -1161,6 +1167,7 @@ impl CommitRecord {
             claims.push(ClaimFact::read(&mut reader)?);
         }
         let (asked_effects, effect_journal) = read_effects(&mut reader)?;
+        let (asked_modules, module_journal) = read_modules(&mut reader)?;
         let message_outcome = if reader.present()? {
             Some(MessageOutcome::read(&mut reader)?)
         } else {
@@ -1192,6 +1199,8 @@ impl CommitRecord {
             asked_effects,
             effect_journal,
             previous_hash,
+            asked_modules,
+            module_journal,
         })
     }
 }
@@ -1630,6 +1639,8 @@ struct Stored {
     claims: Vec<ClaimFact>,
     asked_effects: Vec<AskedEffect>,
     effect_journal: Vec<EffectEntry>,
+    asked_modules: Vec<AskedModule>,
+    module_journal: Vec<ModuleEntry>,
 }
 
 /// What a commit keeps of who asked, and of what it ran under.
@@ -1665,6 +1676,8 @@ impl Stored {
             claims: Vec::new(),
             asked_effects: Vec::new(),
             effect_journal: Vec::new(),
+            asked_modules: Vec::new(),
+            module_journal: Vec::new(),
         }
     }
 
@@ -1738,6 +1751,8 @@ impl CommitRecord {
             asked_effects: stored.asked_effects,
             effect_journal: stored.effect_journal,
             previous_hash: Vec::new(),
+            asked_modules: stored.asked_modules,
+            module_journal: stored.module_journal,
         }
     }
 }

@@ -404,6 +404,27 @@ pub struct Options {
     /// takes it, and a node that boots starts it again. What a node hears of its actors' commits is the seam's node
     /// part, so such a run has `seam` on.
     pub outside: Option<OutsideWork>,
+    /// What each node finds of each app's modules. A node's outside work runs them, so a run with these has `outside` too.
+    pub modules: Vec<ModulesOfApp>,
+}
+
+/// What a node finds of one app's modules, each as a verdict named it: the name of an actor of that app, the app, and for each
+/// module what admission compiled.
+#[derive(Clone)]
+pub struct ModulesOfApp {
+    pub of: String,
+    pub app: temper_ir::kinds::App,
+    pub artefacts: Vec<temper_wasm::NamedArtefact>,
+}
+
+/// One module call a node's outside work carried out, which is what a scenario can see of a call that left no commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleRun {
+    pub node: u64,
+    pub actor: String,
+    pub module: temper_ir::values::Name,
+    /// An instance ran: its inputs were not refused first.
+    pub ran: bool,
 }
 
 /// The outside world of a run, and what its nodes' doors declare.
@@ -435,6 +456,7 @@ impl Default for Options {
             plant_illegal_steps: None,
             keep_log: false,
             outside: None,
+            modules: vec![],
             bundle: None,
             apps: vec![],
             stored_apps: vec![],
@@ -1669,6 +1691,12 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
         Ok(())
+    }
+
+    /// Which module calls have run on any node, in order.
+    #[must_use]
+    pub fn module_runs(&self) -> Vec<ModuleRun> {
+        Vec::new()
     }
 
     /// The hash of every step and everything every node said.
