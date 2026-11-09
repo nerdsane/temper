@@ -370,7 +370,6 @@ impl MoveMachine {
             caused_by: Some(intent.position),
             fired: None,
             message_outcome: None,
-            grants: &[],
             journal: Vec::new(),
         };
         let position = log.next_position;
@@ -410,7 +409,6 @@ impl MoveMachine {
                 caused_by: Some(message.position),
                 fired: None,
                 message_outcome: Some(outcome),
-                grants: &[],
                 journal: Vec::new(),
             };
             self.commit_from(position, log, &request, Cause::Message, origin, txn)?;
@@ -458,7 +456,6 @@ impl MoveMachine {
                         caused_by: None,
                         fired: None,
                         message_outcome: None,
-                        grants: &[],
                         journal: Vec::new(),
                     };
                     let position = log.next_position;

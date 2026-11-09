@@ -1182,6 +1182,8 @@ struct LogSoFar {
     wrote: BTreeMap<(Name, OpaqueId), u64>,
     /// What its commits say of claims (S-COMMIT-04).
     claims: ClaimsSoFar,
+    /// The grants the task asking now presents, which a commit of this transaction may carry. In no commit.
+    grants: Vec<ClaimId>,
     /// Its intents and messages that have not ended, by their commit's position and their step, so in log order.
     pending: BTreeMap<(u64, u64), Pending>,
     /// The effects its commits asked that have no outcome yet (S-WORK-07).
@@ -1244,6 +1246,8 @@ impl LogSoFar {
             log.spend_arming(commit.fired.as_ref());
             log.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
             log.follow_work(&commit)?;
+            log.claims.fold(&commit.claims);
+            log.effects.fold(&commit, seam_ms(&commit.commit_time).unwrap_or(0));
             for written in &commit.written {
                 log.records = log
                     .records
@@ -1251,9 +1255,7 @@ impl LogSoFar {
                 log.wrote
                     .insert((written.record.clone(), written.id.clone()), commit.position);
             }
-            log.claims.fold(&commit.claims);
             log.seen.insert(commit.key.clone(), DedupEntry::of(&commit)?);
-            log.effects.fold(&commit, seam_ms(&commit.commit_time).unwrap_or(0));
             log.last_time = Some(commit.commit_time);
         }
         log.wake_due = log.effects.wake_at(app);
@@ -1625,7 +1627,7 @@ impl MoveMachine {
 }
 
 /// Where a commit's key and cause come from, when the move is not a caller's.
-struct Origin<'a> {
+struct Origin {
     key: CommitKey,
     /// The position in this log of the commit that left this work.
     caused_by: Option<u64>,
@@ -1633,8 +1635,6 @@ struct Origin<'a> {
     fired: Option<Name>,
     /// How the message this commit journals ended.
     message_outcome: Option<MessageOutcome>,
-    /// The claims its task was granted, which a move that gives a value must hold (S-COMMIT-04).
-    grants: &'a [ClaimId],
     /// What this commit journals of outside effects, whatever becomes of its move (S-WORK-07).
     journal: Vec<EffectEntry>,
 }
@@ -1684,24 +1684,6 @@ impl<T: MoveTable> MakesMachine for MachineFrom<T> {
         match T::policy() {
             Some((door, authority)) => machine.under_policy(door, authority),
             None => machine,
-        }
-    }
-}
-
-/// How a move comes to run: what caused it, the arming it spends if it is a fire, and the grants its task holds.
-#[derive(Clone, Copy)]
-struct Running<'a> {
-    cause: Cause,
-    fired: Option<&'a Name>,
-    grants: &'a [ClaimId],
-}
-
-impl Running<'_> {
-    const fn of(cause: Cause) -> Self {
-        Self {
-            cause,
-            fired: None,
-            grants: &[],
         }
     }
 }
@@ -1788,23 +1770,22 @@ impl MoveMachine {
     ) -> Result<MoveReply, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let (reply, _) = if cause == Cause::Request {
-            self.run_write(log.next_position, log, request, (None, &[]), txn)?
+            self.run_write(log.next_position, log, request, None, txn)?
         } else {
-            self.commit_move(log.next_position, log, request, Running::of(cause), txn)?
+            self.commit_move(log.next_position, log, request, cause, None, txn)?
         };
         Ok(reply)
     }
 
     /// A caller's write. A write with no key is refused, then a repeat of a committed key is answered from its
     /// entry, before anything reads the move, its If-Match or the bundle now serving (S-COMMIT-03), and only then
-    /// does the write run, with what the caller's If-Match says and the grants its task holds. Comes back with its
-    /// reply and the last position of the log it was decided on.
+    /// does the write run. Comes back with its reply and the last position of the log it was decided on.
     fn run_write(
         &mut self,
         position: u64,
         log: LogSoFar,
         request: &MoveRequest,
-        (if_match, grants): (Option<u64>, &[ClaimId]),
+        if_match: Option<u64>,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
         let decided_on = log.last_position();
@@ -1828,11 +1809,7 @@ impl MoveMachine {
                 return refused(RefusedFor::RecordMoved);
             }
         }
-        let running = Running {
-            grants,
-            ..Running::of(Cause::Request)
-        };
-        self.commit_move(position, log, request, running, txn)
+        self.commit_move(position, log, request, Cause::Request, None, txn)
     }
 
     /// The actor a move's record names (S-COMMIT-04).
@@ -1889,10 +1866,11 @@ impl MoveMachine {
         position: u64,
         log: LogSoFar,
         request: &MoveRequest,
-        running: Running<'_>,
+        cause: Cause,
+        fired: Option<&Name>,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
-        self.commit_journaling(position, log, (request, None), running, Vec::new(), txn)
+        self.commit_journaling(position, log, (request, cause, None), fired, Vec::new(), txn)
     }
 
     /// The same, and this commit also journals these of outside effects, whatever becomes of its move. Whatever
@@ -1902,12 +1880,11 @@ impl MoveMachine {
         &mut self,
         position: u64,
         mut log: LogSoFar,
-        (request, answers): (&MoveRequest, Option<u64>),
-        running: Running<'_>,
+        (request, cause, answers): (&MoveRequest, Cause, Option<u64>),
+        fired: Option<&Name>,
         journal: Vec<EffectEntry>,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
-        let Running { cause, fired, grants } = running;
         let armed = log.spend_arming(fired);
         let caused_by = armed.as_ref().map(|armed| armed.armed_at).or(answers);
         let key = armed.map_or_else(|| request.commit_key(CommitCause::Move(cause)), |armed| armed.key);
@@ -1916,7 +1893,6 @@ impl MoveMachine {
             caused_by,
             fired: fired.cloned(),
             message_outcome: None,
-            grants,
             journal,
         };
         self.commit_from(position, log, request, cause, origin, txn)
@@ -1929,7 +1905,7 @@ impl MoveMachine {
         mut log: LogSoFar,
         request: &MoveRequest,
         cause: Cause,
-        origin: Origin<'_>,
+        origin: Origin,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
         let decided_on = log.last_position();
@@ -1953,7 +1929,7 @@ impl MoveMachine {
                 let claims = self.claims_needed(request, &keys, txn.epoch(), position);
                 let unheld = if let Some((key, by)) = keys.twice.clone() {
                     Some(RefusedFor::KeyHeld { key, by: Some(by) })
-                } else if claims.iter().all(|one| log.claims.may_carry(origin.grants, &one.claim)) {
+                } else if claims.iter().all(|one| log.claims.may_carry(&log.grants, &one.claim)) {
                     None
                 } else {
                     Some(RefusedFor::NeedsClaims {
@@ -2306,8 +2282,8 @@ impl MoveMachine {
         self.commit_journaling(
             position,
             log,
-            (&request, asked_by),
-            Running::of(Cause::EffectAnswer),
+            (&request, Cause::EffectAnswer, asked_by),
+            None,
             journal,
             txn,
         )?;
@@ -2642,9 +2618,9 @@ impl ActorMachine for MoveMachine {
             Some(b'g') => {
                 let asked = GrantedMove::from_bytes(request)?;
                 Self::is_for_me(self.actor_of_move(&asked.request).as_str(), "a granted move", txn)?;
-                let log = LogSoFar::read(self.table.app(), txn)?;
-                let (reply, decided_on) =
-                    self.run_write(log.next_position, log, &asked.request, (None, &asked.grants), txn)?;
+                let mut log = LogSoFar::read(self.table.app(), txn)?;
+                log.grants = asked.grants;
+                let (reply, decided_on) = self.run_write(log.next_position, log, &asked.request, None, txn)?;
                 Ok(reply.to_bytes(decided_on))
             }
             Some(b'q') => {
@@ -2660,13 +2636,13 @@ impl ActorMachine for MoveMachine {
                 let asked = Conditional::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
                 let (reply, decided_on) =
-                    self.run_write(log.next_position, log, &asked.request, (asked.if_match, &[]), txn)?;
+                    self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
                 Ok(reply.to_bytes(decided_on))
             }
             _ => {
                 let asked = MoveRequest::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
-                let (reply, decided_on) = self.run_write(log.next_position, log, &asked, (None, &[]), txn)?;
+                let (reply, decided_on) = self.run_write(log.next_position, log, &asked, None, txn)?;
                 Ok(reply.to_bytes(decided_on))
             }
         }
@@ -2699,11 +2675,7 @@ impl ActorMachine for MoveMachine {
                 .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
             return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
         }
-        let running = Running {
-            fired: Some(&fired),
-            ..Running::of(Cause::TimerFire)
-        };
-        self.commit_move(log.next_position, log, &request, running, txn)?;
+        self.commit_move(log.next_position, log, &request, Cause::TimerFire, Some(&fired), txn)?;
         Ok(())
     }
 
