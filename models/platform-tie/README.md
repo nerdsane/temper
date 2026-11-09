@@ -40,7 +40,7 @@ From the model, on each run: with each rule taken out, the first walk that diffe
 | `a_first_start_records_once` | `default seed 1: Boot: the model wrote and the machine wrote nothing`, at the second boot |
 | `a_vault_key_is_written_by_compare_and_set` | `default seed 1: VaultWrite { tenant: 1, read: 0 }: the model wrote and the machine wrote nothing`, at the second write that read 0 |
 
-From the code, on a scratch commit over this tie that was never pushed, each guard taken out of the real code alone and the walk run, on `workspace-temper-v2-4` on 9 November:
+From the code, on a scratch commit over this tie that was never pushed, each rule's guard taken out of the real code, one rule at a time, and the walk run, on `workspace-temper-v2-4` on 9 November:
 
 | Rule | Taken out of the code | What the walk printed |
 |---|---|---|
@@ -50,4 +50,4 @@ From the code, on a scratch commit over this tie that was never pushed, each gua
 | `a_first_start_records_once` | all three of the first start's guards: `FirstStart` reading before it records, its one key for every node, and `record_platform_issuer`'s `AlreadyRecorded` | `default seed 1: Boot: the model wrote nothing and the machine wrote`, at the second boot |
 | `a_vault_key_is_written_by_compare_and_set` | `write_vault_key`'s compare, `StaleVersion` | `default seed 7: VaultWrite { tenant: 1, read: 0 }: the model wrote nothing and the machine wrote` |
 
-`AlreadyRecorded` taken out alone, the walk agrees and exits 0, with the same counts: a booting node reads before it records, and every node records under one key, so either holds a boot to one record. So the walk holds a first start's path as a whole, and none of its three guards alone. Two nodes booting at once, which would ask for more of them, is no step of the model.
+With `AlreadyRecorded` alone taken out, the walk agrees and exits 0, with the same counts: a booting node reads before it records, and every node records under one key, so either holds a boot to one record. The other two weren't tried alone, and by the code each holds it while either other stands. So the walk holds a first start's path as a whole, not `AlreadyRecorded` alone. Two nodes booting at once, which would ask more of each, is no step of the model.
