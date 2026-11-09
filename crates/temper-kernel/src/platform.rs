@@ -42,8 +42,7 @@ pub use temper_ir::values::{Int, Name, OpaqueId, Value};
 
 pub use crate::commit::PlatformPosition as LogPosition;
 use crate::commit::{
-    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after,
-    read_that_did_not_answer,
+    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, blamed_on_a_row, commit_time_after,
 };
 use crate::facts::{
     AgentKinds, Audience, Binding, Fact, IssuerUrl, KeySet, NodeCertificate, Person, ReadableName, Registered,
@@ -1746,7 +1745,10 @@ impl ActorMachine for PlatformMachine {
             verified_under: None,
         };
         self.read_at_start = match self.what_a_read_finds(&read, txn) {
-            Err(why) => read_that_did_not_answer(why, txn)?,
+            Err(why) => {
+                blamed_on_a_row(why, txn)?;
+                Err(StartFailure::CorruptRecord)
+            }
             Ok(Ok(_)) => Ok(ReadAnswer::Found),
             Ok(Err(PlatformRefusal::NoSuch)) => Ok(ReadAnswer::Absent),
             Ok(Err(_)) => Ok(ReadAnswer::Refused),

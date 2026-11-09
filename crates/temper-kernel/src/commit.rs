@@ -3576,20 +3576,18 @@ fn set_wake(at: Option<u64>, txn: &mut impl Txn) -> Result<(), MachineError> {
     Ok(())
 }
 
-/// What a start's read that ended in this failure comes to. A log with a row that does not read fails what needs it, and
-/// the holder stays, so that its damage goes nowhere. Anything else in the way means it has nothing to serve with: what
-/// the store says of the failure by type, or the failure itself. If the log can't even be listed, that listing's failure
-/// is the last one its store said anything of, so it is the one that goes up.
-pub(crate) fn read_that_did_not_answer(
-    why: MachineError,
-    txn: &mut impl Txn,
-) -> Result<Result<ReadAnswer, StartFailure>, NotRecovered> {
+/// Whether a start's read that ended in this failure ended for a row of its log that does not read. If so that row fails
+/// what needs it, as `CorruptRecord`, which its caller keeps, and the holder stays, so that its damage goes nowhere.
+/// Anything else in the way means it has nothing to serve with, and the failure goes up: what the store says of it by
+/// type, or the failure itself. If the log can't even be listed, that listing's failure is the last its store said
+/// anything of, so it is the one that goes up. What its caller keeps never comes out of the failure.
+pub(crate) fn blamed_on_a_row(why: MachineError, txn: &mut impl Txn) -> Result<(), NotRecovered> {
     let rows = match commit_rows(txn) {
         Ok(rows) => rows,
         Err(listing) => return Err(NotRecovered::of_store(listing, txn.store_said())),
     };
     if rows.iter().any(|(_, row)| CommitRecord::from_row(row).is_err()) {
-        return Ok(Err(StartFailure::CorruptRecord));
+        return Ok(());
     }
     Err(NotRecovered::of_store(why, txn.store_said()))
 }
@@ -3698,7 +3696,8 @@ impl ActorMachine for MoveMachine {
         let tail = match commits_of_the_tail(txn) {
             Ok(tail) => tail,
             Err(why) => {
-                self.read_at_start = read_that_did_not_answer(why, txn)?;
+                blamed_on_a_row(why, txn)?;
+                self.read_at_start = Err(StartFailure::CorruptRecord);
                 return Ok(());
             }
         };
@@ -3719,7 +3718,10 @@ impl ActorMachine for MoveMachine {
             }
         };
         self.read_at_start = match read {
-            Err(why) => read_that_did_not_answer(why, txn)?,
+            Err(why) => {
+                blamed_on_a_row(why, txn)?;
+                Err(StartFailure::CorruptRecord)
+            }
             Ok(reply) => match read_outcome("", CallEnded::Replied(&reply)) {
                 ReadOutcome::Found { .. } => Ok(ReadAnswer::Found),
                 ReadOutcome::Absent { .. } => Ok(ReadAnswer::Absent),

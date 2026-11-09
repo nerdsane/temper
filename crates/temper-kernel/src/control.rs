@@ -40,8 +40,8 @@ use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 
 use crate::admitted::{Load, decide_load};
 use crate::commit::{
-    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after,
-    commits_of_the_tail, every_commit, kernel_request, platform_principal, read_that_did_not_answer,
+    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after, every_commit,
+    kernel_request, platform_principal,
 };
 use crate::dedup::{fingerprint, params_digest};
 use crate::facts::{BundleHash, Fact, GrantGives, GrantRow, Parent, RefusedWhy};
@@ -54,7 +54,6 @@ use crate::policy::{Authority, HeldGrant};
 use crate::refusal::{Asked, may_ask};
 use crate::scope::{AppScope, RunningScope, ScopeHandle};
 use crate::served::FindsTables;
-use crate::start::{NotRecovered, ReadAnswer, StartFailure};
 use crate::{MachineError, NodeRow, OnNode, Txn};
 
 /// What an app's control actor is called, under the app's prefix.
@@ -1544,16 +1543,6 @@ impl NodeHolds {
 /// Is this the actor of its app the runtime holds under the control actor's name?
 pub(crate) fn is_control_actor(running: Option<&RunningScope>) -> bool {
     matches!(running, Some(RunningScope::Actor(actor)) if actor.scope().actor().as_str() == CONTROL_ACTOR)
-}
-
-/// What the start of an actor that holds no record of an app's comes to, a control actor or a platform log. It reads the
-/// end of its log, and no read door has anything to decide (S-CLUSTER-06).
-pub(crate) fn read_of_its_log(txn: &mut impl Txn) -> Result<Result<ReadAnswer, StartFailure>, NotRecovered> {
-    Ok(match commits_of_the_tail(txn) {
-        Ok(commits) if commits.is_empty() => Ok(ReadAnswer::Absent),
-        Ok(_) => Ok(ReadAnswer::Found),
-        Err(why) => read_that_did_not_answer(why, txn)?,
-    })
 }
 
 /// The position of the control log this node has adopted of its app's pointer, if it has read it.

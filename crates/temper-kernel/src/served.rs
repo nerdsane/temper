@@ -26,8 +26,8 @@ use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::{Int, Time};
 use temper_step::TransitionTable;
 
-use crate::commit::{MoveMachine, Serving};
-use crate::control::{NodeHolds, is_control_actor, read_of_its_log, run_control, serving_of_row};
+use crate::commit::{MoveMachine, Serving, blamed_on_a_row, commits_of_the_tail};
+use crate::control::{NodeHolds, is_control_actor, run_control, serving_of_row};
 use crate::grants::{HeldGrants, reads_grants};
 use crate::overdue::{OverduePace, StatedOverdue};
 use crate::policy::MakesDoors;
@@ -434,7 +434,16 @@ impl ActorMachine for ServedMachine {
             if let Some(moves) = &mut self.moves {
                 moves.load_bundle(running)?;
             }
-            self.control_read = Some(read_of_its_log(txn)?);
+            // Its start reads the end of its log, which holds no record of the app's, so no read door has anything to
+            // decide (S-CLUSTER-06).
+            self.control_read = Some(match commits_of_the_tail(txn) {
+                Ok(commits) if commits.is_empty() => Ok(ReadAnswer::Absent),
+                Ok(_) => Ok(ReadAnswer::Found),
+                Err(why) => {
+                    blamed_on_a_row(why, txn)?;
+                    Err(StartFailure::CorruptRecord)
+                }
+            });
             return Ok(());
         }
         match &mut self.moves {
