@@ -6,7 +6,7 @@ One node's pointer: what it adopts from the control actor, the row its handlers 
 
 ## What it is
 
-It follows `Pointers` in `temper_host::pointers`, with `ControlRequest` and `HandlerTxn`'s `OnNode`, as they stood on `work/deploy-board` at `33a9ffb9`. Each step is one thing that can happen between two others:
+It follows `Pointers` in `temper_host::pointers`, with `ControlRequest` and `HandlerTxn`'s `OnNode`. Each step is one thing that can happen between two others:
 
 - **The control actor.** A proposal, an admission's end and a deploy each write one entry, which lands and then passes a reply check. A deploy commits only from its parent, and only if admitted. A start with no end, whose holder has gone, has ended unknown.
 - **The node's turn.** It takes what a control handler left on the board, asks the control actor for the pointer by an ordinary request, and hears the reply. A reply leaves only once what it read is durable and its check passes.
@@ -53,7 +53,9 @@ It follows `Pointers` in `temper_host::pointers`, with `ControlRequest` and `Han
 
 ## How the code is tied
 
-The steps are named for the code above, and the board isn't on `main` yet: it's on `work/deploy-board`, whose scenarios (`moves_run_under_the_hash_their_position_named`, `a_deploy_answers_after_moves_already_sent` and the rest in `docs/NOT-WIRED.md`) run the real machine. `control.rs`'s `deploy` and `pointer_moves` are on `main`, and `checks/models-of-the-rest/ties.txt` names the scenarios on `main` that hold three of these rules. `models/board-tie` walks this model's control steps against the real control actor, so those three rules can't drift from `control.rs`. Nothing walks the rest, so a rule of the row or the drain can drift from the code without failing anything but those scenarios.
+The steps are named for `temper_host::pointers`, `ControlRequest` and `HandlerTxn`'s `OnNode`, and `crates/temper-host/src/pointers.rs` names `open_work_is_read_after_the_row_moves` and `each_ask_remembers_what_it_is_from_before` where it keeps them. `checks/models-of-the-rest/ties.txt` names the scenario that holds the program to each rule that has one. `models/board-tie` walks this model's control steps against the real control actor, so `only_an_admitted_bundle_deploys`, `a_deploy_commits_only_from_its_parent` and `a_start_with_no_end_ends_unknown` can't drift from `control.rs`. Nothing walks the rest, so a rule of the row or the drain can drift from the code without failing anything but those scenarios.
+
+F-1 and F-2 are fixed in the code: the row moves on one turn and what is open is read on the next, and an ask's reply says what it is from before. The simulator's driver now runs a node's handlers between a turn and its work, so `a_handler_between_a_turn_and_its_row_is_in_the_drain` goes red on F-1. No scenario holds F-2, since a second ask out takes a first ask's reply held for 30 s.
 
 ## Runs
 
