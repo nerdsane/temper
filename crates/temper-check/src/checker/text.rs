@@ -2509,6 +2509,95 @@ pub open spec fn holds_what_it_says(sig: Signature, read: Read) -> bool {
     }
 }
 
+/// What the grammar read, written with single spaces, as `written` writes what the reader read.
+pub open spec fn read_written(read: Read) -> Seq<char>
+    decreases read, 0int,
+{
+    match read {
+        Read::Word(word) => decode_utf8(word),
+        Read::Quoted(quoted) => seq!['"'] + decode_utf8(quoted) + seq!['"'],
+        Read::List(items) => seq!['('] + reads_written(items, items.len() as int) + seq![')'],
+    }
+}
+
+/// The first `upto` of these, written with one space between each.
+pub open spec fn reads_written(items: Seq<Read>, upto: int) -> Seq<char>
+    decreases items, if upto <= 0 { 0nat } else { upto as nat },
+{
+    if upto <= 0 || upto > items.len() {
+        Seq::empty()
+    } else if upto == 1 {
+        read_written(items[0])
+    } else {
+        reads_written(items, upto - 1) + seq![' '] + read_written(items[upto - 1])
+    }
+}
+
+/// A question's commands, each written and ended by a line's end: what names it, so that blank space and comments
+/// change nothing, as it is made of what the grammar read and of nothing else.
+pub open spec fn canonical_text(reads: Seq<Read>, upto: int) -> Seq<char>
+    decreases upto,
+{
+    if upto <= 0 {
+        Seq::empty()
+    } else {
+        canonical_text(reads, upto - 1) + read_written(reads[upto - 1]) + seq!['\n']
+    }
+}
+
+/// The sort this command declares, if it does.
+pub open spec fn sorts_declared_by(read: Read) -> Seq<Seq<char>> {
+    match read {
+        Read::List(items) => if is_declare_sort(items) { seq![text_of_word(items[1])] } else { Seq::empty() },
+        _ => Seq::empty(),
+    }
+}
+
+/// The function this command declares, if it does.
+pub open spec fn functions_declared_by(read: Read) -> Seq<Seq<char>> {
+    match read {
+        Read::List(items) => if is_declare_const(items) || is_declare_fun(items) { seq![text_of_word(items[1])] } else { Seq::empty() },
+        _ => Seq::empty(),
+    }
+}
+
+/// The datatype this command declares, if it does.
+pub open spec fn datatypes_declared_by(read: Read) -> Seq<Seq<char>> {
+    match read {
+        Read::List(items) => if is_declare_datatype(items) { seq![text_of_word(items[1])] } else { Seq::empty() },
+        _ => Seq::empty(),
+    }
+}
+
+/// The sorts these commands declare.
+pub open spec fn sorts_declared(reads: Seq<Read>, upto: int) -> Seq<Seq<char>>
+    decreases upto,
+{
+    if upto <= 0 { Seq::empty() } else { sorts_declared(reads, upto - 1) + sorts_declared_by(reads[upto - 1]) }
+}
+
+/// The functions these commands declare.
+pub open spec fn functions_declared(reads: Seq<Read>, upto: int) -> Seq<Seq<char>>
+    decreases upto,
+{
+    if upto <= 0 { Seq::empty() } else { functions_declared(reads, upto - 1) + functions_declared_by(reads[upto - 1]) }
+}
+
+/// The datatypes these commands declare.
+pub open spec fn datatypes_declared(reads: Seq<Read>, upto: int) -> Seq<Seq<char>>
+    decreases upto,
+{
+    if upto <= 0 { Seq::empty() } else { datatypes_declared(reads, upto - 1) + datatypes_declared_by(reads[upto - 1]) }
+}
+
+/// What `Signature` holds past another it holds because these commands declared it.
+pub open spec fn holds_nothing_they_dont_say(sig: Signature, before: Signature, reads: Seq<Read>) -> bool {
+    let upto = reads.len() as int;
+    &&& forall|text: Seq<char>| #[trigger] sig.sorts.contains(text) ==> before.sorts.contains(text) || sorts_declared(reads, upto).contains(text)
+    &&& forall|text: Seq<char>| #[trigger] sig.symbol_of(text) is Some ==> before.symbol_of(text) is Some || functions_declared(reads, upto).contains(text)
+    &&& forall|text: Seq<char>| (#[trigger] sig.ctors_of(text)).len() > 0 ==> before.ctors_of(text).len() > 0 || datatypes_declared(reads, upto).contains(text)
+}
+
 /// These are the terms this question's facts say, one for each and in their order.
 pub open spec fn are_the_facts_of(facts: Seq<TermId>, reads: Seq<Read>, terms: &Terms) -> bool {
     let said = facts_said(reads, reads.len() as int);
@@ -2804,6 +2893,258 @@ proof fn scope_of_binders<'t>(scope: Seq<(&'t str, TermId)>, above: Seq<(&'t str
     assert(scope_of(scope, terms) =~= said);
 }
 
+/// A function that is read, then declared, has its name and nothing else does.
+proof fn a_function_is_read_then_declared(terms: &Terms, sorted: &Terms, before: &Terms, name: Seq<char>)
+    requires
+        terms.declares_only(sorted, Seq::empty(), seq![name], Seq::empty()),
+        sorted.read_more_of(before),
+        sorted.reads_well(),
+    ensures
+        terms.declares_only(before, Seq::empty(), seq![name], Seq::empty()),
+{
+    sorted.a_read_declares_nothing(before);
+    terms.declares_only_through(
+        sorted,
+        before,
+        (Seq::empty(), seq![name], Seq::empty()),
+        (Seq::empty(), Seq::empty(), Seq::empty()),
+        (Seq::empty(), seq![name], Seq::empty()),
+    );
+}
+
+/// A datatype that closes has its name and nothing else does, from its sort and the fields read since.
+proof fn a_datatype_closes_what_opened_it(terms: &Terms, read_it: &Terms, opened: &Terms, before: &Terms, name: Seq<char>)
+    requires
+        terms.declares_only(read_it, Seq::empty(), Seq::empty(), Seq::empty()),
+        read_it.read_more_of(opened),
+        read_it.reads_well(),
+        opened.reads_well(),
+        opened.declares_only(before, Seq::empty(), Seq::empty(), seq![name]),
+    ensures
+        terms.declares_only(before, Seq::empty(), Seq::empty(), seq![name]),
+{
+    read_it.a_read_declares_nothing(opened);
+    read_it.declares_only_through(
+        opened,
+        before,
+        (Seq::empty(), Seq::empty(), Seq::empty()),
+        (Seq::empty(), Seq::empty(), seq![name]),
+        (Seq::empty(), Seq::empty(), seq![name]),
+    );
+    terms.declares_only_through(
+        read_it,
+        before,
+        (Seq::empty(), Seq::empty(), Seq::empty()),
+        (Seq::empty(), Seq::empty(), seq![name]),
+        (Seq::empty(), Seq::empty(), seq![name]),
+    );
+}
+
+/// One more command keeps the sorts said, each said once.
+proof fn sorts_said_go_on<'t>(commands: Seq<Sexp>, reads: Seq<Read>, at: int, before: Set<&'t str>, after: Set<&'t str>)
+    requires
+        0 <= at < commands.len(),
+        reads.len() == commands.len(),
+        forall|place: int| 0 <= place < commands.len() ==> #[trigger] reads[place] == shape(commands[place]),
+        before.subset_of(after),
+        forall|place: int| 0 <= place < at ==> (sort_said_by(#[trigger] shape(commands[place])) matches Some(text) ==> said_in(before, text)),
+        sort_said_by(shape(commands[at])) matches Some(text) ==> !said_in(before, text) && said_in(after, text),
+    ensures
+        forall|place: int| 0 <= place < at + 1 ==> (sort_said_by(#[trigger] shape(commands[place])) matches Some(text) ==> said_in(after, text)),
+        sort_said_by(reads[at]) is Some ==> forall|before_it: int| 0 <= before_it < at ==> #[trigger] sort_said_by(reads[before_it]) != sort_said_by(reads[at]),
+{
+    assert forall|place: int| 0 <= place < at + 1 implies (sort_said_by(#[trigger] shape(commands[place])) matches Some(text) ==> said_in(after, text)) by {
+        if place < at {
+            if let Some(text) = sort_said_by(shape(commands[place])) {
+                assert(said_in(before, text));
+                said_in_stays(before, after, text);
+            }
+        }
+    }
+    if sort_said_by(reads[at]) is Some {
+        assert forall|place: int| 0 <= place < at implies #[trigger] sort_said_by(reads[place]) != sort_said_by(reads[at]) by {
+            if sort_said_by(reads[place]) == sort_said_by(reads[at]) {
+                assert(sort_said_by(shape(commands[place])) == sort_said_by(reads[at]));
+                assert(said_in(before, sort_said_by(reads[at])->0));
+            }
+        }
+    }
+}
+
+/// One more command keeps the functions said, each said once.
+proof fn functions_said_go_on<'t>(commands: Seq<Sexp>, reads: Seq<Read>, at: int, before: Set<&'t str>, after: Set<&'t str>)
+    requires
+        0 <= at < commands.len(),
+        reads.len() == commands.len(),
+        forall|place: int| 0 <= place < commands.len() ==> #[trigger] reads[place] == shape(commands[place]),
+        before.subset_of(after),
+        forall|place: int| 0 <= place < at ==> (function_said_by(#[trigger] shape(commands[place])) matches Some(text) ==> said_in(before, text)),
+        function_said_by(shape(commands[at])) matches Some(text) ==> !said_in(before, text) && said_in(after, text),
+    ensures
+        forall|place: int| 0 <= place < at + 1 ==> (function_said_by(#[trigger] shape(commands[place])) matches Some(text) ==> said_in(after, text)),
+        function_said_by(reads[at]) is Some ==> forall|before_it: int| 0 <= before_it < at ==> #[trigger] function_said_by(reads[before_it]) != function_said_by(reads[at]),
+{
+    assert forall|place: int| 0 <= place < at + 1 implies (function_said_by(#[trigger] shape(commands[place])) matches Some(text) ==> said_in(after, text)) by {
+        if place < at {
+            if let Some(text) = function_said_by(shape(commands[place])) {
+                assert(said_in(before, text));
+                said_in_stays(before, after, text);
+            }
+        }
+    }
+    if function_said_by(reads[at]) is Some {
+        assert forall|place: int| 0 <= place < at implies #[trigger] function_said_by(reads[place]) != function_said_by(reads[at]) by {
+            if function_said_by(reads[place]) == function_said_by(reads[at]) {
+                assert(function_said_by(shape(commands[place])) == function_said_by(reads[at]));
+                assert(said_in(before, function_said_by(reads[at])->0));
+            }
+        }
+    }
+}
+
+/// One more command keeps a question's facts what its text says.
+proof fn a_fact_goes_on(reads: Seq<Read>, at: int, facts_before: Seq<TermId>, facts: Seq<TermId>, before: &Terms, terms: &Terms)
+    requires
+        0 <= at < reads.len(),
+        facts_before.len() == facts_said(reads, at).len(),
+        forall|place: int| 0 <= place < facts_before.len() ==> before.holds(#[trigger] facts_before[place])
+            && says_term(facts_said(reads, at)[place], Seq::empty(), as_a_question(), before, before.tm(facts_before[place])),
+        terms.extends(before),
+        terms.keeps_terms_of(before),
+        before.reads_well(),
+        match fact_said_by(reads[at]) {
+            Some(fact) => {
+                &&& facts.len() == facts_before.len() + 1
+                &&& facts.drop_last() == facts_before
+                &&& terms.holds(facts.last())
+                &&& says_term(fact, Seq::empty(), as_a_question(), terms, terms.tm(facts.last()))
+            },
+            None => facts == facts_before,
+        },
+    ensures
+        facts.len() == facts_said(reads, at + 1).len(),
+        forall|place: int| 0 <= place < facts.len() ==> terms.holds(#[trigger] facts[place])
+            && says_term(facts_said(reads, at + 1)[place], Seq::empty(), as_a_question(), terms, terms.tm(facts[place])),
+{
+    let said = facts_said(reads, at);
+    let said_now = facts_said(reads, at + 1);
+    assert forall|place: int| 0 <= place < facts_before.len() implies #[trigger] said_now[place] == said[place] by {
+        if let Some(fact) = fact_said_by(reads[at]) {
+            assert(said_now == said.push(fact));
+        }
+    }
+    assert(facts.len() == said_now.len());
+    assert forall|place: int| 0 <= place < facts.len()
+        implies terms.holds(#[trigger] facts[place]) && says_term(said_now[place], Seq::empty(), as_a_question(), terms, terms.tm(facts[place])) by {
+        if place < facts_before.len() {
+            if fact_said_by(reads[at]) is Some {
+                assert(facts.drop_last()[place] == facts[place]);
+            }
+            assert(facts[place] == facts_before[place]);
+            assert(before.holds(facts_before[place]));
+            assert(says_term(said[place], Seq::empty(), as_a_question(), before, before.tm(facts_before[place])));
+            says_term_stays(said[place], Seq::empty(), as_a_question(), before, terms, before.tm(facts_before[place]));
+        } else {
+            assert(said_now == said.push(fact_said_by(reads[at])->0));
+            assert(place == facts.len() - 1);
+        }
+    }
+}
+
+/// One more command keeps what `Signature` holds of each.
+proof fn what_it_says_goes_on(reads: Seq<Read>, at: int, before: &Terms, terms: &Terms)
+    requires
+        0 <= at < reads.len(),
+        forall|place: int| 0 <= place < at ==> holds_what_it_says(before.signature(), #[trigger] reads[place]),
+        holds_what_it_says(terms.signature(), reads[at]),
+        terms.extends(before),
+        before.ready(),
+        terms.ready(),
+    ensures
+        forall|place: int| 0 <= place < at + 1 ==> holds_what_it_says(terms.signature(), #[trigger] reads[place]),
+{
+    assert forall|place: int| 0 <= place < at + 1 implies holds_what_it_says(terms.signature(), #[trigger] reads[place]) by {
+        if place < at {
+            holds_what_it_says_stays(reads[place], before, terms);
+        }
+    }
+}
+
+/// What holds of one list holds of it joined with another.
+proof fn joined_holds<A>(one: Seq<A>, other: Seq<A>)
+    ensures
+        forall|item: A| #[trigger] one.contains(item) ==> (one + other).contains(item),
+        forall|item: A| #[trigger] other.contains(item) ==> (one + other).contains(item),
+{
+    assert forall|item: A| #[trigger] one.contains(item) implies (one + other).contains(item) by {
+        let at = choose|at: int| 0 <= at < one.len() && one[at] == item;
+        assert((one + other)[at] == item);
+    }
+    assert forall|item: A| #[trigger] other.contains(item) implies (one + other).contains(item) by {
+        let at = choose|at: int| 0 <= at < other.len() && other[at] == item;
+        assert((one + other)[one.len() + at] == item);
+    }
+}
+
+/// One more command keeps what an arena declared named by the commands.
+proof fn what_it_declares_goes_on(reads: Seq<Read>, at: int, before: &Terms, older: &Terms, terms: &Terms)
+    requires
+        0 <= at < reads.len(),
+        before.reads_well(),
+        before.declares_only(older, sorts_declared(reads, at), functions_declared(reads, at), datatypes_declared(reads, at)),
+        terms.declares_only(before, sorts_declared_by(reads[at]), functions_declared_by(reads[at]), datatypes_declared_by(reads[at])),
+    ensures
+        terms.declares_only(older, sorts_declared(reads, at + 1), functions_declared(reads, at + 1), datatypes_declared(reads, at + 1)),
+{
+    joined_holds(sorts_declared(reads, at), sorts_declared_by(reads[at]));
+    joined_holds(functions_declared(reads, at), functions_declared_by(reads[at]));
+    joined_holds(datatypes_declared(reads, at), datatypes_declared_by(reads[at]));
+    terms.declares_only_through(
+        before,
+        older,
+        (sorts_declared_by(reads[at]), functions_declared_by(reads[at]), datatypes_declared_by(reads[at])),
+        (sorts_declared(reads, at), functions_declared(reads, at), datatypes_declared(reads, at)),
+        (sorts_declared(reads, at + 1), functions_declared(reads, at + 1), datatypes_declared(reads, at + 1)),
+    );
+}
+
+/// What is written of an S-expression is what is written of what the grammar read.
+proof fn written_is_of_what_is_read(sexp: Sexp)
+    ensures
+        written(sexp) == read_written(shape(sexp)),
+    decreases sexp, 0int,
+{
+    match sexp {
+        Sexp::Word(word) => {
+            encode_utf8_decode_utf8(word@);
+        },
+        Sexp::Quoted(quoted) => {
+            encode_utf8_decode_utf8(quoted@);
+        },
+        Sexp::List(items) => {
+            shapes_hold_each(items@, items@.len() as int);
+            written_items_are_of_what_is_read(items@, items@.len() as int);
+        },
+    }
+}
+
+proof fn written_items_are_of_what_is_read(items: Seq<Sexp>, upto: int)
+    requires
+        upto <= items.len(),
+    ensures
+        written_items(items, upto) == reads_written(shapes(items, items.len() as int), upto),
+    decreases items, if upto <= 0 { 0nat } else { upto as nat },
+{
+    shapes_hold_each(items, items.len() as int);
+    let reads = shapes(items, items.len() as int);
+    if upto == 1 {
+        written_is_of_what_is_read(items[0]);
+    } else if upto > 1 {
+        written_items_are_of_what_is_read(items, upto - 1);
+        written_is_of_what_is_read(items[upto - 1]);
+    }
+}
+
 /// What `Signature` holds of a command it goes on holding as an arena grows.
 proof fn holds_what_it_says_stays(read: Read, before: &Terms, after: &Terms)
     requires
@@ -3070,6 +3411,8 @@ pub fn read_question_by<C: Cut>(
             &&& final(terms).says_only_what_lean_can()
             &&& forall|at: int| 0 <= at < question.facts@.len() ==> final(terms).is_a_formula(#[trigger] question.facts@[at])
             &&& are_the_facts_of(question.facts@, all_at(text.spec_bytes(), 0, top.levels())->0, final(terms))
+            &&& question.canonical@ == canonical_text(all_at(text.spec_bytes(), 0, top.levels())->0, all_at(text.spec_bytes(), 0, top.levels())->0.len() as int)
+            &&& holds_nothing_they_dont_say(final(terms).signature(), old(terms).signature(), all_at(text.spec_bytes(), 0, top.levels())->0)
             &&& forall|at: int| 0 <= at < all_at(text.spec_bytes(), 0, top.levels())->0.len()
                 ==> holds_what_it_says(final(terms).signature(), #[trigger] all_at(text.spec_bytes(), 0, top.levels())->0[at])
         },
@@ -3093,6 +3436,7 @@ pub fn read_question_by<C: Cut>(
     {
         refuse_words_a_solver_reads_otherwise(command, DepthLeft::of(top))?;
     }
+    /*@ proof { terms.read_nothing_more(); terms.a_read_declares_nothing(terms); assert(reads.len() == commands@.len()); } @*/
     let mut sorts_said: BTreeSet<&str> = BTreeSet::new();
     let mut functions_said: BTreeSet<&str> = BTreeSet::new();
     let mut facts: Vec<TermId> = Vec::new();
@@ -3114,6 +3458,9 @@ pub fn read_question_by<C: Cut>(
             facts@.len() == facts_said(reads, one.index@ as int).len(),
             forall|at: int| 0 <= at < facts@.len() ==> terms.holds(#[trigger] facts@[at]) && says_term(facts_said(reads, one.index@ as int)[at], Seq::empty(), as_a_question(), terms, terms.tm(facts@[at])),
             forall|at: int| 0 <= at < one.index@ ==> holds_what_it_says(terms.signature(), #[trigger] reads[at]),
+            canonical@ == canonical_text(reads, one.index@ as int),
+            old(terms).ready(),
+            terms.declares_only(old(terms), sorts_declared(reads, one.index@ as int), functions_declared(reads, one.index@ as int), datatypes_declared(reads, one.index@ as int)),
     @*/
     {
         /*@ let ghost at = one.index@ as int; @*/
@@ -3128,76 +3475,29 @@ pub fn read_question_by<C: Cut>(
             assert forall|place: int| 0 <= place < at implies (function_said_by(#[trigger] shape(commands@[place])) matches Some(text) ==> said_in(functions_before, text)) by {}
         }
         @*/
+        /*@ let ghost canonical_before = canonical@; @*/
         write_sexp(command, &mut canonical, DepthLeft::of(top))?;
         canonical.push('\n');
+        /*@
+        proof {
+            written_is_of_what_is_read(*command);
+            assert(canonical@ =~= canonical_before + read_written(reads[at]) + seq!['\n']);
+            assert(canonical@ == canonical_text(reads, at + 1));
+        }
+        @*/
         let done = read_command(top, terms, command, &mut sorts_said, &mut functions_said, &mut facts);
         /*@
         proof {
             terms.extends_on(&before, old(terms));
             terms.keeps_on(&before, old(terms));
             if done is Ok {
-                assert forall|place: int| 0 <= place < at + 1 implies (sort_said_by(#[trigger] shape(commands@[place])) matches Some(text) ==> said_in(sorts_said@, text)) by {
-                    if place < at {
-                        if let Some(text) = sort_said_by(shape(commands@[place])) {
-                            assert(said_in(sorts_before, text));
-                            said_in_stays(sorts_before, sorts_said@, text);
-                        }
-                    }
-                }
-                assert forall|place: int| 0 <= place < at + 1 implies (function_said_by(#[trigger] shape(commands@[place])) matches Some(text) ==> said_in(functions_said@, text)) by {
-                    if place < at {
-                        if let Some(text) = function_said_by(shape(commands@[place])) {
-                            assert(said_in(functions_before, text));
-                            said_in_stays(functions_before, functions_said@, text);
-                        }
-                    }
-                }
-                if sort_said_by(reads[at]) is Some {
-                    assert forall|place: int| 0 <= place < at implies #[trigger] sort_said_by(reads[place]) != sort_said_by(reads[at]) by {
-                        if sort_said_by(reads[place]) == sort_said_by(reads[at]) {
-                            assert(sort_said_by(shape(commands@[place])) == sort_said_by(reads[at]));
-                            assert(said_in(sorts_before, sort_said_by(reads[at])->0));
-                        }
-                    }
-                }
-                if function_said_by(reads[at]) is Some {
-                    assert forall|place: int| 0 <= place < at implies #[trigger] function_said_by(reads[place]) != function_said_by(reads[at]) by {
-                        if function_said_by(reads[place]) == function_said_by(reads[at]) {
-                            assert(function_said_by(shape(commands@[place])) == function_said_by(reads[at]));
-                            assert(said_in(functions_before, function_said_by(reads[at])->0));
-                        }
-                    }
-                }
+                sorts_said_go_on(commands@, reads, at, sorts_before, sorts_said@);
+                functions_said_go_on(commands@, reads, at, functions_before, functions_said@);
                 a_command_joins(reads, at);
-                let said = facts_said(reads, at);
-                let said_now = facts_said(reads, at + 1);
-                assert forall|place: int| 0 <= place < facts_before.len()
-                    implies #[trigger] said_now[place] == said[place] by {
-                    if let Some(fact) = fact_said_by(reads[at]) {
-                        assert(said_now == said.push(fact));
-                    }
-                }
-                assert(facts@.len() == said_now.len());
-                assert forall|place: int| 0 <= place < facts@.len()
-                    implies terms.holds(#[trigger] facts@[place]) && says_term(said_now[place], Seq::empty(), as_a_question(), terms, terms.tm(facts@[place])) by {
-                    if place < facts_before.len() {
-                        if fact_said_by(reads[at]) is Some {
-                            assert(facts@.drop_last()[place] == facts@[place]);
-                        }
-                        assert(facts@[place] == facts_before[place]);
-                        assert(before.holds(facts_before[place]));
-                        assert(says_term(said[place], Seq::empty(), as_a_question(), &before, before.tm(facts_before[place])));
-                        says_term_stays(said[place], Seq::empty(), as_a_question(), &before, terms, before.tm(facts_before[place]));
-                    } else {
-                        assert(said_now == said.push(fact_said_by(reads[at])->0));
-                        assert(place == facts@.len() - 1);
-                    }
-                }
-                assert forall|place: int| 0 <= place < at + 1 implies holds_what_it_says(terms.signature(), #[trigger] reads[place]) by {
-                    if place < at {
-                        holds_what_it_says_stays(reads[place], &before, terms);
-                    }
-                }
+                a_fact_goes_on(reads, at, facts_before, facts@, &before, terms);
+                before.ready_holds();
+                what_it_says_goes_on(reads, at, &before, terms);
+                what_it_declares_goes_on(reads, at, &before, old(terms), terms);
             }
         }
         @*/
@@ -3209,6 +3509,16 @@ pub fn read_question_by<C: Cut>(
         terms.says_it_as_lean_can();
         assert(all_at(text.spec_bytes(), 0, top.levels())->0 == reads);
         assert(are_the_facts_of(facts@, reads, terms));
+        let upto = reads.len() as int;
+        assert forall|said: Seq<char>| #[trigger] terms.signature().sorts.contains(said) implies old(terms).signature().sorts.contains(said) || sorts_declared(reads, upto).contains(said) by {
+            terms.signature_holds_only(old(terms), said, sorts_declared(reads, upto), functions_declared(reads, upto), datatypes_declared(reads, upto));
+        }
+        assert forall|said: Seq<char>| #[trigger] terms.signature().symbol_of(said) is Some implies old(terms).signature().symbol_of(said) is Some || functions_declared(reads, upto).contains(said) by {
+            terms.signature_holds_only(old(terms), said, sorts_declared(reads, upto), functions_declared(reads, upto), datatypes_declared(reads, upto));
+        }
+        assert forall|said: Seq<char>| (#[trigger] terms.signature().ctors_of(said)).len() > 0 implies old(terms).signature().ctors_of(said).len() > 0 || datatypes_declared(reads, upto).contains(said) by {
+            terms.signature_holds_only(old(terms), said, sorts_declared(reads, upto), functions_declared(reads, upto), datatypes_declared(reads, upto));
+        }
     }
     @*/
     Ok(ReadQuestion { facts, canonical })
@@ -3250,6 +3560,7 @@ fn read_command<'t>(
                 None => final(facts)@ == old(facts)@,
             }
             &&& holds_what_it_says(final(terms).signature(), shape(*command))
+            &&& final(terms).declares_only(old(terms), sorts_declared_by(shape(*command)), functions_declared_by(shape(*command)), datatypes_declared_by(shape(*command)))
         },
 @*/ {
     /*@ proof { old(terms).extends_itself(); old(terms).read_nothing_more(); old(terms).ready_holds(); heads_are_different_words(); } @*/
@@ -3289,6 +3600,9 @@ fn read_command<'t>(
                 assert(functions_said@ == old(functions_said)@);
                 if declared is Ok {
                     terms.signature_says_sort(declared->Ok_0, (*name)@);
+                    assert(sorts_declared_by(shape(*command)) =~= seq![(*name)@]);
+                    assert(functions_declared_by(shape(*command)) =~= Seq::<Seq<char>>::empty());
+                    assert(datatypes_declared_by(shape(*command)) =~= Seq::<Seq<char>>::empty());
                 }
             }
             @*/
@@ -3343,6 +3657,10 @@ fn read_command<'t>(
                 terms.ty_stays(&sorted, result);
                 terms.signature_says_function(declared->Ok_0, (*name)@, params_said, result);
                 assert(params_said.map_values(|param: SortId| terms.ty_of(param)).len() == 0);
+                a_function_is_read_then_declared(terms, &sorted, old(terms), (*name)@);
+                assert(functions_declared_by(shape(*command)) =~= seq![(*name)@]);
+                assert(sorts_declared_by(shape(*command)) =~= Seq::<Seq<char>>::empty());
+                assert(datatypes_declared_by(shape(*command)) =~= Seq::<Seq<char>>::empty());
             }
         }
         @*/
@@ -3435,6 +3753,10 @@ fn read_command<'t>(
                 terms.ty_stays(&sorted, result);
                 terms.signature_says_function(declared->Ok_0, (*name)@, params_said, result);
                 terms.extends_on(&sorted, &before_result);
+                a_function_is_read_then_declared(terms, &sorted, old(terms), (*name)@);
+                assert(functions_declared_by(shape(*command)) =~= seq![(*name)@]);
+                assert(sorts_declared_by(shape(*command)) =~= Seq::<Seq<char>>::empty());
+                assert(datatypes_declared_by(shape(*command)) =~= Seq::<Seq<char>>::empty());
                 let tys = params_said.map_values(|param: SortId| terms.ty_of(param));
                 assert forall|at: int| 0 <= at < r[2]->List_0.len() implies says_ty(#[trigger] r[2]->List_0[at], tys[at]) by {
                     assert(r[2]->List_0[at] == shape(params@[at]));
@@ -3497,6 +3819,9 @@ fn read_command<'t>(
                 assert(said_in(sorts_said@, (*name)@));
                 assert(functions_said@ == old(functions_said)@);
                 assert forall|at: int| 0 <= at < facts@.len() implies terms.is_a_formula(#[trigger] facts@[at]) by {}
+                assert(datatypes_declared_by(shape(*command)) =~= seq![(*name)@]);
+                assert(sorts_declared_by(shape(*command)) =~= Seq::<Seq<char>>::empty());
+                assert(functions_declared_by(shape(*command)) =~= Seq::<Seq<char>>::empty());
             }
         }
         @*/
@@ -3548,6 +3873,10 @@ fn read_command<'t>(
             assert(sort_said_by(shape(*command)) is None);
             assert(function_said_by(shape(*command)) is None);
             assert(fact_said_by(shape(*command)) == Some(shape(items@[1])));
+            terms.a_read_declares_nothing(old(terms));
+            assert(sorts_declared_by(shape(*command)) =~= Seq::<Seq<char>>::empty());
+            assert(functions_declared_by(shape(*command)) =~= Seq::<Seq<char>>::empty());
+            assert(datatypes_declared_by(shape(*command)) =~= Seq::<Seq<char>>::empty());
             assert(facts@.drop_last() =~= facts_before);
             assert(facts@.last() == fact_read);
             assert(sorts_said@ == old(sorts_said)@);
@@ -3575,6 +3904,7 @@ fn declare_datatype(top: Limit<Levels>, terms: &mut Terms, name: &str, construct
             &&& constructors@.len() > 0
             &&& forall|at: int| 0 <= at < constructors@.len() ==> reads_as_constructor(#[trigger] shape(constructors@[at]))
             &&& says_each_name_once_as_read(shapes(constructors@, constructors@.len() as int))
+            &&& final(terms).declares_only(old(terms), Seq::empty(), Seq::empty(), seq![name@])
             &&& final(terms).signature().ctors_of(name@).len() == constructors@.len()
             &&& forall|at: int| 0 <= at < constructors@.len() ==> says_constructor(#[trigger] shape(constructors@[at]), final(terms).signature().ctors_of(name@)[at])
         },
@@ -3603,6 +3933,7 @@ fn declare_datatype(top: Limit<Levels>, terms: &mut Terms, name: &str, construct
             forall|place: int, each: int| 0 <= place < declared@.len() && 0 <= each < declared@[place].fields@.len()
                 ==> terms.holds_sort(#[trigger] declared@[place].fields@[each].sort),
             opened.is_named(datatype, name@),
+            opened.declares_only(old(terms), Seq::empty(), Seq::empty(), seq![name@]),
             forall|place: int, each: int| 0 <= place < declared@.len() && 0 <= each < declared@[place].fields@.len()
                 ==> says_field_sort(shape(constructors@[place]), each, terms.ty_of(#[trigger] declared@[place].fields@[each].sort)),
     @*/
@@ -3640,6 +3971,7 @@ fn declare_datatype(top: Limit<Levels>, terms: &mut Terms, name: &str, construct
                 forall|place: int, each: int| 0 <= place < declared@.len() && 0 <= each < declared@[place].fields@.len()
                     ==> terms.holds_sort(#[trigger] declared@[place].fields@[each].sort),
                 opened.is_named(datatype, name@),
+                opened.declares_only(old(terms), Seq::empty(), Seq::empty(), seq![name@]),
                 forall|place: int, each: int| 0 <= place < declared@.len() && 0 <= each < declared@[place].fields@.len()
                     ==> says_field_sort(shape(constructors@[place]), each, terms.ty_of(#[trigger] declared@[place].fields@[each].sort)),
                 forall|each: int| 0 <= each < read_fields@.len() ==> #[trigger] says_field_sort_of(shape(items@[each + 1]), terms.ty_of(read_fields@[each].sort)),
@@ -3761,6 +4093,7 @@ fn declare_datatype(top: Limit<Levels>, terms: &mut Terms, name: &str, construct
             terms.is_named_carries_on(&opened, datatype, name@);
             terms.is_datatype_carries_on(&opened, datatype);
             terms.signature_says_datatype(datatype, name@, declared@);
+            a_datatype_closes_what_opened_it(terms, &before_declaring, &opened, old(terms), name@);
             assert forall|at: int| 0 <= at < constructors@.len() implies says_constructor(#[trigger] shape(constructors@[at]), terms.signature().ctors_of(name@)[at]) by {
                 let entry = terms.signature().ctors_of(name@)[at];
                 assert(terms.says_constructor_as_declared(entry, declared@[at]));

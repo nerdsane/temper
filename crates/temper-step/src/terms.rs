@@ -5362,7 +5362,23 @@ impl Terms {
         &&& self.extends(before)
         &&& self.symbols@ == before.symbols@
         &&& self.constructors@ == before.constructors@
-        &&& forall|at: int| before.sorts@.len() <= at < self.sorts@.len() ==> !(#[trigger] self.sorts@[at] is Datatype)
+        &&& forall|at: int| before.sorts@.len() <= at < self.sorts@.len() ==> #[trigger] self.sorts@[at] is Array
+    }
+
+    /// A sort made past another arena's is a map, or has a name among these.
+    spec fn new_sort_is_named(&self, node: SortNode, sorts: Seq<Name>, datatypes: Seq<Name>) -> bool {
+        match node {
+            SortNode::Declared(name) => sorts.contains(self.text_of(name)),
+            SortNode::Datatype(name) => datatypes.contains(self.text_of(name)),
+            SortNode::Bool | SortNode::Int | SortNode::Array { .. } => true,
+        }
+    }
+
+    /// What it declares past that one has these names, and nothing else does.
+    pub closed spec fn declares_only(&self, before: &Terms, sorts: Seq<Name>, functions: Seq<Name>, datatypes: Seq<Name>) -> bool {
+        &&& self.extends(before)
+        &&& forall|at: int| before.sorts@.len() <= at < self.sorts@.len() ==> self.new_sort_is_named(#[trigger] self.sorts@[at], sorts, datatypes)
+        &&& forall|name: NameId| #[trigger] self.names_a_function(name) && !before.names_a_function(name) ==> functions.contains(self.text_of(name))
     }
 
     /// It grew by names and by nothing else.
@@ -6398,6 +6414,138 @@ impl Terms {
             self.ty_of(BOOL) == Ty::Bool,
             self.ty_of(INT) == Ty::Int,
     {
+    }
+
+    /// The sort a name's sort made is all that is new past what was there before the name.
+    proof fn only_this_sort_is_new(&self, before: &Terms, named: &Terms, sort: SortId, node: SortNode)
+        requires
+            named.adds_only_names(before),
+            self.sort_at(sort) == node,
+            self.holds_sort(sort),
+            named.holds_sort(sort) ==> self.same_sorts_as(named),
+            !named.holds_sort(sort) ==> self.one_sort_more_than(named, node),
+        ensures
+            forall|at: int| before.sorts@.len() <= at < self.sorts@.len() ==> #[trigger] self.sorts@[at] == node,
+    {
+    }
+
+    /// A read declares nothing.
+    pub proof fn a_read_declares_nothing(&self, before: &Terms)
+        requires
+            self.read_more_of(before),
+        ensures
+            self.declares_only(before, Seq::empty(), Seq::empty(), Seq::empty()),
+    {
+        assert forall|at: int| before.sorts@.len() <= at < self.sorts@.len()
+            implies self.new_sort_is_named(#[trigger] self.sorts@[at], Seq::empty(), Seq::empty()) by {
+            assert(self.sorts@[at] is Array);
+        }
+    }
+
+    /// What was declared past this arena, then past what that declared, has the names of both.
+    pub proof fn declares_only_through(
+        &self,
+        middle: &Terms,
+        before: &Terms,
+        later: (Seq<Name>, Seq<Name>, Seq<Name>),
+        earlier: (Seq<Name>, Seq<Name>, Seq<Name>),
+        all: (Seq<Name>, Seq<Name>, Seq<Name>),
+    )
+        requires
+            self.declares_only(middle, later.0, later.1, later.2),
+            middle.declares_only(before, earlier.0, earlier.1, earlier.2),
+            middle.reads_well(),
+            forall|text: Name| #[trigger] all.0.contains(text) <== later.0.contains(text) || earlier.0.contains(text),
+            forall|text: Name| #[trigger] all.1.contains(text) <== later.1.contains(text) || earlier.1.contains(text),
+            forall|text: Name| #[trigger] all.2.contains(text) <== later.2.contains(text) || earlier.2.contains(text),
+        ensures
+            self.declares_only(before, all.0, all.1, all.2),
+    {
+        self.extends_on(middle, before);
+        assert forall|at: int| before.sorts@.len() <= at < self.sorts@.len()
+            implies self.new_sort_is_named(#[trigger] self.sorts@[at], all.0, all.2) by {
+            if at < middle.sorts@.len() {
+                assert(self.sorts@[at] == middle.sorts@[at]);
+                assert(middle.new_sort_is_named(middle.sorts@[at], earlier.0, earlier.2));
+                assert(middle.node_fits(middle.sorts@[at], at));
+                match middle.sorts@[at] {
+                    SortNode::Declared(name) | SortNode::Datatype(name) => {
+                        self.name_stays(middle, name);
+                    }
+                    SortNode::Bool | SortNode::Int | SortNode::Array { .. } => {}
+                }
+            } else {
+                assert(self.new_sort_is_named(self.sorts@[at], later.0, later.2));
+            }
+        }
+        assert forall|name: NameId| #[trigger] self.names_a_function(name) && !before.names_a_function(name)
+            implies all.1.contains(self.text_of(name)) by {
+            if middle.names_a_function(name) {
+                assert(middle.holds_name(name));
+                self.name_stays(middle, name);
+                assert(earlier.1.contains(middle.text_of(name)));
+            } else {
+                assert(later.1.contains(self.text_of(name)));
+            }
+        }
+    }
+
+    /// What `Signature` holds past another arena's has the names this arena declared.
+    pub proof fn signature_holds_only(&self, before: &Terms, text: Name, sorts: Seq<Name>, functions: Seq<Name>, datatypes: Seq<Name>)
+        requires
+            self.declares_only(before, sorts, functions, datatypes),
+            before.ready(),
+            self.ready(),
+        ensures
+            self.signature().sorts.contains(text) ==> before.signature().sorts.contains(text) || sorts.contains(text),
+            self.signature().symbol_of(text) is Some ==> before.signature().symbol_of(text) is Some || functions.contains(text),
+            self.signature().ctors_of(text).len() > 0 ==> before.signature().ctors_of(text).len() > 0 || datatypes.contains(text),
+    {
+        if self.signature().sorts.contains(text) {
+            let place = self.sorts_said_come_from(self.sorts@.len() as int, text);
+            let name = self.sorts@[place]->Declared_0;
+            if place < before.sorts@.len() {
+                assert(before.sorts@[place] == self.sorts@[place]);
+                assert(before.node_fits(before.sorts@[place], place));
+                self.name_stays(before, name);
+                before.sorts_said_hold(before.sorts@.len() as int, place, name);
+            } else {
+                assert(self.new_sort_is_named(self.sorts@[place], sorts, datatypes));
+            }
+        }
+        if self.signature().symbol_of(text) is Some {
+            let at = lookup_comes_from(self.signature().symbols, text);
+            let upto = self.names@.len() as int;
+            self.functions_said_hold(upto);
+            let name = self.functions_said(upto)[at];
+            assert(self.names_a_function(name));
+            assert(self.signature().symbols[at] == self.function_entry(name));
+            if before.names_a_function(name) {
+                assert(before.holds_name(name));
+                self.name_stays(before, name);
+                before.symbol_of_a_function(name);
+            }
+        }
+        if self.signature().ctors_of(text).len() > 0 {
+            let at = lookup_comes_from(self.signature().datatypes, text);
+            self.datatype_places_hold(self.sorts@.len() as int);
+            let datatype = self.datatypes_held()[at];
+            let place = datatype.at();
+            assert(self.sorts@[place] is Datatype);
+            assert(self.signature().datatypes[at] == self.datatype_entry(datatype));
+            if place < before.sorts@.len() {
+                assert(before.sorts@[place] == self.sorts@[place]);
+                assert(before.node_fits(before.sorts@[place], place));
+                self.name_stays(before, before.sorts@[place]->Datatype_0);
+                assert(SortId(place as usize) == datatype);
+                assert(before.constructors@.contains_key(datatype));
+                assert(before.is_closed(datatype));
+                before.ctors_of_a_datatype(datatype);
+                assert(before.datatype_entry(datatype).1.len() == before.constructors@[datatype]@.len());
+            } else {
+                assert(self.new_sort_is_named(self.sorts@[place], sorts, datatypes));
+            }
+        }
     }
 
     /// A name says what it said as an arena grows.
@@ -7730,7 +7878,10 @@ impl Terms {
             final(self).extends(old(self)),
             final(self).keeps_terms_of(old(self)),
             match sort {
-                Ok(sort) => final(self).declares_sort(sort, name@),
+                Ok(sort) => {
+                    &&& final(self).declares_sort(sort, name@)
+                    &&& final(self).declares_only(old(self), seq![name@], Seq::empty(), Seq::empty())
+                },
                 Err(_) => final(self).has_a_datatype_named(name@),
             },
     @*/ {
@@ -7753,6 +7904,12 @@ impl Terms {
             self.extends_on(&named, old(self));
             self.complete_after_a_sort(old(self));
             self.well_as_it_declares_more(old(self));
+            self.only_this_sort_is_new(old(self), &named, sort, SortNode::Declared(id));
+            assert forall|at: int| old(self).sorts@.len() <= at < self.sorts@.len()
+                implies self.new_sort_is_named(#[trigger] self.sorts@[at], seq![name@], Seq::empty()) by {
+                assert(self.sorts@[at] == SortNode::Declared(id));
+                assert(seq![name@][0] == name@);
+            }
         }
         @*/
         Ok(sort)
@@ -7825,6 +7982,7 @@ impl Terms {
             final(self).extends(old(self)),
             final(self).keeps_terms_of(old(self)),
             id matches Ok(id) ==> final(self).declares_function(id, name@, params@, result),
+            id is Ok ==> final(self).declares_only(old(self), Seq::empty(), seq![name@], Seq::empty()),
     @*/ {
         let id = self.name(name);
         let symbol = Symbol::Function { params, result };
@@ -7839,6 +7997,17 @@ impl Terms {
                 assert(other == id);
             }
             self.well_as_it_declares_more(old(self));
+            assert forall|at: int| old(self).sorts@.len() <= at < self.sorts@.len()
+                implies self.new_sort_is_named(#[trigger] self.sorts@[at], Seq::empty(), Seq::empty()) by {
+            }
+            assert forall|other: NameId| #[trigger] self.names_a_function(other) && !old(self).names_a_function(other)
+                implies seq![name@].contains(self.text_of(other)) by {
+                if old(self).symbols@.contains_key(other) {
+                    assert(self.symbols@[other] == old(self).symbols@[other]);
+                }
+                assert(other == id);
+                assert(seq![name@][0] == name@);
+            }
             self.complete_after_a_sort(old(self));
         }
         @*/
@@ -7905,6 +8074,7 @@ impl Terms {
                 &&& constructors@.len() > 0
                 &&& says_each_name_once(constructors@)
                 &&& final(self).holds_declared_datatype(datatype, constructors@)
+                &&& final(self).declares_only(old(self), Seq::empty(), Seq::empty(), Seq::empty())
             },
     @*/ {
         /*@ proof { old(self).extends_itself(); old(self).ready_but_reads_well(datatype); } @*/
@@ -7925,6 +8095,7 @@ impl Terms {
                 old(self).reads_well(),
                 old(self).is_datatype(datatype),
                 says_each_name_once(constructors@),
+                forall|other: NameId| #[trigger] self.names_a_function(other) ==> old(self).names_a_function(other),
                 names@.len() == one.index@,
                 forall|at: int| 0 <= at < one.index@ ==> self.holds_declared_constructor(#[trigger] names@[at], datatype, constructors@[at]),
                 forall|one_of: int, each: int| 0 <= one_of < constructors@.len() && 0 <= each < constructors@[one_of].fields@.len()
@@ -7934,6 +8105,13 @@ impl Terms {
             /*@ let ghost at = one.index@ as int; @*/
             /*@ let ghost before_name = *self; @*/
             let constructor_name = self.name(constructor.name.as_str());
+            /*@
+            proof {
+                assert forall|other: NameId| #[trigger] self.names_a_function(other) implies old(self).names_a_function(other) by {
+                    assert(before_name.names_a_function(other));
+                }
+            }
+            @*/
             /*@ proof { self.extends_on(&before_name, old(self)); self.declared_constructors_carry_on(&before_name, names@, datatype, constructors@, at); } @*/
             let mut fields: Vec<SortId> = Vec::new();
             let mut selectors: Vec<NameId> = Vec::new();
@@ -7949,6 +8127,7 @@ impl Terms {
                     old(self).reads_well(),
                     old(self).is_datatype(datatype),
                     says_each_name_once(constructors@),
+                    forall|other: NameId| #[trigger] self.names_a_function(other) ==> old(self).names_a_function(other),
                     0 <= at < constructors@.len(),
                     *constructor == constructors@[at],
                     names@.len() == at,
@@ -7985,6 +8164,10 @@ impl Terms {
                 proof {
                     self.extends_on(&named, &before_selector);
                     self.extends_on(&before_selector, old(self));
+                    assert forall|other: NameId| #[trigger] self.names_a_function(other) implies old(self).names_a_function(other) by {
+                        assert(named.names_a_function(other));
+                        assert(before_selector.names_a_function(other));
+                    }
                     self.declared_constructors_carry_on(&before_selector, names@, datatype, constructors@, at);
                     self.selectors_carry_on(&before_selector, selectors@, fields@, datatype, constructor_name, constructor.fields@, place);
                 }
@@ -8028,6 +8211,9 @@ impl Terms {
             proof {
                 self.extends_on(&before_constructor, old(self));
                 self.declared_constructors_carry_on(&before_constructor, names@, datatype, constructors@, at);
+                assert forall|other: NameId| #[trigger] self.names_a_function(other) implies old(self).names_a_function(other) by {
+                    assert(before_constructor.names_a_function(other));
+                }
                 if declared is Ok {
                     self.a_constructor_holds(&before_constructor, constructor_name, datatype, fields_said, selectors_said, constructors@, at);
                 }
@@ -8062,6 +8248,9 @@ impl Terms {
             assert(self.constructors@.remove(datatype) =~= all_declared.constructors@.remove(datatype));
             self.closing_a_datatype(old(self), &all_declared, datatype, names_said, constructors@);
             self.well_as_a_datatype_closes(old(self));
+            assert forall|other: NameId| #[trigger] self.names_a_function(other) implies old(self).names_a_function(other) by {
+                assert(all_declared.names_a_function(other));
+            }
         }
         @*/
         Ok(())
@@ -8380,6 +8569,7 @@ impl Terms {
                     &&& final(self).is_datatype(sort)
                     &&& final(self).is_named(sort, name@)
                     &&& final(self).may_close(sort)
+                    &&& final(self).declares_only(old(self), Seq::empty(), Seq::empty(), seq![name@])
                 },
                 Err(_) => final(self).ready(),
             },
@@ -8396,6 +8586,12 @@ impl Terms {
             self.extends_on(&named, old(self));
             self.a_datatype_sort_may_close(old(self), &named, sort);
             self.well_as_it_declares_more(old(self));
+            self.only_this_sort_is_new(old(self), &named, sort, SortNode::Datatype(id));
+            assert forall|at: int| old(self).sorts@.len() <= at < self.sorts@.len()
+                implies self.new_sort_is_named(#[trigger] self.sorts@[at], Seq::empty(), seq![name@]) by {
+                assert(self.sorts@[at] == SortNode::Datatype(id));
+                assert(seq![name@][0] == name@);
+            }
         }
         @*/
         Ok(sort)
