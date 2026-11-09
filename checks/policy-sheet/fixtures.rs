@@ -261,7 +261,7 @@ fn the_sections_say_what_the_app_declares(found: &mut Findings) -> Result<(), St
     });
     let says_the_owner = under_a_condition
         .and_then(|cell| cell.when.as_ref())
-        .is_some_and(|when| when.contains("owner") && when.contains("the person of the caller"));
+        .is_some_and(|when| when == "(the person of the caller == owner of this)");
     found.check(says_the_owner, format!("a permit under a condition does not say it: {under_a_condition:?}"));
 
     // A table of who may read which records and fields.
@@ -347,11 +347,11 @@ fn the_sections_say_what_the_app_declares(found: &mut Findings) -> Result<(), St
 
     // Every flow of a personal value into a door.
     found.check(
-        has_row(&lines, &["push", "Contact.email", "crm", "", "yes"]),
+        has_row(&lines, &["push", "email of Contact", "crm", "", "yes"]),
         format!("the flow straight to a door is not shown: {:?}", sheet.flows),
     );
     found.check(
-        has_row(&lines, &["mail", "Contact.email", "crm", "mailer", "yes"]),
+        has_row(&lines, &["mail", "email of Contact", "crm", "mailer", "yes"]),
         format!("the flow through a calling module is not shown: {:?}", sheet.flows),
     );
     found.check(sheet.flows.len() == 2, format!("a read of no personal field shows as a flow: {:?}", sheet.flows));
@@ -402,7 +402,7 @@ fn what_an_author_writes_stays_where_it_goes(found: &mut Findings) -> Result<(),
     let sheet = sheet_of(&admitted, &record, &OffPathFindings::default());
     let lines = sheet.lines();
     found.check(
-        has_row(&lines, &["push", "Contact.email", "crm", "", "no"]),
+        has_row(&lines, &["push", "email of Contact", "crm", "", "no"]),
         format!("a flow to a door not declared for it does not say so: {:?}", sheet.flows),
     );
     found.check(
@@ -532,7 +532,7 @@ fn nothing_declared_is_left_out(path: &str, found: &mut Findings) -> Result<(), 
                 format!("the secret handle {} is left out", handle.name.as_str()),
             ),
             Door::Route(route) => check(
-                sheet.routes.iter().any(|shown| shown.name == route.name.as_str()),
+                sheet.routes.iter().any(|shown| shown.name == route.name),
                 format!("the route {} is left out", route.name.as_str()),
             ),
             Door::Mark(_) => {}
@@ -829,7 +829,7 @@ fn the_printed_form_says_what_it_holds(found: &mut Findings) {
         )),
     };
     let shown = printed(&every_one);
-    found.check(shown == "for every one in every Contact: (one.score >= -3)", format!("it reads {shown:?}"));
+    found.check(shown == "for every one in every Contact: (score of one >= -3)", format!("it reads {shown:?}"));
 }
 
 /// Who may read the whole sheet: its owners and its approver, by a grant.

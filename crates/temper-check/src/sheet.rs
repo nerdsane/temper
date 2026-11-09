@@ -24,7 +24,7 @@ use temper_ir::kinds::record::{Record, Superstate};
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::{DepthLeft, RECURSION};
-use temper_ir::values::{Name, Type};
+use temper_ir::values::{Name, OpaqueId, Type};
 use temper_ir::verdict_record::{RuleOutcome, VerdictRecord};
 use temper_quint::TemplateUse;
 use temper_step::interpret::printed_form::printed;
@@ -118,7 +118,7 @@ pub struct PinnedInput {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImportShown {
     pub alias: Name,
-    pub app_id: String,
+    pub app_id: OpaqueId,
     pub inputs: Vec<PinnedInput>,
 }
 
@@ -198,11 +198,11 @@ pub struct DoorShown {
 /// A personal value a move hands to a door.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FlowShown {
-    pub action: String,
-    pub record: String,
-    pub field: String,
-    pub door: String,
-    pub through: Option<String>,
+    pub action: Name,
+    pub record: Name,
+    pub field: Name,
+    pub door: Name,
+    pub through: Option<Name>,
     /// Is the door declared to carry personal data? S-LOG-08 refuses a flow into one that is not.
     pub declared: bool,
 }
@@ -215,11 +215,11 @@ pub struct SecretShown {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RouteShown {
-    pub name: String,
+    pub name: Name,
     pub path: String,
-    pub verifier: String,
-    pub key: String,
-    pub action: String,
+    pub verifier: Name,
+    pub key: Name,
+    pub action: Name,
 }
 
 /// A power the app holds as the app principal: only what its statements and its grant moves say, and nothing it says of
@@ -413,7 +413,7 @@ fn import_shown(import: &Import) -> ImportShown {
     };
     ImportShown {
         alias: import.alias.clone(),
-        app_id: import.app_id.as_str().to_string(),
+        app_id: import.app_id.clone(),
         inputs: import
             .contract
             .inputs
@@ -702,11 +702,11 @@ fn flows_shown(app: &App) -> Vec<FlowShown> {
     personal_flows(app)
         .into_iter()
         .map(|flow| FlowShown {
-            action: flow.action.as_str().to_string(),
-            record: flow.record.as_str().to_string(),
-            field: flow.field.as_str().to_string(),
-            door: flow.destination.as_str().to_string(),
-            through: flow.through.map(|module| module.as_str().to_string()),
+            action: flow.action.clone(),
+            record: flow.record.clone(),
+            field: flow.field.clone(),
+            door: flow.destination.clone(),
+            through: flow.through.cloned(),
             declared: declared(flow.destination),
         })
         .collect()
@@ -729,11 +729,11 @@ fn secrets_shown(app: &App) -> Vec<SecretShown> {
 fn routes_shown(app: &App) -> Vec<RouteShown> {
     let route = |door: &Door| match door {
         Door::Route(route) => Some(RouteShown {
-            name: route.name.as_str().to_string(),
+            name: route.name.clone(),
             path: route.path.clone(),
-            verifier: route.verifier.name.as_str().to_string(),
-            key: route.verifier.key.as_str().to_string(),
-            action: route.action.as_str().to_string(),
+            verifier: route.verifier.name.clone(),
+            key: route.verifier.key.clone(),
+            action: route.action.clone(),
         }),
         Door::KeyHandle(_) | Door::Destination(_) | Door::Mark(_) => None,
     };
@@ -1058,7 +1058,7 @@ impl PolicySheet {
                 .collect();
             vec![
                 import.alias.as_str().to_string(),
-                cell(&import.app_id),
+                cell(import.app_id.as_str()),
                 if inputs.is_empty() {
                     "an alias only, with no message inputs".to_string()
                 } else {
@@ -1197,10 +1197,13 @@ impl PolicySheet {
         heading(out, "Personal values flowing into a door");
         let flows = self.flows.iter().map(|flow| {
             vec![
-                flow.action.clone(),
-                format!("{}.{}", flow.record, flow.field),
-                flow.door.clone(),
-                flow.through.clone().unwrap_or_default(),
+                flow.action.as_str().to_string(),
+                format!("{} of {}", flow.field.as_str(), flow.record.as_str()),
+                flow.door.as_str().to_string(),
+                flow.through
+                    .as_ref()
+                    .map(|module| module.as_str().to_string())
+                    .unwrap_or_default(),
                 yes_or_no(flow.declared),
             ]
         });
@@ -1224,11 +1227,11 @@ impl PolicySheet {
         heading(out, "Inbound routes");
         let routes = self.routes.iter().map(|route| {
             vec![
-                route.name.clone(),
+                route.name.as_str().to_string(),
                 cell(&route.path),
-                route.verifier.clone(),
-                route.key.clone(),
-                route.action.clone(),
+                route.verifier.as_str().to_string(),
+                route.key.as_str().to_string(),
+                route.action.as_str().to_string(),
             ]
         });
         table(

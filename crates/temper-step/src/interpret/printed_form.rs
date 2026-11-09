@@ -119,13 +119,13 @@ fn at_depth(expr: &Expr, depth: DepthLeft) -> String {
         Expr::CausedBy(cause) => format!("caused by {cause:?}"),
         Expr::CallerIs(kind) => format!("the caller is {kind:?}"),
         Expr::AgentKindIs(kind) => format!("the caller is an agent of kind {}", kind.as_str()),
-        Expr::Field { of, field, .. } => format!("{}.{}", shown(of), field.as_str()),
+        Expr::Field { of, field, .. } => format!("{} of {}", field.as_str(), shown(of)),
         Expr::Stamp { of, which } => {
             let word = match which {
                 Stamp::Created => "created",
                 Stamp::Updated => "updated",
             };
-            format!("{}.{word}", shown(of))
+            format!("{word} of {}", shown(of))
         }
         Expr::Unary(op, one) => format!("{} {}", unary_word(*op), shown(one)),
         Expr::Binary(op, one, two) => format!("({} {} {})", shown(one), binary_word(*op), shown(two)),
