@@ -951,8 +951,16 @@ fn same_node(a: &Node, b: &Node) -> bool /*@ named same @*/
         }
         (Node::Is { constructor: o, of: x }, Node::Is { constructor: p, of: y }) => *o == *p && *x == *y,
         (
-            Node::Quantified { quantifier: o, vars: x, body: b },
-            Node::Quantified { quantifier: p, vars: y, body: c },
+            Node::Quantified {
+                quantifier: o,
+                vars: x,
+                body: b,
+            },
+            Node::Quantified {
+                quantifier: p,
+                vars: y,
+                body: c,
+            },
         ) => same_quantifier(*o, *p) && *b == *c && same_list(x.as_slice(), y.as_slice()),
         (Node::Purified { of: x }, Node::Purified { of: y }) => *x == *y,
         (Node::Witness { of: x, index: i }, Node::Witness { of: y, index: j }) => *x == *y && *i == *j,
@@ -1263,11 +1271,7 @@ impl Index {
             next < self.slots@.len(),
     @*/ {
         let next = i.saturating_add(1);
-        if next >= self.slots.len() {
-            0
-        } else {
-            next
-        }
+        if next >= self.slots.len() { 0 } else { next }
     }
 
     /// What this slot holds.
@@ -1285,7 +1289,7 @@ impl Index {
     }
 
     /// The id of an entry whose node is this one, if one is.
-    fn find(&self, print: usize, node: &Node, entries: &Vec<Entry>) -> Option<usize> /*@ named found @*/
+    fn find(&self, print: usize, node: &Node, entries: &[Entry]) -> Option<usize> /*@ named found @*/
     /*@
         requires
             self.right(entries@),
@@ -1495,7 +1499,7 @@ impl Index {
     }
 
     /// Indexes the entry last pushed. Past half full, the table doubles, so a search reads few slots.
-    fn add(&mut self, print: usize, /*@ Ghost(entries): Ghost<Seq<Entry>>, @*/)
+    fn add(&mut self, print: usize /*@ , Ghost(entries): Ghost<Seq<Entry>> @*/)
     /*@
         requires
             old(self).right(entries.drop_last()),
@@ -3754,7 +3758,7 @@ impl Terms {
             nodes: 1,
         });
         /*@ proof { assert(entries@.drop_last() =~= Seq::<Entry>::empty()); } @*/
-        ids.add(printed(&Node::Bool(true)), /*@ Ghost(entries@), @*/);
+        ids.add(printed(&Node::Bool(true)) /*@ , Ghost(entries@) @*/);
         entries.push(Entry {
             node: Node::Bool(false),
             sort: BOOL,
@@ -3762,7 +3766,7 @@ impl Terms {
             nodes: 1,
         });
         /*@ proof { assert(entries@.drop_last() =~= seq![entries@[0]]); } @*/
-        ids.add(printed(&Node::Bool(false)), /*@ Ghost(entries@), @*/);
+        ids.add(printed(&Node::Bool(false)) /*@ , Ghost(entries@) @*/);
         sorts.push(SortNode::Bool);
         sorts.push(SortNode::Int);
         sort_ids.insert(SortNode::Bool, BOOL);
@@ -4079,7 +4083,7 @@ impl Terms {
             final(self).tm(id) == lifted(old(self).trees@, node),
     @*/ {
         let print = printed(&node);
-        if let Some(at) = self.ids.find(print, &node, &self.entries) {
+        if let Some(at) = self.ids.find(print, &node, self.entries.as_slice()) {
             /*@
             proof {
                 assert(self.entries@[at as int].node == node);
@@ -4098,7 +4102,7 @@ impl Terms {
             nodes,
         });
         /*@ proof { assert(self.entries@.drop_last() =~= entries_before); } @*/
-        self.ids.add(print, /*@ Ghost(self.entries@), @*/);
+        self.ids.add(print /*@ , Ghost(self.entries@) @*/);
         /*@
         proof {
             let node = made;
@@ -9428,7 +9432,7 @@ impl Terms {
         /*@ proof { self.a_name_adds_only_terms(old(self)); } @*/
         let node = Node::Var { name, sort };
         let print = printed(&node);
-        if let Some(at) = self.ids.find(print, &node, &self.entries) {
+        if let Some(at) = self.ids.find(print, &node, self.entries.as_slice()) {
             /*@
             proof {
                 assert(self.entries@[at as int].node == node);
@@ -9447,7 +9451,7 @@ impl Terms {
             nodes: 1,
         });
         /*@ proof { assert(self.entries@.drop_last() =~= entries_before); } @*/
-        self.ids.add(print, /*@ Ghost(self.entries@), @*/);
+        self.ids.add(print /*@ , Ghost(self.entries@) @*/);
         /*@
         proof {
             let node = made;
