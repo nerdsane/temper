@@ -19,7 +19,7 @@ use core::fmt;
 use temper_ir::kinds::App;
 use temper_step::TransitionTable;
 
-use crate::commit::{MoveMachine, MoveReply, RefusedFor, Serving};
+use crate::commit::{MoveMachine, Serving};
 use crate::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use crate::start::{ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
@@ -111,11 +111,8 @@ impl ActorMachine for ServedMachine {
         }
     }
 
-    fn handle(&mut self, _request: &[u8], _txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        let reason = RefusedFor::CouldNotRun {
-            why: String::from("a node does not serve what it holds yet"),
-        };
-        Ok(MoveReply::Refused { reason }.to_bytes(None))
+    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        self.moves()?.handle(request, txn)
     }
 
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
