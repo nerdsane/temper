@@ -708,17 +708,16 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::ReadBinding
         | PlatformAction::RecordIdentity
         | PlatformAction::ReadIdentity
-        | PlatformAction::RevokeIdentity
         | PlatformAction::RecordVaultEntry
         | PlatformAction::ReadVaultEntry
         | PlatformAction::ReadApp
         | PlatformAction::RecordImport
         | PlatformAction::DeleteTenant
+        | PlatformAction::ResolveIssuer
         | PlatformAction::ReadStanding => platform,
-        PlatformAction::ResolveIssuer => true,
         PlatformAction::CreateApp | PlatformAction::RenameApp => person || agent,
         PlatformAction::DeleteApp => platform || person || agent,
-        PlatformAction::EraseUser => platform || person,
+        PlatformAction::EraseUser | PlatformAction::RevokeIdentity => platform || person,
     }
 }
 
@@ -1276,10 +1275,8 @@ impl Asked<'_> {
             KeyId::of_tenant(tenant, TenantKey::Data),
             KeyId::of_tenant(tenant, TenantKey::Identity),
         ];
-        for (id, app) in self.facts.all_of(fact::APP) {
-            if !is_set(app, field::RETIRED) {
-                keys.extend(self.facts.app_keys.get(id).into_iter().flatten().cloned());
-            }
+        for (id, _) in self.facts.all_of(fact::APP) {
+            keys.extend(self.facts.app_keys.get(id).into_iter().flatten().cloned());
         }
         for (id, identity) in self.facts.all_of(fact::IDENTITY) {
             if !is_set(identity, field::ERASED) {
@@ -1325,7 +1322,7 @@ impl Asked<'_> {
     fn decide(&self) -> Result<Decided, PlatformRefusal> {
         let action = self.request.action;
         if self.facts.gone {
-            return Err(PlatformRefusal::NoSuch);
+            return Err(PlatformRefusal::Gone);
         }
         if !self.log.takes(action) || !may_ask(action, self.who) {
             return Err(PlatformRefusal::NotAllowed);
