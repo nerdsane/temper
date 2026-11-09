@@ -122,7 +122,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the pinned runtime, `Execution`'s commit failure and `Timers`' reconcile. A due timer's run whose commit fails with "database or disk is full" rolls back and runs again with no wait, and so does the library run that moves its wake entry, each with its own PUT and DELETE of that entry in the bucket. On a real node that is a loop of bucket writes until the disk has room, and in a run a drive with no time passing never ends ("a drive was still going after 20000 steps").
 - **Fixed:** open in the runtime. The simulator's tick now holds a bounded number of steps while a disk is full, so time does pass and the disk's term ends (finding 26).
 
-## 22. A node's door answered every first move with an engine error
+## 28. A node's door answered every first move with an engine error
 
 - **Scenario:** `a_read_of_nothing_claims_nothing` seed 1, seed 2.
 - **Found at:** 0c633f6c, on a checkout not on main, with the door on every machine.
