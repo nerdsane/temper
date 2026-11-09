@@ -11,6 +11,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
+use temper_ir::kinds::action::Action;
 use temper_ir::kinds::expr::{CalendarPart, Expr};
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::limits::{Below, DepthLeft, RECURSION};
@@ -24,7 +25,6 @@ use crate::value_side::{Step, StepError, ValueSide};
 /*@ use crate::interpret::{decides_as, names_are_ordered, plans}; @*/
 /*@ use crate::value_side::{Asked, side_terms_behave}; @*/
 /*@ use crate::rule_checks::{all_passed, passed}; @*/
-/*@ use temper_ir::kinds::action::Action; @*/
 
 /*@ data { @*/
 

@@ -2129,6 +2129,15 @@ fn blank_record<S: ValueSide>(
     side.stamped(&made, Stamp::Updated, now)
 }
 
+/// What an effect and a follow-on read of the move they are of.
+struct OnMove<'m, 'f, T> {
+    app: &'m App,
+    action: &'m Action,
+    id: &'m T,
+    frame: &'m Frame<'f, T>,
+    depth: &'m Below,
+}
+
 /// A move's writes as they build up: the next tables, and which records they touched.
 struct Writes<'a, S: ValueSide> {
     next: Tables<S::Term>,
@@ -2415,9 +2424,14 @@ pub fn transition_within<S: ValueSide>(
                 lemma_a_guard_stays_stopped::<S>(answers, action.guard@, frame, depth.levels(), at + 1, action.guard@.len(), require.sentence);
             }
             @*/
-            return stop_short(Refusal::Guard {
-                sentence: require.sentence.clone(),
-            });
+            let sentence = require.sentence.clone();
+            /*@
+            proof {
+                assert(sentence == require.sentence);
+                assert(decides_as::<S>(answers, *app, *action, *before, *given_id, depth.levels(), Decided::Refused(Refusal::Guard { sentence })));
+            }
+            @*/
+            return stop_short(Refusal::Guard { sentence });
         }
     }
 
@@ -2428,6 +2442,13 @@ pub fn transition_within<S: ValueSide>(
         now: &now,
     };
     /*@ let ghost nothing_yet = left_by(writes); @*/
+    let on = OnMove {
+        app,
+        action,
+        id: &id,
+        frame: &frame,
+        depth,
+    };
     let own_row_now = match &this {
         Some(this) => side.stamped(this, Stamp::Updated, &now)?,
         None => blank_record(side, record, BTreeMap::new(), &now)?,
@@ -2455,6 +2476,11 @@ pub fn transition_within<S: ValueSide>(
             own_row::<S>(answers, *record, own, now) == Some(own_left),
             put_row_left::<S>(answers, Left { next: before@, written: Seq::<(Name, S::Term)>::empty() }, action.record, id, own_left) == Some(first),
             writes.now == &now,
+            on.app == app,
+            on.action == action,
+            *on.id == id,
+            *on.frame == frame,
+            on.depth == depth,
             has_written(writes.written@, action.record),
             forall|at: int| 0 <= at < it.index@
                 ==> has_written(writes.written@, writes_to(#[trigger] action.effects@[at], action.record)),
@@ -2462,7 +2488,7 @@ pub fn transition_within<S: ValueSide>(
     @*/
     {
         /*@ let ghost before = writes.written@; @*/
-        let applied = apply_effect(side, app, action, effect, &id, &frame, &mut writes, depth);
+        let applied = apply_effect(side, &on, effect, &mut writes);
         let Ok(applied) = applied else {
             return Err(cannot_apply(match effect {
                 Effect::Set { field, .. } => field,
@@ -2496,6 +2522,11 @@ pub fn transition_within<S: ValueSide>(
             own_row::<S>(answers, *record, own, now) == Some(own_left),
             put_row_left::<S>(answers, Left { next: before@, written: Seq::<(Name, S::Term)>::empty() }, action.record, id, own_left) == Some(first),
             effects_left::<S>(answers, *app, *action, id, frame, now, depth.levels(), first, action.effects@.len()) == Some(Ok::<Left<S::Term>, Refusal>(left_by(writes))),
+            on.app == app,
+            on.action == action,
+            *on.id == id,
+            *on.frame == frame,
+            on.depth == depth,
             follow_ons@.len() == it.index@,
             forall|at: int| 0 <= at < it.index@
                 ==> plans(action.follow_ons@[at], #[trigger] follow_ons@[at]),
@@ -2504,7 +2535,7 @@ pub fn transition_within<S: ValueSide>(
             ),
     @*/
     {
-        let Ok(planned) = plan(side, app, action, follow_on, &id, &frame, &writes.next, depth) else {
+        let Ok(planned) = plan(side, &on, follow_on, &writes.next) else {
             return Err(cannot_apply(match follow_on {
                 FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } => action,
                 FollowOn::ToOtherApp(message) => &message.action,
@@ -2526,13 +2557,9 @@ pub fn transition_within<S: ValueSide>(
 
 fn apply_effect<S: ValueSide>(
     side: &mut S,
-    app: &App,
-    action: &Action,
+    on: &OnMove<'_, '_, S::Term>,
     effect: &Effect,
-    id: &S::Term,
-    frame: &Frame<'_, S::Term>,
     writes: &mut Writes<'_, S>,
-    depth: &Below,
 ) -> Step<Option<Refusal>> /*@ named applied @*/
 /*@
     requires
@@ -2542,13 +2569,14 @@ fn apply_effect<S: ValueSide>(
         final(side).answers() == old(side).answers(),
         final(writes).now == old(writes).now,
         applied is Ok ==> keeps_what_it_wrote(old(writes).written@, final(writes).written@),
-        applied matches Ok(None) ==> has_written(final(writes).written@, writes_to(*effect, action.record)),
-        applied matches Ok(None) ==> effect_left::<S>(old(side).answers(), *app, *action, *effect, *id, *frame, *old(writes).now, depth.levels(), left_by(*old(writes)))
+        applied matches Ok(None) ==> has_written(final(writes).written@, writes_to(*effect, on.action.record)),
+        applied matches Ok(None) ==> effect_left::<S>(old(side).answers(), *on.app, *on.action, *effect, *on.id, *on.frame, *old(writes).now, on.depth.levels(), left_by(*old(writes)))
             == Some(Ok::<Left<S::Term>, Refusal>(left_by(*final(writes)))),
-        applied matches Ok(Some(refusal)) ==> effect_left::<S>(old(side).answers(), *app, *action, *effect, *id, *frame, *old(writes).now, depth.levels(), left_by(*old(writes)))
+        applied matches Ok(Some(refusal)) ==> effect_left::<S>(old(side).answers(), *on.app, *on.action, *effect, *on.id, *on.frame, *old(writes).now, on.depth.levels(), left_by(*old(writes)))
             == Some(Err::<Left<S::Term>, Refusal>(refusal)),
 @*/
 {
+    let (app, action, id, frame, depth) = (on.app, on.action, on.id, on.frame, on.depth);
     match effect {
         Effect::Set {
             on: Target::This,
@@ -2619,13 +2647,9 @@ fn optional<S: ValueSide>(
 /// A follow-on as data, with its expressions read on the records before the move.
 fn plan<S: ValueSide>(
     side: &mut S,
-    app: &App,
-    action: &Action,
+    on: &OnMove<'_, '_, S::Term>,
     follow_on: &FollowOn,
-    id: &S::Term,
-    frame: &Frame<'_, S::Term>,
     next: &Tables<S::Term>,
-    depth: &Below,
 ) -> Step<Planned<S::Term>> /*@ named planned @*/
 /*@
     requires
@@ -2634,9 +2658,10 @@ fn plan<S: ValueSide>(
     ensures
         final(side).answers() == old(side).answers(),
         planned matches Ok(planned) ==> plans(*follow_on, planned),
-        planned matches Ok(planned) ==> plan_means::<S>(old(side).answers(), *app, *action, *follow_on, *id, *frame, *next, depth.levels(), planned),
+        planned matches Ok(planned) ==> plan_means::<S>(old(side).answers(), *on.app, *on.action, *follow_on, *on.id, *on.frame, *next, on.depth.levels(), planned),
 @*/
 {
+    let (app, action, id, frame, depth) = (on.app, on.action, on.id, on.frame, on.depth);
     Ok(match follow_on {
         FollowOn::Intent {
             action: target,

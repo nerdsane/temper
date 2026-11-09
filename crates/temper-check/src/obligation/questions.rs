@@ -148,19 +148,19 @@ pub trait Texts: ValueSide {
     fn any_of_these(items: &[String]) -> String /*@ named text @*/
     /*@ ensures text@ == Self::any_is(texts(items@)), @*/;
 
-    fn not_this(one: &String) -> String /*@ named text @*/
+    fn not_this(one: &str) -> String /*@ named text @*/
     /*@ ensures text@ == Self::not_it(one@), @*/;
 
-    fn this_only_if(when: &String, then: &String) -> String /*@ named text @*/
+    fn this_only_if(when: &str, then: &str) -> String /*@ named text @*/
     /*@ ensures text@ == Self::only_if(when@, then@), @*/;
 
-    fn says_always(text: &String) -> bool /*@ named says @*/
+    fn says_always(text: &str) -> bool /*@ named says @*/
     /*@ ensures says == (text@ == Self::always()), @*/;
 
-    fn says_never(text: &String) -> bool /*@ named says @*/
+    fn says_never(text: &str) -> bool /*@ named says @*/
     /*@ ensures says == (text@ == Self::never()), @*/;
 
-    fn same_text(one: &String, other: &String) -> bool /*@ named same @*/
+    fn same_text(one: &str, other: &str) -> bool /*@ named same @*/
     /*@ ensures same == (one@ == other@), @*/;
 }
 
@@ -194,7 +194,7 @@ pub trait Asks<'a>: Texts {
             text@ == Self::own_record_is(*record, exists),
     @*/;
 
-    fn question_saying(&self, fact: &String) -> String /*@ named text @*/
+    fn question_saying(&self, fact: &str) -> String /*@ named text @*/
     /*@ ensures text@ == Self::question_of_fact(fact@), @*/;
 }
 
@@ -778,9 +778,7 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
         @*/
         {
             /*@ let ghost so_far = said@; @*/
-            let Some(one) = self.on_tables(&helper.holds, tables, None, depth) else {
-                return None;
-            };
+            let one = self.on_tables(&helper.holds, tables, None, depth)?;
             said.push(one);
             /*@
             proof {
@@ -819,12 +817,8 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
         /*@ let ghost answers = self.side.answers(); @*/
         let mut assumed: Vec<String> = Vec::new();
         let mut owed: Vec<String> = Vec::new();
-        let Some(table_before) = before.get(record) else {
-            return None;
-        };
-        let Some(table_after) = moved.next.get(record) else {
-            return None;
-        };
+        let table_before = before.get(record)?;
+        let table_after = moved.next.get(record)?;
         for entry in /*@ it: @*/ moved.written.iter()
         /*@
             invariant
@@ -846,16 +840,14 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
                 let Ok(there_before) = self.side.has_key(table_before, id) else {
                     return None;
                 };
-                let Some(there_before_text) = self.side.truth_as_text(&there_before) else {
-                    return None;
-                };
-                if !S::says_never(&there_before_text) {
+                let there_before_text = self.side.truth_as_text(&there_before)?;
+                if !S::says_never(there_before_text.as_str()) {
                     let Ok(row) = self.side.get(table_before, id) else {
                         return None;
                     };
                     if let Some(held) = self.on_row(holds, before, &row, id, depth) {
                         /*@ let ghost assumed_so_far = assumed@; @*/
-                        let one = S::this_only_if(&there_before_text, &held);
+                        let one = S::this_only_if(there_before_text.as_str(), held.as_str());
                         assumed.push(one);
                         /*@
                         proof {
@@ -881,9 +873,7 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
                 let Ok(row) = self.side.get(table_after, id) else {
                     return None;
                 };
-                let Some(after) = self.on_row(holds, &moved.next, &row, id, depth) else {
-                    return None;
-                };
+                let after = self.on_row(holds, &moved.next, &row, id, depth)?;
                 owed.push(after);
                 /*@
                 proof {
@@ -915,24 +905,15 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
         /*@ let ghost answers = self.side.answers(); @*/
         /*@ let ghost own_fact = match one.own { Some(exists) => Some(S::own_record_is(one.action.record, exists)), None => None }; @*/
         let mut asks = match &rule.form {
-            RuleForm::SingleRecord { record, holds } => {
-                let Some(said) = self.single_record(record, holds, &one.moved, before, depth) else {
-                    return None;
-                };
-                said
-            }
+            RuleForm::SingleRecord { record, holds } => self.single_record(record, holds, &one.moved, before, depth)?,
             RuleForm::CrossRecord { holds } => {
-                let Some(held) = self.on_tables(holds, before, None, depth) else {
-                    return None;
-                };
+                let held = self.on_tables(holds, before, None, depth)?;
                 /*@ let ghost held_text = held@; @*/
                 let mut assumed = alloc::vec![held];
                 if let Some(exists) = one.own {
                     assumed.push(self.side.own_record_as_text(&one.action.record, exists));
                 }
-                let Some(after) = self.on_tables(holds, &one.moved.next, None, depth) else {
-                    return None;
-                };
+                let after = self.on_tables(holds, &one.moved.next, None, depth)?;
                 /*@ let ghost after_text = after@; @*/
                 let owed = alloc::vec![after];
                 /*@
@@ -950,9 +931,7 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
                     if let Some(exists) = one.own {
                         assumed.push(self.side.own_record_as_text(&one.action.record, exists));
                     }
-                    let Some(said) = self.on_tables(holds, before, Some(&one.moved.next), depth) else {
-                        return None;
-                    };
+                    let said = self.on_tables(holds, before, Some(&one.moved.next), depth)?;
                     /*@ let ghost said_text = said@; @*/
                     let owed = alloc::vec![said];
                     /*@
@@ -976,12 +955,8 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
             assert(asks_of_move::<S>(answers, *self.app, Self::truth(), own_fact, rule.form, *before, one.moved, depth.levels(), asked_assumed, asked_owed));
         }
         @*/
-        let Some(mut helpers_before) = self.helpers_on(rule, before, depth) else {
-            return None;
-        };
-        let Some(mut helpers_after) = self.helpers_on(rule, &one.moved.next, depth) else {
-            return None;
-        };
+        let mut helpers_before = self.helpers_on(rule, before, depth)?;
+        let mut helpers_after = self.helpers_on(rule, &one.moved.next, depth)?;
         /*@ let ghost (said_before, said_after) = (texts(helpers_before@), texts(helpers_after@)); @*/
         asks.0.append(&mut helpers_before);
         asks.1.append(&mut helpers_after);
@@ -1038,7 +1013,7 @@ fn breaking<S: Texts>(conditions: &[String], assumed: &[String], owed: &[String]
     {
         /*@ let ghost (left_before, nots_before) = (left@, nots@); @*/
         /*@ proof { assert(owed@[it.index@ as int] == *said); assert(texts(owed@)[it.index@ as int] == said@); } @*/
-        let mut already = S::says_always(said);
+        let mut already = S::says_always(said.as_str());
         for held in /*@ looked: @*/ assumed.iter()
         /*@
             invariant
@@ -1046,7 +1021,7 @@ fn breaking<S: Texts>(conditions: &[String], assumed: &[String], owed: &[String]
         @*/
         {
             /*@ proof { assert(assumed@[looked.index@ as int] == *held); assert(texts(assumed@)[looked.index@ as int] == held@); } @*/
-            if S::same_text(held, said) {
+            if S::same_text(held.as_str(), said.as_str()) {
                 already = true;
             }
         }
@@ -1060,7 +1035,7 @@ fn breaking<S: Texts>(conditions: &[String], assumed: &[String], owed: &[String]
         @*/
         if !already {
             left.push(said.clone());
-            nots.push(S::not_this(said));
+            nots.push(S::not_this(said.as_str()));
             /*@
             proof {
                 assert(texts(left@) =~= texts(left_before).push(said@));
@@ -1230,7 +1205,7 @@ fn questions_of_rule<'a, S: Asks<'a>>(
     match asking {
         Asking::OnePerRule => {
             let fact = S::any_of_these(broken.as_slice());
-            let question = reading.side.question_saying(&fact);
+            let question = reading.side.question_saying(fact.as_str());
             Ok(alloc::vec![question])
         }
         Asking::OnePerMove => {
@@ -1243,7 +1218,7 @@ fn questions_of_rule<'a, S: Asks<'a>>(
             @*/
             {
                 /*@ let ghost before = asked@; @*/
-                asked.push(reading.side.question_saying(fact));
+                asked.push(reading.side.question_saying(fact.as_str()));
                 /*@
                 proof {
                     assert(broken@[it.index@ as int] == *fact);
@@ -1283,9 +1258,6 @@ proof fn lemma_each_breaking_stays(broken: Seq<Seq<char>>, facts: Seq<Option<Seq
 
 /*@ } @*/
 
-/// What a move may assume, and what it owes.
-type Owed = (Vec<String>, Vec<String>);
-
 /// A question that says this can hold.
 fn question(side: &OnSortedTerms<'_>, fact: &str) -> String {
     let asserted = format!("(assert {fact})\n");
@@ -1303,23 +1275,23 @@ impl Texts for OnSortedTerms<'_> {
         any_of(items.iter().map(String::as_str))
     }
 
-    fn not_this(one: &String) -> String {
+    fn not_this(one: &str) -> String {
         not_text(one)
     }
 
-    fn this_only_if(when: &String, then: &String) -> String {
+    fn this_only_if(when: &str, then: &str) -> String {
         implies_text(when, then)
     }
 
-    fn says_always(text: &String) -> bool {
+    fn says_always(text: &str) -> bool {
         text == "true"
     }
 
-    fn says_never(text: &String) -> bool {
+    fn says_never(text: &str) -> bool {
         text == "false"
     }
 
-    fn same_text(one: &String, other: &String) -> bool {
+    fn same_text(one: &str, other: &str) -> bool {
         one == other
     }
 }
@@ -1353,7 +1325,7 @@ impl<'a> Asks<'a> for OnSortedTerms<'a> {
         self.own_record_fact(record, exists)
     }
 
-    fn question_saying(&self, fact: &String) -> String {
+    fn question_saying(&self, fact: &str) -> String {
         question(self, fact)
     }
 }
