@@ -655,9 +655,6 @@ pub closed spec fn means<S: ValueSide>(
 }
 @*/
 
-/*@
-@*/
-
 /// A copy of a term, which is that term.
 fn copy_of<S: ValueSide>(one: &S::Term) -> S::Term /*@ named copy @*/
 /*@
