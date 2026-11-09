@@ -34,7 +34,7 @@ use crate::platform::{
     Fields, PlatformRefusal, a_position, a_user, app_in, app_value, bad_input, fact, field, field_in, is_a_kind_list,
     is_set, journaled, pair_id, tenant_value,
 };
-use crate::presentation::{is_a_key_set, key_of_parts, parts_of_a_key};
+use crate::presentation::{is_a_key_set, is_an_issuer, key_of_parts, parts_of_a_key};
 use crate::refusal::Asked;
 
 /// The text of one line a value holds: not blank, within an id's length and with no control character.
@@ -60,20 +60,6 @@ fn held<'a>(fields: &'a Fields, word: &str) -> Result<&'a Value, PlatformRefusal
 /// A name the kernel made, such as a log's, as a fact holds it.
 pub(crate) fn line_in(value: &Value) -> Result<OpaqueId, PlatformRefusal> {
     one_line(value).ok_or_else(|| bad_input("this input must be one line of text, within an id's length"))
-}
-
-/// Whether this text is an issuer: an https URL with a host, and no credentials, query or fragment, as OpenID Connect
-/// says of one (S-AUTH-02), and no space or backslash, which no reader of a URL takes the same way.
-fn is_an_issuer(text: &str) -> bool {
-    let Some(rest) = text.strip_prefix("https://") else {
-        return false;
-    };
-    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let starts_a_host = |letter: char| letter.is_ascii_alphanumeric() || letter == '[';
-    let in_a_host = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '-' | '.' | ':' | '[' | ']');
-    let in_a_path =
-        |letter: char| !letter.is_whitespace() && !letter.is_control() && !matches!(letter, '?' | '#' | '\\');
-    host.starts_with(starts_a_host) && host.chars().all(in_a_host) && path.chars().all(in_a_path)
 }
 
 /// A caller's idempotency key (S-COMMIT-03): one line of any alphabet, not blank, within its own bound. Anything else
@@ -517,6 +503,12 @@ pub(crate) enum Fact {
     Grant(GrantRow),
 }
 
+/// One of the kernel's own words for what its own logs hold, as a name. No app declares anything on these logs, and no
+/// decision here keys on one of these from anything an app chose.
+fn word_of(word: &str) -> Result<Name, InputError> {
+    Name::parse(word)
+}
+
 /// What a record's fields hold, by each field's name.
 fn fields_of<const N: usize>(pairs: [(&str, Value); N]) -> Result<Fields, InputError> {
     let mut fields = BTreeMap::new();
@@ -643,7 +635,7 @@ impl Fact {
             }
             Self::Grant(row) => (GRANT, id_of_position(row.at)?, row.fields()?),
         };
-        Ok((Name::parse(kind)?, id, fields))
+        Ok((word_of(kind)?, id, fields))
     }
 }
 
@@ -693,10 +685,10 @@ impl Binding {
             (field::MANAGES_APPS, Value::Bool(self.manages_apps)),
         ])?;
         if let Some(kinds) = &self.agent_kinds {
-            fields.insert(Name::parse(field::AGENT_KINDS)?, kinds.value());
+            fields.insert(word_of(field::AGENT_KINDS)?, kinds.value());
         }
         if let Some(app) = self.app {
-            fields.insert(Name::parse(field::APP)?, app_value(app));
+            fields.insert(word_of(field::APP)?, app_value(app));
         }
         Ok(fields)
     }
@@ -709,16 +701,16 @@ impl Person {
             (field::ISSUER, text_of(&self.issuer.0)),
         ])?;
         if let Some(sealed) = &self.sealed_subject {
-            fields.insert(Name::parse(field::SEALED_SUBJECT)?, text_of(&sealed.0));
+            fields.insert(word_of(field::SEALED_SUBJECT)?, text_of(&sealed.0));
         }
         if let Some(first) = &self.first_id {
-            fields.insert(Name::parse(field::FIRST_ID)?, Value::User(first.clone()));
+            fields.insert(word_of(field::FIRST_ID)?, Value::User(first.clone()));
         }
         if let Some(generation) = self.generation {
-            fields.insert(Name::parse(field::GENERATION)?, number(generation));
+            fields.insert(word_of(field::GENERATION)?, number(generation));
         }
         if self.revoked {
-            fields.insert(Name::parse(field::REVOKED)?, Value::Bool(true));
+            fields.insert(word_of(field::REVOKED)?, Value::Bool(true));
         }
         Ok(fields)
     }
@@ -735,7 +727,7 @@ impl Registered {
             (field::ACTORS, text_of(&self.actors)),
         ])?;
         if self.retired {
-            fields.insert(Name::parse(field::RETIRED)?, Value::Bool(true));
+            fields.insert(word_of(field::RETIRED)?, Value::Bool(true));
         }
         Ok(fields)
     }
