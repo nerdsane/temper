@@ -1606,6 +1606,11 @@ pub(crate) fn append_platform_move(
 /// The id of the platform principal a kernel commit acts as.
 const PLATFORM: &str = "platform";
 
+/// The platform principal, which a kernel commit and a verified platform credential both act as.
+pub(crate) fn platform_principal() -> Principal {
+    Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None)
+}
+
 /// What a commit the kernel makes on its own asks for: no action of an app and no record, as the platform. Its
 /// key is a digest of its cause, which the machine stores.
 fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
@@ -1613,7 +1618,7 @@ fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
         action: Name::parse(KERNEL_COMMIT_ACTION)?,
         record: OpaqueId::new(String::new()),
         input: Vec::new(),
-        principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+        principal: platform_principal(),
         key: String::new(),
         trace_context,
         platform_positions: Vec::new(),
