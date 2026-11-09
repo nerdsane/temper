@@ -36,12 +36,12 @@ below, as far as it reaches.
   (`record_holding_a_map_has_a_model`). A datatype with no finite value has none, and every proof over one is
   refused (`datatype_with_no_finite_value_has_no_model`, `datatype_with_no_finite_value_is_refused`). None of
   this is about the Rust checker: the next point is.
-- **The Rust reader takes no signature Lean can't say, as far as the cases reach.** This is shown and not
-  proven, by `both/signatures.txt`, where 293 sets of declarations go through both, and by the corpus. It
-  refuses what cvc5 and Z3 refuse of a datatype: a constructor or selector said twice, and no finite value.
-  It refuses a map keyed by a map or by a datatype holding one, which Lean's `Value` can't hold and no rule
-  of an app needs, though Z3 reads most of them. `Signature` holds a field by its position, so it can't say
-  that a selector reads two fields: that is what let the Rust checker accept a proof of false from no facts.
+- **The Rust reader takes no signature Lean can't say.** That is proved with Verus (`says_it_as_lean_can`, under "What
+  Verus proves of the Rust"), and `both/signatures.txt`, where 293 sets of declarations go through both, and the corpus
+  hold the two to it where they reach. It refuses what cvc5 and Z3 refuse of a datatype: a constructor or selector said
+  twice, and no finite value. It refuses a map keyed by a map or by a datatype holding one, which Lean's `Value` can't
+  hold and no rule of an app needs, though Z3 reads most of them. `Signature` holds a field by its position, so it can't
+  say that a selector reads two fields: that is what let the Rust checker accept a proof of false from no facts.
   `translate/proof_to_lean.py` refuses that shape, and the plant `dt-inst-reads-the-first-field-twice` shows
   the rule made to read that way is not sound. A lemma's question is read through the same declarations, so
   a bad signature in a lemma is refused too (the manifest's `lemma-refused` row), and a clean question can't
@@ -116,10 +116,42 @@ That rests on `keys_are_lawful`, which `docs/TRUSTED-BASE.md` lists under rustc.
 `substitute` does what `Term.subst` does, with what a `Subst` holds as a map from each variable it names, which
 is all a rule can make of one: each it builds is over a binder's distinct variables.
 
-Not proved yet in `terms.rs`: `var`, and what declares: `name`, `sort`, `declare_sort`, `declare_function`,
-`declare_datatype`, `array_sort`, `datatype_sort`. Those are what the reader calls. Until they are proved, that
-`well` holds of the arena a question was read into rests on reading them, so each promise below holds of an arena
-that is `well`.
+Proved too: what declares, `name`, `known_name`, `sort`, `named_sort`, `declare_sort`, `declare_function`,
+`declare_datatype`, `array_sort`, `datatype_sort`, and `var`, so `well` holds of an arena a question is read into, and
+each promise below holds of it.
+
+**The reader, `text.rs`.** Every function under `read_question` and `read_sexps` ends, stays in its bounds and can't
+panic, on any text. What it takes is stated, in three layers, and `read_question_by` promises each of a text it takes:
+
+- *The S-expressions.* `read_sexps_by` takes exactly what the spec function `all_at` takes and reads what it reads, byte
+  for byte. That it reads only that needs nothing past the proof: the reader holds each word it cuts to the bytes it
+  asked for, since Verus has no statement of `str::get`. Only that it takes all the grammar does leans on `str::get`
+  doing as it says (`cuts_right`). `whitespace_width` is the table of Unicode's `White_Space` in UTF-8.
+- *The words and commands* (`is_a_question`). The text is `plain_text`, every word `plain_word`, and each command one of
+  the five `reads_as_command` says, whose sorts and terms are what `reads_as_sort` and `reads_as_term` say. A sort's name
+  is no `refused_sort_name`, a function's no `reserved_word`, and a constructor's or selector's no
+  `refused_datatype_name`. No name of a sort or a function is said twice, and a datatype says each of its constructors
+  and selectors once (`says_each_name_once_as_read`), so no selector is read twice. Each refusal function here says
+  exactly what it refuses, and these are one way at the top: a text outside this grammar is refused. A text inside it
+  can still be refused for what only the arena knows: a word that names nothing, a term of the wrong sort, a declaration
+  that clashes with one a lemma's question held, or a limit.
+- *What each fact says* (`are_the_facts_of`). `read_question_by`'s facts are the question's `assert`s, one for each and
+  in their order, and each is the tree `says_term` says of its text, as Lean's `Term` has it: an operator's word is that
+  operator, `(- 5)` is the number, a word is `true`, `false`, a number, then what the innermost binder of its name binds
+  it to, then the constant of that name, and a sort is what `says_ty` says, as Lean's `Ty` has it. So no reading of
+  `(and a b)` as anything but `and` over what `a` and `b` say can pass. A proof's own forms and its `let` names are not
+  stated yet: the promise is of a question's terms.
+- *What it means to Lean.* The arena it leaves is `ready`, each fact is a formula by Lean's `sortOf`
+  (`is_a_formula`), and it `says_only_what_lean_can`: `Terms::signature` is what the arena declares as `Signature` says
+  it, and it is `well_formed`, as Lean's checker asks of a signature with a model. `Signature` in `terms.rs` is
+  `Checker/Syntax.lean`'s, line for line, under the same names, down to `List.lookup` and `Nat.repeat`. Each selector
+  reads the one field at its own place (`each_selector_reads_one_field`), which `Signature` can't say. What `sorts`,
+  `symbolOf` and `ctorsOf` hold of each thing a question declares is what its text says (`holds_what_it_says`). That
+  they hold nothing else is not stated yet.
+
+Those are claims about this code and that grammar. No proof can say that cvc5 and Z3 read the grammar's language as this
+reader does, since neither is modelled. That stays differential testing, over a language kept small enough to test: it
+is what "The Rust reader reads a question as cvc5 and Z3 do" above rests on.
 
 **A run, `Judge` in `mod.rs`.** Each of these does what `checkCommand` does in that case, on Lean's state, which a
 ghost field holds beside the run's (`Judge::mirrors`), each step's name standing for its number:
