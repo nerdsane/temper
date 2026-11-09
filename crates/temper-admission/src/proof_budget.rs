@@ -20,9 +20,10 @@
 
 use core::fmt;
 use std::collections::BTreeMap;
+use std::string::ToString;
 
 use temper_check::checker::table::this_checker;
-use temper_check::checker::text::read_question;
+use temper_check::checker::text::{read_question, read_sexps};
 use temper_check::checker::verdict::ProofOutcome;
 use temper_check::checker::{Acceptance, Refusal, Trace, Why, check_within};
 use temper_ir::limits::{
@@ -97,6 +98,14 @@ pub struct RuleQuestions {
     pub questions: Vec<String>,
 }
 
+/// What the checker refused of a solver's proof.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefusedProof {
+    pub refusal: Refusal,
+    /// The rule of the step it refused, if a step of the proof is what it refused.
+    pub proof_rule: Option<String>,
+}
+
 /// What became of proving one rule. It is accepted only if all its questions were.
 #[derive(Debug, PartialEq, Eq)]
 pub struct RuleProof {
@@ -105,6 +114,8 @@ pub struct RuleProof {
     pub spent: Spent,
     /// The budget it ran out of, if it did.
     pub ran_out: Option<ProofBudgetKind>,
+    /// What the checker refused, if it refused.
+    pub refused: Option<RefusedProof>,
 }
 
 /// What became of proving an app.
@@ -186,14 +197,28 @@ impl ProofStore {
 /// How one question ended.
 enum QuestionEnd {
     Outcome(ProofOutcome),
+    /// The checker refused this proof.
+    Refused(RefusedProof),
     RanOut(ProofBudgetKind),
 }
 
 /// How one run of the small checker ended.
 enum CheckerEnd {
     Accepted(Acceptance),
-    Refused,
+    Refused(Refusal),
     RanOut(ProofBudgetKind),
+}
+
+/// The rule of the proof's command the checker refused, if that command is a step.
+fn rule_of_command(proof: &str, command: usize) -> Option<String> {
+    let commands = read_sexps(proof).ok()?;
+    let items = commands.get(command)?.list()?;
+    let mut items = items.iter();
+    if items.next()?.word()? != "step" {
+        return None;
+    }
+    items.next()?;
+    items.next()?.word().map(ToString::to_string)
 }
 
 /// What a budget has left for this rule, and which budget that is: the lesser of the rule's and the app's.
@@ -276,7 +301,7 @@ impl Prover<'_> {
                 why: Why::StepsPastBudget,
                 ..
             }) => CheckerEnd::RanOut(kind),
-            Err(_) => CheckerEnd::Refused,
+            Err(refusal) => CheckerEnd::Refused(refusal),
         }
     }
 
@@ -338,7 +363,7 @@ impl Prover<'_> {
                     return Ok(accepted(acceptance));
                 }
                 CheckerEnd::RanOut(kind) => return Ok(QuestionEnd::RanOut(kind)),
-                CheckerEnd::Refused => {}
+                CheckerEnd::Refused(_) => {}
             }
         }
         let (left, kind) = self.cvc5_left();
@@ -363,12 +388,21 @@ impl Prover<'_> {
             Answer::Unknown => return Ok(QuestionEnd::Outcome(ProofOutcome::SolverSaidUnknown)),
             Answer::BudgetExhausted => return Ok(QuestionEnd::RanOut(kind)),
         };
-        let Ok(translated) = translate(&proof, &hash) else {
-            return Ok(QuestionEnd::Outcome(ProofOutcome::CheckerRefused));
+        let translated = match translate(&proof, &hash) {
+            Ok(translated) => translated,
+            Err(why) => {
+                return Ok(QuestionEnd::Refused(RefusedProof {
+                    refusal: Refusal { command: 0, why },
+                    proof_rule: None,
+                }));
+            }
         };
         match self.run_checker(question, &translated) {
             CheckerEnd::RanOut(kind) => Ok(QuestionEnd::RanOut(kind)),
-            CheckerEnd::Refused => Ok(QuestionEnd::Outcome(ProofOutcome::CheckerRefused)),
+            CheckerEnd::Refused(refusal) => Ok(QuestionEnd::Refused(RefusedProof {
+                refusal,
+                proof_rule: rule_of_command(&translated, refusal.command),
+            })),
             CheckerEnd::Accepted(acceptance) => {
                 let z3_before = self.app.z3;
                 if let Some(end) = self.second_opinion(question)? {
@@ -407,11 +441,17 @@ pub fn prove_app(
         prover.rule = Spent::default();
         let mut outcome = ProofOutcome::NotTried;
         let mut ran_out = None;
+        let mut refused = None;
         for question in &rule.questions {
             match prover.question(question)? {
                 QuestionEnd::Outcome(accepted @ ProofOutcome::Accepted(_)) => outcome = accepted,
                 QuestionEnd::Outcome(other) => {
                     outcome = other;
+                    break;
+                }
+                QuestionEnd::Refused(proof) => {
+                    outcome = ProofOutcome::CheckerRefused;
+                    refused = Some(proof);
                     break;
                 }
                 QuestionEnd::RanOut(kind) => {
@@ -426,6 +466,7 @@ pub fn prove_app(
             outcome,
             spent: prover.rule,
             ran_out,
+            refused,
         });
     }
     Ok(AppProof {
