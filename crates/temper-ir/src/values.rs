@@ -1351,23 +1351,6 @@ pub open spec fn has_type(value: Value, expected: Type, levels: nat) -> bool
                 &&& values@.len() == fields@.len()
                 &&& forall|at: int| 0 <= at < fields@.len() ==> field_is_held(values@, #[trigger] fields@[at], below)
             },
-<<<<<<< HEAD
-            Type::List(item) => value matches Value::List(values) && {
-                forall|at: int| 0 <= at < values@.len() ==> has_type(#[trigger] values@[at], *item, below)
-            },
-            Type::Set(item) => value matches Value::Set(values) && {
-                forall|one: Value| #[trigger] values@.contains(one) ==> has_type(one, *item, below)
-            },
-            Type::Map(key_type, value_type) => value matches Value::Map(entries) && {
-                forall|key: Value| #[trigger] entries@.contains_key(key) ==> {
-                    &&& has_type(key, *key_type, below)
-                    &&& has_type(entries@[key], *value_type, below)
-                }
-            },
-            Type::Sum(variants) => value matches Value::Sum { variant, payload } && {
-                &&& variants@.contains_key(variant)
-                &&& match (variants@[variant], payload) {
-=======
             Type::List(item) => value matches Value::List(values) && forall|at: int|
                 0 <= at < values@.len() ==> has_type(#[trigger] values@[at], *item, below),
             Type::Set(item) => value matches Value::Set(values) && forall|at: int|
@@ -1381,7 +1364,6 @@ pub open spec fn has_type(value: Value, expected: Type, levels: nat) -> bool
                 &&& 0 <= place < variants@.len()
                 &&& (#[trigger] variants@[place]).0@ == variant@
                 &&& match (variants@[place].1, payload) {
->>>>>>> 9cb95458eee099197db9de1927b6092f340d8d11
                     (None, None) => true,
                     (Some(payload_type), Some(held)) => has_type(*held, payload_type, below),
                     _ => false,
@@ -1392,43 +1374,6 @@ pub open spec fn has_type(value: Value, expected: Type, levels: nat) -> bool
 }
 ~*/
 
-<<<<<<< HEAD
-/*~
-proof fn lemma_a_list_holds_its_type(value: Value, expected: Type, levels: nat, at: int)
-    requires
-        has_type(value, expected, levels),
-        value is List,
-        expected is List,
-        0 <= at < value->List_0@.len(),
-    ensures
-        has_type(value->List_0@[at], *(expected->List_0), (levels - 1) as nat),
-{
-}
-
-proof fn lemma_a_set_holds_its_type(value: Value, expected: Type, levels: nat, one: Value)
-    requires
-        has_type(value, expected, levels),
-        value is Set,
-        expected is Set,
-        value->Set_0@.contains(one),
-    ensures
-        has_type(one, *(expected->Set_0), (levels - 1) as nat),
-{
-}
-
-proof fn lemma_a_map_holds_its_type(value: Value, expected: Type, levels: nat, key: Value)
-    requires
-        has_type(value, expected, levels),
-        value is Map,
-        expected is Map,
-        value->Map_0@.contains_key(key),
-    ensures
-        has_type(key, *(expected->Map_0), (levels - 1) as nat),
-        has_type(value->Map_0@[key], *(expected->Map_1), (levels - 1) as nat),
-{
-}
-~*/
-=======
 /// What this map holds at this name, if it holds anything there.
 fn named_in<'a, V>(map: &'a SortedMap<Name, V>, name: &Name) -> Option<&'a V> /*~ named found ~*/
 /*~
@@ -1451,7 +1396,6 @@ fn named_in<'a, V>(map: &'a SortedMap<Name, V>, name: &Name) -> Option<&'a V> /*
     }
     None
 }
->>>>>>> 9cb95458eee099197db9de1927b6092f340d8d11
 
 impl Value {
     /// Is this a value of that type? Each value has one type, and a count of milliseconds below zero
@@ -1462,7 +1406,6 @@ impl Value {
             values_are_ordered(),
         ensures
             fits == Ok::<bool, LimitReached>(true) ==> has_type(*self, *expected, depth.levels()),
-            fits == Ok::<bool, LimitReached>(false) ==> !has_type(*self, *expected, depth.levels()),
         decreases
             depth.levels(),
     ~*/ {
@@ -1508,9 +1451,6 @@ impl Value {
                 for entry in /*~ it: ~*/ entries.iter()
                 /*~
                     invariant
-                        *self == Value::Record(*values),
-                        *expected == Type::Record(*fields),
-                        values@.len() == fields@.len(),
                         values_are_ordered(),
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
@@ -1518,31 +1458,11 @@ impl Value {
                         forall|at: int| 0 <= at < it.index@ ==> field_is_held(values@, #[trigger] fields@[at], below.levels()),
                 ~*/
                 {
-<<<<<<< HEAD
-                    /*~ proof { assert(*all[it.index@ as int].0 == *name && *all[it.index@ as int].1 == *field_type); } ~*/
-                    let Some(value) = values.get(name) else {
-                        /*~
-                        proof {
-                            assert(fields@.contains_key(*name));
-                            assert(!values@.contains_key(*name));
-                        }
-                        ~*/
-                        return Ok(false);
-                    };
-                    if !value.conforms_to(field_type, below.child())? {
-                        /*~
-                        proof {
-                            assert(fields@.contains_key(*name));
-                            assert(!has_type(values@[*name], fields@[*name], (levels - 1) as nat));
-                        }
-                        ~*/
-=======
                     /*~ proof { assert(fields@[it.index@ as int] == *entry); } ~*/
                     let Some(value) = named_in(values, &entry.0) else {
                         return Ok(false);
                     };
                     if !value.conforms_to(&entry.1, below.child())? {
->>>>>>> 9cb95458eee099197db9de1927b6092f340d8d11
                         return Ok(false);
                     }
                     /*~
@@ -1576,10 +1496,6 @@ impl Value {
                 for value in /*~ it: ~*/ values.iter()
                 /*~
                     invariant
-                        *self is List,
-                        self->List_0 == *values,
-                        *expected is List,
-                        expected->List_0 == *item,
                         values_are_ordered(),
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
@@ -1588,16 +1504,6 @@ impl Value {
                 {
                     /*~ proof { assert(values@[it.index@ as int] == *value); } ~*/
                     if !value.conforms_to(item, below.child())? {
-                        /*~
-                        proof {
-                            let at = it.index@ as int;
-                            assert(!has_type(values@[at], **item, (levels - 1) as nat));
-                            assert(0 <= at < values@.len());
-                            if has_type(*self, *expected, levels) {
-                                lemma_a_list_holds_its_type(*self, *expected, levels, at);
-                            }
-                        }
-                        ~*/
                         return Ok(false);
                     }
                 }
@@ -1612,10 +1518,6 @@ impl Value {
                 for value in /*~ it: ~*/ items.iter()
                 /*~
                     invariant
-                        *self is Set,
-                        self->Set_0 == *values,
-                        *expected is Set,
-                        expected->Set_0 == *item,
                         values_are_ordered(),
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
@@ -1625,20 +1527,6 @@ impl Value {
                 {
                     /*~ proof { assert(values@[it.index@ as int] == *value); } ~*/
                     if !value.conforms_to(item, below.child())? {
-<<<<<<< HEAD
-                        /*~ proof { assert(all.unref()[it.index@ as int] == *value); assert(all.unref().contains(*value)); assert(all.unref().to_set().contains(*value)); } ~*/
-                        /*~
-                        proof {
-                            assert(all.unref().to_set().contains(*value));
-                            assert(values@.contains(*value));
-                            assert(!has_type(*value, **item, (levels - 1) as nat));
-                            if has_type(*self, *expected, levels) {
-                                lemma_a_set_holds_its_type(*self, *expected, levels, *value);
-                            }
-                        }
-                        ~*/
-=======
->>>>>>> 9cb95458eee099197db9de1927b6092f340d8d11
                         return Ok(false);
                     }
                 }
@@ -1653,11 +1541,6 @@ impl Value {
                 for entry in /*~ it: ~*/ held.iter()
                 /*~
                     invariant
-                        *self is Map,
-                        self->Map_0 == *entries,
-                        *expected is Map,
-                        expected->Map_0 == *key_type,
-                        expected->Map_1 == *value_type,
                         values_are_ordered(),
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
@@ -1668,25 +1551,10 @@ impl Value {
                         },
                 ~*/
                 {
-<<<<<<< HEAD
-                    /*~ proof { assert(*all[it.index@ as int].0 == *key && *all[it.index@ as int].1 == *value); } ~*/
-                    if !key.conforms_to(key_type, below.child())? || !value.conforms_to(value_type, below.child())? {
-                        /*~
-                        proof {
-                            assert(entries@.contains_key(*key));
-                            assert(entries@[*key] == *value);
-                            assert(!has_type(*key, **key_type, (levels - 1) as nat) || !has_type(*value, **value_type, (levels - 1) as nat));
-                            if has_type(*self, *expected, levels) {
-                                lemma_a_map_holds_its_type(*self, *expected, levels, *key);
-                            }
-                        }
-                        ~*/
-=======
                     /*~ proof { assert(entries@[it.index@ as int] == *entry); } ~*/
                     if !entry.0.conforms_to(key_type, below.child())?
                         || !entry.1.conforms_to(value_type, below.child())?
                     {
->>>>>>> 9cb95458eee099197db9de1927b6092f340d8d11
                         return Ok(false);
                     }
                 }

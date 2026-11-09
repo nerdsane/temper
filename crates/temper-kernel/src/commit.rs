@@ -65,14 +65,9 @@ use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::{CLAIM_CHECK_AFTER, EFFECT_WAKE_AFTER, IDEMPOTENCY_KEY, TIMER_DELIVERY_RETRIES};
-<<<<<<< HEAD
-use temper_ir::schema::ServerValues;
-use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
-/*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
-=======
 use temper_ir::schema::{InputRefusal, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
->>>>>>> 9cb95458eee099197db9de1927b6092f340d8d11
+/*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
 use crate::claims::{

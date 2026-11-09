@@ -10,11 +10,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-<<<<<<< HEAD
-use temper_ir::encoding::Canonical;
-=======
 use temper_ir::encoding::write_u64;
->>>>>>> 9cb95458eee099197db9de1927b6092f340d8d11
 use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::principal::Principal;
