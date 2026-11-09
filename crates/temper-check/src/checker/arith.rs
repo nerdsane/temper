@@ -2234,6 +2234,80 @@ pub fn int_geq_scaled(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*
     Ok(*equality)
 }
 
+/// `int_eq_scaled`: over integers, `(= (* c x) k)` is false when `c` is a positive literal and `k` lies strictly between
+/// the multiples of `c` by `n` and by `n + 1`, for the `n` a proof gives.
+pub fn int_eq_scaled(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
+/*@
+    requires
+        old(terms).well(),
+        args_held(*old(terms), args@),
+    ensures
+        gives(*old(terms), *final(terms), made, lean::int_eq_scaled(old(terms).sig(), arg_trees(*old(terms), args@))),
+@*/ {
+    let [Arg::Term(equality), Arg::Term(between)] = args else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    /*@
+    proof {
+        assert(args@[0] == Arg::Term(*equality));
+        assert(args@[1] == Arg::Term(*between));
+        assert(arg_trees(*terms, args@)[0] == terms.tm(*equality));
+        assert(arg_trees(*terms, args@)[1] == terms.tm(*between));
+        assert(arg_trees(*terms, args@).len() == 2);
+    }
+    @*/
+    let Some((said, is_false)) = terms.eq_sides(*equality)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let Some(sides) = terms.op_args(said, Op::Eq)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let [product, value] = sides else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    /*@
+    proof {
+        assert(sides@[0] == *product);
+        assert(sides@[1] == *value);
+        assert(terms.tms(sides@) =~= seq![terms.tm(*product), terms.tm(*value)]);
+    }
+    @*/
+    let Some(factors) = terms.op_args(*product, Op::Mul)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let [coefficient, times] = factors else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    /*@
+    proof {
+        assert(factors@[0] == *coefficient);
+        assert(factors@[1] == *times);
+        assert(terms.tms(factors@) =~= seq![terms.tm(*coefficient), terms.tm(*times)]);
+    }
+    @*/
+    let (Node::Bool(false), Node::Int(coefficient), Node::Int(value), Node::Int(between)) = (
+        terms.node(is_false)?,
+        terms.node(*coefficient)?,
+        terms.node(*value)?,
+        terms.node(*between)?,
+    ) else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    if *coefficient <= 0 || terms.sort_of(*times)? != INT {
+        return Err(Why::SideConditionFails);
+    }
+    let Some(above) = between.checked_add(1) else {
+        return Err(Why::NumberTooLarge);
+    };
+    let (Some(lower), Some(upper)) = (coefficient.checked_mul(*between), coefficient.checked_mul(above)) else {
+        return Err(Why::NumberTooLarge);
+    };
+    if lower >= *value || *value >= upper {
+        return Err(Why::SideConditionFails);
+    }
+    Ok(*equality)
+}
+
 /// A non-zero literal, and the difference it scales, read from `(* c (- x y))`.
 fn scaled_difference(terms: &Terms, term: TermId) -> Result<(i128, TermId, TermId), Why> /*@ named read @*/
 /*@

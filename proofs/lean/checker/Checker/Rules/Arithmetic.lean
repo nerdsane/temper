@@ -603,4 +603,39 @@ theorem intGeqScaled_is_sound : Sound intGeqScaled := by
     · simp at h
   · simp at h
 
+/-- `c·x = k` over integers is false, for a positive literal `c` and a `k` strictly between two multiples of `c` in a
+row, the lesser being `c·n` for the `n` a proof gives. cvc5's `arith-int-eq-conflict` says this through a real number. -/
+def intEqScaled : RuleFn
+  | sig, _, [.eq (.eq (.mul [.int c, x]) (.int k)) (.bool false), .int n] =>
+      if 0 < c ∧ c * n < k ∧ k < c * (n + 1) ∧ sortOf sig x = some .int then
+        some (.eq (.eq (.mul [.int c, x]) (.int k)) (.bool false))
+      else none
+  | _, _, _ => none
+
+theorem intEqScaled_is_sound : Sound intEqScaled := by
+  intro sig premises args c h hs hc m env hEnv hp
+  unfold intEqScaled at h
+  split at h
+  · rename_i cc x k n
+    split at h
+    · simp only [Option.some.injEq] at h; subst h
+      rename_i hcond
+      obtain ⟨hpos, hlow, hhigh, _⟩ := hcond
+      simp only [holds_eq, eval_eq, eval_bool, eval_int]
+      congr 1
+      simp only [decide_eq_false_iff_not]
+      intro hv
+      have hprod := productOf_two (m := m) (env := env) (.int cc) x
+      rw [hv] at hprod
+      simp only [eval_int, Value.asInt_ofInt] at hprod
+      generalize (eval m x env).asInt = v at hprod
+      by_cases hle : v ≤ n
+      · have hmul := Int.mul_le_mul_of_nonneg_left hle (Int.le_of_lt hpos)
+        omega
+      · have hge : n + 1 ≤ v := by omega
+        have hmul := Int.mul_le_mul_of_nonneg_left hge (Int.le_of_lt hpos)
+        omega
+    · simp at h
+  · simp at h
+
 end Checker

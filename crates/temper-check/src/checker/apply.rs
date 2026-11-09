@@ -81,6 +81,7 @@ pub fn apply_proved(
         Computed::IntTightUb => arith::int_tighten(terms, premises, true),
         Computed::IntTightLb => arith::int_tighten(terms, premises, false),
         Computed::IntGeqScaled => arith::int_geq_scaled(terms, args),
+        Computed::IntEqScaled => arith::int_eq_scaled(terms, args),
         Computed::Instantiate => instantiate(terms, premises, args),
         Computed::Skolemize => skolemize(terms, premises),
         Computed::SkolemIntro => skolem_intro(terms, args),

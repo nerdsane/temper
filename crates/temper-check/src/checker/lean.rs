@@ -1544,6 +1544,26 @@ pub open spec fn int_geq_scaled(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
     }
 }
 
+/// Lean's `intEqScaled`.
+pub open spec fn int_eq_scaled(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 2 && is_eq(args[0]) && eq_right(args[0]) == Tm::Bool(false) && args[1] is Int
+        && is_binary(eq_left(args[0]), Op::Eq)
+        && is_binary(eq_left(args[0])->App_1[0], Op::Mul) && eq_left(args[0])->App_1[0]->App_1[0] is Int
+        && eq_left(args[0])->App_1[1] is Int {
+        let c = eq_left(args[0])->App_1[0]->App_1[0]->Int_0;
+        let x = eq_left(args[0])->App_1[0]->App_1[1];
+        let k = eq_left(args[0])->App_1[1]->Int_0;
+        let n = args[1]->Int_0;
+        if 0 < c && c * n < k && k < c * (n + 1) && sort_of(sig, x) == Some(INT) {
+            Some(args[0])
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
 /// Lean's `scaledDifference`.
 pub open spec fn scaled_difference(t: Tm) -> Option<(int, Tm, Tm)> {
     if is_op(t, Op::Mul) && t->App_1.len() >= 1 && t->App_1[0] is Int && t->App_1[0]->Int_0 != 0
@@ -1981,6 +2001,7 @@ pub open spec fn computed_conclude(
         Computed::IntTightUb => int_tight(true, ps),
         Computed::IntTightLb => int_tight(false, ps),
         Computed::IntGeqScaled => int_geq_scaled(sig, args),
+        Computed::IntEqScaled => int_eq_scaled(sig, args),
         Computed::Instantiate => instantiate(sig, ps, args),
         Computed::Skolemize => skolemize(ps),
         Computed::SkolemIntro => skolem_intro(args),

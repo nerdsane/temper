@@ -453,6 +453,20 @@ fn fraction(word: &str) -> Option<(i128, i128)> {
     (under > 0).then_some((top, under))
 }
 
+/// This fraction times this one, over a positive number.
+fn times((a, b): (i128, i128), (c, d): (i128, i128)) -> Option<(i128, i128)> {
+    Some((a.checked_mul(c)?, b.checked_mul(d)?))
+}
+
+/// What this fraction is upside down, over a positive number.
+fn upside_down((top, under): (i128, i128)) -> Option<(i128, i128)> {
+    match top {
+        0 => None,
+        ..0 => Some((under.checked_neg()?, top.checked_neg()?)),
+        _ => Some((under, top)),
+    }
+}
+
 /// The whole number this fraction times this one is, if it is one.
 fn whole_product((a, b): (i128, i128), (c, d): (i128, i128)) -> Option<i128> {
     let (top, under) = (a.checked_mul(c)?, b.checked_mul(d)?);
@@ -625,15 +639,30 @@ impl<'a> Translation<'a> {
                 rest = others;
                 continue;
             }
-            let [Sexp::Word(second), others @ ..] = others else {
-                return Ok(false);
+            let made = format!("{name}.{}", premises.len());
+            let rest_after = match others {
+                [Sexp::Word(second), after @ ..] if self.is_tightening(second) => {
+                    if !self.tightening(&made, first, second, &mut written, &mut read_here)? {
+                        return Ok(false);
+                    }
+                    after
+                }
+                [Sexp::Word(second), after @ ..] if self.is_conflict(second) => {
+                    if !self.conflict(&made, None, first, second, &mut written, &mut read_here)? {
+                        return Ok(false);
+                    }
+                    after
+                }
+                [Sexp::Word(second), Sexp::Word(third), after @ ..] if self.is_conflict(third) => {
+                    if !self.conflict(&made, Some(first), second, third, &mut written, &mut read_here)? {
+                        return Ok(false);
+                    }
+                    after
+                }
+                _ => return Ok(false),
             };
-            let tightened = format!("{name}.{}", premises.len());
-            if !self.tightening(&tightened, first, second, &mut written, &mut read_here)? {
-                return Ok(false);
-            }
-            premises.push(tightened);
-            rest = others;
+            premises.push(made);
+            rest = rest_after;
         }
         if read_here.is_empty() || !rest.is_empty() {
             return Ok(false);
@@ -643,6 +672,216 @@ impl<'a> Translation<'a> {
             .push_str(&format!("(step {name} trans ({}) ())\n", premises.join(" ")));
         self.read_back.extend(read_here);
         Ok(true)
+    }
+
+    fn is_tightening(&self, name: &str) -> bool {
+        self.held_back
+            .get(name)
+            .is_some_and(|step| step.rule == "arith-int-geq-tighten")
+    }
+
+    fn is_conflict(&self, name: &str) -> bool {
+        self.held_back
+            .get(name)
+            .is_some_and(|step| step.rule == "arith-int-eq-conflict")
+    }
+
+    /// `(= (= l r) false)` over integers, where cvc5 went through `(= (to_real x) q)`, for a `q` no integer is: its
+    /// `arith_poly_norm_rel` from `(= (* a (- A B)) (* b (- (to_real x) q)))` that `(= A B)` is that, its
+    /// `arith-int-eq-conflict` of `x` and `q`, and before them, where `A` and `B` aren't `l` and `r` cast, one from
+    /// `(= (* d (to_real (- l r))) (* e (- A B)))`. `l - r` is then `c * x - m`, for `c = (e * b) / (d * a)` and
+    /// `m = c * q`, and `int_eq_scaled` says no integer's multiple by `c` is `m`. It is held to what each step said, as
+    /// `tightening` is.
+    fn conflict(
+        &self,
+        name: &str,
+        cast_name: Option<&'a str>,
+        norm_name: &'a str,
+        conflict_name: &'a str,
+        written: &mut String,
+        read_here: &mut Vec<&'a str>,
+    ) -> Result<bool, Why> {
+        let (Some(norm), Some(conflict)) = (self.held_back.get(norm_name), self.held_back.get(conflict_name)) else {
+            return Ok(false);
+        };
+        let ("arith_poly_norm_rel", [Sexp::Word(scaling_name)], [related]) =
+            (norm.rule, norm.premises.as_slice(), norm.args.as_slice())
+        else {
+            return Ok(false);
+        };
+        let ([Sexp::Word(not_whole_name)], [x, Sexp::Word(q_text)]) =
+            (conflict.premises.as_slice(), conflict.args.as_slice())
+        else {
+            return Ok(false);
+        };
+        // (= (= A B) (= (to_real x) q))
+        let related = self.written_out(related);
+        let Some([Sexp::Word("="), said, cast]) = related.list() else {
+            return Ok(false);
+        };
+        let cast = self.written_out(cast);
+        let Some([Sexp::Word("="), real_x, Sexp::Word(same_q)]) = cast.list() else {
+            return Ok(false);
+        };
+        let real_x_written = self.written_out(real_x);
+        let Some([Sexp::Word("to_real"), same_x]) = real_x_written.list() else {
+            return Ok(false);
+        };
+        // (= (* a (- A B)) (* b (- (to_real x) q)))
+        let Some((a, difference, b, last)) = self.scaled_pair(scaling_name) else {
+            return Ok(false);
+        };
+        let last = self.written_out(&last);
+        let Some([Sexp::Word("-"), minuend, subtrahend]) = last.list() else {
+            return Ok(false);
+        };
+        if same_x != x || same_q != q_text || minuend != real_x || subtrahend != &Sexp::Word(same_q) {
+            return Ok(false);
+        }
+        let said_written = self.written_out(said);
+        let Some([Sexp::Word("="), big_a, big_b]) = said_written.list() else {
+            return Ok(false);
+        };
+        let difference = self.written_out(&difference);
+        let mut read = vec![norm_name, conflict_name, *scaling_name, *not_whole_name];
+        // What the two sides are: l and r themselves, where this difference is cast whole, or as the step before says.
+        let (l, r, d, e) = if let Some(cast_name) = cast_name {
+            let Some(first) = self.held_back.get(cast_name) else {
+                return Ok(false);
+            };
+            let ("arith_poly_norm_rel", [Sexp::Word(first_scaling)], [first_related]) =
+                (first.rule, first.premises.as_slice(), first.args.as_slice())
+            else {
+                return Ok(false);
+            };
+            let first_related = self.written_out(first_related);
+            let Some([Sexp::Word("="), first_said, same_said]) = first_related.list() else {
+                return Ok(false);
+            };
+            let first_said = self.written_out(first_said);
+            let Some([Sexp::Word("="), l, r]) = first_said.list() else {
+                return Ok(false);
+            };
+            let Some((d, cast_difference, e, same_difference)) = self.scaled_pair(first_scaling) else {
+                return Ok(false);
+            };
+            let cast_difference = self.written_out(&cast_difference);
+            let Some([Sexp::Word("to_real"), inner]) = cast_difference.list() else {
+                return Ok(false);
+            };
+            let inner = self.written_out(inner);
+            let Some([Sexp::Word("-"), same_l, same_r]) = inner.list() else {
+                return Ok(false);
+            };
+            if same_said != said || self.written_out(&same_difference) != difference || same_l != l || same_r != r {
+                return Ok(false);
+            }
+            let Some([Sexp::Word("-"), minuend, subtrahend]) = difference.list() else {
+                return Ok(false);
+            };
+            if minuend != big_a || subtrahend != big_b {
+                return Ok(false);
+            }
+            read.extend([cast_name, *first_scaling]);
+            (l.clone(), r.clone(), d, e)
+        } else {
+            let Some([Sexp::Word("to_real"), inner]) = difference.list() else {
+                return Ok(false);
+            };
+            let inner = self.written_out(inner);
+            let Some([Sexp::Word("-"), same_l, same_r]) = inner.list() else {
+                return Ok(false);
+            };
+            if same_l != big_a || same_r != big_b {
+                return Ok(false);
+            }
+            (big_a.clone(), big_b.clone(), (1, 1), (1, 1))
+        };
+        // (= (to_real t) q), for t that is (to_int q), evaluated.
+        let Some(not_whole) = self.held_back.get(not_whole_name) else {
+            return Ok(false);
+        };
+        let ("evaluate", [], [as_whole]) = (not_whole.rule, not_whole.premises.as_slice(), not_whole.args.as_slice())
+        else {
+            return Ok(false);
+        };
+        let as_whole = self.written_out(as_whole);
+        let Some([Sexp::Word("="), whole, Sexp::Word(third_q)]) = as_whole.list() else {
+            return Ok(false);
+        };
+        let whole = self.written_out(whole);
+        let Some([Sexp::Word("to_real"), rounded]) = whole.list() else {
+            return Ok(false);
+        };
+        let rounded = self.written_out(rounded);
+        if third_q != q_text || rounded.list() != Some(&[Sexp::Word("to_int"), Sexp::Word(q_text)][..]) {
+            return Ok(false);
+        }
+        // The numbers. c may come out negative, and then both sides of what it scales turn round.
+        let Some(q) = fraction(q_text) else {
+            return Ok(false);
+        };
+        let (Some(under), Some(over)) = (times(d, a), times(e, b)) else {
+            return Ok(false);
+        };
+        let Some(inverse) = upside_down(under) else {
+            return Ok(false);
+        };
+        let Some(c) = whole_product(over, inverse) else {
+            return Ok(false);
+        };
+        let Some(m) = whole_product((c, 1), q) else {
+            return Ok(false);
+        };
+        let (positive, whole_m, turn) = if c < 0 {
+            (
+                c.checked_neg().ok_or(Why::NumberTooLarge)?,
+                m.checked_neg().ok_or(Why::NumberTooLarge)?,
+                -1,
+            )
+        } else {
+            (c, m, 1)
+        };
+        if positive == 0 {
+            return Ok(false);
+        }
+        let Some(below) = whole_m.checked_div_euclid(positive) else {
+            return Ok(false);
+        };
+        let text = |sexp: &Sexp<'a>| -> Result<String, Why> {
+            let mut out = String::new();
+            write_sexp(sexp, &mut out, DepthLeft::of(RECURSION))?;
+            Ok(out)
+        };
+        let (l, r, x) = (text(&l)?, text(&r)?, text(x)?);
+        let scaled = format!("(= (* {positive} {x}) {whole_m})");
+        written.push_str(&format!(
+            "(step {name}.scaled arith_poly_norm () ((= (* 1 (- {l} {r})) (* {turn} (- (* {positive} {x}) {whole_m})))))\n\
+             (step {name}.moved arith_poly_norm_rel ({name}.scaled) ((= (= {l} {r}) {scaled})))\n\
+             (step {name}.none int_eq_scaled () ((= {scaled} false) {below}))\n\
+             (step {name} trans ({name}.moved {name}.none) ())\n"
+        ));
+        read_here.extend(read);
+        Ok(true)
+    }
+
+    /// `(= (* a one) (* b other))`, as the `arith_poly_norm` of this name says it, with the fractions read.
+    fn scaled_pair(&self, name: &str) -> Option<((i128, i128), Sexp<'a>, (i128, i128), Sexp<'a>)> {
+        let step = self.held_back.get(name)?;
+        let ("arith_poly_norm", [], [scales]) = (step.rule, step.premises.as_slice(), step.args.as_slice()) else {
+            return None;
+        };
+        let scales = self.written_out(scales);
+        let [Sexp::Word("="), one, other] = scales.list()? else {
+            return None;
+        };
+        let (one, other) = (self.written_out(one), self.written_out(other));
+        let ([Sexp::Word("*"), Sexp::Word(a), first], [Sexp::Word("*"), Sexp::Word(b), second]) =
+            (one.list()?, other.list()?)
+        else {
+            return None;
+        };
+        Some((fraction(a)?, first.clone(), fraction(b)?, second.clone()))
     }
 
     /// One of those `arith_poly_norm_rel` and `arith-int-geq-tighten` pairs, as steps over integers ending in `name`.
@@ -769,19 +1008,14 @@ impl<'a> Translation<'a> {
         {
             return Ok(false);
         }
-        // c = b / a, and m = c * q. Dividing by a is multiplying by what it is upside down, kept over a positive number.
-        let upside_down = if a.0 < 0 {
-            (
-                a.1.checked_neg().ok_or(Why::NumberTooLarge)?,
-                a.0.checked_neg().ok_or(Why::NumberTooLarge)?,
-            )
-        } else {
-            (a.1, a.0)
+        // c = b / a, and m = c * q.
+        let Some(inverse) = upside_down(a) else {
+            return Ok(false);
         };
-        let (Some(c), Some(m)) = (
-            whole_product(b, upside_down),
-            whole_product(b, upside_down).and_then(|c| whole_product((c, 1), q)),
-        ) else {
+        let Some(c) = whole_product(b, inverse) else {
+            return Ok(false);
+        };
+        let Some(m) = whole_product((c, 1), q) else {
             return Ok(false);
         };
         let text = |sexp: &Sexp<'a>| -> Result<String, Why> {

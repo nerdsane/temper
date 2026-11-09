@@ -56,6 +56,7 @@ pub enum Computed {
     IntTightUb,
     IntTightLb,
     IntGeqScaled,
+    IntEqScaled,
     Instantiate,
     Skolemize,
     SkolemIntro,
@@ -160,7 +161,7 @@ const fn from_premise(name: &'static str, vars: &'static str, premise: &'static 
 }
 
 /// Every rule there is.
-pub const RULES: [Row; 152] = [
+pub const RULES: [Row; 154] = [
     // ---- logic: one premise's shape gives a clause or a fact ----
     rewrite("split", "(F Bool)", "F", "(or F (not F))"),
     schema("eq_resolve", "(F Bool) (G Bool)", "F (= F G)", "", "G"),
@@ -308,6 +309,13 @@ pub const RULES: [Row; 152] = [
     // ---- equality ----
     rewrite("refl", "(t Any)", "t", "(= t t)"),
     from_premise("true_intro", "(F Bool)", "F", "(= F true)"),
+    schema(
+        "ite-neg-branch",
+        "(c Bool) (x Bool) (y Bool)",
+        "(= (not y) x)",
+        "c x y",
+        "(= (ite c x y) (= c x))",
+    ),
     from_premise("true_elim", "(F Bool)", "(= F true)", "F"),
     from_premise("false_intro", "(F Bool)", "(not F)", "(= F false)"),
     from_premise("false_elim", "(F Bool)", "(= F false)", "(not F)"),
@@ -743,6 +751,12 @@ pub const RULES: [Row; 152] = [
         Computed::IntGeqScaled,
         "(= (>= (* c x) k) (>= x n)) over integers, where c is a positive literal and n the least number whose multiple \
          by c reaches k: (* c n) is at least k and (* c (- n 1)) is less",
+    ),
+    computed(
+        "int_eq_scaled",
+        Computed::IntEqScaled,
+        "for (= (= (* c x) k) false) and n, over integers: it holds, where c is a positive literal and k lies strictly \
+         between (* c n) and (* c (+ n 1)), so no integer's multiple by c is k",
     ),
     // ---- quantifiers ----
     computed(
