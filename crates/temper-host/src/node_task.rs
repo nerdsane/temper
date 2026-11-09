@@ -46,8 +46,9 @@ pub trait NodeSeam: Send + Sync {
     fn send(&self, call: DoorCall) -> DoorCalling<'_>;
 }
 
-/// Work under way that answers nothing.
-type Step = Pin<Box<dyn Future<Output = ()> + Send>>;
+/// One step of one record's effect under way. A step that loses its way ends, and the next look finds where that
+/// effect stands.
+type Step = Pin<Box<dyn Future<Output = Result<Vec<u8>, AskFailed>> + Send>>;
 /// A look at what comes next, under way.
 type Look = Pin<Box<dyn Future<Output = Option<Working>> + Send>>;
 
@@ -86,10 +87,7 @@ impl<S: NodeSeam + Clone + 'static> NodeWork<S> {
 
     fn step_of(&self, actor: &str, work: EffectWork, epoch: u64) -> Step {
         let (seam, actor) = (self.seam.clone(), actor.to_owned());
-        Box::pin(async move {
-            // A step that loses its way ends, and the next look finds where its record's effect stands.
-            let _ = one_step(&seam, &actor, work, epoch).await;
-        })
+        Box::pin(async move { one_step(&seam, &actor, work, epoch).await })
     }
 
     /// A commit of this actor, which this node holds under this epoch, is confirmed (section 0's way for a node-local
