@@ -31,8 +31,12 @@ fn over_the_ceiling_is_refused() -> Going<()> {
         }
     }
     let said = check_app(&over, &ceilings);
-    let refused = said.as_ref().is_err_and(|refusal| refusal.problem == Problem::DeadlineOverCeiling);
-    holds(refused, || format!("a deadline over the host's ceiling came to {said:?}"))
+    let refused = said
+        .as_ref()
+        .is_err_and(|refusal| refusal.problem == Problem::DeadlineOverCeiling);
+    holds(refused, || {
+        format!("a deadline over the host's ceiling came to {said:?}")
+    })
 }
 
 fn script(run: &mut Run) -> Going<()> {

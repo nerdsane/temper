@@ -16,7 +16,11 @@ use crate::Ending;
 const STUCK_FOR_MS: u64 = 100_000;
 
 fn script(run: &mut Run) -> Going<()> {
-    run.script(KEYED, &target_of(FIRST), vec![Turn::AnswerAfter(STUCK_FOR_MS, done_answer())]);
+    run.script(
+        KEYED,
+        &target_of(FIRST),
+        vec![Turn::AnswerAfter(STUCK_FOR_MS, done_answer())],
+    );
     run.ask(PAY_TWO, "slow")?;
     run.ask(PAY_THIRD, "slow")?;
     run.pass_until(
@@ -53,9 +57,11 @@ fn script(run: &mut Run) -> Going<()> {
         },
     )?;
     let heard = run.heard_at(KEYED);
-    let keys: Vec<&str> = heard.iter().map(|one| one.target.as_str()).filter(|target| {
-        *target == target_of(FIRST) || *target == target_of(SECOND) || *target == target_of(THIRD)
-    }).collect();
+    let keys: Vec<&str> = heard
+        .iter()
+        .map(|one| one.target.as_str())
+        .filter(|target| *target == target_of(FIRST) || *target == target_of(SECOND) || *target == target_of(THIRD))
+        .collect();
     let wanted = [target_of(FIRST), target_of(SECOND), target_of(THIRD)];
     holds(keys == wanted, || format!("a record's effects went out as {keys:?}"))
 }

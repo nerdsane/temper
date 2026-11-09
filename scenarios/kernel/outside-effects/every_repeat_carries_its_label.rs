@@ -9,7 +9,7 @@ use temper_kernel::effects::AttemptEnd;
 use temper_sim::outside::Turn;
 
 use super::world::{
-    BARE, Going, KEYED, REACHES_WITHIN_MS, Run, THIRTY_ONE_DAYS_MS, charge_target, doors, done_answer, holds, name, pay,
+    BARE, Going, KEYED, REACHES_WITHIN_MS, Run, THIRTY_ONE_DAYS_MS, charge_target, done_answer, doors, holds, name, pay,
 };
 use crate::Ending;
 
@@ -19,17 +19,25 @@ fn runs_twice(run: &mut Run, destination: &'static str, record: &str) -> Going<b
     run.script(
         destination,
         &charge_target(),
-        vec![Turn::AnswerAfter(ANSWERS_AFTER_MS, done_answer()), Turn::Answer(done_answer())],
+        vec![
+            Turn::AnswerAfter(ANSWERS_AFTER_MS, done_answer()),
+            Turn::Answer(done_answer()),
+        ],
     );
     run.ask(&pay(destination), record)?;
     run.until_heard(destination, 1, REACHES_WITHIN_MS)?;
     run.lose_holder(record)?;
     let fold = run.until_outcome(record, THIRTY_ONE_DAYS_MS)?;
     holds(fold.ends() == [AttemptEnd::Unknown, AttemptEnd::Answered], || {
-        format!("{destination}: the holder was lost after a send, and the attempts ended {:?}", fold.ends())
+        format!(
+            "{destination}: the holder was lost after a send, and the attempts ended {:?}",
+            fold.ends()
+        )
     })?;
     let heard = run.heard(destination, &charge_target()).len();
-    holds(heard == 2, || format!("{destination}: the far side heard {heard} requests"))?;
+    holds(heard == 2, || {
+        format!("{destination}: the far side heard {heard} requests")
+    })?;
     Ok(fold.asked.may_repeat)
 }
 

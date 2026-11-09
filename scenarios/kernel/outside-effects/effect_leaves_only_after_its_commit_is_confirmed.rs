@@ -7,7 +7,7 @@
 //! the commit). A move that does get confirmed then reaches its far side, with nothing else asking.
 use temper_sim::Step;
 
-use super::world::{KEYED, OPEN, Run, more, pay, REACHES_WITHIN_MS};
+use super::world::{KEYED, OPEN, REACHES_WITHIN_MS, Run, more, pay};
 use crate::Ending;
 
 /// Far more turns than a whole call through the door takes.
@@ -18,22 +18,16 @@ fn script(run: &mut Run) -> super::world::Going<()> {
     let body = run.send_only(&more(KEYED), "never", "never-key")?;
     let finished = {
         let wanted = body.clone();
-        run.sim.drive(
-            &mut run.ledger,
-            |step| !matches!(step, Step::Apply(_)),
-            |_| false,
-        )?;
+        run.sim
+            .drive(&mut run.ledger, |step| !matches!(step, Step::Apply(_)), |_| false)?;
         run.has_finished(&wanted)
     };
     super::world::holds(finished, || {
         "the script's move never ended its transaction with the bucket held off".to_owned()
     })?;
     for _ in 0..TURNS_WHILE_UNCONFIRMED {
-        run.sim.drive(
-            &mut run.ledger,
-            |step| !matches!(step, Step::Apply(_)),
-            |_| false,
-        )?;
+        run.sim
+            .drive(&mut run.ledger, |step| !matches!(step, Step::Apply(_)), |_| false)?;
         run.give_turns(1)?;
     }
     super::world::holds(run.outside.heard().is_empty(), || {

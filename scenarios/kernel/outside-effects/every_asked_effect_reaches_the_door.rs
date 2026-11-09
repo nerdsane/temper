@@ -28,7 +28,11 @@ fn script(run: &mut Run) -> Going<()> {
     run.pass_until(
         super::world::REACHES_WITHIN_MS,
         || "an effect a confirmed move asked for, with the faults over, did not reach its door".to_owned(),
-        |run| [KEYED, QUERIED, BARE, ONCE].into_iter().all(|destination| !run.heard_at(destination).is_empty()),
+        |run| {
+            [KEYED, QUERIED, BARE, ONCE]
+                .into_iter()
+                .all(|destination| !run.heard_at(destination).is_empty())
+        },
     )?;
     holds(!run.effects(&format!("last_{KEYED}"))?.is_empty(), || {
         "a commit of a move that asks an effect stores no effect".to_owned()

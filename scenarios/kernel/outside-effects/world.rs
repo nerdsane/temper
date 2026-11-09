@@ -159,7 +159,9 @@ pub fn name(text: &str) -> Name {
 /// A destination's stand-in, each at a public address of its own, but [`INNER`], which is loopback.
 pub fn address_of(destination: &str) -> IpAddr {
     let place = DECLARED.iter().position(|one| one.name == destination);
-    let place = place.and_then(|at| u8::try_from(at).ok()).expect("a declared destination");
+    let place = place
+        .and_then(|at| u8::try_from(at).ok())
+        .expect("a declared destination");
     if destination == INNER {
         return IpAddr::V4(Ipv4Addr::LOCALHOST);
     }
@@ -562,7 +564,9 @@ fn journal(actor: &str, commit: &CommitRecord, entry: &EffectEntry, folds: &mut 
         | EffectEntry::Outcome { key, .. } => key,
     };
     let Some(place) = folds.iter().position(|fold| fold.asked.key == *key) else {
-        return Err(format!("{actor} at {at} journals {entry:?}, which no commit before it asks"));
+        return Err(format!(
+            "{actor} at {at} journals {entry:?}, which no commit before it asks"
+        ));
     };
     if !folds[..place].iter().all(|before| before.outcome.is_some()) {
         return Err(format!(
@@ -586,7 +590,10 @@ fn journal(actor: &str, commit: &CommitRecord, entry: &EffectEntry, folds: &mut 
                 return said("attempts count up, each ending before the next");
             }
             let unknown_last = fold.ended.last().is_some_and(|(_, end, _)| *end == AttemptEnd::Unknown);
-            let queried_last = fold.queried.last().is_some_and(|(of, _)| Some(of) == fold.started.last().map(|(one, _)| one));
+            let queried_last = fold
+                .queried
+                .last()
+                .is_some_and(|(of, _)| Some(of) == fold.started.last().map(|(one, _)| one));
             if door.query && unknown_last && !queried_last {
                 return said("the last attempt's unknown had to go to its destination's status query first");
             }
@@ -602,7 +609,10 @@ fn journal(actor: &str, commit: &CommitRecord, entry: &EffectEntry, folds: &mut 
             if !door.query || door.at_most_once {
                 return said("its destination has no status query to ask");
             }
-            let ended_unknown = fold.ended.last().is_some_and(|(of, end, _)| of == attempt && *end == AttemptEnd::Unknown);
+            let ended_unknown = fold
+                .ended
+                .last()
+                .is_some_and(|(of, end, _)| of == attempt && *end == AttemptEnd::Unknown);
             if !ended_unknown {
                 return said("a status query settles an attempt that ended unknown");
             }
@@ -705,9 +715,12 @@ impl Ledger {
     /// start is journaled (S-WORK-07). A query goes only where its destination declares one and not at most once
     /// (S-DOOR-12).
     fn every_request_heard_had_its_start(&self) -> Result<(), String> {
+        let heard = self.outside.heard();
+        if heard.is_empty() {
+            return Ok(());
+        }
         let most = self.most_started()?;
         let mut sent: BTreeMap<&str, usize> = BTreeMap::new();
-        let heard = self.outside.heard();
         for one in &heard {
             let Some(door) = DECLARED.iter().find(|door| address_of(door.name) == one.reached.ip()) else {
                 return Err(format!("{} heard a request no destination names", one.reached));
@@ -717,7 +730,10 @@ impl Ledger {
                 return Err(format!("{} heard {} keys on {}", door.name, keys.len(), one.target));
             };
             if !most.contains_key(*key) {
-                return Err(format!("{} heard {} under {key}, which no log asks", door.name, one.target));
+                return Err(format!(
+                    "{} heard {} under {key}, which no log asks",
+                    door.name, one.target
+                ));
             }
             if one.target == status_target() {
                 if !door.query || door.at_most_once {
@@ -886,7 +902,11 @@ impl Run {
     fn with(seed: u64, outside: &Outside, options: Options) -> Result<Self, Ending> {
         for one in &DECLARED {
             outside.name(&host_of(one.name), vec![vec![address_of(one.name)]]);
-            outside.turns(address_of(one.name), &charge_target(), vec![Turn::Answer(done_answer())]);
+            outside.turns(
+                address_of(one.name),
+                &charge_target(),
+                vec![Turn::Answer(done_answer())],
+            );
             outside.turns(
                 address_of(one.name),
                 &status_target(),
@@ -1159,10 +1179,7 @@ impl Run {
                 continue;
             };
             holds(lasted.contains_key(&key), || {
-                format!(
-                    "{} heard {key}, an outside call for a move no log kept",
-                    one.reached
-                )
+                format!("{} heard {key}, an outside call for a move no log kept", one.reached)
             })?;
             if one.target != status_target() {
                 *sent.entry(key).or_insert(0) += 1;

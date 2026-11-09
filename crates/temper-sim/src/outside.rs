@@ -337,7 +337,11 @@ impl<T: Unpin> Future for Later<T> {
             self.waits = self.waits.saturating_sub(1);
             return Poll::Pending;
         }
-        if self.until.as_ref().is_some_and(|(clock, at)| clock.state().now_ms < *at) {
+        if self
+            .until
+            .as_ref()
+            .is_some_and(|(clock, at)| clock.state().now_ms < *at)
+        {
             return Poll::Pending;
         }
         Poll::Ready(self.ending.take().unwrap_or(Err(NetError::Closed)))

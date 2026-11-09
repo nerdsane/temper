@@ -5,9 +5,9 @@
 //! an effect twice and is never asked the query. A transient failure there ends the effect failed. An unknown is
 //! final, from a broken connection or a holder lost with no end, and goes down its declared path, where a new
 //! attempt is a new declared move and a new effect with its own key.
+use temper_egress::effects::KEY_HEADER;
 use temper_kernel::effects::{AttemptEnd, EffectOutcome};
 use temper_sim::outside::{Answer, Turn};
-use temper_egress::effects::KEY_HEADER;
 
 use super::world::{
     Fold, Going, ONCE, REACHES_WITHIN_MS, Run, charge_target, done_answer, holds, more, pay, status_target,
@@ -18,8 +18,13 @@ const ANSWERS_AFTER_MS: u64 = 100_000;
 
 fn sent_once(run: &Run, fold: &Fold) -> Going<()> {
     let heard = run.heard(ONCE, &charge_target());
-    let times = heard.iter().filter(|one| one.header(KEY_HEADER) == [fold.asked.key.as_str()]).count();
-    holds(times == 1, || format!("{} went to an at-most-once destination {times} times", fold.asked.key))?;
+    let times = heard
+        .iter()
+        .filter(|one| one.header(KEY_HEADER) == [fold.asked.key.as_str()])
+        .count();
+    holds(times == 1, || {
+        format!("{} went to an at-most-once destination {times} times", fold.asked.key)
+    })?;
     holds(run.heard(ONCE, &status_target()).is_empty(), || {
         "an at-most-once destination was asked its status query".to_owned()
     })
@@ -50,7 +55,11 @@ fn script(run: &mut Run) -> Going<()> {
         "a new attempt by a new declared move kept the old effect's key".to_owned()
     })?;
 
-    run.script(ONCE, &charge_target(), vec![Turn::AnswerAfter(ANSWERS_AFTER_MS, done_answer())]);
+    run.script(
+        ONCE,
+        &charge_target(),
+        vec![Turn::AnswerAfter(ANSWERS_AFTER_MS, done_answer())],
+    );
     run.ask(&pay(ONCE), "lost")?;
     run.pass_until(
         REACHES_WITHIN_MS,

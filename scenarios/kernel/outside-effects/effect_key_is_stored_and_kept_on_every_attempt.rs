@@ -5,13 +5,13 @@
 //! commit and kept on every attempt, and each attempt is journaled when it starts and when it ends. A retry
 //! keeps the key, so no attempt looks new to a target that honours keys (L2-060, L2-065). Two actors' effects
 //! under one caller's key at one position differ, and so do two effects of one commit.
+use temper_egress::effects::KEY_HEADER;
 use temper_kernel::effects::{AttemptEnd, EffectOutcome};
 use temper_sim::outside::{Answer, Turn};
-use temper_egress::effects::KEY_HEADER;
 
 use super::world::{
-    FIRST, Going, KEYED, PAY_TWO, REACHES_WITHIN_MS, Run, SECOND, THIRTY_ONE_DAYS_MS, charge_target, done_answer, holds,
-    pay, target_of,
+    FIRST, Going, KEYED, PAY_TWO, REACHES_WITHIN_MS, Run, SECOND, THIRTY_ONE_DAYS_MS, charge_target, done_answer,
+    holds, pay, target_of,
 };
 use crate::Ending;
 
@@ -31,19 +31,30 @@ fn script(run: &mut Run) -> Going<()> {
     run.until_heard(KEYED, 1, REACHES_WITHIN_MS)?;
     let fold = run.until_outcome("p1", THIRTY_ONE_DAYS_MS)?;
     let heard = run.heard(KEYED, &charge_target());
-    holds(heard.len() == 3, || format!("three attempts went out as {} requests", heard.len()))?;
+    holds(heard.len() == 3, || {
+        format!("three attempts went out as {} requests", heard.len())
+    })?;
     for one in &heard {
         holds(one.header(KEY_HEADER) == [fold.asked.key.as_str()], || {
-            format!("an attempt went out with {:?}, and its commit stored {}", one.header(KEY_HEADER), fold.asked.key)
+            format!(
+                "an attempt went out with {:?}, and its commit stored {}",
+                one.header(KEY_HEADER),
+                fold.asked.key
+            )
         })?;
     }
-    holds(fold.asked.key != CALLERS_KEY && !fold.asked.key.contains(CALLERS_KEY), || {
-        format!("the effect's key {} is not a digest of the caller's", fold.asked.key)
-    })?;
+    holds(
+        fold.asked.key != CALLERS_KEY && !fold.asked.key.contains(CALLERS_KEY),
+        || format!("the effect's key {} is not a digest of the caller's", fold.asked.key),
+    )?;
     let attempts: Vec<u32> = fold.started.iter().map(|(attempt, _)| *attempt).collect();
-    holds(attempts == [1, 2, 3], || format!("the log started attempts {attempts:?}"))?;
+    holds(attempts == [1, 2, 3], || {
+        format!("the log started attempts {attempts:?}")
+    })?;
     let wanted = [AttemptEnd::Transient, AttemptEnd::Transient, AttemptEnd::Answered];
-    holds(fold.ends() == wanted, || format!("the attempts ended {:?}", fold.ends()))?;
+    holds(fold.ends() == wanted, || {
+        format!("the attempts ended {:?}", fold.ends())
+    })?;
     holds(fold.outcome == Some(EffectOutcome::Answered), || {
         format!("the effect came to {:?}", fold.outcome)
     })?;

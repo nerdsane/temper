@@ -51,7 +51,11 @@ fn case_of(word: &str) -> (Vec<Turn>, Vec<AttemptEnd>, EffectOutcome) {
         ),
         "toolong" => {
             let over = REPLY_THROUGH_THE_DOOR.value().0.saturating_add(1);
-            (vec![Turn::Answer(Answer::declaring(200, over))], failed, EffectOutcome::Failed)
+            (
+                vec![Turn::Answer(Answer::declaring(200, over))],
+                failed,
+                EffectOutcome::Failed,
+            )
         }
         other => panic!("no case {other}"),
     }
@@ -71,7 +75,10 @@ fn script(run: &mut Run) -> Going<()> {
             format!("{word}: the attempts ended {:?} and had to end {ends:?}", fold.ends())
         })?;
         holds(fold.outcome == Some(outcome), || {
-            format!("{word}: the effect came to {:?} and had to come to {outcome:?}", fold.outcome)
+            format!(
+                "{word}: the effect came to {:?} and had to come to {outcome:?}",
+                fold.outcome
+            )
         })?;
         let heard = run.heard(KEYED, &case_target(word)).len();
         holds(heard == ends.len(), || {
@@ -86,12 +93,20 @@ fn script(run: &mut Run) -> Going<()> {
     holds(fold.ends() == [AttemptEnd::Refused], || {
         format!("a call the door refuses ended {:?}", fold.ends())
     })?;
-    let last = run.ledger.log("inner").last().and_then(|commit| commit.written.first().cloned());
+    let last = run
+        .ledger
+        .log("inner")
+        .last()
+        .and_then(|commit| commit.written.first().cloned());
     let cause = last.and_then(|written| written.fields.get(&name("cause")).cloned());
     holds(cause == Some(Value::Text(REFUSED_FOR_ITS_ADDRESS.to_owned())), || {
         format!("the refused path's move holds the cause {cause:?}")
     })?;
-    let answered = run.ledger.log("busy").last().and_then(|commit| commit.written.first().cloned());
+    let answered = run
+        .ledger
+        .log("busy")
+        .last()
+        .and_then(|commit| commit.written.first().cloned());
     let receipt = answered.and_then(|written| written.fields.get(&name("receipt")).cloned());
     holds(receipt == Some(Value::Text("r-1".to_owned())), || {
         format!("the applied path's move holds the receipt {receipt:?}, decoded from its answer")
