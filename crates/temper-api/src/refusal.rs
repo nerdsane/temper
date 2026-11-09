@@ -106,6 +106,7 @@ pub fn of_platform(reason: &PlatformRefusal) -> ApiAnswer {
 pub fn of_move(reason: &RefusedFor) -> ApiAnswer {
     match reason {
         RefusedFor::UndeclaredAction => refused(Status::NotFound, "undeclared_action"),
+        RefusedFor::InvalidId => refused(Status::Malformed, "invalid_id"),
         RefusedFor::BadInput { why } => refused_for(Status::Malformed, "bad_input", why),
         RefusedFor::RecordExists => refused(Status::Conflict, "record_exists"),
         RefusedFor::NoSuchRecord => refused(Status::NotFound, "no_such_record"),
