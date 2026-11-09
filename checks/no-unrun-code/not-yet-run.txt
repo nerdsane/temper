@@ -39,7 +39,6 @@ crates/temper-io/src/net.rs: fn send
 crates/temper-io/src/net.rs: fn send_all
 crates/temper-ir/src/encoding.rs: fn encode
 crates/temper-ir/src/limits.rs: fn new
-crates/temper-ir/src/scope.rs: fn actor
 crates/temper-kernel/src/scope.rs: fn actor_key_prefix
 crates/temper-kernel/src/scope.rs: fn default
 crates/temper-kernel/src/scope.rs: fn get
@@ -48,7 +47,6 @@ crates/temper-kernel/src/scope.rs: fn insert
 crates/temper-kernel/src/scope.rs: fn new
 crates/temper-kernel/src/scope.rs: fn remove
 crates/temper-kernel/src/scope.rs: fn runtime_name
-crates/temper-kernel/src/scope.rs: fn scope
 crates/temper-quint-parser/src/error.rs: fn fmt
 crates/temper-quint-parser/src/error.rs: fn fmt
 crates/temper-quint-parser/src/error.rs: fn fmt
