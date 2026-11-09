@@ -924,8 +924,8 @@ pub fn read_under<T: Canonical>(version: IrVersion, bytes: &[u8], depth: DepthLe
     //@         lemma_holds_at_both(bytes@, 0, highest_first(version.0), value.encoded());
     //@     }
     //@ }
-    let (version, at) = read_u64(bytes, 0)?;
-    if version != version.0 {
+    let (found, at) = read_u64(bytes, 0)?;
+    if found != version.0 {
         return Err(InputError::Malformed {
             reading: "the encoding's version",
         });
