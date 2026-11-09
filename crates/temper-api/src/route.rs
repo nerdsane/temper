@@ -7,8 +7,11 @@ use temper_ir::values::{Name, Value};
 use temper_kernel::claims::name_at_the_door;
 use temper_kernel::platform::{app_in, tenant_in};
 
+use crate::described::UNDER_THE_ALIAS;
+
 const POST: &str = "POST";
 const GET: &str = "GET";
+const PUT: &str = "PUT";
 /// What a tenant's route starts with, and what follows its id.
 const TENANTS: &str = "tenants";
 const ISSUERS: &str = "issuers";
@@ -20,8 +23,28 @@ const DECISIONS: &str = "decisions";
 const STATUS: &str = "status";
 const STATUS_PATH: &str = "/status";
 const AFTER: &str = "after=";
-/// What a bound action's name starts with, on a path whose namespace is the app's.
-const NAMESPACE: &str = "App.";
+const KERNEL: &str = "api";
+const NAMED: &str = "named";
+const AUTHORIZE: &str = "authorize";
+const ROUTES: &str = "routes";
+const OPENAPI: &str = "openapi.json";
+const CLIENT: &str = "client.py";
+const METADATA: &str = "$metadata";
+const SHEET: &str = "$sheet";
+const COMMITS: &str = "$commits";
+const EVENTS: &str = "$events";
+const VALUE: &str = "$value";
+const HISTORY: &str = "$history";
+const OFFERED: &str = "$offered";
+
+/// What a generated route under an app's path answers from what the app serves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Describing {
+    Metadata,
+    OpenApi,
+    Client,
+    Sheet,
+}
 
 /// One of the routes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,13 +61,51 @@ pub enum Route {
     AskDecision {
         app: AppId,
     },
+    /// Where a proposal's admission stands.
+    ProposalOf {
+        app: AppId,
+        proposal: u64,
+    },
     Move {
         app: AppId,
+        /// The set its path names.
+        set: Name,
         /// A record's id, as a move names it.
         record: String,
         /// What its actor is called under its app.
         actor: ActorId,
         action: Name,
+    },
+    Described {
+        app: AppId,
+        what: Describing,
+    },
+    /// One set's records.
+    List {
+        app: AppId,
+        set: Name,
+    },
+    /// A route of the subset whose kernel part has not landed, which says so with a typed refusal: `docs/NOT-WIRED.md`
+    /// says which unit brings it.
+    NotServedYet {
+        app: AppId,
+        what: &'static str,
+    },
+    Authorize,
+    /// The kernel's own list by route.
+    KernelRoutes,
+    KernelOpenApi,
+    KernelClient,
+    /// An app's readable name under its owner, and what follows it, which is redirected to the path with its id.
+    Named {
+        owner: String,
+        readable: String,
+        rest: String,
+    },
+    /// What the platform reads of the cluster, or of this app, or a wait for that to be other than this version.
+    Status {
+        app: Option<AppId>,
+        after: Option<String>,
     },
     /// One record, read through its actor.
     Read {
@@ -55,11 +116,6 @@ pub enum Route {
         /// What its actor is called under its app.
         actor: ActorId,
     },
-    /// What the platform reads of the cluster, or of this app, or a wait for that to be other than this version.
-    Status {
-        app: Option<AppId>,
-        after: Option<String>,
-    },
 }
 
 impl Route {
@@ -68,16 +124,27 @@ impl Route {
         match self {
             Self::ProposeBundle { app }
             | Self::AskDecision { app }
+            | Self::ProposalOf { app, .. }
             | Self::Move { app, .. }
-            | Self::Read { app, .. } => Some(*app),
+            | Self::Read { app, .. }
+            | Self::Described { app, .. }
+            | Self::List { app, .. }
+            | Self::NotServedYet { app, .. } => Some(*app),
             Self::Status { app, .. } => *app,
-            Self::MakeTenant | Self::BindIssuer { .. } | Self::MakeApp => None,
+            Self::MakeTenant
+            | Self::BindIssuer { .. }
+            | Self::MakeApp
+            | Self::Authorize
+            | Self::KernelRoutes
+            | Self::KernelOpenApi
+            | Self::KernelClient
+            | Self::Named { .. } => None,
         }
     }
 }
 
 /// What a path's segment says once its percent-encoding is read, if it reads as text.
-fn decoded(segment: &str) -> Option<String> {
+pub fn decoded(segment: &str) -> Option<String> {
     let bytes = segment.as_bytes();
     let mut out = Vec::new();
     let mut at = 0_usize;
@@ -113,33 +180,125 @@ fn record_of(segment: &str) -> Option<(Name, String)> {
     Some((Name::parse(set).ok()?, id.to_owned()))
 }
 
-/// What a bound action's segment names, in the app's namespace.
-fn action_named(segment: &str) -> Option<Name> {
-    Name::parse(decoded(segment)?.strip_prefix(NAMESPACE)?).ok()
+/// What a bound action's segment names, in the namespace of its app: its id, or the alias its `$metadata` gives that.
+fn action_named(id_of_app: &str, segment: &str) -> Option<Name> {
+    let segment = decoded(segment)?;
+    let under_id = || segment.strip_prefix(id_of_app)?.strip_prefix('.');
+    Name::parse(segment.strip_prefix(UNDER_THE_ALIAS).or_else(under_id)?).ok()
 }
 
-/// A move's route, whose record's actor is one segment under its app, by the name the kernel knows it by.
+/// What a record's actor is called under its app, by the name the kernel knows it by.
+pub fn actor_of(set: &Name, id: &str) -> Option<ActorId> {
+    ActorId::new(&name_at_the_door(set, id)).ok()
+}
+
+/// A move's route.
 fn move_route(id_of_app: &str, record_segment: &str, action_segment: &str) -> Option<Route> {
     let (set, id) = record_of(&decoded(record_segment)?)?;
-    let actor = ActorId::new(&name_at_the_door(&set, &id)).ok()?;
+    let actor = actor_of(&set, &id)?;
     Some(Route::Move {
-        app: app_named(id_of_app)?,
-        record: id,
-        actor,
-        action: action_named(action_segment)?,
-    })
-}
-
-/// A read's route, whose actor is named as a move's is.
-fn read_route(id_of_app: &str, record_segment: &str) -> Option<Route> {
-    let (set, id) = record_of(&decoded(record_segment)?)?;
-    let actor = ActorId::new(&name_at_the_door(&set, &id)).ok()?;
-    Some(Route::Read {
         app: app_named(id_of_app)?,
         set,
         record: id,
         actor,
+        action: action_named(id_of_app, action_segment)?,
     })
+}
+
+/// A read's route, whose actor is named as a move's is.
+fn read_route(app: AppId, record_segment: &str) -> Option<Route> {
+    let (set, id) = record_of(record_segment)?;
+    let actor = actor_of(&set, &id)?;
+    Some(Route::Read {
+        app,
+        set,
+        record: id,
+        actor,
+    })
+}
+
+/// What a GET of one thing under a record's path asks, each of which has its own unit to come.
+const fn under_a_record(segment: &str) -> Option<&'static str> {
+    if segment.eq_ignore_ascii_case(HISTORY) {
+        return Some("a record's history");
+    }
+    if segment.eq_ignore_ascii_case(OFFERED) {
+        return Some("a record's offered moves");
+    }
+    if segment.eq_ignore_ascii_case(VALUE) {
+        return Some("a blob's bytes");
+    }
+    None
+}
+
+fn get_route(segments: &[&str]) -> Option<Route> {
+    match segments {
+        [KERNEL, ROUTES] => Some(Route::KernelRoutes),
+        [KERNEL, OPENAPI] => Some(Route::KernelOpenApi),
+        [KERNEL, CLIENT] => Some(Route::KernelClient),
+        [NAMED, ..] => named_route(segments),
+        [APPS, id, rest @ ..] => {
+            let app = app_named(id)?;
+            let described = |what| Some(Route::Described { app, what });
+            let not_yet = |what| Some(Route::NotServedYet { app, what });
+            match rest {
+                [METADATA] | [RECORDS, METADATA] => described(Describing::Metadata),
+                [OPENAPI] => described(Describing::OpenApi),
+                [CLIENT] => described(Describing::Client),
+                [SHEET] => described(Describing::Sheet),
+                [COMMITS] => not_yet("a range of commits"),
+                [BUNDLES, proposal] => Some(Route::ProposalOf {
+                    app,
+                    proposal: proposal.parse().ok()?,
+                }),
+                [RECORDS, EVENTS] => not_yet("the app's event stream"),
+                [RECORDS, one] => {
+                    let one = decoded(one)?;
+                    if one.contains('(') {
+                        return read_route(app, &one);
+                    }
+                    Some(Route::List {
+                        app,
+                        set: Name::parse(&one).ok()?,
+                    })
+                }
+                [RECORDS, record, what] => {
+                    record_of(&decoded(record)?)?;
+                    not_yet(under_a_record(what)?)
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// A readable name's route, whose owner and name are one segment each.
+fn named_route(segments: &[&str]) -> Option<Route> {
+    let [_, owner, readable, rest @ ..] = segments else {
+        return None;
+    };
+    Some(Route::Named {
+        owner: decoded(owner)?,
+        readable: decoded(readable)?,
+        rest: rest.join("/"),
+    })
+}
+
+fn post_route(segments: &[&str]) -> Option<Route> {
+    match segments {
+        [TENANTS] => Some(Route::MakeTenant),
+        [TENANTS, id, ISSUERS] => Some(Route::BindIssuer {
+            tenant: tenant_named(id)?,
+        }),
+        [APPS] => Some(Route::MakeApp),
+        [APPS, id, BUNDLES] => Some(Route::ProposeBundle { app: app_named(id)? }),
+        [APPS, id, DECISIONS] => Some(Route::AskDecision { app: app_named(id)? }),
+        [APPS, id, RECORDS, record_segment, action_segment] => move_route(id, record_segment, action_segment),
+        [KERNEL, AUTHORIZE] => Some(Route::Authorize),
+        [NAMED, ..] => named_route(segments),
+        _ => None,
+    }
 }
 
 /// A status's route. A version is what an answer wrote, in hex, and a request that names one no answer wrote is
@@ -164,30 +323,27 @@ fn status_route(path: &str) -> Option<Route> {
     })
 }
 
-/// The route of this method and path, if it is one.
-pub fn route_of(method: &str, path: &str) -> Option<Route> {
-    if method == GET && path.starts_with(STATUS_PATH) {
-        return status_route(path);
+/// The route of this method and whole path, if it is one: a query of its own is a status's, and any other is read as a
+/// request's options.
+pub fn route_of(method: &str, whole: &str) -> Option<Route> {
+    if method == GET && whole.starts_with(STATUS_PATH) {
+        return status_route(whole);
     }
+    let path = whole.split_once('?').map_or(whole, |(path, _)| path);
     let segments: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
-    if method == GET {
-        return match segments.as_slice() {
-            [APPS, app, RECORDS, record] => read_route(app, record),
+    match method {
+        GET => get_route(&segments),
+        POST => post_route(&segments),
+        PUT => match segments.as_slice() {
+            [APPS, id, RECORDS, record, VALUE] => {
+                record_of(&decoded(record)?)?;
+                Some(Route::NotServedYet {
+                    app: app_named(id)?,
+                    what: "a blob's upload",
+                })
+            }
             _ => None,
-        };
-    }
-    if method != POST {
-        return None;
-    }
-    match segments.as_slice() {
-        [TENANTS] => Some(Route::MakeTenant),
-        [TENANTS, id, ISSUERS] => Some(Route::BindIssuer {
-            tenant: tenant_named(id)?,
-        }),
-        [APPS] => Some(Route::MakeApp),
-        [APPS, id, BUNDLES] => Some(Route::ProposeBundle { app: app_named(id)? }),
-        [APPS, id, DECISIONS] => Some(Route::AskDecision { app: app_named(id)? }),
-        [APPS, id, RECORDS, record_segment, action_segment] => move_route(id, record_segment, action_segment),
+        },
         _ => None,
     }
 }
