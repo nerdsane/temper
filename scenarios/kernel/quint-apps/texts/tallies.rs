@@ -2,7 +2,7 @@
 
 pub const TEXT: &str = r####"// Tallies, written for scenarios/kernel/quint-apps: a count one move at a time, with rules no search inside its budget reaches the
 // edge of and no proof can show, since each is false: a run that goes far enough breaks it. So all that stands between a move and
-// breaking one is the check the rule generates, on every move. It says nothing true of any real tally.
+// breaking one is the check the rule generates, on every move, a feeder's message included. It says nothing true of any real tally.
 module tally_record {
   import temper.* from "./temper"
 
@@ -26,6 +26,7 @@ module tally_record {
   pure val timers: List[TimerDecl] = [
     { name: "bell", fires: "ring", when: WaitFor(seconds(40)) },
   ]
+  pure val marks: List[Mark] = [Published("add")]
 
   pure def open_guard(i: NoInput, c: Ctx): bool = true
   pure def open_apply(i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
@@ -61,9 +62,45 @@ module tally_record {
   // temper:generated end
 }
 
+module feeder_record {
+  import temper.* from "./temper"
+  import tally_record as tally_record
+
+  type FeederId = Id
+  type FeederStatus = Ready
+  type Row = { status: FeederStatus, tally: tally_record::TallyId, heard: int }
+  type Msg = DoAdd(NoInput)
+  type Ask = NoAsks
+  type StartIn = { tally: tally_record::TallyId }
+
+  pure val record: RecordDecl = { name: "Feeder", status: "status" }
+  pure val moves: List[MoveDecl[FeederStatus]] = [
+    { name: "start", from: FirstMove },
+    { name: "feed", from: Statuses([Ready]) },
+    { name: "heard_back", from: Statuses([Ready]) },
+  ]
+  pure val heard_back_paths: Paths = {
+    applied: Some("heard_back"), failed: Some("heard_back"), unknown: Some("heard_back"), refused: Some("heard_back"),
+  }
+
+  pure def start_guard(i: StartIn, c: Ctx): bool = true
+  pure def start_apply(i: StartIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { status: Ready, tally: i.tally, heard: 0 }, follow: [] }
+  /// What it asks for is a move of another actor, which the kernel delivers, and it hears how that ended.
+  pure def feed_guard(t: Row, i: NoInput, c: Ctx): bool = true
+  pure def feed_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
+    next: t,
+    follow: [SendToRecord({ to: t.tally, msg: DoAdd(Nothing), paths: heard_back_paths })],
+  }
+  pure def heard_back_guard(t: Row, i: NoInput, c: Ctx): bool = true
+  pure def heard_back_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, heard: t.heard + 1 }, follow: [] }
+  // temper:generated begin
+  // temper:generated end
+}
+
 module tallies {
   import temper.* from "./temper"
   import tally_record as tally_record
+  import feeder_record as feeder_record
 
   pure val statements: List[Statement] = [
     {
@@ -72,6 +109,8 @@ module tallies {
       what: MovesOf({ record: "Tally", moves: ["open", "add", "add_later", "arm", "ring", "flip", "fade", "take_back"] }),
       when: Always,
     },
+    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Feeder", moves: ["start", "feed", "heard_back"] }), when: Always },
+    { decide: Permit, who: CallerApp, what: MovesOf({ record: "Tally", moves: ["add"] }), when: Always },
   ]
   // temper:generated begin
   // temper:generated end

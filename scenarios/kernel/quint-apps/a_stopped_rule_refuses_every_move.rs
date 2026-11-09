@@ -4,23 +4,26 @@
 //! A rule inside one actor that its search stopped short of and no proof shows reads as runtime-enforced, and that is
 //! only safe if nothing can get past the check it generates. So the app here has two rules that are false, past where a
 //! search's budget lets it go, and the machine is what stands in the way. Taken to the edge by moves one at a time, a
-//! request, a follow-on the kernel delivers and a timer's fire are each refused naming the rule, on the real machine.
-//! The seed's workload then runs under its faults over that same record, every node dies and comes back, and the same
-//! moves are refused again. On every log of every node, read here from the fields a commit wrote and with no generated
-//! check, no commit ever leaves a count at the edge or a count that fell.
+//! request, a follow-on the kernel delivers, a timer's fire and another actor's message are each refused naming the
+//! rule, on the real machine, and that message's sender hears why. The seed's workload then runs under its faults over
+//! that same record, every node dies and comes back, and the same moves are refused again. On every log of every node,
+//! read here from the fields a commit wrote and with no generated check, no commit ever leaves a count at the edge or
+//! a count that fell.
 use super::running::{COMMITS_IN_A_RUN, Run, STEPS, ask, committed, committed_at_least, ended, started, stopped};
 use super::table_workload::scripted;
 use super::texts::TALLIES;
 use crate::Ending;
 use std::collections::BTreeMap;
 use temper_check::checker::verdict::{Assumes, Exploration, Facts, ProofOutcome, Reach, RuleKind, Verdict, verdict_of};
-use temper_ir::values::{Name, Value};
-use temper_kernel::commit::{CommitRecord, MoveReply, RefusedFor};
+use temper_ir::kinds::principal::Cause;
+use temper_ir::values::{Name, OpaqueId, Value};
+use temper_kernel::commit::{CommitCause, CommitRecord, MessageEnded, MoveReply, RefusedFor};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::served::ServedMachine;
 use temper_sim::{Failure, NodeView, Sim, Step};
 
 const TALLY: &str = "edge-tally";
+const FEEDER: &str = "edge-feeder";
 const STAYS_LOW: &str = "count_stays_low";
 const NEVER_FALLS: &str = "count_never_falls";
 /// Its first rule's edge. No search inside a rule's budget comes near it.
@@ -113,11 +116,19 @@ fn log_of(sim: &Sim<ServedMachine>, actor: &str) -> Result<Vec<CommitRecord>, St
     Ok(Vec::new())
 }
 
-/// How many commits of this action this log holds that its rule refused, naming the rule, with nothing written.
-fn refused_commits(sim: &Sim<ServedMachine>, seed: u64, action: &str, rule: &str) -> Result<usize, Failure> {
+/// How many commits of this action this log holds that its rule refused, naming the rule, with nothing written, each
+/// of a move with this cause.
+fn refused_commits(
+    sim: &Sim<ServedMachine>,
+    seed: u64,
+    action: &str,
+    cause: Cause,
+    rule: &str,
+) -> Result<usize, Failure> {
     let log = log_of(sim, TALLY).map_err(|why| stopped(sim, seed, why))?;
     let refused = log.iter().filter(|commit| {
         commit.action.as_str() == action
+            && commit.cause == CommitCause::Move(cause)
             && matches!(&commit.refused, Some(RefusedFor::RuleBroken { rule: broke, .. }) if broke.as_str() == rule)
     });
     let refused: Vec<&CommitRecord> = refused.collect();
@@ -129,6 +140,20 @@ fn refused_commits(sim: &Sim<ServedMachine>, seed: u64, action: &str, rule: &str
         ));
     }
     Ok(refused.len())
+}
+
+/// How many messages this sender's log says the rule refused, each by its typed outcome.
+fn senders_heard_the_rule(sim: &Sim<ServedMachine>, seed: u64) -> Result<usize, Failure> {
+    let log = log_of(sim, FEEDER).map_err(|why| stopped(sim, seed, why))?;
+    let heard = log.iter().filter(|commit| {
+        commit.message_outcome.as_ref().is_some_and(|outcome| {
+            matches!(
+                &outcome.ended,
+                MessageEnded::Refused { reason: RefusedFor::RuleBroken { rule, .. } } if rule.as_str() == STAYS_LOW
+            )
+        })
+    });
+    Ok(heard.count())
 }
 
 fn count_of(fields: &BTreeMap<Name, Value>) -> Option<i128> {
@@ -195,11 +220,11 @@ fn every_way_is_refused(
     must_be_broken(sim, run, seed, keys, "add", STAYS_LOW)?;
     must_be_broken(sim, run, seed, keys, "take_back", NEVER_FALLS)?;
 
-    let delivered_before = refused_commits(sim, seed, "add", STAYS_LOW)?;
+    let delivered_before = refused_commits(sim, seed, "add", Cause::IntentDelivery, STAYS_LOW)?;
     must_commit(sim, run, seed, keys, "add_later")?;
     let up = up_nodes(sim);
     sim.pass(PAST_A_DELIVERY_MS, &up, run)?;
-    if refused_commits(sim, seed, "add", STAYS_LOW)? <= delivered_before {
+    if refused_commits(sim, seed, "add", Cause::IntentDelivery, STAYS_LOW)? <= delivered_before {
         return Err(stopped(
             sim,
             seed,
@@ -208,15 +233,37 @@ fn every_way_is_refused(
         ));
     }
 
-    let rung_before = refused_commits(sim, seed, "ring", STAYS_LOW)?;
+    let rung_before = refused_commits(sim, seed, "ring", Cause::TimerFire, STAYS_LOW)?;
     must_commit(sim, run, seed, keys, "arm")?;
     let up = up_nodes(sim);
     sim.pass(PAST_THE_BELL_MS, &up, run)?;
-    if refused_commits(sim, seed, "ring", STAYS_LOW)? <= rung_before {
+    if refused_commits(sim, seed, "ring", Cause::TimerFire, STAYS_LOW)? <= rung_before {
         return Err(stopped(
             sim,
             seed,
             "a fire that would break the rule came due, and no commit of it says the rule refused it".to_owned(),
+        ));
+    }
+
+    let sent_before = refused_commits(sim, seed, "add", Cause::Message, STAYS_LOW)?;
+    let heard_before = senders_heard_the_rule(sim, seed)?;
+    let request = scripted(FEEDER, "feed", vec![], &keys.next());
+    let reply = ask(sim, run, seed, &request)?;
+    committed(sim, seed, "feed", &reply)?;
+    let up = up_nodes(sim);
+    sim.pass(PAST_A_DELIVERY_MS, &up, run)?;
+    if refused_commits(sim, seed, "add", Cause::Message, STAYS_LOW)? <= sent_before {
+        return Err(stopped(
+            sim,
+            seed,
+            "a message that would break the rule came, and no commit of it says the rule refused it".to_owned(),
+        ));
+    }
+    if senders_heard_the_rule(sim, seed)? <= heard_before {
+        return Err(stopped(
+            sim,
+            seed,
+            "the rule refused a message, and its sender's log doesn't say so".to_owned(),
         ));
     }
     Ok(())
@@ -237,6 +284,13 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
     for _ in 1..EDGE {
         must_commit(sim, run, seed, &mut keys, "add")?;
     }
+    let tally = Value::Id {
+        record: Name::parse("Tally").map_err(|why| stopped(sim, seed, format!("{why:?}")))?,
+        id: OpaqueId::new(TALLY.to_owned()),
+    };
+    let start = scripted(FEEDER, "start", vec![("tally".to_owned(), tally)], &keys.next());
+    let reply = ask(sim, run, seed, &start)?;
+    committed(sim, seed, "start", &reply)?;
     every_way_is_refused(sim, run, seed, &mut keys)?;
     no_commit_broke_a_rule(sim, seed)?;
 
