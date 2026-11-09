@@ -1099,6 +1099,7 @@ impl LogSoFar {
                 .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
             log.spend_arming(commit.fired.as_ref());
             log.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
+            log.follow_work(&commit)?;
             for written in &commit.written {
                 log.records = log
                     .records
@@ -1107,7 +1108,6 @@ impl LogSoFar {
                     .insert((written.record.clone(), written.id.clone()), commit.position);
             }
             log.seen.insert(commit.key.clone(), DedupEntry::of(&commit)?);
-            log.follow_work(&commit)?;
             log.last_time = Some(commit.commit_time);
         }
         Ok(log)
