@@ -1506,7 +1506,7 @@ fn past_a_minus(bytes: &[u8]) -> usize /*@ named from @*/
 }
 
 /// Whether a word is written as a number, whether or not the checker's arithmetic can hold it.
-fn is_number_of_any_size(word: &str) -> bool /*@ named number @*/
+pub(crate) fn is_number_of_any_size(word: &str) -> bool /*@ named number @*/
 /*@
     ensures
         number == number_word(word.spec_bytes()),
@@ -1517,7 +1517,7 @@ fn is_number_of_any_size(word: &str) -> bool /*@ named number @*/
 }
 
 /// A word's number as `str::parse` reads an `i128`: a sign at most and then digits, if their value fits.
-fn number_of_this_word(word: &str) -> Option<i128> /*@ named number @*/
+pub(crate) fn number_of_this_word(word: &str) -> Option<i128> /*@ named number @*/
 /*@
     ensures
         match number {
