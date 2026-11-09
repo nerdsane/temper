@@ -664,6 +664,18 @@ pub struct GeneratedCheck {
 /*@ } @*/
 
 impl GeneratedCheck {
+    /// What is wrong with these next records, if anything.
+    pub fn run<S: ValueSide>(
+        &self,
+        side: &mut S,
+        app: &App,
+        action: &Action,
+        before: &Tables<S::Term>,
+        moved: &Transition<S::Term>,
+    ) -> Option<Refusal> {
+        self.run_within(side, app, action, before, moved, &DepthLeft::whole(RECURSION))
+    }
+
     pub fn rule(&self) -> &Name {
         &self.rule
     }
@@ -807,8 +819,8 @@ impl GeneratedCheck {
         }
     }
 
-    /// What is wrong with these next records, if anything.
-    pub(crate) fn run<S: ValueSide>(
+    /// What is wrong with these next records, if anything, with this many levels for the rule.
+    pub(crate) fn run_within<S: ValueSide>(
         &self,
         side: &mut S,
         app: &App,

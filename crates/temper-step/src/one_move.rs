@@ -327,7 +327,7 @@ fn checked_transition<S: ValueSide>(
             ),
     @*/
     {
-        if let Some(refusal) = check.run(side, table.app(), action, before, &moved, depth) {
+        if let Some(refusal) = check.run_within(side, table.app(), action, before, &moved, depth) {
             return Ok(Err(refusal));
         }
         /*@ proof { assert(table.checks@[it.index@ as int] == *check); } @*/
