@@ -98,7 +98,8 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         let mut txn = HandlerTxn::new(ctx);
         machine.runs_in(txn.scope.clone()).map_err(|e| e.0)?;
         told_what_it_serves(&mut machine, given, &txn.scope);
-        if let Ok(running) = &txn.scope {
+        // Unfinished, for a new red: no machine here is handed its door, so none of its moves commit.
+        if let (Ok(running), false) = (&txn.scope, true) {
             machine.answers_through(&temper_policy::CedarDoors, running);
         }
         machine.start(&mut txn).map_err(|e| e.0)?;
