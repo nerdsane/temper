@@ -1,6 +1,6 @@
 # wire-node-b: rows of "On a node" in `docs/NOT-WIRED.md`, wired and used from outside
 
-One agent, using Temper as a person and an agent would, by `tools/first-run/orders.sh` and the steps of `docs/FIRST-RUN.md`. Everything below is real HTTP from `curl`, a separate process, to a real `temper-serve` on the real temperd runtime, with a real SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, the digest `checks/44-serve-runs` pins), real disk and the real `temper-admission` with its pinned tools. It ran on `workspace-temper-v2-4`, on 9 November 2026 at about 20:05 UTC, at commit `2b2acc31`, the tree pushed with this file but for this file and `docs/NOT-WIRED.md`. Keys were made for the run, in files, and none was printed. The app is invented: `docs/first-run/orders.qnt`, an order whose `total` keeps a text form and a customer whose email is a unique key, with a statement that forbids an agent `pay`. Its marked part was written at run time by the real generator (`checks/authoring-pilot/fill.rs`), as an author's tool does before proposing it.
+One agent, using Temper as a person and an agent would, by `tools/first-run/orders.sh` and the steps of `docs/FIRST-RUN.md`. Everything below is real HTTP from `curl`, a separate process, to a real `temper-serve` on the real temperd runtime, with a real SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, the digest `checks/44-serve-runs` pins), real disk and the real `temper-admission` with its pinned tools. It ran on `workspace-temper-v2-4`, on 9 November 2026 at about 20:05 UTC, at commit `2b2acc31`, and again at `36c46ea4`, the tree pushed with this file. Keys were made for the run, in files, and none was printed. The app is invented: `docs/first-run/orders.qnt`, an order whose `total` keeps a text form and a customer whose email is a unique key, with a statement that forbids an agent `pay`. Its marked part was written at run time by the real generator (`checks/authoring-pilot/fill.rs`), as an author's tool does before proposing it.
 
 ## The rows, and the three steps of each
 
@@ -15,7 +15,7 @@ With these, the OpenAPI document says a kept field is a string of digits in a mo
 
 ## What it answered
 
-The run, as `tools/first-run/orders.sh` printed it, with each line cut at 330 characters and the two description bodies left out where the lines after them say what they held.
+The run, as `tools/first-run/orders.sh` printed it at `2b2acc31`, with each line cut at 330 characters and the two description bodies left out where the lines after them say what they held. It ran again at `36c46ea4`, main merged in, at about 20:21 UTC on the same workspace, and every request got the same status as here, but that another of the four racers was the one that committed.
 
 ```text
 run directory run-200524, bucket orders on SeaweedFS at docker.io/chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
@@ -127,5 +127,5 @@ What the node said of the claims, from its own log: the first sign-up's actor sa
 ## What did not run
 
 - The whole gate, `plant all`, and every check under `checks/`: one gate runs on main. `81-lines-and-packages` stays with Sesh.
-- On `2b2acc31`, 29 scenarios of the read routes, the API, history, the read door and real apps' inputs ran on seed 0 and the seeds their `RED.md` names, and all passed but `an_app_is_described_from_what_it_serves`, which fails on main's vault route and not on anything here: finding 76.
+- At `36c46ea4`, the three scenarios here on seeds 0 to 2 twice, and 11 others of the routes, claims and history on seed 0 and the seeds their `RED.md` names, all passed. On `2b2acc31`, 29 scenarios of the read routes, the API, history, the read door and real apps' inputs ran on seed 0 and the seeds their `RED.md` names, and all passed but `an_app_is_described_from_what_it_serves`, which fails on main's vault route and not on anything here: finding 76.
 - Nothing in the user run ran under a fault. One node, one healthy machine, three `kill -9`s.
