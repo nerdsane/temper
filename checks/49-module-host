@@ -5,8 +5,9 @@
 # the record it reads through the real read door holds 4 MiB more, and what no gathering looked at can't reach a call:
 # that does not compile. S-MODULE-09: a bundle's limits as written stop at the ceilings, and a module that allocates
 # without end, one that only the instruction limit can stop, initial memory over its limit, several small memories that
-# add up, tables, a trap, an answer that does not decode and a loop of memory.fill that only the deadline stops all end
-# as failed calls whose answer is never used, each followed by a sound call. Debug messages stop at their caps, counted,
+# add up, tables, a trap, an answer that does not decode and a loop of memory.fill all end as failed calls whose answer
+# is never used, each followed by a sound call, and the real-time deadline stops a call its instructions have not. Debug
+# messages stop at their caps, counted,
 # and the call goes on. The same call runs the same instructions twice. The fixtures are written in WebAssembly's text
 # form, since the one build of modules from Rust (S-MODULE-03) is not there yet.
 # covers = ["S-MODULE-04", "S-MODULE-05", "S-MODULE-09"]

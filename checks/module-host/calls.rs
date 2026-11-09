@@ -31,6 +31,8 @@ use world::{A_NOTE, A_RECORD, NOTE, THE_MODULE, World, app, contract, id, name, 
 
 /// How long the deadline's own case may take before this check calls it stuck, past the deadline itself.
 const STUCK_AFTER: Duration = Duration::from_secs(120);
+/// How many calls `the_deadline_stops_a_call` makes before it says the deadline did not stop one.
+const DEADLINE_TRIES: u32 = 5;
 /// What a sound module's call runs, which every limit below leaves room for.
 const SMALL_FUEL: u64 = 10_000;
 const ONE_PAGE: u64 = 65_536;
@@ -120,7 +122,7 @@ fn loops_for_ever() -> String {
     answering(1, "", "(block (result i64) (loop $more (br $more)) (i64.const 0))")
 }
 
-/// Only a deadline can stop this: each fill is one instruction, however many bytes it touches.
+/// Fills the whole of a 64 MiB memory, for ever.
 fn fills_memory_for_ever() -> String {
     answering(
         1024,
@@ -438,18 +440,18 @@ fn failures_are_contained(host: &ModuleHost, broken: &mut Vec<String>) -> Result
     Ok(())
 }
 
-/// A loop of `memory.fill` that only the deadline stops, ticked as a node's `main` ticks it. If nothing stops it, this
-/// whole check stops, and says so.
-fn only_the_deadline_stops_a_fill(host: &ModuleHost, broken: &mut Vec<String>) -> Result<(), MachineError> {
-    let ints = int_contract(Type::Int);
-    let module = load(host, &ints, &fills_memory_for_ever(), vec![])?;
+/// A clock that ticks until told to stop, every `tick` or as fast as it can, and a watch on the whole: if nothing stops
+/// a call, this whole check stops, and says so.
+fn while_time_passes(host: &ModuleHost, tick: Option<Duration>, call: impl FnOnce() -> Result<CallReport, MachineError>) -> Result<CallReport, MachineError> {
     let done = Arc::new(AtomicBool::new(false));
     let clock = host.deadline_clock();
-    let Milliseconds(tick) = MODULE_DEADLINE_TICK.value();
     let ticking = done.clone();
     let ticker = thread::spawn(move || {
         while !ticking.load(Ordering::Relaxed) {
-            thread::sleep(Duration::from_millis(tick));
+            match tick {
+                Some(wait) => thread::sleep(wait),
+                None => thread::yield_now(),
+            }
             clock.tick();
         }
     });
@@ -457,20 +459,46 @@ fn only_the_deadline_stops_a_fill(host: &ModuleHost, broken: &mut Vec<String>) -
     thread::spawn(move || {
         thread::sleep(STUCK_AFTER);
         if !watching.load(Ordering::Relaxed) {
-            eprintln!("49-module-host: nothing stopped a loop of memory.fill");
+            eprintln!("49-module-host: nothing stopped a call that runs for ever");
             exit(1);
         }
     });
-    let report = call_with(&module, &ints, 1)?;
+    let report = call();
     done.store(true, Ordering::Relaxed);
     ticker.join().map_err(|_| MachineError("the ticker stopped".to_owned()))?;
-    if report.ended != Err(FailedCall::PastDeadline) {
-        broken.push(format!("a loop of memory.fill: wanted the deadline, and heard {:?}", report.ended));
+    report
+}
+
+/// A loop of `memory.fill` over the whole memory, ticked as a node's `main` ticks it, ends as a failed call. Which stop
+/// ends it is the engine's: this one charges a fill per byte, and one that charged it as one instruction would leave it
+/// to the deadline.
+fn a_fill_of_the_whole_memory_ends(host: &ModuleHost, broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let ints = int_contract(Type::Int);
+    let module = load(host, &ints, &fills_memory_for_ever(), vec![])?;
+    let Milliseconds(tick) = MODULE_DEADLINE_TICK.value();
+    let report = while_time_passes(host, Some(Duration::from_millis(tick)), || call_with(&module, &ints, 1))?;
+    if !matches!(report.ended, Err(FailedCall::OutOfInstructions | FailedCall::PastDeadline)) {
+        broken.push(format!("a loop of memory.fill: {:?}", report.ended));
     }
+    Ok(())
+}
+
+/// The real-time deadline stops a call its instructions have not. Here time passes as fast as the clock can be ticked,
+/// so a call that has run a fraction of its instructions has seen its whole deadline go by. On a machine so busy the
+/// clock's thread did not run during a whole call, the next try tells.
+fn the_deadline_stops_a_call(host: &ModuleHost, broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let ints = int_contract(Type::Int);
+    let module = load(host, &ints, &loops_for_ever(), vec![])?;
     let Count(most) = MODULE_CALL_INSTRUCTIONS_CEILING.value();
-    if report.instructions >= Count(most) {
-        broken.push("a loop of memory.fill was stopped by the instruction limit, so the deadline shows nothing".to_owned());
+    let mut heard = Vec::new();
+    for _ in 0..DEADLINE_TRIES {
+        let report = while_time_passes(host, None, || call_with(&module, &ints, 1))?;
+        if report.ended == Err(FailedCall::PastDeadline) && report.instructions < Count(most) {
+            return Ok(());
+        }
+        heard.push(report.ended);
     }
+    broken.push(format!("a call whose deadline went by was not stopped by it: {heard:?}"));
     Ok(())
 }
 
@@ -617,7 +645,8 @@ fn run(target: &str, built: &str, broken: &mut Vec<String>) -> Result<(), Machin
     only_what_it_declares_reaches_it(&host, broken)?;
     inputs_are_only_gathered(target, built, broken)?;
     failures_are_contained(&host, broken)?;
-    only_the_deadline_stops_a_fill(&host, broken)?;
+    a_fill_of_the_whole_memory_ends(&host, broken)?;
+    the_deadline_stops_a_call(&host, broken)?;
     debug_messages_stop_at_their_caps(&host, broken)?;
     the_same_call_runs_the_same(&host, broken)?;
     values_cross_as_their_types(broken);
