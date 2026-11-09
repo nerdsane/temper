@@ -10,6 +10,13 @@ Three scenarios stay out of main's list and tree for now, each at the commit its
 - `kit_list_reads_one_page`: `fill` writes `row/` keys with no `pair/`, in a run whose other actors write both, which the C-10 library reads as half a commit.
 - `kit_failed_timer_run_commits_nothing`: `done` asks only that the timer ran, so a run can end with its setting's commit in and its answer not back, which then reads as nothing tested. It fails this way on seeds under the gate's count.
 
+## Two scenarios that fail one seed each, as written
+
+Both are on main, since neither seed is one the gate runs. At 38eaa5f0, on 1000 seeds run twice, the other 37 of the 39 on main pass. Neither failure is the host's, and neither can be cured outside the scenario:
+
+- `kit_point_in_time_read_and_actor_from_image`, seed 818: "the stored files gave no database as of 16582 ms". The load before it uses `add 1`, `add 2` and `add 3` on other actors, and `Asks::answered` is keyed by the number alone, so when the scenario's own `add 1`, `add 2` and `add 3` on its actor are not answered, `ask_once` hands back the load's answers. So nothing was stored by the time it asks about. `ask_once` should forget a number's old answer where it forgets `ended`, or the scenario's numbers should sit above the load's.
+- `kit_membership_and_placement`, seed 974: "node 2 still counts 1 as a member past its lease". Node 1 renews with its clock crept ahead by 26666 ms under a 20000 ms lease, and dies, so its record runs 46666 ms from then. `LEASE_PASSED_MS` is 25000, past the longest lease and not past a clock's creep on top of it.
+
 ## The kit as it stands
 
 These are the first failures of the kit as it stands at 6af748bd, the commit that moved its sample machines into the host's sample folder, `scenarios/host/conformance/`. The determinism lint refuses a machine that is not the real one anywhere else, and the entry's scenarios need a machine that asks the seam for one thing at a time, so they stay sample machines. That moved a file every kit scenario shares, and main was merged in just before it, so every line further down this file needed this new one.

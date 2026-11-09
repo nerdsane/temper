@@ -37,7 +37,7 @@ use std::hash::{Hash, Hasher};
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, OutcomePaths, Sources};
-use temper_ir::kinds::expr::{Context, Expr};
+use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::limits::{Bytes, DepthLeft, RECURSION};
@@ -50,7 +50,8 @@ use temper_step::explore::{
 };
 use temper_step::integers;
 use temper_step::interpret::{
-    Planned, Refusal, Tables, actions_it_sends_to, actions_it_sends_to_input, compared_literals, tables_gone_through,
+    Planned, Refusal, Tables, actions_it_sends_to, actions_it_sends_to_input, compared_literals, reads_commit_time,
+    tables_gone_through,
 };
 use temper_step::one_move::{ActorRecords, Move, Moved, StepOutcome, TransitionTable, rule_reads_true, step};
 use temper_step::rule_checks::Reads;
@@ -489,7 +490,7 @@ impl Compared {
             self.note(value);
         }
         // Every move here runs at one moment, so what reads `now` compares with that constant.
-        if reads_now(expr) {
+        if reads_commit_time(expr) {
             self.note(&Value::Time(search_time()));
         }
     }
@@ -515,18 +516,6 @@ impl Compared {
         }
         compared
     }
-}
-
-/// Does this read the commit's time anywhere?
-fn reads_now(expr: &Expr) -> bool {
-    let mut left = vec![expr];
-    while let Some(current) = left.pop() {
-        if matches!(current, Expr::Context(Context::Now)) {
-            return true;
-        }
-        left.extend(current.parts());
-    }
-    false
 }
 
 /// What a rule reads.
