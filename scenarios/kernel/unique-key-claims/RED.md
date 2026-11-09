@@ -21,7 +21,7 @@ scenario=each_value_stays_with_one_record_under_faults seed=1 commit=0130875c29b
 
 The builder found the machine held a move only to an actor named by its record's id, and the door names an actor `<Set>-<id>` (`crates/temper-api/src/route.rs`), so a move that claims failed there and no scenario ran it. `a_value_is_claimed_under_the_name_the_door_gives_its_actor` runs the same claims under the door's names, and at the commit below it fails on its own assertion on four seeds of four, through `ws-run`.
 
-scenario=a_value_is_claimed_under_the_name_the_door_gives_its_actor seed=1 commit=d8475218b100bb8c53b0be79dd6b6f5fe056e130 assertion=transition 179: two creates of one value, and neither committed: [Some(Refused { reason: KeyHeld { key: Name("email"), by: None } }), None]
+scenario=a_value_is_claimed_under_the_name_the_door_gives_its_actor seed=1 commit=18bdfa73b7f3335cda09aae7e299d81c619085f2 assertion=transition 179: two creates of one value, and neither committed: [Some(Refused { reason: KeyHeld { key: Name("email"), by: None } }), None]
 
 ## What the builder fills in
 
