@@ -9,7 +9,7 @@ use temper_kernel::caller::CallerRefusal;
 use temper_kernel::commit::RefusedFor;
 use temper_kernel::control::ControlRefusal;
 use temper_kernel::platform::PlatformRefusal;
-use temper_kernel::refusal::{Asked, HowToAsk, InputProblem, Passes, RefusedBy, TypedRefusal, WouldPass};
+use temper_kernel::refusal::{Asked, HowToAsk, InputProblem, LetThrough, RefusedBy, TypedRefusal, WouldLetThrough};
 
 use crate::ApiAnswer;
 use crate::json::{object, quoted, written_list, written_object};
@@ -276,8 +276,8 @@ fn refused_by(by: &RefusedBy) -> String {
     }
 }
 
-fn would_pass(pass: &WouldPass) -> String {
-    let passes = |one: &Passes| {
+fn would_pass(pass: &WouldLetThrough) -> String {
+    let passes = |one: &LetThrough| {
         let (kind, name) = match &one.who {
             Who::Caller(CallerKind::Person) => ("caller", quoted("person")),
             Who::Caller(CallerKind::AgentForPerson) => ("caller", quoted("agent_for_person")),
@@ -293,24 +293,24 @@ fn would_pass(pass: &WouldPass) -> String {
         of_kind(kind, &[("name", name), ("on_condition", one.on_condition.to_string())])
     };
     match pass {
-        WouldPass::Callers { who } => {
+        WouldLetThrough::Callers { who } => {
             let each: Vec<String> = who.iter().map(passes).collect();
             of_kind("callers", &[("who", written_list(&each))])
         }
-        WouldPass::Statuses { statuses } => {
+        WouldLetThrough::Statuses { statuses } => {
             let each: Vec<String> = statuses.iter().map(named).collect();
             of_kind("earlier_state", &[("statuses", written_list(&each))])
         }
-        WouldPass::AnotherState => of_kind("another_state", &[]),
-        WouldPass::AnotherValueOfTheKey => of_kind("another_value_of_the_key", &[]),
-        WouldPass::ForbidNoLongerHolding => of_kind("forbid_no_longer_holding", &[]),
-        WouldPass::AnAbsentRecord => of_kind("an_absent_record", &[]),
-        WouldPass::ARecordThatExists => of_kind("a_record_that_exists", &[]),
-        WouldPass::InputItsSchemaTakes => of_kind("input_its_schema_takes", &[]),
-        WouldPass::AKey => of_kind("a_key", &[]),
-        WouldPass::AnotherKey => of_kind("another_key", &[]),
-        WouldPass::TheRecordAsItStands => of_kind("the_record_as_it_stands", &[]),
-        WouldPass::Nothing => of_kind("nothing", &[]),
+        WouldLetThrough::AnotherState => of_kind("another_state", &[]),
+        WouldLetThrough::AnotherValueOfTheKey => of_kind("another_value_of_the_key", &[]),
+        WouldLetThrough::ForbidNoLongerHolding => of_kind("forbid_no_longer_holding", &[]),
+        WouldLetThrough::AnAbsentRecord => of_kind("an_absent_record", &[]),
+        WouldLetThrough::ARecordThatExists => of_kind("a_record_that_exists", &[]),
+        WouldLetThrough::InputItsSchemaTakes => of_kind("input_its_schema_takes", &[]),
+        WouldLetThrough::AKey => of_kind("a_key", &[]),
+        WouldLetThrough::AnotherKey => of_kind("another_key", &[]),
+        WouldLetThrough::TheRecordAsItStands => of_kind("the_record_as_it_stands", &[]),
+        WouldLetThrough::Nothing => of_kind("nothing", &[]),
     }
 }
 

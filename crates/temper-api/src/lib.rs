@@ -2109,7 +2109,11 @@ impl Api {
             );
         }
         if undeclared {
-            return refused_naming(Status::NotFound, "undeclared_action", served.action.as_str());
+            let fields = vec![
+                ("code", quoted("undeclared_action")),
+                ("names", quoted(served.action.as_str())),
+            ];
+            return telling(Status::NotFound, fields, told);
         }
         of_move(reason, told)
     }
