@@ -67,17 +67,6 @@ impl Principal {
         self.acting_for.as_ref()
     }
 
-    /// The person this principal is, or acts for, if any: what the library's `person_of` and `acting_for` read, so a
-    /// person calling for themselves is who they act for.
-    pub fn person(&self) -> Option<&OpaqueId> {
-        match self.kind {
-            CallerKind::Person => Some(&self.id),
-            CallerKind::AgentForPerson | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => {
-                self.acting_for.as_ref()
-            }
-        }
-    }
-
     /// The agent type apps read, not one of the caller kinds. Only an agent can have one, and an agent whose kind
     /// no list held has none, which is never the same as having some other.
     pub fn agent_kind(&self) -> Option<&Name> {
@@ -112,3 +101,35 @@ pub fn cause_named(word: &str) -> Option<Cause> {
         _ => None,
     }
 }
+
+/*~ verus! { ~*/
+
+impl Principal {
+    /*~
+    /// The person this principal is, or acts for.
+    pub closed spec fn the_person(&self) -> Option<OpaqueId> {
+        match self.kind {
+            CallerKind::Person => Some(self.id),
+            CallerKind::AgentForPerson | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => self.acting_for,
+        }
+    }
+    ~*/
+
+    /// The person this principal is, or acts for, if any: what the library's `person_of` and `acting_for` read, so a
+    /// person calling for themselves is who they act for.
+    pub fn person(&self) -> Option<&OpaqueId> /*~ named person ~*/
+    /*~
+        ensures
+            person matches Some(person) ==> self.the_person() == Some(*person),
+            person is None ==> self.the_person() is None,
+    ~*/ {
+        match self.kind {
+            CallerKind::Person => Some(&self.id),
+            CallerKind::AgentForPerson | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => {
+                self.acting_for.as_ref()
+            }
+        }
+    }
+}
+
+/*~ } ~*/
