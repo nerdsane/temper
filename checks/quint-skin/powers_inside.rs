@@ -10,8 +10,13 @@
 //! can't see: a second type that plays a route and is none. Whatever that serves is outside the IR's
 //! `doors`, which is what S-DOOR-11's serving reads, and SPEC's plant for this entry is a route made of the IR's
 //! own kinds. The script builds this file alone, as a program.
+//!
+//! The compiler's tree names a type only where the code names it, so `Self { .. }`, `Self::Route(r)` and a call to a
+//! function of the type's own look like nothing there, and `route.path = ...` has no type at all. So this also reads
+//! the MIR of every body, where each of those is a value of its type: only the same two places build a power, or hold
+//! a mutable way to one, a list of one or a field of one. A power is read, or copied by what `derive` wrote.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -41,6 +46,15 @@ const MAY_BUILD: [(&str, &str); 2] = [("temper-ir", "encoding"), ("temper-quint"
 const HELD_LISTS: [&str; 4] = ["doors", "statements", "module_contracts", "policy"];
 /// What adds to a list or replaces it.
 const WRITES: [&str; 5] = ["push", "extend", "insert", "append", "retain"];
+/// The prefix of a power's variants in the MIR, where a pattern is never written out, so naming one is building it.
+const VARIANTS: &str = "kinds::door::Door::";
+/// What `derive` may write that builds a power, each a copy of one or the type's empty value. A derive's impl stands at
+/// the word in the attribute, and no other impl stands at a word.
+const DERIVES: [&str; 2] = ["Clone", "Default"];
+/// The whole app. A `&mut` of it reaches every power it holds, and a field of it that holds none reaches none.
+const WHOLE_APP: &str = "kinds::App";
+/// What holds a power and gives only shared references to it, however mutably it is walked.
+const READS_ONLY: [&str; 1] = ["slice::Iter<"];
 
 fn main() -> ExitCode {
     let built = std::env::args().nth(1).unwrap_or_default();
@@ -63,6 +77,7 @@ fn check(built: &Path) -> Result<Vec<String>> {
         return Err("no kernel crate is in the workspace, so there is nothing to read".to_string());
     }
     let mut seen_built: BTreeSet<&str> = BTreeSet::new();
+    let mut in_the_mir = InTheMir::default();
     for krate in &kernel {
         functions += read_dump(&ws, &metadata, krate, built, &mut |line, in_pattern, is_struct_expr, owner, span| {
             let Some(path) = into_the_ir(line) else { return };
@@ -93,6 +108,9 @@ fn check(built: &Path) -> Result<Vec<String>> {
                 }
             }
         })?;
+        for target in targets_of(&metadata, krate)? {
+            read_mir(&ws, krate, &target, built, &mut in_the_mir, &mut broken)?;
+        }
         for (file, scan) in scans(&ws.root, &krate.dir) {
             let allowed = file.ends_with("temper-quint/src/lower_app.rs") || file.contains("temper-ir/src/encoding");
             if allowed {
@@ -122,7 +140,279 @@ fn check(built: &Path) -> Result<Vec<String>> {
     for power in POWERS.iter().filter(|power| !seen_built.contains(*power)) {
         broken.push(format!("no kernel crate builds {power}, so what holds that power now goes unread"));
     }
+    // The MIR too: the lowering builds each and fills a list of each, so a dump that shows none has lost its way.
+    if in_the_mir.bodies == 0 {
+        return Err("the MIR holds no body, so this read nothing".to_string());
+    }
+    for power in POWERS.iter().filter(|power| !in_the_mir.built.contains(*power)) {
+        broken.push(format!("no kernel crate's MIR builds {power}, so what holds that power now goes unread"));
+    }
+    if !in_the_mir.saw_a_mutable_way {
+        return Err("the MIR shows the lowering no mutable list of a power, so this read nothing".to_string());
+    }
     Ok(broken)
+}
+
+/// What the MIR of every kernel crate showed, for telling a read that found nothing from one that lost its way.
+#[derive(Default)]
+struct InTheMir {
+    bodies: usize,
+    built: BTreeSet<&'static str>,
+    saw_a_mutable_way: bool,
+}
+
+/// One body of the MIR, as far as it has been read.
+struct Body {
+    owner: String,
+    /// Each local with its type, the parameters first.
+    locals: BTreeMap<String, String>,
+}
+
+/// Where this power's path stands in this text, standing as a whole path and not as the tail of a longer one.
+fn power_in<'t>(text: &'t str, power: &str) -> Vec<&'t str> {
+    let mut found = Vec::new();
+    for (at, _) in text.match_indices(power) {
+        let before = &text[..at];
+        let after = &text[at + power.len()..];
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        let starts = before.strip_suffix("temper_ir::").unwrap_or(before);
+        let ends_clean = !after.chars().next().is_some_and(is_word);
+        let starts_clean = !starts.chars().next_back().is_some_and(|c| is_word(c) || c == ':');
+        if starts_clean && ends_clean {
+            found.push(before);
+        }
+    }
+    found
+}
+
+/// Is this power's path in this type, somewhere a `&mut` of the type could change it?
+fn held_mutably(text: &str, power: &str) -> bool {
+    power_in(text, power).into_iter().any(|before| {
+        let behind_a_shared_ref = before.rfind('&').is_some_and(|at| !before[at..].starts_with("&mut "));
+        !behind_a_shared_ref && !READS_ONLY.iter().any(|wrapper| before.contains(wrapper))
+    })
+}
+
+/// The power a type gives a mutable way to: the `&mut`s in it, and what stands behind each.
+fn mutable_way(ty: &str) -> Option<&'static str> {
+    let powers = POWERS.iter().map(|power| power.trim_end_matches("::"));
+    for (at, _) in ty.match_indices("&mut ") {
+        let behind = &ty[at + "&mut ".len()..];
+        if let Some(found) = powers.clone().find(|power| held_mutably(behind, power)) {
+            return POWERS.iter().find(|power| power.trim_end_matches("::") == found).copied();
+        }
+    }
+    None
+}
+
+/// Does a place, read from its local and every field on its way, stand in a power? The whole app counts only by the
+/// field it goes to, since one of its other fields holds no power.
+fn place_of_a_power(place: &str, locals: &BTreeMap<String, String>) -> Option<&'static str> {
+    let root: String = place
+        .char_indices()
+        .find(|(_, c)| *c == '_')
+        .map(|(at, _)| place[at..].chars().enumerate().take_while(|(n, c)| *n == 0 || c.is_ascii_digit()).map(|(_, c)| c).collect())
+        .unwrap_or_default();
+    let of_root = locals.get(&root).map(String::as_str).unwrap_or_default();
+    POWERS.iter().copied().find(|power| {
+        let path = power.trim_end_matches("::");
+        held_mutably(place, path) || (*power != WHOLE_APP && held_mutably(of_root, path))
+    })
+}
+
+/// A derive's own impl, or the function the compiler makes of a variant, each of which holds no way to make a new one.
+fn is_the_compilers_own(ws: &Workspace, owner: &str) -> bool {
+    if let Some(variant) = owner.rsplit("::").next()
+        && owner.ends_with(&format!("{VARIANTS}{variant}"))
+    {
+        return true;
+    }
+    let Some((_, after)) = owner.split_once("<impl at ") else {
+        return false;
+    };
+    let Some((place, _)) = after.split_once('>') else {
+        return false;
+    };
+    // `crates/x/src/y.rs:20:10: 20:15`
+    let Some((start, end)) = place.split_once(": ") else {
+        return false;
+    };
+    let mut parts = start.rsplitn(3, ':');
+    let (Some(from), Some(line), Some(file)) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let Some((_, to)) = end.split_once(':') else {
+        return false;
+    };
+    let (Ok(from), Ok(to), Ok(line)) = (from.parse::<usize>(), to.parse::<usize>(), line.parse::<usize>()) else {
+        return false;
+    };
+    let Ok(source) = std::fs::read_to_string(ws.root.join(file)) else {
+        return false;
+    };
+    let word = source.lines().nth(line.saturating_sub(1)).and_then(|text| text.get(from.saturating_sub(1)..to.saturating_sub(1)));
+    word.is_some_and(|word| DERIVES.contains(&word))
+}
+
+/// The power this statement builds: `Route { .. }`, or a variant of a door by name, whether called or passed.
+fn builds_a_power(line: &str) -> Option<&'static str> {
+    if let Some((_, right)) = line.split_once(" = ") {
+        let right = right.strip_prefix("temper_ir::").unwrap_or(right);
+        for power in POWERS.iter().filter(|power| !power.ends_with("::")) {
+            if let Some(after) = right.strip_prefix(*power)
+                && (after.starts_with(" {") || after.starts_with('('))
+            {
+                return Some(*power);
+            }
+        }
+    }
+    let named = line.match_indices(VARIANTS).any(|(at, _)| {
+        line[at + VARIANTS.len()..].chars().next().is_some_and(char::is_uppercase)
+    });
+    if named { POWERS.iter().find(|power| power.ends_with("::")).copied() } else { None }
+}
+
+/// A local's name and type, from a line of a body: `let mut _3: T;`.
+fn local_of(line: &str) -> Option<(&str, &str)> {
+    let rest = line.strip_prefix("let ")?;
+    let rest = rest.strip_prefix("mut ").unwrap_or(rest);
+    let (name, ty) = rest.split_once(": ")?;
+    Some((name, ty.strip_suffix(';').unwrap_or(ty)))
+}
+
+/// A body's first line. For a function, its path and its parameters as `_1: T`; a constant or a static has no
+/// parameters, and what follows its path is its type.
+fn opens_a_body(line: &str) -> Option<(&str, Vec<(String, String)>)> {
+    if !line.ends_with('{') || line.starts_with("alloc") {
+        return None;
+    }
+    if let Some(rest) = line.strip_prefix("fn ") {
+        let (owner, rest) = rest.split_once('(')?;
+        let params = rest.rsplit_once(") -> ").map_or(rest, |(params, _)| params);
+        let mut held = Vec::new();
+        for param in params.split(", _") {
+            let param = param.strip_prefix('_').unwrap_or(param);
+            if let Some((number, ty)) = param.split_once(": ")
+                && number.chars().all(|c| c.is_ascii_digit())
+            {
+                held.push((format!("_{number}"), ty.to_string()));
+            }
+        }
+        return Some((owner, held));
+    }
+    let rest = ["const ", "static mut ", "static "].iter().find_map(|word| line.strip_prefix(*word)).or_else(|| {
+        line.strip_prefix("promoted[").and_then(|rest| rest.split_once("] in ")).map(|(_, rest)| rest)
+    })?;
+    // A path holds `: ` only inside an impl's place.
+    let at = match rest.find("<impl at ") {
+        Some(start) => rest[start..].find('>').map_or(0, |end| start + end),
+        None => 0,
+    };
+    let split = rest[at..].find(": ")? + at;
+    Some((&rest[..split], Vec::new()))
+}
+
+/// One target's MIR, read body by body. A pipe nobody reads while the dump comes out would stop it, so it is read as
+/// it comes, and it is far too much to hold.
+fn read_mir(
+    ws: &Workspace,
+    krate: &Crate,
+    target: &[String],
+    built: &Path,
+    seen: &mut InTheMir,
+    broken: &mut Vec<String>,
+) -> Result<()> {
+    let said = built.join("mir-said");
+    let mut command = Command::new("cargo");
+    command
+        .args(["rustc", "-q", "--locked", "--profile", "check", "-p", &krate.name])
+        .args(target)
+        .current_dir(&ws.root)
+        .env("RUSTC_BOOTSTRAP", "1")
+        .env("CARGO_TARGET_DIR", built.join("dump"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::from(File::create(&said).map_err(|e| format!("{}: {e}", said.display()))?));
+    // No optimization, so a store nothing reads later is still there, and every path whole, so it says what it names.
+    command.args(["--", "-Zunpretty=mir", "-Zmir-opt-level=0", "-Ztrim-diagnostic-paths=no"]);
+    let mut child = command.spawn().map_err(|e| format!("cargo rustc: {e}"))?;
+    let stdout = child.stdout.take().ok_or("cargo rustc gave no output")?;
+    let mut body: Option<Body> = None;
+    for line in BufReader::new(stdout).lines() {
+        let line = line.map_err(|e| format!("reading {}'s MIR: {e}", krate.name))?;
+        if let Some((owner, params)) = opens_a_body(&line) {
+            seen.bodies += 1;
+            for (_, ty) in &params {
+                read_local(krate, owner, ty, seen, broken);
+            }
+            body = Some(Body { owner: owner.to_string(), locals: params.into_iter().collect() });
+            continue;
+        }
+        if line == "}" {
+            body = None;
+            continue;
+        }
+        let Some(open) = &mut body else {
+            continue;
+        };
+        let trimmed = line.trim_start();
+        if let Some((name, ty)) = local_of(trimmed) {
+            read_local(krate, &open.owner, ty, seen, broken);
+            open.locals.insert(name.to_string(), ty.to_string());
+            continue;
+        }
+        read_statement(ws, krate, trimmed, open, seen, broken);
+    }
+    let status = child.wait().map_err(|e| format!("cargo rustc: {e}"))?;
+    if !status.success() {
+        let stderr = std::fs::read_to_string(&said).unwrap_or_default();
+        return Err(format!("{} did not compile for its MIR: {stderr}", krate.name));
+    }
+    Ok(())
+}
+
+/// What in this body may build a power and hold a mutable way to one.
+fn may_build(krate: &Crate, owner: &str) -> bool {
+    MAY_BUILD.iter().any(|(name, module)| krate.name == *name && owner.starts_with(module))
+}
+
+fn finding(krate: &Crate, owner: &str, what: String, broken: &mut Vec<String>) {
+    let finding = format!("{}: {owner}: {what}: it comes only from an admitted bundle", krate.name);
+    if !broken.contains(&finding) {
+        broken.push(finding);
+    }
+}
+
+/// A parameter's or a local's type: is it a mutable way to a power?
+fn read_local(krate: &Crate, owner: &str, ty: &str, seen: &mut InTheMir, broken: &mut Vec<String>) {
+    let Some(power) = mutable_way(ty) else {
+        return;
+    };
+    if may_build(krate, owner) {
+        seen.saw_a_mutable_way = true;
+    } else {
+        finding(krate, owner, format!("holds a mutable way to {power}, as {ty}"), broken);
+    }
+}
+
+fn read_statement(ws: &Workspace, krate: &Crate, line: &str, body: &Body, seen: &mut InTheMir, broken: &mut Vec<String>) {
+    let may = may_build(krate, &body.owner);
+    if let Some(power) = builds_a_power(line) {
+        seen.built.insert(power);
+        if !may && !is_the_compilers_own(ws, &body.owner) {
+            finding(krate, &body.owner, format!("builds {power}"), broken);
+        }
+    }
+    if may {
+        return;
+    }
+    let (left, right) = line.split_once(" = ").unwrap_or((line, ""));
+    let borrowed = ["&mut ", "&two_phase mut ", "&raw mut "].iter().find_map(|word| right.strip_prefix(*word));
+    for place in [left.starts_with('(').then_some(left), borrowed].into_iter().flatten() {
+        if let Some(power) = place_of_a_power(place, &body.locals) {
+            finding(krate, &body.owner, format!("writes {power}, at {place}"), broken);
+        }
+    }
 }
 
 /// The type's own definition and what is derived on it copy what is there, and hold no way to make a new one.

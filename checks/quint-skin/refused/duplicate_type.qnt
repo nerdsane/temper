@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  type Row = int // here
+  type Row = int // here 3 naming Row
 }
 
 module app {

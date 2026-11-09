@@ -2,8 +2,9 @@
 //! through the simulator, and each node's view of each actor's log and dedup index.
 //!
 //! An account is an actor of its own. Depositing shows in its balance, so a write that ran twice shows twice.
-//! Its timers run, with short waits, and its messages and intents wait in their commit, since nothing carries
-//! them out yet (S-WORK-05).
+//! Its timers run, with short waits, and its messages and intents are carried out from their commit (S-WORK-05),
+//! so a message's outcome takes a position of its sender's log when it comes back, and what a later move fills
+//! depends on when that was.
 //!
 //! The pointer that names an app's bundle, and its barrier, are not built, so a deploy here is what a node can see
 //! of one: [`Script::deploy`] changes the table and bundle [`Accounts`] gives, and every node starts again, so each
@@ -116,7 +117,7 @@ fn seen_now() -> Effect {
 fn arm(timer: &str) -> FollowOn {
     FollowOn::ArmTimer {
         timer: name(timer),
-        input: BTreeMap::new(),
+        input: Default::default(),
     }
 }
 
@@ -128,7 +129,7 @@ fn tell() -> FollowOn {
             record: name("Account"),
             id: OpaqueId::new("told".to_owned()),
         }),
-        input: BTreeMap::new(),
+        input: Default::default(),
         paths: OutcomePaths::default(),
     }
 }
@@ -137,7 +138,7 @@ fn touch_later() -> FollowOn {
     FollowOn::Intent {
         action: name("Touch"),
         on: Target::This,
-        input: BTreeMap::new(),
+        input: Default::default(),
     }
 }
 
@@ -192,7 +193,7 @@ fn tick(called: &str, next: &str) -> Action {
     );
     tick.guard = vec![Require {
         condition: sum(BinaryOp::Less, this("ticks"), Expr::Literal(int(TICKS))),
-        sentence: Sentence("an account ticks a few times and stops".to_owned()),
+        sentence: Sentence("an account ticks a few times and stops".into()),
     }];
     tick
 }
@@ -273,7 +274,7 @@ fn app(memo: bool) -> App {
                 field("ticks", Type::Int, Some(int(0))),
             ],
             status: name("status"),
-            status_sentences: BTreeMap::new(),
+            status_sentences: Default::default(),
             superstates: vec![],
             alternate_ids: vec![],
             parent: None,
@@ -349,7 +350,7 @@ pub fn money(called: &str, account: &str, key: &str, amount: i128) -> MoveReques
     MoveRequest {
         input: vec![
             ("amount".to_owned(), int(amount)),
-            ("memo".to_owned(), Value::Text(MEMO.to_owned())),
+            ("memo".to_owned(), Value::Text(MEMO.into())),
         ],
         ..plain(called, account, key)
     }

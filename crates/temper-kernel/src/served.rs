@@ -6,7 +6,8 @@
 //! actor the host makes a [`ServedMachine`] and tells it what the node holds of that actor's app, by the handle it minted
 //! from the name the runtime holds the actor under (S-TENANT-01), so no request picks what serves it. A node that holds
 //! no bundle for an app serves that app's actors nothing, but for its control actor, which is how a bundle gets deployed
-//! ([`control`](crate::control)) and holds no record of the app's.
+//! ([`control`](crate::control)) and holds no record of the app's. What a node hosts is a
+//! [`PlatformMachine`](crate::platform::PlatformMachine), which hands this every actor of an app.
 //!
 //! This is thin, and `docs/NOT-WIRED.md` says how: a node serves what it was started with, one bundle per app, with no
 //! swap, and takes up no move of its app's pointer (S-VERIFY-02), `HeldBundle::of` takes the `App` itself until the bytes admission stores can be read
@@ -14,21 +15,22 @@
 //! files goes to the actor, which claims it (S-CLUSTER-02).
 
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
 use temper_step::TransitionTable;
 
 use crate::commit::{MoveMachine, Serving};
-use crate::control::{NodeHolds, is_control_actor, read_of_its_log, run_control};
+use crate::control::{ControlRequest, NodeHolds, is_control_actor, read_of_its_log, run_control};
 use crate::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
-use crate::start::{ReadAnswer, StartFailure};
+use crate::start::{BundleUnreadable, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
-/// One app's bundle as a node holds it: its table, and what its moves run under.
+/// One app's bundle as a node holds it: its table, or why what its store holds is none, and what its moves run under.
 #[derive(Clone, Debug)]
 pub struct HeldBundle {
-    table: TransitionTable,
+    table: Result<TransitionTable, BundleUnreadable>,
     serving: Serving,
     /// The hashes of other bundles of this app whose modules are compiled on this node.
     also_compiled: Vec<String>,
@@ -42,7 +44,17 @@ impl HeldBundle {
     /// What the one loader returned, as this bundle under this position of the app's control log.
     pub fn of(app: App, serving: Serving) -> Self {
         Self {
-            table: TransitionTable::new(app),
+            table: Ok(TransitionTable::new(app)),
+            serving,
+            also_compiled: Vec::new(),
+        }
+    }
+
+    /// What a node's store holds of this bundle, as bytes, under this position of the app's control log. Bytes that
+    /// don't read as a bundle make a bundle that fails its app's actors alone, typed (S-TENANT-05).
+    pub fn of_stored(stored: &[u8], serving: Serving) -> Self {
+        Self {
+            table: read_stored(stored).map(TransitionTable::new),
             serving,
             also_compiled: Vec::new(),
         }
@@ -68,9 +80,17 @@ impl HeldBundle {
         }
     }
 
-    fn machine(self) -> MoveMachine {
-        MoveMachine::new(self.table, self.serving)
+    fn machine(self) -> Result<MoveMachine, BundleUnreadable> {
+        let serving = self.serving;
+        self.table.map(|table| MoveMachine::new(table, serving))
     }
+}
+
+/// The `App` these stored bytes are, through the IR's one decoder (S-EVOLVE-08). That decoder doesn't take a whole `App`
+/// until S-IR-03's encoder lands, so nothing stored can have been written as one, and no bytes read as a bundle yet.
+/// `docs/NOT-WIRED.md` says who brings it, and then this is the call of `from_ir_bytes`.
+const fn read_stored(_stored: &[u8]) -> Result<App, BundleUnreadable> {
+    Err(BundleUnreadable::Malformed)
 }
 
 /// The bundles one node holds, one for each app it serves, each reached only through the handle of its app.
@@ -79,10 +99,23 @@ pub struct NodeBundles {
     held: ScopedMap<HeldBundle>,
 }
 
+impl core::fmt::Debug for NodeBundles {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("NodeBundles").finish_non_exhaustive()
+    }
+}
+
 impl NodeBundles {
     /// From here on this node serves this app under this bundle.
     pub fn hold(&mut self, app: &ScopeHandle<AppScope>, bundle: HeldBundle) {
         self.held.insert(app, bundle);
+    }
+
+    /// From here on this node serves this app under what its store holds of it: these bytes, read through the IR's one
+    /// decoder (S-EVOLVE-08). Bytes that don't read as a bundle fail this app's actors alone, each with a typed status
+    /// (S-TENANT-05), and every other app goes on.
+    pub fn hold_stored(&mut self, app: &ScopeHandle<AppScope>, stored: &[u8], serving: Serving) {
+        self.held.insert(app, HeldBundle::of_stored(stored, serving));
     }
 
     pub fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
@@ -97,26 +130,71 @@ impl NodeBundles {
 pub struct ServedMachine {
     moves: Option<MoveMachine>,
     holds: Option<NodeHolds>,
+    /// Why what its node's store holds of its app's bundle is none.
+    unreadable: Option<BundleUnreadable>,
     /// What this actor's start read of its log came to, if it is its app's control actor.
     control_read: Option<Result<ReadAnswer, StartFailure>>,
 }
 
 impl ServedMachine {
+    /// One that serves nothing yet.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            moves: None,
+            holds: None,
+            unreadable: None,
+            control_read: None,
+        }
+    }
+
+    /// A machine made knowing what it serves, as a node started with one table is: every app it meets is served by these
+    /// moves, and that table's bundle is the one bundle compiled on it.
+    pub(crate) fn serving_only(moves: MoveMachine) -> Self {
+        let first = moves.serving().clone();
+        let holds = NodeHolds {
+            compiled: vec![first.bundle.clone()],
+            first,
+        };
+        Self {
+            moves: Some(moves),
+            holds: Some(holds),
+            unreadable: None,
+            control_read: None,
+        }
+    }
+
     fn moves(&mut self) -> Result<&mut MoveMachine, MachineError> {
-        self.moves
-            .as_mut()
-            .ok_or_else(|| MachineError(String::from("this actor's app has no bundle on this node")))
+        let why = match self.unreadable {
+            Some(BundleUnreadable::Malformed) => "what this node holds of this actor's app is no bundle",
+            None => "this actor's app has no bundle on this node",
+        };
+        self.moves.as_mut().ok_or_else(|| MachineError(String::from(why)))
     }
 }
 
 impl ActorMachine for ServedMachine {
+    const STARTS_ON_ITS_FIRST_SNAPSHOT: bool = true;
+
+    /// What its node was started with for this actor's app, over anything it was made knowing.
     fn serves(&mut self, bundle: Option<&HeldBundle>) {
-        self.holds = bundle.map(HeldBundle::holds);
-        self.moves = bundle.cloned().map(HeldBundle::machine);
+        if let Some(bundle) = bundle {
+            self.holds = Some(bundle.holds());
+            let loaded = bundle.clone().machine();
+            self.unreadable = loaded.as_ref().err().copied();
+            self.moves = loaded.ok();
+        }
     }
 
     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+        // Its control actor stands as this too, since what an app stands as is what that actor's start came to.
+        if self.unreadable.is_some() {
+            return Err(StartFailure::MalformedBundle);
+        }
         if is_control_actor(running) {
+            // What an app stands as is what its control actor's start came to, so a bundle that can't be loaded shows.
+            if let Some(moves) = &mut self.moves {
+                moves.load_bundle(running)?;
+            }
             self.control_read = Some(read_of_its_log(txn)?);
             return Ok(());
         }
@@ -132,6 +210,16 @@ impl ActorMachine for ServedMachine {
             (None, Some(moves)) => moves.read_at_start(),
             (None, None) => Err(StartFailure::RecoveryFailed),
         }
+    }
+
+    /// What a door says on an actor with no files is the moves' to say, as this actor's app's bundle has them. It has
+    /// no name to go by, so a control actor's request, which only its log can answer, goes to the actor. An app with no
+    /// bundle here has nothing to say, and nothing it is asked is any reason to claim.
+    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+        if ControlRequest::from_bytes(request).is_ok() {
+            return Ok(None);
+        }
+        self.moves()?.told_on_nothing(request, now_ms)
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {

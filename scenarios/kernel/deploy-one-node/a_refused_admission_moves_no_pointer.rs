@@ -101,7 +101,7 @@ fn script(run: &mut Run<NoMore>) -> Result<(), Failure> {
     run.pointer_names(OTHER_APP, FIRST)?;
     run.runs_under(&other_order("elsewhere"), FIRST)?;
     let fields = run.read(&other_order("elsewhere"))?;
-    if fields.get(&name("served_by")) != Some(&Value::Text(FIRST.to_owned())) {
+    if fields.get(&name("served_by")) != Some(&Value::Text(FIRST.into())) {
         return run.fail(format!("the other app's record reads {fields:?} after a deploy here"));
     }
     let answer = run.control(OTHER_APP, &ControlRequest::Pointer)?;

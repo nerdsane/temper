@@ -14,6 +14,7 @@ use temper_ir::kinds::action::Action;
 use temper_ir::kinds::policy::{ActionRef, AppPart, Grantable};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
+use temper_ir::verdict_record::VerdictRecord;
 use temper_step::{ActorRecords, Move, Moved};
 
 /// The keys of a policy request, and whatever else the evaluator's own form of a request names beside them.
@@ -43,6 +44,22 @@ pub struct Authority {
 impl Authority {
     pub const fn of(grants: Vec<HeldGrant>) -> Self {
         Self { grants }
+    }
+
+    /// What this caller may read of an app's policy sheet (S-POLICY-08), from the record of the verdict the app is
+    /// served under: all of it, for one of its owners or its approver, and otherwise what anyone holding its id may read,
+    /// each action it publishes with its shape (S-TENANT-02). A role an app happens to call owner gives nothing, since
+    /// only a grant does, and no statement can say more yet: `docs/NOT-WIRED.md`.
+    pub fn sheet_for<'a>(&self, who: &Principal, record: &'a VerdictRecord) -> &'a [String] {
+        let gives_all = |grant: &HeldGrant| matches!(grant.gives, Grantable::Ownership | Grantable::Approver);
+        if self
+            .grants
+            .iter()
+            .any(|grant| grant.holder == *who.id() && gives_all(grant))
+        {
+            return &record.sheet;
+        }
+        &record.published
     }
 
     /// The principal as a request holds it: its groups and roles come from these grants and nothing else.
@@ -115,6 +132,21 @@ impl PolicyRequest {
         let fields = before
             .record(&action.record, &one.record)
             .or_else(|| moved.next_records().record(&action.record, &one.record));
+        Self::on_fields(one, action, fields.as_ref(), authority)
+    }
+
+    /// The request for one move the step refused, on the fields its record stands at, if it is there, which is all
+    /// there is to ask about: what it says decides what that refusal may tell its caller (S-POLICY-06).
+    pub fn for_refused_move(
+        one: &Move,
+        action: &Action,
+        fields: Option<&BTreeMap<Name, Value>>,
+        authority: &Authority,
+    ) -> Self {
+        Self::on_fields(one, action, fields, authority)
+    }
+
+    fn on_fields(one: &Move, action: &Action, fields: Option<&BTreeMap<Name, Value>>, authority: &Authority) -> Self {
         let input = one.input.keys().filter_map(|key| {
             let value = one.input.get(key)?;
             Some((key.clone(), value.clone()))
@@ -211,9 +243,28 @@ pub enum PolicyAnswer {
     },
 }
 
+/// What decided one request, which is what its refusal names (S-POLICY-06).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DecidedBy {
+    Permit,
+    /// A forbid refused it, by its stable name (S-POLICY-01). Where it has a condition, that can stop holding.
+    Forbid {
+        statement: String,
+        on_condition: bool,
+    },
+    /// No statement permits it, so there is none to name.
+    NoStatement,
+    /// The policy could not decide.
+    Undecided,
+}
+
 /// What answers the kernel's policy requests.
 pub trait PolicyDoor: Debug + Send {
     fn decide(&self, request: &PolicyRequest) -> PolicyAnswer;
+    /// What decided this move.
+    fn decided_by(&self, request: &PolicyRequest) -> DecidedBy;
     fn readable(&self, request: &ReadRequest) -> ReadAnswer;
+    /// What decided this read, of the record as a whole: a forbid only if forbids stopped every field.
+    fn read_decided_by(&self, request: &ReadRequest) -> DecidedBy;
     fn part_readable(&self, request: &PartRequest) -> PolicyAnswer;
 }

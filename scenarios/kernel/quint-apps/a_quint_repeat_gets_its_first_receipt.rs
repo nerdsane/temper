@@ -40,7 +40,7 @@ fn twice(
 fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), Failure> {
     let booked = vec![
         ("weight".to_owned(), Value::Int(Int::from_i128(5))),
-        ("note".to_owned(), Value::Text("fragile".to_owned())),
+        ("note".to_owned(), Value::Text("fragile".into())),
         ("insured".to_owned(), Value::Bool(false)),
     ];
     twice(sim, run, seed, ("book", booked, "script-book"))?;

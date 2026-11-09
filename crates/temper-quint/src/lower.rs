@@ -9,6 +9,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, ManyOp, MatchArm as IrArm, UnaryOp};
@@ -90,6 +91,8 @@ pub struct Lowering<'p, 'a> {
     pub program: &'p Program<'a>,
     /// Per module, its wire table.
     pub wires: BTreeMap<usize, Wires>,
+    /// The wire names something asked for, by module: one nothing asked for names nothing.
+    pub wires_read: Cell<BTreeSet<(usize, String)>>,
     /// Per record module, its record's wire name.
     pub records: BTreeMap<usize, Name>,
     /// Per module and table variable, the record whose table it is.
@@ -110,6 +113,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         Self {
             program,
             wires: BTreeMap::new(),
+            wires_read: Cell::new(BTreeSet::new()),
             records: BTreeMap::new(),
             tables: BTreeMap::new(),
             row_fields: BTreeMap::new(),
@@ -139,6 +143,9 @@ impl<'p, 'a> Lowering<'p, 'a> {
     /// A declared name, by the wire name its module gives it.
     pub fn wire(&self, module: usize, quint: &str, span: Span) -> Result<Name, Refusal> {
         if let Some(wire) = self.wires.get(&module).and_then(|wires| wires.get(quint)) {
+            let mut read = self.wires_read.take();
+            read.insert((module, quint.to_string()));
+            self.wires_read.set(read);
             return Ok(wire.clone());
         }
         match Name::parse(quint) {
@@ -246,7 +253,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 plain(self.node(module, span, Ir::Literal(Value::Bool(*value)), Shape::Plain, &[])?)
             }
             ExprKind::Text(text) => {
-                let made = Ir::Literal(Value::Text(text.text.to_string()));
+                let made = Ir::Literal(Value::Text(text.text.to_string().into()));
                 plain(self.node(module, span, made, Shape::Text(text.text.to_string()), &[])?)
             }
             ExprKind::Call { operator, arguments } => {
@@ -670,7 +677,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 }
                 self.charge(module, span, nodes)?;
                 Ok(Lowered {
-                    expr: Ir::MakeRecord(fields),
+                    expr: Ir::MakeRecord(fields.into()),
                     shape: Shape::Plain,
                     nodes,
                 })
@@ -1496,7 +1503,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         }
         let parts: Vec<&Lowered> = lowered.iter().collect();
         let made = Ir::Format {
-            template: template.to_string(),
+            template: template.to_string().into(),
             values: lowered.iter().map(|value| value.expr.clone()).collect(),
         };
         Ok(Held::Value(self.node(

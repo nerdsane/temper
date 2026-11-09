@@ -141,7 +141,7 @@ impl Refused {
     pub fn next_move(&self, paths: &OutcomePaths) -> Option<NextMove> {
         let action = paths.refused.clone()?;
         let input = vec![
-            ("cause".to_owned(), Value::Text(self.cause.word().to_owned())),
+            ("cause".to_owned(), Value::Text(self.cause.word().to_owned().into())),
             ("hop".to_owned(), Value::Int(Int::from_i128(i128::from(self.hop)))),
         ];
         Some(NextMove { action, input })

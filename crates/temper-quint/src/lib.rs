@@ -108,7 +108,7 @@ fn must_have_a_record(program: &Program<'_>) -> Result<(), Refusal> {
     Err(Refusal {
         location: Location { line: 1, column: 1 },
         reason: Reason::MissingDeclaration,
-        naming: None,
+        naming: temper_ir::values::Name::parse("record").ok(),
     })
 }
 

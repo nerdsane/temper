@@ -39,22 +39,26 @@ use runs::Runs;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::node_task;
-use temper_kernel::commit::MoveRequest;
-use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, read_outcome, write_outcome};
+use temper_kernel::commit::{MoveRequest, Serving};
+use temper_kernel::history::{HistoryOutcome, history_outcome};
+use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, heard_refusal, read_outcome, write_outcome};
 use temper_kernel::platform::CLUSTER_LOG;
+use temper_kernel::refusal::TypedRefusal;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{AppStatus, Holding, NodeStarts, OperatorConfig, StartReport, StartStatus, app_status_of};
-use temper_kernel::{MakesMachine, Row};
+use temper_kernel::{ActorMachine, MakesMachine, Row};
 pub use temperd_dst::exec::JobKind;
 use temperd_dst::exec::{ExecTuning, Op};
 use temperd_dst::messaging::MessagingTuning;
+use temperd_dst::net::wake_sent;
 use temperd_dst::replay::parse_file_key;
 use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
 pub use temperd_dst::{IoId, Schedule, Step};
 use temperd_execution::actor::Actor;
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::router::Output;
+use temperd_messaging::wire::answer::Kind as AnswerKind;
 use temperd_messaging::{NeverRan, SendError};
 use temperd_ownership::store::Operation;
 use temperd_ownership::{APP_MARK, Effect, Now, Process, Timing};
@@ -351,6 +355,8 @@ pub struct Options {
     pub idle_ms: u64,
     /// How long an actor's log may grow before its handlers wait for it to be reset.
     pub log_limit_frames: u64,
+    /// How many sends may wait on one peer. By default, what the release runtime has.
+    pub peer_waiting_limit: Option<usize>,
     pub plant: Option<Plant>,
     /// How likely these kinds are, against the scheduler's ordinary moves, which weigh 10,000, in place
     /// of their usual weights and the seed's rate. For a scenario that looks hard at a few kinds.
@@ -369,6 +375,9 @@ pub struct Options {
     pub bundle: Option<HeldBundle>,
     /// What every node is started with for each app named here by one of its actors, for a run of several apps.
     pub apps: Vec<(String, HeldBundle)>,
+    /// What each node's program finds in its store for each app named here by one of its actors, as bytes, and what
+    /// that app runs under. These are read as stored IR is, so they may not read at all (S-TENANT-05).
+    pub stored_apps: Vec<(String, Vec<u8>, Serving)>,
     /// What the operator's configuration names, as each node reads it when it boots.
     pub operator: OperatorConfig,
     /// The bucket answers a door's listings with a failure.
@@ -408,6 +417,7 @@ impl Default for Options {
             stay_dead: vec![],
             idle_ms: 300_000,
             log_limit_frames: ExecTuning::default().log_limit_frames,
+            peer_waiting_limit: None,
             plant: None,
             rates: vec![],
             cut_shapes: CutShape::ALL.to_vec(),
@@ -417,6 +427,7 @@ impl Default for Options {
             outside: None,
             bundle: None,
             apps: vec![],
+            stored_apps: vec![],
             operator: OperatorConfig::default(),
             listings_fail: false,
             seam: false,
@@ -468,6 +479,12 @@ pub struct Request {
 /// where its record is not, as a real caller's routing never would.
 fn is_a_move_on_its_own_actor(request: &Request) -> bool {
     MoveRequest::from_bytes(&request.body).is_ok_and(|asked| asked.record.as_str() == request.actor)
+}
+
+/// Does this request name its actor whole, as the runtime holds it? Its sender aimed it at that actor, so a takeover's
+/// fault can't aim it at another, whose log would take a move meant for this one.
+fn names_its_actor_whole(request: &Request) -> bool {
+    runtime_name(&request.actor) == request.actor
 }
 
 /// Something a scenario hears of, as it happens.
@@ -566,6 +583,15 @@ pub enum Event {
     },
     /// A frame left this node for another.
     Transmitted { from: u64, to: u64 },
+    /// A timer's wake left this node for another, as a frame of its own.
+    WakeSent {
+        from: u64,
+        to: u64,
+        actor: String,
+        entry: String,
+    },
+    /// This node asked for a connection to another.
+    ConnectionAsked { from: u64, to: u64 },
     /// A planned handoff of this actor finished, as the release runtime tells whoever runs a node.
     HandedOff { node: u64, actor: String },
     /// This node stopped and holds nothing now, as the release runtime tells whoever runs a node.
@@ -613,6 +639,18 @@ impl Event {
         let (actor, ended) = self.call_ended()?;
         Some(read_outcome(actor, ended))
     }
+    /// What a refused caller reads of this call (S-POLICY-06), if it was refused.
+    #[must_use]
+    pub fn refusal(&self) -> Option<TypedRefusal> {
+        let (_, ended) = self.call_ended()?;
+        heard_refusal(ended)
+    }
+    /// What a caller hears of this call if it was a page of a record's history (S-READ-05).
+    #[must_use]
+    pub fn history_outcome(&self) -> Option<HistoryOutcome> {
+        let (actor, ended) = self.call_ended()?;
+        Some(history_outcome(actor, ended))
+    }
 }
 
 /// Committed rows under a prefix. `None` while a handler has the database open.
@@ -628,6 +666,7 @@ trait Peek {
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String>;
     fn owner_epoch(&self, actor: &str) -> Option<u64>;
     fn elapsed_ms(&self) -> u64;
+    fn wall_ms(&self) -> u64;
     fn bitten(&self) -> Bitten;
     fn disk_reads(&self, node: u64) -> u64;
     fn now_on(&self, node: u64) -> Option<Now>;
@@ -661,6 +700,9 @@ impl<A: Actor> Peek for Cluster<A> {
     }
     fn elapsed_ms(&self) -> u64 {
         Self::elapsed_ms(self)
+    }
+    fn wall_ms(&self) -> u64 {
+        self.wall_now()
     }
     fn bitten(&self) -> Bitten {
         Self::bitten(self)
@@ -748,6 +790,13 @@ impl NodeView<'_> {
             starts.status(&runtime_name(actor), holding)
         })
     }
+    /// This actor's start hook is what runs next here: its first snapshot, if it stores one first, has been stored.
+    #[must_use]
+    pub fn in_its_hook(&self, actor: &str) -> bool {
+        let engine = self.cluster.engine(self.id);
+        let view = engine.and_then(|e| e.execution().view(&runtime_name(actor)));
+        view.is_some_and(|view| view.in_its_hook())
+    }
     /// What this life of this node's starts have said of its configuration (S-CLUSTER-02).
     #[must_use]
     pub fn start_reports(&self) -> Vec<StartReport> {
@@ -791,6 +840,11 @@ impl World<'_> {
     #[must_use]
     pub fn elapsed_ms(&self) -> u64 {
         self.cluster.elapsed_ms()
+    }
+    /// The time on a clock with no skew, which a timer's deadline and its entry's minute are read on.
+    #[must_use]
+    pub fn wall_ms(&self) -> u64 {
+        self.cluster.wall_ms()
     }
     /// How many transitions the harness has taken, this one included.
     #[must_use]
@@ -903,7 +957,6 @@ pub const fn node_of(step: &Step) -> Option<u64> {
         | Step::Report(n, _)
         | Step::NetOpen(n, _)
         | Step::NetBreak(n, _) => Some(*n),
-        Step::DeliverWake { node, .. } => Some(*node),
         _ => None,
     }
 }
@@ -947,8 +1000,6 @@ pub struct Sim<M: MakesMachine> {
     losing_syncs: BTreeSet<u64>,
     /// Where each node's skew has put its wall clock.
     skews: BTreeMap<u64, i64>,
-    /// Wakes on their way, with the node each loops back to. The node's death takes it.
-    wakes: Vec<(Option<u64>, String, String)>,
     /// What a fault with a length still has to do, and when on the run's clock.
     later: Vec<(u64, Step)>,
     /// The fault drew this node's clock to creep past this holder's lease, which takes several steps.
@@ -994,6 +1045,8 @@ pub struct Sim<M: MakesMachine> {
     woke_late: BTreeMap<u64, usize>,
     /// What scenarios hear at the end of this transition.
     news: Vec<Event>,
+    /// What every node was started with, which its door reads too.
+    bundles: Arc<NodeBundles>,
     /// What each life of each node keeps of its starts. A boot starts its node's over.
     starts: BTreeMap<u64, NodeStarts>,
     /// The asks of the cluster's log out now, by call: the node, and its life, each was made on.
@@ -1068,7 +1121,6 @@ impl<M: MakesMachine> Sim<M> {
             deaths: 0,
             losing_syncs: BTreeSet::new(),
             skews: BTreeMap::new(),
-            wakes: vec![],
             later: vec![],
             creep_wanted: None,
             handlers: 0,
@@ -1109,6 +1161,7 @@ impl<M: MakesMachine> Sim<M> {
             outside_work: node_work::NodesWork::default(),
             confirmed_heard: vec![],
             taking_outside_turns: false,
+            bundles: Arc::new(NodeBundles::default()),
         };
         sim.cluster.record_outputs();
         // What every node is started with comes with no fault of its own: its program has it before it serves.
@@ -1126,9 +1179,17 @@ impl<M: MakesMachine> Sim<M> {
                 holds_any = true;
             }
         }
-        if holds_any {
-            sim.cluster.start_nodes_with(Arc::new(held));
+        for (named, stored, serving) in sim.options.stored_apps.clone() {
+            if let Ok(RunningScope::Actor(actor)) = mint_running(&named) {
+                held.hold_stored(&actor.app(), &stored, serving);
+                holds_any = true;
+            }
         }
+        let held = Arc::new(held);
+        if holds_any {
+            sim.cluster.start_nodes_with(Arc::clone(&held));
+        }
+        sim.bundles = held;
         let lease_ms = [3_000, 10_000, 10_000, 20_000][Schedule::stream(seed, "lease").choose(4)];
         let timing = Timing {
             lease_ms,
@@ -1148,16 +1209,21 @@ impl<M: MakesMachine> Sim<M> {
         let engine = ExecTuning {
             scanner: true,
             seam: sim.options.seam,
-            // The seam's own hook says a first snapshot is first in line, and S-LOG-06's kit stages a holder with its
-            // first snapshot on its way and a handler's file behind it.
-            start_after_snapshot: !sim.options.seam,
+            // A real node's machine starts on its first snapshot. S-LOG-06's kit holds the host with a sample machine
+            // that doesn't, and stages a holder with its first snapshot on its way and a handler's file behind it.
+            start_after_snapshot: !sim.options.seam || <M::Machine as ActorMachine>::STARTS_ON_ITS_FIRST_SNAPSHOT,
             idle_ms: sim.options.idle_ms,
             log_limit_frames: sim.options.log_limit_frames,
             ..ExecTuning::default()
         };
         sim.take(Step::Configure(tuning), scenario)?;
         sim.take(Step::UseEngine(engine), scenario)?;
-        sim.take(Step::UseRouter(Some(MessagingTuning::default())), scenario)?;
+        let defaults = MessagingTuning::default();
+        let messaging = MessagingTuning {
+            peer_waiting_limit: sim.options.peer_waiting_limit.unwrap_or(defaults.peer_waiting_limit),
+            ..defaults
+        };
+        sim.take(Step::UseRouter(Some(messaging)), scenario)?;
         for node in sim.options.nodes.clone() {
             sim.take(Step::Boot(node), scenario)?;
         }
@@ -1261,7 +1327,8 @@ impl<M: MakesMachine> Sim<M> {
         }
         let keys = self.cluster.stored_keys(&name);
         let has_files = (!self.options.listings_fail).then(|| keys.iter().any(|key| parse_file_key(key).is_some()));
-        let told = match at_the_door::<M>(has_files, body, self.cluster.elapsed_ms()) {
+        let now_ms = self.cluster.elapsed_ms();
+        let told = match at_the_door::<M>(&self.bundles, mint_running(&name), has_files, body, now_ms) {
             AtTheDoor::ToTheActor => return self.send(from, actor, body, scenario),
             AtTheDoor::Answered(reply) => Ok(reply),
             AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),
@@ -1563,6 +1630,13 @@ impl<M: MakesMachine> Sim<M> {
         }
         Ok(())
     }
+    /// The frames on their way now that carry a wake, oldest first.
+    #[must_use]
+    pub fn wake_frames(&self) -> Vec<u64> {
+        let frames = self.cluster.net.frames.iter();
+        let wakes = frames.filter(|(_, frame)| frame.wake_entry().is_some());
+        wakes.map(|(id, _)| *id).collect()
+    }
     /// The nodes that ran a handler.
     #[must_use]
     pub fn nodes_that_ran(&self) -> usize {
@@ -1761,7 +1835,32 @@ impl<M: MakesMachine> Sim<M> {
                 self.hold_back(steps)
             }
             Move::Timer => self.timer_steps(),
-            Move::Wake => self.wake_steps(),
+            // A wake's share of the moves, as it has always had, now goes to moving it along: the answer to its
+            // lookup of its owner or to the scan that goes on after it, the frame that carries it, and an
+            // answer that says only that it got there. With none of those on their way it has nothing to
+            // offer, so a run without wakes draws as it always has.
+            Move::Wake => {
+                let net = &self.cluster.net;
+                let carries_a_wake =
+                    |frame: &u64| net.frames.get(frame).is_some_and(|frame| frame.wake_entry().is_some());
+                let says_nothing = |stream: &u64| {
+                    let answer = net.answers.get(stream).map(|waiting| &waiting.answer.kind);
+                    matches!(answer, Some(Some(AnswerKind::Ok(reply))) if reply.is_empty())
+                };
+                let reads_for_a_wake = |id: &IoId| {
+                    matches!(id, IoId::Messaging(_) | IoId::Timers(_))
+                        && !self.cluster.wakes_out_of(id.process().node).is_empty()
+                };
+                let mut steps = self.cluster.net_steps();
+                steps.extend(self.cluster.io_steps());
+                steps.retain(|step| match step {
+                    Step::NetCarry(frame) => carries_a_wake(frame),
+                    Step::NetAnswer(stream) => says_nothing(stream),
+                    Step::Deliver(id) => reads_for_a_wake(id),
+                    _ => false,
+                });
+                self.hold_back(steps)
+            }
             Move::Advance if self.pressing() => {
                 let widest = self.cluster.timing().lease_ms / PRESSING_MOVES_PER_LEASE;
                 let widest = usize::try_from(widest.max(1)).unwrap_or(usize::MAX);
@@ -1786,7 +1885,6 @@ impl<M: MakesMachine> Sim<M> {
             steps.extend(self.cluster.executor_steps(node));
         }
         steps.extend(self.cluster.net_steps());
-        steps.extend(self.wake_steps());
         steps.retain(|step| !self.crosses(step));
         steps
     }
@@ -1814,25 +1912,6 @@ impl<M: MakesMachine> Sim<M> {
             .map(Step::Advance)
             .into_iter()
             .collect()
-    }
-    /// As the release runtime has it: a wake goes back to the node whose scan found it, where it waits
-    /// while that node stalls and is gone if that node dies. A wake for an actor another node owns goes on
-    /// from there, on the wire.
-    fn wake_steps(&self) -> Vec<Step> {
-        let mut steps = vec![];
-        for (origin, actor, entry) in &self.wakes {
-            let (actor, entry) = (actor.clone(), entry.clone());
-            match origin {
-                Some(node) if self.cluster.paused(*node) => {}
-                Some(node) => steps.push(Step::DeliverWake {
-                    node: *node,
-                    actor,
-                    entry,
-                }),
-                None => steps.push(Step::LoseWake { actor, entry }),
-            }
-        }
-        steps
     }
     fn request_steps(&mut self, scenario: &mut impl Scenario) -> Vec<Step> {
         let from = self.admitting();
@@ -2087,7 +2166,7 @@ impl<M: MakesMachine> Sim<M> {
             && let Some(request) = scenario.next_request(&mut self.work)
         {
             let epoch = self.cluster.owner_of(&actor).map(|owner| owner.epoch);
-            let request = if is_a_move_on_its_own_actor(&request) {
+            let request = if is_a_move_on_its_own_actor(&request) || names_its_actor_whole(&request) {
                 request
             } else {
                 Request {
@@ -2150,12 +2229,6 @@ impl<M: MakesMachine> Sim<M> {
             }
             Step::SkewWall(n, delta) => {
                 *self.skews.entry(*n).or_default() += delta;
-            }
-            Step::DeliverWake { actor, entry, .. } | Step::LoseWake { actor, entry } => {
-                let at = self.wakes.iter().position(|(_, a, e)| a == actor && e == entry);
-                if let Some(at) = at {
-                    self.wakes.remove(at);
-                }
             }
             Step::Pause(n) => {
                 self.stalled_since.insert(*n, self.cluster.elapsed_ms());
@@ -2312,12 +2385,7 @@ impl<M: MakesMachine> Sim<M> {
         if let Some(work) = &self.options.outside {
             work.world.tell_time(self.cluster.elapsed_ms());
         }
-        for node in up.into_iter().filter(|n| !self.cluster.booted(*n)) {
-            self.deaths += 1;
-            for (origin, ..) in &mut self.wakes {
-                origin.take_if(|on| *on == node);
-            }
-        }
+        self.deaths += up.into_iter().filter(|n| !self.cluster.booted(*n)).count() as u64;
         let outputs = self.cluster.take_outputs();
         for output in &outputs {
             self.trace.absorb(output);
@@ -2514,6 +2582,7 @@ impl<M: MakesMachine> Sim<M> {
             .collect()
     }
     fn event(&mut self, node: u64, output: Output) -> Option<Event> {
+        let wake = wake_sent(&output);
         match output {
             Output::Finish { call, result } => {
                 self.outside_work
@@ -2649,11 +2718,16 @@ impl<M: MakesMachine> Sim<M> {
                 to: scenario_name(&message.to),
                 id: message.id,
             }),
-            Output::Engine(EngineOutput::Wake { actor, entry }) => {
-                self.wakes.push((Some(node), actor, entry));
-                None
-            }
-            Output::Transmit { peer, .. } => Some(Event::Transmitted { from: node, to: peer }),
+            Output::Transmit { peer, .. } => Some(match wake {
+                Some((actor, entry)) => Event::WakeSent {
+                    from: node,
+                    to: peer,
+                    actor: scenario_name(&actor),
+                    entry,
+                },
+                None => Event::Transmitted { from: node, to: peer },
+            }),
+            Output::Open { peer, .. } => Some(Event::ConnectionAsked { from: node, to: peer }),
             Output::Engine(EngineOutput::Owner(Effect::HandedOff(activation))) => {
                 self.watch_handed_off(node);
                 Some(Event::HandedOff {

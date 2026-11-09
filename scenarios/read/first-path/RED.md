@@ -1,0 +1,53 @@
+# Red
+
+The first path (S-AUTH-02, on the first routes). Each scenario ran on the real path through the simulator: real nodes, the real host, the real machine a node runs, `MachineFrom<Notes>`, whose table the one loader reads from a real Quint spec, and the production API in `crates/temper-api`, whose bodies are not built yet. Issuers are programs outside v2, each with a real P-256 key the seed draws. Each scenario failed on its own assertion on seeds 1, 2 and 3.
+
+scenario=a_token_acts_in_its_issuers_tenant_alone seed=1 commit=7e2a173e49d89a7d921dea58fffabf353a2b8369 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=two_tenants_race_for_one_pair seed=1 commit=7e2a173e49d89a7d921dea58fffabf353a2b8369 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=marks_say_who_makes_an_app seed=1 commit=7e2a173e49d89a7d921dea58fffabf353a2b8369 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=an_outage_is_no_verdict_on_a_credential seed=1 commit=7e2a173e49d89a7d921dea58fffabf353a2b8369 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_quint_app_answers_its_own_tenant seed=1 commit=7e2a173e49d89a7d921dea58fffabf353a2b8369 assertion=the cluster's first start got no answer from the cluster's platform log
+
+These say less than each scenario holds. All five stop at the first thing missing, that `MachineFrom<T>` serves no platform log, so no assertion past it has run. A builder may find a script wrong and can say so.
+
+## Red again, on the tree green will have
+
+The lines above can't count any more. The builder found three things wrong in the scenarios, and fixing them changed `world.rs` and `a_quint_app_answers_its_own_tenant.rs`, and `crates/temper-scenarios/src/workload.rs` has changed under another unit since, which the ledger reads as another scenario. The commit below sits on a side branch: the old red, main as of a27bf1fd, so that every Rust file the scenarios share is what green holds, the builder's 8b1ebe57, which puts what the gate decides with no tool in `temper_check::gate`, and the three fixes:
+
+- An answer goes to the exchange that asked that actor. A reply was matched by its body alone, so one tenant's answer to the door's read reached another tenant's identical read and let a stranger's move through.
+- The scenarios read the gate from `temper_check::gate`, as `checks/44-admission-out-of-serve` holds they must.
+- `Turn::Admit` hands back what the API gave it, so `Admitting` may hold private fields.
+
+That tree has none of the builder's machine. Each scenario failed on its own assertion on seeds 0, 1 and 2, and again stops at the first thing missing.
+
+scenario=a_token_acts_in_its_issuers_tenant_alone seed=1 commit=9e9bc92e64656b5186b67234521d44ea1f2f3127 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=two_tenants_race_for_one_pair seed=1 commit=9e9bc92e64656b5186b67234521d44ea1f2f3127 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=marks_say_who_makes_an_app seed=1 commit=9e9bc92e64656b5186b67234521d44ea1f2f3127 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=an_outage_is_no_verdict_on_a_credential seed=1 commit=9e9bc92e64656b5186b67234521d44ea1f2f3127 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_quint_app_answers_its_own_tenant seed=1 commit=9e9bc92e64656b5186b67234521d44ea1f2f3127 assertion=the cluster's first start got no answer from the cluster's platform log
+
+## What the scenarios need of the production code
+
+- `MachineFrom<T>` is one machine for every actor, the cluster's log and each tenant's platform log among them. A run has one `Sim<MachineFrom<Notes>>`, so one node serves all of them, as a real node must.
+- `Api::begin`, `Api::heard` and `Api::admitted` say what to do next, and a scenario moves bytes and no more. `Turn::Ask` goes to the actor it names, whose reply comes back to `heard`, with `None` when none came. `Turn::Admit` is what the install program does: here `temper_check::gate::verdict_on` on the bytes it names, with no tools, whose record comes back to `admitted`. The scenarios link nothing of admission (C-15). So an app that states no rule must be admitted with no solver named. `Asking` and `Admitting` may gain private fields, and a scenario reads only `bundle` of `Admitting`.
+- Paths: `POST /tenants`, `POST /tenants/<id>/issuers`, `POST /apps`, `POST /apps/<id>/bundles`, `POST /apps/<id>/tdata/Note('<id>')/App.<action>`. A set in a path is the record's declared name. Every POST carries an `Idempotency-Key` header, and a platform move takes it as its key too, since a repeat must get its first answer.
+- Request bodies are JSON, except a bundle's, which is the spec's text. A tenant takes `{}`. A binding takes `issuer`, `audience`, `keys`, each key `kid`, `crv` and `x` and `y` in hex, and `signs_people_in` and `manages_apps`, each left out when off. An app takes `readable_name`. A move takes its action's inputs.
+- Answers are JSON. A tenant's answer holds `tenant` and `log`, the name of its platform log. An app's holds `app`, a bundle's `bundle`, the admitted hash, and a move's `position`, that actor's log position. A refusal is 4xx with a typed `code`, and `unavailable` is 503.
+- The codes the scripts name: `names_another_tenant`, `two_authorizations`, `tenant_headers_disagree`, `not_allowed`, `pair_claimed`, `bad_signature`, `expired`, `unknown_issuer`, `malformed`, `unavailable`. `revoked` is one no good credential may hear. Elsewhere a script asks only for some typed reason, so the name is the builder's.
+- A credential's form is the one `scenarios/auth/caller-identity` uses: a compact ES256 JWS with its `kid` in the header, and `iss`, `aud`, `sub`, `exp` in seconds and an optional `client_id`.
+- A log's commits keep what the platform logs write today: a `claim` record with `issuer`, `audience` and `tenant`, a `binding` record with `issuer` and `audience`, whose commit's `platform_positions` names the claim, and an app record's `installing_owner`. A retry of a binding under its key, after its door died, has to finish on the claim it already holds, where `claim_pair` refuses it today.
+
+## Not here
+
+- A pending decision answered under a binding that doesn't sign people in, and delete-app from an agent under a binding that doesn't manage apps: neither has a route in this unit. `scenarios/auth/caller-identity` holds both at the door.
+- `revoked`, a pair bound to one app and a key rotation: no route carries them here.
+- A module's never receiving a raw credential: no module host exists. Every scenario holds that no row and no answer holds a raw credential or a subject.
+- Rules in the app. A rule needs a solver, which the scenarios binary can't reach, so its Quint app states none.
+
+These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
+
+scenario=two_tenants_race_for_one_pair seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=the cluster's first start did not record its platform issuer: Refused { reason: NoSuch, read: [] }
+
+What a refused caller reads, on the routes (S-POLICY-06). At the commit below a refused move answers its code alone, and no route takes an ask:
+
+scenario=a_route_says_what_a_refusal_says seed=1 commit=35a9a2182798cfc4b90adffb58a5ee7268d64f3b assertion=a move from a status its action does not start from should say "refused_by": and says {"code":"wrong_status"}

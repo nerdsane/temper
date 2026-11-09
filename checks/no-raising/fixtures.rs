@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
-use temper_admission::gate::{verdict_on, verdict_with};
+use temper_admission::gate::{STEPS, verdict_on, verdict_with};
 use temper_admission::solvers::Tools;
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
@@ -26,8 +26,7 @@ const GIVE_LOW: &str = "give_low";
 const GIVE_HIGH: &str = "give_high";
 const LOW: &str = "low";
 const HIGH: &str = "high";
-/// How the gate says it got past this proof, on a bundle with no solver to go on with.
-const PAST_THE_PROOF: &str = "a verdict for every rule: no solver was named to run, so this step can't run";
+/// How the gate says it stopped at this proof.
 const IN_THE_PROOF: &str = "a verdict for every rule: the raising proof";
 
 fn name(text: &str) -> Name {
@@ -120,8 +119,10 @@ fn the_gate_refuses(what: &str, bundle: &str, naming: &[&str], broken: &mut Vec<
 
 fn the_gate_passes(what: &str, bundle: &str, broken: &mut Vec<String>) {
     let record = verdict_on(bundle.as_bytes(), Vec::new());
-    let refused = record.refused_at.as_deref().unwrap_or_default();
-    if refused != PAST_THE_PROOF {
+    // These hold no rule and no module, so past this proof there is nothing that can refuse them today.
+    if let Some(refused) = record.refused_at.as_deref()
+        && (refused.starts_with(IN_THE_PROOF) || STEPS.first().is_some_and(|first| refused.starts_with(first)))
+    {
         broken.push(format!("{what} must get past the raising proof, and the gate said: {refused}"));
     }
 }

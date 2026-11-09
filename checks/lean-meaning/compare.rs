@@ -169,7 +169,7 @@ impl E {
             E::Millis(value) => Expr::Literal(millis(*value)),
             E::Moment(value) => Expr::Literal(Value::Time(time(*value))),
             E::Bool(value) => Expr::Literal(Value::Bool(*value)),
-            E::Text(value) => Expr::Literal(Value::Text((*value).to_string())),
+            E::Text(value) => Expr::Literal(Value::Text((*value).to_string().into())),
             E::Status(value) => Expr::Literal(status(value)),
             E::Id(value) => Expr::Literal(id_of(*value)),
             E::Field(field) => Expr::Field {
@@ -603,7 +603,7 @@ fn record_of(record: &str) -> Record {
         superstates: Vec::new(),
         alternate_ids: Vec::new(),
         parent: None,
-        status_sentences: BTreeMap::new(),
+        status_sentences: Default::default(),
     }
 }
 
@@ -651,18 +651,18 @@ fn ir_app(acts: &[Act]) -> App {
                         }
                         FollowOn::ArmTimer {
                             timer: name(timer),
-                            input: input_map(&plan.input, act.record),
+                            input: input_map(&plan.input, act.record).into(),
                         }
                     }
                     Kind::Intent { action } => FollowOn::Intent {
                         action: name(action),
                         on: Target::This,
-                        input: input_map(&plan.input, act.record),
+                        input: input_map(&plan.input, act.record).into(),
                     },
                     Kind::Message { action, to, paths } => FollowOn::Message {
                         action: name(action),
                         to: to.ir(act.record),
-                        input: input_map(&plan.input, act.record),
+                        input: input_map(&plan.input, act.record).into(),
                         paths: paths.ir(),
                     },
                     Kind::Call { request, paths } => FollowOn::OutsideCall {
@@ -682,7 +682,7 @@ fn ir_app(acts: &[Act]) -> App {
                 input: if act.takes_input { input_schema() } else { InputSchema { keys: Vec::new() } },
                 guard: vec![Require {
                     condition: act.guard.ir(act.record),
-                    sentence: Sentence("a sampled guard".to_string()),
+                    sentence: Sentence("a sampled guard".to_string().into()),
                 }],
                 effects: act
                     .effects
@@ -715,9 +715,9 @@ fn ir_app(acts: &[Act]) -> App {
             at_most_once: false,
             reach: Reach::Endpoint(Endpoint {
                 scheme: Scheme::Https,
-                host: "outside.example".to_string(),
+                host: "outside.example".to_string().into(),
                 port: 443,
-                path_prefix: "/".to_string(),
+                path_prefix: "/".to_string().into(),
                 streamed: None,
             }),
         })],
@@ -950,7 +950,7 @@ fn show_value(value: &Value) -> String {
     match value {
         Value::Bool(holds) => holds.to_string(),
         Value::Int(number) | Value::Milliseconds(number) | Value::Time(Time(number)) => number_of(number).to_string(),
-        Value::Text(text) => text.clone(),
+        Value::Text(text) => text.as_str().to_string(),
         Value::Sum { variant, .. } => variant.as_str().to_string(),
         Value::Id { id, .. } => id.as_str().to_string(),
         other => format!("{other:?}"),

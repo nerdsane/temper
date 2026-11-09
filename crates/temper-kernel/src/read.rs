@@ -20,7 +20,8 @@ use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_step::rule_checks::Reads;
 
-use crate::policy::{Authority, PolicyDoor, ReadAnswer, ReadRequest, RequestResource};
+use crate::commit::CommitRecord;
+use crate::policy::{Authority, DecidedBy, PolicyDoor, ReadAnswer, ReadRequest, RequestResource};
 
 /// What a machine asks its read decisions of, and the grants it reads.
 #[derive(Debug)]
@@ -118,6 +119,31 @@ impl AuthorizedRead {
     pub const fn fields(&self) -> &BTreeMap<Name, Value> {
         &self.fields
     }
+
+    /// What this decision lets through of its record as this commit left it, which is what a page of history holds
+    /// (S-READ-05): nothing, if the commit comes after the position this was decided at or wrote no such record, and
+    /// otherwise only the fields this decision let through.
+    pub(crate) fn as_left_by(&self, commit: &CommitRecord) -> Option<BTreeMap<Name, Value>> {
+        if commit.position > self.position {
+            return None;
+        }
+        let mut written = commit.written.iter();
+        let left = written.find(|one| one.record == self.record && one.id == self.id)?;
+        let mut fields = left.fields.clone();
+        fields.retain(|field, _| self.fields.contains_key(field));
+        Some(fields)
+    }
+}
+
+/// What decided a read the door refused this caller, which is all its refusal may say of it (S-POLICY-06).
+pub(crate) fn decided_read(stored: StoredRecord, caller: &Principal, at: ReadAt<'_>, under: &UnderPolicy) -> DecidedBy {
+    let resource = RequestResource {
+        record: stored.record,
+        id: stored.id,
+        fields: stored.fields,
+    };
+    let asked = ReadRequest::for_record(caller, at.cause, at.now.clone(), resource, &under.authority);
+    under.door.read_decided_by(&asked)
 }
 
 /// What the door says of a guard's reads.

@@ -9,6 +9,7 @@ mod a_fire_is_checked_at_the_position_it_fills;
 mod a_fire_is_one_append_of_the_whole_move;
 mod a_fire_takes_what_its_arming_stored;
 mod a_fire_that_arms_itself_keeps_firing;
+mod a_guard_means_what_it_says;
 mod a_kernel_commit_holds_its_time_due_and_bundle;
 mod a_long_log_is_read_whole;
 mod a_move_is_refused_by_what_its_app_declares;
@@ -33,6 +34,10 @@ mod spawned_children_land_in_their_parents_commit;
 mod timer_lands_in_the_commit_that_arms_it;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_guard_means_what_it_says",
+        run: a_guard_means_what_it_says::run,
+    },
     Entry {
         name: "a_failure_says_its_own_sentence",
         run: a_failure_says_its_own_sentence::run,

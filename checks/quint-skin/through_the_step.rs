@@ -53,7 +53,7 @@ fn the_move(table: &TransitionTable, action: &str, id: &str, note: Option<&str>,
 
 fn a_move(table: &TransitionTable, action: &str, id: &str, keys: &[(&str, &str)], now: i128) -> Move {
     let action = table.app().action(&name(action)).expect("a fixture's action is declared");
-    let request: Vec<(String, Value)> = keys.iter().map(|(key, text)| (key.to_string(), Value::Text(text.to_string()))).collect();
+    let request: Vec<(String, Value)> = keys.iter().map(|(key, text)| (key.to_string(), Value::Text(text.to_string().into()))).collect();
     let principal = Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None);
     let server = ServerValues {
         principal: principal.clone(),
@@ -224,7 +224,7 @@ fn known_answers(table: &TransitionTable, broken: &mut Vec<String>) {
             broken.push(format!("a move at {now} is refused"));
             continue;
         };
-        if field(&after, "v", "mark") != Some(Value::Text(DIGEST_OF_ABC.to_string())) {
+        if field(&after, "v", "mark") != Some(Value::Text(DIGEST_OF_ABC.to_string().into())) {
             broken.push(format!("the digest of abc is {:?}", field(&after, "v", "mark")));
         }
         for (part, value) in PARTS.iter().zip(expected) {

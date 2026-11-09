@@ -4,10 +4,13 @@
 //! - The library's list of closed operators is exactly what the skin lowers.
 //! - The whole-form fixture is accepted, and a spec whose marked part was edited is refused: a character
 //!   changed, one assignment dropped, a marker gone, or the part gone.
-//! - Every file under `refused/` is refused for the reason its first line names, at the line marked `// here`.
+//! - Every file under `refused/` is refused for the reason its first line names, at the line marked `// here`, at
+//!   the column that mark says and naming the name it says, or none if it says none.
 //! - Every file under `ill-typed/`, one per closed operator and declaration form, is refused by Quint and by v2,
 //!   and for one marked `type`, by v2's typechecker, which is what a typechecker that lets one through must trip.
-//!   An operator or a form of the skin's or the library's with no file of its own fails this.
+//!   An operator or a form of the skin's or the library's with no file of its own fails this. Each ordering and
+//!   arithmetic operator also has one with two ids on it, and each ordering one with two texts: two of a kind unify,
+//!   so a typechecker that only asks both sides to agree takes those and no mismatched pair.
 //! - Across every Quint file it is given: a file v2's typechecker takes whole and Quint refuses fails this, and
 //!   so does a definition v2 types and Quint types differently, or says reads or updates different state.
 //!
@@ -63,6 +66,18 @@ const FILE_OF_EACH_CONSTRUCTOR: [(&str, &str, &str); 8] = [
     ("LimitDecl", "ModuleCallsLimit", "form_limit_calls"),
     ("LimitDecl", "ChainBoundLimit", "form_limit_chain"),
     ("LimitDecl", "BlobSizeLimit", "form_limit_blob"),
+];
+/// The operators that hold only for numbers, with the kinds of file that show so by two of a kind.
+const TWO_OF_A_KIND: [(&str, &[&str]); 9] = [
+    ("ilt", &["ids", "texts"]),
+    ("igt", &["ids", "texts"]),
+    ("ilte", &["ids", "texts"]),
+    ("igte", &["ids", "texts"]),
+    ("iadd", &["ids"]),
+    ("isub", &["ids"]),
+    ("imul", &["ids"]),
+    ("idiv", &["ids"]),
+    ("imod", &["ids"]),
 ];
 /// The same for types whose constructors' files are named after them.
 const FILES_NAMED_BY_CONSTRUCTOR: [(&str, &str); 2] = [("Mark", "form_mark_"), ("Follow", "form_follow_")];
@@ -237,6 +252,9 @@ fn closed_list_is_the_librarys(run: &mut Run, fixtures: &Path) -> Result<(), Str
     }
     let mut wanted = Vec::new();
     wanted.extend(lowered.iter().map(|name| (format!("op_{name}"), format!("the closed operator {name}"))));
+    for (name, kinds) in TWO_OF_A_KIND {
+        wanted.extend(kinds.iter().map(|kind| (format!("op_{name}_two_{kind}"), format!("{name} on two {kind}"))));
+    }
     for form in RECORD_FORMS.iter().chain(APP_FORMS.iter()) {
         match FILE_OF_EACH_FORM.iter().find(|(named, _)| named == form) {
             Some((_, file)) => wanted.push((file.to_string(), format!("the form {form}"))),
@@ -360,30 +378,33 @@ fn named_refusals(run: &mut Run, fixtures: &Path, tree: &Path) -> Result<Vec<Pat
         let Some(reason) = text.lines().next().and_then(|line| line.strip_prefix("// refused: ")) else {
             return Err(format!("{shown} does not say what it is refused for"));
         };
+        // A file refused for what it lacks is refused at its first line, so its first line is the one to mark.
+        let reason = reason.split(" // here").next().unwrap_or(reason);
         let generated = write_generated(&text);
         // The generated part stands before later modules, so the line is the line of what is read.
-        let here = generated
-            .as_ref()
-            .unwrap_or(&text)
-            .lines()
-            .position(|line| line.ends_with("// here"))
-            .map(|at| at + 1);
+        let here = marked_place(generated.as_ref().unwrap_or(&text));
         let outcome = generated.as_ref().map_or_else(|refusal| Err(refusal.clone()), |ready| read_spec(ready).map(|_| ()));
         match outcome {
             Ok(()) => run.broken.push(format!("{shown} is accepted, and must be refused as {reason}")),
             Err(refusal) => {
                 let said = format!("{:?}", refusal.reason);
+                let at = (refusal.location.line, refusal.location.column, refusal.naming.as_ref().map(|name| name.as_str()));
                 if !said.starts_with(reason) {
                     run.broken.push(format!("{shown} is refused as {said}, not {reason}"));
-                } else if let Some(here) = here
-                    && refusal.location.line != here
-                {
-                    run.broken.push(format!(
-                        "{shown} is refused at line {} column {}, and the file marks line {here}",
-                        refusal.location.line, refusal.location.column
-                    ));
-                } else if refusal.location.line == 0 || refusal.location.column == 0 {
+                } else if at.0 == 0 || at.1 == 0 {
                     run.broken.push(format!("{shown} is refused with no line and column"));
+                } else {
+                    match &here {
+                        Some((line, column, naming)) if (*line, *column, naming.as_deref()) == at => {}
+                        Some((line, column, naming)) => run.broken.push(format!(
+                            "{shown} is refused at line {} column {} naming {:?}, and the file marks line {line} column {column} naming {naming:?}",
+                            at.0, at.1, at.2
+                        )),
+                        None => run.broken.push(format!(
+                            "{shown} marks no place, and is refused at line {} column {} naming {:?}",
+                            at.0, at.1, at.2
+                        )),
+                    }
                 }
             }
         }
@@ -392,6 +413,20 @@ fn named_refusals(run: &mut Run, fixtures: &Path, tree: &Path) -> Result<Vec<Pat
         written.push(copy);
     }
     Ok(written)
+}
+
+/// The place a file marks as what it is refused at: `// here <column>` or `// here <column> naming <name>`, on the
+/// line of the refusal. A file whose mark says no column marks no place.
+fn marked_place(text: &str) -> Option<(usize, usize, Option<String>)> {
+    let (at, mark) = text.lines().enumerate().find_map(|(at, line)| Some((at, line.split_once("// here ")?.1)))?;
+    let mut words = mark.split_whitespace();
+    let column = words.next()?.parse().ok()?;
+    let naming = match (words.next(), words.next()) {
+        (None, None) => None,
+        (Some("naming"), Some(name)) => Some(name.to_string()),
+        _ => return None,
+    };
+    Some((at + 1, column, naming))
 }
 
 struct IllTyped {
@@ -439,6 +474,10 @@ fn ill_typed_are_refused(run: &mut Run, files: &[IllTyped], quint: &Quint) {
                     "{}: v2 refuses it as {:?}, and its typechecker should have",
                     file.shown, refusal.reason
                 ));
+            }
+            // A file whose part could not be written says nothing of the form it was written to show.
+            Err(refusal) if matches!(refusal.reason, Reason::GeneratedPartMissing) => {
+                run.broken.push(format!("{}: v2 refuses it only for its missing generated part", file.shown));
             }
             Err(_) => {}
         }

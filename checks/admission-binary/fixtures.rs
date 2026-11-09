@@ -24,6 +24,7 @@ use temper_ir::limits::{
     CVC5_UNITS_WHOLE_APP, CVC5_WORK, EXPLORED_STATES_PER_RULE, EXPLORED_STATES_WHOLE_APP, POLYNOMIAL_TERMS,
     RENAMINGS_PER_STATE, TERM_NODES, Z3_UNITS_PER_RULE, Z3_UNITS_PER_START, Z3_UNITS_WHOLE_APP, Z3_WORK,
 };
+use temper_ir::values::OpaqueId;
 use temper_ir::verdict_record::{
     Basis, CALIBRATED_VALUES, LogPosition, PROOF_CHECKER_TABLE, PinnedTool, RuleOutcome, RuleVerdict, THIS_RELEASE, VerdictKey,
     VerdictRecord, Versions,
@@ -322,6 +323,8 @@ fn record(bundle: &str, versions: Versions, rules: &[(&str, RuleOutcome)]) -> Ve
             .collect(),
         log_positions: Vec::new(),
         basis: basis(),
+        sheet: Vec::new(),
+        published: Vec::new(),
     }
 }
 
@@ -711,11 +714,11 @@ fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
     whole.basis.steps_not_run = vec!["module review".to_string()];
     whole.log_positions = vec![
         LogPosition {
-            actor: "account/1".to_string(),
+            actor: OpaqueId::parse("account/1").expect("a plain id parses"),
             position: 7,
         },
         LogPosition {
-            actor: "control".to_string(),
+            actor: OpaqueId::parse("control").expect("a plain id parses"),
             position: 12,
         },
     ];
