@@ -384,6 +384,23 @@ The two heavy scenarios, `answers_hold_under_heavy_load` over commit-core's orde
 
 A seed takes one run, and takes another only if that run is under a floor, so the most is what a second or third run costs: 11 of 200 seeds of the first took more than one, and 17 of 200 of the second. Together they add about 8 CPU-seconds per seed to the suite's 62.5. The timers' before spends its simulated time waiting with no asks, and its seconds include that.
 
+### With the bucket's ceiling
+
+Finding 50: the simulated bucket served about 30 requests a simulated second however many waited, and that is what stopped nodes. `Options::bucket_ceiling` lifts it, 1 by default so no other schedule moves, and both heavy scenarios ask for 4. The orders' also runs 28,000 steps and 128 last asks. The timers' has the floors it first had, which were lowered to fit bad seeds. No floor went down. Over 1,000 seeds of each at 7410524e, per run, median (lowest to highest):
+
+| Per run | `answers_hold_under_heavy_load` | `timers_fire_once_under_heavy_load` |
+|---|---|---|
+| Looks that failed | 0 | 0 |
+| Looks that took more than one seed | 14 | 127 |
+| Answered under faults | 329 (135 to 699) | 524 (196 to 1,030) |
+| A caller told of a commit | 293 (127 to 595) | 326 (99 to 769) |
+| Killed in recovery | 27 (6 to 57) | 21 (6 to 44) |
+| Stops after the faults | 0.57 | 0.49 |
+| Last arming ended after the asking stopped, minutes | | 9.3 (most 12.6) |
+| CPU-seconds per seed | 4.78 (p90 5.65, most 12.02) | 5.75 (p90 9.35, most 20.35) |
+
+The timers' costs more than 5 CPU-seconds, because a seed under a floor takes another whole run, and 127 of 1,000 do. The numbers in "After" above are from before this.
+
 ### What the scenarios read
 
 A view is a node's database as it stands, and it can hold a tail no one was told of, which is then lost with its node. So in both scenarios a view only ever breaks a rule that holds of any log: a key in it twice, a fire before its time or twice, a row out of place, a commit not naming its next due time, or a receipt its epoch owes that isn't there. A view never says that something happened.
@@ -398,9 +415,9 @@ Each heavy scenario's `enough` runs seeds until they have shown what it looks fo
 
 | Per run | `answers_hold_under_heavy_load` | `timers_fire_once_under_heavy_load` |
 |---|---|---|
-| Answered under faults | 190 | 280 |
-| A caller told of a commit | 170 | 150 |
-| Killed in recovery | 11 | 9 |
+| Answered under faults | 190 | 320 |
+| A caller told of a commit | 170 | 160 |
+| Killed in recovery | 11 | 11 |
 | Repeats told their first receipt | 145 | |
 | Restores holding a receipt | 115 | |
 | Armings fired, in the real logs | | 47 |
@@ -826,6 +843,8 @@ Found, and more than a small change to fix here:
 The new scenarios: `acting_for_is_the_person_behind_the_move`, `a_condition_decides_what_it_says`, `a_grant_gives_only_what_it_names`, `a_request_is_weighed_before_it_is_read`, `a_fire_is_decided_under_every_fault_but_a_bad_disk`, `a_read_is_decided_for_who_asks`, `a_guard_means_what_it_says`, `a_credential_is_read_one_way`, `a_binding_keeps_what_it_was_bound_with`, `a_node_with_no_bundle_serves_only_the_control_actor`, `a_key_on_the_control_actor_answers_only_its_move`, `an_admission_ends_once_by_its_verdict` and `a_quint_app_does_what_its_text_says`. `checks/policy-typed` also asks each form of a condition on the side it must not hold.
 
 Plants owed, since the same hand wrote these checks: S-AUTH-05 (a statement reads a person as no person), S-POLICY-02 (a time between reads as a subtraction), S-EVOLVE-03 (a key answers any move), S-READ-01 (an engine error on a read gives every field), S-AUTH-02 (any algorithm a header names).
+
+Plants that wait on a check going green, and read as errors or stay off main until it does. On `47-determinism`: `plants/C-02/core-crate-named-as-a-kernel-crate` is on main, and `a-scenario-dials-the-real-network` (what S-DOOR-08's door owes, under C-02 since the ledger takes it under no other), `serve-reaches-past-its-row`, `kernel-reaches-past-the-signature-crates` and `module-host-reaches-past-its-row` are on the local branch `plant-waiting-47` and land once it passes and they have run. On `81-lines-and-packages`: `plants/B-13/one-crate-past-its-line-budget`, on main.
 
 ### What passes on the two paths nobody independent had read
 

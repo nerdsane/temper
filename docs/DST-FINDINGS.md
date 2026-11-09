@@ -293,6 +293,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** 1365ff13, on this unit's checkout until it lands.
 
+## 56. A caller the policy refused heard a record's state, a guard's sentence and how far its log was
+
+- **Scenario:** `a_stranger_hears_one_answer_to_a_move`, `a_stranger_hears_one_answer_to_a_read`, `a_used_key_tells_a_stranger_nothing`, `a_statement_of_a_record_not_there_holds_nothing` and `a_nodes_door_asks_policy_first`, each seed 1, and the rest in `scenarios/policy/policy-first/RED.md`.
+- **Found at:** 52a72530, on main's ed6e6ea9.
+- **Wrong:** `MoveMachine::decide` ran the step before it asked the policy. A caller with no permit heard `record_exists`, `no_such_record`, `wrong_status`, a guard with its sentence, `record_moved` and a key's conflict; a read told anyone that a record wasn't there, and how far its log had come, and so did a refused move's outcome, `POST /api/authorize` and a keyless write. A forbid that read the record named itself only where it held, to callers it stopped nothing of. A node's door held no policy door, so a first move the policy refused claimed its actor.
+- **Where:** our code.
+- **Fixed:** in the push that adds this line: policy decides first (Sesh, decision 99). The raw reply of a refused move keeps the position it was decided on, which a node's checks read, and what a caller hears (`write_outcome`) says none. Still open: a record past the policy's limit on values answers an engine error where a small one is refused, whoever asks.
+
+
 ## 55. A 409 on a timer's entry left an armed timer with nothing to wake it
 
 - **Scenario:** `a_409_on_a_timers_entry_loses_no_timer` seed 0.
@@ -340,7 +349,71 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** c900235f, on that branch: the first answer says it too.
 
+## 57. Admission refused every bundle: this release's key named a checker that no longer ran
+
+- **Scenario:** none: this is the admission program itself, which the simulator doesn't run. Used as a user, `temper-admission --bundle docs/first-run/spec.qnt --store <dir>` with its pinned tools, `docs/used-as-a-user/user-breaker.md`.
+- **Found at:** 1aaa8c75.
+- **Wrong:** it said `admission: will not run: the proof checker is not the one this release's key names`, of every bundle, `docs/first-run/spec.qnt` among them, so no new app could be served on main. `checks/44-serve-runs` and `tools/first-run/run.sh` stop here too. The checker moved to `small-checker-4` (074c4c924) and `small-checker-5` (7cf0dd7fb) with new rules, while `THIS_RELEASE` stayed at 3 and the table's old hash. FIRST-RUN's run at 9f228485 has neither move. `checks/44-admission-no-modes` holds the pair, but `checks/admission-binary/fixtures.rs` adds what it finds to a check already red on another line, and the gate that runs it was hours behind.
+- **Where:** our code: `PROOF_CHECKER_VERSION` in `crates/temper-ir/src/limits.rs` and `PROOF_CHECKER_TABLE` in `crates/temper-ir/src/verdict_record.rs`.
+- **Fixed:** this push: the key names `small-checker-5` and its table, and `CHECKER_RELEASES` has the new row. The next rule added to the table stops admission again until its author moves the key with it.
+
+## 58. An empty record id read as an outage
+
+- **Scenario:** none on main. Used as a user, `docs/used-as-a-user/user-first-time.md`: `POST /apps/<id>/tdata/Loan('')/App.lend` and `GET /apps/<id>/tdata/Loan('')` on a real `temper-serve`, 503 each. `an_id_is_held_at_its_route`, on the local branch `work/uft-red` (d52597c8), asks the same through the production API, and its red is not taken yet.
+- **Found at:** d638a821.
+- **Wrong:** S-IR-05's default says a read on an invalid id is absent with its code before any store is asked, so it never reads as an outage, and a first move naming one is refused with a typed reason. An empty id was told to come back later. The route keeps a record's id as text (`record_of` in `crates/temper-api/src/route.rs`) and names an actor by it, and the kernel's `names_an_invalid_id` answers only a read that reaches a machine. Where the 503 came from was not looked into.
+- **Where:** our code.
+- **Fixed:** open.
+
+## 59. A record id within its limit can't be stored on a real disk, and the store retries it without end
+
+- **Scenario:** none: the simulated disk takes a file name of any length (finding 61). Used as a user on a real `temper-serve`: `Loan('<id>')/App.lend` with ids of 150 and 180 bytes answered 200, and with 255 and 300 bytes no answer within curl's 120 s.
+- **Found at:** d638a821.
+- **Wrong:** an actor's directory under `--data` is named by its whole name, here 73 bytes before the id, and a real disk refuses a name past 255 bytes. So an id past about 182 bytes in that app could never be written, while `RECORD_ID` allows 1024. The node logged `the store gave up on <actor>: File name too long (os error 36)` 270 times for the 255-byte id and 539 for the 300-byte one, for one request each: an error that can't go away was retried as if it could, and the caller heard nothing.
+- **Where:** the pinned runtime's naming of an actor's files (`vendor/temperd`), with `RECORD_ID` in `crates/temper-ir/src/limits.rs`.
+- **Fixed:** open.
+
+## 60. A node with no verdict for an app that has records started its actors again and again
+
+- **Scenario:** none. Used as a user on a real `temper-serve` started with `--app <prefix> <hash> <a directory with no verdict>` for an app with records and a bundle.
+- **Found at:** d638a821.
+- **Wrong:** each read or move of one record answered 503, which is right, but each logged `node: the start of <actor> failed: recovery-failed` about 500 times, so a node told of one wrong directory spends its time starting what it can't start.
+- **Where:** our code or the pinned runtime: not looked into.
+- **Fixed:** open.
+## 62. A node gave up on its bucket's answers after 2 seconds while the bucket had answered in milliseconds
+
+- **Scenario:** none: it is between a real node's socket and its core, which the simulator stands in for. Used as a user, `docs/used-as-a-user/user-big-app.md`, with `user-big-app/tap.py` between `temper-serve` and a real SeaweedFS bucket, logging each request and answer by time. `checks/44-serve-runs` failed on it too, from 30bd3500d on. `vendor/temperd/crates/runtime/tests/node_listing.rs` holds it now, on real threads and loopback HTTP: not DST.
+- **Found at:** 58fe5099, on `workspace-temper-v2-7` with a load of 20 to 120 on 16 threads. It came in at 30bd3500d, which brought in `Node::has_files`: 26e1ae07, before it, never failed so. It failed as often at a load of 16 to 25 on a laptop, 6 starts in 7, so it was never load.
+- **Wrong:** a node's start stopped on 1 to 4 tries in 5, with `S3 startup conditional-write probe failed: Stale("...") was told Failed("deadline elapsed")` (and `Create`, `Duplicate`, `Replace`) about 2.2 s after it began, though the tap shows the bucket answered each of the four probe writes within 10 ms; the lease read that follows `Stale` never went out. Once up, about one move in ten took 2.1 to 2.5 s where the rest took 0.1 to 0.4 s: in the one the tap caught, the node sent nothing to the bucket for 2.25 s after a 200 it had been given, then went on. 2.25 s is `REQUEST_MS` (2000) and `RETRY_MS` (250) in `vendor/temperd/crates/ownership/src/lib.rs`. So an answer that came back was not seen by the core before its deadline.
+- **Why:** `Node::has_files` ran on a current-thread runtime of its own over the node's one bucket client. `temper-serve`'s first asks list the cluster log's files while the start probes are out, and a door lists on every ask after. A connection a listing opened was driven only while a listing ran, so a node call that then took it from the shared pool had its answer arrive on a socket nobody read until its deadline. Instrumented, the probe's call was handed to its task and began, and never returned.
+- **Where:** the pinned runtime, `vendor/temperd/crates/runtime/src/node.rs`.
+- **Fixed:** this push. A listing waits on the node's own control pool, `Runtime::control_handle`, so the client has one runtime for every call. No deadline moved.
+
+## 63. A timer's fire the policy refused was admitted, and left its record unmoved with no word anywhere
+
+- **Scenario:** none yet. The simulator can reach it: an app whose timer fires a move its armer isn't permitted.
+- **Found at:** 58fe5099, used as a user, `docs/used-as-a-user/user-big-app.md`.
+- **Wrong:** an invoice's `raise_it` arms `terms_end`, which fires `fall_due`, and the policy let a person make `raise_it` but not `fall_due`. Admission admitted it. At its time the fire acted as its armer, as S-AUTH-07 says, and was refused: the record's position went from 0 to 1, its status stayed `Raised`, `$history` showed one move, and the node's log said nothing. S-AUTH-06 says admission proves every follow-on is permitted for whom it acts as, and rejects a bundle where one is refused, and that a refused fire gets its own denial event linked to its cause. `promises/routes.txt` has S-AUTH-06 as `proven`, from a model of what that proof must say; `docs/MODELS.md` says no check covers it, and admission has no such step. With `fall_due` permitted to a person, the timer moved it at 3000 ms exactly.
+- **Where:** our code: admission, `crates/temper-admission` and `temper_check::gate`'s steps; and the read routes, which show no refused fire.
+- **Fixed:** open.
+
+## 64. Admission refused every bundle again: the checker's table moved and the key did not
+
+- **Scenario:** none: this is the admission program itself, which the simulator doesn't run. Used as a user, `docs/used-as-a-user/user-big-app.md`.
+- **Found at:** ca3fe1f43, the first main commit holding the new rows; seen at 11c17197.
+- **Wrong:** `admission: will not run: the proof checker is not the one this release's key names`, of every bundle, in 3 to 14 s. The rows `int_geq_scaled`, `int_eq_scaled` and `ite-neg-branch` reached the table, so its hash went from `fe9f90dd...` to `363e1314...`, while `this_checker()` stayed `small-checker-5` and `PROOF_CHECKER_TABLE` stayed `fe9f90dd...`. Finding 57 again, as its last line said it would be.
+- **Where:** our code: `crates/temper-check/src/checker/table.rs`, `PROOF_CHECKER_VERSION` in `crates/temper-ir/src/limits.rs` and `PROOF_CHECKER_TABLE` in `crates/temper-ir/src/verdict_record.rs`.
+- **Fixed:** this push: the key names `small-checker-6` and the table's new hash, and `CHECKER_RELEASES` has the row. What keeps it from coming back is `checks/44-admission-no-modes`, which holds the pair, if the gate runs it before a table change lands.
+
 # Part 2: bugs in the DST harness itself
+
+## 61. The simulated disk takes a file name of any length
+
+- **Scenario:** none. Found from finding 59, which a real disk showed and no seed can.
+- **Found at:** d638a821.
+- **Wrong:** a real file system refuses a name past 255 bytes with `File name too long`, and `simdisk` takes any name, so no scenario can reach what a long record id does to a node.
+- **Where:** the simulator's disk, `vendor/temperd/crates/simdisk`.
+- **Fixed:** open.
 
 ## 11. The simulator's wake hid finding 1
 
@@ -472,8 +545,8 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** a look runs at most 3 seeds and fails if they fall short of a floor per run, and the floors were set over 200 seeds. Nothing is missing from any log. Counted at c66f35bb over seeds 0 to 1,002, `answered` has a median of 463 a run and a floor of 280, and its worst three in a row come to 788 against the 840 they need. Seed 567 fell short on fires alone, 134 of 141, and seed 868 on receipts and fires.
 - **Where:** the scenario.
 - **Shown:** those counts, replayed through a look's rule, fail on exactly the seeds and floors the real run did. Replayed with a look of at most 4 seeds, 2 of 1,000 still fail, and with at most 5, none. A probe with `MOST_SEEDS` at 5, every floor as it stands and a 40-minute watch passed 1,000 of 1,000 through `temper-v2 dst` at c66f35bb and at 0815ff12.
-- **Fixed:** on Sesh's ruling, a look of this scenario runs at most 5 seeds, every floor as it stands, under a new red at ee220399. The 20-minute watch stays, which finding 50 is about, so a seed can still fail that way.
-- **Also met:** `answers_hold_under_heavy_load` seeds 114 and 115 at 982abebf, the same way: their three seeds answered 167 and 186 a run, against a floor of 190. Its looks stay at 3 seeds, as ruled, so this one is open.
+- **Fixed:** on Sesh's ruling, a look of this scenario runs at most 5 seeds, every floor as it stands, under a new red at ee220399. The 20-minute watch stays, and with finding 50's ceiling no seed of 1,000 comes near it. Its floors, which 3dd5cb99 and ce22a7db had lowered to fit bad seeds, are back at ANSWERED 320, RECEIPTS 160 and KILLED_IN_RECOVERY 11 at 141ddbbe, and none of 1,000 seeds fails on them.
+- **Also met:** `answers_hold_under_heavy_load` seeds 114 and 115 at 982abebf, the same way: their three seeds answered 167 and 186 a run, against a floor of 190. Its looks stay at 3 seeds as ruled, and its floors stand. The gate at 7be71e1a failed on seeds 39, 114 and 115 of it, with no reason kept. It now runs 4 times the bucket's ceiling (finding 50), 28,000 steps and 128 last asks, and at 7410524e none of 1,000 seeds fails, those three among them.
 
 ## 44. An image read in one run changed what the next run wrote to disk
 
@@ -510,10 +583,11 @@ This record starts from what was written down by 9 November, so some details are
 
 - **Shown, the watch:** over seeds 0 to 999 at ca4cc1c5, 263 on a lease of 3 seconds, watched for 60 minutes: the last arming ended 11.6 minutes after the asking stopped at the median, and 21.0 at most, on seed 255, the only one past the 20-minute watch. On seeds 200 to 999 with k at 4, the most was 10.9. On leases of 10 and 20 seconds, over seeds 0 to 199, the most was 12.3. Earlier schedules reached further: seed 995 at ff96bf73 ended at 35.2 minutes, with `load-0-3` firing at 26.4, and passes on a 40-minute watch, as 1,000 of 1,000 seeds did at c66f35bb and at 0815ff12. A 40-minute watch covers this ceiling, and nothing else here needs it.
 - **Shown before this, a probe that holds time:** at c66f35bb over seeds 0 to 199, with time kept from moving while a bucket request waits once the faults have ended, stops after the faults fell from 2,061 to 39 on a lease of 3 seconds, from 48 to 5 on 10, and from 20 to 8 on 20.
-- **What's left at every k:** about 0.7 stops a run, in the last asks just after the faults end, with a lease request up to 19 seconds old, and it does not move with k. So those come from the faults that just ended, and the clock doesn't explain them. Nobody has traced one.
+- **What's left at every k:** about 0.7 stops a run, in the last asks just after the faults end, and it does not move with k. Traced at k 16 over 30 seeds on a lease of 3 seconds: 18 stops, all within 6 seconds of the faults ending. 8 came as `Sim::clocks_agree` put a skew right with no time passing, which moved a wall clock past the lease it had, and a node stops there as it should. 3 woke from a stall with their lease gone. 2 were still behind a partition. The other 5 were on 2 seeds, with 10 to 36 requests outstanding and no lease request among them, and nobody has traced those further. None came later, so none is load.
 - **Not shown:** what a real bucket does. No run here had one. At this load the stops are gone by about 120 requests a second, and a real bucket's published rates are in the thousands a second per prefix, so this load doesn't reach a real collapse. A far larger load, such as thousands of actors woken by one scan, hasn't been tried, and neither has a slow real bucket.
 - **Where:** the simulator.
-- **Fixed:** open. Lifting the ceiling changes how time moves. It can't change in the default schedule, so it would be an option beside it, and that is Sesh's to rule on.
+- **Fixed:** 7410524e, for the heavy scenarios: `Options::bucket_ceiling`, 1 by default so no other schedule moves, divides each ordinary move of time. Both ask for 4, about 120 requests a simulated second, the least at which the stops above went, and still far under a real bucket. Every other scenario keeps the old ceiling, so what they see of a busy bucket is still this.
+- **Shown, with it:** 1,000 seeds of each at 7410524e, each with its floors as first set: none failed. `answers_hold_under_heavy_load`, at most 3 seeds a look, took more than one on 14. `timers_fire_once_under_heavy_load`, at most 5, took more than one on 127. Seeds 114 and 115 of the first, and 567, 705, 868, 255 and 995 of the second, pass. Stops after the faults fell to about 0.5 a run. The last arming ended 12.6 minutes after the asking stopped at most, so the 20-minute watch stands.
 
 # Not sorted
 

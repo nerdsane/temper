@@ -287,6 +287,14 @@ proof fn computed_grows(
         Computed::ArithTrichotomy => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::IntTightUb => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::IntTightLb => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
+        Computed::IntGeqScaled => {
+            sort_of_grows(sig, more, eq_left(args[0])->App_1[0]->App_1[1]);
+            assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args));
+        }
+        Computed::IntEqScaled => {
+            sort_of_grows(sig, more, eq_left(args[0])->App_1[0]->App_1[1]);
+            assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args));
+        }
         Computed::Skolemize => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::SkolemIntro => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }
         Computed::AlphaEquiv => { assert(computed_conclude(rule, more, opens, known_more, ps, given, args) == computed_conclude(rule, sig, opens, known, ps, given, args)); }

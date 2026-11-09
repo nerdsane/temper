@@ -118,10 +118,17 @@ pub enum CallEnded<'a> {
 /// failed only when nothing of the move committed, and whatever else a handler may have done is unknown.
 pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
     let heard = match ended {
-        CallEnded::Replied(reply) => Some(MoveReply::reflecting(reply)),
+        CallEnded::Replied(reply) => Some(MoveReply::reflecting(reply).map(as_its_caller_hears)),
         CallEnded::HandlerFailed | CallEnded::NeverRan | CallEnded::MayHaveRun => None,
     };
     outcome_of_write(actor, ended, heard)
+}
+
+/// A reply as its caller hears it. A caller the policy stopped hears what the policy says, and nothing of how far the log
+/// has come (Sesh, decision 99). The reply keeps that, for what checks a node.
+fn as_its_caller_hears((reply, position): (MoveReply, Option<u64>)) -> (MoveReply, Option<u64>) {
+    let stopped = matches!(&reply, MoveReply::Refused { reason } if !reason.says_how_far_its_log_is());
+    (reply, position.filter(|_| !stopped))
 }
 
 /*@ verus! { @*/
