@@ -1169,6 +1169,9 @@ impl<M: MakesMachine> Sim<M> {
                 self.take(Step::Resume(node), scenario)?;
             }
         }
+        if let Some(node) = self.draining() {
+            self.take(Step::Crash(node), scenario)?;
+        }
         // A node that stopped is replaced, and then it is down like any other.
         for _ in 0..2 {
             for step in self.revive_steps() {

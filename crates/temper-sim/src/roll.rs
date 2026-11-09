@@ -110,6 +110,15 @@ impl<M: MakesMachine> Sim<M> {
         matches!(at, Some((n, Stage::Draining { .. })) if n == node)
     }
 
+    /// The node this roll is draining. With the faults over the roll takes no more moves, so nothing else
+    /// would let it go, and it would keep its lease and refuse everyone for as long as the run lasts.
+    pub(super) fn draining(&self) -> Option<u64> {
+        match self.roll.as_ref()?.at? {
+            (node, Stage::Draining { .. }) => Some(node),
+            _ => None,
+        }
+    }
+
     pub(super) fn note_shutdown(&mut self, node: u64) {
         let span = usize::try_from(MOST_GRACE_MS - LEAST_GRACE_MS).unwrap_or(usize::MAX);
         let until_ms = self.cluster.elapsed_ms() + LEAST_GRACE_MS + self.fault.choose(span) as u64;
