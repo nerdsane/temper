@@ -9,6 +9,9 @@
 # The program, since a proof of the design says nothing of the code: SPEC has S-LOG-01's defect planted in
 # production caught by a scenario naming this ID. every_move_is_checked_at_the_position_it_fills runs the one
 # step again, on every node's view of every log, on what the rows before each commit leave.
+# a_row_stays_once_written holds that a row stays where it is, so a fold that reads too few rows and fills a
+# position over them shows, and a_fire_is_checked_at_the_position_it_fills does for a fire what the first does for
+# a request, so a fire decided on an older state shows.
 #
 # Exit 1 means the proof failed or the scenario found a broken promise. Anything else that stops this is no
 # finding, and exits 2.
@@ -45,16 +48,18 @@ case "$code" in
 esac
 
 # Only the scenario's own word counts: any other failure is a crash of this check.
-scenario=every_move_is_checked_at_the_position_it_fills
 cd "$root" || exit 2
-code=0
-said="$(cargo run -q --locked -p temper-v2 -- dst "$scenario" --seeds 16 2>&1)" || code=$?
-if [ "$code" -ne 0 ]; then
-    tail -n 5 <<<"$said" | cut -c1-400
-    grep -qE "^$scenario seed [0-9]+ trace [0-9a-f-]+ FAILED: " <<<"$said" && exit 1
-    exit 2
-fi
-echo "the program: $scenario on 16 seeds"
+for scenario in every_move_is_checked_at_the_position_it_fills a_row_stays_once_written \
+    a_fire_is_checked_at_the_position_it_fills; do
+    code=0
+    said="$(cargo run -q --locked -p temper-v2 -- dst "$scenario" --seeds 16 2>&1)" || code=$?
+    if [ "$code" -ne 0 ]; then
+        tail -n 5 <<<"$said" | cut -c1-400
+        grep -qE "^$scenario seed [0-9]+ trace [0-9a-f-]+ FAILED: " <<<"$said" && exit 1
+        exit 2
+    fi
+    echo "the program: $scenario on 16 seeds"
+done
 exit 0
 
 # ---- what S-LOG-01 asks of the proof ----

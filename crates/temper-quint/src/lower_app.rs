@@ -64,10 +64,10 @@ pub struct SpecRead {
     pub templates: Vec<TemplateUse>,
 }
 
-/// The names the forms of a record module take, each read by the form it is.
-const RECORD_FORMS: [&str; 6] = ["record", "moves", "marks", "initial", "timers", "wire_names"];
-/// The names the forms of an app module take.
-const APP_FORMS: [&str; 12] = [
+/// The names the forms of a record module take, each read by the form it is, and read in no other module.
+pub const RECORD_FORMS: [&str; 6] = ["record", "moves", "marks", "initial", "timers", "wire_names"];
+/// The names the forms of an app module take, read in no other module.
+pub const APP_FORMS: [&str; 12] = [
     "parents",
     "imports",
     "doors",
@@ -81,6 +81,8 @@ const APP_FORMS: [&str; 12] = [
     "limits",
     "templates",
 ];
+/// The one form both kinds of module read: an app module's declared types and rules have wire names too.
+const WIRE_NAMES: &str = "wire_names";
 
 /// Reads a whole spec's declarations.
 pub fn lower_spec(program: &Program<'_>) -> Result<SpecRead, Refusal> {
@@ -89,6 +91,7 @@ pub fn lower_spec(program: &Program<'_>) -> Result<SpecRead, Refusal> {
         moves: BTreeMap::new(),
         quint_moves: BTreeMap::new(),
         imported_moves: BTreeMap::new(),
+        armed: Vec::new(),
     };
     reading.index_records()?;
     reading.read()
@@ -102,6 +105,8 @@ struct Reading<'p, 'a> {
     quint_moves: BTreeMap<&'a str, Name>,
     /// Each published action's constructor, and its wire name.
     imported_moves: BTreeMap<String, Name>,
+    /// Each timer a follow-on arms, with the move it names, where it does.
+    armed: Vec<(Name, Name, usize, Span)>,
 }
 
 /// A call on a child's table: which operator, on what table, at what key, with what row.
@@ -270,6 +275,15 @@ impl<'p, 'a> Reading<'p, 'a> {
             let mut table = String::from(module.name);
             table.push_str("_rows");
             self.lowering.tables.insert(table, record.clone());
+            if let Some(TypeDeclared::Alias { aliased, .. }) = module.types.get("Row").copied()
+                && let TypeKind::Record(row) = &aliased.kind
+            {
+                let mut fields = Vec::new();
+                for field in &row.fields {
+                    fields.push(self.lowering.wire(index, field.label.text, field.label.span)?);
+                }
+                self.lowering.row_fields.insert(record.clone(), fields);
+            }
             self.lowering.records.insert(index, record);
             let Some(moves) = moves_of(module) else {
                 return self.not_literal(index, module.module.span, "moves");
@@ -312,6 +326,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             actions.extend(self.read_actions(index)?);
             timers.extend(self.read_timers(index)?);
         }
+        self.refuse_arming_as_another_move(&timers)?;
         let authored: Vec<usize> = self
             .program()
             .modules
@@ -335,6 +350,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let parents = self.read_parents(last)?;
         for index in authored {
             self.refuse_unused(index)?;
+            self.refuse_unread_wires(index)?;
         }
         Ok(SpecRead {
             app: App {
@@ -355,7 +371,24 @@ impl<'p, 'a> Reading<'p, 'a> {
         })
     }
 
-    /// What nothing read has no meaning anything enforces, so it is refused (S-IR-02).
+    /// A timer fires the move it declares, so an arming that names another says what never happens. One that names no
+    /// timer is the loader's to refuse, by the name it holds.
+    fn refuse_arming_as_another_move(&self, timers: &[Timer]) -> Result<(), Refusal> {
+        for (timer, action, module, span) in &self.armed {
+            if timers
+                .iter()
+                .any(|declared| declared.name == *timer && declared.fires != *action)
+            {
+                return self
+                    .lowering
+                    .refuse_named(*module, *span, Reason::MoveValueNotLiteral, action.as_str());
+            }
+        }
+        Ok(())
+    }
+
+    /// What nothing read has no meaning anything enforces, so it is refused (S-IR-02). A form counts as read only
+    /// in the kind of module that reads it: a `statements` in a record module is a policy nothing holds.
     fn refuse_unused(&mut self, index: usize) -> Result<(), Refusal> {
         let Some(module) = self.program().module(index) else {
             return Ok(());
@@ -370,7 +403,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             )) = &declaration.kind
             {
                 let name = definition.name.last().text;
-                let is_form = RECORD_FORMS.contains(&name) || APP_FORMS.contains(&name);
+                let forms: &[&str] = if self.lowering.records.contains_key(&index) {
+                    &RECORD_FORMS
+                } else {
+                    &APP_FORMS
+                };
+                let is_form = forms.contains(&name) || name == WIRE_NAMES;
                 if !is_form
                     && !matches!(definition.qualifier, Qualifier::Val)
                     && !self.lowering.used.contains(&(index, name))
@@ -381,6 +419,28 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// A wire name for a Quint name nothing in this module declared names nothing, so it too is refused.
+    fn refuse_unread_wires(&self, index: usize) -> Result<(), Refusal> {
+        let Some(table) = self
+            .program()
+            .module(index)
+            .and_then(|module| value_of(module, WIRE_NAMES))
+        else {
+            return Ok(());
+        };
+        let read = self.lowering.wires_read.take();
+        for item in list_items(table).unwrap_or_default() {
+            let quint = self.literal_text(index, item, "quint")?;
+            if !read.contains(&(index, quint.to_string())) {
+                return self
+                    .lowering
+                    .refuse_named(index, item.span, Reason::UnusedDeclaration, quint);
+            }
+        }
+        self.lowering.wires_read.set(read);
         Ok(())
     }
 
@@ -865,10 +925,45 @@ impl<'p, 'a> Reading<'p, 'a> {
             return self.not_literal(index, module.module.span, "moves");
         };
         let mut actions = Vec::new();
-        for one in moves {
-            actions.push(self.read_action(index, module, &record, &one)?);
+        for one in &moves {
+            actions.push(self.read_action(index, module, &record, one)?);
         }
+        self.refuse_marks_of_no_move(index, module, &actions)?;
         Ok(actions)
+    }
+
+    /// A mark about a move reads as nothing if it names no move of this module, or no key of that move's input.
+    /// `read_action` takes each mark by the names it holds, so nothing else would see one that names neither.
+    fn refuse_marks_of_no_move(&self, index: usize, module: &Indexed<'a>, actions: &[Action]) -> Result<(), Refusal> {
+        for mark in value_of(module, "marks").and_then(list_items).unwrap_or_default() {
+            let Some((form, Some(payload))) = constructor_of(mark) else {
+                continue;
+            };
+            let named = match form {
+                "Published" => text_of(payload),
+                "MoveSays" | "KeyFromPrincipal" | "KeyActingFor" | "KeyCommitTime" | "KeyStoredBytes"
+                | "KeyFromSpec" => field_of(payload, "move").and_then(text_of),
+                _ => continue,
+            };
+            let Some(named) = named else {
+                return self.not_literal(index, mark.span, form);
+            };
+            let wire = self.lowering.wire(index, named, mark.span)?;
+            let Some(action) = actions.iter().find(|action| action.name == wire) else {
+                return self
+                    .lowering
+                    .refuse_named(index, mark.span, Reason::MissingDeclaration, named);
+            };
+            if let Some(key) = field_of(payload, "key").and_then(text_of) {
+                let wire = self.lowering.wire(index, key, mark.span)?;
+                if !action.input.keys.iter().any(|declared| declared.name == wire) {
+                    return self
+                        .lowering
+                        .refuse_named(index, mark.span, Reason::MissingDeclaration, key);
+                }
+            }
+        }
+        Ok(())
     }
 
     fn part_of_move(
@@ -1080,8 +1175,13 @@ impl<'p, 'a> Reading<'p, 'a> {
             let Some((form, Some(payload))) = constructor_of(mark) else {
                 continue;
             };
+            // A mark names a key by its Quint name, as it does a field, and `key` is its wire name.
             let is_this_key = field_of(payload, "move").and_then(text_of) == Some(move_name)
-                && field_of(payload, "key").and_then(text_of) == Some(key);
+                && field_of(payload, "key").and_then(text_of).is_some_and(|marked| {
+                    self.lowering
+                        .wire(index, marked, mark.span)
+                        .is_ok_and(|wire| wire.as_str() == key)
+                });
             if !is_this_key {
                 continue;
             }
@@ -1623,12 +1723,13 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             "ArmTimer" => {
                 let timer = self.literal_name(module, payload, "timer")?;
-                let (_, input, _) = self.read_move_value(
+                let (action, input, _) = self.read_move_value(
                     module,
                     self.literal_field(module, payload, "input")?,
                     env,
                     below.child(),
                 )?;
+                self.armed.push((timer.clone(), action, module, expr.span));
                 FollowOn::ArmTimer { timer, input }
             }
             "CancelTimer" => {

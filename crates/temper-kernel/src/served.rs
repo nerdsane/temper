@@ -1,0 +1,149 @@
+//! How a node serves an app from what admission gave it (S-IR-01): the `App` the one loader returned, held by the node
+//! and run through the one step by the one [`MoveMachine`]. Nothing here is made per app, reads a skin or interprets
+//! anything.
+//!
+//! The node's program makes a [`HeldBundle`] of each app it serves and starts its host with their [`NodeBundles`]. For each
+//! actor the host makes a [`ServedMachine`] and tells it what the node holds of that actor's app, by the handle it minted
+//! from the name the runtime holds the actor under (S-TENANT-01), so no request picks what serves it. A node that holds
+//! no bundle for an app serves that app's actors nothing, but for its control actor, which is how a bundle gets deployed
+//! ([`control`](crate::control)) and holds no record of the app's.
+//!
+//! This is thin, and `docs/NOT-WIRED.md` says how: a node serves what it was started with, one bundle per app, with no
+//! swap, and takes up no move of its app's pointer (S-VERIFY-02), `HeldBundle::of` takes the `App` itself until the bytes admission stores can be read
+//! through the IR's one decoder (S-EVOLVE-08), and a door has no bundle to answer from, so a request for an actor with no
+//! files goes to the actor, which claims it (S-CLUSTER-02).
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use temper_ir::kinds::App;
+use temper_step::TransitionTable;
+
+use crate::commit::{MoveMachine, Serving};
+use crate::control::{NodeHolds, is_control_actor, read_of_its_log, run_control};
+use crate::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
+use crate::start::{ReadAnswer, StartFailure};
+use crate::{ActorMachine, DueTimer, MachineError, Txn};
+
+/// One app's bundle as a node holds it: its table, and what its moves run under.
+#[derive(Clone, Debug)]
+pub struct HeldBundle {
+    table: TransitionTable,
+    serving: Serving,
+    /// The hashes of other bundles of this app whose modules are compiled on this node.
+    also_compiled: Vec<String>,
+}
+
+impl Scoped for HeldBundle {
+    type Scope = AppScope;
+}
+
+impl HeldBundle {
+    /// What the one loader returned, as this bundle under this position of the app's control log.
+    pub fn of(app: App, serving: Serving) -> Self {
+        Self {
+            table: TransitionTable::new(app),
+            serving,
+            also_compiled: Vec::new(),
+        }
+    }
+
+    /// This node also has this bundle's modules compiled, so a deploy can name it (S-EVOLVE-03). It goes on serving what
+    /// it was started with.
+    #[must_use]
+    pub fn also_compiled(mut self, bundle: &str) -> Self {
+        self.also_compiled.push(String::from(bundle));
+        self
+    }
+
+    fn holds(&self) -> NodeHolds {
+        let mut compiled = self.also_compiled.clone();
+        compiled.push(self.serving.bundle.clone());
+        NodeHolds {
+            first: self.serving.clone(),
+            compiled,
+        }
+    }
+
+    fn machine(self) -> MoveMachine {
+        MoveMachine::new(self.table, self.serving)
+    }
+}
+
+/// The bundles one node holds, one for each app it serves, each reached only through the handle of its app.
+#[derive(Default)]
+pub struct NodeBundles {
+    held: ScopedMap<HeldBundle>,
+}
+
+impl NodeBundles {
+    /// From here on this node serves this app under this bundle.
+    pub fn hold(&mut self, app: &ScopeHandle<AppScope>, bundle: HeldBundle) {
+        self.held.insert(app, bundle);
+    }
+
+    pub fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
+        self.held.get(app)
+    }
+}
+
+/// The one real machine for an actor of whichever app its name is in, serving what its node was started with for that
+/// app. It decides nothing itself: a request of its app's control actor goes to [`control`](crate::control), and every
+/// other request to a [`MoveMachine`].
+#[derive(Debug, Default)]
+pub struct ServedMachine {
+    moves: Option<MoveMachine>,
+    holds: Option<NodeHolds>,
+    /// What this actor's start read of its log came to, if it is its app's control actor.
+    control_read: Option<Result<ReadAnswer, StartFailure>>,
+}
+
+impl ServedMachine {
+    fn moves(&mut self) -> Result<&mut MoveMachine, MachineError> {
+        self.moves
+            .as_mut()
+            .ok_or_else(|| MachineError(String::from("this actor's app has no bundle on this node")))
+    }
+}
+
+impl ActorMachine for ServedMachine {
+    fn serves(&mut self, bundle: Option<&HeldBundle>) {
+        self.holds = bundle.map(HeldBundle::holds);
+        self.moves = bundle.cloned().map(HeldBundle::machine);
+    }
+
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+        if is_control_actor(running) {
+            self.control_read = Some(read_of_its_log(txn)?);
+            return Ok(());
+        }
+        match &mut self.moves {
+            Some(moves) => moves.recovered(running, txn),
+            None => Err(StartFailure::RecoveryFailed),
+        }
+    }
+
+    fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
+        match (self.control_read, &self.moves) {
+            (Some(read), _) => read,
+            (None, Some(moves)) => moves.read_at_start(),
+            (None, None) => Err(StartFailure::RecoveryFailed),
+        }
+    }
+
+    fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        if self.control_read.is_some() {
+            let nothing = NodeHolds::nothing();
+            return run_control(self.holds.as_ref().unwrap_or(&nothing), request, txn);
+        }
+        self.moves()?.handle(request, txn)
+    }
+
+    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        self.moves()?.on_timer(timer, txn)
+    }
+
+    fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
+        self.moves()?.on_give_up(timer, txn)
+    }
+}

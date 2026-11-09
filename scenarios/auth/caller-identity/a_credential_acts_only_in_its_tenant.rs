@@ -5,10 +5,12 @@
 //! a header, its path, its body or a field is refused (L2-L12, nerdsane F-13), and nothing in B changes. One
 //! header that agrees is ignored. More than one `Authorization` header, or tenant headers that disagree, are
 //! refused before any work, on every route. An anonymous caller acts only in the tenant owning the route it
-//! called under, and its header picks nothing (L2-172). A pair bound to one app is refused at another.
+//! called under, and its header picks nothing (L2-172). A pair bound to one app is refused at another. A credential
+//! on a route another tenant owns is refused too, and so is a platform credential that names any tenant, since the
+//! platform acts in none. What arrives with a move is held to it again, whatever the caller verified under before.
 use super::world::{
-    Claims, Issuer, Marks, Stop, Tenant, World, acts_in_tenant, door_of, ended, in_a_world, pair_of, presenting,
-    with_faults, with_header,
+    Claims, Issuer, Marks, Stop, Tenant, World, acts_in_tenant, asked_move, door_of, ended, in_a_world, notes, pair_of,
+    presenting, with_faults, with_header,
 };
 use crate::Ending;
 use temper_ir::kinds::principal::CallerKind;
@@ -122,6 +124,40 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
         CallerRefusal::NoDeclaredRoute,
     )?;
 
+    // A credential on its own tenant's route is that tenant's, and on another's route it is refused.
+    let on_route_of = |tenant: &Tenant| Arrival {
+        route_owner: Some(tenant.id),
+        ..presenting(&token)
+    };
+    acts_in_tenant(&world.verified(door, &on_route_of(&a), "a's person on a's route")?, &a)?;
+    world.refused(
+        door,
+        &on_route_of(&b),
+        "a's person on b's route",
+        CallerRefusal::NamesAnotherTenant,
+    )?;
+
+    // What arrives with a move is read again: a caller verified in a, whose move names b, makes no move.
+    let policy = notes().policy;
+    for (place, arrival) in tries.iter().chain([("a route", on_route_of(&b))].iter()) {
+        let asked = asked_move("Approve", "n", "naming-b", vec![]);
+        match door.move_from(&plain, arrival, asked, &policy) {
+            Err(CallerRefusal::NamesAnotherTenant) => {}
+            other => return Err(format!("a's person's move naming b in {place} got {other:?}").into()),
+        }
+    }
+    if door
+        .move_from(
+            &plain,
+            &on_route_of(&a),
+            asked_move("Approve", "n", "naming-a", vec![]),
+            &policy,
+        )
+        .is_err()
+    {
+        return Err("a's person's move on a's own route was refused".into());
+    }
+
     // A platform credential acts as the platform, in no tenant.
     let platform_issuer = Issuer::drawn(seed, "https://operator.example/", 1);
     world.platform_issuer(&platform_issuer)?;
@@ -129,6 +165,31 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
     let as_platform = world.verified(door, &presenting(&operator), "the operator")?;
     if as_platform.acts_in != ActsIn::Platform || as_platform.principal.kind() != CallerKind::Platform {
         return Err(format!("the operator verified as {as_platform:?}").into());
+    }
+
+    // It acts in no tenant, so one named anywhere is another, even under the operator's own good signature.
+    let naming_tenants = [
+        (
+            "a header",
+            with_header(presenting(&operator), "X-Tenant-Id", &header_of(&a)),
+        ),
+        ("its path, body or a field", naming(presenting(&operator), &a)),
+        (
+            "a route",
+            Arrival {
+                route_owner: Some(a.id),
+                ..presenting(&operator)
+            },
+        ),
+    ];
+    for (place, arrival) in &naming_tenants {
+        let who = format!("the operator naming a tenant in {place}");
+        world.refused(door, arrival, &who, CallerRefusal::NamesAnotherTenant)?;
+        let asked = asked_move("Edit", "n", "operator-naming", vec![]);
+        match door.move_from(&as_platform, arrival, asked, &policy) {
+            Err(CallerRefusal::NamesAnotherTenant) => {}
+            other => return Err(format!("the operator's move naming a tenant in {place} got {other:?}").into()),
+        }
     }
 
     // A pair bound to one app is refused at another, with a typed reason.

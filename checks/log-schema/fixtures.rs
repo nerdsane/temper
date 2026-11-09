@@ -281,6 +281,8 @@ fn fired(machine: &mut MoveMachine, one: &MoveRequest, rows: &mut Rows) -> Resul
         refused: None,
         fired: None,
         caused_by: None,
+        asked_effects: Vec::new(),
+        effect_journal: Vec::new(),
     };
     rows.put(&log_key(armed_at), &arming.to_row()?)?;
     let fire = MoveRequest {
@@ -326,7 +328,7 @@ fn every_row_is_the_log_or_folds_from_it(rows: &Rows, broken: &mut Vec<String>) 
         if log_key(commit.position) != *key || commit.position != u64::try_from(commits.len()).expect("few commits") {
             broken.push(format!("the row {shown} holds the commit at position {}", commit.position));
         }
-        folded.extend(read_models::rows_of(&commit));
+        folded.extend(read_models::rows_of(commit.position));
         commits.push(commit);
     }
     let beyond: BTreeMap<_, _> = rows.rows.iter().filter(|(key, _)| !key.starts_with(LOG_PREFIX)).collect();

@@ -45,6 +45,15 @@ impl Authority {
         Self { grants }
     }
 
+    /// May this caller read the app's whole policy sheet, as one of its owners or as its approver (S-POLICY-08)? A role
+    /// an app happens to call owner gives nothing, since only a grant does.
+    pub fn may_read_sheet(&self, who: &Principal) -> bool {
+        let gives_it = |grant: &HeldGrant| matches!(grant.gives, Grantable::Ownership | Grantable::Approver);
+        self.grants
+            .iter()
+            .any(|grant| grant.holder == *who.id() && gives_it(grant))
+    }
+
     /// The principal as a request holds it: its groups and roles come from these grants and nothing else.
     fn principal(&self, who: &Principal) -> RequestPrincipal {
         let mut groups = Vec::new();
@@ -69,8 +78,10 @@ impl Authority {
     }
 }
 
+/// The person behind a move, as a guard and the library's `acting_for` read it: a person calling for themselves is who
+/// they act for, though the door stores no one for them to act for.
 fn acting_for(who: &Principal) -> ActingFor {
-    who.acting_for()
+    who.person()
         .map_or(ActingFor::NoPerson, |person| ActingFor::Person(person.clone()))
 }
 

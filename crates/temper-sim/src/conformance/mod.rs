@@ -11,7 +11,7 @@ use crate::{
     scenario_name,
 };
 use std::collections::BTreeSet;
-use temper_kernel::MakesMachine;
+use temper_kernel::{MachineError, MakesMachine, Txn};
 use temperd_dst::stream_seed;
 use temperd_execution::GiveUpRecord;
 use temperd_execution::engine::Output as EngineOutput;
@@ -21,8 +21,34 @@ use temperd_ownership::{Activation, Effect, adoption_key};
 use temperd_storage::db::{image_kv, open_image};
 use temperd_storage::names::{image_of, list_prefix, parse_key, seed_actor};
 
-pub use temper_host::node::{Barrier, GiveUp, LeaseState, give_up_key, give_ups};
+pub use temper_host::node::{Barrier, LeaseState};
 pub use temperd_storage::db::Page;
+
+/// A timer's give-up, as the runtime recorded it where a later holder can read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GiveUp {
+    pub timer: String,
+    /// How many runs of the timer failed.
+    pub attempts: u32,
+}
+
+/// Each give-up the actor's own rows hold, for the machine to read in a transaction. It commits a
+/// give-up's outcome, and deletes the row with [`give_up_key`] in that commit.
+pub fn give_ups(txn: &mut impl Txn) -> Result<Vec<GiveUp>, MachineError> {
+    let rows = txn.list(temperd_execution::GAVE_UP_PREFIX, b"", usize::MAX)?;
+    let records = rows.iter().filter_map(|(key, value)| GiveUpRecord::parse(key, value));
+    Ok(records
+        .map(|record| GiveUp {
+            timer: record.timer,
+            attempts: record.attempts,
+        })
+        .collect())
+}
+/// The row that holds this timer's give-up.
+#[must_use]
+pub fn give_up_key(timer: &str) -> Vec<u8> {
+    [temperd_execution::GAVE_UP_PREFIX, timer.as_bytes()].concat()
+}
 
 /// Conditions the kit asks for that a run turns on and the seed's schedule then lands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

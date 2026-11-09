@@ -16,6 +16,12 @@ scenario=platform_names_stay_out_of_tenant_reach seed=1 commit=44ff1984ed89d2cc3
 scenario=kinds_come_from_the_binding_alone seed=1 commit=44ff1984ed89d2cc3c3a4a82b0e2b2522ebc78c2 assertion=bind_issuer on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "this move takes other inputs" }, read: [] }
 scenario=policy_sees_the_kind seed=1 commit=44ff1984ed89d2cc3c3a4a82b0e2b2522ebc78c2 assertion=bind_issuer on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "this move takes other inputs" }, read: [] }
 
+## Red again, for a verifier that ships
+
+`platform_names_stay_out_of_tenant_reach` gave its bundle's route a verifier named `hmac_sha256`. The loader has refused any verifier but `hmac` since cea8a587, so the scenario stopped at its first admission and asked nothing about platform names. Its one word changed, and it ran with the loader's refusal of a platform name unfinished.
+
+scenario=platform_names_stay_out_of_tenant_reach seed=1 commit=6d0d61554f00b6b9ebe35f4aeb041a68e87d726f assertion=an action named GenerateCedarPolicy should have been refused for naming the platform, and got Ok(())
+
 ## What the door's shape asks
 
 A scenario moves bytes and no more. `CallerDoor::begin` and `CallerDoor::heard` say what to ask of which log, so which logs are read, in what order and by what actions is the builder's. A reply that never came reaches `heard` as `None`. `PendingAsk` stays `Clone`, and `Verification`, `Verifying` and `VerifiedCaller` stay `PartialEq`. A credential is a compact ES256 JWS, with its `kid` in the header, `iss`, `aud`, `sub` and `exp` in seconds, and optional `client_id` and `agent_kind`. A binding's keys are hex `x` and `y`, as `scenarios/tenant/platform-logs-and-apps/script.rs` writes them, and that file's six-input bind still has to work.
@@ -50,3 +56,25 @@ scenario=policy_sees_the_kind seed=1 commit=e4cd92381dc6c2f55c0db2b7391786a8f2f6
 `platform_names_stay_out_of_tenant_reach` named a route's verifier `hmac_sha256`, and `SHIPPED_VERIFIERS` lists only `hmac`, so the loader refused the bundle it must admit. It now names `hmac`. Editing a scenario needs a new red, so the commit named below took out the refusal of a bundle that names the platform, and the scenario failed on its own assertion. The commit after this line puts the code back byte for byte.
 
 scenario=platform_names_stay_out_of_tenant_reach seed=0 commit=f31ef6bdf38cab301895718f9d97637412760852 assertion=an action named GenerateCedarPolicy should have been refused for naming the platform, and got Ok(())
+## Red again, for what the audit found no scenario held
+
+An audit of the green tree found code these scenarios never held: removing it, or breaking it, left all thirteen green, and the door's steps never ran while a fault was on. So each was added to, `world.rs` with them, and `the_door_holds_under_faults` is new. What was added: the platform issuer's forged, expired and tenant-naming credentials; a credential on another tenant's route; what is no credential at all, on a declared route too and past `PRESENTED_BYTES`; another algorithm over the binding's own key; a deleted tenant's credential; the named-tenant check again in `move_from`; a tenant's pair of the platform's issuer; a pair bound to one app that tries to make or change one; one issuer and subject in two tenants and under two root keys; the sealed subject, by its hex in every row and by opening only under that person's key; an id erased before its first write; a blank issuer on the first-start record; complete inputs for what only the platform writes, each refused as `NotAllowed`; and arming the notes' timer in the workload, with the last arming fired once the faults are over.
+
+The door is on main, so nothing but `subject_in` was missing from the code. To see each scenario as it now stands fail with the door missing, commit dabef74c took `CallerDoor::begin` back to unbuilt, and it comes to unavailable for every request. The commit after this one takes that back. Each failed at its first verification, so a red here shows the door missing and does not reach what was added. On the door as it is on main, the scenarios ran on seeds 1, 2 and 3 after this red: thirteen passed, and `principal_ids_are_opaque` failed on `subject_in`.
+
+scenario=two_principals_forge_nothing seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a574c assertion=ann should have verified, and got Unavailable
+scenario=a_follow_on_acts_as_its_cause_stored seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a574c assertion=ann should have verified, and got Unavailable
+scenario=principal_ids_are_opaque seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a574c assertion=ann should have verified, and got Unavailable
+scenario=an_erased_person_comes_back_new seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a574c assertion=ann should have verified, and got Unavailable
+scenario=a_credential_acts_only_in_its_tenant seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a574c assertion=a's person should have verified, and got Unavailable
+scenario=verification_answers_three_ways seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a574c assertion=ann should have verified, and got Unavailable
+scenario=marks_say_what_a_binding_yields seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a574c assertion=ann should have verified, and got Unavailable
+scenario=only_a_managing_binding_lets_an_agent_touch_an_app seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a574c assertion=ann should have verified, and got Unavailable
+scenario=key_sets_are_checked_where_they_enter seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a574c assertion=ann should have verified, and got Unavailable
+scenario=a_pair_is_bound_in_one_tenant seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a574c assertion=ann should have verified, and got Unavailable
+scenario=platform_names_stay_out_of_tenant_reach seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a574c assertion=ann should have verified, and got Unavailable
+scenario=kinds_come_from_the_binding_alone seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a574c assertion=a subject with a service prefix should have verified, and got Unavailable
+scenario=policy_sees_the_kind seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a574c assertion=ann should have verified, and got Unavailable
+scenario=the_door_holds_under_faults seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a574c assertion=ann should have verified, and got Unavailable
+
+`CallerDoor::subject_in` is the one thing still to build: given a tenant, a person's id and the text of an identity record's `sealed_subject`, the subject it opens to under that person's key, and `None` under anyone else's. It is there unbuilt, answering `None`.

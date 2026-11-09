@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 # Each app is one bundle, read by one loader. From the resolved crate graph: only the checking crate calls the
-# skin, nothing a node serves from links either, and among the checking crate's own files one calls it. Through
+# skin, nothing a node serves from links either, and among the checking crate's own files one calls it, once. Through
 # the real loader on fixture bundles: one spec and exactly the modules it names loads, and a second rules file, a
 # second spec, CSDL, TOML, Cedar, a missing module and an unnamed module are each refused for their reason, as
-# are a template from outside the bundle and one pasted with no prefix, whose names take the app's own.
+# are a template from outside the bundle and one pasted with no prefix, whose names take the app's own. And through
+# admission's own verdict: what only the loader's rules or its check of the IR refuse stops at the loader's step, so
+# admission reads a bundle through the whole loader and not around it.
+#
+# It prints what is not yet: serve decoding stored IR with the IR crate's one decoder, which waits on S-IR-03's
+# encoder of the whole `App`.
 # covers = ["S-IR-01"]
 # route = "structure"
 set -euo pipefail
@@ -15,8 +20,9 @@ mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
 # Exit 1 means a promise is broken, so a build that fails has to say something else.
 rustc --edition 2024 -o "$built/graph" checks/quint-skin/one_loader_graph.rs || exit 2
 "$built/graph"
-CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-check -p temper-quint -p temper-ir || exit 2
+CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-admission -p temper-check -p temper-quint -p temper-ir || exit 2
 rustc --edition 2024 -o "$built/fixtures" -L "dependency=$built/target/debug/deps" \
+    --extern "temper_admission=$built/target/debug/libtemper_admission.rlib" \
     --extern "temper_check=$built/target/debug/libtemper_check.rlib" \
     --extern "temper_quint=$built/target/debug/libtemper_quint.rlib" \
     --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \

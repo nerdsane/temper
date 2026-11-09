@@ -15,20 +15,24 @@ extern crate alloc;
 pub mod admitted;
 pub mod caller;
 pub mod commit;
+pub mod control;
 pub mod dedup;
 pub mod deploy;
+pub mod effects;
 pub mod journal;
 pub mod keys;
 pub mod log;
+pub mod module_call;
 pub mod outcome;
 pub mod outside;
 pub mod platform;
 pub mod policy;
-mod presented;
+mod presentation;
 pub mod read;
 pub mod read_models;
 pub mod scope;
 pub mod seal;
+pub mod served;
 pub mod start;
 
 use alloc::{string::String, vec::Vec};
@@ -96,6 +100,9 @@ pub trait ActorMachine {
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         running.map(drop).map_err(MachineError::from)
     }
+    /// Told, before it starts, what its node was started with for this actor's app, if anything. Most machines were
+    /// made knowing what they serve, and have no use for it.
+    fn serves(&mut self, _bundle: Option<&served::HeldBundle>) {}
     /// Runs before this holder serves anything, with what a restore gave it.
     fn start(&mut self, _txn: &mut impl Txn) -> Result<(), MachineError> {
         Ok(())

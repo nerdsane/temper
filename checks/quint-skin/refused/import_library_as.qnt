@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  import temper as lib from "./temper" // here
+  import temper as lib from "./temper" // here 3
 }
 
 module app {
