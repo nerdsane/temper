@@ -74,7 +74,7 @@ fn constant_of(stem: &str) -> Result<String, String> {
 }
 
 /// Each `.wat` here, in order of name, as the hex of what it compiles to: the file a simulator's scenarios read, which can
-/// take no compiler and no file. `checks/49-module-fixtures` holds it to what this prints.
+/// take no compiler and no file. `checks/49-module-load` holds it to what this prints.
 fn fixtures(directory: &str) -> Result<(), String> {
     let mut files = Vec::new();
     for entry in fs::read_dir(directory).map_err(|error| format!("{directory}: {error}"))? {
@@ -88,7 +88,7 @@ fn fixtures(directory: &str) -> Result<(), String> {
         "//! What each `.wat` in this directory compiles to, as hex. Written by `temper-module-compile fixtures`, and"
     );
     println!(
-        "//! `checks/49-module-fixtures` fails if it is not what that writes. A scenario takes no compiler, since nothing"
+        "//! `checks/49-module-load` fails if it is not what that writes. A scenario takes no compiler, since nothing"
     );
     println!("//! in the root workspace links one, and reads no file.");
     for path in files {
