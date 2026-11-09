@@ -5160,7 +5160,7 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
             "a field that keeps a text form and holds text",
             "KeepsTextForm(\"total\")",
             "KeepsTextForm(\"code\")",
-            Kind::Record,
+            Kind::Door,
             Problem::TextFormOnNoNumber(name("code")),
         ),
         (
