@@ -12,8 +12,10 @@ use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
+use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::expr::{CalendarPart, Expr};
 use temper_ir::kinds::principal::{Cause, Principal};
+use temper_ir::kinds::record::Stamp;
 use temper_ir::limits::{Below, DepthLeft, RECURSION};
 use temper_ir::schema::{CheckedInput, InputSchema, ServerValues};
 use temper_ir::sorted::SortedMap;
@@ -120,6 +122,80 @@ impl ActorRecords {
             rows.insert(id_value(record, id), Value::Record(fields.into_iter().collect()));
         }
         self
+    }
+
+    /// This stored record as this converter maps it (S-EVOLVE-03): each field the converter names from what the
+    /// record holds, the rest as they are, and updated at this time. It changes nothing here.
+    pub fn converted(
+        &self,
+        app: &App,
+        converter: &Converter,
+        id: &OpaqueId,
+        (now, principal): (&Time, &Principal),
+    ) -> Result<Value, StepError> {
+        let record = &converter.record;
+        let Some(fields) = self.record(record, id) else {
+            return Err(StepError::NoRecordHere);
+        };
+        let server = ServerValues {
+            principal: principal.clone(),
+            commit_time: now.clone(),
+            stored_bytes: None,
+        };
+        let no_keys = InputSchema { keys: Vec::new() };
+        let input = no_keys
+            .check_request(&[], &server)
+            .map_err(|_| StepError::NoRecordHere)?;
+        let mut side = OnValues::new(MoveFacts {
+            input: &input,
+            now,
+            principal,
+            cause: Cause::Request,
+        });
+        let this = Value::Record(
+            fields
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+        );
+        let tables = self.tables_for_group(app, record);
+        let own = id_value(record, id);
+        let frame = Frame::over(app, &tables).reading_this(&this, &own);
+        let mut next = fields.clone();
+        for (field, value) in converter.fields.iter() {
+            next.insert(
+                field.clone(),
+                evaluate(&mut side, value, &frame, DepthLeft::of(RECURSION))?,
+            );
+        }
+        let time = side.now()?;
+        side.stamped(&Value::Record(next.into_iter().collect()), Stamp::Updated, &time)
+    }
+
+    /// What this version's converters make of these records, as one move, the only other thing that makes a [`Moved`]: it
+    /// writes each of them as its converter maps it and leaves nothing for later (S-EVOLVE-03). It passes through the door
+    /// as any move does, and what lets it through there is the converter, not a statement (S-AUTH-04).
+    pub fn conversion_of(
+        &self,
+        app: &App,
+        conversions: &[(&Converter, &OpaqueId)],
+        at: (&Time, &Principal),
+    ) -> Result<Moved, StepError> {
+        let mut next = self.clone();
+        let mut written = Vec::new();
+        for (converter, id) in conversions {
+            let Value::Record(fields) = self.converted(app, converter, id, at)? else {
+                return Err(StepError::NoRecordHere);
+            };
+            let fields = fields.iter().map(|(name, value)| (name.clone(), value.clone()));
+            next = next.with_stored(&converter.record, id, fields.collect());
+            written.push((converter.record.clone(), id_value(&converter.record, id)));
+        }
+        Ok(Moved {
+            next,
+            written,
+            follow_ons: Vec::new(),
+        })
     }
 
     /// These records without this one, whether or not it is here: what a first move of it would find if it weren't.
