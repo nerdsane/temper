@@ -152,7 +152,25 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** 855f8714, which moved that seed's schedule onto it.
 - **Wrong:** a connection that couldn't finish closing on a full disk left its `-shm` behind, keyed by path. Every database later restored under that name on that node read it and failed with a disk I/O error, so the actor could not load there again. A real disk removes `-shm` with the directory.
 - **Where:** the simulator, in the simulated disk.
-- **Fixed:** ec833cf7.
+- **Fixed:** ec833cf7. Its regression scenario is `holder_serves_again_once_its_disk_has_room`, which fails on any seed at e681db7e, before the fix.
+
+## 18. The assertion library credited a repeat with a write that a lost tail had named
+
+- **Scenario:** a scratch run of 16 clients over 16 of commit-core's orders, seed 1, which retried under the same key, at 9a9b5fbd on `scratch/load-measure`. Not on main: it was the experiment that led to the driver. No scenario on main can reach it, since none sent one body twice until the driver.
+- **Found at:** 9a9b5fbd.
+- **Wrong:** `a_restore_holds_every_answered_write` said `o10 restored at epoch 30 without write commit/00000000000000000007, answered in epoch 26`, and no caller was told of that commit. A write is named by its position, and `made_for` kept what each request had ever made, across epochs. A lost tail had held `Hold/c6-126` at position 7, and in epoch 26 `AddLines/c2-124` filled that position with a commit no caller heard of. When a repeat of `Hold/c6-126` was refused and its reply was let go, the library credited it with position 7, as if that commit's receipt had gone out. The event trace shows the restore held every position really answered.
+- **Where:** the simulator, in the assertion library.
+- **Fixed:** b342050b. What the newest holder's restore holds is what is left of what requests made, so `made_for` forgets the rest. A write a caller was really told of stays owed: the property judges the restore before anything is forgotten, and `checks/45-assertion-backends` still breaks it on its planted runs.
+
+## 19. The assertion library credited one reply with another run's write of the same request
+
+- **Scenario:** at 5229417a, `commit_holds_the_whole_move` seed 165, `kernel_commit_is_one_append_as_the_platform` seed 64 and `a_delivery_fires_only_a_live_due_arming` seed 152.
+- **Found at:** 5229417a. Earlier gates may have met it too: a repeat that commits twice reaches this, and the seeds move.
+- **Wrong:** `a_restore_holds_every_answered_write` said a restore had lost a write no caller was told of: `h2 restored at epoch 2 without write commit/00000000000000000002, answered in epoch 1`, `k1 restored at epoch 3 without write commit/00000000000000000004, answered in epoch 1` and `faulted-ticket restored at epoch 3 without write commit/00000000000000000007, answered in epoch 2`. The library keeps what a reply lets go by actor and request body, in `ended` and `let_go`. A frame that arrives twice runs one body twice, each run commits at this commit, and the reply to one run is credited with both runs' writes. The other run's commit can still be unstored when a crash takes it.
+- **Where:** the simulator, in the assertion library.
+- **Shown:** with a print of `let_go` at each reply, h2's reply `Applied { position: 1 }` is credited with commits 1 and 2, k1's `Applied { position: 2 }` with commits 2 and 4, and faulted-ticket's `Applied { position: 6 }` with commits 6 and 7. In those three runs no caller was told positions 2, 4 or 7. With ec833cf7, finding 17's fix, added at 5229417a, all three fail with the same trace, so that disk bug isn't the cause. With the `made_for` changes of finding 18 (b342050b, 918c5666) added at 5229417a, all three still fail, because the property judges a restore before it forgets anything.
+- **Not shown:** why the three seeds pass at main's tip. S-COMMIT-03's dedup, which landed after 5229417a, should stop a repeat from committing again, and a move's second run then writes nothing, but the schedules moved too. No one has run these three seeds at 5229417a with dedup alone added.
+- **Fixed:** open. `ended` and `let_go` still pool by request body at main's tip, so from reading the code, a request whose runs commit more than once can still be credited this way, such as a repeat that commits again after a restore has lost its first commit. That hasn't been run, and no scenario on main is known to reach it now.
 
 # Not sorted
 
