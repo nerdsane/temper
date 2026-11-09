@@ -112,9 +112,9 @@ impl<A: Actor> Cluster<A> {
     }
 }
 
-/// FNV-1a over the text `{:?}` shows, folded as it goes. Rows are read on every commit, and printing
-/// them into a string, a byte at a time, is most of what a sweep of crash points costs. The rows are
-/// spelled out here for that, and they hash to what `format!("{rows:?}")` would.
+/// FNV-1a, folded as it goes. Rows are read on every commit, and printing them into a string, a byte
+/// at a time, is most of what a sweep of crash points costs. Each list and each value says its length
+/// first, so two different lists of rows are two different inputs, as their printed text would be.
 struct ShownDigest(u64);
 
 impl ShownDigest {
@@ -126,37 +126,19 @@ impl ShownDigest {
             self.byte(*byte);
         }
     }
-    /// `[1, 22, 255]`
-    fn bytes(&mut self, bytes: &[u8]) {
-        self.byte(b'[');
-        for (at, value) in bytes.iter().enumerate() {
-            if at != 0 {
-                self.text(b", ");
-            }
-            if *value >= 100 {
-                self.byte(b'0' + value / 100);
-            }
-            if *value >= 10 {
-                self.byte(b'0' + value / 10 % 10);
-            }
-            self.byte(b'0' + value % 10);
-        }
-        self.byte(b']');
+    fn length(&mut self, length: usize) {
+        self.text(&(length as u64).to_le_bytes());
     }
-    /// `[([1], [2]), ([3], [4])]`
+    fn bytes(&mut self, bytes: &[u8]) {
+        self.length(bytes.len());
+        self.text(bytes);
+    }
     fn rows(&mut self, rows: &[(Vec<u8>, Vec<u8>)]) {
-        self.byte(b'[');
-        for (at, (key, value)) in rows.iter().enumerate() {
-            if at != 0 {
-                self.text(b", ");
-            }
-            self.byte(b'(');
+        self.length(rows.len());
+        for (key, value) in rows {
             self.bytes(key);
-            self.text(b", ");
             self.bytes(value);
-            self.byte(b')');
         }
-        self.byte(b']');
     }
 }
 
