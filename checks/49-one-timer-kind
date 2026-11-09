@@ -10,8 +10,9 @@
 # makes it; a refused move touches nothing; and a machine keeps nothing of a timer between runs, so a new one does
 # exactly what an old one would.
 #
-# Not yet: the machine's own wake-ups behind pending work. No pending work exists in the machine yet, so
-# nothing sets one, and the unit that adds the first adds it here.
+# A machine's own wake-up behind pending work is one line of the machine's file too, and only a claim has one so
+# far (S-COMMIT-04): it decides nothing and adds no row. Not yet: the wake-ups of any other pending work, and the
+# unit that adds the next adds it here.
 #
 # Exit 1 means a rule is broken, and anything else that stops this is no finding, and exits 2.
 # covers = ["S-WORK-01"]
@@ -38,4 +39,4 @@ if ! compile pins --emit=metadata --crate-type=lib checks/one-timer-kind/must-co
 fi
 compile fixtures checks/one-timer-kind/fixtures.rs || exit 2
 "$built/fixtures" || exit
-echo "one-timer-kind: not yet: the machine's own wake-ups, until the first pending work"
+echo "one-timer-kind: not yet: the wake-ups of pending work other than a claim's"

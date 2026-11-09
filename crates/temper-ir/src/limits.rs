@@ -458,6 +458,16 @@ pub const MOVE_ATTEMPTS: Limit<Count> = Limit::new(
     Reason::Spec("S-COMMIT-04: a busy record's move ends in a 503 its caller retries, and no task runs for good"),
 );
 
+/// How long a claim waits before its holder actor asks its claiming actor whether it can still commit, and then how
+/// long between asks. A task has this long to finish, and one cut short only runs again.
+pub const CLAIM_CHECK_AFTER: Limit<Milliseconds> = Limit::new(
+    "time from a claim to its holder asking about it",
+    Milliseconds(60_000),
+    Reason::Spec(
+        "S-COMMIT-04: a claim is released once its move can no longer commit, and a move's task ends well before this",
+    ),
+);
+
 /// How long a caller's idempotency key may be. A longer one is refused like a missing one (S-COMMIT-03).
 pub const IDEMPOTENCY_KEY: Limit<Bytes> = Limit::new(
     "a caller's idempotency key",

@@ -28,8 +28,11 @@
 //! A caller's write is answered from the dedup index the same fold gives, before anything reads the move, so a
 //! repeat of a committed write gets its first receipt (S-COMMIT-03, see [`dedup`](crate::dedup)).
 //!
-//! What other units build on this: a read asks no policy yet (S-READ-01), a commit holds no claim yet
-//! (S-COMMIT-04), nothing delivers a follow-on yet (S-WORK-05), of the follow-ons only a timer's fire reaches
+//! A move that gives a value of a declared unique key commits only while holding its claim (S-COMMIT-04, see
+//! [`claims`](crate::claims)), and a registry actor is this same machine.
+//!
+//! What other units build on this: a read asks no policy yet (S-READ-01), nothing delivers a follow-on yet
+//! (S-WORK-05), of the follow-ons only a timer's fire reaches
 //! the machine from the host, and a refused kernel move takes no declared path, is charged no budget and keeps
 //! no count (S-WORK-09).
 
@@ -45,12 +48,15 @@ use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::{IDEMPOTENCY_KEY, TIMER_DELIVERY_RETRIES};
+use temper_ir::limits::{CLAIM_CHECK_AFTER, IDEMPOTENCY_KEY, TIMER_DELIVERY_RETRIES};
 use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
-use crate::claims::{ClaimRequest, GrantedMove, commit_with_grants, decide_claim};
+use crate::claims::{
+    ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
+    GrantedMove, KeyChanges, actor_of_record, claim_commit_key, claim_id, key_changes, names_a_registry,
+};
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::log::{
     LOG_PREFIX, Reader, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
@@ -247,6 +253,8 @@ pub enum KernelCause {
     /// A `GiveUp` commit: the host gave up on the timer armed at this position of this actor's log, and this
     /// consumes that arming (S-WORK-03).
     GiveUp { arming: u64 },
+    /// A commit about a claim (S-COMMIT-04): its key names the claim, and its facts say what became of it.
+    Claim,
 }
 
 /*@ } @*/
@@ -266,6 +274,7 @@ impl KernelCause {
                 out.push(b'g');
                 arming.encode(out);
             }
+            Self::Claim => out.push(b'c'),
         }
     }
 
@@ -280,6 +289,7 @@ impl KernelCause {
             b'g' => Ok(Self::GiveUp {
                 arming: reader.number()?,
             }),
+            b'c' => Ok(Self::Claim),
             _ => Err(InputError::Malformed {
                 reading: "why the kernel made a commit",
             }),
@@ -331,6 +341,8 @@ pub struct Slot(pub Vec<u8>);
 pub struct NeededClaim {
     pub claim: ClaimId,
     pub holder: String,
+    /// The unique key it is a value of, which a conflict names.
+    pub key: Name,
     pub slot: Slot,
 }
 
@@ -455,6 +467,7 @@ impl RefusedFor {
                 for one in claims {
                     put_text(&one.claim.0, out);
                     put_text(&one.holder, out);
+                    put_text(one.key.as_str(), out);
                     put_bytes(&one.slot.0, out);
                 }
                 return;
@@ -515,6 +528,7 @@ impl RefusedFor {
                     claims.push(NeededClaim {
                         claim: ClaimId(reader.text()?),
                         holder: reader.text()?,
+                        key: reader.name()?,
                         slot: Slot(reader.bytes()?),
                     });
                 }
@@ -743,6 +757,8 @@ pub struct CommitRecord {
     pub fired: Option<Name>,
     /// The position in this log of the commit that armed this move, for work a commit armed (S-COMMIT-05).
     pub caused_by: Option<u64>,
+    /// What it says of claims (S-COMMIT-04).
+    pub claims: Vec<ClaimFact>,
 }
 
 /*@ } @*/
@@ -847,6 +863,10 @@ impl CommitRecord {
             None => out.push(0),
         }
         put_position(self.caused_by, &mut out);
+        put_count(self.claims.len(), &mut out);
+        for fact in &self.claims {
+            fact.put(&mut out);
+        }
         Ok(out)
     }
 
@@ -899,6 +919,10 @@ impl CommitRecord {
         };
         let fired = if reader.present()? { Some(reader.name()?) } else { None };
         let caused_by = read_position(&mut reader)?;
+        let mut claims = Vec::new();
+        for _ in 0..reader.number()? {
+            claims.push(ClaimFact::read(&mut reader)?);
+        }
         reader.finished()?;
         Ok(Self {
             position,
@@ -919,6 +943,7 @@ impl CommitRecord {
             refused,
             fired,
             caused_by,
+            claims,
         })
     }
 }
@@ -1039,6 +1064,8 @@ struct LogSoFar {
     seen: BTreeMap<CommitKey, DedupEntry>,
     /// The position of the last commit that wrote each record, which an If-Match reads (S-READ-03).
     wrote: BTreeMap<(Name, OpaqueId), u64>,
+    /// What its commits say of claims (S-COMMIT-04).
+    claims: ClaimsSoFar,
 }
 
 /// A timer a commit left armed.
@@ -1101,6 +1128,7 @@ impl LogSoFar {
                 log.wrote
                     .insert((written.record.clone(), written.id.clone()), commit.position);
             }
+            log.claims.fold(&commit.claims);
             log.seen.insert(commit.key.clone(), DedupEntry::of(&commit)?);
             log.last_time = Some(commit.commit_time);
         }
@@ -1223,6 +1251,7 @@ struct Stored {
     fired: Option<Name>,
     caused_by: Option<u64>,
     next_due: Option<Time>,
+    claims: Vec<ClaimFact>,
 }
 
 /// What a commit keeps of who asked, and of what it ran under.
@@ -1254,6 +1283,7 @@ impl Stored {
             fired: None,
             caused_by: None,
             next_due,
+            claims: Vec::new(),
         }
     }
 
@@ -1320,6 +1350,7 @@ impl CommitRecord {
             refused: stored.refused,
             fired: stored.fired,
             caused_by: stored.caused_by,
+            claims: stored.claims,
         }
     }
 }
@@ -1335,6 +1366,18 @@ fn fire_retries() -> u32 {
 /// armings share it and no retry works it out again.
 fn fire_key(armed_at: u64, timer: &Name) -> String {
     format!("fire/{armed_at}/{}", timer.as_str())
+}
+
+/// What a claim's own messages carry as their id: nothing reads it, and their bodies say what they are.
+const CLAIM_MESSAGE: u64 = 0;
+
+/// Sets one claim's wake-up, a machine's own and in no commit's follow-ons: it decides nothing, and nothing about a
+/// claim rests on when it runs, as the model's `AskCheck` adds no record (S-COMMIT-04).
+fn wake_to_ask(wake: &ClaimWake, txn: &mut impl Txn) -> Result<(), MachineError> {
+    let name = wake.name();
+    let deadline_ms = txn.now().saturating_add(CLAIM_CHECK_AFTER.value().0);
+    let payload = wake.to_bytes();
+    txn.set_timer(&name, deadline_ms, &payload, fire_retries())
 }
 
 /// What a machine runs its moves under: the bundle the app's pointer names, and the position of the
@@ -1391,6 +1434,24 @@ impl<T: MoveTable> MakesMachine for MachineFrom<T> {
         let mut machine = MoveMachine::new(T::table(), T::serving());
         machine.watch = T::watch();
         machine
+    }
+}
+
+/// How a move comes to run: what caused it, the arming it spends if it is a fire, and the grants its task holds.
+#[derive(Clone, Copy)]
+struct Running<'a> {
+    cause: Cause,
+    fired: Option<&'a Name>,
+    grants: &'a [ClaimId],
+}
+
+impl Running<'_> {
+    const fn of(cause: Cause) -> Self {
+        Self {
+            cause,
+            fired: None,
+            grants: &[],
+        }
     }
 }
 
@@ -1473,22 +1534,23 @@ impl MoveMachine {
     ) -> Result<MoveReply, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let (reply, _) = if cause == Cause::Request {
-            self.run_write(log.next_position, log, request, None, txn)?
+            self.run_write(log.next_position, log, request, (None, &[]), txn)?
         } else {
-            self.commit_move(log.next_position, log, request, cause, None, txn)?
+            self.commit_move(log.next_position, log, request, Running::of(cause), txn)?
         };
         Ok(reply)
     }
 
     /// A caller's write. A write with no key is refused, then a repeat of a committed key is answered from its
     /// entry, before anything reads the move, its If-Match or the bundle now serving (S-COMMIT-03), and only then
-    /// does the write run. Comes back with its reply and the last position of the log it was decided on.
+    /// does the write run, with what the caller's If-Match says and the grants its task holds. Comes back with its
+    /// reply and the last position of the log it was decided on.
     fn run_write(
         &mut self,
         position: u64,
         log: LogSoFar,
         request: &MoveRequest,
-        if_match: Option<u64>,
+        (if_match, grants): (Option<u64>, &[ClaimId]),
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
         let decided_on = log.last_position();
@@ -1496,6 +1558,9 @@ impl MoveMachine {
         let bytes = u64::try_from(request.key.len()).unwrap_or(u64::MAX);
         if request.key.is_empty() || bytes > IDEMPOTENCY_KEY.value().0 {
             return refused(RefusedFor::NoKey);
+        }
+        if names_a_registry(&request.record) {
+            return refused(RefusedFor::NoSuchRecord);
         }
         let now = log.commit_time(txn.now());
         let key = request.commit_key(CommitCause::Move(Cause::Request));
@@ -1512,7 +1577,41 @@ impl MoveMachine {
                 return refused(RefusedFor::RecordMoved);
             }
         }
-        self.commit_move(position, log, request, Cause::Request, None, txn)
+        let running = Running {
+            grants,
+            ..Running::of(Cause::Request)
+        };
+        self.commit_move(position, log, request, running, txn)
+    }
+
+    /// The claims a move that gives these values needs at this epoch and position, each named by what its id is a
+    /// digest of, so a task holding them can commit only as this very move at this very place (S-COMMIT-04).
+    fn claims_needed(&self, request: &MoveRequest, keys: &KeyChanges, epoch: u64, position: u64) -> Vec<NeededClaim> {
+        let record = self
+            .table
+            .app()
+            .action(&request.action)
+            .map(|declared| &declared.record);
+        let claiming = record.map_or_else(
+            || request.record.clone(),
+            |record| actor_of_record(self.table.app(), record, &request.record),
+        );
+        keys.gives
+            .iter()
+            .map(|given| NeededClaim {
+                claim: claim_id(ClaimParts {
+                    claiming: claiming.as_str(),
+                    key: &request.key,
+                    holder: &given.holder,
+                    slot: &given.slot,
+                    epoch,
+                    position,
+                }),
+                holder: given.holder.clone(),
+                key: given.key.clone(),
+                slot: given.slot.clone(),
+            })
+            .collect()
     }
 
     /// One move as one append on this log, at the position after it, and if it is a timer's fire, that timer's
@@ -1524,10 +1623,10 @@ impl MoveMachine {
         position: u64,
         mut log: LogSoFar,
         request: &MoveRequest,
-        cause: Cause,
-        fired: Option<&Name>,
+        running: Running<'_>,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
+        let Running { cause, fired, grants } = running;
         let decided_on = log.last_position();
         let armed = log.spend_arming(fired);
         let caused_by = armed.as_ref().map(|armed| armed.armed_at);
@@ -1540,15 +1639,40 @@ impl MoveMachine {
             Err(reason) if cause == Cause::Request => return Ok((MoveReply::Refused { reason }, decided_on)),
             Err(reason) => stored.refused = Some(reason),
             Ok(moved) => {
+                let written = written_records(&moved)?;
+                let keys = key_changes(self.table.app(), &log.records, &written)?;
+                let claims = self.claims_needed(request, &keys, txn.epoch(), position);
+                let unheld = if let Some((key, by)) = keys.twice {
+                    Some(RefusedFor::KeyHeld { key, by: Some(by) })
+                } else if claims.iter().all(|one| log.claims.may_carry(grants, &one.claim)) {
+                    None
+                } else {
+                    Some(RefusedFor::NeedsClaims {
+                        epoch: txn.epoch(),
+                        position,
+                        claims: claims.clone(),
+                    })
+                };
+                if let Some(reason) = unheld {
+                    // It writes nothing, and nothing has touched the seam. A kernel move has no task to claim for
+                    // it, so it journals why, like any refused kernel move.
+                    if cause == Cause::Request {
+                        return Ok((MoveReply::Refused { reason }, decided_on));
+                    }
+                    stored.refused = Some(reason);
+                    let reply =
+                        Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
+                    return Ok((reply, decided_on));
+                }
                 let changes = timer_changes(moved.follow_ons())
                     .map_err(|_| MachineError(format!("{} arms a timer no seam takes", request.action.as_str())))?;
                 // A record's id names its actor, so this tells apart what two actors' commits leave.
                 let sender = request.record.as_str();
                 let steps = (0_u64..).zip(moved.follow_ons());
-                let keys: Vec<CommitKey> = steps
+                let follow_on_keys: Vec<CommitKey> = steps
                     .map(|(step, _)| follow_on_key(sender, &stored.key, position, step))
                     .collect();
-                log.follow_timers(&changes, moved.follow_ons(), position, &keys)?;
+                log.follow_timers(&changes, moved.follow_ons(), position, &follow_on_keys)?;
                 for change in &changes {
                     match change {
                         TimerChange::Set {
@@ -1563,8 +1687,11 @@ impl MoveMachine {
                         TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,
                     }
                 }
-                let written = written_records(&moved)?;
-                stored.follow_on_keys = keys;
+                stored.follow_on_keys = follow_on_keys;
+                stored.claims = claims
+                    .into_iter()
+                    .map(|one| ClaimFact::Carried { claim: one.claim })
+                    .collect();
                 stored.holding_move(moved, written, log.next_due());
             }
         }
@@ -1632,6 +1759,96 @@ impl MoveMachine {
         }
         let stored = Stored::at(key, commit_time, log.next_due());
         Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)
+    }
+
+    /// One commit about a claim, as the platform, under a digest of what it makes and the claim.
+    fn commit_claim_fact(
+        &self,
+        log: &LogSoFar,
+        (making, claim): (u8, &ClaimId),
+        fact: ClaimFact,
+        txn: &mut impl Txn,
+    ) -> Result<(), MachineError> {
+        let request = kernel_request(Vec::new())?;
+        let key = claim_commit_key(making, claim);
+        let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
+        stored.claims.push(fact);
+        let cause = CommitCause::Kernel(KernelCause::Claim);
+        Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)?;
+        Ok(())
+    }
+
+    /// `GrantClaim`: a holder actor decides a claim on a slot. One that takes its slot commits, and sets the
+    /// wake-up that puts it to its claiming actor if it waits.
+    fn decide_claim(&self, asked: &ClaimRequest, txn: &mut impl Txn) -> Result<ClaimAnswer, MachineError> {
+        let log = LogSoFar::read(self.table.app(), txn)?;
+        match log.claims.decide(asked) {
+            ClaimDecision::Answer(answer) => Ok(answer),
+            ClaimDecision::Take => {
+                let claim = &asked.claim;
+                let fact = ClaimFact::Claimed {
+                    claim: claim.clone(),
+                    claiming: asked.claiming.clone(),
+                    slot: asked.slot.clone(),
+                };
+                self.commit_claim_fact(&log, (b'c', claim), fact, txn)?;
+                let wake = ClaimWake {
+                    claim: claim.clone(),
+                    holder: asked.holder.clone(),
+                };
+                wake_to_ask(&wake, txn)?;
+                Ok(ClaimAnswer::Granted)
+            }
+        }
+    }
+
+    /// `AskCheck`: a claim that still holds its slot and has no ruling is put to its actor, and asked about again
+    /// if that goes unanswered. The clock decides only when, and a lost message costs one more wait.
+    fn wake_for_claim(&self, wake: &ClaimWake, txn: &mut impl Txn) -> Result<(), MachineError> {
+        let log = LogSoFar::read(self.table.app(), txn)?;
+        let Some(claiming) = log.claims.unsettled(&wake.claim) else {
+            return Ok(());
+        };
+        let check = ClaimCheck {
+            claim: wake.claim.clone(),
+            holder: wake.holder.clone(),
+        };
+        txn.send(claiming, CLAIM_MESSAGE, check.to_bytes());
+        wake_to_ask(wake, txn)
+    }
+
+    /// `AnswerCheck`: the claiming actor rules on its own claim in its own log. Bound if a record carries it, or
+    /// else abandoned, by a commit after which none may (G-ABANDON). The ruling leaves only once what it rests on is
+    /// durable and this holder still owns the actor.
+    fn rule_on_claim(&self, asked: &ClaimCheck, txn: &mut impl Txn) -> Result<(), MachineError> {
+        let log = LogSoFar::read(self.table.app(), txn)?;
+        let bound = log.claims.carries(&asked.claim);
+        if !bound && !log.claims.has_abandoned(&asked.claim) {
+            let fact = ClaimFact::Abandoned {
+                claim: asked.claim.clone(),
+            };
+            self.commit_claim_fact(&log, (b'a', &asked.claim), fact, txn)?;
+        }
+        let ruling = ClaimRuling {
+            claim: asked.claim.clone(),
+            bound,
+        };
+        txn.send(&asked.holder, CLAIM_MESSAGE, ruling.to_bytes());
+        Ok(())
+    }
+
+    /// `SettleClaim`: the holder actor binds or releases, once, and only a claim it holds unsettled (G-RELEASE).
+    fn settle_claim(&self, ruled: &ClaimRuling, txn: &mut impl Txn) -> Result<(), MachineError> {
+        let log = LogSoFar::read(self.table.app(), txn)?;
+        if log.claims.unsettled(&ruled.claim).is_none() {
+            return Ok(());
+        }
+        let claim = ruled.claim.clone();
+        if ruled.bound {
+            self.commit_claim_fact(&log, (b'b', &ruled.claim), ClaimFact::Bound { claim }, txn)
+        } else {
+            self.commit_claim_fact(&log, (b'r', &ruled.claim), ClaimFact::Released { claim }, txn)
+        }
     }
 
     /// One journaled move that changes stores outside every actor (S-LOG-04): a commit under this request's
@@ -1709,22 +1926,33 @@ impl ActorMachine for MoveMachine {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 Ok(reply.to_bytes(None))
             }
-            Some(b'h') => Ok(decide_claim(&ClaimRequest::from_bytes(request)?, txn)?.to_bytes()),
+            Some(b'h') => Ok(self.decide_claim(&ClaimRequest::from_bytes(request)?, txn)?.to_bytes()),
             Some(b'g') => {
-                let reply = commit_with_grants(&GrantedMove::from_bytes(request)?, txn)?;
-                Ok(reply.to_bytes(None))
+                let asked = GrantedMove::from_bytes(request)?;
+                let log = LogSoFar::read(self.table.app(), txn)?;
+                let (reply, decided_on) =
+                    self.run_write(log.next_position, log, &asked.request, (None, &asked.grants), txn)?;
+                Ok(reply.to_bytes(decided_on))
+            }
+            Some(b'q') => {
+                self.rule_on_claim(&ClaimCheck::from_bytes(request)?, txn)?;
+                Ok(Vec::new())
+            }
+            Some(b'v') => {
+                self.settle_claim(&ClaimRuling::from_bytes(request)?, txn)?;
+                Ok(Vec::new())
             }
             Some(b'c') => {
                 let asked = Conditional::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
                 let (reply, decided_on) =
-                    self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
+                    self.run_write(log.next_position, log, &asked.request, (asked.if_match, &[]), txn)?;
                 Ok(reply.to_bytes(decided_on))
             }
             _ => {
                 let asked = MoveRequest::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
-                let (reply, decided_on) = self.run_write(log.next_position, log, &asked, None, txn)?;
+                let (reply, decided_on) = self.run_write(log.next_position, log, &asked, (None, &[]), txn)?;
                 Ok(reply.to_bytes(decided_on))
             }
         }
@@ -1735,6 +1963,9 @@ impl ActorMachine for MoveMachine {
     /// number of times and each arming fires once (S-WORK-02). A timer the log never armed has no arming to
     /// check, which no commit can leave set: only a fixture that hands a move through the seam does that.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        if let Some(wake) = ClaimWake::from_payload(&timer.payload)? {
+            return self.wake_for_claim(&wake, txn);
+        }
         let request = MoveRequest::from_bytes(&timer.payload)?;
         let fired = Name::parse(&timer.name)?;
         let log = LogSoFar::read(self.table.app(), txn)?;
@@ -1750,13 +1981,22 @@ impl ActorMachine for MoveMachine {
                 return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
             }
         }
-        self.commit_move(log.next_position, log, &request, Cause::TimerFire, Some(&fired), txn)?;
+        let running = Running {
+            fired: Some(&fired),
+            ..Running::of(Cause::TimerFire)
+        };
+        self.commit_move(log.next_position, log, &request, running, txn)?;
         Ok(())
     }
 
     /// The host has spent this timer's retries (S-WORK-03): one `GiveUp` commit, with its own key, valid like a
     /// fire, that consumes the arming and moves the actor's next due time. A repeat finds the arming gone.
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
+        if let Some(wake) = ClaimWake::from_payload(&timer.payload)? {
+            // A wake-up holds no arming to end, and its claim still has to settle, so it goes round again.
+            self.wake_for_claim(&wake, txn)?;
+            return Ok(true);
+        }
         let delivered = MoveRequest::from_bytes(&timer.payload)?;
         let given_up = Name::parse(&timer.name)?;
         let mut log = LogSoFar::read(self.table.app(), txn)?;

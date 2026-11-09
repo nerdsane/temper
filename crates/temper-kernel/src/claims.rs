@@ -7,26 +7,48 @@
 //! reply answers the caller, and if the position moved, the step runs again as a new attempt. [`ClaimedMove`] is
 //! that task as a pure step: a shell moves its bytes, and nothing here touches a node.
 //!
-//! Not yet built: every body here that says so. The machine commits a move that gives a value as any other, so
-//! these signatures are what `scenarios/kernel/unique-key-claims/` runs against until the builder fills them in.
+//! A claim that has waited [`CLAIM_CHECK_AFTER`] is put to its claiming actor by its holder actor ([`ClaimCheck`],
+//! the model's `AskCheck`). That actor rules on it in its own log: bound if a record carries it, or else one
+//! abandon commit, after which none may, since the abandon moves the position every claim's id names. Only that
+//! ruling ([`ClaimRuling`]) settles the claim, so a late commit never meets a released value (U-3, U-4). The clock
+//! decides only when a claim is asked about, and never what it comes to.
+//!
+//! All of it rides in commit records ([`ClaimFact`]), and this file writes no row: the machine in `commit.rs` folds
+//! the facts and appends each commit by its one line.
 
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
+use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
-use temper_ir::kinds::principal::Principal;
-use temper_ir::values::{Name, OpaqueId};
+use temper_ir::kinds::principal::{CallerKind, Principal};
+use temper_ir::kinds::record::AlternateId;
+use temper_ir::limits::{CLAIM_CHECK_AFTER, MOVE_ATTEMPTS};
+use temper_ir::values::{Name, OpaqueId, Value};
+use temper_step::ActorRecords;
 
-use crate::commit::{ClaimId, CommitRecord, MoveReply, MoveRequest, RefusedFor, Slot};
-use crate::log::{Reader, put_bytes, put_count, put_text};
-use crate::{MachineError, Txn};
+use crate::MachineError;
+use crate::commit::{
+    ClaimId, CommitKey, CommitRecord, MoveReply, MoveRequest, NeededClaim, RefusedFor, Slot, WrittenRecord,
+};
+use crate::log::{Reader, put_bytes, put_count, put_text, write_value};
+
+/// What the name of a registry actor starts with. No record's id may start so, so no record lives in one.
+const REGISTRY_PREFIX: &str = "registry-";
 
 /// The bare name of the registry actor its app, record type and key name. The app is what the name sits under, and
 /// no value is in it, since a value may be personal.
 pub fn registry_actor(record: &Name, key: &Name) -> String {
-    alloc::format!("registry-{}-{}", record.as_str(), key.as_str())
+    format!("{REGISTRY_PREFIX}{}-{}", record.as_str(), key.as_str())
+}
+
+/// Whether an id names a registry actor, which is the kernel's and holds no record.
+pub(crate) fn names_a_registry(id: &OpaqueId) -> bool {
+    id.as_str().starts_with(REGISTRY_PREFIX)
 }
 
 /// What a claim's id is a digest of.
@@ -40,27 +62,73 @@ pub struct ClaimParts<'a> {
     pub position: u64,
 }
 
-/// A claim's id. Not yet built.
-pub fn claim_id(_parts: ClaimParts<'_>) -> ClaimId {
-    ClaimId(String::new())
+/// A claim's id: a digest of the claiming actor, the key, the holder actor, the slot, the epoch and the position, so
+/// a resend is the same claim, a new attempt is a new one, and a grant for one slot is never taken for a move on
+/// another.
+pub fn claim_id(parts: ClaimParts<'_>) -> ClaimId {
+    let mut fed = Vec::new();
+    put_text(parts.claiming, &mut fed);
+    put_text(parts.key, &mut fed);
+    put_text(parts.holder, &mut fed);
+    put_bytes(&parts.slot.0, &mut fed);
+    parts.epoch.encode(&mut fed);
+    parts.position.encode(&mut fed);
+    ClaimId(sha256(&fed).hex())
+}
+
+/// The key of one kernel commit about one claim: what makes it (`b'c'`, `b'a'`, `b'b'` or `b'r'`, the model's
+/// `ck`, `digest(ck)`, `digest(ck, bind)` and `digest(ck, release)`), and the claim. A kernel move's digest starts
+/// with its own form's kind, and this kind is not it, so the two never meet.
+pub(crate) fn claim_commit_key(making: u8, claim: &ClaimId) -> CommitKey {
+    let mut fed = alloc::vec![b'u', making];
+    put_text(&claim.0, &mut fed);
+    CommitKey::Kernel(sha256(&fed).0.to_vec())
+}
+
+const fn caller_kind_tag(kind: CallerKind) -> u8 {
+    match kind {
+        CallerKind::Person => b'p',
+        CallerKind::AgentForPerson => b'a',
+        CallerKind::App => b'A',
+        CallerKind::Platform => b'P',
+        CallerKind::Anonymous => b'n',
+    }
 }
 
 /// The id of a record a first move makes: the id the request gives, or else a digest of its principal and
-/// idempotency key, so a repeat reaches the same actor. A child's includes its parent's, `<parent>.<own>`. Not yet
-/// built.
-pub fn created_id(
-    _parent: Option<&OpaqueId>,
-    _given: Option<&OpaqueId>,
-    _principal: &Principal,
-    _key: &str,
-) -> OpaqueId {
-    OpaqueId::new(String::new())
+/// idempotency key, so a repeat reaches the same actor. A child's includes its parent's, `<parent>.<own>`, and a hex
+/// digest holds no dot.
+pub fn created_id(parent: Option<&OpaqueId>, given: Option<&OpaqueId>, principal: &Principal, key: &str) -> OpaqueId {
+    if let Some(given) = given {
+        return given.clone();
+    }
+    let mut fed = alloc::vec![caller_kind_tag(principal.kind())];
+    put_text(principal.id().as_str(), &mut fed);
+    match principal.acting_for() {
+        Some(person) => {
+            fed.push(1);
+            put_text(person.as_str(), &mut fed);
+        }
+        None => fed.push(0),
+    }
+    put_text(key, &mut fed);
+    let own = sha256(&fed).hex();
+    OpaqueId::new(match parent {
+        Some(parent) => format!("{}.{own}", parent.as_str()),
+        None => own,
+    })
 }
 
 /// The actor a record's id names: the root's id, taken from the right by as many parts as the type's declared
-/// parents say, so a root's id may hold dots and an own part may not. Not yet built.
-pub fn actor_of_record(_app: &App, _record: &Name, id: &OpaqueId) -> OpaqueId {
-    id.clone()
+/// parents say, so a root's id may hold dots and an own part may not.
+pub fn actor_of_record(app: &App, record: &Name, id: &OpaqueId) -> OpaqueId {
+    let mut root = id.as_str();
+    let mut parent = app.record(record).and_then(|declared| declared.parent.as_ref());
+    while let (Some(above), Some((rest, _))) = (parent, root.rsplit_once('.')) {
+        root = rest;
+        parent = app.record(above).and_then(|declared| declared.parent.as_ref());
+    }
+    OpaqueId::new(String::from(root))
 }
 
 /// What a claiming task asks a holder actor. Its attempt's number comes back on a taken answer.
@@ -69,6 +137,8 @@ pub struct ClaimRequest {
     pub claim: ClaimId,
     /// The bare name of the claiming actor.
     pub claiming: String,
+    /// The bare name of the holder actor it asks, which that actor's later check says it comes from.
+    pub holder: String,
     pub slot: Slot,
     pub attempt: u64,
 }
@@ -78,6 +148,7 @@ impl ClaimRequest {
         let mut out = alloc::vec![b'h'];
         put_text(&self.claim.0, &mut out);
         put_text(&self.claiming, &mut out);
+        put_text(&self.holder, &mut out);
         put_bytes(&self.slot.0, &mut out);
         self.attempt.encode(&mut out);
         out
@@ -94,6 +165,7 @@ impl ClaimRequest {
         let asked = Self {
             claim: ClaimId(reader.text()?),
             claiming: reader.text()?,
+            holder: reader.text()?,
             slot: Slot(reader.bytes()?),
             attempt: reader.number()?,
         };
@@ -189,19 +261,113 @@ impl GrantedMove {
     }
 }
 
-/// A holder actor decides a claim on a slot. Not yet built: it holds nothing, and says so.
-pub fn decide_claim(_asked: &ClaimRequest, _txn: &mut impl Txn) -> Result<ClaimAnswer, MachineError> {
-    Ok(ClaimAnswer::Released)
+/// What a holder actor asks a claiming actor of a claim that has waited: whether it can still commit (the model's
+/// `Check`). It may be lost, and the holder's wake-up asks again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClaimCheck {
+    pub claim: ClaimId,
+    /// The bare name of the holder actor, which the ruling goes back to.
+    pub holder: String,
 }
 
-/// The actor commits a move while holding its grants. Not yet built: it refuses every one.
-pub fn commit_with_grants(_asked: &GrantedMove, _txn: &mut impl Txn) -> Result<MoveReply, MachineError> {
-    Ok(MoveReply::Refused {
-        reason: RefusedFor::CouldNotRun {
-            why: String::from("no move takes a grant yet"),
-        },
-    })
+impl ClaimCheck {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = alloc::vec![b'q'];
+        put_text(&self.claim.0, &mut out);
+        put_text(&self.holder, &mut out);
+        out
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        let mut reader = Reader::over(bytes);
+        let b'q' = reader.byte()? else {
+            return Err(InputError::Malformed {
+                reading: "a claim check's kind",
+            }
+            .into());
+        };
+        let asked = Self {
+            claim: ClaimId(reader.text()?),
+            holder: reader.text()?,
+        };
+        reader.finished()?;
+        Ok(asked)
+    }
 }
+
+/// What a claiming actor rules on its own claim, which leaves only once what it rests on is in its log (the model's
+/// `CheckAns`): a record carries it, or the actor has abandoned it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClaimRuling {
+    pub claim: ClaimId,
+    pub bound: bool,
+}
+
+impl ClaimRuling {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = alloc::vec![b'v'];
+        put_text(&self.claim.0, &mut out);
+        out.push(u8::from(self.bound));
+        out
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        let mut reader = Reader::over(bytes);
+        let b'v' = reader.byte()? else {
+            return Err(InputError::Malformed {
+                reading: "a claim ruling's kind",
+            }
+            .into());
+        };
+        let ruled = Self {
+            claim: ClaimId(reader.text()?),
+            bound: reader.present()?,
+        };
+        reader.finished()?;
+        Ok(ruled)
+    }
+}
+
+/// What a holder actor's wake-up for one claim carries, and what its name is made from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ClaimWake {
+    pub(crate) claim: ClaimId,
+    pub(crate) holder: String,
+}
+
+/// The first byte of a claim wake-up's payload, which no timer's move starts with.
+const CLAIM_WAKE: u8 = b'w';
+
+impl ClaimWake {
+    /// The name of this claim's wake-up: one per claim, so a stream of claims never pushes another's check back.
+    pub(crate) fn name(&self) -> String {
+        format!("claim-{}", self.claim.0)
+    }
+
+    pub(crate) fn to_bytes(&self) -> Vec<u8> {
+        let mut out = alloc::vec![CLAIM_WAKE];
+        put_text(&self.claim.0, &mut out);
+        put_text(&self.holder, &mut out);
+        out
+    }
+
+    /// The wake-up this timer's payload is, if it is one.
+    pub(crate) fn from_payload(payload: &[u8]) -> Result<Option<Self>, MachineError> {
+        if payload.first() != Some(&CLAIM_WAKE) {
+            return Ok(None);
+        }
+        let mut reader = Reader::over(payload);
+        reader.byte()?;
+        let wake = Self {
+            claim: ClaimId(reader.text()?),
+            holder: reader.text()?,
+        };
+        reader.finished()?;
+        Ok(Some(wake))
+    }
+}
+
+/*@ data { @*/
 
 /// What one commit says of claims. All of it rides in the one commit record.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -224,9 +390,264 @@ pub enum ClaimFact {
     Abandoned { claim: ClaimId },
 }
 
-/// What this commit says of claims. Not yet built: no commit holds any.
-pub fn claims_in(_commit: &CommitRecord) -> Vec<ClaimFact> {
-    Vec::new()
+/*@ } @*/
+
+impl ClaimFact {
+    pub(crate) fn put(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Claimed { claim, claiming, slot } => {
+                out.push(b'c');
+                put_text(&claim.0, out);
+                put_text(claiming, out);
+                put_bytes(&slot.0, out);
+            }
+            Self::Bound { claim } => {
+                out.push(b'b');
+                put_text(&claim.0, out);
+            }
+            Self::Released { claim } => {
+                out.push(b'r');
+                put_text(&claim.0, out);
+            }
+            Self::GivenUp { slot, by } => {
+                out.push(b'g');
+                put_bytes(&slot.0, out);
+                put_text(by, out);
+            }
+            Self::Carried { claim } => {
+                out.push(b'k');
+                put_text(&claim.0, out);
+            }
+            Self::Abandoned { claim } => {
+                out.push(b'a');
+                put_text(&claim.0, out);
+            }
+        }
+    }
+
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+        Ok(match reader.byte()? {
+            b'c' => Self::Claimed {
+                claim: ClaimId(reader.text()?),
+                claiming: reader.text()?,
+                slot: Slot(reader.bytes()?),
+            },
+            b'b' => Self::Bound {
+                claim: ClaimId(reader.text()?),
+            },
+            b'r' => Self::Released {
+                claim: ClaimId(reader.text()?),
+            },
+            b'g' => Self::GivenUp {
+                slot: Slot(reader.bytes()?),
+                by: reader.text()?,
+            },
+            b'k' => Self::Carried {
+                claim: ClaimId(reader.text()?),
+            },
+            b'a' => Self::Abandoned {
+                claim: ClaimId(reader.text()?),
+            },
+            _ => {
+                return Err(InputError::Malformed {
+                    reading: "what a commit says of a claim",
+                });
+            }
+        })
+    }
+}
+
+/// What this commit says of claims.
+pub fn claims_in(commit: &CommitRecord) -> Vec<ClaimFact> {
+    commit.claims.clone()
+}
+
+/// The claim that holds one slot.
+#[derive(Debug)]
+pub(crate) struct Hold {
+    claim: ClaimId,
+    claiming: String,
+    bound: bool,
+}
+
+/// What an actor's log says of claims, folded: the model's `hold`, `carried` and `abandoned`.
+#[derive(Debug, Default)]
+pub(crate) struct ClaimsSoFar {
+    holds: BTreeMap<Slot, Hold>,
+    /// The slot each claim that holds one holds.
+    slot_of: BTreeMap<ClaimId, Slot>,
+    /// Every claim this log has ever taken, expired or not, so a resend is the same claim.
+    taken: BTreeSet<ClaimId>,
+    carried: BTreeSet<ClaimId>,
+    abandoned: BTreeSet<ClaimId>,
+}
+
+/// What a holder actor does with a claim.
+pub(crate) enum ClaimDecision {
+    /// It answers this, writing nothing.
+    Answer(ClaimAnswer),
+    /// The slot is free, so the claim takes it, in a commit, and that answers granted.
+    Take,
+}
+
+impl ClaimsSoFar {
+    pub(crate) fn fold(&mut self, facts: &[ClaimFact]) {
+        for fact in facts {
+            match fact {
+                ClaimFact::Claimed { claim, claiming, slot } => {
+                    self.taken.insert(claim.clone());
+                    self.slot_of.insert(claim.clone(), slot.clone());
+                    self.holds.insert(
+                        slot.clone(),
+                        Hold {
+                            claim: claim.clone(),
+                            claiming: claiming.clone(),
+                            bound: false,
+                        },
+                    );
+                }
+                ClaimFact::Bound { claim } => {
+                    let held = self.slot_of.get(claim).and_then(|slot| self.holds.get_mut(slot));
+                    if let Some(hold) = held {
+                        hold.bound = true;
+                    }
+                }
+                ClaimFact::Released { claim } => {
+                    if let Some(slot) = self.slot_of.remove(claim) {
+                        self.holds.remove(&slot);
+                    }
+                }
+                ClaimFact::GivenUp { slot, by } => {
+                    if self.holds.get(slot).is_some_and(|hold| hold.claiming == *by)
+                        && let Some(hold) = self.holds.remove(slot)
+                    {
+                        self.slot_of.remove(&hold.claim);
+                    }
+                }
+                ClaimFact::Carried { claim } => {
+                    self.carried.insert(claim.clone());
+                }
+                ClaimFact::Abandoned { claim } => {
+                    self.abandoned.insert(claim.clone());
+                }
+            }
+        }
+    }
+
+    /// `GrantClaim`: a resend is answered from what became of the claim, a free slot is taken, and a slot held by
+    /// the asking actor's own unsettled claim waits for it. A slot held any other way is taken, as of now, for the
+    /// attempt that asked.
+    pub(crate) fn decide(&self, asked: &ClaimRequest) -> ClaimDecision {
+        let held = self.holds.get(&asked.slot);
+        if self.taken.contains(&asked.claim) {
+            let still = held.is_some_and(|hold| hold.claim == asked.claim);
+            return ClaimDecision::Answer(if still {
+                ClaimAnswer::Granted
+            } else {
+                ClaimAnswer::Released
+            });
+        }
+        match held {
+            None => ClaimDecision::Take,
+            Some(hold) if hold.claiming == asked.claiming && !hold.bound => ClaimDecision::Answer(ClaimAnswer::Wait),
+            Some(hold) => ClaimDecision::Answer(ClaimAnswer::Taken {
+                by: hold.claiming.clone(),
+                attempt: asked.attempt,
+            }),
+        }
+    }
+
+    /// The actor whose claim this is, while it holds its slot and no ruling has settled it.
+    pub(crate) fn unsettled(&self, claim: &ClaimId) -> Option<&str> {
+        let hold = self.holds.get(self.slot_of.get(claim)?)?;
+        (!hold.bound).then_some(hold.claiming.as_str())
+    }
+
+    /// `G-CLAIM`: whether a commit may carry this claim, which it was granted, and which this log has neither
+    /// abandoned nor carried before, since a key can commit again after its window.
+    pub(crate) fn may_carry(&self, grants: &[ClaimId], claim: &ClaimId) -> bool {
+        grants.contains(claim) && !self.abandoned.contains(claim) && !self.carried.contains(claim)
+    }
+
+    pub(crate) fn carries(&self, claim: &ClaimId) -> bool {
+        self.carried.contains(claim)
+    }
+
+    pub(crate) fn has_abandoned(&self, claim: &ClaimId) -> bool {
+        self.abandoned.contains(claim)
+    }
+}
+
+/// One value of one unique key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct KeyedValue {
+    pub(crate) holder: String,
+    pub(crate) key: Name,
+    pub(crate) slot: Slot,
+}
+
+/// What a move's writes do to its app's unique keys.
+#[derive(Debug, Default)]
+pub(crate) struct KeyChanges {
+    /// The values it gives a record that did not hold them, which need a claim.
+    pub(crate) gives: Vec<KeyedValue>,
+    /// The values a record held and no longer does.
+    pub(crate) gives_up: Vec<KeyedValue>,
+    /// A key this move would give two of its records one value of, and the second of them.
+    pub(crate) twice: Option<(Name, OpaqueId)>,
+}
+
+/// The slot of this record's value of this key: a digest, so no registry row holds the value and an equal value is
+/// the one slot. A record missing one of its fields has no value of the key.
+fn slot_of(alternate: &AlternateId, fields: &BTreeMap<Name, Value>) -> Result<Option<Slot>, InputError> {
+    let mut fed = Vec::new();
+    for field in &alternate.fields {
+        let Some(value) = fields.get(field) else {
+            return Ok(None);
+        };
+        write_value(value, &mut fed)?;
+    }
+    Ok(Some(Slot(sha256(&fed).0.to_vec())))
+}
+
+/// What these writes, as a move left them, do to the unique keys of the records as they were.
+pub(crate) fn key_changes(
+    app: &App,
+    before: &ActorRecords,
+    written: &[WrittenRecord],
+) -> Result<KeyChanges, MachineError> {
+    let mut changes = KeyChanges::default();
+    for one in written {
+        let was = before.record(&one.record, &one.id);
+        let declared = app
+            .record(&one.record)
+            .into_iter()
+            .flat_map(|record| &record.alternate_ids);
+        for alternate in declared {
+            let now = slot_of(alternate, &one.fields)?;
+            let old = was.map_or(Ok(None), |fields| slot_of(alternate, fields))?;
+            if now == old {
+                continue;
+            }
+            let value = |slot| KeyedValue {
+                holder: registry_actor(&one.record, &alternate.name),
+                key: alternate.name.clone(),
+                slot,
+            };
+            if let Some(slot) = now {
+                let given = value(slot);
+                if changes.gives.contains(&given) {
+                    changes.twice = Some((alternate.name.clone(), one.id.clone()));
+                } else {
+                    changes.gives.push(given);
+                }
+            }
+            if let Some(slot) = old {
+                changes.gives_up.push(value(slot));
+            }
+        }
+    }
+    Ok(changes)
 }
 
 /// What a claiming task does next.
@@ -244,40 +665,150 @@ pub enum TaskStep {
     NoAnswer,
 }
 
+/// What a task last asked, which is what it reads a reply as.
+#[derive(Clone, Debug)]
+enum Asked {
+    /// The actor, with no grants.
+    Actor,
+    /// The holder of the claim at this place among the named ones.
+    Holder(usize),
+    /// The actor, with its grants.
+    Commit,
+    /// The actor again, having heard its value is taken: `GotClaim`'s last look, so a repeat of a write that has
+    /// committed by now hears its first receipt and never a conflict with itself (S-2(f)).
+    Confirming { key: Name, by: String },
+}
+
 /// The node-local task of one move that may need claims, as a pure step. A shell moves its bytes, so it dies with
 /// its node, and the claim it held is settled by its claiming actor.
 #[derive(Clone, Debug)]
 pub struct ClaimedMove {
     actor: String,
     request: MoveRequest,
+    /// This attempt's number, which a claim request carries.
     attempt: u64,
+    /// How many attempts it has begun, against the bound.
+    begun: u64,
+    named: Vec<NeededClaim>,
+    asked: Asked,
 }
 
 impl ClaimedMove {
     /// A task of this move on this actor, whose first attempt has this number, as its node counts them, and what
     /// it does first.
     pub fn start(actor: &str, request: MoveRequest, attempt: u64) -> Result<(Self, TaskStep), MachineError> {
-        let first = TaskStep::Ask {
-            actor: String::from(actor),
-            body: request.to_bytes()?,
-            after_ms: 0,
-        };
-        let task = Self {
+        let mut task = Self {
             actor: String::from(actor),
             request,
             attempt,
+            begun: 0,
+            named: Vec::new(),
+            asked: Asked::Actor,
         };
+        let first = task.ask_actor(Asked::Actor, 0)?;
         Ok((task, first))
     }
 
-    /// The reply to what it last asked, or to what an earlier attempt asked, which a shell can't tell from it. Not
-    /// yet built: a reply ends the task, as it would for a move that needs no claim.
-    pub fn heard(&mut self, reply: &[u8]) -> Result<TaskStep, MachineError> {
-        let _ = (&self.actor, &self.request, self.attempt);
-        Ok(TaskStep::Answer(MoveReply::from_bytes(reply)?))
+    fn ask_actor(&mut self, asked: Asked, after_ms: u64) -> Result<TaskStep, MachineError> {
+        self.asked = asked;
+        Ok(TaskStep::Ask {
+            actor: self.actor.clone(),
+            body: self.request.to_bytes()?,
+            after_ms,
+        })
     }
 
-    /// What it last asked was not answered, and may have run. Not yet built.
+    /// Asks the holder of the claim at this place, or with none left, the actor to commit with them all.
+    fn ask_holder(&mut self, at: usize) -> Result<TaskStep, MachineError> {
+        let Some(one) = self.named.get(at) else {
+            self.asked = Asked::Commit;
+            let granted = GrantedMove {
+                request: self.request.clone(),
+                grants: self.named.iter().map(|one| one.claim.clone()).collect(),
+            };
+            return Ok(TaskStep::Ask {
+                actor: self.actor.clone(),
+                body: granted.to_bytes()?,
+                after_ms: 0,
+            });
+        };
+        let asking = ClaimRequest {
+            claim: one.claim.clone(),
+            claiming: self.actor.clone(),
+            holder: one.holder.clone(),
+            slot: one.slot.clone(),
+            attempt: self.attempt,
+        };
+        let step = TaskStep::Ask {
+            actor: one.holder.clone(),
+            body: asking.to_bytes(),
+            after_ms: 0,
+        };
+        self.asked = Asked::Holder(at);
+        Ok(step)
+    }
+
+    /// The actor's answer to a move, with grants or without. Naming claims begins an attempt, up to the bound.
+    fn heard_move(&mut self, reply: MoveReply) -> Result<TaskStep, MachineError> {
+        let MoveReply::Refused {
+            reason: RefusedFor::NeedsClaims { claims, .. },
+        } = reply
+        else {
+            return Ok(TaskStep::Answer(reply));
+        };
+        if self.begun >= MOVE_ATTEMPTS.value().0 {
+            return Ok(TaskStep::Answer(MoveReply::Refused {
+                reason: RefusedFor::DispatchTransient,
+            }));
+        }
+        if self.begun > 0 {
+            self.attempt = self.attempt.saturating_add(1);
+        }
+        self.begun = self.begun.saturating_add(1);
+        self.named = claims;
+        self.ask_holder(0)
+    }
+
+    /// A holder's answer to the claim at this place.
+    fn heard_claim(&mut self, at: usize, answer: ClaimAnswer) -> Result<TaskStep, MachineError> {
+        match answer {
+            ClaimAnswer::Granted => self.ask_holder(at.saturating_add(1)),
+            // Another attempt's answer, about the slot when it was sent, says nothing to this one.
+            ClaimAnswer::Taken { attempt, .. } if attempt != self.attempt => self.ask_holder(at),
+            ClaimAnswer::Taken { by, .. } => {
+                let key = self.named.get(at).map(|one| one.key.clone());
+                let Some(key) = key else {
+                    return Err(MachineError(format!("an answer for no claim the task named, at {at}")));
+                };
+                self.ask_actor(Asked::Confirming { key, by }, 0)
+            }
+            // The claim is gone, and its abandon moved the position, so the step runs again.
+            ClaimAnswer::Released => self.ask_actor(Asked::Actor, 0),
+            // The actor's own earlier claim is asked about by now, or is before this has passed.
+            ClaimAnswer::Wait => self.ask_actor(Asked::Actor, CLAIM_CHECK_AFTER.value().0),
+        }
+    }
+
+    /// The reply to what it last asked, or to what an earlier attempt asked, which a shell can't tell from it.
+    pub fn heard(&mut self, reply: &[u8]) -> Result<TaskStep, MachineError> {
+        match self.asked.clone() {
+            Asked::Actor | Asked::Commit => self.heard_move(MoveReply::from_bytes(reply)?),
+            Asked::Holder(at) => self.heard_claim(at, ClaimAnswer::from_bytes(reply)?),
+            Asked::Confirming { key, by } => Ok(TaskStep::Answer(match MoveReply::from_bytes(reply)? {
+                MoveReply::Refused {
+                    reason: RefusedFor::NeedsClaims { .. },
+                } => MoveReply::Refused {
+                    reason: RefusedFor::KeyHeld {
+                        key,
+                        by: Some(OpaqueId::new(by)),
+                    },
+                },
+                other => other,
+            })),
+        }
+    }
+
+    /// What it last asked was not answered, and may have run.
     pub const fn not_heard(&mut self) -> TaskStep {
         TaskStep::NoAnswer
     }
