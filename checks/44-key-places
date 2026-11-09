@@ -137,14 +137,7 @@ fn doors() -> Vec<Door> {
     vec![
         endpoint("api", "api.declared.example"),
         endpoint("other", "other.declared.example"),
-        key(
-            "in_header",
-            KeyPlace::HeaderOf {
-                destination: api(),
-                header: "x-token".into(),
-                prefix: "Bearer ".into(),
-            },
-        ),
+        Door::KeyHandle(KeyHandle::in_header(name("in_header"), api(), "x-token", "Bearer ")),
         key(
             "as_password",
             KeyPlace::BasicPasswordOf {
