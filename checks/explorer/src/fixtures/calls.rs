@@ -124,7 +124,7 @@ impl ExploreStep for Calls {
         }
     }
 
-    fn pending(&self, state: &Vec<Record>, rows: &mut Vec<PendingRow<Move>>) {
+    fn pending(&self, _: &Instance<Self::Value>, state: &Vec<Record>, rows: &mut Vec<PendingRow<Move>>) {
         for (caller, record) in state.iter().enumerate() {
             if record.calling != 0 && record.outcome == 0 {
                 rows.push(PendingRow {
