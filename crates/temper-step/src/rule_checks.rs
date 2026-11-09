@@ -251,7 +251,7 @@ impl GeneratedCheck {
     }
 
     /// What is wrong with these next records, if anything.
-    pub(crate) fn run<S: Evaluates>(
+    pub fn run<S: Evaluates>(
         &self,
         side: &mut S,
         app: &App,
