@@ -2178,9 +2178,8 @@ impl MoveMachine {
         };
         let written = written_records(&authorized)?;
         let request = kernel_request(Vec::new())?;
-        let cause = CommitCause::Kernel(KernelCause::Conversion {
-            deploy: self.serving.control_position,
-        });
+        let deploy = self.serving.control_position;
+        let cause = CommitCause::Kernel(KernelCause::Conversion { deploy });
         let mut stored = Stored::at(request.commit_key(cause), commit_time.clone(), log.next_due());
         stored.written = written.clone();
         Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
@@ -3253,9 +3252,10 @@ impl MoveMachine {
     /// receipt.
     fn run_kernel_move(&self, asked: KernelMove, txn: &mut impl Txn) -> Result<MoveReply, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
-        if let KernelCause::Conversion { .. } = asked.cause {
+        if matches!(asked.cause, KernelCause::Conversion { .. }) {
             let log = self.converted_first(log.next_position, log, txn)?;
-            return Ok(MoveReply::of_commit(log.last_position().unwrap_or_default(), None));
+            let last = log.last_position().unwrap_or_default();
+            return Ok(MoveReply::of_commit(last, None));
         }
         let commit_time = log.commit_time(txn.now());
         let cause = CommitCause::Kernel(asked.cause);
