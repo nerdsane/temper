@@ -365,6 +365,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-host/src/pointers.rs`.
 - **Fixed:** this push. The row moves on one turn, what is open is read on the next, and no answer passes before that.
 
+## 60. An actor that started after a deploy read moves by the bundle it was started with
+
+- **Scenario:** `a_repeat_is_read_as_it_was_sent`, seeds 0 to 3. The later version said `says` is a number, and a move of text was refused because `place` was missing, which only the earlier version asks for.
+- **Found at:** 911f78ce, once main's merge had a real deploy reach it. All three nodes had the later bundle's pointer row.
+- **Wrong:** a start follows the pointer before `recovered`, and `MachineFrom`'s `recovered` loads the table its host was started with (`load_bundle`). So the table went back to the earlier one while `serving` still named the later bundle.
+- **Where:** our code, `MoveMachine::serve_under` in `crates/temper-kernel/src/commit.rs`.
+- **Fixed:** dd406550. A machine that has taken another table no longer loads at its start what its host was started with.
+
 # Part 2: bugs in the DST harness itself
 
 ## 59. The simulator's driver ran no handler between a node's turn and its work
