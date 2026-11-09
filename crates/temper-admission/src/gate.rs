@@ -2,7 +2,7 @@
 //! needs the solvers is here, and the verdict with them reads no clock, variable or machine state (S-VERIFY-07).
 
 pub use temper_check::gate::STEPS;
-use temper_check::gate::{STORED_RECORDS, Judged, RULE_VERDICTS, judge, record_of};
+use temper_check::gate::{Judged, RULE_VERDICTS, STORED_RECORDS, judge, record_of};
 use temper_ir::kinds::App;
 use temper_ir::verdict_record::{PinnedTool, RuleOutcome, RuleVerdict, VerdictRecord};
 

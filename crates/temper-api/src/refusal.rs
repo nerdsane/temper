@@ -13,7 +13,7 @@ use crate::json::{object, quoted};
 pub enum Status {
     Done,
     Malformed,
-    NoCredential,
+    NotVerified,
     NotAllowed,
     NotFound,
     Conflict,
@@ -30,7 +30,7 @@ impl Status {
         let word = match self {
             Self::Done => "200",
             Self::Malformed => "400",
-            Self::NoCredential => "401",
+            Self::NotVerified => "401",
             Self::NotAllowed => "403",
             Self::NotFound => "404",
             Self::Conflict => "409",
@@ -74,16 +74,16 @@ pub fn unavailable() -> ApiAnswer {
 /// What a caller hears of a credential the door refused.
 pub fn of_caller(refusal: CallerRefusal) -> ApiAnswer {
     let (status, code) = match refusal {
-        CallerRefusal::BadSignature => (Status::NoCredential, "bad_signature"),
-        CallerRefusal::Expired => (Status::NoCredential, "expired"),
-        CallerRefusal::Revoked => (Status::NoCredential, "revoked"),
-        CallerRefusal::UnknownIssuer => (Status::NoCredential, "unknown_issuer"),
-        CallerRefusal::Malformed => (Status::NoCredential, "malformed"),
+        CallerRefusal::BadSignature => (Status::NotVerified, "bad_signature"),
+        CallerRefusal::Expired => (Status::NotVerified, "expired"),
+        CallerRefusal::Revoked => (Status::NotVerified, "revoked"),
+        CallerRefusal::UnknownIssuer => (Status::NotVerified, "unknown_issuer"),
+        CallerRefusal::Malformed => (Status::NotVerified, "malformed"),
         CallerRefusal::NamesAnotherTenant => (Status::NotAllowed, "names_another_tenant"),
         CallerRefusal::TwoAuthorizations => (Status::Malformed, "two_authorizations"),
         CallerRefusal::TenantHeadersDisagree => (Status::Malformed, "tenant_headers_disagree"),
         CallerRefusal::BoundToAnotherApp => (Status::NotAllowed, "bound_to_another_app"),
-        CallerRefusal::NoDeclaredRoute => (Status::NoCredential, "no_credential"),
+        CallerRefusal::NoDeclaredRoute => (Status::NotVerified, "no_credential"),
         CallerRefusal::NoPermitForKind => (Status::NotAllowed, "not_allowed"),
     };
     refused(status, code)
