@@ -44,6 +44,8 @@ mod kernel_unique_key_claims;
 mod policy_policy_engine;
 #[path = "../../../scenarios/policy/typed-refusals/mod.rs"]
 mod policy_typed_refusals;
+#[path = "../../../scenarios/read/api-and-install/mod.rs"]
+mod read_api_and_install;
 #[path = "../../../scenarios/read/first-path/mod.rs"]
 mod read_first_path;
 #[path = "../../../scenarios/read/history-reads/mod.rs"]
@@ -112,7 +114,11 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_unique_key_claims::SCENARIOS)
         .chain(kernel_typed_status::SCENARIOS)
         .chain(read_first_path::SCENARIOS)
+<<<<<<< HEAD
         .chain(read_real_app_inputs::SCENARIOS)
+=======
+        .chain(read_api_and_install::SCENARIOS)
+>>>>>>> origin/main
         .chain(kernel_start_path::SCENARIOS)
         .chain(auth_agent_kind::SCENARIOS)
         .chain(kernel_quint_apps::SCENARIOS)

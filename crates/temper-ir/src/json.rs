@@ -35,11 +35,9 @@ use alloc::vec::Vec;
 use crate::errors::{InputError, LimitReached};
 use crate::hash::hex_of;
 use crate::kinds::App;
-use crate::kinds::action::Action;
 use crate::kinds::principal::{CallerKind, Principal};
 use crate::kinds::record::Field;
 use crate::limits::{Bytes, DepthLeft, RECURSION};
-use crate::schema::{InputKey, InputRefusal, InputRefusalReason, InputSource};
 use crate::sorted::{SortedMap, SortedSet};
 use crate::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 
@@ -297,6 +295,16 @@ pub fn from_json(json: &Json, expected: &Type, depth: DepthLeft) -> Result<Value
     })
 }
 
+/// What a request's value is once its key's type reads it (S-READ-03), for a route that holds no table and hands on
+/// each JSON form as it came: a text as a status, an id or a person. A value that is no form of this type comes back as
+/// it was, for the action's schema to refuse, naming the key, as it does any other.
+pub fn as_its_type(value: Value, expected: &Type) -> Value {
+    let read = to_json(&value, DepthLeft::of(RECURSION))
+        .ok()
+        .and_then(|form| from_json(&form, expected, DepthLeft::of(RECURSION)).ok());
+    read.unwrap_or(value)
+}
+
 /// A field's JSON form: the table's, or for a field that keeps a text form, its number's digits.
 pub fn field_to_json(app: &App, record: &Name, field: &Field, value: &Value) -> Result<Json, LimitReached> {
     if app.keeps_text_form(record, &field.name) {
@@ -347,57 +355,6 @@ pub fn field_from_json(app: &App, record: &Name, field: &Field, json: &Json) -> 
         | Type::User
         | Type::Principal => Err(JsonRefusal::NotOfItsType),
     }
-}
-
-/// What a key of an action's input reads as: by its type, or if it sets a field of the action's record that keeps a text
-/// form, and is of that field's type, by that field's rule, so a form a read gives can be sent back as it is.
-fn key_from_json(app: &App, action: &Action, key: &InputKey, json: &Json) -> Result<Value, JsonRefusal> {
-    let record = app.record(&action.record);
-    let keeps_text = record.and_then(|record| {
-        record
-            .fields
-            .iter()
-            .find(|field| field.name == key.name && field.ty == key.ty)
-            .filter(|field| app.keeps_text_form(&action.record, &field.name))
-    });
-    match keeps_text {
-        Some(field) => field_from_json(app, &action.record, field, json),
-        None => from_json(json, &key.ty, DepthLeft::of(RECURSION)),
-    }
-}
-
-/// What a request's keys hold, each read by the type its action declares for it, or why one holds nothing of its type,
-/// naming that key and not its value (S-IR-06). A key left out stays left out, and what this gives is what
-/// `InputSchema::check_request` reads, so this is how a body comes to be typed and that is what decides the move.
-pub fn input_from_json(
-    app: &App,
-    action: &Action,
-    given: &[(String, Json)],
-) -> Result<Vec<(String, Value)>, InputRefusal> {
-    let mut read = Vec::new();
-    for (key, json) in given {
-        let refused = |reason| InputRefusal {
-            key: key.clone(),
-            reason,
-        };
-        let declared = action.input.keys.iter().find(|one| one.name.as_str() == key);
-        let declared = declared.ok_or_else(|| refused(InputRefusalReason::Undeclared))?;
-        if matches!(declared.source, InputSource::Server(_)) {
-            return Err(refused(InputRefusalReason::ServerDerived));
-        }
-        let value = key_from_json(app, action, declared, json).map_err(|why| {
-            refused(match why {
-                JsonRefusal::Limit(reached) => InputRefusalReason::Limit(reached),
-                JsonRefusal::OnlyTheKernelGives => InputRefusalReason::ServerDerived,
-                JsonRefusal::NotOfItsType
-                | JsonRefusal::UndeclaredKey(_)
-                | JsonRefusal::MissingKey(_)
-                | JsonRefusal::Repeated => InputRefusalReason::WrongType,
-            })
-        })?;
-        read.push((key.clone(), value));
-    }
-    Ok(read)
 }
 
 /// The JSON a text holds, whole, or why it holds none (S-TENANT-06). It takes one strict form and fails closed: its

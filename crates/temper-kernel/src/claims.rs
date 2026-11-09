@@ -34,7 +34,7 @@ use temper_step::Planned;
 
 use crate::MachineError;
 use crate::commit::{
-    ClaimId, CommitKey, CommitRecord, MoveReply, MoveRequest, NeededClaim, RefusedFor, SentMove, Slot, WrittenRecord,
+    ClaimId, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, NeededClaim, RefusedFor, Slot, WrittenRecord,
 };
 use crate::log::{Reader, feed, put_bytes, put_count, put_text, write_value};
 use crate::outcome::{CallEnded, ReadOutcome, ReadRequest, read_outcome};
@@ -274,66 +274,31 @@ pub struct GrantedMove {
 
 impl GrantedMove {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
-        granted_form(b'g', &self.request.to_bytes()?, &self.grants)
-    }
-
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
-        let (asked, grants) = read_granted(b'g', bytes)?;
-        Ok(Self {
-            request: MoveRequest::from_bytes(&asked)?,
-            grants,
-        })
-    }
-}
-
-/// The same of a move as its route heard it, which its actor reads as it does any such move (S-IR-06).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GrantedSent {
-    pub sent: SentMove,
-    pub grants: Vec<ClaimId>,
-}
-
-impl GrantedSent {
-    pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
-        granted_form(b'J', &self.sent.to_bytes()?, &self.grants)
-    }
-
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
-        let (asked, grants) = read_granted(b'J', bytes)?;
-        Ok(Self {
-            sent: SentMove::from_bytes(&asked)?,
-            grants,
-        })
-    }
-}
-
-/// A move's form, of this kind, with the claims its task holds.
-fn granted_form(kind: u8, asked: &[u8], grants: &[ClaimId]) -> Result<Vec<u8>, MachineError> {
-    let mut out = alloc::vec![kind];
-    put_bytes(asked, &mut out)?;
-    put_count(grants.len(), &mut out);
-    for grant in grants {
-        put_text(grant.as_str(), &mut out)?;
-    }
-    Ok(out)
-}
-
-/// What [`granted_form`] writes, of this kind: the move's own form, and the claims.
-fn read_granted(kind: u8, bytes: &[u8]) -> Result<(Vec<u8>, Vec<ClaimId>), MachineError> {
-    let mut reader = Reader::over(bytes);
-    if reader.byte()? != kind {
-        return Err(InputError::Malformed {
-            reading: "a granted move's kind",
+        let mut out = alloc::vec![b'g'];
+        put_bytes(&self.request.to_bytes()?, &mut out)?;
+        put_count(self.grants.len(), &mut out);
+        for grant in &self.grants {
+            put_text(grant.as_str(), &mut out)?;
         }
-        .into());
+        Ok(out)
     }
-    let asked = reader.bytes()?;
-    let mut grants = Vec::new();
-    for _ in 0..reader.number()? {
-        grants.push(ClaimId::of_digest(reader.text()?));
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        let mut reader = Reader::over(bytes);
+        let b'g' = reader.byte()? else {
+            return Err(InputError::Malformed {
+                reading: "a granted move's kind",
+            }
+            .into());
+        };
+        let request = MoveRequest::from_bytes(&reader.bytes()?)?;
+        let mut grants = Vec::new();
+        for _ in 0..reader.number()? {
+            grants.push(ClaimId::of_digest(reader.text()?));
+        }
+        reader.finished()?;
+        Ok(Self { request, grants })
     }
-    reader.finished()?;
-    Ok((asked, grants))
 }
 
 /// What a holder actor asks a claiming actor of a claim that has waited: whether it can still commit (the model's
@@ -805,51 +770,14 @@ enum Asked {
     Naming { key: Name, by: OpaqueId },
 }
 
-/// The move a task carries, whose form its actor reads: one whose keys are read already, or one as its route heard it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum TaskMove {
-    Read(MoveRequest),
-    Sent(SentMove),
-}
-
-impl TaskMove {
-    fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
-        match self {
-            Self::Read(request) => request.to_bytes(),
-            Self::Sent(sent) => sent.to_bytes(),
-        }
-    }
-
-    /// Its form with the claims its task holds.
-    fn granted(&self, grants: Vec<ClaimId>) -> Result<Vec<u8>, MachineError> {
-        match self {
-            Self::Read(request) => GrantedMove {
-                request: request.clone(),
-                grants,
-            }
-            .to_bytes(),
-            Self::Sent(sent) => GrantedSent {
-                sent: sent.clone(),
-                grants,
-            }
-            .to_bytes(),
-        }
-    }
-
-    const fn principal(&self) -> &Principal {
-        match self {
-            Self::Read(request) => &request.principal,
-            Self::Sent(sent) => &sent.principal,
-        }
-    }
-}
-
 /// The node-local task of one move that may need claims, as a pure step. A shell moves its bytes, so it dies with
 /// its node, and the claim it held is settled by its claiming actor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClaimedMove {
     actor: String,
-    request: TaskMove,
+    request: MoveRequest,
+    /// What it asks its actor under, if it said (S-READ-03): the position it saw and the bundle it was built for.
+    conditions: Option<(Option<u64>, Option<String>)>,
     /// This attempt's number, which a claim request carries.
     attempt: u64,
     /// How many attempts it has begun, against the bound.
@@ -862,18 +790,25 @@ impl ClaimedMove {
     /// A task of this move on this actor, whose first attempt has this number, as its node counts them, and what
     /// it does first.
     pub fn start(actor: &str, request: MoveRequest, attempt: u64) -> Result<(Self, TaskStep), MachineError> {
-        Self::of(actor, TaskMove::Read(request), attempt)
+        Self::under(actor, request, None, attempt)
     }
 
-    /// The same of a move as its route heard it.
-    pub fn start_sent(actor: &str, sent: SentMove, attempt: u64) -> Result<(Self, TaskStep), MachineError> {
-        Self::of(actor, TaskMove::Sent(sent), attempt)
+    /// The same, of a write with what its caller made it depend on, which its actor reads at each of its asks: if the
+    /// position moved, the step runs again, and hears of it.
+    pub fn start_conditional(actor: &str, asked: Conditional, attempt: u64) -> Result<(Self, TaskStep), MachineError> {
+        Self::under(actor, asked.request, Some((asked.if_match, asked.pinned)), attempt)
     }
 
-    fn of(actor: &str, request: TaskMove, attempt: u64) -> Result<(Self, TaskStep), MachineError> {
+    fn under(
+        actor: &str,
+        request: MoveRequest,
+        conditions: Option<(Option<u64>, Option<String>)>,
+        attempt: u64,
+    ) -> Result<(Self, TaskStep), MachineError> {
         let mut task = Self {
             actor: String::from(actor),
             request,
+            conditions,
             attempt,
             begun: 0,
             named: Vec::new(),
@@ -885,9 +820,18 @@ impl ClaimedMove {
 
     fn ask_actor(&mut self, asked: Asked, after_ms: u64) -> Result<TaskStep, MachineError> {
         self.asked = asked;
+        let body = match &self.conditions {
+            Some((if_match, pinned)) => Conditional {
+                request: self.request.clone(),
+                if_match: *if_match,
+                pinned: pinned.clone(),
+            }
+            .to_bytes()?,
+            None => self.request.to_bytes()?,
+        };
         Ok(TaskStep::Ask {
             actor: self.actor.clone(),
-            body: self.request.to_bytes()?,
+            body,
             after_ms,
         })
     }
@@ -896,10 +840,13 @@ impl ClaimedMove {
     fn ask_holder(&mut self, at: usize) -> Result<TaskStep, MachineError> {
         let Some(one) = self.named.get(at) else {
             self.asked = Asked::Commit;
-            let grants = self.named.iter().map(|one| one.claim.clone()).collect();
+            let granted = GrantedMove {
+                request: self.request.clone(),
+                grants: self.named.iter().map(|one| one.claim.clone()).collect(),
+            };
             return Ok(TaskStep::Ask {
                 actor: self.actor.clone(),
-                body: self.request.granted(grants)?,
+                body: granted.to_bytes()?,
                 after_ms: 0,
             });
         };
@@ -979,7 +926,7 @@ impl ClaimedMove {
                 let read = ReadRequest {
                     record,
                     id: holding.clone(),
-                    principal: self.request.principal().clone(),
+                    principal: self.request.principal.clone(),
                 };
                 let step = TaskStep::Ask {
                     actor: by,

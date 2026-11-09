@@ -4,7 +4,8 @@
 //! Each IR type is one interface type: an integer or a time is `s64`, a count of milliseconds `u64`, a set a sorted
 //! `list`, a map a sorted `list` of `tuple`s, a sum a `variant`, an id or a user a `string`. A field's or a variant's
 //! label is its name in kebab case. A blob and a principal go in as records, and no answer can make either, as only the
-//! kernel does. S-MODULE-02's generated interface is the same table, so a mismatch is refused at admission.
+//! kernel does. S-MODULE-02's generated interface is the same table, so a mismatch is refused at admission, and it
+//! declares a record's fields in the order the IR's record holds them, since the engine lowers them by position.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -149,6 +150,13 @@ pub fn to_val(value: &Value, depth: DepthLeft) -> Result<Val, DidNotCross> {
     })
 }
 
+fn int_of(val: &Val) -> Result<Int, DidNotCross> {
+    let Val::S64(held) = val else {
+        return Err(DidNotCross::NotItsType);
+    };
+    Ok(Int::from_i128(i128::from(*held)))
+}
+
 fn text_of(val: &Val) -> Result<&str, DidNotCross> {
     let Val::String(text) = val else {
         return Err(DidNotCross::NotItsType);
@@ -215,17 +223,8 @@ pub fn from_val(val: &Val, expected: &Type, depth: DepthLeft) -> Result<Value, D
             };
             Value::Bool(*held)
         }
-        Type::Int | Type::Time => {
-            let Val::S64(held) = val else {
-                return Err(DidNotCross::NotItsType);
-            };
-            let int = Int::from_i128(i128::from(*held));
-            if matches!(expected, Type::Time) {
-                Value::Time(Time(int))
-            } else {
-                Value::Int(int)
-            }
-        }
+        Type::Int => Value::Int(int_of(val)?),
+        Type::Time => Value::Time(Time(int_of(val)?)),
         Type::Milliseconds => {
             let Val::U64(held) = val else {
                 return Err(DidNotCross::NotItsType);

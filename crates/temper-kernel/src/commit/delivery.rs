@@ -413,7 +413,6 @@ impl MoveMachine {
         let carried = Carried {
             key: intent.key.clone(),
             message_outcome: None,
-            sent_digest: None,
         };
         let asked = (&request, Cause::IntentDelivery, Some(intent.position), Some(carried));
         let position = log.next_position;
@@ -451,7 +450,6 @@ impl MoveMachine {
             let carried = Carried {
                 key,
                 message_outcome: Some(outcome),
-                sent_digest: None,
             };
             let asked = (&request, Cause::Message, Some(message.position), Some(carried));
             self.commit_journaling(position, log, asked, None, Vec::new(), txn)?;
@@ -497,7 +495,6 @@ impl MoveMachine {
                     let carried = Carried {
                         key: copy.key.clone(),
                         message_outcome: None,
-                        sent_digest: None,
                     };
                     let asked = (&copy.request, Cause::Message, None, Some(carried));
                     let position = log.next_position;

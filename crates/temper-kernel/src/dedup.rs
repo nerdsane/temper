@@ -13,7 +13,6 @@ use core::cmp::Ordering;
 use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
-use temper_ir::json::Json;
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::HISTORY_WINDOW;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
@@ -22,7 +21,7 @@ use temper_step::integers::{add, subtract};
 use crate::MachineError;
 use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply, RefusedFor};
 pub use crate::log::DEDUP_PREFIX;
-use crate::log::{feed, put_bytes, put_count, put_text, write, write_json};
+use crate::log::{feed, put_bytes, put_count, put_text, write};
 
 /// The first time inside the one window dedup and history reads share (S-LOG-10), as of this time.
 pub(crate) fn window_opens(now: &Time) -> Result<Time, MachineError> {
@@ -125,12 +124,10 @@ impl DedupEntry {
     }
 }
 
-/// A digest of what a write's params hold, in one order however they came, with the record they are for.
-fn digest_of_params<T>(
-    record: &OpaqueId,
-    input: &[(String, T)],
-    held: impl Fn(&T, &mut Vec<u8>) -> Result<(), InputError>,
-) -> Result<Vec<u8>, MachineError> {
+/// A digest of the params of a write, in one order however they came, with the record they are for. It takes them
+/// as sent, since a repeat must match its first attempt under whatever bundle serves by then, and no schema of a
+/// later version can read what an earlier one took.
+pub(crate) fn params_digest(record: &OpaqueId, input: &[(String, Value)]) -> Result<Vec<u8>, MachineError> {
     let mut ordered: Vec<_> = input.iter().collect();
     ordered.sort_by(|one, two| one.0.cmp(&two.0));
     let mut fed = Vec::new();
@@ -138,21 +135,9 @@ fn digest_of_params<T>(
     put_count(ordered.len(), &mut fed);
     for (key, value) in ordered {
         put_text(key, &mut fed)?;
-        held(value, &mut fed)?;
+        write(value, &mut fed)?;
     }
     Ok(sha256(&fed).0.to_vec())
-}
-
-/// A digest of the params of a write, as sent, since a repeat must match its first attempt under whatever bundle
-/// serves by then, and no schema of a later version can read what an earlier one took.
-pub(crate) fn params_digest(record: &OpaqueId, input: &[(String, Value)]) -> Result<Vec<u8>, MachineError> {
-    digest_of_params(record, input, write::<Value>)
-}
-
-/// The same of a write as a request's body said it, in no type, which is as it was sent: only what a bundle declares
-/// gives it one, and the bundle may have moved by its repeat.
-pub(crate) fn sent_params_digest(record: &OpaqueId, input: &[(String, Json)]) -> Result<Vec<u8>, MachineError> {
-    digest_of_params(record, input, write_json)
 }
 
 /// What a repeat is compared by: the action, the digest of the params and the principal.
