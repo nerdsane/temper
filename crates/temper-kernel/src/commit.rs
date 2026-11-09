@@ -1673,18 +1673,10 @@ impl MoveMachine {
     /// a fold that read every row, so no error is ever said as absent (S-COMMIT-02). A record leaves only through the
     /// one door, decided for this caller on the value this fold holds (S-READ-01).
     fn run_read(&self, request: &ReadRequest, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-<<<<<<< HEAD
         let mut log = LogSoFar::read(self.table.app(), txn)?;
         for one in self.conversions(&log, &log.commit_time(txn.now()))? {
             log.records = log.records.with_stored(&one.record, &one.id, one.fields);
         }
-        let position = log.last_position();
-        let reply = match (log.records.record(&request.record, &request.id), position) {
-            (Some(fields), Some(position)) => ReadReply::Found {
-                fields: fields.clone(),
-                position,
-=======
-        let log = LogSoFar::read(self.table.app(), txn)?;
         let reply = match log.stored(&request.record, &request.id) {
             Some(stored) => {
                 let now = log.commit_time(txn.now());
@@ -1696,7 +1688,6 @@ impl MoveMachine {
             }
             None => ReadReply::Absent {
                 position: log.last_position(),
->>>>>>> 4e4355c397672f0306e6ed7366f768f3630693f1
             },
         };
         reply.to_bytes()
