@@ -754,7 +754,7 @@ pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
 /// accepts, and `small-checker-` with this number is what the checker calls itself.
 pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     "version of the proof checker",
-    Count(3),
+    Count(5),
     Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
 );
 
@@ -763,7 +763,7 @@ pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(4),
+    Count(5),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 
