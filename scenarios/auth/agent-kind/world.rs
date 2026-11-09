@@ -97,6 +97,9 @@ module notes {
   pure val statements: List[Statement] = [
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Note", moves: ["open", "arm", "capped", "person_or_helper"] }), when: Always },
     { decide: Permit, who: CallerAgent, what: MovesOf({ record: "Note", moves: ["open", "arm", "capped", "person_or_helper"] }), when: Always },
+    { decide: Permit, who: CallerApp, what: MovesOf({ record: "Note", moves: ["arm"] }), when: Always },
+    { decide: Permit, who: CallerPlatform, what: MovesOf({ record: "Note", moves: ["arm"] }), when: Always },
+    { decide: Permit, who: CallerAnonymous, what: MovesOf({ record: "Note", moves: ["arm"] }), when: Always },
   ]
   // temper:generated begin
   // temper:generated end

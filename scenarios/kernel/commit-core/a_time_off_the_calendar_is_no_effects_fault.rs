@@ -36,6 +36,7 @@ fn app() -> App {
         vec![set("year", the_year)],
         vec![],
     ));
+    app.policy = books::everyone_moves(&app.actions);
     app
 }
 

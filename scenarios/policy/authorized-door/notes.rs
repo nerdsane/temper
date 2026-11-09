@@ -18,7 +18,7 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
 use temper_kernel::MakesMachine;
-use temper_kernel::commit::{CommitRecord, MachineFrom, MoveReply, MoveRequest, MoveTable, Serving};
+use temper_kernel::commit::{CommitRecord, MachineFrom, MoveReply, MoveRequest, MoveTable, RefusedFor, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 use temper_step::TransitionTable;
@@ -275,7 +275,6 @@ pub fn move_body(called: &str, record: &str, kind: CallerKind, key: &str) -> Vec
 /// principal make, and an answer that says a move applied says so only of such a move, on every node's view of every
 /// log, whatever the seed's faults do. A fire the policy refused leaves its row and writes nothing, and it is kept
 /// here so a script can tell that the fire it waited for came.
-#[derive(Debug)]
 pub struct Watching {
     says: fn(&str, CallerKind) -> bool,
     /// The seed's workload is on from here.
@@ -285,6 +284,20 @@ pub struct Watching {
     unread: BTreeSet<(u64, String)>,
     reply: Option<Vec<u8>>,
     not_answered: Option<String>,
+}
+
+/// By hand, since a function's address is no part of a trace.
+impl core::fmt::Debug for Watching {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        out.debug_struct("Watching")
+            .field("working", &self.working)
+            .field("keys", &self.keys)
+            .field("refused_fires", &self.refused_fires)
+            .field("unread", &self.unread)
+            .field("reply", &self.reply)
+            .field("not_answered", &self.not_answered)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Watching {
@@ -449,7 +462,7 @@ pub fn must_apply<M: MakesMachine>(
     }
 }
 
-/// This move must be refused, by something other than the machine failing to run.
+/// This move must be refused by policy, and by nothing else.
 pub fn must_refuse<M: MakesMachine>(
     sim: &mut Sim<M>,
     checks: &mut Watching,
@@ -457,11 +470,13 @@ pub fn must_refuse<M: MakesMachine>(
     (called, record, kind): (&str, &str, CallerKind),
 ) -> Result<(), Failure> {
     match ask(sim, checks, seed, (called, record, kind))? {
-        MoveReply::Refused { .. } => Ok(()),
-        applied => Err(stopped(
+        MoveReply::Refused {
+            reason: RefusedFor::PolicyRefused,
+        } => Ok(()),
+        answered => Err(stopped(
             sim,
             seed,
-            format!("{kind:?} moving {called} on {record} has no permit, and it answered {applied:?}"),
+            format!("{kind:?} moving {called} on {record} has no permit, and it answered {answered:?}"),
         )),
     }
 }

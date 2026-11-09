@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, BindOp, Context, Expr, UnaryOp};
-use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
+use temper_ir::kinds::policy::{ActionRef, Decision, Policy, ReadFields, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::rule::{Rule, RuleForm};
@@ -486,28 +486,37 @@ fn every_rule() -> Vec<Rule> {
 /// The most entries an account's group may hold, which the group's rule holds to.
 pub const MOST_ENTRIES: i128 = 4;
 
-fn everyone_moves(actions: &[Action]) -> Policy {
-    let statement = |who: CallerKind, of: &str| Statement {
+/// A person and an agent may make each of these moves and read each of the app's records.
+pub fn everyone_moves(actions: &[Action]) -> Policy {
+    let permit = |who: CallerKind, what: What| Statement {
         decision: Decision::Permit,
         who: Who::Caller(who),
-        what: What::Moves {
-            record: RecordRef(name(of)),
-            actions: actions
-                .iter()
-                .filter(|action| action.record == name(of))
-                .map(|action| ActionRef(action.name.clone()))
-                .collect(),
-        },
+        what,
         condition: None,
     };
-    let kinds = [CallerKind::Person, CallerKind::AgentForPerson];
+    let moves = |of: &str| What::Moves {
+        record: RecordRef(name(of)),
+        actions: actions
+            .iter()
+            .filter(|action| action.record == name(of))
+            .map(|action| ActionRef(action.name.clone()))
+            .collect(),
+    };
+    let reads = |of: &str| What::Reads {
+        record: RecordRef(name(of)),
+        fields: ReadFields::All,
+    };
+    let mut statements = vec![];
+    for who in [CallerKind::Person, CallerKind::AgentForPerson] {
+        for of in ["Account", "Entry", "Audit"] {
+            statements.push(permit(who, moves(of)));
+            statements.push(permit(who, reads(of)));
+        }
+    }
     Policy {
         groups: vec![],
         roles: vec![],
-        statements: kinds
-            .into_iter()
-            .flat_map(|who| ["Account", "Entry", "Audit"].map(|of| statement(who, of)))
-            .collect(),
+        statements,
     }
 }
 

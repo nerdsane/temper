@@ -72,6 +72,7 @@ fn app() -> App {
         ),
     ]);
     app.actions.push(sign);
+    app.policy = books::everyone_moves(&app.actions);
     app
 }
 

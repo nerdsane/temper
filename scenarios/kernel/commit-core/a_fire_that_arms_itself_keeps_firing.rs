@@ -45,6 +45,7 @@ fn app() -> App {
             vec![arm("tick", BTreeMap::new())],
         ),
     ]);
+    app.policy = books::everyone_moves(&app.actions);
     app.timers.push(timer("tick", "Account", TICK_MS, "Tick"));
     app
 }
