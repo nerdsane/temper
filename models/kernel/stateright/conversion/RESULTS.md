@@ -1,12 +1,12 @@
 # Results of the conversion model
 
-Run on a the upstream team workspace at commit `96acf22f`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
+Run on a workspace at commit `e8618871a`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
 
 ## Searches
 
 | Arguments | States | Generated | Depth | Seconds | Properties | Witnesses not reached |
 |---|---:|---:|---:|---:|---|---|
-| `--size=default` | 2,274 | 3,182 | 11 | 0.1 | 9 hold | none |
+| `--size=default` | 2,274 | 3,182 | 11 | 0.0 | 9 hold | none |
 | `--size=stranding` | 70 | 104 | 6 | 0.0 | 9 hold | `a_record_crosses_two_versions`, `a_record_goes_to_quarantine`, `an_intent_is_refused_naming_quarantine`, `an_outcome_is_held`, `a_quarantined_record_is_released`, `a_read_sees_a_record_as_mapped` |
 
 ## Each rule taken out

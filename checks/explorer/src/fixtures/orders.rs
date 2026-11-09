@@ -42,6 +42,7 @@ impl ExploreStep for Orders {
             kind: RuleKind::Safety,
             mentions: vec![0],
             compares: vec![],
+            at_least: 0,
         };
         AppFacts {
             record_types: names(&["Order"]),

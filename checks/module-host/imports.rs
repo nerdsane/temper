@@ -3,6 +3,7 @@
 //! Each fixture is a real component, in WebAssembly's text form. The script builds this file against the real crates
 //! and runs it. Exit 1 is a broken promise, and exit 2 means this fixture could not get as far as asking.
 
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use temper_ir::kinds::App;
@@ -10,7 +11,12 @@ use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::Policy;
 use temper_ir::values::{Name, Type};
 use temper_wasm::imports::ImportRefused;
-use temper_wasm::{LoadRefused, ModuleHost};
+use temper_wasm::{LoadRefused, LoadedModule, ModuleHost};
+
+#[path = "compiled.rs"]
+mod compiled;
+
+use compiled::{Compiler, Read};
 
 const DEBUG_ONLY: &str = r#"(component
     (import "debug-message" (func (param "message" (list u8)) (result bool))))"#;
@@ -98,58 +104,80 @@ fn calling() -> ModuleContract {
     })
 }
 
-/// Admission's reading of this component, and the host's loading of it, each refuse it for this import.
-fn refused_for(host: &ModuleHost, module: &ModuleContract, what: &str, import: &str, text: &str, broken: &mut Vec<String>) {
+/// What admission compiled of this component, loaded on a node's engine.
+fn loaded(host: &ModuleHost, compiler: &Compiler, module: &ModuleContract, text: &str) -> Result<LoadedModule, LoadRefused> {
+    let artefact = compiler.compile(text.as_bytes());
+    host.load(&an_app(), module, &artefact.named, &artefact.bytes)
+}
+
+/// Admission's reading of this component, and the host's loading of what it compiles to, each refuse it for this import.
+fn refused_for(
+    (host, compiler): (&ModuleHost, &Compiler),
+    module: &ModuleContract,
+    what: &str,
+    import: &str,
+    text: &str,
+    broken: &mut Vec<String>,
+) {
+    match compiler.read(&module.form, text.as_bytes()) {
+        Read::Refused(refused) if refused == import => {}
+        Read::Refused(refused) => broken.push(format!("{what}: wanted {import}, and admission refused {refused}")),
+        Read::NotAComponent(why) => broken.push(format!("{what}: admission could not read it: {why}")),
+        Read::Taken => broken.push(format!("{what}: admission took a module that imports {import}")),
+    }
     let wanted = LoadRefused::Import(ImportRefused {
         import: import.to_owned(),
     });
-    match host.read(module, text.as_bytes()) {
-        Err(refused) if refused == wanted => {}
-        Err(refused) => broken.push(format!("{what}: wanted {wanted:?}, and admission said {refused:?}")),
-        Ok(_) => broken.push(format!("{what}: admission took a module that imports {import}")),
-    }
-    match host.load(&an_app(), module, text.as_bytes()) {
+    match loaded(host, compiler, module, text) {
         Err(refused) if refused == wanted => {}
         Err(refused) => broken.push(format!("{what}: wanted {wanted:?}, and the host said {refused:?}")),
         Ok(_) => broken.push(format!("{what}: the host loaded a module that imports {import}")),
     }
 }
 
-fn run(host: &ModuleHost, broken: &mut Vec<String>) {
+fn run(both: (&ModuleHost, &Compiler), broken: &mut Vec<String>) {
+    let (host, compiler) = both;
     for (module, form) in [(pure(), "pure"), (calling(), "calling")] {
         for (what, import, text) in REFUSED_OF_EVERY_FORM {
-            refused_for(host, &module, &format!("{what}, of a {form} module"), import, text, broken);
+            refused_for(both, &module, &format!("{what}, of a {form} module"), import, text, broken);
         }
         let beside = format!("an import beside debug-message, of a {form} module");
-        refused_for(host, &module, &beside, "http-call", UNUSED_BESIDE_DEBUG, broken);
+        refused_for(both, &module, &beside, "http-call", UNUSED_BESIDE_DEBUG, broken);
         for (what, text) in [("only debug-message", DEBUG_ONLY), ("no import", NOTHING)] {
-            if let Err(refused) = host.read(&module, text.as_bytes()) {
-                broken.push(format!("a {form} module with {what} was refused: {refused:?}"));
+            let read = compiler.read(&module.form, text.as_bytes());
+            if read != Read::Taken {
+                broken.push(format!("a {form} module with {what} was refused: {read:?}"));
             }
         }
         for (what, text) in [("a core module", A_CORE_MODULE), ("bytes that are no WebAssembly", NOT_WEBASSEMBLY)] {
-            match host.read(&module, text.as_bytes()) {
-                Err(LoadRefused::NotAComponent(_)) => {}
-                other => broken.push(format!("{what} as a {form} module: {:?}", other.map(|_| "taken"))),
+            match compiler.read(&module.form, text.as_bytes()) {
+                Read::NotAComponent(_) => {}
+                other => broken.push(format!("{what} as a {form} module: {other:?}")),
             }
         }
     }
-    refused_for(host, &pure(), "a pure module with the door's function", "door-call", IMPORTS_THE_DOOR, broken);
-    if let Err(refused) = host.read(&calling(), IMPORTS_THE_DOOR.as_bytes()) {
-        broken.push(format!("a calling module with the door's function was refused: {refused:?}"));
+    refused_for(both, &pure(), "a pure module with the door's function", "door-call", IMPORTS_THE_DOOR, broken);
+    let read = compiler.read(&calling().form, IMPORTS_THE_DOOR.as_bytes());
+    if read != Read::Taken {
+        broken.push(format!("a calling module with the door's function was refused: {read:?}"));
     }
     // Admission's rule lets a calling module name the door, and this host still has no such function to link. The
     // runner that has one is S-MODULE-11's.
-    match host.load(&an_app(), &calling(), IMPORTS_THE_DOOR.as_bytes()) {
+    match loaded(host, compiler, &calling(), IMPORTS_THE_DOOR) {
         Err(LoadRefused::NotLinked(_)) => {}
         other => broken.push(format!("a door with no runner: {:?}", other.map(|_| "loaded"))),
     }
-    if let Err(refused) = host.load(&an_app(), &pure(), DEBUG_ONLY.as_bytes()) {
+    if let Err(refused) = loaded(host, compiler, &pure(), DEBUG_ONLY) {
         broken.push(format!("the host would not load a module with only debug-message: {refused:?}"));
     }
 }
 
 fn main() -> ExitCode {
+    let arguments: Vec<String> = std::env::args().collect();
+    let [_, program, built] = arguments.as_slice() else {
+        eprintln!("49-module-imports: usage: imports <the program that compiles> <a directory to write in>");
+        return ExitCode::from(2);
+    };
     let host = match ModuleHost::new() {
         Ok(host) => host,
         Err(stopped) => {
@@ -157,8 +185,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let compiler = Compiler::new(PathBuf::from(program), Path::new(built));
     let mut broken = Vec::new();
-    run(&host, &mut broken);
+    run((&host, &compiler), &mut broken);
     for line in &broken {
         eprintln!("49-module-imports: {line}");
     }

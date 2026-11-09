@@ -17,6 +17,8 @@ built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
 # Cargo refreshes target/debug/lib*.rlib only for the packages it is told to build, so each --extern is named here.
 cargo build -q --locked -p temper-ir -p temper-kernel -p temper-policy -p temper-wasm || exit 2
+# What compiles the fixtures, as what compiles a node's modules does: a program of its own, since the root workspace holds no compiler.
+cargo build -q --locked --manifest-path tools/module-compile/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}/module-compile" || exit 2
 target="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)"
 # Exit 1 means a promise is broken, so a build that fails has to say something else.
 rustc --edition 2024 --cap-lints allow -o "$built/calls" -L "dependency=$target/deps" \
@@ -25,4 +27,4 @@ rustc --edition 2024 --cap-lints allow -o "$built/calls" -L "dependency=$target/
     --extern "temper_policy=$target/libtemper_policy.rlib" \
     --extern "temper_wasm=$target/libtemper_wasm.rlib" \
     checks/module-host/calls.rs || exit 2
-"$built/calls" "$target" "$built"
+"$built/calls" "$target" "$built" "$(cd "${CARGO_TARGET_DIR:-target}/module-compile/debug" && pwd)/temper-module-compile"

@@ -1,15 +1,15 @@
 # Results of the board model
 
-Run on a the upstream team workspace at commit `96acf22f`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
+Run on a workspace at commit `e8618871a`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
 
 ## Searches
 
 | Arguments | States | Generated | Depth | Seconds | Properties | Witnesses not reached |
 |---|---:|---:|---:|---:|---|---|
-| `--size=default` | 7,699 | 27,905 | 32 | 0.3 | 10 hold | none |
-| `--size=restart` | 22,471 | 74,431 | 40 | 0.3 | 10 hold | none |
-| `--size=two-from-one-base` | 24,274 | 68,169 | 31 | 0.4 | 10 hold | `a_move_commits_while_a_deploy_waits_for_its_answer`, `a_handler_outlives_the_swap`, `a_move_under_the_old_rules_lands_before_the_answer`, `a_move_runs_under_the_new_bundle` |
-| `--size=two-asks` | 977,774 | 4,212,482 | 49 | 22.8 | 10 hold | none |
+| `--size=default` | 7,699 | 27,905 | 34 | 0.1 | 10 hold | none |
+| `--size=restart` | 22,471 | 74,431 | 40 | 0.7 | 10 hold | none |
+| `--size=two-from-one-base` | 24,274 | 68,169 | 30 | 0.6 | 10 hold | `a_move_commits_while_a_deploy_waits_for_its_answer`, `a_handler_outlives_the_swap`, `a_move_under_the_old_rules_lands_before_the_answer`, `a_move_runs_under_the_new_bundle` |
+| `--size=two-asks` | 977,774 | 4,212,482 | 47 | 32.5 | 10 hold | none |
 
 ## Each rule taken out
 
