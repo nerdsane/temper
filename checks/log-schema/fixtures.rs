@@ -290,6 +290,8 @@ fn fired(machine: &mut MoveMachine, one: &MoveRequest, rows: &mut Rows) -> Resul
         asked_effects: Vec::new(),
         effect_journal: Vec::new(),
         previous_hash: Vec::new(),
+        asked_modules: Vec::new(),
+        module_journal: Vec::new(),
     };
     rows.put(&log_key(armed_at), &arming.to_row()?)?;
     let fire = MoveRequest {
