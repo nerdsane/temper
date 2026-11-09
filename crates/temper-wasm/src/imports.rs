@@ -33,7 +33,7 @@ fn is_debug_message(function: &ComponentFunc) -> bool {
 /// Every import of this component, or the first it may not have.
 pub fn allowed(engine: &Engine, form: &ModuleForm, component: &Component) -> Result<(), ImportRefused> {
     for (import, item) in component.component_type().imports(engine) {
-        let as_it_may_be = match &item.ty {
+        let as_it_may_be = match &item {
             ComponentItem::ComponentFunc(function) if import == DEBUG_MESSAGE => is_debug_message(function),
             ComponentItem::ComponentFunc(_) if import == DOOR_CALL => matches!(form, ModuleForm::Calling { .. }),
             ComponentItem::ComponentFunc(_)
