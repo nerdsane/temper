@@ -113,3 +113,23 @@ These ran at the commit below, where the patches were held back: a wake for an a
 scenario=timer_runs_with_no_faults_at_all seed=0 commit=a2201cf974ee6360c80dc7f697d58dd8f887a201 assertion=timers set and answered that never ran: ["t1", "t2"], in 2700000 ms, with no fault at all
 scenario=timer_give_up_is_recorded seed=0 commit=a2201cf974ee6360c80dc7f697d58dd8f887a201 assertion=a timer gave up and its actor holds no record of it
 scenario=timer_is_delivered_while_set seed=154 commit=a2201cf974ee6360c80dc7f697d58dd8f887a201 assertion=timers set and answered that never ran: ["t2", "t3"], in 19387937 ms
+
+## A wake on main's simulator, and on the real machine
+
+Merging main changed what these scenarios share, so each needed a new red, from main's `temper-v2 dst`. The wake scenarios and timer_is_delivered_through_network_faults also moved from `Sample` and a wrapper of their own to the real machine through `MachineFrom`, which edited their files. By then main had landed a fix of its own, so the commit below puts back both places that send a wake on: a scan's wake loops back to its own node, and a load's refusal sends nothing further. These ran on a build workspace, through `ws-run`, so the simulator's record of them is in that workspace's clone. Each failed on its own assertion on all of seeds 0 to 19, but timer_is_delivered_while_set, which failed on seeds 53, 58, 61 and 193 of 0 to 299.
+
+scenario=timer_runs_with_no_faults_at_all seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=timers set and answered that never ran: ["t1", "t2"], in 2700000 ms, with no fault at all
+scenario=timer_is_delivered_while_set seed=53 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=timers set and answered that never ran: ["t3"], in 11755942 ms
+scenario=timer_is_delivered_while_set seed=58 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=timers set and answered that never ran: ["t2", "t3"], in 19581379 ms
+scenario=timer_is_delivered_while_set seed=61 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=timers set and answered that never ran: ["t1", "t2", "t3"], in 11642367 ms
+scenario=timer_is_delivered_while_set seed=193 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=timers set and answered that never ran: ["t3"], in 19493546 ms
+scenario=timer_is_delivered_through_network_faults seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=no wake crossed the network: nothing tested
+scenario=wake_to_a_node_that_just_died seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=no wake left node 1 for its owner, node 2, which had just died: nothing tested
+scenario=wake_follows_an_owner_change seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=no wake took the old route to node 1, only []: nothing tested
+scenario=wake_arrives_twice seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=no wake's frame arrived twice, of []: nothing tested
+scenario=wake_lost_on_its_way_leaves_the_entry seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=no wake's frame was lost, of []: nothing tested
+scenario=wake_to_a_stopped_owner seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=no wake took the route to the stopped owner, of []: nothing tested
+scenario=wake_burst_leaves_a_caller_room seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=no wake's frame was out when the caller asked, of 0 in all: nothing tested
+scenario=wake_past_a_peers_limit_goes_on_the_next_scan seed=0 commit=1be071986b63fd4de38412c4246ed771d0b47102 assertion=no wake left the scanner: nothing tested
+
+timer_runs_with_no_faults_at_all and timer_is_delivered_while_set failed because a timer never ran. The others failed because the wake they watch never left its scanner, so these lines show they cannot pass without a wake on the wire, and no more. Their later assertions were each seen failing on the commits named above, in the scenarios' older form, and again on the merged tree under the audit's mutants, each with the one line it is about taken out.
