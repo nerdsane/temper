@@ -37,6 +37,11 @@ pub struct SortedSet<T> {
 /*~ verus! { ~*/
 
 impl<K, V> SortedMap<K, V> {
+    /// A map with no entries.
+    pub const fn new() -> Self {
+        Self { entries: Vec::new() }
+    }
+
     /// Its entries, in order.
     pub fn entries(&self) -> &[(K, V)] {
         self.entries.as_slice()
@@ -265,10 +270,6 @@ fn form_of<K: Canonical>(key: &K) -> Vec<u8> {
 }
 
 impl<K, V> SortedMap<K, V> {
-    pub const fn new() -> Self {
-        Self { entries: Vec::new() }
-    }
-
     pub fn len(&self) -> usize {
         self.entries.len()
     }
