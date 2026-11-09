@@ -894,11 +894,11 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
             Ok(any)
         }
         Expr::Many(ManyOp::MakeSet, items) => {
-            let made = values_of(side, items.as_slice(), frame, &below)?;
+            let made = values_of(side, items.as_slice(), frame, below.child())?;
             side.make_set(made)
         }
         Expr::Many(ManyOp::MakeList, items) => {
-            let made = values_of(side, items.as_slice(), frame, &below)?;
+            let made = values_of(side, items.as_slice(), frame, below.child())?;
             side.make_list(made)
         }
         Expr::If {
@@ -934,7 +934,7 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
             )
         }
         Expr::MakeRecord(fields) => {
-            let made = fields_of(side, fields, frame, &below)?;
+            let made = fields_of(side, fields, frame, below.child())?;
             side.make_record(made)
         }
         Expr::With { of, field, value } => {
@@ -1098,7 +1098,7 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
             )
         }
         Expr::Format { template, values } => {
-            let made = values_of(side, values.as_slice(), frame, &below)?;
+            let made = values_of(side, values.as_slice(), frame, below.child())?;
             side.format(template.as_str(), made)
         }
         Expr::CronNext { timer, after } => {
@@ -1124,7 +1124,7 @@ fn values_of<S: ValueSide>(
     side: &mut S,
     items: &[Expr],
     frame: &Frame<'_, S::Term>,
-    below: &Below,
+    each: DepthLeft,
 ) -> Step<Vec<S::Term>> /*@ named made @*/
 /*@
     requires
@@ -1132,9 +1132,9 @@ fn values_of<S: ValueSide>(
         copies_are_the_term::<S::Term>(),
     ensures
         final(side).answers() == old(side).answers(),
-        made matches Ok(values) ==> values_upto::<S>(old(side).answers(), items@, *frame, below.levels(), items@.len()) == Some(values@),
+        made matches Ok(values) ==> values_upto::<S>(old(side).answers(), items@, *frame, each.levels(), items@.len()) == Some(values@),
     decreases
-        below.levels() + 1, 0nat,
+        each.levels() + 1, 0nat,
 @*/
 {
     /*@ let ghost answers = side.answers(); @*/
@@ -1146,10 +1146,10 @@ fn values_of<S: ValueSide>(
             copies_are_the_term::<S::Term>(),
             (*side).answers() == answers,
             answers == old(side).answers(),
-            values_upto::<S>(answers, items@, *frame, below.levels(), it.index@ as nat) == Some(made@),
+            values_upto::<S>(answers, items@, *frame, each.levels(), it.index@ as nat) == Some(made@),
     @*/
     {
-        made.push(eval(side, item, frame, below.child())?);
+        made.push(eval(side, item, frame, each)?);
         /*@ proof { assert(items@[it.index@ as int] == *item); } @*/
     }
     Ok(made)
@@ -1160,7 +1160,7 @@ pub(crate) fn fields_of<S: ValueSide>(
     side: &mut S,
     fields: &BTreeMap<Name, Expr>,
     frame: &Frame<'_, S::Term>,
-    below: &Below,
+    each: DepthLeft,
 ) -> Step<BTreeMap<Name, S::Term>> /*@ named made @*/
 /*@
     requires
@@ -1168,9 +1168,9 @@ pub(crate) fn fields_of<S: ValueSide>(
         copies_are_the_term::<S::Term>(),
     ensures
         final(side).answers() == old(side).answers(),
-        made matches Ok(values) ==> fields_mean::<S>(old(side).answers(), fields@, *frame, below.levels()) == Some(values@),
+        made matches Ok(values) ==> fields_mean::<S>(old(side).answers(), fields@, *frame, each.levels()) == Some(values@),
     decreases
-        below.levels() + 1, 0nat,
+        each.levels() + 1, 0nat,
 @*/
 {
     /*@ let ghost answers = side.answers(); @*/
@@ -1192,11 +1192,11 @@ pub(crate) fn fields_of<S: ValueSide>(
             forall|name: Name| #[trigger] made@.contains_key(name)
                 <==> exists|at: int| 0 <= at < it.index@ && *all[at].0 == name,
             forall|at: int| 0 <= at < it.index@
-                ==> means::<S>(answers, *all[at].1, *frame, below.levels()) == Some(made@[*all[at].0]),
+                ==> means::<S>(answers, *all[at].1, *frame, each.levels()) == Some(made@[*all[at].0]),
     @*/
     {
         /*@ let ghost before = made@; @*/
-        let meant = eval(side, value, frame, below.child())?;
+        let meant = eval(side, value, frame, each)?;
         made.insert(name.clone(), meant);
         /*@
         proof {
@@ -1208,10 +1208,10 @@ pub(crate) fn fields_of<S: ValueSide>(
     }
     /*@
     proof {
-        let meant = Map::new(fields@.dom(), |name: Name| means::<S>(answers, fields@[name], *frame, below.levels()).unwrap());
+        let meant = Map::new(fields@.dom(), |name: Name| means::<S>(answers, fields@[name], *frame, each.levels()).unwrap());
         assert forall|name: Name| #[trigger] fields@.contains_key(name)
-            implies means::<S>(answers, fields@[name], *frame, below.levels()) is Some
-                && means::<S>(answers, fields@[name], *frame, below.levels()) == Some(made@[name])
+            implies means::<S>(answers, fields@[name], *frame, each.levels()) is Some
+                && means::<S>(answers, fields@[name], *frame, each.levels()) == Some(made@[name])
                 && made@.contains_key(name) by {
             let at = choose|at: int| 0 <= at < all.len() && all[at] == (&name, &fields@[name]);
             assert(*all[at].0 == name);
@@ -2615,7 +2615,7 @@ fn apply_effect<S: ValueSide>(
             if !side.may_go_on(&absent)? {
                 return Ok(Some(Refusal::ChildExists { record: record.clone() }));
             }
-            let given = fields_of(side, fields, frame, depth)?;
+            let given = fields_of(side, fields, frame, depth.child())?;
             let row = blank_record(side, declared, given, writes.now)?;
             writes.put_row(side, record, &child, row)?;
         }
@@ -2678,7 +2678,7 @@ fn plan<S: ValueSide>(
             Planned::Intent {
                 action: target.clone(),
                 on,
-                input: fields_of(side, input, frame, depth)?,
+                input: fields_of(side, input, frame, depth.child())?,
             }
         }
         FollowOn::Message {
@@ -2689,14 +2689,14 @@ fn plan<S: ValueSide>(
         } => Planned::Message {
             action: target.clone(),
             to: eval(side, to, frame, depth.child())?,
-            input: fields_of(side, input, frame, depth)?,
+            input: fields_of(side, input, frame, depth.child())?,
             paths: paths.clone(),
         },
         FollowOn::ToOtherApp(message) => Planned::ToOtherApp {
             alias: message.alias.clone(),
             action: message.action.clone(),
             foreign_id: optional(side, message.foreign_id.as_ref(), frame, depth)?,
-            input: fields_of(side, &message.input, frame, depth)?,
+            input: fields_of(side, &message.input, frame, depth.child())?,
             paths: message.paths.clone(),
         },
         FollowOn::ArmTimer { timer, input } => {
@@ -2706,7 +2706,7 @@ fn plan<S: ValueSide>(
             Planned::ArmTimer {
                 timer: timer.clone(),
                 at: timer_due(side, app, action, declared, id, next, depth)?,
-                input: fields_of(side, input, frame, depth)?,
+                input: fields_of(side, input, frame, depth.child())?,
             }
         }
         FollowOn::CancelTimer { timer } => Planned::CancelTimer { timer: timer.clone() },
