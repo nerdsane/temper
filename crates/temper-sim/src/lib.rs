@@ -14,8 +14,8 @@
 #![forbid(unsafe_code)]
 
 pub mod assertions;
-pub mod conformance;
 pub mod clients;
+pub mod conformance;
 pub mod outside;
 pub mod protocol;
 pub mod protocol_log;
