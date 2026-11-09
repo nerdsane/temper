@@ -224,3 +224,7 @@ scenario=a_bad_row_fails_its_own_start seed=0 commit=2de9acf12874aa3942c7bab2c97
 The door read another actor's files as its own in the simulator (docs/DST-FINDINGS.md), on the simulator as it stood:
 
 scenario=a_door_lists_its_own_actors_files_alone seed=0 commit=4812b81e05d2e7f886b54a7b9b706d4670ac6358 assertion=transition 110: a read on alone, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }, StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
+Again with the scenario as rustfmt writes it, at a commit that takes the fix out. The commit after next puts it back:
+
+scenario=a_door_lists_its_own_actors_files_alone seed=0 commit=80db15dfca409b095165afbd57e8af9bf2e849f6 assertion=transition 110: a read on alone, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }, StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
