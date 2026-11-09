@@ -1237,6 +1237,7 @@ dependencies = [
  "temper-io",
  "temper-ir",
  "temper-kernel",
+ "temper-step",
  "temperd-dst",
  "temperd-execution",
  "temperd-messaging",
