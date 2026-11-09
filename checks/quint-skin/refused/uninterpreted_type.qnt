@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  type Mine // here
+  type Mine // here 3
 }
 
 module app {

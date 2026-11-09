@@ -107,3 +107,10 @@ scenario=timers_fire_once_under_heavy_load seed=0 commit=5b41d18d5d00fa482499ce7
 The same again at the commit below, with the same three out, once its floor for nodes killed in recovery had moved under the worst three seeds in a row, since a seed of two hundred went below it. It failed on the same assertion on the same seed. The next commit puts them back exactly.
 
 scenario=timers_fire_once_under_heavy_load seed=0 commit=eb9ca8f483f17273b6d3a4af72153d5cf5714cab assertion=seed 0, transition 7715: load-7-2 on node 2 at epoch 4: the fire at 9 committed at Time(Int { negative: false, magnitude: [2, 94, 73] }), before its arming's due time Time(Int { negative: false, magnitude: [2, 151, 59] })
+
+## Under the door, on this main
+
+Main's merge changed `crates/temper-scenarios/src/heavy.rs`, so the lines at `f31ef6bd` stop counting. These ran as they stand at the commit below, where no machine has a door and a machine with none moves nothing, on seed 1, through `ws-run`.
+
+scenario=a_give_up_is_one_commit_of_its_arming seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 76: Open on doomed should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=an_early_delivery_keeps_the_timers_retries seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 76: Open on early should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })

@@ -31,3 +31,12 @@ The rest of a deploy, on `work/deploy-swap` with the node's board and in `docs/N
 - S-VERIFY-02, "a move that applies a message runs at or after the position its sender ran under", and its plant's variant. Nothing delivers a message yet (S-WORK-05).
 - S-EVOLVE-03's variant of a partitioned node, and the barrier beyond one node, which wait on Sesh's answer (S-CLUSTER-01).
 - S-EVOLVE-03, "taken only from the callers S-EVOLVE-01 lists". `a_deploy_on_an_old_base_is_a_conflict` holds only that an anonymous caller is refused.
+
+## Under the door
+
+`deploying.rs`'s app permitted moves and no read, so `a_refused_admission_moves_no_pointer` was told `ReadRefused`. It now permits a person, the kind `read_body` reads as, to read an order, and nothing asserts less. These ran at the commit below, where no machine has a door and a machine with none moves nothing, on seed 1, through `ws-run`.
+
+scenario=a_refused_admission_moves_no_pointer seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 46: Open on t00000000000000000000000000000007-a00000000000000000000000000000001-kept did not commit: it answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=a_deploy_on_an_old_base_is_a_conflict seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 46: Open on t00000000000000000000000000000007-a00000000000000000000000000000001-o0 did not commit: it answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=a_start_with_no_end_ends_unknown seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 46: Open on t00000000000000000000000000000007-a00000000000000000000000000000001-kept did not commit: it answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=the_pointer_moves_from_its_head_under_faults seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 46: Open on t00000000000000000000000000000007-a00000000000000000000000000000001-first did not commit: it answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })

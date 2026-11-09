@@ -1,4 +1,4 @@
-// refused: MissingDeclaration
+// refused: MissingDeclaration // here 1 naming record
 module app {
   import temper.* from "./temper"
 
