@@ -18,7 +18,7 @@ mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
 # Exit 1 means a rule is broken, so a build that fails has to say something else.
 rustc --edition 2024 -o "$built/lint" checks/ir-vocabulary/lint.rs || exit 2
 "$built/lint"
-CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-check -p temper-step -p temper-kernel || exit 2
+CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-check -p temper-step -p temper-kernel -p temper-policy || exit 2
 debug="$built/target/debug"
 rustc --edition 2024 -o "$built/fixtures" -L "dependency=$debug/deps" \
     --extern "temper_ir=$debug/libtemper_ir.rlib" \
@@ -30,5 +30,6 @@ rustc --edition 2024 -o "$built/step_fixtures" -L "dependency=$debug/deps" \
     --extern "temper_check=$debug/libtemper_check.rlib" \
     --extern "temper_step=$debug/libtemper_step.rlib" \
     --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+    --extern "temper_policy=$debug/libtemper_policy.rlib" \
     checks/ir-vocabulary/step_fixtures.rs || exit 2
 "$built/step_fixtures" "$PWD/checks"

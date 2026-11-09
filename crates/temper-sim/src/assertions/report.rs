@@ -17,13 +17,15 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Sources};
-use temper_ir::kinds::policy::Policy;
+use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Name, OpaqueId, Type, Value};
 use temper_kernel::commit::{MachineFrom, MoveMachine, MoveReply, MoveRequest, MoveTable, Serving};
 use temper_kernel::log::{LOG_PREFIX, log_key};
+use temper_kernel::policy::MakesDoors;
+use temper_kernel::scope::RunningScope;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 use temper_step::TransitionTable;
 
@@ -198,7 +200,19 @@ fn an_app_of_one_note() -> App {
         doors: Vec::new(),
         module_contracts: Vec::new(),
         converters: Vec::new(),
-        policy: Policy::default(),
+        policy: Policy {
+            groups: Vec::new(),
+            roles: Vec::new(),
+            statements: vec![Statement {
+                decision: Decision::Permit,
+                who: Who::Caller(CallerKind::Person),
+                what: What::Moves {
+                    record: RecordRef(name("Note")),
+                    actions: vec![ActionRef(name("Write"))],
+                },
+                condition: None,
+            }],
+        },
         limits: Vec::new(),
     }
 }
@@ -278,6 +292,9 @@ impl Default for TearsACommit {
     }
 }
 impl ActorMachine for TearsACommit {
+    fn answers_through(&mut self, doors: &dyn MakesDoors, running: &RunningScope) {
+        self.0.answers_through(doors, running);
+    }
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let reply = self.0.handle(request, txn)?;
         if let Some(last) = keys_under(LOG_PREFIX, txn)?.last().filter(|last| last.ends_with(b"3")) {
@@ -299,6 +316,9 @@ impl Default for ForgetsItsLog {
     }
 }
 impl ActorMachine for ForgetsItsLog {
+    fn answers_through(&mut self, doors: &dyn MakesDoors, running: &RunningScope) {
+        self.0.answers_through(doors, running);
+    }
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let reply = self.0.handle(request, txn)?;
         let keys = keys_under(LOG_PREFIX, txn)?;

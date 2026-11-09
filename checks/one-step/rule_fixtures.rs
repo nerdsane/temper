@@ -18,6 +18,10 @@
 //!
 //! The script builds this file against the real crates and runs it.
 
+#[path = "../one-door/under_the_door.rs"]
+mod under_the_door;
+
+use under_the_door::under_the_door;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 
@@ -882,7 +886,7 @@ fn refused_on_the_machine(
     let next = u64::try_from(before.rows.len()).unwrap_or(u64::MAX);
     let breaking = request_of(breach, &breach.breaks);
     let keeping = request_of(breach, &breach.keeps);
-    let mut machine = MoveMachine::new(table.clone(), serving());
+    let mut machine = under_the_door(table.clone(), serving());
     let refused = MoveReply::Refused { reason: wanted.clone() };
     let action = breach.action;
     let rule = breach.rule;
@@ -958,7 +962,7 @@ fn moves_in_a_row(table: &TransitionTable, cause: Cause, broken: &mut Vec<String
         ("AddEntry", entry("second", 60), None),
         ("ChangeEntry", entry("first", 41), OVER_THE_LIMIT),
     ];
-    let mut machine = MoveMachine::new(table.clone(), serving());
+    let mut machine = under_the_door(table.clone(), serving());
     let mut rows = Rows::default();
     // What the actor holds by the step alone, one move's records after another's, with no row in it.
     let mut held: Held = Vec::new();
@@ -1309,7 +1313,7 @@ fn a_view_reaches_no_commit_row(broken: &mut Vec<String>) {
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
     };
-    let mut machine = MoveMachine::new(TransitionTable::new(accounts()), serving());
+    let mut machine = under_the_door(TransitionTable::new(accounts()), serving());
     match deliver(&mut machine, &open, Cause::Request, &mut rows) {
         Ok(MoveReply::Applied { position: 0 }) => {}
         other => broken.push(format!("the first move beside a view answered {other:?}")),

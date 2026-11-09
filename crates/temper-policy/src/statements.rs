@@ -7,6 +7,7 @@
 //! statement (S-AUTH-11).
 use cedar_policy_core::ast as cedar;
 
+use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::policy::{AppPart, Decision, ReadFields, Statement, What, Who};
@@ -367,11 +368,11 @@ fn covers(types: &Types, app: &App, statement: &Statement) -> Vec<cedar::EntityU
     }
 }
 
-/// One statement as Cedar's policy, under the name its place gives it, and what it weighs.
+/// One statement as Cedar's policy, under its name, and what it weighs.
 pub fn policy_of(
     types: &Types,
     app: &App,
-    at: usize,
+    name: &str,
     statement: &Statement,
 ) -> Result<(cedar::StaticPolicy, Weight), cedar::UnexpectedSlotError> {
     let effect = match statement.decision {
@@ -398,7 +399,7 @@ pub fn policy_of(
     };
     let covered = covers(types, app, statement);
     let policy = cedar::StaticPolicy::new(
-        statement_id(at),
+        cedar::PolicyID::from_string(name),
         None,
         cedar::Annotations::new(),
         effect,
@@ -414,7 +415,10 @@ pub fn policy_of(
     Ok((policy, weight))
 }
 
-/// A statement's name, by its place in the policy. An engine error names only this.
-fn statement_id(at: usize) -> cedar::PolicyID {
-    cedar::PolicyID::from_string(format!("statement-{at}"))
+/// A statement's stable name, worked out from what it says and scoped by the tenant and app serving it, so moving it
+/// keeps its name, changing what it says gives it a new one, and the same words in two apps are two statements
+/// (S-POLICY-01). An engine error names only this.
+pub fn statement_name(serving_in: &str, statement: &Statement) -> String {
+    let says = format!("{serving_in}\n{statement:?}");
+    format!("statement_{}", sha256(says.as_bytes()).hex())
 }

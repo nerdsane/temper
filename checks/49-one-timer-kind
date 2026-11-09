@@ -21,13 +21,14 @@ built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT
 rustc --edition 2024 --cap-lints allow -o "$built/structure" checks/one-timer-kind/structure.rs || exit 2
 "$built/structure" "$built" || exit
-CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-ir -p temper-step -p temper-kernel || exit 2
+CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-ir -p temper-step -p temper-kernel -p temper-policy || exit 2
 debug="$built/target/debug"
 compile() {
     rustc --edition 2024 --cap-lints allow -o "$built/$1" -L "dependency=$debug/deps" \
         --extern "temper_ir=$debug/libtemper_ir.rlib" \
         --extern "temper_step=$debug/libtemper_step.rlib" \
         --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+        --extern "temper_policy=$debug/libtemper_policy.rlib" \
         "${@:2}"
 }
 # This program names every form a timer has and all a plan of one holds, with no wildcard. With another kind of

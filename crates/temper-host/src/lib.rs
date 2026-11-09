@@ -5,6 +5,7 @@
 pub mod scope;
 
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
+use temper_policy::CedarDoors;
 use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
@@ -74,6 +75,9 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         let mut machine = M::machine();
         let mut txn = HandlerTxn::new(ctx);
         machine.runs_in(txn.scope.clone()).map_err(|e| e.0)?;
+        if let Ok(running) = &txn.scope {
+            machine.answers_through(&CedarDoors, running);
+        }
         machine.start(&mut txn).map_err(|e| e.0)?;
         Ok(Self(machine))
     }

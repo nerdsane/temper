@@ -8,7 +8,7 @@
 
 mod statements;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cedar_policy_core::ast as cedar;
 use cedar_policy_core::authorizer::{AuthorizationError, Authorizer, Decision};
@@ -22,13 +22,15 @@ use temper_ir::limits::{Count, DepthLeft, POLICY_REQUEST_DEPTH, POLICY_REQUEST_V
 use temper_ir::values::{Name, Time, Value};
 use temper_kernel::commit::{MoveMachine, Serving};
 use temper_kernel::policy::{
-    ActingFor, Authority, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
+    ActingFor, Authority, MakesDoors, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
     RequestPrincipal, RequestResource,
 };
+use temper_kernel::scope::{AppScope, ScopeHandle};
 use temper_step::TransitionTable;
+use temper_step::authorized::{Authorized, NotAuthorized, WriteRecord};
 use temper_step::interpret::cedar_form::{ACTING_FOR, CAUSE, INPUT, NOW, PERSON, RESOURCE};
 
-use statements::{Types, Weight, attributes, policy_of, record_of, value_of};
+use statements::{Types, Weight, attributes, policy_of, record_of, statement_name, value_of};
 
 /// Why the app's policy reached no decision. Each is an answer of its own, never a permit, and holds no value of
 /// the request, since a caller may hear it (C-03).
@@ -37,7 +39,7 @@ enum Undecided {
     /// The door's own types did not read.
     TypesUnread,
     /// A statement did not become Cedar's policy.
-    StatementUnbuilt { at: usize },
+    StatementUnbuilt { name: String },
     /// The request is past what may reach the evaluator.
     Limit(LimitReached),
     /// Evaluating it would spend more than the app's budget.
@@ -53,7 +55,7 @@ impl Undecided {
     fn why(&self) -> String {
         match self {
             Self::TypesUnread => "the door's own types did not read".to_owned(),
-            Self::StatementUnbuilt { at } => format!("statement-{at} did not become Cedar's policy"),
+            Self::StatementUnbuilt { name } => format!("{name} did not become Cedar's policy"),
             Self::Limit(limit) => format!("{limit:?}"),
             Self::PastTheBudget { work, budget } => {
                 format!(
@@ -82,14 +84,21 @@ struct Compiled {
 }
 
 impl Compiled {
-    fn of(app: &App) -> Result<Self, Undecided> {
+    /// Each statement of the bundle under the name what it says gives it in this scope, so two that say the same
+    /// thing are one (S-POLICY-01).
+    fn of(app: &App, serving_in: &str) -> Result<Self, Undecided> {
         let types = Types::new().ok_or(Undecided::TypesUnread)?;
         let mut set = cedar::PolicySet::new();
         let mut weights = Vec::new();
-        for (at, statement) in app.policy.statements.iter().enumerate() {
-            let unbuilt = |_| Undecided::StatementUnbuilt { at };
-            let (policy, weight) = policy_of(&types, app, at, statement).map_err(unbuilt)?;
-            set.add_static(policy).map_err(|_| Undecided::StatementUnbuilt { at })?;
+        let mut named = BTreeSet::new();
+        for statement in &app.policy.statements {
+            let name = statement_name(serving_in, statement);
+            if !named.insert(name.clone()) {
+                continue;
+            }
+            let unbuilt = |_| Undecided::StatementUnbuilt { name: name.clone() };
+            let (policy, weight) = policy_of(&types, app, &name, statement).map_err(unbuilt)?;
+            set.add_static(policy).map_err(|_| Undecided::StatementUnbuilt { name: name.clone() })?;
             weights.push(weight);
         }
         Ok(Self { types, set, weights })
@@ -224,7 +233,15 @@ fn count_values(value: &Value, depth: DepthLeft, counted: &mut u64) -> Result<()
 impl CedarDoor {
     pub fn new(app: &App, budget: Count) -> Self {
         Self {
-            compiled: Compiled::of(app),
+            compiled: Compiled::of(app, ""),
+            budget,
+        }
+    }
+
+    /// The door of an app a host serves: its statements are named as this tenant's and this app's.
+    pub fn serving(app: &App, budget: Count, serving_in: &ScopeHandle<AppScope>) -> Self {
+        Self {
+            compiled: Compiled::of(app, &serving_in.app_key_prefix()),
             budget,
         }
     }
@@ -340,6 +357,19 @@ impl PolicyDoor for CedarDoor {
         }
     }
 
+    /// The one place an [`Authorized`] value is made: when Cedar has permitted the write it names.
+    fn authorize(&self, request: &PolicyRequest, position: u64) -> Result<Authorized<WriteRecord>, NotAuthorized> {
+        match self.decide_move(request) {
+            Ok(true) => Ok(Authorized::mint(
+                request.resource.record.clone(),
+                request.resource.id.clone(),
+                position,
+            )),
+            Ok(false) => Err(NotAuthorized::Refused),
+            Err(undecided) => Err(NotAuthorized::Undecided { why: undecided.why() }),
+        }
+    }
+
     fn readable(&self, request: &ReadRequest) -> ReadAnswer {
         match self.fields_readable(request) {
             Ok(fields) => ReadAnswer::Fields(fields),
@@ -353,6 +383,17 @@ impl PolicyDoor for CedarDoor {
             Ok(false) => PolicyAnswer::Refuse,
             Err(undecided) => PolicyAnswer::EngineError { why: undecided.why() },
         }
+    }
+}
+
+/// What a host hands every machine it starts: Cedar, over the policy of the bundle that machine serves, and at most
+/// the ceiling of work an evaluation may spend until an app has a budget of its own.
+#[derive(Debug, Default)]
+pub struct CedarDoors;
+
+impl MakesDoors for CedarDoors {
+    fn door_of(&self, app: &App, serving_in: &ScopeHandle<AppScope>) -> Box<dyn PolicyDoor> {
+        Box::new(CedarDoor::serving(app, POLICY_WORK.value(), serving_in))
     }
 }
 

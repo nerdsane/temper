@@ -11,5 +11,6 @@ workspace = true
 
 [dependencies]
 temper-kernel = { path = "../temper-kernel" }
+temper-policy = { path = "../temper-policy" }
 temperd-execution = { path = "../../vendor/temperd/crates/execution" }
 temperd-ownership = { path = "../../vendor/temperd/crates/ownership" }

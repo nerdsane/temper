@@ -42,13 +42,15 @@ use core::marker::PhantomData;
 
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
-use temper_ir::kinds::action::Action;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::{IDEMPOTENCY_KEY, TIMER_DELIVERY_RETRIES};
 use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
+use temper_step::authorized::{
+    Authorized, AuthorizedMove, NotAuthorized, PolicySide, WriteAsked, WriteRecord, through_the_door,
+};
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
@@ -58,7 +60,8 @@ use crate::log::{
 };
 use crate::outcome::{ReadReply, ReadRequest};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
-use crate::policy::{Authority, PolicyAnswer, PolicyDoor, PolicyRequest};
+use crate::policy::{Authority, MakesDoors, PolicyDoor, PolicyRequest};
+use crate::scope::RunningScope;
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 
 /*@ data { @*/
@@ -1110,14 +1113,20 @@ impl LogSoFar {
     }
 }
 
-/// Each record a move wrote, as the move left it.
-fn written_records(moved: &Moved) -> Result<Vec<WrittenRecord>, MachineError> {
+/// Each record a move wrote, as the move left it, for the commit at this position. This is the one way what a step
+/// computed gets into a commit, and it takes only what the policy engine let through (S-AUTH-04).
+pub fn written_records(authorized: &AuthorizedMove, position: u64) -> Result<Vec<WrittenRecord>, MachineError> {
     let mut written = Vec::new();
-    for (record, id) in moved.written() {
-        let Value::Id { id, .. } = id else {
-            return Err(MachineError(format!("a move wrote a {} under {id:?}", record.as_str())));
-        };
-        let Some(fields) = moved.next_records().record(record, id) else {
+    for one in authorized.each() {
+        let (record, id) = (one.record(), one.id());
+        if one.position() != position {
+            return Err(MachineError(format!(
+                "a write of a {} was authorized for position {}, not {position}",
+                record.as_str(),
+                one.position()
+            )));
+        }
+        let Some(fields) = authorized.moved().next_records().record(record, id) else {
             return Err(MachineError(format!(
                 "a move wrote a {} and left none at {}",
                 record.as_str(),
@@ -1290,6 +1299,13 @@ struct UnderPolicy {
     authority: Authority,
 }
 
+impl PolicySide for UnderPolicy {
+    fn authorize(&self, asked: &WriteAsked<'_>) -> Result<Authorized<WriteRecord>, NotAuthorized> {
+        let request = PolicyRequest::for_write(asked, &self.authority);
+        self.door.authorize(&request, asked.position)
+    }
+}
+
 impl MoveMachine {
     pub const fn new(table: TransitionTable, serving: Serving) -> Self {
         Self {
@@ -1307,17 +1323,24 @@ impl MoveMachine {
         self
     }
 
-    /// Does the app's policy let this move go on?
-    fn ask_policy(&self, one: &Move, action: &Action, records: &ActorRecords, moved: &Moved) -> Result<(), RefusedFor> {
+    /// The last of a move's step: what the app's policy says of each record it wrote. A machine no host has handed a
+    /// door moves nothing.
+    fn ask_policy(
+        &self,
+        one: &Move,
+        records: &ActorRecords,
+        moved: Moved,
+        position: u64,
+    ) -> Result<AuthorizedMove, RefusedFor> {
         let Some(under) = &self.door else {
-            return Ok(());
+            return Err(RefusedFor::EngineError {
+                why: String::from("no host has handed this machine a policy door"),
+            });
         };
-        let request = PolicyRequest::for_move(one, action, records, moved, &under.authority);
-        match under.door.decide(&request) {
-            PolicyAnswer::Permit => Ok(()),
-            PolicyAnswer::Refuse => Err(RefusedFor::PolicyRefused),
-            PolicyAnswer::EngineError { why } => Err(RefusedFor::EngineError { why }),
-        }
+        through_the_door(moved, records, one, position, under).map_err(|stopped| match stopped {
+            NotAuthorized::Refused => RefusedFor::PolicyRefused,
+            NotAuthorized::Undecided { why } => RefusedFor::EngineError { why },
+        })
     }
 }
 
@@ -1347,14 +1370,14 @@ impl<T: MoveTable> MakesMachine for MachineFrom<T> {
 }
 
 impl MoveMachine {
-    /// What the one step makes of this request on these records.
+    /// What the one step makes of this request on these records, for the commit at this position.
     fn decide(
         &mut self,
         request: &MoveRequest,
-        cause: Cause,
+        (cause, position): (Cause, u64),
         now: &Time,
         records: &ActorRecords,
-    ) -> Result<Moved, RefusedFor> {
+    ) -> Result<AuthorizedMove, RefusedFor> {
         let Some(declared) = self.table.app().action(&request.action) else {
             return Err(RefusedFor::UndeclaredAction);
         };
@@ -1385,10 +1408,7 @@ impl MoveMachine {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
             StepOutcome::Applied(moved) => match timer_changes(moved.follow_ons()) {
                 Err(timer) => Err(RefusedFor::EffectCannotApply { effect: timer.clone() }),
-                Ok(_) => {
-                    self.ask_policy(&one, declared, records, &moved)?;
-                    Ok(moved)
-                }
+                Ok(_) => self.ask_policy(&one, records, moved, position),
             },
         }
     }
@@ -1490,11 +1510,12 @@ impl MoveMachine {
         let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
         stored.fired = fired.cloned();
         stored.caused_by = caused_by;
-        match self.decide(request, cause, &stored.commit_time, &log.records) {
+        match self.decide(request, (cause, position), &stored.commit_time, &log.records) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => return Ok((MoveReply::Refused { reason }, decided_on)),
             Err(reason) => stored.refused = Some(reason),
-            Ok(moved) => {
+            Ok(authorized) => {
+                let moved = authorized.moved();
                 let changes = timer_changes(moved.follow_ons())
                     .map_err(|_| MachineError(format!("{} arms a timer no seam takes", request.action.as_str())))?;
                 // A record's id names its actor, so this tells apart what two actors' commits leave.
@@ -1518,9 +1539,9 @@ impl MoveMachine {
                         TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,
                     }
                 }
-                let written = written_records(&moved)?;
+                let written = written_records(&authorized, position)?;
                 stored.follow_on_keys = keys;
-                stored.holding_move(moved, written, log.next_due());
+                stored.holding_move(authorized.into_moved(), written, log.next_due());
             }
         }
         let reply = Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
@@ -1657,6 +1678,17 @@ fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
 }
 
 impl ActorMachine for MoveMachine {
+    /// A machine made with its door keeps it.
+    fn answers_through(&mut self, doors: &dyn MakesDoors, running: &RunningScope) {
+        if let (None, RunningScope::Actor(actor)) = (&self.door, running) {
+            let door = doors.door_of(self.table.app(), &actor.app());
+            self.door = Some(UnderPolicy {
+                door,
+                authority: Authority::default(),
+            });
+        }
+    }
+
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
             Some(b'r') => self.run_read(&ReadRequest::from_bytes(request)?, txn),
