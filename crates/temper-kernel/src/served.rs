@@ -315,13 +315,11 @@ impl ActorMachine for ServedMachine {
         request: &[u8],
         given: &impl FindsTables,
         txn: &mut impl OnNode,
-    ) -> Result<Vec<u8>, MachineError> {
-        if self.control_read.is_some() {
-            let nothing = NodeHolds::nothing();
-            let holds = self.holds.as_ref().unwrap_or(&nothing);
-            return run_control(holds, (given, self.follows), request, txn);
-        }
-        self.handle(request, txn)
+    ) -> Option<Result<Vec<u8>, MachineError>> {
+        let nothing = NodeHolds::nothing();
+        let holds = self.holds.as_ref().unwrap_or(&nothing);
+        let follows = self.follows;
+        self.control_read.map(|_| run_control(holds, (given, follows), request, txn))
     }
 
     fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {

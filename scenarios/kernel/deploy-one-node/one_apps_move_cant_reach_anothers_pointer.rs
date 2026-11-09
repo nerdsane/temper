@@ -54,7 +54,7 @@ impl ActorMachine for Reaching {
         request: &[u8],
         _given: &impl FindsTables,
         txn: &mut impl OnNode,
-    ) -> Result<Vec<u8>, MachineError> {
+    ) -> Option<Result<Vec<u8>, MachineError>> {
         let mut read: Vec<u8> = Vec::new();
         for row in ROWS {
             if let Some(value) = txn.on_node(row) {
@@ -66,7 +66,7 @@ impl ActorMachine for Reaching {
             txn.tell_node(NodeRow::Pointer, request);
             txn.tell_node(NodeRow::Barrier, request);
         }
-        Ok(read)
+        Some(Ok(read))
     }
 }
 

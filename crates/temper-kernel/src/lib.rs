@@ -194,14 +194,15 @@ pub trait ActorMachine {
     }
     /// Run one request, and return the reply.
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError>;
-    /// One request as a host runs it. A machine that needs nothing of its node just handles it.
+    /// What this request comes to if this machine answers it from its node as well as its log, as an app's control actor
+    /// does. Every other request of every other machine is [`Self::handle`]'s.
     fn handle_on_node(
         &mut self,
-        request: &[u8],
+        _request: &[u8],
         _given: &impl served::FindsTables,
-        txn: &mut impl OnNode,
-    ) -> Result<Vec<u8>, MachineError> {
-        self.handle(request, txn)
+        _txn: &mut impl OnNode,
+    ) -> Option<Result<Vec<u8>, MachineError>> {
+        None
     }
     /// Run one due timer.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError>;

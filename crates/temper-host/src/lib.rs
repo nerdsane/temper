@@ -333,9 +333,12 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         let mut txn = HandlerTxn::new(ctx);
         following_the_pointer(&mut self.machine, &self.of_its_app, &txn).map_err(|e| e.0)?;
-        self.machine
-            .handle_on_node(&message, &self.of_its_app, &mut txn)
-            .map_err(|e| e.0)
+        let on_node = self.machine.handle_on_node(&message, &self.of_its_app, &mut txn);
+        let replied = match on_node {
+            Some(replied) => replied,
+            None => self.machine.handle(&message, &mut txn),
+        };
+        replied.map_err(|e| e.0)
     }
     async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = DueTimer {

@@ -1375,8 +1375,9 @@ struct LogSoFar {
     effects: EffectsSoFar,
     /// When the actor wakes behind those, if any waits.
     wake_due: Option<u64>,
-    /// The bundle each record was last written under, kept only under a bundle with converters.
-    written_under: BTreeMap<(Name, OpaqueId), String>,
+    /// Each record a converter of this bundle takes, by the bundle it was last written under, and that converter's place
+    /// among them.
+    converts: BTreeMap<(Name, OpaqueId), usize>,
 }
 
 /// A timer a commit left armed.
@@ -1429,9 +1430,11 @@ impl LogSoFar {
                 log.records = log
                     .records
                     .with_stored(&written.record, &written.id, under_this_bundle(app, written));
-                if !app.converters.is_empty() {
-                    let record = (written.record.clone(), written.id.clone());
-                    log.written_under.insert(record, commit.bundle.clone());
+                log.converts.remove(&(written.record.clone(), written.id.clone()));
+                for (at, converter) in app.converters.iter().enumerate() {
+                    if converter.record == written.record && converter.from_version.as_slice() == commit.bundle.as_bytes() {
+                        log.converts.insert((written.record.clone(), written.id.clone()), at);
+                    }
                 }
                 log.wrote
                     .insert((written.record.clone(), written.id.clone()), commit.position);
@@ -1973,23 +1976,13 @@ impl MoveMachine {
 
     /// What this bundle's converters take of this log, by the bundle each record was last written under, as one move
     /// through the door, for the commit that fills its next position. A record no converter takes stays as it is.
-    fn conversions(&self, log: &LogSoFar, now: &Time) -> Result<Option<AuthorizedMove>, MachineError> {
-        if log.written_under.is_empty() {
+    fn conversions(&self, position: u64, log: &LogSoFar, now: &Time) -> Result<Option<AuthorizedMove>, MachineError> {
+        if log.converts.is_empty() {
             return Ok(None);
         }
         let app = self.table.app();
-        let converter_of = |record: &Name, bundle: &String| {
-            let takes = |one: &&Converter| one.record == *record && one.from_version == bundle.as_bytes();
-            app.converters.iter().find(takes)
-        };
-        let taken = log
-            .written_under
-            .iter()
-            .filter_map(|((record, id), bundle)| Some((converter_of(record, bundle)?, id)));
+        let taken = log.converts.iter().filter_map(|((_, id), at)| Some((app.converters.get(*at)?, id)));
         let taken: Vec<(&Converter, &OpaqueId)> = taken.collect();
-        if taken.is_empty() {
-            return Ok(None);
-        }
         let asked = kernel_request(Vec::new())?;
         let moved = log
             .records
@@ -2015,16 +2008,16 @@ impl MoveMachine {
                 "no host has handed this machine a door, and a conversion passes through one",
             )));
         };
-        through_the_door(moved, &log.records, &one, log.next_position, under)
+        through_the_door(moved, &log.records, &one, position, under)
             .map(Some)
             .map_err(|why| MachineError(format!("the door stopped a conversion: {why:?}")))
     }
 
     /// This log with what its bundle's converters take appended first, as one commit of the kernel's, if they take
     /// anything. Each such record is then under this bundle, so nothing converts it again.
-    fn converted_first(&self, mut log: LogSoFar, txn: &mut impl Txn) -> Result<LogSoFar, MachineError> {
+    fn converted_first(&self, position: u64, mut log: LogSoFar, txn: &mut impl Txn) -> Result<LogSoFar, MachineError> {
         let commit_time = log.commit_time(txn.now());
-        let Some(authorized) = self.conversions(&log, &commit_time)? else {
+        let Some(authorized) = self.conversions(position, &log, &commit_time)? else {
             return Ok(log);
         };
         let written = written_records(&authorized)?;
@@ -2034,14 +2027,14 @@ impl MoveMachine {
         });
         let mut stored = Stored::at(request.commit_key(cause), commit_time.clone(), log.next_due());
         stored.written = written.clone();
-        Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)?;
+        Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
         for one in written {
             log.records = log.records.with_stored(&one.record, &one.id, one.fields);
             let record = (one.record, one.id);
-            log.wrote.insert(record.clone(), log.next_position);
-            log.written_under.remove(&record);
+            log.wrote.insert(record.clone(), position);
+            log.converts.remove(&record);
         }
-        log.next_position = log.next_position.saturating_add(1);
+        log.next_position = position.saturating_add(1);
         log.last_time = Some(commit_time);
         Ok(log)
     }
@@ -2123,7 +2116,7 @@ impl MoveMachine {
         txn: &mut impl Txn,
     ) -> Result<MoveReply, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
-        let log = self.converted_first(log, txn)?;
+        let log = self.converted_first(log.next_position, log, txn)?;
         let (reply, _) = if cause == Cause::Request {
             self.run_write(log.next_position, log, request, None, txn)?
         } else {
@@ -2183,13 +2176,13 @@ impl MoveMachine {
         if request.first() == Some(&b'c') {
             let asked = Conditional::from_bytes(request)?;
             let log = LogSoFar::read(self.table.app(), txn)?;
-            let log = self.converted_first(log, txn)?;
+            let log = self.converted_first(log.next_position, log, txn)?;
             let reply = self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
             return self.replying(&asked.request, reply, txn);
         }
         let asked = MoveRequest::from_bytes(request)?;
         let log = LogSoFar::read(self.table.app(), txn)?;
-        let log = self.converted_first(log, txn)?;
+        let log = self.converted_first(log.next_position, log, txn)?;
         let reply = self.run_write(log.next_position, log, &asked, None, txn)?;
         self.replying(&asked, reply, txn)
     }
@@ -2833,7 +2826,7 @@ impl MoveMachine {
             None => LogSoFar::read(self.table.app(), txn)?,
         };
         let now = log.commit_time(txn.now());
-        if let Some(converted) = self.conversions(&log, &now)? {
+        if let Some(converted) = self.conversions(log.next_position, &log, &now)? {
             log.records = converted.moved().next_records().clone();
         }
         let at = ReadAt {
@@ -2968,7 +2961,7 @@ impl MoveMachine {
     fn run_kernel_move(&self, asked: KernelMove, txn: &mut impl Txn) -> Result<MoveReply, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         if let KernelCause::Conversion { .. } = asked.cause {
-            let log = self.converted_first(log, txn)?;
+            let log = self.converted_first(log.next_position, log, txn)?;
             return Ok(MoveReply::of_commit(log.last_position().unwrap_or_default(), None));
         }
         let commit_time = log.commit_time(txn.now());
@@ -3342,7 +3335,7 @@ impl ActorMachine for MoveMachine {
                 let asked = GrantedMove::from_bytes(request)?;
                 self.move_is_for_me(&asked.request, "a granted move")?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
-                let mut log = self.converted_first(log, txn)?;
+                let mut log = self.converted_first(log.next_position, log, txn)?;
                 log.grants = asked.grants;
                 let (reply, decided_on) = self.run_write(log.next_position, log, &asked.request, None, txn)?;
                 reply.to_bytes(decided_on)
@@ -3391,7 +3384,7 @@ impl ActorMachine for MoveMachine {
                 .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
             return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
         }
-        let log = self.converted_first(log, txn)?;
+        let log = self.converted_first(log.next_position, log, txn)?;
         self.commit_move(log.next_position, log, &request, Cause::TimerFire, Some(&fired), txn)?;
         Ok(())
     }

@@ -1774,15 +1774,15 @@ impl Api {
 
     /// Asks whether the node has this deploy, once this long has passed.
     fn ask_the_answer(deploy: u64, proposing: Box<Proposing>, after_ms: u64) -> Turn {
-        let control = proposing.control.clone();
-        let asked = ControlRequest::AnswerOf { deploy };
-        match Self::ask_control(&control, &asked, At::DeployAnswer { proposing }) {
-            Turn::Ask(asking) => Turn::Ask(Asking {
-                wait_ms: after_ms,
-                ..asking
-            }),
-            turn => turn,
-        }
+        let Ok(body) = (ControlRequest::AnswerOf { deploy }).to_bytes() else {
+            return done(unavailable());
+        };
+        Turn::Ask(Asking {
+            actor: proposing.control.clone(),
+            body,
+            wait_ms: after_ms,
+            at: Box::new(At::DeployAnswer { proposing }),
+        })
     }
 
     /// The pointer has moved. A deploy is answered once its barrier has answered it, which on a node that follows the

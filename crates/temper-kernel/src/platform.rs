@@ -1666,11 +1666,8 @@ impl ActorMachine for PlatformMachine {
         request: &[u8],
         given: &impl FindsTables,
         txn: &mut impl OnNode,
-    ) -> Result<Vec<u8>, MachineError> {
-        match self.of_an_app() {
-            Some(app) => app.handle_on_node(request, given, txn),
-            None => self.handle(request, txn),
-        }
+    ) -> Option<Result<Vec<u8>, MachineError>> {
+        self.of_an_app()?.handle_on_node(request, given, txn)
     }
 
     fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
