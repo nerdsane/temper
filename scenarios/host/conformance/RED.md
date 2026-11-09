@@ -76,3 +76,11 @@ These ran at the commit below, where the patches were held back: a wake for an a
 scenario=timer_runs_with_no_faults_at_all seed=0 commit=a2201cf974ee6360c80dc7f697d58dd8f887a201 assertion=timers set and answered that never ran: ["t1", "t2"], in 2700000 ms, with no fault at all
 scenario=timer_give_up_is_recorded seed=0 commit=a2201cf974ee6360c80dc7f697d58dd8f887a201 assertion=a timer gave up and its actor holds no record of it
 scenario=timer_is_delivered_while_set seed=154 commit=a2201cf974ee6360c80dc7f697d58dd8f887a201 assertion=timers set and answered that never ran: ["t2", "t3"], in 19387937 ms
+
+## A request that goes again
+
+`timer_give_up_is_recorded` sent its one request once, so on seed 373 it failed with nothing tested, at the first commit below. No node had stopped: at that seed's 3 s lease the node's read of the owner record outlasted its 600 ms deadline with the reply on its way, so the ownership core failed the read and refused the message as fenced, and a caller that asked for no wait heard that no handler ran. The request now goes again if it is not answered. The other two ran at the commit that holds a timer's record back, each on its own assertion.
+
+scenario=timer_give_up_is_recorded seed=373 commit=3ad38a68cb6bf509585b7526f8d2dc5b1162c808 assertion=the timer never gave up: nothing tested
+scenario=timer_give_up_is_recorded seed=0 commit=14b9a71569c6bad90315d4a5b220888cc5f0ba6b assertion=a timer gave up and its actor holds no record of it
+scenario=timer_give_up_is_recorded seed=373 commit=14b9a71569c6bad90315d4a5b220888cc5f0ba6b assertion=a timer gave up and its actor holds no record of it
