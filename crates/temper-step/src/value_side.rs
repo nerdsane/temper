@@ -181,6 +181,22 @@ pub open spec fn gave<T>(
 }
 @*/
 
+/// A copy of one term, which is that term if copies are.
+pub fn copy_of<T: Clone>(one: &T) -> T /*@ named copy @*/
+/*@ ensures copies_are_the_term::<T>() ==> copy == *one, @*/
+{
+    let copy = one.clone();
+    /*@ proof { assert(vstd::pervasive::cloned(*one, copy)); } @*/
+    copy
+}
+
+/// Whether these terms compare as equal, which is whether they are one term if comparing says so.
+pub fn are_equal<T: PartialEq>(one: &T, two: &T) -> bool /*@ named same @*/
+/*@ ensures comparing_is_being_one::<T>() ==> same == (*one == *two), @*/
+{
+    *one == *two
+}
+
 /// What the one step runs over.
 pub trait ValueSide: Sized {
     /// A value, or a solver term.

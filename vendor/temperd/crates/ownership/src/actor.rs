@@ -97,7 +97,7 @@ impl Ownership {
     pub(super) fn owner_write(&mut self, now: Now, c: Change, r: Response) {
         match r {
             Response::Stored { etag } => self.confirm_owner(c, etag),
-            Response::Conflict if c.target.holder.is_some() => {
+            Response::Conflict | Response::Contended if c.target.holder.is_some() => {
                 self.hit(P::ClaimConflict);
                 self.send(
                     now,
@@ -105,7 +105,7 @@ impl Ownership {
                     Pending::OwnerRead(c.actor),
                 );
             }
-            Response::Conflict => {
+            Response::Conflict | Response::Contended => {
                 self.hit(P::HandoffSuperseded);
                 self.unload(c.actor, "handoff superseded");
             }
@@ -205,7 +205,7 @@ impl Ownership {
     pub(super) fn give_up_write(&mut self, now: Now, actor: String, target: Owner, r: Response) {
         let result = match r {
             Response::Stored { .. } => GiveUpResult::Stored,
-            Response::Conflict => {
+            Response::Conflict | Response::Contended => {
                 self.reached.hit(P::GiveUpConflict);
                 GiveUpResult::Changed
             }
