@@ -41,7 +41,7 @@ use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::node_task;
 use temper_kernel::commit::MoveRequest;
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, read_outcome, write_outcome};
-use temper_kernel::platform::CLUSTER_LOG;
+use temper_kernel::platform::{CLUSTER_LOG, PlatformRequest};
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{AppStatus, Holding, NodeStarts, OperatorConfig, StartReport, StartStatus, app_status_of};
@@ -464,10 +464,11 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
-/// Is this a move on a record that is its own actor? A takeover's fault can't aim it at another actor,
-/// where its record is not, as a real caller's routing never would.
-fn is_a_move_on_its_own_actor(request: &Request) -> bool {
+/// Does this request's actor come with it? A takeover's fault can't aim it at another actor, as a real caller's
+/// routing never would: a move on a record that is its own actor, or an ask of the one platform log it means.
+fn keeps_its_actor(request: &Request) -> bool {
     MoveRequest::from_bytes(&request.body).is_ok_and(|asked| asked.record.as_str() == request.actor)
+        || PlatformRequest::from_bytes(&request.body).is_ok()
 }
 
 /// Something a scenario hears of, as it happens.
@@ -2071,7 +2072,7 @@ impl<M: MakesMachine> Sim<M> {
             && let Some(request) = scenario.next_request(&mut self.work)
         {
             let epoch = self.cluster.owner_of(&actor).map(|owner| owner.epoch);
-            let request = if is_a_move_on_its_own_actor(&request) {
+            let request = if keeps_its_actor(&request) {
                 request
             } else {
                 Request {
