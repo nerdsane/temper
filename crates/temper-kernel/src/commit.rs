@@ -2115,7 +2115,8 @@ pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, Mach
 pub(crate) fn append_control_move(
     request: &MoveRequest,
     cause: Cause,
-    at: (&Serving, u64),
+    serving: &Serving,
+    position: u64,
     commit_time: Time,
     written: Vec<WrittenRecord>,
     txn: &mut impl Txn,
@@ -2123,7 +2124,7 @@ pub(crate) fn append_control_move(
     let cause = CommitCause::Move(cause);
     let mut stored = Stored::at(request.commit_key(cause), commit_time, None);
     stored.written = written;
-    MoveMachine::append_commit(at.0, request, cause, at.1, stored, txn)?;
+    MoveMachine::append_commit(serving, request, cause, position, stored, txn)?;
     Ok(())
 }
 
