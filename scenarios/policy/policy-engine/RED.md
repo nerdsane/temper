@@ -42,3 +42,7 @@ scenario=one_action_has_one_spelling seed=0 commit=f38459681d8a00000751fb2192116
 A permit for a record of another actor (S-COMMIT-04), on `twins.rs` as it names an actor now: as the door does. The machine doesn't read a move's record against its actor at this commit.
 
 scenario=a_permit_moves_only_a_record_of_its_actor seed=1 commit=343efa922292d912ab0f10e2e6905a2d651905cf assertion=transition 154: alice moving NoteOpen on Note-there must end as NoSuchRecord, and it answered Applied { position: 1 }
+
+`cause_is_in_every_request`'s own file changed to name its look at a note by the record, at a commit that takes its behaviour out: a fire's cause reads as a request. The commit after next puts it back.
+
+scenario=cause_is_in_every_request seed=1 commit=d12ffc164c6d475281dfc4dd76ae8f2ffd2773ea assertion=transition 184: Note-stamped on node 1: NoteStamp by alice is in its log at 2, and nothing that policy lets through asked it

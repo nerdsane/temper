@@ -124,3 +124,7 @@ These scenarios' own files changed for one reason: the IR's text and maps became
 
 scenario=a_bad_row_fails_its_own_start seed=0 commit=401efc9e46664ede165883dd05f60e279a2e23fb assertion=transition 78: Open on t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row from node 1 was told Some(Refused { reason: NoKey, reflects: Reflects { actor: "t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row", position: None } })
 scenario=a_read_of_no_platform_log_claims_nothing seed=0 commit=401efc9e46664ede165883dd05f60e279a2e23fb assertion=transition 52: a first move on the cluster's log was told Refused { reason: NoSuch, read: [] }
+
+`a_bad_row_fails_its_own_start`'s own file changed to name a record by its id, at a commit that takes its behaviour out: a bad row reads as a failed store. The commit after next puts it back.
+
+scenario=a_bad_row_fails_its_own_start seed=0 commit=d12ffc164c6d475281dfc4dd76ae8f2ffd2773ea assertion=transition 7122: t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row's row went bad before its start read it, and the nodes say [(2, Failed { why: RecoveryFailed }), (3, Starting), (1, Starting)]
