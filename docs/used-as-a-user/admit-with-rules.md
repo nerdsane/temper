@@ -30,7 +30,7 @@ One agent, `admit-with-rules`, wrote an app of its own with two rules and took i
 
 ## What went wrong on the way
 
-- The node's start stopped on its bucket probe, `S3 startup conditional-write probe failed: ... was told Failed("deadline elapsed")`: in run 1 at its second start, after admission had admitted the app; in run 2 at its first; in run 3 at its first, after which the script's second try started. This is `docs/DST-FINDINGS.md` 62, open, in the pinned runtime or how `temper-serve` runs it. The script now tries a start that stops that way again, up to five times, and says each try. Nothing else is retried.
+- The node's start stopped on its bucket probe, `S3 startup conditional-write probe failed: ... was told Failed("deadline elapsed")`: in run 1 at its second start, after admission had admitted the app; in run 2 at its first; in run 3 at its first, after which the script's second try started. This is `docs/DST-FINDINGS.md` 62, which was open at the run's commit and is fixed on main since, in `vendor/temperd/crates/runtime/src/node.rs`. The script tries a start that stops that way again, up to five times, and says each try. Nothing else is retried.
 - A guard joined with `all { }`, which Quint takes, was refused with only the reason's name. Its words are fixed (above).
 
 ## What did not run
