@@ -113,8 +113,6 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | An effect's budget, a contract's key from named input fields, and a bound on one node's attempts in flight | S-WORK-09 charges each effect to its app's budget, S-WORK-07's default lets a contract declare a key, and each node takes effects in turn across destinations. No effect is charged yet, no contract declares a key, and one attempt per actor with an effect waiting goes at once, so nothing delays anything but its own actor | the follow-on budget, calling modules | typed-refusals, the module units | no |
 | `Secret`, `send_with_key`, `presented`, `matches`, `unsealed` | The secret type's few doors (S-DOOR-09) | the vault's and the inbound routes' code | vault, routes-and-webhooks | no |
 | `TelemetryWriter`, `LogWriter`, `View::encoded` | The writers of typed views. Nothing writes a log or a telemetry line yet | `temper-serve/src/telemetry.rs` | telemetry | no |
-| `NodeBundles::state_overdue`, `StatedOverdue::new` | What the operator states for an app's overdue fires (B-10). The pace itself is on the real path, `Hosted` says it as each actor starts and the runtime keeps it, but only the simulator's runs state a number, so a real node runs every app under what the limits say | what reads the operator's configuration in `temper-serve` | first-path | yes |
-| `WAKE_SCAN_EVERY` | The scan period as a typed limit (B-10). The simulator's engine reads it, and `temperd_runtime::Node::start` takes the runtime's default, the same number | the node settings `temper-serve` starts a node with | first-path | yes |
 
 ## Admission
 
