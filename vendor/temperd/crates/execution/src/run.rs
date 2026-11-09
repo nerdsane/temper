@@ -199,6 +199,11 @@ pub fn save(slot: &Slot, current: Option<&Option<String>>) -> Result<Saved, Stri
     slot.save()
 }
 
+/// What a hook that panicked ended with, which says it was a panic and not any other way a hook ends.
+pub fn hook_panicked(message: &str) -> String {
+    format!("panicked: {message}")
+}
+
 /// The future of one activation hook.
 pub fn activate<A: Actor>(
     given: std::sync::Arc<A::Given>,

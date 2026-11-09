@@ -2,7 +2,7 @@ check: a_copied_frame_changes_no_answer
 why: S-COMMIT-02: answer_to_a_copy is gone, so a frame that arrives twice runs twice, and a copy can commit a move its caller was told was refused, or failed because it never ran.
 
 diff --git a/vendor/temperd/crates/messaging/src/core.rs b/vendor/temperd/crates/messaging/src/core.rs
-index b631a095..084e43c4 100644
+index a1acff09..ac9eeb64 100644
 --- a/vendor/temperd/crates/messaging/src/core.rs
 +++ b/vendor/temperd/crates/messaging/src/core.rs
 @@ -6,9 +6,9 @@
@@ -14,7 +14,7 @@ index b631a095..084e43c4 100644
  };
 -use std::collections::{BTreeMap, BTreeSet, VecDeque};
 +use std::collections::{BTreeMap, BTreeSet};
- use temperd_execution::{Message, MessageId, Outcome, RefuseReason};
+ use temperd_execution::{Message, MessageId, Outcome, RefuseReason, parse_entry_key};
  use temperd_ownership::{
      GiveUpResult, Lease, Now, Owner, Process, Request, RequestId, lease_key, owner_key,
 @@ -22,8 +22,6 @@ pub use probe::Probe;
@@ -26,7 +26,7 @@ index b631a095..084e43c4 100644
  
  #[derive(Clone, Debug)]
  pub enum Event {
-@@ -271,14 +269,6 @@ struct Arrival {
+@@ -313,14 +311,6 @@ struct Arrival {
      stage: ArrivalStage,
  }
  
@@ -41,7 +41,7 @@ index b631a095..084e43c4 100644
  /// A lookup in progress. It serves everything here, and every message that joins it.
  #[derive(Debug, Default)]
  struct Lookup {
-@@ -348,9 +338,6 @@ pub struct Messaging {
+@@ -394,9 +384,6 @@ pub struct Messaging {
      lookups: BTreeMap<String, Lookup>,
      reads: BTreeMap<RequestId, (u64, Read)>,
      arrivals: BTreeMap<MessageId, Arrival>,
@@ -51,7 +51,7 @@ index b631a095..084e43c4 100644
      held: usize,
      /// Messages waiting for a fresh `Local`, with what the lookup said.
      asking: BTreeMap<String, Vec<(MessageId, Option<OwnRecord>)>>,
-@@ -385,8 +372,6 @@ impl Messaging {
+@@ -431,8 +418,6 @@ impl Messaging {
              lookups: BTreeMap::new(),
              reads: BTreeMap::new(),
              arrivals: BTreeMap::new(),
@@ -60,18 +60,18 @@ index b631a095..084e43c4 100644
              held: 0,
              asking: BTreeMap::new(),
              giving: BTreeMap::new(),
-@@ -1393,10 +1378,6 @@ impl Messaging {
-             }
-             return;
-         }
+@@ -1482,10 +1467,6 @@ impl Messaging {
+         Some(a)
+     }
+     fn arrived(&mut self, now: Now, stream: u64, envelope: Envelope, local: Local) {
 -        if let Some(answer) = self.answer_to_a_copy(&envelope) {
 -            self.out.push(Effect::Respond { stream, answer });
 -            return;
 -        }
          // A frame with no body, or a kind this build does not run, ends at once at the sender.
-         let Some(envelope::Kind::Body(body)) = envelope.kind else {
+         let Some(payload) = Payload::arrived(envelope.kind, &envelope.actor) else {
              self.reached.hit(Probe::ArrivalWithNoBody);
-@@ -1432,56 +1413,6 @@ impl Messaging {
+@@ -1521,56 +1502,6 @@ impl Messaging {
              self.join_lookup(now, &actor, None, Some(id));
          }
      }
