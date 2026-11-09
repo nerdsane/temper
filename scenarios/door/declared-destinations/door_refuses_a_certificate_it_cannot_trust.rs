@@ -70,13 +70,29 @@ fn refused_for(run: &mut Run, shown: Shown, cause: &str) -> Going<()> {
             // A seed's fault ended it before the certificate was read.
             Outcome::Failed(ClientError::NotConnected(error))
                 if matches!(says(&error).as_str(), "Closed" | "TimedOut" | "Refused" | "NoSuchName") => {}
-            other => return Err(format!("a call to a far side showing a certificate {said} ended {other:?}").into()),
+            other => {
+                return Err(format!(
+                    "a call to a far side showing a certificate {said} ended {}",
+                    ending(&other)
+                )
+                .into());
+            }
         }
     }
     Err(
         format!("over {MOST_TRIES} calls none to a far side showing a certificate {said} reached its certificate")
             .into(),
     )
+}
+
+/// How a call ended, in words, since an ending does not print itself.
+fn ending(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Answered(reply) => format!("answered {}", reply.status),
+        Outcome::Refused(_) => "refused by the door".to_owned(),
+        Outcome::Failed(error) => format!("failed, {error:?}"),
+        Outcome::Unknown(error) => format!("unknown, {error:?}"),
+    }
 }
 
 fn script(run: &mut Run) -> Going<()> {

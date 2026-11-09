@@ -67,7 +67,17 @@ fn no_connection(ended: &Ended, how: &str) -> Going<()> {
         Outcome::Failed(ClientError::NotConnected(error)) if matches!(says(error).as_str(), "Closed" | "TimedOut") => {
             Ok(())
         }
-        other => Err(format!("a call whose handshake {how} ended {other:?}").into()),
+        other => Err(format!("a call whose handshake {how} ended {}", ending(other)).into()),
+    }
+}
+
+/// How a call ended, in words, since an ending does not print itself.
+fn ending(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Answered(reply) => format!("answered {}", reply.status),
+        Outcome::Refused(_) => "refused by the door".to_owned(),
+        Outcome::Failed(error) => format!("failed, {error:?}"),
+        Outcome::Unknown(error) => format!("unknown, {error:?}"),
     }
 }
 
