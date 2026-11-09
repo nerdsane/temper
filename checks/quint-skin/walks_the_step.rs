@@ -231,7 +231,7 @@ fn value_of(json: &Json, ty: &Type, wires: &Wires) -> Result<Value, String> {
             _ => return Err(wrong()),
         },
         Type::Int => Value::Int(int()?),
-        Type::Text => Value::Text(json.text().ok_or_else(wrong)?.to_string()),
+        Type::Text => Value::Text(json.text().ok_or_else(wrong)?.to_string().into()),
         Type::Time => Value::Time(Time(int()?)),
         Type::Milliseconds => Value::Milliseconds(int()?),
         Type::Blob => {
@@ -248,7 +248,7 @@ fn value_of(json: &Json, ty: &Type, wires: &Wires) -> Result<Value, String> {
             for (field, ty) in fields {
                 held.insert(field.clone(), value_of(json.get(field.as_str()), ty, wires)?);
             }
-            Value::Record(held)
+            Value::Record(held.into())
         }
         Type::List(item) => {
             Value::List(json.items().iter().map(|one| value_of(one, item, wires)).collect::<Result<_, _>>()?)
@@ -264,7 +264,7 @@ fn value_of(json: &Json, ty: &Type, wires: &Wires) -> Result<Value, String> {
                 };
                 held.insert(value_of(one, key, wires)?, value_of(other, value, wires)?);
             }
-            Value::Map(held)
+            Value::Map(held.into())
         }
         Type::Sum(variants) => {
             let tag = json.get("tag").text().ok_or_else(wrong)?;
@@ -424,11 +424,11 @@ fn action_named<'a>(app: &'a App, quint: &str) -> Option<&'a Action> {
 fn tables_of(spec: &Spec, state: &Json, actor: &str) -> Result<Tables<Value>, String> {
     let mut tables: Tables<Value> = Tables::new();
     for record in spec.variables.keys() {
-        tables.entry(record.clone()).or_insert_with(|| Value::Map(BTreeMap::new()));
+        tables.entry(record.clone()).or_insert_with(|| Value::Map(BTreeMap::new().into()));
     }
     for ((record, id), fields) in rows_of(spec, state, actor)? {
         if let Some(Value::Map(rows)) = tables.get_mut(&record) {
-            rows.insert(Value::Id { record, id }, Value::Record(fields));
+            rows.insert(Value::Id { record, id }, Value::Record(fields.into()));
         }
     }
     Ok(tables)
@@ -453,7 +453,7 @@ fn holds_on_quints_state(
             let rows = rows_of(spec, after, actor)?;
             let mut mine = rows.iter().filter(|((of, _), _)| of == record);
             mine.all(|((of, id), fields)| {
-                let row = Value::Record(fields.clone());
+                let row = Value::Record(fields.clone().into());
                 let id = Value::Id {
                     record: of.clone(),
                     id: id.clone(),
@@ -698,7 +698,7 @@ fn one_move(spec: &Spec, before: &Json, after: &Json, count: &mut Count) -> Resu
         let Some(says) = moved.next_records().record(record, id) else {
             return Err(format!("{quint}: Quint's next state holds a {} at {} and the step's does not", record.as_str(), id.as_str()));
         };
-        let (says, said) = (without_opaque(record, without_stamps(says)), without_opaque(record, without_stamps(fields)));
+        let (says, said) = (without_opaque(record, without_stamps(&says)), without_opaque(record, without_stamps(fields)));
         if says != said {
             return Err(format!(
                 "{quint} on {}: the {} at {} differs: Quint has {said:?} and the step has {says:?}",
