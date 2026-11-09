@@ -546,6 +546,13 @@ pub const DESTINATION_DEADLINE_CEILING: Limit<Milliseconds> = Limit::new(
     Reason::Resource("how long one outside attempt may hold its slot on a node"),
 );
 
+/// How long each step of a call to the store that holds the vault may wait. What it was in the middle of runs again.
+pub const VAULT_STORE_STEP: Limit<Milliseconds> = Limit::new(
+    "a step of a call to the vault's store",
+    Milliseconds(30_000),
+    Reason::Resource("how long one call to the operator's store may hold what asked it"),
+);
+
 /// How many redirects one call through the door follows. Past this, the call is refused (S-DOOR-08).
 pub const REDIRECTS_A_CALL_FOLLOWS: Limit<Count> = Limit::new(
     "redirects one call through the door follows",
@@ -761,7 +768,7 @@ pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
 /// accepts, and `small-checker-` with this number is what the checker calls itself.
 pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     "version of the proof checker",
-    Count(5),
+    Count(6),
     Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
 );
 
@@ -770,7 +777,7 @@ pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(5),
+    Count(6),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 

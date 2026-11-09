@@ -335,24 +335,26 @@ fn main() -> ExitCode {
             obligations.len() == app.rules.len(),
             format!("{} of {}", obligations.len(), app.rules.len()),
         );
-        for obligation in &obligations {
-            let (rule, questions) = (obligation.rule.as_str(), &obligation.questions);
-            let wanted = match rule {
-                "anonymous_never_closes" => matches!(questions, Err(NoQuestion::PolicyIsReadByItsOwnCheck)),
-                "total_not_below_zero" => questions.is_ok(),
-                _ => true,
-            };
-            expect(rule, wanted, format!("{questions:?}"));
+        for (rule, wanted) in [
+            ("anonymous_never_closes", false),
+            ("total_not_below_zero", true),
+        ] {
+            let found = obligations.iter().find(|obligation| obligation.rule.as_str() == rule);
+            let holds = found.is_some_and(|obligation| match &obligation.questions {
+                Ok(_) => wanted,
+                Err(NoQuestion::PolicyIsReadByItsOwnCheck) => !wanted,
+                Err(_) => false,
+            });
+            expect(rule, holds, format!("{:?}", found.map(|obligation| &obligation.questions)));
         }
     }
-    for rule in &app.rules {
-        let reach = reach_of(app, rule);
-        let wanted = match rule.name.as_str() {
-            "item_count" | "total_not_below_zero" => reach == Reach::OneActor,
-            "totals_and_customers" => reach == Reach::AcrossActorsUncovered,
-            _ => true,
-        };
-        expect(rule.name.as_str(), wanted, format!("{reach:?}"));
+    for (called, wanted) in [
+        ("item_count", Reach::OneActor),
+        ("total_not_below_zero", Reach::OneActor),
+        ("totals_and_customers", Reach::AcrossActorsUncovered),
+    ] {
+        let reach = app.rules.iter().find(|rule| rule.name.as_str() == called).map(|rule| reach_of(app, rule));
+        expect(called, reach == Some(wanted), format!("{reach:?}"));
     }
 
     // A move's guard that asks of the caller is in the question it comes to, and a person of what no principal is
@@ -391,7 +393,11 @@ fn main() -> ExitCode {
     // A machine prints the same on every run, whatever address a function has, and so does what a node holds.
     let machine = MachineFrom::<NoRecords>::machine();
     let printed = format!("{machine:?}");
-    expect("a machine as it prints", printed.contains("BundleOf"), printed.clone());
+    expect(
+        "a machine as it prints",
+        printed.contains("BundleOf") && !printed.contains("0x"),
+        printed.clone(),
+    );
     let holds = format!("{:?}", NodeBundles::default());
     expect("what a node holds as it prints", holds == "NodeBundles { .. }", holds.clone());
 

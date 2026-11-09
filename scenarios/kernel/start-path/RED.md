@@ -34,6 +34,8 @@ scenario=a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there seed=1 com
 
 `a_failed_control_actor_fails_its_app` isn't in `mod.rs` yet, and its file is at `5476b7aa`'s parent. What its first check holds is built, and its last step can't reach a start: `Step::Load` on a node other than the one the owner record names routes with nothing to carry, and on a stale holder that hasn't heard does nothing, so no start comes to say anything once every life that knew has died. It comes back once its writer has that.
 
+`a_read_of_no_control_actor_claims_nothing` was out of `mod.rs` for a while, since S-DOOR-09 refused the proposal it named. It is back, its proposal naming a hash, with its red below.
+
 What each failure comes to, and so what green had to do:
 
 - `a_failed_control_actor_fails_its_app`: a holder stalls past its lease with its files rotting behind it, the next start on another node fails, and the stalled node still says ready, so `app_status_of` stands the app as ready. The latest start's ending has to win across nodes, and `StartEnded::Failed` already has its epoch on main. `status_of` and `app_status_of` don't use it, and `StartStatus` carries none.

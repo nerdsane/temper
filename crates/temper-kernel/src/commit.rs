@@ -60,7 +60,7 @@ use core::marker::PhantomData;
 use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::json::{field_keeping_text, key_as_its_type};
-use temper_ir::kinds::action::Action;
+use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::door::Destination;
 use temper_ir::kinds::policy::Policy;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
@@ -98,8 +98,11 @@ use crate::log::{
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::platform::{PlatformMachine, written};
-use crate::policy::{Authority, DecidedBy, MakesDoors, PolicyDoor, PolicyRequest};
-use crate::read::{AuthorizedRead, GuardRead, Minted, ReadAt, StoredRecord, UnderPolicy, decided_read, guard_may_read};
+use crate::policy::{Authority, DecidedBy, MakesDoors, PolicyAnswer, PolicyDoor, PolicyRequest};
+use crate::read::{
+    AuthorizedRead, GuardRead, Minted, ReadAt, ReadOfNothing, StoredRecord, UnderPolicy, decided_read,
+    decided_read_of_nothing, guard_may_read, read_of_nothing,
+};
 use crate::read_models::{store_rows_of, tail_from};
 use crate::refusal::{self, TypedRefusal, put_told, read_told};
 use crate::scope::{AppId, RunningScope};
@@ -545,6 +548,12 @@ impl From<Refusal> for RefusedFor {
 }
 
 impl RefusedFor {
+    /// Does a caller refused for this hear how far its log has come? Not when the policy stopped it or couldn't decide:
+    /// that says nothing but what the policy says (Sesh, decision 99).
+    pub(crate) const fn says_how_far_its_log_is(&self) -> bool {
+        !matches!(self, Self::PolicyRefused | Self::EngineError { .. })
+    }
+
     pub(crate) fn write(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         let (tag, name, text, sentence) = match self {
             Self::UndeclaredAction => (b'u', None, None, None),
@@ -1877,6 +1886,62 @@ impl MoveMachine {
         }
     }
 
+    /// [`asked_first`] of this move on this log.
+    fn policy_says_first<R>(
+        &self,
+        under: &UnderPolicy,
+        (declared, one, log): (&Action, &Move, &LogSoFar),
+        ask: impl Fn(&dyn PolicyDoor, &PolicyRequest) -> R,
+        goes_on: impl Fn(&R) -> bool,
+    ) -> R {
+        let stands = log.stored(&declared.record, &one.record);
+        let fields = stands.as_ref().map(|stored| &stored.fields);
+        asked_first(
+            &self.table,
+            (under.door.as_ref(), &under.authority),
+            (declared, one, &log.records, fields),
+            ask,
+            goes_on,
+        )
+    }
+
+    /// What this request can be told before its step, on nothing of any record: what it asks is no move of this app, or
+    /// the policy doesn't let its caller make it (Sesh, decision 99, S-POLICY-06). Whatever it is told here it is told
+    /// whatever its record has come to. Otherwise, this is the move. A machine no host has handed a door has no statements
+    /// to ask, and goes on to the end of its step, which moves nothing.
+    fn policy_first(
+        &self,
+        request: &MoveRequest,
+        cause: Cause,
+        now: &Time,
+        log: &LogSoFar,
+    ) -> Result<Move, RefusedFor> {
+        // A registry actor is the kernel's, so no move of an app's makes or finds a record on one (S-COMMIT-04).
+        if names_a_registry(self.table.app(), &request.record) {
+            return Err(RefusedFor::NoSuchRecord);
+        }
+        let Some(declared) = self.table.app().action(&request.action) else {
+            return Err(RefusedFor::UndeclaredAction);
+        };
+        let one = move_of(self.table.app(), request, declared, cause, now).map_err(|why| RefusedFor::BadInput {
+            why: format!("{why:?}"),
+        })?;
+        let Some(under) = &self.door else {
+            return Ok(one);
+        };
+        let said = self.policy_says_first(
+            under,
+            (declared, &one, log),
+            |door, asked| door.decide(asked),
+            |said| *said == PolicyAnswer::Permit,
+        );
+        match said {
+            PolicyAnswer::Permit => Ok(one),
+            PolicyAnswer::Refuse => Err(RefusedFor::PolicyRefused),
+            PolicyAnswer::EngineError { why } => Err(RefusedFor::EngineError { why }),
+        }
+    }
+
     /// The last of a move's step: what the app's policy says of each record it wrote. A machine no host has handed a
     /// door moves nothing.
     fn ask_policy(
@@ -1943,6 +2008,42 @@ impl<T: MoveTable> MakesMachine for MachineFrom<T> {
             None => moves,
         };
         PlatformMachine::beside(ServedMachine::serving_only(moves))
+    }
+}
+
+/// What the app's policy says of this move before any of it runs, asked with `ask`, whose answer `goes_on` says is a
+/// permit: of a record that stands at these fields, or of nothing. A statement reads the record as it stands (S-AUTH-05),
+/// so this can be asked first, and one that reads a record that isn't there holds nothing ([`PolicyDoor::of_nothing`]). A
+/// first move is about what it would make, so what's asked of it never looks at whether something is there: nothing, and
+/// only if that lets no one through, what the step makes of it as if nothing were, or if the step refuses that, nothing
+/// still. So a statement of a first move reads what it would make, as it did after the step, and its answer says nothing of
+/// the record.
+pub fn asked_first<R>(
+    table: &TransitionTable,
+    (door, authority): (&dyn PolicyDoor, &Authority),
+    (declared, one, records, stands): (&Action, &Move, &ActorRecords, Option<&BTreeMap<Name, Value>>),
+    ask: impl Fn(&dyn PolicyDoor, &PolicyRequest) -> R,
+    goes_on: impl Fn(&R) -> bool,
+) -> R {
+    let stands = stands.filter(|_| !matches!(declared.sources, Sources::Absent));
+    if let Some(fields) = stands {
+        return ask(
+            door,
+            &PolicyRequest::before_its_step(one, declared, Some(fields), authority),
+        );
+    }
+    let of_nothing = PolicyRequest::before_its_step(one, declared, None, authority);
+    let said = ask(door.of_nothing(), &of_nothing);
+    if matches!(declared.sources, Sources::Statuses(_)) || goes_on(&said) {
+        return said;
+    }
+    let without = records.without(&declared.record, &one.record);
+    match step(table, &without, one) {
+        StepOutcome::Applied(moved) => ask(
+            door,
+            &PolicyRequest::for_move(one, declared, &without, &moved, authority),
+        ),
+        StepOutcome::Refused(_) => said,
     }
 }
 
@@ -2017,10 +2118,7 @@ impl MoveMachine {
         log: &LogSoFar,
     ) -> Result<AuthorizedMove, RefusedFor> {
         let records = &log.records;
-        // A registry actor is the kernel's, so no move of an app's makes or finds a record on one (S-COMMIT-04).
-        if names_a_registry(self.table.app(), &request.record) {
-            return Err(RefusedFor::NoSuchRecord);
-        }
+        let one = self.policy_first(request, cause, now, log)?;
         let Some(declared) = self.table.app().action(&request.action) else {
             return Err(RefusedFor::UndeclaredAction);
         };
@@ -2029,9 +2127,6 @@ impl MoveMachine {
         if !self.may_hold(declared, request, log) {
             return Err(RefusedFor::NoSuchRecord);
         }
-        let one = move_of(self.table.app(), request, declared, cause, now).map_err(|why| RefusedFor::BadInput {
-            why: format!("{why:?}"),
-        })?;
         self.guard_reads(declared, &one, log)?;
         let outcome = step(&self.table, records, &one);
         if let Some(watch) = &mut self.watch {
@@ -2089,7 +2184,7 @@ impl MoveMachine {
     }
 
     /// What this request gets as a repeat, if a commit of this log holds its key: its first receipt, or the typed conflict
-    /// if that commit was another write (S-COMMIT-03).
+    /// if that commit was another write, which only who may make this move hears ([`Self::refused_first`]) (S-COMMIT-03).
     fn repeat_of(log: &LogSoFar, request: &MoveRequest, now: &Time) -> Result<Option<MoveReply>, MachineError> {
         // What is no key is no commit's, so it repeats none.
         let Ok(key) = request.commit_key(CommitCause::Move(Cause::Request)) else {
@@ -2110,6 +2205,61 @@ impl MoveMachine {
         ))
     }
 
+    /// What the policy says of this request, if it would stop it first, for a refusal about to say something of its log
+    /// or its record: only who may make the move hears that (Sesh, decision 99).
+    fn refused_first(&self, request: &MoveRequest, now: &Time, log: &LogSoFar) -> Option<RefusedFor> {
+        self.policy_first(request, Cause::Request, now, log).err()
+    }
+
+    /// What this request hears as a repeat: its first receipt, or that its key names another write, if the policy lets it
+    /// make this move. To anyone else that key is no repeat of anything.
+    fn heard_as_a_repeat(
+        &self,
+        log: &LogSoFar,
+        request: &MoveRequest,
+        now: &Time,
+    ) -> Result<Option<MoveReply>, MachineError> {
+        let repeat = Self::repeat_of(log, request, now)?;
+        Ok(repeat.filter(|reply| {
+            !matches!(reply, MoveReply::Refused { .. }) || self.refused_first(request, now, log).is_none()
+        }))
+    }
+
+    /// May the caller of this request hear how far its log has come, of a refusal for this? What couldn't be put to the
+    /// policy says so only to a caller the read door would let read what it names: a record of its action's type, or of
+    /// any type if it has no action. A registry's log is the kernel's, and says nothing to anyone. The rest are the
+    /// reply's to say, [`RefusedFor::says_how_far_its_log_is`] of what a caller hears.
+    fn may_hear_how_far(&self, reason: &RefusedFor, request: &MoveRequest, now: &Time, log: &LogSoFar) -> bool {
+        if matches!(reason, RefusedFor::NoSuchRecord) {
+            return !names_a_registry(self.table.app(), &request.record);
+        }
+        if !matches!(reason, RefusedFor::UndeclaredAction | RefusedFor::BadInput { .. }) {
+            return true;
+        }
+        let at = ReadAt {
+            cause: Cause::Request,
+            now,
+        };
+        let of_its_action = self
+            .table
+            .app()
+            .action(&request.action)
+            .map(|declared| &declared.record);
+        let may_read = |record: &Name| match log.stored(record, &request.record) {
+            Some(stored) => matches!(
+                AuthorizedRead::mint(stored, &request.principal, at, self.door.as_ref()),
+                Minted::Read(_)
+            ),
+            None => {
+                let named = (record, &request.record);
+                read_of_nothing(named, &request.principal, at, self.door.as_ref()) == ReadOfNothing::MayHear
+            }
+        };
+        let types = self.table.app().records.iter().map(|record| &record.name);
+        let asked_of = |record: &&Name| of_its_action.is_none_or(|named| named == *record);
+        types.filter(asked_of).any(may_read)
+    }
+
     /// What a caller asked about a move, of the log as this transaction sees it, which it leaves as it found it. A move
     /// is decided as its own commit would be, and nothing of that is kept: `decide` writes nothing.
     fn run_asked(&mut self, asked: &AskedMove, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
@@ -2117,14 +2267,19 @@ impl MoveMachine {
         let position = log.last_position();
         let now = log.commit_time(txn.now());
         let answer = if asked.repeat_only {
-            match Self::repeat_of(&log, &asked.request, &now)? {
+            match self.heard_as_a_repeat(&log, &asked.request, &now)? {
                 Some(reply) => AskedAnswer::Repeat(reply),
                 None => AskedAnswer::NotARepeat,
             }
         } else {
             match self.decide(&asked.request, Cause::Request, &now, &log) {
                 Ok(_moved) => AskedAnswer::Allowed { position },
-                Err(reason) => AskedAnswer::Refused { reason, position },
+                Err(reason) => {
+                    let says =
+                        reason.says_how_far_its_log_is() && self.may_hear_how_far(&reason, &asked.request, &now, &log);
+                    let position = position.filter(|_| says);
+                    AskedAnswer::Refused { reason, position }
+                }
             }
         };
         answer.to_bytes()
@@ -2182,18 +2337,23 @@ impl MoveMachine {
         };
         let log = LogSoFar::read(app, txn)?;
         let now = log.commit_time(txn.now());
-        if Self::repeat_of(&log, &request, &now)?.is_some() {
+        if self.heard_as_a_repeat(&log, &request, &now)?.is_some() {
             return Ok(None);
         }
         let told = refusal::of_move(app, &request, &reason, None, input.as_ref());
+        let decided_on = log
+            .last_position()
+            .filter(|_| self.may_hear_how_far(&reason, &request, &now, &log));
         MoveReply::Refused { reason }
-            .telling(log.last_position(), told.as_ref())
+            .telling(decided_on, told.as_ref())
             .map(Some)
     }
 
-    /// A caller's write. A write with no key is refused, then a repeat of a committed key is answered from its
-    /// entry, before anything reads the move, its If-Match or the bundle now serving (S-COMMIT-03), and only then
-    /// does the write run. Comes back with its reply and the last position of the log it was decided on.
+    /// A caller's write. A write with no key is refused, then a repeat of a committed key by its own caller is answered
+    /// from its entry, before anything reads the move, its If-Match or the bundle now serving (S-COMMIT-03), and only
+    /// then does the write run. What says something of the log or the record past that goes only to who may make the
+    /// move, which the policy says first (Sesh, decision 99). Comes back with its reply and the last position of the
+    /// log it was decided on, if it may say that.
     fn run_write(
         &mut self,
         position: u64,
@@ -2203,23 +2363,38 @@ impl MoveMachine {
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
         let decided_on = log.last_position();
-        let refused = |reason| Ok((MoveReply::Refused { reason }, decided_on));
+        let now = log.commit_time(txn.now());
+        let may_hear = |reason: &RefusedFor| self.may_hear_how_far(reason, request, &now, &log);
+        let refused_first = |reason: RefusedFor| {
+            let told = decided_on.filter(|_| may_hear(&reason));
+            Ok((MoveReply::Refused { reason }, told))
+        };
         if CallerKey::parse(&request.key).is_none() {
-            return refused(RefusedFor::NoKey);
+            let told = match self.refused_first(request, &now, &log) {
+                Some(first) => decided_on.filter(|_| first.says_how_far_its_log_is() && may_hear(&first)),
+                None => decided_on,
+            };
+            let reason = RefusedFor::NoKey;
+            return Ok((MoveReply::Refused { reason }, told));
         }
         if TraceContext::of(&request.trace_context).is_err() {
-            return refused(RefusedFor::BadInput {
+            return refused_first(RefusedFor::BadInput {
                 why: String::from("a trace context is a W3C traceparent, or none"),
             });
         }
-        let now = log.commit_time(txn.now());
         if let Some(reply) = Self::repeat_of(&log, request, &now)? {
+            if matches!(reply, MoveReply::Refused { .. })
+                && let Some(first) = self.refused_first(request, &now, &log)
+            {
+                return refused_first(first);
+            }
             return Ok((reply, decided_on));
         }
         if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.action)) {
             let record = (declared.record.clone(), request.record.clone());
             if log.wrote.get(&record).is_some_and(|wrote_at| *wrote_at > seen_at) {
-                return refused(RefusedFor::RecordMoved);
+                let first = self.refused_first(request, &now, &log);
+                return refused_first(first.unwrap_or(RefusedFor::RecordMoved));
             }
         }
         self.commit_move(position, log, request, Cause::Request, None, txn)
@@ -2343,7 +2518,10 @@ impl MoveMachine {
         stored.caused_by = caused_by;
         match self.decide(request, cause, &stored.commit_time, &log) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
-            Err(reason) if cause == Cause::Request => return Ok((MoveReply::Refused { reason }, decided_on)),
+            Err(reason) if cause == Cause::Request => {
+                let told = decided_on.filter(|_| self.may_hear_how_far(&reason, request, &stored.commit_time, &log));
+                return Ok((MoveReply::Refused { reason }, told));
+            }
             Err(reason) => stored.refused = Some(reason),
             Ok(moved) => {
                 // What the door let through is for this position and no other.
@@ -2781,7 +2959,8 @@ impl MoveMachine {
     /// log: from them if they hold its record, and otherwise from a fold of every row, so absent comes only from a fold
     /// that read every row, and no error is ever said as absent (S-COMMIT-02). A record leaves only through the one door,
     /// decided for this caller on the value this fold holds (S-READ-01), and what a caller it refused reads comes from
-    /// what decided that and what the app declares (S-POLICY-06).
+    /// what decided that and what the app declares (S-POLICY-06). That a record isn't there, and how far its log has
+    /// come, goes only to a caller the policy would let read one (Sesh, decision 99).
     fn run_read(
         &self,
         asked: Result<&ReadRequest, Option<u64>>,
@@ -2802,16 +2981,23 @@ impl MoveMachine {
             cause: Cause::Request,
             now: &now,
         };
+        let named = (&request.record, &request.id);
         let reply = match log.stored(&request.record, &request.id) {
             Some(stored) => ReadReply::of(AuthorizedRead::mint(stored, &request.principal, at, self.door.as_ref())),
-            None => ReadReply::Absent {
-                position: log.last_position(),
+            None => match read_of_nothing(named, &request.principal, at, self.door.as_ref()) {
+                ReadOfNothing::MayHear => ReadReply::Absent {
+                    position: log.last_position(),
+                },
+                ReadOfNothing::Refused => ReadReply::Refused,
+                ReadOfNothing::Undecided => ReadReply::Undecided,
             },
         };
         let told = matches!(reply, ReadReply::Refused).then(|| {
             let stored = log.stored(&request.record, &request.id);
-            let said = stored.zip(self.door.as_ref());
-            let said = said.map(|(stored, under)| decided_read(stored, &request.principal, at, under));
+            let said = self.door.as_ref().map(|under| match stored {
+                Some(stored) => decided_read(stored, &request.principal, at, under),
+                None => decided_read_of_nothing(named, &request.principal, at, under),
+            });
             refusal::of_read(
                 self.table.app(),
                 &request.record,
@@ -2843,21 +3029,29 @@ impl MoveMachine {
         range_bytes(&txn.list(LOG_PREFIX, &log_key(asked.from), most)?)
     }
 
-    /// What the app's policy says of this move, by name, on the log it was refused on. A move the step refused has
-    /// only its record as it stands to be asked about.
+    /// What the app's policy says of this move, by name, on the log it was refused on: what it said first, and if that
+    /// let it through, what it said of what the step left, which a move the step refused has none of.
     fn decided_of(&self, one: &Move, declared: &Action, log: &LogSoFar) -> Option<DecidedBy> {
         let under = self.door.as_ref()?;
-        let request = match step(&self.table, &log.records, one) {
-            StepOutcome::Applied(moved) => {
-                PolicyRequest::for_move(one, declared, &log.records, &moved, &under.authority)
-            }
-            StepOutcome::Refused(_) => {
-                let stands = log.stored(&declared.record, &one.record);
-                let fields = stands.as_ref().map(|stored| &stored.fields);
-                PolicyRequest::for_refused_move(one, declared, fields, &under.authority)
-            }
-        };
-        Some(under.door.decided_by(&request))
+        let first = self.policy_says_first(
+            under,
+            (declared, one, log),
+            |door, asked| door.decided_by(asked),
+            |said| *said == DecidedBy::Permit,
+        );
+        if first != DecidedBy::Permit {
+            return Some(first);
+        }
+        Some(match step(&self.table, &log.records, one) {
+            StepOutcome::Applied(moved) => under.door.decided_by(&PolicyRequest::for_move(
+                one,
+                declared,
+                &log.records,
+                &moved,
+                &under.authority,
+            )),
+            StepOutcome::Refused(_) => first,
+        })
     }
 
     /// A write's reply. A refusal writes nothing, so the log it is told on is the log it was decided on.
@@ -2893,20 +3087,22 @@ impl MoveMachine {
     fn run_history(&self, asked: &HistoryRequest, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let now = log.commit_time(txn.now());
+        let at = ReadAt {
+            cause: Cause::Request,
+            now: &now,
+        };
         let reply = match log.stored(&asked.record, &asked.id) {
-            Some(stored) => {
-                let at = ReadAt {
-                    cause: Cause::Request,
-                    now: &now,
-                };
-                match AuthorizedRead::mint(stored, &asked.principal, at, self.door.as_ref()) {
-                    Minted::Read(read) => history_page(asked, &read, &now, txn)?,
-                    Minted::Refused => HistoryReply::Refused,
-                    Minted::Undecided { .. } => HistoryReply::Undecided,
-                }
-            }
-            None => HistoryReply::Absent {
-                position: log.last_position(),
+            Some(stored) => match AuthorizedRead::mint(stored, &asked.principal, at, self.door.as_ref()) {
+                Minted::Read(read) => history_page(asked, &read, &now, txn)?,
+                Minted::Refused => HistoryReply::Refused,
+                Minted::Undecided { .. } => HistoryReply::Undecided,
+            },
+            None => match read_of_nothing((&asked.record, &asked.id), &asked.principal, at, self.door.as_ref()) {
+                ReadOfNothing::MayHear => HistoryReply::Absent {
+                    position: log.last_position(),
+                },
+                ReadOfNothing::Refused => HistoryReply::Refused,
+                ReadOfNothing::Undecided => HistoryReply::Undecided,
             },
         };
         reply.to_bytes()
@@ -3267,10 +3463,10 @@ impl ActorMachine for MoveMachine {
         self.read_at_start
     }
 
-    /// The one way a request is decided, on no rows. What leaves nothing is its answer: a read is absent, and a move
-    /// that isn't a first move, or a first move the step refuses, gets that refusal. What tried to leave something goes
-    /// to the actor, which claims as ever. So does what the step lets through to the policy door when no host has
-    /// handed this machine one, as a node's door has not: only the actor can ask it.
+    /// The one way a request is decided, on no rows. What leaves nothing is its answer: a read is absent or refused, and
+    /// a move that the policy refuses, a move that isn't a first move, or a first move the step refuses, gets that
+    /// refusal. What tried to leave something goes to the actor, which claims as ever. So does what the step lets through
+    /// to the policy door when no host has handed this machine one: only the actor can ask it.
     fn told_on_nothing(
         &mut self,
         _running: Option<&RunningScope>,
