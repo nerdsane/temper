@@ -29,6 +29,8 @@ pub const TOP: &str = "$top";
 pub const COUNT: &str = "$count";
 pub const EXPAND: &str = "$expand";
 const CURSOR: &str = "$skiptoken";
+/// The one option of a range of commits: the position it starts at.
+const FROM: &str = "from";
 /// The one option of a proposal: run the gate, journal nothing, move no pointer (S-VERIFY-01).
 pub const CHECK_ONLY: &str = "check_only";
 
@@ -70,6 +72,15 @@ impl Options {
             given.push((name, value));
         }
         Ok(Self { given })
+    }
+
+    /// Where a range starts, its one option, which is its first if it says none.
+    pub fn position_from(&self) -> Result<u64, ApiAnswer> {
+        self.only(&[FROM])?;
+        match self.value(FROM) {
+            Some(text) => text.parse().map_err(|_| bad_value(FROM)),
+            None => Ok(0),
+        }
     }
 
     /// That it holds no option at all, the first being what is refused.
