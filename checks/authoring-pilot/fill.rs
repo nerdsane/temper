@@ -7,9 +7,11 @@ use std::process::ExitCode;
 use temper_check::gate::PARSE;
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
+use temper_ir::kinds::action::FollowOn;
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 
-/// What the one loader read of the file, as far as it took it: how many moves, rules and modules it holds.
+/// What the one loader read of the file, as far as it took it: how many moves it holds, how many of them call a module
+/// and how many rules it holds.
 fn what_it_read(whole: &str) -> String {
     let files = [BundleFile {
         path: "spec.qnt".to_string(),
@@ -19,12 +21,16 @@ fn what_it_read(whole: &str) -> String {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
     match load(&files, &ceilings) {
-        Ok(admitted) => format!(
-            "moves={} rules={} modules={}\n",
-            admitted.ir.actions.len(),
-            admitted.ir.rules.len(),
-            admitted.ir.module_contracts.len()
-        ),
+        Ok(admitted) => {
+            let calls_a_module = |follow_on: &FollowOn| matches!(follow_on, FollowOn::ModuleCall { .. });
+            let with_modules = admitted.ir.actions.iter().filter(|action| action.follow_ons.iter().any(calls_a_module));
+            format!(
+                "moves={} moves_with_modules={} rules={}\n",
+                admitted.ir.actions.len(),
+                with_modules.count(),
+                admitted.ir.rules.len()
+            )
+        }
         Err(_) => String::new(),
     }
 }
