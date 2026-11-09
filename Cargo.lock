@@ -2061,7 +2061,6 @@ dependencies = [
  "temper-ir",
  "temper-kernel",
  "temper-policy",
- "temper-quint",
  "temper-sim",
  "temper-step",
 ]

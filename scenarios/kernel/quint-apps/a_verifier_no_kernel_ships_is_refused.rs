@@ -8,11 +8,10 @@
 use temper_check::loader::{BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::App;
-use temper_ir::kinds::door::Door;
+use temper_ir::kinds::door::{Door, VerifierKind};
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
-use temper_quint::Reason;
 
-use super::running::{committed_at_least, ended, under_faults};
+use super::running::{COMMITS_IN_A_RUN, STEPS, committed_at_least, ended, under_faults};
 use super::texts::SHOP;
 use crate::Ending;
 
@@ -20,7 +19,6 @@ use crate::Ending;
 const SHIPPED: &str = "verifier: \"hmac\"";
 /// Words no kernel ships, one of them what a verifier was once written as.
 const NOT_SHIPPED: [&str; 3] = ["no_such_verifier", "hmac_sha256", "HMAC"];
-const STEPS: usize = 4_000;
 
 /// The spec with this word for a route's verifier, and the modules it names, as a bundle holds them.
 fn bundle_saying(word: &str) -> Vec<BundleFile> {
@@ -50,7 +48,7 @@ fn refused(word: &str) -> Result<(), String> {
             ));
         }
     };
-    if refusal.reason != Reason::VerifierNotShipped {
+    if format!("{:?}", refusal.reason) != "VerifierNotShipped" {
         return Err(format!(
             "a route whose verifier is {word} was refused as {:?}",
             refusal.reason
@@ -86,9 +84,11 @@ fn holds_no_name_for_it(app: &App) -> Result<(), String> {
         return Err("the file declares a route, and what the loader made holds none".to_owned());
     }
     for route in routes {
-        let verifier = format!("{:?}", route.verifier);
-        if verifier.contains("Name(\"hmac\")") || !verifier.contains("Hmac") {
-            return Err(format!("a route's verifier came through the loader as {verifier}"));
+        if route.verifier.kind != VerifierKind::RequestSignature {
+            return Err(format!(
+                "a route's verifier came through the loader as {:?}",
+                route.verifier
+            ));
         }
     }
     if format!("{app:?}").contains("Name(\"hmac\")") {
@@ -108,5 +108,5 @@ pub fn run(seed: u64) -> Ending {
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    ended(&sim, failure, committed_at_least(&run.checks, 1))
+    ended(&sim, failure, committed_at_least(&run.checks, COMMITS_IN_A_RUN))
 }

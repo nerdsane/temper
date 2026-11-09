@@ -3661,13 +3661,13 @@ impl Canonical for Scheme {
 }
 
 impl Canonical for VerifierKind {
-    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { VerifierKind::Hmac => 0u8 }] }
+    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { VerifierKind::RequestSignature => 0u8 }] }
     //@ open spec fn is_value(&self, levels: nat) -> bool { true }
     //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
         out.push(match self {
-            VerifierKind::Hmac => b'\x00',
+            VerifierKind::RequestSignature => b'\x00',
         });
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
         Ok(())
@@ -3678,7 +3678,7 @@ impl Canonical for VerifierKind {
         let (tag, next) = read_byte(input, at)?;
         //@ proof { lemma_byte_form(input@, at as int); }
         let value = match tag {
-            b'\x00' => VerifierKind::Hmac,
+            b'\x00' => VerifierKind::RequestSignature,
             _ => return Err(InputError::Malformed { reading: "a verifier" }),
         };
         Ok((value, next))

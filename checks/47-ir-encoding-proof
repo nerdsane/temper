@@ -1757,13 +1757,13 @@ pub mod encoding_theorems {
 
     proof fn pins_of_VerifierKind()
         ensures
-            forall|one: VerifierKind| #[trigger] one.encoded() == match one { VerifierKind::Hmac => seq![0u8] },
+            forall|one: VerifierKind| #[trigger] one.encoded() == match one { VerifierKind::RequestSignature => seq![0u8] },
             forall|one: VerifierKind, levels: nat| #[trigger] one.is_value(levels),
             forall|one: VerifierKind, other: VerifierKind| #[trigger] one.same_as(&other) == (one == other),
     {
-        assert forall|one: VerifierKind| #[trigger] one.encoded() == match one { VerifierKind::Hmac => seq![0u8] } by {
+        assert forall|one: VerifierKind| #[trigger] one.encoded() == match one { VerifierKind::RequestSignature => seq![0u8] } by {
             match one {
-                VerifierKind::Hmac => {}
+                VerifierKind::RequestSignature => {}
             }
         }
     }

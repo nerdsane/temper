@@ -727,7 +727,7 @@ fn whole_app() -> App {
                 name: name("hook"),
                 path: "/hooks/pay".to_string().into(),
                 verifier: Verifier {
-                    kind: VerifierKind::Hmac,
+                    kind: VerifierKind::RequestSignature,
                     key: name("hook_key"),
                 },
                 action: name("Pay"),
@@ -736,7 +736,7 @@ fn whole_app() -> App {
                 name: name("closing_hook"),
                 path: "/hooks/close".into(),
                 verifier: Verifier {
-                    kind: VerifierKind::Hmac,
+                    kind: VerifierKind::RequestSignature,
                     key: name("hook_key"),
                 },
                 action: name("Close"),
@@ -5334,7 +5334,7 @@ fn hook_door() -> Door {
         name: name("paid_hook"),
         path: "/hooks/paid".into(),
         verifier: Verifier {
-            kind: VerifierKind::Hmac,
+            kind: VerifierKind::RequestSignature,
             key: name("hook_key"),
         },
         action: name("remind"),

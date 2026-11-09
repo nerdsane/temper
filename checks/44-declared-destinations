@@ -283,7 +283,7 @@ fn doors() -> Vec<Door> {
             name: name("inbound"),
             path: "/in".into(),
             verifier: Verifier {
-                kind: VerifierKind::Hmac,
+                kind: VerifierKind::RequestSignature,
                 key: name("secret"),
             },
             action: name("take"),

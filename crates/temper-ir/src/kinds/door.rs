@@ -46,12 +46,12 @@ pub enum DoorMark {
 
 impl VerifierKind {
     /// Every verifier the kernel ships.
-    pub const SHIPPED: [Self; 1] = [Self::Hmac];
+    pub const SHIPPED: [Self; 1] = [Self::RequestSignature];
 
     /// What a spec and the sheet call this one.
     pub const fn word(self) -> &'static str {
         match self {
-            Self::Hmac => "hmac",
+            Self::RequestSignature => "hmac",
         }
     }
 }
@@ -92,7 +92,8 @@ pub struct Verifier {
 /// declared and then run by nothing (S-IR-02).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VerifierKind {
-    Hmac,
+    /// A signature of the request, under the route's key handle, which a spec calls `hmac`.
+    RequestSignature,
 }
 
 /// A secret by its handle, and where it goes.

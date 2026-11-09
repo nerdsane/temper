@@ -15,7 +15,7 @@ index e6e39ebc..174a2414 100644
 +        name: written.record.clone(),
 +        path: format!("/{}", written.id.as_str()),
 +        verifier: temper_ir::kinds::door::Verifier {
-+            kind: temper_ir::kinds::door::VerifierKind::Hmac,
++            kind: temper_ir::kinds::door::VerifierKind::RequestSignature,
 +            key: written.record.clone(),
 +        },
 +        action: written.record.clone(),
