@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Instant;
 
-use crate::dst::DstLine;
+use crate::dst::{DstLine, twice_first_in};
 use crate::ledger::Tree;
 use crate::source::is_plain_name;
 use crate::{
@@ -102,6 +102,8 @@ struct Bench {
     worktree: PathBuf,
     target: PathBuf,
     seeds: String,
+    /// The sample `checks/60-dst` asks for at this commit, if it asks for one.
+    twice_first: Option<u64>,
 }
 
 impl Bench {
@@ -123,10 +125,12 @@ impl Bench {
             git(root, &["worktree", "add", "--quiet", "--detach", &path, head])?;
         }
         let seeds = fs::read_to_string(worktree.join("checks/dst-seeds")).unwrap_or_default();
+        let script = fs::read_to_string(worktree.join("checks/60-dst")).unwrap_or_default();
         Ok(Bench {
             worktree,
             target: build_output.join("plants").join(slot.to_string()),
             seeds: seeds.trim().to_string(),
+            twice_first: twice_first_in(&script),
         })
     }
 
@@ -182,10 +186,12 @@ impl Bench {
     }
 
     /// The check must pass without the plant, or failing with it proves nothing. What `dst` found at
-    /// this commit, on all its seeds, answers for a scenario, so no scenario need run clean twice.
+    /// this commit, on all its seeds, each repeated or as many as `checks/60-dst` asks, answers for a
+    /// scenario, so no scenario need run clean twice.
     fn passes_clean(&self, check: &str, results: &[DstLine]) -> Result<bool> {
         let seeds_needed = self.seeds.parse().unwrap_or(u64::MAX);
-        let is_it = |l: &&DstLine| l.scenario == check && l.twice && l.seeds >= seeds_needed;
+        let repeated = |l: &DstLine| l.repeated_enough(self.twice_first);
+        let is_it = |l: &&DstLine| l.scenario == check && repeated(l) && l.seeds >= seeds_needed;
         let found: Vec<&DstLine> = results.iter().filter(is_it).collect();
         if !found.is_empty() {
             return Ok(found.iter().all(|l| l.clean()));
