@@ -171,7 +171,7 @@ class Quint:
 
 def quint_classes(words):
     """A refusal's class: its typed reason, the kind of loader check, or the step that stopped it."""
-    reason = re.search(r"reason: (\w+)(?:\((\w+)\))?", words)
+    reason = re.search(r"reason: (\w+)(?:\((\w+))?", words)
     if reason:
         return [f"{reason.group(1)}:{reason.group(2)}" if reason.group(2) else reason.group(1)]
     checks = re.search(r"Checks\(LoaderRefusal \{ kind: (\w+).*?problem: (\w+)", words)
