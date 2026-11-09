@@ -112,7 +112,9 @@ call ann GET "$record"
 # ---- the node dies, and comes back on the same disk and bucket ----
 echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
 # ---- told at its start of a second app, whose verdicts directory holds none ----
-start_node --app "$unadmitted_prefix" "$hash" "$base/stores/no-verdict-was-written"
+serving=(--app "$prefix" "$hash" "$store/$hash" --app "$unadmitted_prefix" "$hash" "$base/stores/no-verdict-was-written"
+    --overdue-fires "$prefix" 4 "this first run's one small node" 2 "its bucket is one process on this machine")
+start_node "${serving[@]}"
 wait_for_life 2
 call ann GET "$record"
 call ann POST "$record/App.amend" "$(body '{"says":"amended by a later life"}')"

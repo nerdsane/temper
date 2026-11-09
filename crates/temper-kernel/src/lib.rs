@@ -29,6 +29,7 @@ pub mod log;
 pub mod module_call;
 pub mod outcome;
 pub mod outside;
+pub mod overdue;
 pub mod platform;
 pub mod policy;
 mod presentation;
@@ -160,6 +161,13 @@ pub trait ActorMachine {
         _running: Option<&RunningScope>,
     ) -> Result<(), MachineError> {
         Ok(())
+    }
+    /// Told, before it starts, how its node keeps this actor's overdue timers to a pace (B-10). A machine that says
+    /// nothing of it in [`Self::overdue_pace`] runs each as soon as it can.
+    fn keeps_overdue_to(&mut self, _pace: overdue::OverduePace) {}
+    /// What it was told, which its host says to the runtime as it starts.
+    fn overdue_pace(&self) -> Option<&overdue::OverduePace> {
+        None
     }
     /// Told, before it starts, what makes the door its moves pass through (S-AUTH-04). A machine that runs no app's
     /// moves has no use for one, and one that wraps another hands this on to it, or none of its moves commit.

@@ -519,8 +519,10 @@ fn core_thread<A: Actor>(
     step(&mut brain, &mut executor, Routed::Engine(Input::Boot));
     // Finding the next timer looks at every actor, so it cannot happen after every message. A
     // steady stream of results must not starve the timers either, so while one lasts the timers
-    // get a look at a fixed rate.
+    // get a look at a fixed rate. A queue that keeps emptying resets that look, so an empty queue
+    // has to take a due timer itself: a message would end any wait for it.
     let mut looked_at_timers_ms = Now::sample().mono_ms;
+    let mut due_step_ms = None;
     loop {
         let now = Now::sample();
         if now.mono_ms.saturating_sub(looked_at_timers_ms) >= BUSY_TIMER_LOOK_MS {
@@ -536,6 +538,13 @@ fn core_thread<A: Actor>(
                 let now = Now::sample();
                 let wait = brain.next_wakeup_ms(now).unwrap_or(IDLE_WAKEUP_MS);
                 looked_at_timers_ms = now.mono_ms;
+                // Once a millisecond at most. A step can leave a wakeup due, as an election that
+                // outlasts its renewal does, and the 1 ms wait below keeps that from spinning.
+                if wait == 0 && due_step_ms != Some(now.mono_ms) {
+                    due_step_ms = Some(now.mono_ms);
+                    step(&mut brain, &mut executor, Routed::Engine(Input::Timer));
+                    continue;
+                }
                 match from_all.recv_timeout(Duration::from_millis(wait.max(1))) {
                     Ok(message) => message,
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -1099,18 +1108,20 @@ impl<A: Actor> Executor<A> {
             let (result, instance) = match hook.await {
                 Ok((Ok(Ok(instance)), Ok(change))) => {
                     let said = instance.said_at_start();
-                    (Ok((change, said)), Some((actor, instance)))
+                    let pace = instance.fire_pace();
+                    (Ok((change, said, pace)), Some((actor, instance)))
                 }
                 Ok((_, Err(error)) | (Ok(Err(error)), _)) => (Err(error), None),
                 Ok((Err(Panicked(error)), _)) => (Err(run::hook_panicked(&error)), None),
                 Err(_) => (Err("the activation hook was cancelled".to_owned()), None),
             };
             let done = match result {
-                Ok((change, said)) => Done::Built {
+                Ok((change, said, pace)) => Done::Built {
                     work,
                     activation,
                     change,
                     said,
+                    pace,
                 },
                 Err(error) => Done::BuildFailed {
                     work,

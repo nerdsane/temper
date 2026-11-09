@@ -47,6 +47,7 @@ use crate::commit::{
 use crate::keys::{KeyId, TenantKey, VaultKey};
 use crate::log::{Reader, commit_rows, feed, put_count, put_text, read_value, write_value};
 use crate::outside::OutsideChange;
+use crate::overdue::OverduePace;
 use crate::policy::MakesDoors;
 pub use crate::presentation::is_a_key_set;
 use crate::scope::{ActorScope, RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
@@ -1676,6 +1677,16 @@ impl ActorMachine for PlatformMachine {
         txn: &mut impl OnNode,
     ) -> Option<Result<Vec<u8>, MachineError>> {
         self.of_an_app()?.handle_on_node(request, given, txn)
+    }
+
+    fn keeps_overdue_to(&mut self, pace: OverduePace) {
+        if let Some(app) = self.of_an_app() {
+            app.keeps_overdue_to(pace);
+        }
+    }
+
+    fn overdue_pace(&self) -> Option<&OverduePace> {
+        self.apps.overdue_pace()
     }
 
     fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {

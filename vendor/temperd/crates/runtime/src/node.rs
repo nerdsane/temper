@@ -36,6 +36,8 @@ pub struct NodeSettings {
     pub bucket_endpoint: String,
     pub bucket_name: String,
     pub bucket_keys: PlainSettings,
+    /// How often this node, if it is the elected scanner, lists what is due.
+    pub scan_ms: u64,
 }
 
 /// How an ask ended.
@@ -197,6 +199,8 @@ impl<A: Actor> Node<A> {
     /// a new boot of its node, by the clock.
     pub fn start(settings: NodeSettings, given: A::Given) -> io::Result<Self> {
         say_open_files();
+        let mut execution = Config::of_a_node();
+        execution.timers.scan_ms = settings.scan_ms;
         let options = Options {
             process: Process {
                 node: settings.node,
@@ -204,7 +208,7 @@ impl<A: Actor> Node<A> {
             },
             address: format!("node-{}", settings.node),
             root: settings.root,
-            execution: Config::of_a_node(),
+            execution,
             storage: temperd_storage::Config::default(),
             threads: Threads::default(),
             record: false,

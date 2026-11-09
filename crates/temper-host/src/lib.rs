@@ -9,11 +9,14 @@ pub mod scope;
 use core::future::poll_fn;
 use core::task::Poll;
 
+use temper_ir::limits::{OVERDUE_FROM, OVERDUE_RATE_SPAN};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Row, Txn};
+use temperd_execution::FirePace;
 use temperd_execution::actor::NodeBoard;
 use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
+use temper_kernel::overdue::{OverduePace, StatedOverdue};
 use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle};
 use temper_kernel::served::{FindsTables, HeldBundle, NodeBundles, table_of_stored};
 use temper_kernel::start::{BundleUnreadable, StartRead, said_at_start};
@@ -61,6 +64,11 @@ impl From<NodeBundles> for Given {
 }
 
 impl Given {
+    /// What this node fires this app's overdue timers at.
+    fn overdue_of(&self, app: &ScopeHandle<AppScope>) -> StatedOverdue {
+        self.bundles.overdue_of(app)
+    }
+
     /// From here on a bundle this node was not started with is found in this store.
     #[must_use]
     pub fn finding_others_in(mut self, store: BundleStore) -> Self {
@@ -234,11 +242,13 @@ impl Txn for StartTxn<'_, '_> {
 /// a door says of an actor is what that actor's own machine would.
 pub(crate) fn told_what_it_serves(
     machine: &mut impl ActorMachine,
-    given: &impl FindsTables,
+    given: &Given,
     running: &Result<RunningScope, InputError>,
 ) {
     if let Ok(RunningScope::Actor(actor)) = running {
+        let app = actor.app();
         machine.serves(given, actor);
+        machine.keeps_overdue_to(OverduePace::of(&app, given.overdue_of(&app)));
     }
 }
 
@@ -276,6 +286,17 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         let read = starting.read;
         machine.started_on(read);
         Ok(Self(machine))
+    }
+    /// What the operator states for its app, counted for the whole app on this node (B-10). A platform log is in no app,
+    /// and takes its turn as it comes.
+    fn fire_pace(&self) -> Option<FirePace> {
+        self.0.overdue_pace().map(|pace| FirePace {
+            group: pace.group().to_owned(),
+            overdue_after_ms: OVERDUE_FROM.value().0,
+            most_in_a_span: pace.stated().fires_a_second().0,
+            span_ms: OVERDUE_RATE_SPAN.value().0,
+            at_once: pace.stated().at_once().0,
+        })
     }
     /// What this start's read through the read door came to, which is what its node reports it by.
     fn said_at_start(&self) -> Vec<u8> {

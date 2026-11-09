@@ -273,6 +273,9 @@ pub enum Step {
     FailReads(u64, bool),
     /// The next read of this node's disk is refused, or with `false` it no longer is.
     RefuseNextRead(u64, bool),
+    /// The next this many timer entries this node writes meet another write in progress at the
+    /// bucket, which writes nothing and answers with S3's 409.
+    ContendEntries(u64, u32),
 }
 
 /// One row of an actor's database, as its key and its value.
@@ -552,6 +555,9 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     lost_power: BTreeSet<u64>,
     /// How many writes each disk has refused since a schedule last asked.
     refused: BTreeMap<u64, u64>,
+    /// Every core's own rules are checked every this many steps.
+    validate_every: u64,
+    steps_unvalidated: u64,
     /// When each listing in progress sent its first page, by process and prefix.
     listing_began: BTreeMap<(Process, String), usize>,
     peers_look_dead: bool,
@@ -602,6 +608,10 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     pub stored: Vec<(u64, Notice)>,
     /// Protocol paths this run reached. Storm tests assert on the union.
     pub coverage: BTreeSet<&'static str>,
+    /// How many of its timer entries each node has yet to hear a 409 for.
+    contending: BTreeMap<u64, u32>,
+    /// How many timer entries have heard a 409.
+    entries_contended: u64,
     /// What faults did, in order.
     pub landed: Vec<Landed>,
     /// Every row each holder held when its database was ready, while outputs are being recorded.
@@ -673,6 +683,8 @@ impl<A: Actor> Cluster<A> {
             built_seq: BTreeMap::new(),
             lost_power: BTreeSet::new(),
             refused: BTreeMap::new(),
+            validate_every: 1,
+            steps_unvalidated: 0,
             listing_began: BTreeMap::new(),
             peers_look_dead: false,
             disk_seed: None,
@@ -703,6 +715,8 @@ impl<A: Actor> Cluster<A> {
             notices: vec![],
             stored: vec![],
             coverage: BTreeSet::new(),
+            contending: BTreeMap::new(),
+            entries_contended: 0,
             landed: vec![],
             restored_rows: vec![],
             work_crashes: vec![],
@@ -1227,6 +1241,11 @@ impl<A: Actor> Cluster<A> {
             self.apply_step(s)
         }
     }
+    /// Check every core's own rules every this many steps and not on each, for a run of many thousands
+    /// of actors, where each check reads every one of them that is loaded.
+    pub const fn validate_cores_every(&mut self, steps: u64) {
+        self.validate_every = steps;
+    }
     /// Run one step, then check every core's own rules on every node.
     fn apply_step(&mut self, s: Step) -> Result<(), String> {
         let ran = self.run_step(s);
@@ -1242,6 +1261,11 @@ impl<A: Actor> Cluster<A> {
         }
         self.note_probes();
         ran?;
+        self.steps_unvalidated += 1;
+        if self.steps_unvalidated < self.validate_every {
+            return Ok(());
+        }
+        self.steps_unvalidated = 0;
         self.validate_cores()
     }
     fn run_step(&mut self, s: Step) -> Result<(), String> {
@@ -1597,6 +1621,10 @@ impl<A: Actor> Cluster<A> {
                 self.note_reads_gone_wrong(n, &disk);
                 Ok(())
             }
+            Step::ContendEntries(n, count) => {
+                self.contending.insert(n, count);
+                Ok(())
+            }
             Step::FillDisk(n, room) => {
                 self.coverage.insert("a disk filled or got its room back");
                 let room = room.map(|room| usize::try_from(room).unwrap_or(usize::MAX));
@@ -1645,6 +1673,11 @@ impl<A: Actor> Cluster<A> {
     }
     /// How many writes this node's disk has refused for lack of room since the last time this asked.
     #[must_use]
+    /// How many timer entries have heard S3's 409 from a [`Step::ContendEntries`].
+    #[must_use]
+    pub const fn entries_contended(&self) -> u64 {
+        self.entries_contended
+    }
     pub fn take_disk_refusals(&mut self, node: u64) -> u64 {
         self.refused.remove(&node).unwrap_or(0)
     }
@@ -1867,7 +1900,22 @@ impl<A: Actor> Cluster<A> {
         if f.result.is_some() {
             return Err("request already applied".into());
         }
-        let response = self.bucket.execute(&f.op);
+        let contended = matches!(id, IoId::Timers(_))
+            && matches!(&f.op, Operation::Put { key, .. } if timers_audit::parse_wake_key(key).is_some())
+            && self
+                .contending
+                .get_mut(&id.process().node)
+                .is_some_and(|left| {
+                    let some_left = *left > 0;
+                    *left = left.saturating_sub(1);
+                    some_left
+                });
+        let response = if contended {
+            self.entries_contended += 1;
+            Response::to_a_refused_write(409).ok_or("a 409 refuses no write")?
+        } else {
+            self.bucket.execute(&f.op)
+        };
         if let (Operation::Put { key, .. }, Response::Stored { .. }) = (&f.op, &response) {
             self.landed_at.insert(key.clone(), self.trace.len());
             self.landed_ms.insert(key.clone(), self.wall);
@@ -2406,7 +2454,9 @@ impl<A: Actor> Cluster<A> {
                     (Operation::Put { .. }, Response::Failed(_)) if awaited => {
                         self.failed_puts.insert(put);
                     }
-                    (Operation::Put { .. }, Response::Conflict) if awaited => {
+                    (Operation::Put { .. }, Response::Conflict | Response::Contended)
+                        if awaited =>
+                    {
                         self.conflicted.insert(put);
                     }
                     (Operation::Get { .. }, Response::Found { .. })

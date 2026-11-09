@@ -338,7 +338,8 @@ struct World {
 impl World {
     fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!(
-            "temperd-net-{}-{name}",
+            "temperd-net-{}-{}-{name}",
+            std::process::id(),
             time::monotonic().as_nanos()
         ));
         fs::create_dir_all(&dir).unwrap();
@@ -810,6 +811,15 @@ fn real_load_with_a_node_killed_starts_each_handler_at_most_once() {
             }
         }
         w.pump_all(Duration::from_millis(80));
+    }
+    // A node whose renewals stall stops, and its refusals would read as something else below.
+    let end = time::monotonic().as_millis();
+    for node in [1, 2] {
+        let gap = w.bucket.longest_renewal_gap(node, start.as_millis(), end);
+        assert!(
+            gap < u128::from(RENEW_MS) + 2_000,
+            "node {node}'s renewals fell behind: {gap} ms"
+        );
     }
     // A handler's message spends up to its budget of 20 s, and one whose handler died has no end.
     let settled = time::monotonic() + Duration::from_secs(25);

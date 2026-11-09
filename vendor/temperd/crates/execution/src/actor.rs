@@ -1,7 +1,7 @@
 //! What an actor's author writes against.
 //!
 //! Bytes go in and bytes come out. The typed `Handler<M>` API goes on top of this later.
-use crate::{Firing, MessageId, Outgoing, TimerChange};
+use crate::{FirePace, Firing, MessageId, Outgoing, TimerChange};
 use std::{
     collections::BTreeMap,
     future::Future,
@@ -28,6 +28,11 @@ pub trait Actor: Send + Sized + 'static {
     /// `activate` has made it. The runtime carries it and never reads it.
     fn said_at_start(&self) -> Vec<u8> {
         Vec::new()
+    }
+    /// How this node keeps this actor's overdue timers to a pace, asked once `activate` has made
+    /// the instance. None runs each as soon as it can.
+    fn fire_pace(&self) -> Option<FirePace> {
+        None
     }
     /// Handle one message. The changes made through `ctx` and the messages sent through it
     /// take effect together, and only if this returns `Ok`.

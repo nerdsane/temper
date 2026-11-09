@@ -1016,7 +1016,10 @@ pub fn answers_by_cause() -> App {
                 })),
             ),
         ],
-        vec![cross("jobs_are_jobs", over_rows(BindOp::ForAll, "Job", "j", truth(true)))],
+        vec![cross(
+            "jobs_are_jobs",
+            over_rows(BindOp::ForAll, "Job", "j", truth(true)),
+        )],
         vec![],
     )
 }
@@ -1072,7 +1075,10 @@ pub fn answer_bound() -> App {
     app(
         vec![job],
         vec![begin, settle, pair_up],
-        vec![nobody_is("nobody_settles", "Settled"), nobody_is("nobody_pairs", "Paired")],
+        vec![
+            nobody_is("nobody_settles", "Settled"),
+            nobody_is("nobody_pairs", "Paired"),
+        ],
         vec![],
     )
 }
@@ -1096,7 +1102,11 @@ pub fn stored_reference(kept: Kept) -> App {
     let given = || Expr::Input(name("invoice"));
     let this_invoice = || Expr::Bound(name("i"));
     let what_it_keeps = || Expr::Field {
-        of: Box::new(binary(BinaryOp::Get, Expr::Table(name("Order")), Expr::Bound(name("o")))),
+        of: Box::new(binary(
+            BinaryOp::Get,
+            Expr::Table(name("Order")),
+            Expr::Bound(name("o")),
+        )),
         record: name("Order"),
         field: name("invoice"),
     };
@@ -1457,6 +1467,108 @@ pub fn unconnected() -> App {
         vec![
             cross("smalls_are_small", over_rows(BindOp::ForAll, "Small", "s", truth(true))),
             cross("bigs_are_big", over_rows(BindOp::ForAll, "Big", "b", truth(true))),
+        ],
+        vec![],
+    )
+}
+
+/// Rules that compare a count of records with a number, each of which only that many records and one more can break, so
+/// that a search that holds fewer finds nothing: a size, a size across two types, a fold, and one table gone through four
+/// times at once. Lamps and bins come and go through two statuses, so that each count goes up and down.
+pub fn counted() -> App {
+    let lamp = record(
+        "Lamp",
+        None,
+        &["Lit", "Dim"],
+        vec![field("weight", Type::Int, Some(number(0)))],
+    );
+    let bin = record("Bin", None, &["Full", "Empty"], vec![]);
+    let light = Action {
+        effects: vec![set_status("Lit"), set("weight", Expr::Literal(number(1)))],
+        ..action("light", "Lamp", Sources::Absent)
+    };
+    let dim = Action {
+        effects: vec![set_status("Dim")],
+        ..action("dim", "Lamp", from(&["Lit"]))
+    };
+    let relight = Action {
+        effects: vec![set_status("Lit")],
+        ..action("relight", "Lamp", from(&["Dim"]))
+    };
+    let fill = Action {
+        effects: vec![set_status("Full")],
+        ..action("fill", "Bin", Sources::Absent)
+    };
+    let empty = Action {
+        effects: vec![set_status("Empty")],
+        ..action("empty", "Bin", from(&["Full"]))
+    };
+    let refill = Action {
+        effects: vec![set_status("Full")],
+        ..action("refill", "Bin", from(&["Empty"]))
+    };
+    let how_many = |table: &str, variant: &str| {
+        let rows = Expr::Bind {
+            op: BindOp::Filter,
+            over: Box::new(Expr::Unary(UnaryOp::Keys, Box::new(Expr::Table(name(table))))),
+            bound: name("row"),
+            body: Box::new(binary(BinaryOp::Equal, status_of(table, "row"), status(variant))),
+        };
+        Expr::Unary(UnaryOp::Size, Box::new(rows))
+    };
+    let at_most = |counted: Expr, most: i128| binary(BinaryOp::LessOrEqual, counted, Expr::Literal(number(most)));
+    let weight_of_each = Expr::Fold {
+        over: Box::new(Expr::Unary(UnaryOp::Keys, Box::new(Expr::Table(name("Lamp"))))),
+        start: Box::new(Expr::Literal(number(0))),
+        total: name("total"),
+        bound: name("row"),
+        body: Box::new(binary(
+            BinaryOp::Add,
+            Expr::Bound(name("total")),
+            Expr::Field {
+                of: Box::new(binary(
+                    BinaryOp::Get,
+                    Expr::Table(name("Lamp")),
+                    Expr::Bound(name("row")),
+                )),
+                record: name("Lamp"),
+                field: name("weight"),
+            },
+        )),
+    };
+    let four = ["a", "b", "c", "d"];
+    let mut each = Vec::new();
+    for (place, one) in four.iter().enumerate() {
+        each.push(binary(BinaryOp::Equal, status_of("Lamp", one), status("Lit")));
+        for other in four.iter().skip(place + 1) {
+            each.push(binary(
+                BinaryOp::NotEqual,
+                Expr::Bound(name(one)),
+                Expr::Bound(name(other)),
+            ));
+        }
+    }
+    let no_four_lit = four.iter().fold(
+        Expr::Unary(UnaryOp::Not, Box::new(Expr::Many(ManyOp::And, each))),
+        |body, bound| over_rows(BindOp::ForAll, "Lamp", bound, body),
+    );
+    app(
+        vec![lamp, bin],
+        vec![light, dim, relight, fill, empty, refill],
+        vec![
+            cross("at_most_two_lit", at_most(how_many("Lamp", "Lit"), 2)),
+            cross("at_most_three_lit", at_most(how_many("Lamp", "Lit"), 3)),
+            cross(
+                "at_most_two_lit_or_full",
+                at_most(
+                    binary(BinaryOp::Add, how_many("Lamp", "Lit"), how_many("Bin", "Full")),
+                    2,
+                ),
+            ),
+            cross("weight_at_most_three", at_most(weight_of_each, 3)),
+            cross("no_four_lit", no_four_lit),
+            cross("at_most_four_lit", at_most(how_many("Lamp", "Lit"), 4)),
+            cross("at_most_a_million_lit", at_most(how_many("Lamp", "Lit"), 1_000_000)),
         ],
         vec![],
     )
