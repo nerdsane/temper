@@ -57,6 +57,10 @@ pub trait Txn {
     /// `retries` times.
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError>;
     fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError>;
+    /// The scope the host minted for this run from the name the runtime holds this actor under, if that name has one.
+    fn running(&self) -> Option<&RunningScope> {
+        None
+    }
     /// What this life of the node holds under this key: the node part of the seam, outside this transaction,
     /// so it is not rolled back and does not last past the process.
     fn on_node(&self, _key: &[u8]) -> Option<Vec<u8>> {

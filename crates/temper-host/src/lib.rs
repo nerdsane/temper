@@ -71,6 +71,9 @@ impl Txn for HandlerTxn<'_> {
     fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError> {
         self.ctx.cancel_timer(name).map_err(MachineError)
     }
+    fn running(&self) -> Option<&RunningScope> {
+        self.scope.as_ref().ok()
+    }
     fn on_node(&self, key: &[u8]) -> Option<Vec<u8>> {
         self.ctx.board().get(key)
     }

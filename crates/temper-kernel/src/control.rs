@@ -390,6 +390,29 @@ pub fn waiting_key(actor: &str) -> Vec<u8> {
     format!("waiting/{actor}").into_bytes()
 }
 
+/// What a row of a node's board asks of the node, which it takes off the board once it has read it.
+pub enum NodeSignal<'a> {
+    /// This position of this app's control log has to be adopted.
+    Wants { app: &'a str, position: u64 },
+    /// Someone asked this app for an answer the barrier has not given.
+    Counts { app: &'a str },
+    /// This deploy of this app has converters.
+    Pass { app: &'a str, deploy: u64 },
+}
+
+/// What this row asks of the node, if it asks anything.
+pub fn node_signal<'a>(key: &'a [u8], value: &[u8]) -> Option<NodeSignal<'a>> {
+    let app_after = |kind: &[u8]| core::str::from_utf8(key.strip_prefix(kind)?).ok();
+    let position = position_on_board(value).unwrap_or_default();
+    if let Some(app) = app_after(b"wants/") {
+        return Some(NodeSignal::Wants { app, position });
+    }
+    if let Some(app) = app_after(b"counts/") {
+        return Some(NodeSignal::Counts { app });
+    }
+    app_after(b"pass/").map(|app| NodeSignal::Pass { app, deploy: position })
+}
+
 fn name(text: &str) -> Result<Name, MachineError> {
     Ok(Name::parse(text)?)
 }
@@ -729,7 +752,6 @@ impl Control<'_> {
 }
 
 /// What an actor of an app is to the app's pointer.
-#[derive(Debug)]
 enum Serves {
     /// One bundle for good: an app whose table holds no other, or what is no actor of an app.
     OneBundle,
@@ -740,19 +762,37 @@ enum Serves {
 }
 
 /// The one machine of every actor of an app (S-VERIFY-02). It tells the app's control actor from the others by the
-/// name the runtime holds it under, and a [`MoveMachine`] decides every move.
+/// name the runtime holds it under, through the scope of the transaction it runs in, and a [`MoveMachine`] decides
+/// every move.
 pub struct AppMachine {
     moves: MoveMachine,
     table_of: fn(&str) -> Option<TransitionTable>,
-    serves: Serves,
+    /// This host holds the app's first bundle by its hash, so the app's pointer can move.
+    has_a_pointer: bool,
 }
 
 impl AppMachine {
-    pub(crate) const fn new(moves: MoveMachine, table_of: fn(&str) -> Option<TransitionTable>) -> Self {
+    pub(crate) fn new(moves: MoveMachine, table_of: fn(&str) -> Option<TransitionTable>) -> Self {
+        let has_a_pointer = table_of(&moves.serving().bundle).is_some();
         Self {
             moves,
             table_of,
-            serves: Serves::OneBundle,
+            has_a_pointer,
+        }
+    }
+
+    fn serves(&self, txn: &impl Txn) -> Serves {
+        let Some(RunningScope::Actor(actor)) = txn.running().filter(|_| self.has_a_pointer) else {
+            return Serves::OneBundle;
+        };
+        let app = actor.app().app_key_prefix();
+        if actor.scope().actor().as_str() == CONTROL_ACTOR {
+            Serves::Control { app }
+        } else {
+            Serves::ThePointer {
+                app,
+                actor: actor.runtime_name(),
+            }
         }
     }
 
@@ -780,11 +820,11 @@ impl AppMachine {
 
     /// From here on this runs under what this node has adopted, before it decides anything.
     fn follow_the_pointer(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
-        let Serves::ThePointer { app, .. } = &self.serves else {
+        let Serves::ThePointer { app, .. } = self.serves(txn) else {
             return Ok(());
         };
         let row = txn
-            .on_node(&pointer_key(app))
+            .on_node(&pointer_key(&app))
             .ok_or_else(|| MachineError(String::from("this node has not read its app's pointer")))?;
         let ControlReply::Pointer { bundle, position } = ControlReply::from_bytes(&row)? else {
             return Err(MachineError(String::from(
@@ -809,40 +849,23 @@ fn adopted_position(app: &str, txn: &impl Txn) -> Option<u64> {
 }
 
 impl ActorMachine for AppMachine {
-    fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
-        let running = running.map_err(MachineError::from)?;
-        let first = &self.moves.serving().bundle;
-        if let (RunningScope::Actor(actor), true) = (&running, (self.table_of)(first).is_some()) {
-            let app = actor.app().app_key_prefix();
-            self.serves = if actor.scope().actor().as_str() == CONTROL_ACTOR {
-                Serves::Control { app }
-            } else {
-                Serves::ThePointer {
-                    app,
-                    actor: actor.runtime_name(),
-                }
-            };
-        }
-        Ok(())
-    }
-
     /// S-EVOLVE-03's read: once it holds this actor, a holder reads the pointer from the control actor's holder and
     /// serves nothing before it has. The node asks once for every actor of the app that waits.
     fn can_serve(&mut self, txn: &mut impl Txn) -> bool {
-        let Serves::ThePointer { app, actor } = &self.serves else {
+        let Serves::ThePointer { app, actor } = self.serves(txn) else {
             return true;
         };
-        if txn.on_node(&pointer_key(app)).is_some() {
+        if txn.on_node(&pointer_key(&app)).is_some() {
             return true;
         }
-        txn.tell_node(&waiting_key(actor), &[]);
-        txn.tell_node(&wants_key(app), &0_u64.to_be_bytes());
+        txn.tell_node(&waiting_key(&actor), &[]);
+        txn.tell_node(&wants_key(&app), &0_u64.to_be_bytes());
         false
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        if let Serves::Control { app } = &self.serves {
-            return self.run_control(app, request, txn);
+        if let Serves::Control { app } = self.serves(txn) {
+            return self.run_control(&app, request, txn);
         }
         self.follow_the_pointer(txn)?;
         self.moves.handle(request, txn)

@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use temper_kernel::commit::{KernelCause, KernelMove};
 use temper_kernel::control::{
-    CONTROL_ACTOR, ControlReply, ControlRequest, barrier_key, pointer_key, position_on_board, waiting_key,
+    CONTROL_ACTOR, ControlReply, ControlRequest, NodeSignal, barrier_key, node_signal, pointer_key, waiting_key,
 };
 use temper_kernel::{MachineError, Row};
 
@@ -140,10 +140,6 @@ pub struct Pointers {
     apps: BTreeMap<String, OnNode>,
 }
 
-fn app_of<'a>(key: &'a [u8], kind: &[u8]) -> Option<&'a str> {
-    core::str::from_utf8(key.strip_prefix(kind)?).ok()
-}
-
 impl Pointers {
     /// One turn: what a reply says, then what handlers left on the board, then what is due now.
     pub fn turn(
@@ -157,27 +153,26 @@ impl Pointers {
             self.heard(asked, reply.as_deref(), board, facts, &mut work)?;
         }
         for (key, value) in board {
-            if let Some(app) = app_of(key, b"wants/") {
-                let position = position_on_board(value).unwrap_or_default();
-                let on = self.apps.entry(app.to_owned()).or_default();
-                on.wants = on.wants.max(Some(position));
-                on.heard_while_asking = on.asking_since_ms.is_some();
-            } else if let Some(app) = app_of(key, b"counts/") {
-                self.settle_older_life(app, facts, &mut work);
-            } else if let Some(app) = app_of(key, b"pass/") {
-                let on = self.apps.entry(app.to_owned()).or_default();
-                let deploy = position_on_board(value).unwrap_or_default();
-                if on.pass_of.is_none_or(|last| last < deploy) {
-                    on.pass_of = Some(deploy);
-                    on.pass = Some(Pass {
-                        deploy,
-                        due_ms: facts.now_ms().saturating_add(PASS_AFTER_MS),
-                        left: None,
-                        asking_since_ms: None,
-                    });
+            match node_signal(key, value) {
+                None => continue,
+                Some(NodeSignal::Wants { app, position }) => {
+                    let on = self.apps.entry(app.to_owned()).or_default();
+                    on.wants = on.wants.max(Some(position));
+                    on.heard_while_asking = on.asking_since_ms.is_some();
                 }
-            } else {
-                continue;
+                Some(NodeSignal::Counts { app }) => self.settle_older_life(app, facts, &mut work),
+                Some(NodeSignal::Pass { app, deploy }) => {
+                    let on = self.apps.entry(app.to_owned()).or_default();
+                    if on.pass_of.is_none_or(|last| last < deploy) {
+                        on.pass_of = Some(deploy);
+                        on.pass = Some(Pass {
+                            deploy,
+                            due_ms: facts.now_ms().saturating_add(PASS_AFTER_MS),
+                            left: None,
+                            asking_since_ms: None,
+                        });
+                    }
+                }
             }
             work.push(NodeWork::Remove { key: key.clone() });
         }
