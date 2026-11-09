@@ -122,9 +122,10 @@ pub(crate) const UNREADABLE_REQUEST: &[u8] = b"?";
 /// What the caller of a write to this actor hears. Committed comes only from a reply that says so, refused and
 /// failed only when nothing of the move committed, and whatever else a handler may have done is unknown.
 pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
-    let ended = match ended {
-        CallEnded::Replied(UNREADABLE_REQUEST) => CallEnded::NeverRan,
-        other => other,
+    let ended = if ended == CallEnded::Replied(UNREADABLE_REQUEST) {
+        CallEnded::NeverRan
+    } else {
+        ended
     };
     let heard = match ended {
         CallEnded::Replied(reply) => Some(MoveReply::reflecting(reply).map(as_its_caller_hears)),
