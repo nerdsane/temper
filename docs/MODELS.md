@@ -21,7 +21,7 @@ Each new model has a `README.md` saying what it leaves out and how the code is t
 | Barrier on a host that fences at the reply | `barrier-on-host` | No move written after the answer under old rules commits, no reply and no read under old rules after it, each change answered, S-CLUSTER-01's one-node guard | `73`, `76` | `plant-round`, `plants/C-11/answer-once-the-up-nodes-acked.patch` |
 | Index actor and hash chain | `index-chain` | R-1 to R-6, F-1, F-2, T-0 to T-3 | `79`, at its smaller sizes; `check_all.sh` for the rest | `--without=<rule>`, 14 of 18 pinned by `79` |
 | Isolation | `isolation` | 14 promises and 6 direct invariants on two tenants of two apps, no faults | `79`, at 3 moves; `run.sh` at 4 | 58 rules out, pinned by `79` |
-| Log and timers in Quint, with TLC | `kernel/quint` | The same properties, for comparison (`COMPARISON.md`) | None: `check_all.sh` by hand | Removed rules |
+| Log and timers in Quint, with TLC | `kernel/quint` | The same properties, for comparison (`COMPARISON.md`) | `85`, at the default sizes and the ports' `small`; `--larger` for the rest | 21 rules out, pinned by `85` |
 | Kernel proof for any size | `kernel/verus/on-host`, and `kernel/verus` for a store that fences | Each actor's safety core, messages at most once, one holder per unique value, one spend per use, calls out only after confirmation, compaction's rule | `74`, `77`, `78` | `kernel_on_host_plants.py`, `plants/C-11` |
 | Trace tie | `trace-tie` | The trace check's copy of the protocol against the log model, both ways | `72` | `71` |
 | **Policy first** (new) | `kernel/stateright/policy-first` | What a caller hears, and in what order: decision 99, a repeat, a used key, a task's first ask | `79` | 13 rules out |
@@ -46,7 +46,7 @@ Each new model has a `README.md` saying what it leaves out and how the code is t
 
 `79` is `checks/79-models-of-the-rest`. `checks/48-explorer-search`, `49-lean-*` and `49-core-proofs` hold the explorer and the core's code: those are proofs under `proofs/` and not models here, and they answer other rows.
 
-The Quint models are checked by no gate script, so nothing fails if one stops holding: `COMPARISON.md` is what they're for, and C-11's default keeps them as they are. `barrier` and the older folders of `messages`, `claims` and `calls` run under `on-host` and `BASELINE.md` only.
+`85` is `checks/85-quint-models-on-tlc`. It runs the Quint models under TLC on every gate run: each at its default size to a complete pass with every property, each rule taken out, 10 of the log model's and 11 of the timers', and caught by the property its `RESULTS.md` names, each witness reached, and the two ports at Stateright's `small`, all pinned in `checks/quint-models/results.txt`. TLC reads compiled modules checked in under `kernel/quint/tla`, since `quint compile` needs Apalache, which Quint fetches from GitHub and the gate's machines don't have: hashes tie them to the Quint text, and where Quint and Apalache are both on the machine the check compiles again and compares. `COMPARISON.md` is still what the models are for, and C-11's default keeps them as they are. `barrier` and the older folders of `messages`, `claims` and `calls` run under `on-host` and `BASELINE.md` only.
 
 ## Rows that need a model
 
