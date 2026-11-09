@@ -30,3 +30,7 @@ What they don't reach yet, since no machine for it exists on main, so S-WORK-09 
 - The default that a deleted app's message lands with its outcome dropped and counted (S-WORK-06, S-TENANT-09).
 
 `every_follow_on_ends_once_under_faults` runs without a full disk, as the timers' scenarios do and for their reason: a due timer on a full disk spends no retry and runs again with no time passing, and a timer is what a pending message wakes by.
+
+`messages_land_in_their_senders_log_order` names S-WORK-05, whose route is proven, as `a_delivery_fires_only_a_live_due_arming` names S-WORK-02: it is what `checks/49-messages-between-actors` runs of the program, since the proof and the model say nothing of the code. It ran at the commit below, with nothing delivering a message yet, and failed on its own assertion on seeds 0 to 2. It has an app of its own, since no message in `parcels.rs` can fail on a receiver that takes the next one.
+
+scenario=messages_land_in_their_senders_log_order seed=0 commit=eb1bd2abc39dbff1339b0ad16bb1c86a1b89dfe2 assertion=transition 5839: k-together was freed and sent two messages, and its log holds ["Stick", "Free"]
