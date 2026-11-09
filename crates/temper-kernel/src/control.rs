@@ -171,12 +171,12 @@ impl ControlRequest {
     /// What the commit at this position of a tenant's log, which made an app for this person, asks of its control
     /// actor: that person is its first owner (S-POLICY-09). However often it comes it is one move, under the key the
     /// commit's position gives.
-    pub fn first_owner(position: u64, owner: OpaqueId) -> Self {
-        Self::RecordOwner {
+    pub fn first_owner(position: u64, owner: OpaqueId) -> Result<Self, MachineError> {
+        Ok(Self::RecordOwner {
             owner,
-            principal: platform_principal(),
+            principal: platform_principal()?,
             key: news_key(position),
-        }
+        })
     }
 
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
@@ -249,7 +249,7 @@ impl ControlRequest {
                 key,
             } => {
                 out.push(b'f');
-                proposal.encode(&mut out);
+                write_u64(*proposal, &mut out);
                 put_text(content, &mut out)?;
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
                 put_text(key, &mut out)?;
@@ -870,7 +870,7 @@ pub fn owner_news(commit: &CommitRecord, app: AppId) -> Option<ControlRequest> {
             return None;
         }
         let owner = user_of(&made.fields, field::INSTALLING_OWNER)?;
-        return Some(ControlRequest::first_owner(commit.position, owner));
+        return ControlRequest::first_owner(commit.position, owner).ok();
     }
     if action == PlatformAction::EraseUser {
         let person = commit
@@ -879,7 +879,7 @@ pub fn owner_news(commit: &CommitRecord, app: AppId) -> Option<ControlRequest> {
             .find_map(|row| user_of(&row.fields, field::USER))?;
         return Some(ControlRequest::OwnerErased {
             person,
-            principal: platform_principal(),
+            principal: platform_principal().ok()?,
             key: news_key(commit.position),
         });
     }
@@ -1231,7 +1231,8 @@ impl Control<'_> {
         if asked.key.is_empty() || bytes > IDEMPOTENCY_KEY.value().0 {
             return refused(ControlRefusal::NoKey);
         }
-        let Some(made) = self.log.made_by(&asked.key) else {
+        let key = CommitKey::Caller(asked.key.clone());
+        let Some(made) = self.log.commits.iter().find(|commit| commit.key == key) else {
             return Ok(None);
         };
         let digest = params_digest(&asked.record, &asked.input)?;

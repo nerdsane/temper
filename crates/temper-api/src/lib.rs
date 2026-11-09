@@ -888,8 +888,10 @@ impl Api {
             key,
             nonce,
         };
-        let control = format!("{actors}{CONTROL_ACTOR}");
-        Self::ask_control(&control, &ControlRequest::first_owner(position, person), at)
+        let Ok(asked) = ControlRequest::first_owner(position, person) else {
+            return done(unavailable());
+        };
+        Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &asked, at)
     }
 
     /// The app has its first owner, so its maker's identity record is what is left of making it. A caller who hears
