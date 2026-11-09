@@ -34,7 +34,9 @@ exit 0
 //! By running the real crate: `parse` refuses every byte a name can't hold, folds nothing, and `Display`
 //! writes back what it read. That holds of `ActionName` and of `Name`, which is what the IR's `Action` and a
 //! move's request hold. And on a real app, `App::action`, which the kernel, admission, policy and the API look a
-//! move's action up by, finds each action under its own name and under no other spelling of it.
+//! move's action up by, finds each action under its own name and under no other spelling of it. And a record id
+//! has the one rule the entry's default line gives it wherever text becomes one: `OpaqueId::parse`, the IR's decoder
+//! and the JSON reader.
 //!
 //! What this can't see: a split on some other separator, of a variable whose name says nothing, in text
 //! it can't tell is an identifier. A parser of text from outside, like the door's URLs, does that on text
@@ -167,8 +169,10 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::policy::Policy;
 use temper_ir::limits::{DepthLeft, RECURSION};
+use temper_ir::json::{Json, from_json};
+use temper_ir::limits::RECORD_ID;
 use temper_ir::schema::InputSchema;
-use temper_ir::values::Name;
+use temper_ir::values::{Name, OpaqueId, Text, Type};
 
 fn depth() -> DepthLeft {
     DepthLeft::of(RECURSION)
@@ -267,9 +271,86 @@ fn one_identity_where_a_move_looks(failed: &mut bool) {
     }
 }
 
+/// The entry's default line on a record id: not empty, no control character (U+0000 to U+001F, U+007F, U+0080 to
+/// U+009F), at most `RECORD_ID`'s bytes, and otherwise opaque, so `café 日本語`, `customer:one/two` and `a'b` stay
+/// valid. Where text becomes an id, each way in holds that one rule: `OpaqueId::parse`, the IR's decoder, and the JSON
+/// reader a request's ids, and a person's, come through.
+fn one_rule_of_an_id(failed: &mut bool) {
+    let Ok(most) = usize::try_from(RECORD_ID.value().0) else {
+        println!("RECORD_ID is no length");
+        *failed = true;
+        return;
+    };
+    let mut cases: Vec<(String, bool)> = vec![
+        (String::new(), false),
+        (String::from("café 日本語"), true),
+        (String::from("customer:one/two"), true),
+        (String::from("a'b"), true),
+        (String::from("Order.approve"), true),
+        ("x".repeat(most), true),
+        ("x".repeat(most + 1), false),
+        ("é".repeat(most / 2), true),
+        (format!("{}é", "x".repeat(most - 1)), false),
+    ];
+    for control in (0u32..0x20).chain([0x7f]).chain(0x80..0xa0) {
+        let Some(control) = char::from_u32(control) else {
+            continue;
+        };
+        cases.push((String::from(control), false));
+        cases.push((format!("a{control}b"), false));
+        cases.push((format!("ab{control}"), false));
+    }
+    for fine in [' ', '~', '\u{a0}', '\u{ff}', '\u{100}', '\u{2028}'] {
+        cases.push((format!("a{fine}b"), true));
+    }
+    let Ok(record) = Name::parse("Order") else {
+        println!("Name::parse refuses Order, a plain name");
+        *failed = true;
+        return;
+    };
+    let Ok(alias) = Name::parse("billing") else {
+        println!("Name::parse refuses billing, a plain name");
+        *failed = true;
+        return;
+    };
+    let typed = [Type::Id(record), Type::ForeignId(alias), Type::User];
+    for (text, valid) in &cases {
+        let shown: String = text.chars().take(24).collect();
+        let said = if *valid { "refuses" } else { "takes" };
+        match OpaqueId::parse(text) {
+            Ok(id) if id.to_string() != *text => {
+                println!("an id does not write back {shown:?}, which it was parsed from");
+                *failed = true;
+            }
+            parsed if parsed.is_ok() != *valid => {
+                println!("OpaqueId::parse {said} {shown:?}, of {} bytes", text.len());
+                *failed = true;
+            }
+            _ => {}
+        }
+        // An id's form is a text's: its length, then its bytes.
+        let Ok(form) = value_to_ir_bytes(&Text::from(text.as_str()), depth(), depth()) else {
+            println!("a text of {} bytes has no form", text.len());
+            *failed = true;
+            continue;
+        };
+        if from_ir_bytes::<OpaqueId>(form.as_slice(), depth()).is_ok() != *valid {
+            println!("the IR's decoder {said} the id {shown:?}, of {} bytes", text.len());
+            *failed = true;
+        }
+        for ty in &typed {
+            if from_json(&Json::Text(text.clone()), ty, depth()).is_ok() != *valid {
+                println!("the JSON reader {said} {shown:?}, of {} bytes, as {ty:?}", text.len());
+                *failed = true;
+            }
+        }
+    }
+}
+
 fn main() {
     let mut failed = false;
     one_identity_where_a_move_looks(&mut failed);
+    one_rule_of_an_id(&mut failed);
     for byte in 0..=u8::MAX {
         let holds_it = byte.is_ascii_alphanumeric() || byte == b'_';
         if ActionName::parse(&[b'a', byte]).is_ok() != holds_it {

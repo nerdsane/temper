@@ -184,8 +184,9 @@ fn text_of(json: &Json) -> Result<&str, JsonRefusal> {
     }
 }
 
+/// An id from a request's text, held to the one rule of an id (S-IR-05).
 fn opaque_id(json: &Json) -> Result<OpaqueId, JsonRefusal> {
-    Ok(OpaqueId::new(text_of(json)?.to_string()))
+    OpaqueId::parse(text_of(json)?).map_err(|_| JsonRefusal::NotOfItsType)
 }
 
 fn milliseconds(number: Int) -> Result<Value, JsonRefusal> {
