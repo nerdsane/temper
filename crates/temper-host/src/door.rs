@@ -40,6 +40,9 @@ pub fn at_the_door<M: MakesMachine>(
             let mut machine = M::machine();
             let told = machine.runs_in(running.clone()).and_then(|()| {
                 told_what_it_serves(&mut machine, given, &running);
+                if let Ok(running) = &running {
+                    machine.answers_through(&temper_policy::CedarDoors, running);
+                }
                 machine.told_on_nothing(running.as_ref().ok(), request, now_ms)
             });
             match told {
