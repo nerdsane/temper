@@ -26,7 +26,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
-use temper_ir::limits::{Count, DepthLeft, Levels, Limit, POLYNOMIAL_TERMS, RECURSION, TERM_NODES};
+use temper_ir::limits::{Below, Count, DepthLeft, Levels, Limit, POLYNOMIAL_TERMS, RECURSION, TERM_NODES};
 
 /*@ use alloc::boxed::Box; @*/
 
@@ -938,6 +938,7 @@ spec fn sig_right(sig: Sig) -> bool {
         Symbol::Selector { field, .. } => declared(sig, field),
         _ => true,
     }
+    &&& forall|d: SortId| #[trigger] sig.constructors.contains_key(d) ==> sort_node_of(sig, d) matches Some(SortNode::Datatype(_))
 }
 
 impl Terms {
@@ -992,7 +993,7 @@ impl Terms {
         match node {
             Node::Op { args, .. } | Node::Call { args, .. } => self.all_held(args@),
             Node::Is { of, .. } | Node::Purified { of } | Node::Witness { of, .. } => self.holds(of),
-            Node::Quantified { vars, body, .. } => self.all_held(vars@) && self.holds(body),
+            Node::Quantified { vars, body, .. } => self.all_held(vars@) && self.holds(body) && all_vars(self.tms(vars@)),
             _ => true,
         }
     }
@@ -1064,6 +1065,76 @@ impl Terms {
         ensures
             forall|a: TermId, b: TermId| self.holds(a) && self.holds(b) && #[trigger] self.tm(a) == #[trigger] self.tm(b) ==> a == b,
     {
+    }
+
+    /// What this arena held, the one it grew to says the same trees of.
+    pub proof fn lemma_tms_kept(&self, after: &Terms, ids: Seq<TermId>)
+        requires
+            self.keeps(after),
+            self.all_held(ids),
+        ensures
+            after.tms(ids) == self.tms(ids),
+            after.all_held(ids),
+    {
+        assert(after.tms(ids) =~= self.tms(ids)) by {
+            assert forall|i: int| 0 <= i < ids.len() implies after.tm(ids[i]) == self.tm(ids[i]) by {
+                assert(self.holds(ids[i]));
+            }
+        }
+        assert forall|i: int| 0 <= i < ids.len() implies after.holds(#[trigger] ids[i]) by {
+            assert(self.holds(ids[i]));
+        }
+    }
+
+    /// A variable has its own sort.
+    pub proof fn lemma_var_is_sorted(&self, var: TermId)
+        requires
+            self.well(),
+            self.holds(var),
+            self.tm(var) is Var,
+        ensures
+            sort_of(self.sig(), self.tm(var)) == Some(self.tm(var)->Var_0.sort),
+    {
+        self.lemma_held_sorted(var);
+    }
+
+    /// A sort with constructors is a datatype.
+    pub proof fn lemma_constructors_of_a_datatype(&self, sort: SortId)
+        requires
+            self.well(),
+            self.sig().constructors.contains_key(sort),
+        ensures
+            sort_node_of(self.sig(), sort) matches Some(SortNode::Datatype(_)),
+    {
+    }
+
+    /// A tester with a sort tests a constructor of the sort of what it reads.
+    pub proof fn lemma_tester_sorted(&self, constructor: NameId, of: TermId)
+        requires
+            self.well(),
+            self.holds(of),
+            sort_of(self.sig(), Tm::App(Head::Is(constructor), seq![self.tm(of)])) is Some,
+        ensures
+            self.sig().symbols.contains_key(constructor),
+            self.sig().symbols[constructor] matches Symbol::Constructor { datatype, .. }
+                ==> sort_of(self.sig(), self.tm(of)) == Some(datatype),
+    {
+        let ts = seq![self.tm(of)];
+        lemma_parts_sorted(self.sig(), Head::Is(constructor), ts);
+        assert(ts[0] == self.tm(of));
+    }
+
+    /// A constructor over arguments with a sort has as many as it has fields.
+    pub proof fn lemma_constructor_call_fits(&self, constructor: NameId, args: Seq<Tm>)
+        requires
+            self.well(),
+            self.sig().symbols.contains_key(constructor),
+            self.sig().symbols[constructor] is Constructor,
+            sort_of(self.sig(), Tm::App(Head::Symbol(constructor), args)) is Some,
+        ensures
+            args.len() == self.sig().symbols[constructor]->fields@.len(),
+    {
+        lemma_parts_sorted(self.sig(), Head::Symbol(constructor), args);
     }
 
     /// A held term has a sort.
@@ -1300,6 +1371,245 @@ proof fn lemma_sorts_of(sig: Sig, ts: Seq<Tm>, tys: Seq<SortId>)
         lemma_sorts_of(sig, rest, rest_tys);
         assert(sort_of(sig, ts[0]) == Some(tys[0]));
         assert(seq![tys[0]] + rest_tys =~= tys);
+    }
+}
+
+// ---- Checker/Substitution.lean ----
+//
+// A `Subst` here is a map from a variable to what replaces it, where Lean's is a list whose first entry for a
+// variable counts. So `σ.lookup v` is `σ[v]`, and `σ.filter` is what `inner_of` takes away. What a list says of a
+// variable it names twice can't reach a proof: every `Subst` a rule makes is over a binder's variables, which
+// are distinct, and `zip_subst` keeps the first of each as Lean's lookup does.
+
+/// Lean's `σ.filter fun p => !vs.contains p.1`.
+pub open spec fn inner_of(sigma: Map<V, Tm>, vs: Seq<V>) -> Map<V, Tm> {
+    Map::new(sigma.dom().filter(|x: V| !vs.contains(x)), |x: V| sigma[x])
+}
+
+/// Lean's `inner.any fun p => hasFree p.1 body && vs.any fun v => hasFree v p.2`.
+pub open spec fn captures(inner: Map<V, Tm>, vs: Seq<V>, body: Tm) -> bool {
+    exists|x: V, v: V| #[trigger] inner.contains_key(x) && has_free(x, body) && #[trigger] vs.contains(v) && has_free(v, inner[x])
+}
+
+/// Lean's `Term.subst`.
+pub open spec fn subst(sigma: Map<V, Tm>, t: Tm) -> Option<Tm>
+    decreases t,
+{
+    match t {
+        Tm::Var(v) => Some(if sigma.contains_key(v) { sigma[v] } else { t }),
+        Tm::Bool(_) | Tm::Int(_) | Tm::Witness(..) => Some(t),
+        Tm::App(head, args) => match subst_list(sigma, args) {
+            Some(ts) => Some(Tm::App(head, ts)),
+            None => None,
+        },
+        Tm::Quant(q, vs, body) => {
+            let inner = inner_of(sigma, vs);
+            if captures(inner, vs, *body) {
+                None
+            } else {
+                match subst(inner, *body) {
+                    Some(b) => Some(Tm::Quant(q, vs, Box::new(b))),
+                    None => None,
+                }
+            }
+        }
+    }
+}
+
+/// Lean's `Term.substList`.
+pub open spec fn subst_list(sigma: Map<V, Tm>, ts: Seq<Tm>) -> Option<Seq<Tm>>
+    decreases ts,
+{
+    if ts.len() == 0 {
+        Some(seq![])
+    } else {
+        match (subst(sigma, ts[0]), subst_list(sigma, ts.drop_first())) {
+            (Some(t), Some(rest)) => Some(seq![t] + rest),
+            _ => None,
+        }
+    }
+}
+
+/// Lean's `vs.zip ts`, and its `lookup`: the first entry for a variable counts.
+pub open spec fn zip_subst(vs: Seq<V>, ts: Seq<Tm>) -> Map<V, Tm>
+    decreases vs.len(),
+{
+    if vs.len() == 0 || ts.len() == 0 {
+        Map::empty()
+    } else {
+        zip_subst(vs.drop_first(), ts.drop_first()).insert(vs[0], ts[0])
+    }
+}
+
+/// A list of trees each of which comes to what this list says.
+pub proof fn lemma_subst_list(sigma: Map<V, Tm>, ts: Seq<Tm>, rs: Seq<Tm>)
+    requires
+        ts.len() == rs.len(),
+        forall|i: int| 0 <= i < ts.len() ==> subst(sigma, #[trigger] ts[i]) == Some(rs[i]),
+    ensures
+        subst_list(sigma, ts) == Some(rs),
+    decreases ts.len(),
+{
+    if ts.len() > 0 {
+        let (t, r) = (ts.drop_first(), rs.drop_first());
+        assert forall|i: int| 0 <= i < t.len() implies subst(sigma, #[trigger] t[i]) == Some(r[i]) by {
+            assert(t[i] == ts[i + 1]);
+            assert(r[i] == rs[i + 1]);
+        }
+        lemma_subst_list(sigma, t, r);
+        assert(subst(sigma, ts[0]) == Some(rs[0]));
+        assert(seq![rs[0]] + r =~= rs);
+    }
+}
+
+/// A tree none of whose free variables is replaced stays as it is.
+pub proof fn lemma_subst_unfree(sigma: Map<V, Tm>, t: Tm)
+    requires
+        forall|x: V| #[trigger] has_free(x, t) ==> !sigma.contains_key(x),
+    ensures
+        subst(sigma, t) == Some(t),
+    decreases t,
+{
+    match t {
+        Tm::Var(v) => {
+            assert(free_vars(t) =~= seq![v]);
+            assert(free_vars(t)[0] == v);
+            assert(has_free(v, t));
+        }
+        Tm::App(head, args) => {
+            assert forall|x: V, i: int| 0 <= i < args.len() && has_free(x, args[i]) implies !sigma.contains_key(x) by {
+                lemma_has_free_app(x, head, args);
+                assert(has_free(x, t));
+            }
+            lemma_subst_list_unfree(sigma, args);
+        }
+        Tm::Quant(q, vs, body) => {
+            let inner = inner_of(sigma, vs);
+            assert forall|x: V| #[trigger] has_free(x, *body) implies !inner.contains_key(x) by {
+                lemma_has_free_quant(x, q, vs, *body);
+                if inner.contains_key(x) {
+                    assert(!vs.contains(x));
+                    assert(has_free(x, t));
+                    assert(!sigma.contains_key(x));
+                    assert(false);
+                }
+            }
+            lemma_subst_unfree(inner, *body);
+            assert(!captures(inner, vs, *body)) by {
+                if captures(inner, vs, *body) {
+                    let (x, v) = choose|x: V, v: V| #[trigger] inner.contains_key(x) && has_free(x, *body) && #[trigger] vs.contains(v) && has_free(v, inner[x]);
+                    assert(has_free(x, *body));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+proof fn lemma_subst_list_unfree(sigma: Map<V, Tm>, ts: Seq<Tm>)
+    requires
+        forall|x: V, i: int| 0 <= i < ts.len() && #[trigger] has_free(x, ts[i]) ==> !sigma.contains_key(x),
+    ensures
+        subst_list(sigma, ts) == Some(ts),
+    decreases ts,
+{
+    if ts.len() > 0 {
+        let rest = ts.drop_first();
+        assert forall|x: V| #[trigger] has_free(x, ts[0]) implies !sigma.contains_key(x) by {
+            assert(has_free(x, ts[0]));
+        }
+        lemma_subst_unfree(sigma, ts[0]);
+        assert forall|x: V, i: int| 0 <= i < rest.len() && #[trigger] has_free(x, rest[i]) implies !sigma.contains_key(x) by {
+            assert(rest[i] == ts[i + 1]);
+            assert(has_free(x, ts[i + 1]));
+        }
+        lemma_subst_list_unfree(sigma, rest);
+        assert(seq![ts[0]] + rest =~= ts);
+    }
+}
+
+/// Substituting in one tree is substituting in a list of it.
+proof fn lemma_subst_one(sigma: Map<V, Tm>, t: Tm, r: Tm)
+    requires
+        subst(sigma, t) == Some(r),
+    ensures
+        subst_list(sigma, seq![t]) == Some(seq![r]),
+{
+    lemma_subst_list(sigma, seq![t], seq![r]);
+}
+
+/// What each of a list of trees is, when the application over them has a sort.
+pub proof fn lemma_parts_sorted(sig: Sig, head: Head, ts: Seq<Tm>)
+    ensures
+        sort_of(sig, Tm::App(head, ts)) is Some ==> {
+            &&& sorts_of(sig, ts) is Some
+            &&& result_sort(sig, head, sorts_of(sig, ts)->0) == sort_of(sig, Tm::App(head, ts))
+            &&& sorts_of(sig, ts)->0.len() == ts.len()
+            &&& forall|i: int| 0 <= i < ts.len() ==> sort_of(sig, #[trigger] ts[i]) == Some(sorts_of(sig, ts)->0[i])
+        },
+{
+    lemma_sorts_of_each(sig, ts);
+}
+
+/// The two sides of an equation with a sort have one sort.
+pub proof fn lemma_eq_sorted(sig: Sig, a: Tm, b: Tm)
+    ensures
+        sort_of(sig, tm_eq(a, b)) is Some ==> sort_of(sig, a) is Some && sort_of(sig, a) == sort_of(sig, b),
+{
+    let ts = seq![a, b];
+    assert(tm_eq(a, b) == Tm::App(Head::Op(Op::Eq), ts));
+    lemma_parts_sorted(sig, Head::Op(Op::Eq), ts);
+    assert(ts[0] == a);
+    assert(ts[1] == b);
+}
+
+/// A quantifier with a sort binds distinct variables, each of a declared sort.
+pub proof fn lemma_quant_sorted(sig: Sig, q: Quantifier, vs: Seq<V>, body: Tm)
+    ensures
+        sort_of(sig, Tm::Quant(q, vs, Box::new(body))) is Some ==> binds_well(sig, vs) && sort_of(sig, body) == Some(BOOL),
+{
+}
+
+/// What `vs.zip ts` says of each variable, when they are distinct.
+pub proof fn lemma_zip_subst(vs: Seq<V>, ts: Seq<Tm>)
+    requires
+        vs.len() == ts.len(),
+        distinct_vars(vs),
+    ensures
+        forall|i: int| 0 <= i < vs.len() ==> #[trigger] zip_subst(vs, ts).contains_key(vs[i]) && zip_subst(vs, ts)[vs[i]] == ts[i],
+        forall|x: V| #[trigger] zip_subst(vs, ts).contains_key(x) ==> vs.contains(x),
+    decreases vs.len(),
+{
+    if vs.len() > 0 {
+        let (v, t) = (vs.drop_first(), ts.drop_first());
+        assert(distinct_vars(v)) by {
+            assert forall|i: int, j: int| 0 <= i < j < v.len() implies #[trigger] v[i] != #[trigger] v[j] by {
+                assert(v[i] == vs[i + 1]);
+                assert(v[j] == vs[j + 1]);
+            }
+        }
+        lemma_zip_subst(v, t);
+        let rest = zip_subst(v, t);
+        assert(zip_subst(vs, ts) == rest.insert(vs[0], ts[0]));
+        assert forall|i: int| 0 <= i < vs.len() implies #[trigger] zip_subst(vs, ts).contains_key(vs[i]) && zip_subst(vs, ts)[vs[i]] == ts[i] by {
+            if i > 0 {
+                assert(vs[i] == v[i - 1]);
+                assert(ts[i] == t[i - 1]);
+                assert(vs[0] != vs[i]);
+                assert(rest.contains_key(v[i - 1]));
+                assert(rest[v[i - 1]] == t[i - 1]);
+            }
+        }
+        assert forall|x: V| #[trigger] zip_subst(vs, ts).contains_key(x) implies vs.contains(x) by {
+            if x == vs[0] {
+                assert(vs[0] == x);
+            } else {
+                assert(rest.contains_key(x));
+                assert(v.contains(x));
+                let p = choose|p: int| 0 <= p < v.len() && v[p] == x;
+                assert(vs[p + 1] == x);
+            }
+        }
     }
 }
 
@@ -1720,7 +2030,8 @@ impl Terms {
         ensures
             match read {
                 Ok(Some(args)) => self.holds(term) && self.all_held(args@)
-                    && self.tm(term) == Tm::App(Head::Op(op), self.tms(args@)),
+                    && self.tm(term) == Tm::App(Head::Op(op), self.tms(args@))
+                    && forall|k: int| 0 <= k < args@.len() ==> 0 <= #[trigger] args@[k].at() < term.at(),
                 Ok(None) => self.holds(term) && !(self.tm(term) is App && self.tm(term)->App_0 == Head::Op(op)),
                 Err(_) => !self.holds(term),
             },
@@ -1728,6 +2039,7 @@ impl Terms {
         let Node::Op { op: found, args } = self.node(term)? else {
             return Ok(None);
         };
+        /*@ proof { assert(entry_right(self.trees@, self.sig(), self.entries@[term.at()], term.at())); } @*/
         if *found == op {
             Ok(Some(args.as_slice()))
         } else {
@@ -2808,6 +3120,554 @@ impl Terms {
     @*/
 
     /*@
+    /// This map of ids says what this `Subst` says.
+    pub open spec fn map_says(&self, map: Map<TermId, TermId>, sigma: Map<V, Tm>) -> bool {
+        &&& forall|k: TermId| #[trigger] map.contains_key(k) ==> {
+            &&& self.holds(k)
+            &&& self.holds(map[k])
+            &&& self.tm(k) is Var
+            &&& sigma.contains_key(self.tm(k)->Var_0)
+            &&& sigma[self.tm(k)->Var_0] == self.tm(map[k])
+        }
+        &&& forall|x: V| #[trigger] sigma.contains_key(x) ==> exists|k: TermId| #[trigger] map.contains_key(k) && self.tm(k) == Tm::Var(x)
+    }
+
+    /// What this memo holds is what substituting gives.
+    pub open spec fn memo_says(&self, seen: Map<TermId, TermId>, sigma: Map<V, Tm>) -> bool {
+        forall|k: TermId| #[trigger] seen.contains_key(k) ==> {
+            &&& self.holds(k)
+            &&& self.holds(seen[k])
+            &&& subst(sigma, self.tm(k)) == Some(self.tm(seen[k]))
+        }
+    }
+
+    /// A map built from distinct variables and what each is given says what `vs.zip ts` says.
+    pub proof fn lemma_zip_says(&self, vars: Seq<TermId>, values: Seq<TermId>, map: Map<TermId, TermId>)
+        requires
+            self.well(),
+            self.all_held(vars),
+            self.all_held(values),
+            all_vars(self.tms(vars)),
+            distinct_vars(vars_of(self.tms(vars))),
+            vars.len() == values.len(),
+            forall|i: int| 0 <= i < vars.len() ==> #[trigger] map.contains_key(vars[i]) && map[vars[i]] == values[i],
+            forall|k: TermId| #[trigger] map.contains_key(k) ==> vars.contains(k),
+        ensures
+            self.map_says(map, zip_subst(vars_of(self.tms(vars)), self.tms(values))),
+    {
+        let vs = vars_of(self.tms(vars));
+        let ts = self.tms(values);
+        lemma_zip_subst(vs, ts);
+        let sigma = zip_subst(vs, ts);
+        assert forall|k: TermId| #[trigger] map.contains_key(k) implies {
+            &&& self.holds(k)
+            &&& self.holds(map[k])
+            &&& self.tm(k) is Var
+            &&& sigma.contains_key(self.tm(k)->Var_0)
+            &&& sigma[self.tm(k)->Var_0] == self.tm(map[k])
+        } by {
+            assert(vars.contains(k));
+            let i = choose|i: int| 0 <= i < vars.len() && vars[i] == k;
+            assert(self.tms(vars)[i] == self.tm(k));
+            assert(self.tm(k) is Var);
+            assert(vs[i] == self.tm(k)->Var_0);
+            assert(ts[i] == self.tm(values[i]));
+            assert(self.holds(k));
+            assert(self.holds(values[i]));
+        }
+        assert forall|x: V| #[trigger] sigma.contains_key(x) implies exists|k: TermId| #[trigger] map.contains_key(k) && self.tm(k) == Tm::Var(x) by {
+            assert(vs.contains(x));
+            let i = choose|i: int| 0 <= i < vs.len() && vs[i] == x;
+            assert(self.tms(vars)[i] == self.tm(vars[i]));
+            assert(self.tm(vars[i]) is Var);
+            assert(map.contains_key(vars[i]));
+            assert(self.tm(vars[i]) == Tm::Var(x));
+        }
+    }
+
+    /// The arena growing keeps what a map says.
+    proof fn lemma_map_grows(&self, after: &Terms, map: Map<TermId, TermId>, sigma: Map<V, Tm>)
+        requires
+            self.well(),
+            self.keeps(after),
+            self.map_says(map, sigma),
+        ensures
+            after.map_says(map, sigma),
+    {
+        assert forall|x: V| #[trigger] sigma.contains_key(x) implies exists|k: TermId| #[trigger] map.contains_key(k) && after.tm(k) == Tm::Var(x) by {
+            let k = choose|k: TermId| #[trigger] map.contains_key(k) && self.tm(k) == Tm::Var(x);
+            assert(self.holds(k));
+            assert(after.tm(k) == self.tm(k));
+        }
+        assert forall|k: TermId| #[trigger] map.contains_key(k) implies {
+            &&& after.holds(k)
+            &&& after.holds(map[k])
+            &&& after.tm(k) is Var
+            &&& sigma.contains_key(after.tm(k)->Var_0)
+            &&& sigma[after.tm(k)->Var_0] == after.tm(map[k])
+        } by {
+            assert(self.holds(k));
+            assert(self.holds(map[k]));
+        }
+    }
+
+    /// The arena growing keeps what a memo says.
+    proof fn lemma_memo_grows(&self, after: &Terms, seen: Map<TermId, TermId>, sigma: Map<V, Tm>)
+        requires
+            self.well(),
+            self.keeps(after),
+            self.memo_says(seen, sigma),
+        ensures
+            after.memo_says(seen, sigma),
+    {
+        assert forall|k: TermId| #[trigger] seen.contains_key(k) implies {
+            &&& after.holds(k)
+            &&& after.holds(seen[k])
+            &&& subst(sigma, after.tm(k)) == Some(after.tm(seen[k]))
+        } by {
+            assert(self.holds(k));
+            assert(self.holds(seen[k]));
+        }
+    }
+    @*/
+
+    /// `term` with each free occurrence of a variable in `map` replaced by what `map` gives it. Under a
+    /// binder, a variable it binds is not free and stays. A replacement that would put one of its free
+    /// variables under a binder of that variable is refused, not renamed around: a proof step's meaning
+    /// is what it says, and no solver's proof has needed this.
+    pub fn substitute(
+        &mut self,
+        term: TermId,
+        map: &BTreeMap<TermId, TermId>,
+        /*@ Ghost(sigma): Ghost<Map<V, Tm>>, @*/
+        depth: DepthLeft,
+    ) -> Result<TermId, TermError> /*@ named made @*/
+    /*@
+        requires
+            old(self).well(),
+            old(self).holds(term),
+            old(self).map_says(map@, sigma),
+        ensures
+            final(self).well(),
+            old(self).keeps(final(self)),
+            made matches Ok(id) ==> final(self).holds(id) && subst(sigma, old(self).tm(term)) == Some(final(self).tm(id)),
+    @*/ {
+        let mut seen = BTreeMap::new();
+        self.substitute_in(term, map, &mut seen, /*@ Ghost(sigma), @*/ depth)
+    }
+
+    fn substitute_in(
+        &mut self,
+        term: TermId,
+        map: &BTreeMap<TermId, TermId>,
+        seen: &mut BTreeMap<TermId, TermId>,
+        /*@ Ghost(sigma): Ghost<Map<V, Tm>>, @*/
+        depth: DepthLeft,
+    ) -> Result<TermId, TermError> /*@ named made @*/
+    /*@
+        requires
+            old(self).well(),
+            old(self).holds(term),
+            old(self).map_says(map@, sigma),
+            old(self).memo_says(old(seen)@, sigma),
+        ensures
+            final(self).well(),
+            old(self).keeps(final(self)),
+            made matches Ok(id) ==> final(self).holds(id) && subst(sigma, old(self).tm(term)) == Some(final(self).tm(id))
+                && final(self).memo_says(final(seen)@, sigma),
+        decreases
+            depth.levels(), 1nat,
+    @*/ {
+        /*@
+        let ghost start = *self;
+        let ghost tree = start.tm(term);
+        proof { term_ids_are_ordered(); self.lemma_trees_tell_ids(); }
+        @*/
+        if let Some(done) = seen.get(&term) {
+            return Ok(*done);
+        }
+        // A term with none of these variables free comes back as it is.
+        let free = self.free_vars(term)?;
+        let mut any = false;
+        let mut at: usize = 0;
+        while at < free.len()
+        /*@
+            invariant
+                vstd::laws_cmp::obeys_cmp::<TermId>(),
+                0 <= at <= free@.len(),
+                !any ==> forall|k: int| 0 <= k < at ==> !map@.contains_key(#[trigger] free@[k]),
+            decreases free@.len() - at,
+        @*/
+        {
+            if map.contains_key(&free[at]) {
+                any = true;
+            }
+            at = at.saturating_add(1);
+        }
+        if !any {
+            /*@
+            proof {
+                assert forall|x: V| #[trigger] has_free(x, tree) implies !sigma.contains_key(x) by {
+                    assert(self.names_free(free@, x));
+                    let k = choose|k: int| 0 <= k < free@.len() && self.tm(#[trigger] free@[k]) == Tm::Var(x);
+                    if sigma.contains_key(x) {
+                        let m = choose|m: TermId| #[trigger] map@.contains_key(m) && self.tm(m) == Tm::Var(x);
+                        assert(self.holds(m));
+                        assert(self.holds(free@[k]));
+                        assert(m == free@[k]);
+                        assert(!map@.contains_key(free@[k]));
+                    }
+                }
+                lemma_subst_unfree(sigma, tree);
+            }
+            @*/
+            return Ok(term);
+        }
+        let below = depth.deeper()?;
+        let node = self.node(term)?.copied();
+        /*@
+        proof {
+            lemma_same_is_equal(node, self.node_at(term));
+            assert(self.tm(term) == self.lift(node));
+        }
+        @*/
+        let rebuilt = match node {
+            Node::Bool(_) | Node::Int(_) => term,
+            Node::Var { .. } => {
+                /*@
+                proof {
+                    let x = tree->Var_0;
+                    if sigma.contains_key(x) {
+                        let m = choose|m: TermId| #[trigger] map@.contains_key(m) && self.tm(m) == Tm::Var(x);
+                        assert(self.holds(m));
+                        assert(m == term);
+                    }
+                }
+                @*/
+                match map.get(&term) {
+                    Some(replacement) => *replacement,
+                    None => term,
+                }
+            }
+            Node::Op { op, args } => {
+                let changed = self.substitute_all(args.as_slice(), map, seen, /*@ Ghost(sigma), @*/ &below)?;
+                /*@ let ghost mid = *self; @*/
+                let rebuilt = self.op(op, changed)?;
+                /*@ proof { mid.lemma_memo_grows(&*self, seen@, sigma); } @*/
+                rebuilt
+            }
+            Node::Call { symbol, args } => {
+                let changed = self.substitute_all(args.as_slice(), map, seen, /*@ Ghost(sigma), @*/ &below)?;
+                /*@ let ghost mid = *self; @*/
+                let rebuilt = self.call(symbol, changed)?;
+                /*@ proof { mid.lemma_memo_grows(&*self, seen@, sigma); } @*/
+                rebuilt
+            }
+            Node::Is { constructor, of } => {
+                let of_changed = self.substitute_in(of, map, seen, /*@ Ghost(sigma), @*/ below.child())?;
+                /*@ let ghost mid = *self; proof { lemma_subst_one(sigma, start.tm(of), self.tm(of_changed)); } @*/
+                let rebuilt = self.is_built_by(constructor, of_changed)?;
+                /*@ proof { mid.lemma_memo_grows(&*self, seen@, sigma); } @*/
+                rebuilt
+            }
+            Node::Quantified { quantifier, vars, body } => {
+                let mut inner = map.clone();
+                let mut at_var: usize = 0;
+                /*@
+                let ghost vs = vars_of(start.tms(vars@));
+                let ghost inner_sigma = inner_of(sigma, vs);
+                @*/
+                while at_var < vars.len()
+                /*@
+                    invariant
+                        vstd::laws_cmp::obeys_cmp::<TermId>(),
+                        *self == start,
+                        start.well(),
+                        start.all_held(vars@),
+                        all_vars(start.tms(vars@)),
+                        vs == vars_of(start.tms(vars@)),
+                        0 <= at_var <= vars@.len(),
+                        forall|k: TermId| #[trigger] inner@.contains_key(k) <==> map@.contains_key(k) && !vars@.take(at_var as int).contains(k),
+                        forall|k: TermId| #[trigger] inner@.contains_key(k) ==> inner@[k] == map@[k],
+                    decreases vars@.len() - at_var,
+                @*/
+                {
+                    /*@ let ghost was = inner@; let ghost so_far = vars@.take(at_var as int); @*/
+                    inner.remove(&vars[at_var]);
+                    at_var = at_var.saturating_add(1);
+                    /*@
+                    proof {
+                        let now = vars@.take(at_var as int);
+                        assert(now =~= so_far.push(vars@[at_var - 1]));
+                        assert forall|k: TermId| #[trigger] inner@.contains_key(k) <==> map@.contains_key(k) && !now.contains(k) by {
+                            if now.contains(k) {
+                                let p = choose|p: int| 0 <= p < now.len() && now[p] == k;
+                                if p < so_far.len() {
+                                    assert(so_far[p] == k);
+                                }
+                            }
+                            if so_far.contains(k) {
+                                let p = choose|p: int| 0 <= p < so_far.len() && so_far[p] == k;
+                                assert(now[p] == k);
+                            }
+                            if k == vars@[at_var - 1] {
+                                assert(now[at_var - 1] == k);
+                            }
+                        }
+                    }
+                    @*/
+                }
+                /*@
+                proof {
+                    assert(vars@.take(at_var as int) =~= vars@);
+                    self.lemma_inner_says(map@, inner@, sigma, vars@);
+                }
+                @*/
+                let held = self.free_vars(body)?;
+                let mut at_held: usize = 0;
+                while at_held < held.len()
+                /*@
+                    invariant
+                        vstd::laws_cmp::obeys_cmp::<TermId>(),
+                        *self == start,
+                        start.well(),
+                        start.all_held(vars@),
+                        all_vars(start.tms(vars@)),
+                        vs == vars_of(start.tms(vars@)),
+                        start.holds(body),
+                        start.frees_are(held@, start.tm(body)),
+                        start.map_says(inner@, inner_sigma),
+                        0 <= at_held <= held@.len(),
+                        forall|i: int, v: int| 0 <= i < at_held && 0 <= v < vs.len() && inner@.contains_key(held@[i])
+                            ==> !has_free(#[trigger] vs[v], start.tm(inner@[#[trigger] held@[i]])),
+                    decreases held@.len() - at_held,
+                @*/
+                {
+                    if let Some(replacement) = inner.get(&held[at_held]) {
+                        /*@ proof { assert(inner@.contains_key(held@[at_held as int])); assert(start.holds(*replacement)); } @*/
+                        let mut at_binder: usize = 0;
+                        while at_binder < vars.len()
+                        /*@
+                            invariant
+                                *self == start,
+                                start.well(),
+                                start.all_held(vars@),
+                                all_vars(start.tms(vars@)),
+                                vs == vars_of(start.tms(vars@)),
+                                start.holds(*replacement),
+                                0 <= at_binder <= vars@.len(),
+                                forall|v: int| 0 <= v < at_binder ==> !has_free(#[trigger] vs[v], start.tm(*replacement)),
+                            decreases vars@.len() - at_binder,
+                        @*/
+                        {
+                            /*@ proof { let n = at_binder as int; assert(start.holds(vars@[n])); assert(start.tms(vars@)[n] == start.tm(vars@[n])); assert(start.tm(vars@[n]) is Var); assert(vs[n] == start.tm(vars@[n])->Var_0); } @*/
+                            if self.is_free_in(vars[at_binder], *replacement)? {
+                                return Err(TermError::WouldCapture);
+                            }
+                            at_binder = at_binder.saturating_add(1);
+                        }
+                    }
+                    at_held = at_held.saturating_add(1);
+                }
+                /*@
+                proof {
+                    let body_tree = start.tm(body);
+                    if captures(inner_sigma, vs, body_tree) {
+                        let (x, v) = choose|x: V, v: V| #[trigger] inner_sigma.contains_key(x) && has_free(x, body_tree)
+                            && #[trigger] vs.contains(v) && has_free(v, inner_sigma[x]);
+                        let k = choose|k: TermId| #[trigger] inner@.contains_key(k) && start.tm(k) == Tm::Var(x);
+                        let p = choose|p: int| 0 <= p < vs.len() && vs[p] == v;
+                        assert(start.names_free(held@, x));
+                        let i = choose|i: int| 0 <= i < held@.len() && start.tm(#[trigger] held@[i]) == Tm::Var(x);
+                        assert(start.holds(k));
+                        assert(start.holds(held@[i]));
+                        start.lemma_trees_tell_ids();
+                        assert(held@[i] == k);
+                        assert(!has_free(vs[p], start.tm(inner@[held@[i]])));
+                    }
+                }
+                @*/
+                let mut inner_seen = BTreeMap::new();
+                // What is below a binder sees another map, so what it found can't be kept for above.
+                let body_changed = self.substitute_in(
+                    body,
+                    &inner,
+                    &mut inner_seen,
+                    /*@ Ghost(inner_sigma), @*/ below.child(),
+                )?;
+                /*@ let ghost vars_said = vars@; let ghost mid = *self; @*/
+                let rebuilt = self.quantified(quantifier, vars, body_changed)?;
+                /*@
+                proof {
+                    start.lemma_memo_grows(&*self, seen@, sigma);
+                    start.lemma_tms_kept(&mid, vars_said);
+                    assert(self.tm(rebuilt) == Tm::Quant(quantifier, vs, Box::new(mid.tm(body_changed))));
+                    assert(tree == Tm::Quant(quantifier, vs, Box::new(start.tm(body))));
+                    assert(subst(inner_sigma, start.tm(body)) == Some(mid.tm(body_changed)));
+                }
+                @*/
+                rebuilt
+            }
+            Node::Purified { of } => {
+                let of_changed = self.substitute_in(of, map, seen, /*@ Ghost(sigma), @*/ below.child())?;
+                /*@ let ghost mid = *self; proof { lemma_subst_one(sigma, start.tm(of), self.tm(of_changed)); } @*/
+                let rebuilt = self.purified(of_changed)?;
+                /*@ proof { mid.lemma_memo_grows(&*self, seen@, sigma); } @*/
+                rebuilt
+            }
+            // A witness is closed, so the check above has already returned it.
+            Node::Witness { .. } => term,
+        };
+        /*@
+        proof {
+            assert(self.holds(rebuilt));
+            assert(subst(sigma, tree) == Some(self.tm(rebuilt)));
+            assert(self.memo_says(seen@, sigma));
+        }
+        @*/
+        seen.insert(term, rebuilt);
+        /*@
+        proof {
+            assert(self.tm(term) == start.tm(term));
+            assert(start.holds(term));
+            assert forall|k: TermId| #[trigger] seen@.contains_key(k) implies {
+                &&& self.holds(k)
+                &&& self.holds(seen@[k])
+                &&& subst(sigma, self.tm(k)) == Some(self.tm(seen@[k]))
+            } by {
+                if k != term {
+                    assert(old(seen)@.contains_key(k) || true);
+                }
+            }
+        }
+        @*/
+        Ok(rebuilt)
+    }
+
+    /// Each of these, substituted.
+    fn substitute_all(
+        &mut self,
+        args: &[TermId],
+        map: &BTreeMap<TermId, TermId>,
+        seen: &mut BTreeMap<TermId, TermId>,
+        /*@ Ghost(sigma): Ghost<Map<V, Tm>>, @*/
+        below: &Below,
+    ) -> Result<Vec<TermId>, TermError> /*@ named made @*/
+    /*@
+        requires
+            old(self).well(),
+            old(self).all_held(args@),
+            old(self).map_says(map@, sigma),
+            old(self).memo_says(old(seen)@, sigma),
+        ensures
+            final(self).well(),
+            old(self).keeps(final(self)),
+            made matches Ok(changed) ==> final(self).all_held(changed@)
+                && subst_list(sigma, old(self).tms(args@)) == Some(final(self).tms(changed@))
+                && final(self).memo_says(final(seen)@, sigma),
+        decreases
+            below.levels() + 1, 0nat,
+    @*/ {
+        /*@ let ghost start = *self; let ghost ts = start.tms(args@); @*/
+        let mut changed: Vec<TermId> = Vec::new();
+        let mut at: usize = 0;
+        while at < args.len()
+        /*@
+            invariant
+                self.well(),
+                start == *old(self),
+                start.well(),
+                start.keeps(&*self),
+                start.all_held(args@),
+                ts == start.tms(args@),
+                self.map_says(map@, sigma),
+                self.memo_says(seen@, sigma),
+                0 <= at <= args@.len(),
+                changed@.len() == at,
+                forall|k: int| 0 <= k < at ==> self.holds(#[trigger] changed@[k]) && subst(sigma, ts[k]) == Some(self.tm(changed@[k])),
+            decreases args@.len() - at,
+        @*/
+        {
+            /*@ let ghost mid = *self; let ghost was = changed@; let ghost memo = seen@; proof { assert(start.holds(args@[at as int])); assert(ts[at as int] == start.tm(args@[at as int])); } @*/
+            let one = self.substitute_in(args[at], map, seen, /*@ Ghost(sigma), @*/ below.child())?;
+            changed.push(one);
+            at = at.saturating_add(1);
+            /*@
+            proof {
+                mid.lemma_map_grows(&*self, map@, sigma);
+                assert forall|k: int| 0 <= k < at implies self.holds(#[trigger] changed@[k]) && subst(sigma, ts[k]) == Some(self.tm(changed@[k])) by {
+                    if k < at - 1 {
+                        assert(changed@[k] == was[k]);
+                        assert(mid.holds(was[k]));
+                    }
+                }
+            }
+            @*/
+        }
+        /*@
+        proof {
+            let rs = self.tms(changed@);
+            assert forall|i: int| 0 <= i < ts.len() implies subst(sigma, #[trigger] ts[i]) == Some(rs[i]) by {
+                assert(rs[i] == self.tm(changed@[i]));
+            }
+            lemma_subst_list(sigma, ts, rs);
+        }
+        @*/
+        Ok(changed)
+    }
+
+    /*@
+    /// What is left of a map without a binder's variables says what `inner_of` says.
+    proof fn lemma_inner_says(&self, map: Map<TermId, TermId>, inner: Map<TermId, TermId>, sigma: Map<V, Tm>, vars: Seq<TermId>)
+        requires
+            self.well(),
+            self.all_held(vars),
+            all_vars(self.tms(vars)),
+            self.map_says(map, sigma),
+            forall|k: TermId| #[trigger] inner.contains_key(k) <==> map.contains_key(k) && !vars.contains(k),
+            forall|k: TermId| #[trigger] inner.contains_key(k) ==> inner[k] == map[k],
+        ensures
+            self.map_says(inner, inner_of(sigma, vars_of(self.tms(vars)))),
+    {
+        let vs = vars_of(self.tms(vars));
+        let want = inner_of(sigma, vs);
+        self.lemma_trees_tell_ids();
+        assert forall|k: TermId| #[trigger] inner.contains_key(k) implies {
+            &&& self.holds(k)
+            &&& self.holds(inner[k])
+            &&& self.tm(k) is Var
+            &&& want.contains_key(self.tm(k)->Var_0)
+            &&& want[self.tm(k)->Var_0] == self.tm(inner[k])
+        } by {
+            assert(map.contains_key(k));
+            assert(!vs.contains(self.tm(k)->Var_0)) by {
+                if vs.contains(self.tm(k)->Var_0) {
+                    let p = choose|p: int| 0 <= p < vs.len() && vs[p] == self.tm(k)->Var_0;
+                    assert(self.tms(vars)[p] == self.tm(vars[p]));
+                    assert(self.tm(vars[p]) is Var);
+                    assert(self.tm(vars[p]) == self.tm(k));
+                    assert(self.holds(vars[p]));
+                    assert(vars[p] == k);
+                    assert(vars.contains(k));
+                }
+            }
+        }
+        assert forall|x: V| #[trigger] want.contains_key(x) implies exists|k: TermId| #[trigger] inner.contains_key(k) && self.tm(k) == Tm::Var(x) by {
+            let k = choose|k: TermId| #[trigger] map.contains_key(k) && self.tm(k) == Tm::Var(x);
+            assert(!vars.contains(k)) by {
+                if vars.contains(k) {
+                    let p = choose|p: int| 0 <= p < vars.len() && vars[p] == k;
+                    assert(self.tms(vars)[p] == self.tm(k));
+                    assert(vs[p] == x);
+                    assert(vs.contains(x));
+                }
+            }
+            assert(inner.contains_key(k));
+        }
+    }
+    @*/
+
+    /*@
     /// These ids are the variables free in this tree.
     pub open spec fn frees_are(&self, free: Seq<TermId>, t: Tm) -> bool {
         &&& sorted_ids(free)
@@ -2902,6 +3762,7 @@ impl Terms {
             self.well(),
             0 <= at < self.trees@.len(),
             parts_below(node, at),
+            binds_vars(self.trees@, node),
         ensures
             self.parts_held(node),
     {
@@ -2915,6 +3776,7 @@ impl Terms {
                 assert forall|i: int| 0 <= i < vars@.len() implies self.holds(#[trigger] vars@[i]) by {
                     assert(0 <= vars@[i].at() < at);
                 }
+                self.lemma_tms_are_trees_at(vars@);
             }
             _ => {}
         }
@@ -2991,6 +3853,23 @@ proof fn lemma_same_is_equal(a: Node, b: Node)
         (Node::Quantified { vars: x, .. }, Node::Quantified { vars: y, .. }) => { assert(same_ids(x, y)); }
         _ => {}
     }
+}
+
+/// A copy of a held node lifts to its tree.
+pub proof fn lemma_node_copy_lifts(terms: Terms, node: Node, term: TermId)
+    requires
+        terms.well(),
+        terms.holds(term),
+        node.same_as(terms.node_at(term)),
+    ensures
+        terms.tm(term) == terms.lift(node),
+        terms.parts_held(node),
+        node == terms.node_at(term),
+{
+    lemma_same_is_equal(node, terms.node_at(term));
+    assert(entry_right(terms.trees@, terms.sig(), terms.entries@[term.at()], term.at()));
+    terms.lemma_lift_is_lifted(node);
+    terms.lemma_parts_held(node, term.at());
 }
 
 /// Parts below one place are below a later one.
@@ -3242,87 +4121,5 @@ impl Terms {
         });
         self.ids.insert(node, id);
         id
-    }
-
-    /// `term` with each free occurrence of a variable in `map` replaced by what `map` gives it. Under a
-    /// binder, a variable it binds is not free and stays. A replacement that would put one of its free
-    /// variables under a binder of that variable is refused, not renamed around: a proof step's meaning
-    /// is what it says, and no solver's proof has needed this.
-    pub fn substitute(
-        &mut self,
-        term: TermId,
-        map: &BTreeMap<TermId, TermId>,
-        depth: DepthLeft,
-    ) -> Result<TermId, TermError> {
-        let mut seen = BTreeMap::new();
-        self.substitute_in(term, map, &mut seen, depth)
-    }
-
-    fn substitute_in(
-        &mut self,
-        term: TermId,
-        map: &BTreeMap<TermId, TermId>,
-        seen: &mut BTreeMap<TermId, TermId>,
-        depth: DepthLeft,
-    ) -> Result<TermId, TermError> {
-        if let Some(done) = seen.get(&term) {
-            return Ok(*done);
-        }
-        // A term with none of these variables free comes back as it is.
-        let free = self.free_vars(term)?;
-        if !free.iter().any(|var| map.contains_key(var)) {
-            return Ok(term);
-        }
-        let below = depth.deeper()?;
-        let node = self.node(term)?.clone();
-        let rebuilt = match node {
-            Node::Bool(_) | Node::Int(_) => term,
-            Node::Var { .. } => map.get(&term).copied().unwrap_or(term),
-            Node::Op { op, args } => {
-                let mut changed = Vec::new();
-                for arg in args {
-                    changed.push(self.substitute_in(arg, map, seen, below.child())?);
-                }
-                self.op(op, changed)?
-            }
-            Node::Call { symbol, args } => {
-                let mut changed = Vec::new();
-                for arg in args {
-                    changed.push(self.substitute_in(arg, map, seen, below.child())?);
-                }
-                self.call(symbol, changed)?
-            }
-            Node::Is { constructor, of } => {
-                let of = self.substitute_in(of, map, seen, below.child())?;
-                self.is_built_by(constructor, of)?
-            }
-            Node::Quantified { quantifier, vars, body } => {
-                let mut inner = map.clone();
-                for var in &vars {
-                    inner.remove(var);
-                }
-                for (replaced, replacement) in &inner {
-                    if self.is_free_in(*replaced, body)? {
-                        for var in &vars {
-                            if self.is_free_in(*var, *replacement)? {
-                                return Err(TermError::WouldCapture);
-                            }
-                        }
-                    }
-                }
-                // What is below a binder sees another map, so what it found can't be kept for above.
-                let mut inner_seen = BTreeMap::new();
-                let body = self.substitute_in(body, &inner, &mut inner_seen, below.child())?;
-                self.quantified(quantifier, vars, body)?
-            }
-            Node::Purified { of } => {
-                let of = self.substitute_in(of, map, seen, below.child())?;
-                self.purified(of)?
-            }
-            // A witness is closed, so the check above has already returned it.
-            Node::Witness { .. } => term,
-        };
-        seen.insert(term, rebuilt);
-        Ok(rebuilt)
     }
 }
