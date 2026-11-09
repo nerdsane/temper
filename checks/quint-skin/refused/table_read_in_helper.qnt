@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  pure def mine(x: int): bool = thing_record_rows.keys().size() > x // here
+  pure def mine(x: int): bool = thing_record_rows.keys().size() > x // here 33 naming thing_record_rows
 }
 
 module app {

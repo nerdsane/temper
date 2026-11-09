@@ -29,7 +29,7 @@ module thing_record {
     follow: [],
   }
   pure def one(x: int): int = two(x)
-  pure def two(x: int): int = one(x) // here
+  pure def two(x: int): int = one(x) // here 3 naming two
 }
 
 module app {

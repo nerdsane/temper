@@ -17,8 +17,9 @@
 //! What this can't do from inside one transaction: a tenant's log can't read the cluster's, since a move reads
 //! its own actor alone (S-LOG-01). So a binding names the claim's position as the door that claimed it says,
 //! and a tenant's log takes its own existence from whoever may ask it, the platform, as the door routes it.
-//! A binding's uniqueness is the claim it names: the claim steps of S-COMMIT-04, which a binding has to commit
-//! under, are not built here, so two tenants binding one pair at once is still open.
+//! A binding's uniqueness is the claim it names (S-COMMIT-04): the door claims the pair in the cluster's log, the
+//! one log every claim on a pair is in, and binds it here naming that claim's position. What a claim does not do
+//! yet is in `docs/NOT-WIRED.md`: it holds no attempt, and nothing releases it.
 //! The key table has no shell yet (see `keys.rs`), so a key's making and destroying is its journaled commit.
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -46,8 +47,9 @@ use crate::commit::{
 use crate::keys::{KeyId, TenantKey, VaultKey};
 use crate::log::{Reader, commit_rows, feed, put_count, put_text, read_value, write_value};
 use crate::outside::OutsideChange;
-use crate::presentation::is_a_key_set;
+pub use crate::presentation::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
+use crate::served::{HeldBundle, ServedMachine};
 use crate::start::{ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
@@ -74,6 +76,8 @@ pub mod field {
     /// The actor a tenant's platform log is the log of.
     pub const LOG: &str = "log";
     pub const APP: &str = "app";
+    /// What the name the runtime holds each actor of this app under starts with, as its create move's handle wrote it.
+    pub const ACTORS: &str = "actors";
     pub const IMPORTER: &str = "importer";
     /// The apps whose imports name this one (S-EVOLVE-06).
     pub const IMPORTED_BY: &str = "imported_by";
@@ -133,6 +137,9 @@ pub enum PlatformAction {
     RenameApp,
     DeleteApp,
     ReadApp,
+    /// The app, for a caller who may change it: its owner, or an agent for its owner under a binding that manages
+    /// apps (S-EVOLVE-01). Anyone else is refused, and it writes nothing.
+    ReadAppToChange,
     RecordImport,
     DeleteTenant,
     EraseUser,
@@ -141,7 +148,7 @@ pub enum PlatformAction {
 }
 
 impl PlatformAction {
-    const ALL: [Self; 23] = [
+    const ALL: [Self; 24] = [
         Self::RecordPlatformIssuer,
         Self::ReadPlatformIssuer,
         Self::JoinNode,
@@ -160,6 +167,7 @@ impl PlatformAction {
         Self::RenameApp,
         Self::DeleteApp,
         Self::ReadApp,
+        Self::ReadAppToChange,
         Self::RecordImport,
         Self::DeleteTenant,
         Self::EraseUser,
@@ -188,6 +196,7 @@ impl PlatformAction {
             Self::RenameApp => "rename_app",
             Self::DeleteApp => "delete_app",
             Self::ReadApp => "read_app",
+            Self::ReadAppToChange => "read_app_to_change",
             Self::RecordImport => "record_import",
             Self::DeleteTenant => "delete_tenant",
             Self::EraseUser => "erase_user",
@@ -557,6 +566,7 @@ impl Log<'_> {
             | PlatformAction::RenameApp
             | PlatformAction::DeleteApp
             | PlatformAction::ReadApp
+            | PlatformAction::ReadAppToChange
             | PlatformAction::RecordImport
             | PlatformAction::DeleteTenant
             | PlatformAction::EraseUser
@@ -723,7 +733,7 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::DeleteTenant
         | PlatformAction::ResolveIssuer
         | PlatformAction::ReadStanding => platform,
-        PlatformAction::CreateApp | PlatformAction::RenameApp => person || agent,
+        PlatformAction::CreateApp | PlatformAction::RenameApp | PlatformAction::ReadAppToChange => person || agent,
         PlatformAction::DeleteApp => platform || person || agent,
         PlatformAction::EraseUser => platform || person,
     }
@@ -985,9 +995,8 @@ impl Asked<'_> {
         let id = pair_id(some_text(issuer)?, some_text(audience)?)?;
         let tenant_id = tenant_in(tenant).ok_or_else(|| bad_input("this input must be a tenant's id"))?;
         let known = id_of(&tenant_id.as_value_text())?;
-        if self.facts.fact(fact::TENANT, &known).is_none() {
-            return Err(PlatformRefusal::NoSuch);
-        }
+        let claimant = self.facts.fact(fact::TENANT, &known).ok_or(PlatformRefusal::NoSuch)?;
+        let log = field_in(claimant, field::LOG).ok_or(PlatformRefusal::NoSuch)?.clone();
         if self.facts.fact(fact::CLAIM, &id).is_some() {
             return Err(PlatformRefusal::PairClaimed);
         }
@@ -995,8 +1004,13 @@ impl Asked<'_> {
             (field::ISSUER, issuer.clone()),
             (field::AUDIENCE, audience.clone()),
             (field::TENANT, tenant_value(tenant_id)),
+            (field::LOG, log.clone()),
         ])?;
-        Ok(Decided::moved(vec![written(fact::CLAIM, id, fields)?]))
+        Ok(Decided::Moved {
+            writes: vec![written(fact::CLAIM, id, fields)?],
+            also_read: None,
+            made: fields_of([(field::LOG, log)])?,
+        })
     }
 
     /// Whose a pair is: the tenant that claimed it, with that tenant's log, or else, if its issuer is the
@@ -1213,6 +1227,7 @@ impl Asked<'_> {
             (field::READABLE_NAME, readable.clone()),
             (field::INSTALLING_OWNER, owner),
             (field::IMPORTED_BY, Value::List(Vec::new())),
+            (field::ACTORS, Value::Text(String::from(key.scope_prefix()))),
         ])?;
         let writes = vec![
             written(fact::APP, id_of(&app.as_value_text())?, fields)?,
@@ -1257,6 +1272,14 @@ impl Asked<'_> {
     fn read_app(&self) -> Result<Decided, PlatformRefusal> {
         let [value] = taken(self.request, [field::APP])?;
         let (_, app) = self.live_app(value)?;
+        Ok(Decided::Found(app.clone()))
+    }
+
+    /// The app, if this caller may change it, by the same owner a rename or a delete asks for (S-EVOLVE-01).
+    fn read_app_to_change(&self) -> Result<Decided, PlatformRefusal> {
+        let [value] = taken(self.request, [field::APP])?;
+        let (_, app) = self.live_app(value)?;
+        self.owner_of(app, false)?;
         Ok(Decided::Found(app.clone()))
     }
 
@@ -1356,6 +1379,7 @@ impl Asked<'_> {
             PlatformAction::RenameApp => self.rename_app(),
             PlatformAction::DeleteApp => self.delete_app(),
             PlatformAction::ReadApp => self.read_app(),
+            PlatformAction::ReadAppToChange => self.read_app_to_change(),
             PlatformAction::RecordImport => self.record_import(),
             PlatformAction::DeleteTenant => self.delete_tenant(),
             PlatformAction::EraseUser => self.erase_user(),
@@ -1371,6 +1395,8 @@ fn made_by(action: PlatformAction, commit: &CommitRecord) -> Fields {
         &[field::TENANT, field::LOG]
     } else if action == PlatformAction::CreateApp {
         &[field::APP]
+    } else if action == PlatformAction::ClaimPair {
+        &[field::LOG]
     } else {
         &[]
     };
@@ -1387,11 +1413,15 @@ fn made_by(action: PlatformAction, commit: &CommitRecord) -> Fields {
 
 /// Decide and fold for a platform log. It keeps only which log it runs, which the host told it, and that costs
 /// nothing to lose: another instance is told the same.
+///
+/// A node runs one machine for every actor it holds, and this is that machine, since only this says what a name in no
+/// scope is. It hands its [`ServedMachine`] every actor of an app and holds on to the platform logs.
 #[derive(Debug)]
 pub struct PlatformMachine {
     running: Option<RunningScope>,
     /// What this holder's start read through its door came to.
     read_at_start: Result<ReadAnswer, StartFailure>,
+    apps: ServedMachine,
 }
 
 impl Default for PlatformMachine {
@@ -1399,11 +1429,28 @@ impl Default for PlatformMachine {
         Self {
             running: None,
             read_at_start: Ok(ReadAnswer::Absent),
+            apps: ServedMachine::default(),
         }
     }
 }
 
 impl PlatformMachine {
+    /// A node's machine whose actors of apps are served by this, whatever its node was started with.
+    pub(crate) fn beside(apps: ServedMachine) -> Self {
+        Self {
+            apps,
+            ..Self::default()
+        }
+    }
+
+    /// The machine this actor is an app's actor of, if it is one.
+    fn of_an_app(&mut self) -> Option<&mut ServedMachine> {
+        match self.running {
+            Some(RunningScope::Actor(_)) => Some(&mut self.apps),
+            Some(RunningScope::PlatformLog(_)) | None => None,
+        }
+    }
+
     /// Which log this is. A name in no scope is the cluster's, the one log that belongs to no tenant.
     fn log(&self) -> Result<Log<'_>, MachineError> {
         match &self.running {
@@ -1433,7 +1480,10 @@ impl ActorMachine for PlatformMachine {
 
     /// Reads what this log says of the platform issuer, as the platform. A tenant's log refuses, which shows the
     /// read path works as well as any answer (S-CLUSTER-03).
-    fn recovered(&mut self, _running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+        if let Some(app) = self.of_an_app() {
+            return app.recovered(running, txn);
+        }
         let read = PlatformRequest {
             key: key_named(START_READ),
             action: PlatformAction::ReadPlatformIssuer,
@@ -1458,12 +1508,33 @@ impl ActorMachine for PlatformMachine {
     }
 
     fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
-        self.read_at_start
+        match &self.running {
+            Some(RunningScope::Actor(_)) => self.apps.read_at_start(),
+            Some(RunningScope::PlatformLog(_)) | None => self.read_at_start,
+        }
+    }
+
+    /// A platform log's request goes to its log, which is the one place that can say. What the door knows here is the
+    /// request alone, and a platform log's reads no other actor.
+    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+        if PlatformRequest::from_bytes(request).is_ok() {
+            return Ok(None);
+        }
+        self.apps.told_on_nothing(request, now_ms)
+    }
+
+    fn serves(&mut self, bundle: Option<&HeldBundle>) {
+        if let Some(app) = self.of_an_app() {
+            app.serves(bundle);
+        }
     }
 
     /// One delivery of a request: what its first delivery committed, if one did, or else one decision, on this
     /// log as this transaction sees it, that commits one row or writes nothing.
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        if let Some(app) = self.of_an_app() {
+            return app.handle(request, txn);
+        }
         let request = PlatformRequest::from_bytes(request)?;
         let log = self.log()?;
         let key = format!("{}", request.key);
@@ -1519,7 +1590,17 @@ impl ActorMachine for PlatformMachine {
     }
 
     /// A platform log arms no timer.
-    fn on_timer(&mut self, _timer: &DueTimer, _txn: &mut impl Txn) -> Result<(), MachineError> {
-        Ok(())
+    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        match self.of_an_app() {
+            Some(app) => app.on_timer(timer, txn),
+            None => Ok(()),
+        }
+    }
+
+    fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
+        match self.of_an_app() {
+            Some(app) => app.on_give_up(timer, txn),
+            None => Ok(false),
+        }
     }
 }

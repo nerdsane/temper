@@ -29,6 +29,7 @@ use crate::kinds::principal::Principal;
 use crate::limits::{Bytes, Count, DECIMAL_DIGITS, DepthLeft};
 use crate::sorted::{SortedMap, SortedSet};
 //@ use vstd::prelude::*;
+/*~ use vstd::std_specs::iter::IteratorSpec; ~*/
 
 /// The library's erased value: what a personal field holds once its owner is erased (S-LOG-08). A
 /// personal field's type has this payload-free variant, and the loader refuses one that does not.
@@ -109,6 +110,17 @@ impl Clone for Name {
 }
 
 impl Name {
+    /// Does this name read as this text?
+    pub fn reads_as(&self, text: &String) -> bool /*~ named same ~*/
+    /*~ ensures same == (self@ == text@), ~*/ {
+        self.0.eq(text)
+    }
+
+    pub fn as_str(&self) -> &str /*~ named text ~*/
+    /*~ ensures text@ == self@, ~*/ {
+        self.0.as_str()
+    }
+
     /// Are these one name? The same as `==`, said so a proof can read it.
     pub fn same(&self, other: &Self) -> bool /*~ named same ~*/
     /*~ ensures same == (self@ == other@), ~*/ {
@@ -541,10 +553,6 @@ impl Name {
     pub(crate) fn of_the_library(text: &str) -> Self {
         Self(String::from(text))
     }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 /// A name reads the same as the text it was parsed from.
@@ -602,7 +610,15 @@ impl fmt::Display for OpaqueId {
 /*~ verus! { ~*/
 
 impl Int {
-    pub fn is_negative(&self) -> bool {
+    /*~
+    /// Is this below zero?
+    pub closed spec fn below_zero(&self) -> bool {
+        self.negative
+    }
+    ~*/
+
+    pub fn is_negative(&self) -> bool /*~ named below ~*/
+    /*~ ensures below == self.below_zero(), ~*/ {
         self.negative
     }
 
@@ -875,82 +891,245 @@ impl Value {
         }
         false
     }
+}
 
+/*~ verus! { ~*/
+
+/*~
+/// Maps and sets of values walk in a lawful order, and the derived order of what they hold is rustc's, in C-12's
+/// trusted base.
+pub open spec fn values_are_ordered() -> bool {
+    &&& vstd::std_specs::btree::key_obeys_cmp_spec::<Name>()
+    &&& vstd::std_specs::btree::key_obeys_cmp_spec::<Value>()
+}
+
+/// This value is of this type, as `Value::conforms_to` reads it with this many levels.
+pub open spec fn has_type(value: Value, expected: Type, levels: nat) -> bool
+    decreases levels,
+{
+    levels > 0 && {
+        let below = (levels - 1) as nat;
+        match expected {
+            Type::Bool => value is Bool,
+            Type::Int => value is Int,
+            Type::Text => value is Text,
+            Type::Time => value is Time,
+            Type::Milliseconds => value matches Value::Milliseconds(count) && !count.below_zero(),
+            Type::Blob => value is Blob,
+            Type::Id(record) => value matches Value::Id { record: named, .. } && named@ == record@,
+            Type::ForeignId(alias) => value matches Value::ForeignId { alias: named, .. } && named@ == alias@,
+            Type::User => value is User,
+            Type::Principal => value is Principal,
+            Type::Record(fields) => value matches Value::Record(values) && {
+                &&& values@.len() == fields@.len()
+                &&& forall|at: int| #![trigger fields@[at]] 0 <= at < fields@.len() ==> exists|place: int| {
+                    &&& 0 <= place < values@.len()
+                    &&& (#[trigger] values@[place]).0@ == fields@[at].0@
+                    &&& has_type(values@[place].1, fields@[at].1, below)
+                }
+            },
+            Type::List(item) => value matches Value::List(values) && forall|at: int|
+                0 <= at < values@.len() ==> has_type(#[trigger] values@[at], *item, below),
+            Type::Set(item) => value matches Value::Set(values) && forall|at: int|
+                0 <= at < values@.len() ==> has_type(#[trigger] values@[at], *item, below),
+            Type::Map(key_type, value_type) => value matches Value::Map(entries) && forall|at: int|
+                #![trigger entries@[at]] 0 <= at < entries@.len() ==> {
+                    &&& has_type(entries@[at].0, *key_type, below)
+                    &&& has_type(entries@[at].1, *value_type, below)
+                },
+            Type::Sum(variants) => value matches Value::Sum { variant, payload } && exists|place: int| {
+                &&& 0 <= place < variants@.len()
+                &&& (#[trigger] variants@[place]).0@ == variant@
+                &&& match (variants@[place].1, payload) {
+                    (None, None) => true,
+                    (Some(payload_type), Some(held)) => has_type(*held, payload_type, below),
+                    _ => false,
+                }
+            },
+        }
+    }
+}
+~*/
+
+/// What this map holds at this name, if it holds anything there.
+fn named_in<'a, V>(map: &'a SortedMap<Name, V>, name: &Name) -> Option<&'a V> /*~ named found ~*/
+/*~
+    ensures
+        found matches Some(value) ==> exists|place: int| {
+            &&& 0 <= place < map@.len()
+            &&& (#[trigger] map@[place]).0@ == name@
+            &&& map@[place].1 == *value
+        },
+~*/
+{
+    let entries = map.entries();
+    for entry in /*~ it: ~*/ entries.iter()
+    /*~ invariant entries@ == map@, ~*/
+    {
+        /*~ proof { assert(map@[it.index@ as int] == *entry); } ~*/
+        if entry.0.same(name) {
+            return Some(&entry.1);
+        }
+    }
+    None
+}
+
+impl Value {
     /// Is this a value of that type? Each value has one type, and a count of milliseconds below zero
     /// is of none. The value's own depth is what costs here, and the limit is what stops a deep one.
-    pub fn conforms_to(&self, expected: &Type, depth: DepthLeft) -> Result<bool, LimitReached> {
+    pub fn conforms_to(&self, expected: &Type, depth: DepthLeft) -> Result<bool, LimitReached> /*~ named fits ~*/
+    /*~
+        requires
+            values_are_ordered(),
+        ensures
+            fits == Ok::<bool, LimitReached>(true) ==> has_type(*self, *expected, depth.levels()),
+        decreases
+            depth.levels(),
+    ~*/ {
+        /*~ let ghost levels = depth.levels(); ~*/
         let below = depth.deeper()?;
-        Ok(match expected {
-            Type::Bool => matches!(self, Value::Bool(_)),
-            Type::Int => matches!(self, Value::Int(_)),
-            Type::Text => matches!(self, Value::Text(_)),
-            Type::Time => matches!(self, Value::Time(_)),
-            Type::Milliseconds => matches!(self, Value::Milliseconds(count) if !count.is_negative()),
-            Type::Blob => matches!(self, Value::Blob(_)),
-            Type::Id(record) => matches!(self, Value::Id { record: named, .. } if named == record),
-            Type::ForeignId(alias) => matches!(self, Value::ForeignId { alias: named, .. } if named == alias),
-            Type::User => matches!(self, Value::User(_)),
-            Type::Principal => matches!(self, Value::Principal(_)),
+        match expected {
+            Type::Bool => Ok(matches!(self, Value::Bool(_))),
+            Type::Int => Ok(matches!(self, Value::Int(_))),
+            Type::Text => Ok(matches!(self, Value::Text(_))),
+            Type::Time => Ok(matches!(self, Value::Time(_))),
+            Type::Milliseconds => {
+                if let Value::Milliseconds(count) = self {
+                    Ok(!count.is_negative())
+                } else {
+                    Ok(false)
+                }
+            }
+            Type::Blob => Ok(matches!(self, Value::Blob(_))),
+            Type::Id(record) => {
+                if let Value::Id { record: named, .. } = self {
+                    Ok(named.same(record))
+                } else {
+                    Ok(false)
+                }
+            }
+            Type::ForeignId(alias) => {
+                if let Value::ForeignId { alias: named, .. } = self {
+                    Ok(named.same(alias))
+                } else {
+                    Ok(false)
+                }
+            }
+            Type::User => Ok(matches!(self, Value::User(_))),
+            Type::Principal => Ok(matches!(self, Value::Principal(_))),
             Type::Record(fields) => {
                 let Value::Record(values) = self else {
                     return Ok(false);
                 };
-                if values.len() != fields.len() {
+                if values.entries().len() != fields.entries().len() {
                     return Ok(false);
                 }
-                for (name, field_type) in fields {
-                    let Some(value) = values.get(name) else {
+                let entries = fields.entries();
+                for entry in /*~ it: ~*/ entries.iter()
+                /*~
+                    invariant
+                        values_are_ordered(),
+                        below.levels() + 1 == levels,
+                        levels == depth.levels(),
+                        entries@ == fields@,
+                        forall|at: int| #![trigger fields@[at]] 0 <= at < it.index@ ==> exists|place: int| {
+                            &&& 0 <= place < values@.len()
+                            &&& (#[trigger] values@[place]).0@ == fields@[at].0@
+                            &&& has_type(values@[place].1, fields@[at].1, below.levels())
+                        },
+                ~*/
+                {
+                    /*~ proof { assert(fields@[it.index@ as int] == *entry); } ~*/
+                    let Some(value) = named_in(values, &entry.0) else {
                         return Ok(false);
                     };
-                    if !value.conforms_to(field_type, below.child())? {
+                    if !value.conforms_to(&entry.1, below.child())? {
                         return Ok(false);
                     }
                 }
-                true
+                Ok(true)
             }
             Type::List(item) => {
                 let Value::List(values) = self else {
                     return Ok(false);
                 };
-                for value in values {
+                for value in /*~ it: ~*/ values.iter()
+                /*~
+                    invariant
+                        values_are_ordered(),
+                        below.levels() + 1 == levels,
+                        levels == depth.levels(),
+                        forall|at: int| 0 <= at < it.index@ ==> has_type(#[trigger] values@[at], **item, below.levels()),
+                ~*/
+                {
+                    /*~ proof { assert(values@[it.index@ as int] == *value); } ~*/
                     if !value.conforms_to(item, below.child())? {
                         return Ok(false);
                     }
                 }
-                true
+                Ok(true)
             }
             Type::Set(item) => {
                 let Value::Set(values) = self else {
                     return Ok(false);
                 };
-                for value in values {
+                let items = values.items();
+                for value in /*~ it: ~*/ items.iter()
+                /*~
+                    invariant
+                        values_are_ordered(),
+                        below.levels() + 1 == levels,
+                        levels == depth.levels(),
+                        items@ == values@,
+                        forall|at: int| 0 <= at < it.index@ ==> has_type(#[trigger] values@[at], **item, below.levels()),
+                ~*/
+                {
+                    /*~ proof { assert(values@[it.index@ as int] == *value); } ~*/
                     if !value.conforms_to(item, below.child())? {
                         return Ok(false);
                     }
                 }
-                true
+                Ok(true)
             }
             Type::Map(key_type, value_type) => {
                 let Value::Map(entries) = self else {
                     return Ok(false);
                 };
-                for (key, value) in entries {
-                    if !key.conforms_to(key_type, below.child())? || !value.conforms_to(value_type, below.child())? {
+                let held = entries.entries();
+                for entry in /*~ it: ~*/ held.iter()
+                /*~
+                    invariant
+                        values_are_ordered(),
+                        below.levels() + 1 == levels,
+                        levels == depth.levels(),
+                        held@ == entries@,
+                        forall|at: int| #![trigger entries@[at]] 0 <= at < it.index@ ==> {
+                            &&& has_type(entries@[at].0, **key_type, below.levels())
+                            &&& has_type(entries@[at].1, **value_type, below.levels())
+                        },
+                ~*/
+                {
+                    /*~ proof { assert(entries@[it.index@ as int] == *entry); } ~*/
+                    if !entry.0.conforms_to(key_type, below.child())?
+                        || !entry.1.conforms_to(value_type, below.child())?
+                    {
                         return Ok(false);
                     }
                 }
-                true
+                Ok(true)
             }
             Type::Sum(variants) => {
                 let Value::Sum { variant, payload } = self else {
                     return Ok(false);
                 };
-                match (variants.get(variant), payload) {
-                    (Some(None), None) => true,
-                    (Some(Some(payload_type)), Some(value)) => value.conforms_to(payload_type, below.child())?,
-                    (None, _) | (Some(None), Some(_)) | (Some(Some(_)), None) => false,
+                match (named_in(variants, variant), payload) {
+                    (Some(None), None) => Ok(true),
+                    (Some(Some(payload_type)), Some(value)) => value.conforms_to(payload_type, below.child()),
+                    (None, _) | (Some(None), Some(_)) | (Some(Some(_)), None) => Ok(false),
                 }
             }
-        })
+        }
     }
 }
+
+/*~ } ~*/

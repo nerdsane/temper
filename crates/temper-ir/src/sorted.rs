@@ -48,7 +48,23 @@ impl<K, V> SortedMap<K, V> {
     }
 }
 
+impl<T> SortedSet<T> {
+    /// Its items, in order.
+    pub fn items(&self) -> &[T] /*~ named items ~*/
+    /*~ ensures items@ == self@, ~*/ {
+        self.items.as_slice()
+    }
+}
+
 /*~
+impl<T> View for SortedSet<T> {
+    type V = Seq<T>;
+
+    closed spec fn view(&self) -> Seq<T> {
+        self.items@
+    }
+}
+
 impl<K, V> View for SortedMap<K, V> {
     type V = Seq<(K, V)>;
 

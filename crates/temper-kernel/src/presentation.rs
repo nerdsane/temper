@@ -171,7 +171,7 @@ fn verifying_key_in(key: &Value) -> Option<VerifyingKey> {
 
 /// Whether this value is a set of keys a binding may hold: at least one and no more than its bound, no key id
 /// twice, and each key on its curve (S-AUTH-02).
-pub(crate) fn is_a_key_set(value: &Value) -> bool {
+pub fn is_a_key_set(value: &Value) -> bool {
     let Value::List(keys) = value else {
         return false;
     };

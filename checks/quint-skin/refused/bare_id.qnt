@@ -16,7 +16,7 @@ module thing_record {
     gap: Millis,
     owner: User,
     maybe: Opt[int],
-    other: Id, // here
+    other: Id, // here 12
   }
   type Msg = NoMsgs
   type Ask = NoAsks

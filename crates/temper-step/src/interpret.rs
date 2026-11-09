@@ -33,6 +33,7 @@ use crate::value_side::{Step, StepError, ValueSide};
 /*@ use vstd::std_specs::iter::IteratorSpec; @*/
 
 pub mod cedar_form;
+pub mod printed_form;
 
 /*@ verus! { @*/
 
