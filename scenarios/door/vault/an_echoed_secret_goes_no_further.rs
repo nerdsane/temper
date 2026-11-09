@@ -26,9 +26,14 @@ fn scenario(run: &mut Run) -> Going<()> {
     for (at, (_, form)) in forms.iter().enumerate() {
         let path = format!("echo{at}");
         let target = format!("/v1/{path}");
-        run.outside.answer(API_ADDRESS, &target, Answer::plain(200, &format!("you sent {form}, thanks")));
+        run.outside.answer(
+            API_ADDRESS,
+            &target,
+            Answer::plain(200, &format!("you sent {form}, thanks")),
+        );
         gave_back += usize::from(run.with_key(&get(&api, &path, &[]), &secret)?.is_some());
-        run.outside.answer(API_ADDRESS, &target, Answer::plain(401, &format!("{form} is no good")));
+        run.outside
+            .answer(API_ADDRESS, &target, Answer::plain(401, &format!("{form} is no good")));
         gave_back += usize::from(run.with_key(&get(&api, &path, &[]), &secret)?.is_some());
         let not_followed = Answer {
             status: 300,
@@ -39,7 +44,9 @@ fn scenario(run: &mut Run) -> Going<()> {
         run.outside.answer(API_ADDRESS, &target, not_followed);
         gave_back += usize::from(run.with_key(&get(&api, &path, &[]), &secret)?.is_some());
     }
-    super::world::holds(gave_back > 0, || "no echo came back in any go: nothing tested".to_owned())?;
+    super::world::holds(gave_back > 0, || {
+        "no echo came back in any go: nothing tested".to_owned()
+    })?;
     run.look_at_everything()
 }
 

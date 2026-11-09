@@ -18,14 +18,22 @@ fn sealed_bytes(run: &mut Run, written: &Written) -> Going<(String, Vec<u8>)> {
     let target = run.vault().object_of(&written.key, written.version);
     let bytes = run.outside.objects().get(&target).cloned();
     let Some(bytes) = bytes else {
-        return Err(format!("the store holds nothing at {target}, where the vault says {} is", written.key.text()).into());
+        return Err(format!(
+            "the store holds nothing at {target}, where the vault says {} is",
+            written.key.text()
+        )
+        .into());
     };
     Ok((target, bytes))
 }
 
 /// `from`'s sealed bytes sit where `to`'s were: `to` does not open and is not `from`'s value, and it opens again once
 /// its own are back.
-fn moved_does_not_open(run: &mut Run, (from, to): (&Written, &Written), (to_handle, to_value): (&str, &Canary)) -> Going<()> {
+fn moved_does_not_open(
+    run: &mut Run,
+    (from, to): (&Written, &Written),
+    (to_handle, to_value): (&str, &Canary),
+) -> Going<()> {
     let (_, moved) = sealed_bytes(run, from)?;
     let (target, own) = sealed_bytes(run, to)?;
     run.outside.place_object(&target, moved);

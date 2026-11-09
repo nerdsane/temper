@@ -58,6 +58,8 @@ const WAITS: usize = 12;
 const ATTEMPTS: usize = 64;
 /// Past the longest lease a seed can draw.
 const LEASE_PASSED_MS: u64 = 25_000;
+/// How many times a log's rows are read for a commit an answer named.
+const READS: usize = 8;
 /// A point on P-256, so a key set here is one any issuer could publish.
 const POINT: (&str, &str) = (
     "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
@@ -81,7 +83,12 @@ fn number_in(value: &Value) -> Option<u64> {
     if number.is_negative() || number.magnitude().len() > 8 {
         return None;
     }
-    Some(number.magnitude().iter().fold(0, |total, byte| (total << 8) | u64::from(*byte)))
+    Some(
+        number
+            .magnitude()
+            .iter()
+            .fold(0, |total, byte| (total << 8) | u64::from(*byte)),
+    )
 }
 
 /// Why a scenario stopped: the simulator's own checks, or the scenario's.
@@ -119,12 +126,9 @@ const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
 const BASE64_URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 fn hex_of(bytes: &[u8], digits: &[u8; 16]) -> Vec<u8> {
-    let each = bytes.iter().flat_map(|byte| {
-        [
-            digits[usize::from(byte >> 4)],
-            digits[usize::from(byte & 0x0f)],
-        ]
-    });
+    let each = bytes
+        .iter()
+        .flat_map(|byte| [digits[usize::from(byte >> 4)], digits[usize::from(byte & 0x0f)]]);
     each.collect()
 }
 
@@ -214,7 +218,7 @@ impl Canary {
     }
 
     /// How these bytes hold this value, if they do.
-    fn found_in(&self, bytes: &[u8]) -> Option<&'static str> {
+    pub fn found_in(&self, bytes: &[u8]) -> Option<&'static str> {
         let holds = |form: &[u8]| !form.is_empty() && bytes.windows(form.len()).any(|window| window == form);
         self.forms.iter().find(|(_, form)| holds(form)).map(|(how, _)| *how)
     }
@@ -308,7 +312,9 @@ impl Scenario for Checks {
                     self.answered_logs.insert(actor.clone(), longest);
                 }
             }
-            Event::NotAnswered { actor, body, .. } if self.waiting.contains(body) && !self.answers.contains_key(body) => {
+            Event::NotAnswered { actor, body, .. }
+                if self.waiting.contains(body) && !self.answers.contains_key(body) =>
+            {
                 self.asking.push_back(Request {
                     actor: actor.clone(),
                     body: body.clone(),
@@ -703,9 +709,21 @@ impl Run {
         Ok(commits)
     }
 
+    /// The commit an answer named. A holder can stop or hand its log on right after it answers, so the rows are read
+    /// again from whoever answers next.
     pub fn commit_at(&mut self, log: &str, position: u64) -> Going<CommitRecord> {
-        let found = self.commits(log)?.into_iter().find(|commit| commit.position == position);
-        found.ok_or_else(|| Stop::Said(format!("{log} holds no commit at the position its answer named, {position}")))
+        for _ in 0..READS {
+            let found = self
+                .commits(log)?
+                .into_iter()
+                .find(|commit| commit.position == position);
+            if let Some(commit) = found {
+                return Ok(commit);
+            }
+        }
+        Err(Stop::Said(format!(
+            "{log} holds no commit at the position its answer named, {position}"
+        )))
     }
 
     /// An ask that must be refused, with its log as it was, and why.
@@ -744,7 +762,9 @@ impl Run {
         let id = made.get(&name(field::TENANT)).and_then(tenant_in);
         let log = made.get(&name(field::LOG));
         let (Some(id), Some(Value::Text(log))) = (id, log) else {
-            return Err(Stop::Said(format!("a new tenant's answer names no id or no log: {made:?}")));
+            return Err(Stop::Said(format!(
+                "a new tenant's answer names no id or no log: {made:?}"
+            )));
         };
         let pair = |issuer: &str, audience: &str| IssuerAudience {
             issuer: format!("https://{title}.example/{issuer}"),
@@ -809,7 +829,9 @@ impl Run {
             return Err(Stop::Said(format!("a new app's answer names no id: {made:?}")));
         };
         let journaled = commit.outside_changes()?;
-        let journaled = journaled.iter().find(|one| matches!(one.change(), OutsideChange::KeyMade { .. }));
+        let journaled = journaled
+            .iter()
+            .find(|one| matches!(one.change(), OutsideChange::KeyMade { .. }));
         let Some(journaled) = journaled else {
             return Err(Stop::Said("a new app's commit journals no data key".to_owned()));
         };
@@ -880,7 +902,10 @@ impl Run {
             ))
         })?;
         let OutsideChange::VaultSealed { key } = journaled.change() else {
-            return Err(Stop::Said(format!("a write's commit journals {:?}", journaled.change())));
+            return Err(Stop::Said(format!(
+                "a write's commit journals {:?}",
+                journaled.change()
+            )));
         };
         let key = key.clone();
         let vault = self.vault();
@@ -898,7 +923,12 @@ impl Run {
         self.read_by(&vault, key, version)
     }
 
-    pub fn read_by(&mut self, vault: &Vault<RootKey>, key: &VaultKey, version: u64) -> Going<Result<Secret, VaultFailed>> {
+    pub fn read_by(
+        &mut self,
+        vault: &Vault<RootKey>,
+        key: &VaultKey,
+        version: u64,
+    ) -> Going<Result<Secret, VaultFailed>> {
         for _ in 0..ATTEMPTS {
             let Some(ended) = self.sim.run_task(vault.read(key, version), &mut self.checks)? else {
                 continue;
@@ -907,7 +937,10 @@ impl Run {
                 return Ok(ended);
             }
         }
-        Err(Stop::Said(format!("a read of {} ended in no go of {ATTEMPTS}", key.text())))
+        Err(Stop::Said(format!(
+            "a read of {} ended in no go of {ATTEMPTS}",
+            key.text()
+        )))
     }
 
     /// This key at this version opens as this value, under its name, and as no other.
@@ -950,7 +983,9 @@ impl Run {
             app.key_input(user, handle),
         )?;
         let PlatformReply::Found { fact, .. } = reply else {
-            return Err(Stop::Said(format!("a read of the vault's {handle} had to find it, and got {reply:?}")));
+            return Err(Stop::Said(format!(
+                "a read of the vault's {handle} had to find it, and got {reply:?}"
+            )));
         };
         let version = fact.get(&name(field::VERSION)).and_then(number_in);
         version.ok_or_else(|| Stop::Said(format!("a read of the vault's {handle} names no version: {fact:?}")))
@@ -962,7 +997,10 @@ impl Run {
         let mut best: Option<(usize, u64)> = None;
         for node in world.nodes() {
             if node.ready(log) {
-                let held = node.rows(log, LOG_PREFIX).map_err(Stop::Said)?.map_or(0, |rows| rows.len());
+                let held = node
+                    .rows(log, LOG_PREFIX)
+                    .map_err(Stop::Said)?
+                    .map_or(0, |rows| rows.len());
                 if best.is_none_or(|(most, _)| held >= most) {
                     best = Some((held, node.id()));
                 }
@@ -992,9 +1030,13 @@ impl Run {
     /// One keyed call through the door as a task of a node, however it ends, and what it gave back. A node's death
     /// ends it with nothing.
     pub fn with_key(&mut self, descriptor: &EffectDescriptor<'_>, key: &Secret) -> Going<Option<Outcome>> {
-        let ended = self.sim.run_task(self.door.call_with_key(descriptor, key), &mut self.checks)?;
+        let ended = self
+            .sim
+            .run_task(self.door.call_with_key(descriptor, key), &mut self.checks)?;
         if let Some(outcome) = &ended {
-            self.checks.look("what a keyed call gave back", said_of(outcome).as_bytes()).map_err(Stop::Said)?;
+            self.checks
+                .look("what a keyed call gave back", said_of(outcome).as_bytes())
+                .map_err(Stop::Said)?;
         }
         self.look_at_everything()?;
         Ok(ended)
@@ -1008,7 +1050,9 @@ impl Run {
             let Some(outcome) = self.sim.run_task(self.door.call(descriptor), &mut self.checks)? else {
                 continue;
             };
-            self.checks.look("what a call gave back", said_of(&outcome).as_bytes()).map_err(Stop::Said)?;
+            self.checks
+                .look("what a call gave back", said_of(&outcome).as_bytes())
+                .map_err(Stop::Said)?;
             if matches!(outcome, Outcome::Failed(_) | Outcome::Unknown(_)) && self.outside.faults() > faults {
                 continue;
             }
@@ -1023,7 +1067,9 @@ impl Run {
 
     /// What a door or a log said on its way to an answer holds no form of a secret.
     pub fn scan_said(&self, said: &str) -> Going<()> {
-        self.checks.look("what a door or a log said", said.as_bytes()).map_err(Stop::Said)
+        self.checks
+            .look("what a door or a log said", said.as_bytes())
+            .map_err(Stop::Said)
     }
 
     /// Every request a far side has read since the last look. A key is only where it was declared to go: on the
@@ -1033,13 +1079,21 @@ impl Run {
         let heard = self.outside.heard();
         for request in heard.iter().skip(self.heard_looked_at) {
             let at = format!("what {} heard", request.reached);
-            self.checks.look(&format!("the target {at}"), request.target.as_bytes()).map_err(Stop::Said)?;
-            self.checks.look(&format!("the body {at}"), &request.body).map_err(Stop::Said)?;
+            self.checks
+                .look(&format!("the target {at}"), request.target.as_bytes())
+                .map_err(Stop::Said)?;
+            self.checks
+                .look(&format!("the body {at}"), &request.body)
+                .map_err(Stop::Said)?;
             for (header, value) in &request.headers {
                 let declared = request.reached.ip() == API_ADDRESS && header == KEY_HEADER;
                 if declared {
                     let rest = value.strip_prefix(KEY_PREFIX).unwrap_or(value);
-                    let is_a_key = self.checks.canaries.iter().any(|canary| canary.plain() == rest.as_bytes());
+                    let is_a_key = self
+                        .checks
+                        .canaries
+                        .iter()
+                        .any(|canary| canary.plain() == rest.as_bytes());
                     holds(is_a_key || self.checks.look("", value.as_bytes()).is_ok(), || {
                         format!("the declared header at {at} holds more than a key: {value}")
                     })?;
@@ -1068,14 +1122,22 @@ impl Run {
             }
         }
         for (object, bytes) in self.sim.stored_objects() {
-            self.checks.look(&format!("the bucket's {object}"), &bytes).map_err(Stop::Said)?;
+            self.checks
+                .look(&format!("the bucket's {object}"), &bytes)
+                .map_err(Stop::Said)?;
         }
         for (target, bytes) in self.outside.objects() {
-            self.checks.look(&format!("the store's {target}"), target.as_bytes()).map_err(Stop::Said)?;
-            self.checks.look(&format!("the store's {target}"), &bytes).map_err(Stop::Said)?;
+            self.checks
+                .look(&format!("the store's {target}"), target.as_bytes())
+                .map_err(Stop::Said)?;
+            self.checks
+                .look(&format!("the store's {target}"), &bytes)
+                .map_err(Stop::Said)?;
         }
         for line in self.sim.protocol_log() {
-            self.checks.look("a line of the run's log", line.as_bytes()).map_err(Stop::Said)?;
+            self.checks
+                .look("a line of the run's log", line.as_bytes())
+                .map_err(Stop::Said)?;
         }
         Ok(())
     }

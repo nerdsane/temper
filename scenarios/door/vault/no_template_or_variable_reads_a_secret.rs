@@ -40,9 +40,10 @@ fn scenario(run: &mut Run) -> Going<()> {
             body: text.as_bytes(),
         };
         let (outcome, heard) = run.without_key(&descriptor)?;
-        holds(matches!(&outcome, Outcome::Answered(reply) if reply.status == 200), || {
-            format!("a call that says {text} was {}", said_of(&outcome))
-        })?;
+        holds(
+            matches!(&outcome, Outcome::Answered(reply) if reply.status == 200),
+            || format!("a call that says {text} was {}", said_of(&outcome)),
+        )?;
         let Some(one) = heard.iter().find(|one| one.reached.ip() == OTHER_ADDRESS) else {
             return Err(format!("a call that says {text} was heard by nobody").into());
         };
@@ -50,7 +51,10 @@ fn scenario(run: &mut Run) -> Going<()> {
             format!("{text} in a header reached the far side as {:?}", one.header("x-note"))
         })?;
         holds(one.body == text.as_bytes(), || {
-            format!("{text} in a body reached the far side as {}", String::from_utf8_lossy(&one.body))
+            format!(
+                "{text} in a body reached the far side as {}",
+                String::from_utf8_lossy(&one.body)
+            )
         })?;
         holds(one.target.ends_with(text), || {
             format!("{text} in a path reached the far side as {}", one.target)
@@ -60,9 +64,15 @@ fn scenario(run: &mut Run) -> Going<()> {
     // What a bundle itself declares is read as it is written too.
     let templated = name("templated");
     let (outcome, heard) = run.without_key(&get(&templated, "x", &[]))?;
-    holds(matches!(&outcome, Outcome::Answered(reply) if reply.status == 200), || {
-        format!("a call to a destination whose prefix names a variable was {}", said_of(&outcome))
-    })?;
+    holds(
+        matches!(&outcome, Outcome::Answered(reply) if reply.status == 200),
+        || {
+            format!(
+                "a call to a destination whose prefix names a variable was {}",
+                said_of(&outcome)
+            )
+        },
+    )?;
     let targets: Vec<&str> = heard.iter().map(|one| one.target.as_str()).collect();
     holds(targets == ["/${TEMPER_VAULT_KEY}/{secret:api_token}/x"], || {
         format!("a destination's prefix reached the far side as {targets:?}")

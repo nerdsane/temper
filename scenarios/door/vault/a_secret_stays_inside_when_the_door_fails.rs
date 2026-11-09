@@ -74,7 +74,7 @@ fn scenario(run: &mut Run) -> Going<()> {
     let mut answered = 0;
     for path in PATHS {
         for go in 0..GOES {
-            // The last go on one path finds its far side out of reach.
+            // After its first go, one path finds its far side out of reach.
             let cut_off = path == "gone" && go > 0;
             run.outside.set_reachable(API_ADDRESS, !cut_off);
             let Some(outcome) = run.with_key(&get(&api, path, &[]), &secret)? else {
@@ -86,8 +86,7 @@ fn scenario(run: &mut Run) -> Going<()> {
                 ..OutcomePaths::default()
             };
             if let Outcome::Refused(refused) = &outcome {
-                let next = refused.next_move(&paths);
-                holds(format!("{next:?}").len() < 200, || "a refusal's next move says too much".to_owned())?;
+                run.scan_said(&format!("{:?}", refused.next_move(&paths)))?;
             }
             if path == "fine" && matches!(&outcome, Outcome::Answered(reply) if reply.status == 200) {
                 answered += 1;
@@ -99,7 +98,9 @@ fn scenario(run: &mut Run) -> Going<()> {
             }
         }
     }
-    holds(answered > 0, || "no keyed call was answered in any go: nothing tested".to_owned())?;
+    holds(answered > 0, || {
+        "no keyed call was answered in any go: nothing tested".to_owned()
+    })?;
     let heard = run.outside.heard();
     let reached_it = heard.iter().filter(|one| one.reached.ip() == API_ADDRESS);
     holds(reached_it.clone().any(|one| holds_the_key(one, &key)), || {
@@ -119,7 +120,10 @@ fn scenario(run: &mut Run) -> Going<()> {
     let other = name("other");
     if let Some(outcome) = run.with_key(&get(&other, "fine", &[]), &secret)? {
         holds(matches!(outcome, Outcome::Refused(_)), || {
-            format!("a key used on a destination it is not bound to was {}", said_of(&outcome))
+            format!(
+                "a key used on a destination it is not bound to was {}",
+                said_of(&outcome)
+            )
         })?;
         let heard = run.outside.heard();
         holds(heard.len() == before, || {
@@ -129,9 +133,10 @@ fn scenario(run: &mut Run) -> Going<()> {
 
     // A call with no key carries no credential, after all those that had one.
     let (outcome, heard) = run.without_key(&get(&api, "fine", &[]))?;
-    holds(matches!(&outcome, Outcome::Answered(reply) if reply.status == 200), || {
-        format!("a call with no key was {}", said_of(&outcome))
-    })?;
+    holds(
+        matches!(&outcome, Outcome::Answered(reply) if reply.status == 200),
+        || format!("a call with no key was {}", said_of(&outcome)),
+    )?;
     for one in &heard {
         for credential in [KEY_HEADER, "authorization", "proxy-authorization", "cookie"] {
             holds(one.header(credential).is_empty(), || {

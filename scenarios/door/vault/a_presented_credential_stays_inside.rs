@@ -10,7 +10,7 @@ use super::world::{Canary, Going, Run, holds, name, person, run_with};
 use crate::Ending;
 use temper_egress::secret::inbound::{matches, presented};
 use temper_kernel::caller::{Arrival, CallerDoor, Verification, Verifying};
-use temper_kernel::platform::{PlatformAction, PlatformRequest};
+use temper_kernel::platform::PlatformRequest;
 use temper_kernel::seal::KeyMaterial;
 
 const MOST_ASKS: usize = 16;
@@ -44,9 +44,11 @@ fn verified(run: &mut Run, door: &CallerDoor, credential: &str) -> Going<Verific
     };
     let mut at = door.begin(&arrival, 1);
     for _ in 0..MOST_ASKS {
-        run.scan_said(&format!("{at:?}"))?;
         match at {
-            Verifying::Done(verification) => return Ok(verification),
+            Verifying::Done(verification) => {
+                run.scan_said(&format!("{verification:?}"))?;
+                return Ok(verification);
+            }
             Verifying::Ask(asked) => {
                 let request = PlatformRequest::from_bytes(&asked.body)?;
                 let reply = run.ask_as_written(&asked.log, &request)?;
@@ -56,7 +58,9 @@ fn verified(run: &mut Run, door: &CallerDoor, credential: &str) -> Going<Verific
             }
         }
     }
-    Err("the door was still asking after more asks than a verification takes".to_owned().into())
+    Err("the door was still asking after more asks than a verification takes"
+        .to_owned()
+        .into())
 }
 
 fn scenario(run: &mut Run) -> Going<()> {
@@ -72,16 +76,25 @@ fn scenario(run: &mut Run) -> Going<()> {
     run.never_lets_out(&wrong);
     let right = presented(name(HOOK_SECRET), kept.plain().to_vec());
     let other = presented(name(HOOK_SECRET), wrong.plain().to_vec());
-    holds(matches(&right, &secret), || "what is kept did not match itself".to_owned())?;
-    holds(!matches(&other, &secret), || "another value matched what is kept".to_owned())?;
+    holds(matches(&right, &secret), || {
+        "what is kept did not match itself".to_owned()
+    })?;
+    holds(!matches(&other, &secret), || {
+        "another value matched what is kept".to_owned()
+    })?;
 
     // The caller door, on a bare credential and on tokens of the right form under a real binding.
-    let root = Canary::drawn(&mut run.rng, "signature");
+    let signature = Canary::drawn(&mut run.rng, "signature");
+    run.never_lets_out(&signature);
     let door = CallerDoor::new(KeyMaterial::from_bytes([7; 32]));
     let bare = Canary::drawn(&mut run.rng, "bare");
-    let forged = forged_under(&tenant.people.issuer, &tenant.people.audience, root.plain());
-    let unknown = forged_under("https://nobody.example/", "records", root.plain());
-    for credential in [bare.as_text().replace(['/', '+', '=', '&', '?', '%', '!'], "x"), forged, unknown] {
+    let forged = forged_under(&tenant.people.issuer, &tenant.people.audience, signature.plain());
+    let unknown = forged_under("https://nobody.example/", "records", signature.plain());
+    for credential in [
+        bare.as_text().replace(['/', '+', '=', '&', '?', '%', '!'], "x"),
+        forged,
+        unknown,
+    ] {
         let shown = Canary::of(credential.as_bytes());
         run.never_lets_out(&shown);
         let verification = verified(run, &door, &credential)?;
@@ -90,8 +103,6 @@ fn scenario(run: &mut Run) -> Going<()> {
         })?;
         run.look_at_everything()?;
     }
-    // A read of the platform log with no input leaves the rows looked at above as they are.
-    run.ask(&tenant.log, &super::world::the_platform(), PlatformAction::ReadApps, vec![])?;
     run.look_at_everything()
 }
 

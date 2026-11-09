@@ -6,7 +6,9 @@
 //! vault that keeps nothing, and then each node in turn goes with its disk: with all three lost one after another,
 //! what the platform log says of each key is still there, at its version, and a new vault with only the store and the
 //! cluster's root key opens each value. Under any other root key it does not open, and fails closed. Each write has a
-//! commit that names it, so no value is on the store that no log knows of.
+//! commit that names it, so no value is on the store that no log knows of. A node lost at the seed's own time is among
+//! the faults the writes and first reads run under. The losses in turn come after those faults end, so each is sure to
+//! land on a node that is up, and the store's own faults stay on through them.
 use super::world::{Canary, Going, Run, Written, holds, person, run_with};
 use crate::Ending;
 use temper_egress::vault::VaultFailed;
@@ -27,10 +29,10 @@ fn scenario(run: &mut Run) -> Going<()> {
         written.push((handle, value, wrote));
     }
 
-    run.faults_over()?;
     for (handle, value, wrote) in &written {
         run.opens_as(wrote, handle, value)?;
     }
+    run.faults_over()?;
     for node in [1, 2, 3] {
         run.loses(node)?;
         for (handle, value, wrote) in &written {

@@ -54,7 +54,10 @@ fn scenario(run: &mut Run) -> Going<()> {
         app.write_input(None, HANDLE, 0),
     )?;
     holds(is_stale_at(&reason, first.version), || {
-        format!("a blind write over a key at {} was refused as {reason:?}", first.version)
+        format!(
+            "a blind write over a key at {} was refused as {reason:?}",
+            first.version
+        )
     })?;
     let reason = run.refused(
         &tenant.log,
@@ -113,8 +116,10 @@ fn scenario(run: &mut Run) -> Going<()> {
         return Err(format!("two writers raced on one version, and got {replies:?}").into());
     };
     holds(
-        replies.iter().any(|reply| matches!(reply,
-            PlatformReply::Refused { reason, .. } if is_stale_at(reason, *won))),
+        replies.iter().any(|reply| {
+            matches!(reply,
+            PlatformReply::Refused { reason, .. } if is_stale_at(reason, *won))
+        }),
         || format!("the loser of a race heard {replies:?}"),
     )?;
     let commit = run.commit_at(&tenant.log, *won)?;

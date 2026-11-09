@@ -29,14 +29,26 @@ fn kept_out(tenant: &TenantMade) -> Vec<(&'static str, Caller)> {
     };
     vec![
         ("an agent for a person", agent_for("ann", &tenant.managing)),
-        ("an agent under a binding that signs people in", agent_for("ann", &tenant.people)),
+        (
+            "an agent under a binding that signs people in",
+            agent_for("ann", &tenant.people),
+        ),
         ("an app, or a module acting as it", an_app(&tenant.managing)),
         ("an app under a binding that signs people in", an_app(&tenant.people)),
-        ("a person under a binding that does not sign people in", person("ann", &tenant.managing)),
+        (
+            "a person under a binding that does not sign people in",
+            person("ann", &tenant.managing),
+        ),
         ("a person under a binding with no marks", person("ann", &tenant.plain)),
         ("a person under no binding of this tenant's", person("ann", &unknown)),
-        ("a tenant's credential that names itself the platform", the_platform_under(&tenant.people)),
-        ("a tenant's managing credential that names itself the platform", the_platform_under(&tenant.managing)),
+        (
+            "a tenant's credential that names itself the platform",
+            the_platform_under(&tenant.people),
+        ),
+        (
+            "a tenant's managing credential that names itself the platform",
+            the_platform_under(&tenant.managing),
+        ),
         ("anyone", anonymous()),
     ]
 }
@@ -77,16 +89,18 @@ fn scenario(run: &mut Run) -> Going<()> {
         "a refused vault write changed the store".to_owned()
     })?;
 
-    // No move holds a value, by any name.
+    // No move holds a value, by any name. This one value is not under the scan, since the ask itself holds it: what
+    // must not hold it is the refusal and the log, and the log has no new commit.
+    let carried = Canary::drawn(&mut run.rng, "carried");
     for word in ["value", "secret", "bytes"] {
         let mut carrying = app.write_input(None, NOT_WRITTEN, 0);
-        carrying.push((word.to_owned(), text(&value.as_text())));
-        // The refusal must not repeat it either, which the scan of every answer holds.
-        let reason = run.refused(&tenant.log, &ann, PlatformAction::WriteVaultKey, carrying.clone());
-        // The request itself holds the value, so this one ask goes under its own look.
-        let reason = reason?;
+        carrying.push((word.to_owned(), text(&carried.as_text())));
+        let reason = run.refused(&tenant.log, &ann, PlatformAction::WriteVaultKey, carrying)?;
         holds(matches!(reason, PlatformRefusal::BadInput { .. }), || {
             format!("a vault write that carries {word} was refused as {reason:?}")
+        })?;
+        holds(carried.found_in(format!("{reason:?}").as_bytes()).is_none(), || {
+            format!("the refusal of a vault write that carries {word} repeats it")
         })?;
     }
 
@@ -98,15 +112,19 @@ fn scenario(run: &mut Run) -> Going<()> {
         super::world::input([(temper_kernel::platform::field::READABLE_NAME, text("another"))]),
     )?;
     let changes = made.outside_changes()?;
-    let Some(wrong) = changes.iter().find(|one| matches!(one.change(), OutsideChange::KeyMade { .. })) else {
+    let Some(wrong) = changes
+        .iter()
+        .find(|one| matches!(one.change(), OutsideChange::KeyMade { .. }))
+    else {
         return Err("a new app's commit journals no data key".to_owned().into());
     };
     let vault = run.vault();
     let secret = presented(name(NOT_WRITTEN), value.plain().to_vec());
     let said = run.sim.run_task(vault.write(wrong, &secret), &mut run.checks)?;
-    holds(said == Some(Err(VaultFailed::NotWhatWasJournaled)) || said.is_none(), || {
-        format!("a value sealed on the word of another change said {said:?}")
-    })?;
+    holds(
+        said == Some(Err(VaultFailed::NotWhatWasJournaled)) || said.is_none(),
+        || format!("a value sealed on the word of another change said {said:?}"),
+    )?;
     holds(run.outside.objects().len() >= stored.len(), || {
         "the store lost what it held".to_owned()
     })?;

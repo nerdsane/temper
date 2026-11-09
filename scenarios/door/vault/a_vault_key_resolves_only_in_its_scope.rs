@@ -86,10 +86,15 @@ fn scenario(run: &mut Run) -> Going<()> {
         &there.log,
         &ann,
         PlatformAction::DeleteApp,
-        super::world::input([(temper_kernel::platform::field::APP, temper_kernel::platform::app_value(there.id))]),
+        super::world::input([(
+            temper_kernel::platform::field::APP,
+            temper_kernel::platform::app_value(there.id),
+        )]),
     )?;
     let changes = deleted.outside_changes()?;
-    let destroyed = changes.iter().find(|one| matches!(one.change(), OutsideChange::KeyDestroyed { .. }));
+    let destroyed = changes
+        .iter()
+        .find(|one| matches!(one.change(), OutsideChange::KeyDestroyed { .. }));
     let Some(destroyed) = destroyed else {
         return Err("a deleted app's commit destroys no key".to_owned().into());
     };
@@ -112,7 +117,11 @@ fn scenario(run: &mut Run) -> Going<()> {
         format!("a read of a deleted app's key was refused as {reason:?}")
     })?;
     let fresh = run.vault();
-    run.does_not_open(&fresh, (&elsewhere.key, elsewhere.version), "its app and its key are gone")?;
+    run.does_not_open(
+        &fresh,
+        (&elsewhere.key, elsewhere.version),
+        "its app and its key are gone",
+    )?;
     // A tenant's other app is as it was.
     run.opens_as(&written, HANDLE, &value)?;
 
@@ -124,10 +133,13 @@ fn scenario(run: &mut Run) -> Going<()> {
     run.write_key(&person("ann", &gone.people), &gone_app, (None, HANDLE), 0, &gone_value)?;
     let (ended, _) = run.applied(&gone.log, &the_platform(), PlatformAction::DeleteTenant, vec![])?;
     let changes = ended.outside_changes()?;
-    holds(changes.iter().any(|one| matches!(one.change(), OutsideChange::KeyDestroyed { .. })), || {
-        "a deleted tenant's commit destroys no key".to_owned()
-    })?;
-    let later = run.tenant("gone")?;
+    holds(
+        changes
+            .iter()
+            .any(|one| matches!(one.change(), OutsideChange::KeyDestroyed { .. })),
+        || "a deleted tenant's commit destroys no key".to_owned(),
+    )?;
+    let later = run.tenant("later")?;
     holds(later.id != gone.id && later.log != gone.log, || {
         "a later tenant has a deleted tenant's id".to_owned()
     })?;
