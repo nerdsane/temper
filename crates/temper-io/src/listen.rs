@@ -17,8 +17,8 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use temper_ir::limits::{
-    Bytes, Count, Limit, Milliseconds, REQUEST_ANSWER_WITHIN, REQUEST_BODY, REQUEST_HEAD, REQUEST_READ_WITHIN,
-    REQUESTS_AT_ONCE,
+    Bytes, Count, Limit, Milliseconds, REQUEST_ANSWER_WITHIN, REQUEST_BODY, REQUEST_HEAD, REQUEST_READ_AT_ONCE,
+    REQUEST_READ_WITHIN, REQUESTS_AT_ONCE,
 };
 
 use crate::IoFailure;
@@ -76,7 +76,8 @@ fn within<A: temper_ir::limits::Amount>(limit: Limit<A>, amount: A) -> bool {
 }
 
 fn duration(limit: Limit<Milliseconds>) -> Duration {
-    Duration::from_millis(limit.value().0)
+    let Milliseconds(ms) = limit.value();
+    Duration::from_millis(ms)
 }
 
 /// The address to bind, which is loopback unless the configuration says otherwise.
@@ -125,10 +126,10 @@ pub fn serve(
             continue;
         }
         out.fetch_add(1, Ordering::SeqCst);
-        let (tls, answer, out) = (tls.clone(), answer.clone(), out.clone());
+        let (tls, answer, done) = (tls.clone(), answer.clone(), out.clone());
         let spawned = thread::Builder::new().spawn(move || {
             drop(one_connection(stream, tls, answer.as_ref()));
-            out.fetch_sub(1, Ordering::SeqCst);
+            done.fetch_sub(1, Ordering::SeqCst);
         });
         if spawned.is_err() {
             out.fetch_sub(1, Ordering::SeqCst);
@@ -171,7 +172,8 @@ fn read_more(stream: &mut impl Read, deadline: Option<Instant>, held: &mut Vec<u
     if deadline.is_none_or(|deadline| Instant::now() >= deadline) {
         return Err(NoRequest::Gone);
     }
-    let mut chunk = [0; 1 << 12];
+    let Bytes(most) = REQUEST_READ_AT_ONCE.value();
+    let mut chunk = vec![0; usize::try_from(most).unwrap_or(usize::MAX)];
     match stream.read(&mut chunk) {
         Ok(0) | Err(_) => Err(NoRequest::Gone),
         Ok(read) => {

@@ -9,7 +9,7 @@ set -uo pipefail
 built="$(mktemp -d)" || exit 2
 listener=""
 trap '[ -n "$listener" ] && kill "$listener" 2>/dev/null; rm -rf "$built"' EXIT
-for tool in openssl curl ss; do
+for tool in openssl curl; do
     command -v "$tool" >/dev/null || { echo "listener: $tool is not here, so this can't run"; exit 2; }
 done
 CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-io || exit 2
@@ -25,14 +25,21 @@ wrong() { echo "listener: $1"; broken=1; }
 port=$((20000 + RANDOM % 20000))
 "$built/listens" ":$port" "$built/certificate.pem" "$built/key.pem" &
 listener=$!
+# The sockets this process has listening, by the address each is bound to, as the kernel's own tables say them.
+listening() {
+    local inode
+    for inode in $(ls -l "/proc/$listener/fd" 2>/dev/null | sed -n 's/.*socket:\[\([0-9]*\)\].*/\1/p'); do
+        awk -v inode="$inode" '$4 == "0A" && $10 == inode { print $2 }' /proc/net/tcp /proc/net/tcp6
+    done
+}
 for _ in $(seq 1 50); do
-    ss -ltnp 2>/dev/null | grep -q "pid=$listener," && break
+    [ -n "$(listening)" ] && break
     sleep 0.1
 done
 
-sockets="$(ss -ltnp 2>/dev/null | grep "pid=$listener,")"
-[ "$(printf '%s\n' "$sockets" | grep -c .)" = 1 ] || wrong "the process listens on more than the one socket: $sockets"
-printf '%s\n' "$sockets" | grep -q "127.0.0.1:$port " || wrong "a name with no host did not bind to loopback: $sockets"
+sockets="$(listening)"
+[ "$(printf '%s\n' "$sockets" | grep -c .)" = 1 ] || wrong "the process listens on other than the one socket: $sockets"
+[ "$sockets" = "0100007F:$(printf '%04X' "$port")" ] || wrong "a name with no host did not bind to loopback: $sockets"
 
 url="https://localhost:$port"
 calling() { curl -sS --max-time 45 --cacert "$built/certificate.pem" -o "$built/said" -w '%{http_code}' "$@"; }

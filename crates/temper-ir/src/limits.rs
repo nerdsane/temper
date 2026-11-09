@@ -224,6 +224,13 @@ pub const REQUEST_HEAD: Limit<Bytes> = Limit::new(
     Reason::Attack("headers sent long so that reading them holds a node's memory"),
 );
 
+/// How much a listener reads of a request at once.
+pub const REQUEST_READ_AT_ONCE: Limit<Bytes> = Limit::new(
+    "what one read of a request takes",
+    Bytes(16_384),
+    Reason::Resource("the most one TLS record holds, which is what one read can give"),
+);
+
 /// How long a listener gives a whole request to arrive, from its first byte on (S-DOOR-06).
 pub const REQUEST_READ_WITHIN: Limit<Milliseconds> = Limit::new(
     "the time a listener waits for a whole request",
