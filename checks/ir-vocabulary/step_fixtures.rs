@@ -1210,6 +1210,8 @@ fn through_the_machine(broken: &mut Vec<String>) -> Result<(), String> {
         refused: None,
         fired: None,
         caused_by: None,
+        asked_effects: Vec::new(),
+        effect_journal: Vec::new(),
     };
     let row = arming.to_row().map_err(|why| format!("{why:?}"))?;
     rows.put(&log_key(3), &row).map_err(|why| format!("{why:?}"))?;
