@@ -24,7 +24,7 @@ use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
 use temper_kernel::asked::{AskedAnswer, AskedMove};
 use temper_kernel::commit::{Conditional, MachineFrom, MoveReply, MoveRequest, MoveTable, RefusedFor, Serving};
-use temper_kernel::outcome::{CallEnded, FailureCode, ReadOutcome, ReadRequest, read_outcome};
+use temper_kernel::outcome::{CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, read_outcome, write_outcome};
 use temper_kernel::policy::{Authority, HeldGrant, PolicyDoor};
 use temper_kernel::scope::mint_running;
 use temper_kernel::{ActorMachine, MachineError, MakesMachine, Row, Txn};
@@ -321,7 +321,7 @@ fn told_only_to_who_may(s: &State, r: &Request, told: Option<u64>) -> Result<(),
     }
 }
 
-/// What the model says this request hears against what the machine said, as `reflecting` reads the machine's reply.
+/// What the model says this request hears against what the machine did, and the position its caller heard.
 fn hears(s: &State, r: &Request, answer: Answer, (reply, told): (MoveReply, Option<u64>)) -> Result<(), String> {
     let refused = |reason: &RefusedFor| match &reply {
         MoveReply::Refused { reason: got } => std::mem::discriminant(got) == std::mem::discriminant(reason),
@@ -347,6 +347,17 @@ fn hears(s: &State, r: &Request, answer: Answer, (reply, told): (MoveReply, Opti
         Answer::FirstReceipt { position, .. } => reply == MoveReply::Replayed { position: u64::from(position) },
     };
     if same { Ok(()) } else { Err(String::new()) }
+}
+
+/// A write's reply: what the machine did, and the position its caller hears, as `write_outcome` gives it to a caller. The reply
+/// itself keeps the position for what checks a node, and a caller the policy stopped hears none of it.
+fn heard(reply: &[u8]) -> Result<(MoveReply, Option<u64>), String> {
+    let (did, _) = MoveReply::reflecting(reply).map_err(|why| format!("{why:?}"))?;
+    let told = match write_outcome("", CallEnded::Replied(reply)) {
+        WriteOutcome::Committed { receipt } => Some(receipt.position),
+        WriteOutcome::Refused { reflects, .. } | WriteOutcome::Failed { reflects, .. } | WriteOutcome::Unknown { reflects } => reflects.position,
+    };
+    Ok((did, told))
 }
 
 /// The real machine as a node starts it for this actor, on what its rows hold, under the grants the model says hold.
@@ -392,7 +403,7 @@ impl Real {
         let body = write_body(r).map_err(|why| format!("{why:?}"))?;
         let before = self.rows.clone();
         let reply = self.machine.ask(&body, &mut self.rows).map_err(|why| format!("the machine could not run {r:?}: {why:?}"))?;
-        let heard = MoveReply::reflecting(&reply).map_err(|why| format!("{why:?}"))?;
+        let heard = heard(&reply)?;
         if !matches!(heard.0, MoveReply::Applied { .. }) && self.rows != before {
             return Err(format!("{r:?} was answered {heard:?} and the machine wrote rows"));
         }
@@ -404,7 +415,7 @@ impl Real {
         let mut rows = self.rows.clone();
         let body = write_body(r).map_err(|why| format!("{why:?}"))?;
         let reply = self.machine.ask(&body, &mut rows).map_err(|why| format!("the machine could not run {r:?}: {why:?}"))?;
-        MoveReply::reflecting(&reply).map_err(|why| format!("{why:?}"))
+        heard(&reply)
     }
 
     fn asked(&mut self, r: &Request) -> Result<AskedAnswer, String> {
