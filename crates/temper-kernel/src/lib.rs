@@ -42,6 +42,7 @@ pub mod status;
 
 use alloc::{string::String, vec::Vec};
 
+use crate::policy::MakesDoors;
 use crate::scope::{InputError, RunningScope};
 use crate::start::{ReadAnswer, StartFailure};
 
@@ -112,6 +113,9 @@ pub trait ActorMachine {
     /// Told, before it starts, what its node was started with for this actor's app, if anything. Most machines were
     /// made knowing what they serve, and have no use for it.
     fn serves(&mut self, _bundle: Option<&served::HeldBundle>) {}
+    /// Told, before it starts, what makes the door its moves pass through (S-AUTH-04). A machine that runs no app's
+    /// moves has no use for one, and one that wraps another hands this on to it, or none of its moves commit.
+    fn answers_through(&mut self, _doors: &impl MakesDoors, _running: &RunningScope) {}
     /// Runs before this holder serves anything, with what a restore gave it.
     fn start(&mut self, _txn: &mut impl Txn) -> Result<(), MachineError> {
         Ok(())
