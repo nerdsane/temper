@@ -98,9 +98,8 @@ fn exploration_of<M>(ending: &Ending<M>) -> Exploration {
     match ending {
         Ending::Broken(_) | Ending::NeverAnswered(_) | Ending::SendRefused(_) => Exploration::FoundARun,
         Ending::Exhausted | Ending::HitDepthBound => Exploration::NoRunWithinItsBounds,
-        Ending::RanOutOfBudget(_) | Ending::AssignmentsPastBudget { .. } | Ending::CheckerDefect(_) => {
-            Exploration::DidNotFinish
-        }
+        Ending::RanOutOfBudget(_) | Ending::AssignmentsPastBudget { .. } => Exploration::StoppedOnABudget,
+        Ending::CheckerDefect(_) => Exploration::DidNotFinish,
     }
 }
 
@@ -181,12 +180,15 @@ pub fn judge_rules_under(
         }
     }
 
-    // Only what the search left open goes to a solver: a run settles a rule, and a search that ran out of its
-    // budget leaves nothing a proof can admit.
+    // A run settles a rule, and goes to no solver. All else goes to one, a search that stopped on a budget too: it says
+    // nothing of the rule, and the checker's acceptance stands for any number of records, however far it got.
     let questions = questions_of(app, Asking::OnePerRule);
     let mut asked_of: Vec<RuleQuestions> = Vec::new();
     for ((question, why), searched) in questions.iter().zip(&report.rules) {
-        let is_open = matches!(exploration_of(&searched.ending), Exploration::NoRunWithinItsBounds);
+        let is_open = matches!(
+            exploration_of(&searched.ending),
+            Exploration::NoRunWithinItsBounds | Exploration::StoppedOnABudget
+        );
         if is_open && why.is_none() {
             asked_of.push(question.clone());
         }
@@ -209,9 +211,11 @@ pub fn judge_rules_under(
         };
         let not_asked = match (why, &exploration) {
             (_, Exploration::FoundARun) => Some("the search found a run".to_string()),
-            (_, Exploration::DidNotFinish) => Some("the search ran out of its budget".to_string()),
-            (Some(why), Exploration::NoRunWithinItsBounds) => Some(no_question_text(*why).to_string()),
-            (None, Exploration::NoRunWithinItsBounds) => None,
+            (_, Exploration::DidNotFinish) => Some("no search says anything of it".to_string()),
+            (Some(why), Exploration::NoRunWithinItsBounds | Exploration::StoppedOnABudget) => {
+                Some(no_question_text(*why).to_string())
+            }
+            (None, Exploration::NoRunWithinItsBounds | Exploration::StoppedOnABudget) => None,
         };
         let (outcome, spent, proof_ran_out, refused) = match proof_of_this {
             Some(proof) => (
