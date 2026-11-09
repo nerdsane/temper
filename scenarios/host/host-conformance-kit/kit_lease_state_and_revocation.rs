@@ -3,8 +3,8 @@
 //! fact = "lease state and its revocation"
 //!
 //! Each node up can say it holds its lease. A holder's lease is revoked, and it says so. From then on it
-//! can answer nothing for the actor it held: a write it takes ends typed, and another node takes the
-//! actor over without waiting for the lease to run out.
+//! can answer nothing for the actor it held: a write it takes ends typed, and another node, asked once,
+//! takes the actor over inside a lease of the revocation, not waiting for the lease to run out.
 use super::kit::{
     Condition, KitActor, Stale, new_actor_holder_and_another, settle, soak, start, up_nodes, verdict,
     write_from_elsewhere,
@@ -16,7 +16,7 @@ use temper_sim::{Failure, Sim};
 
 fn script(sim: &mut Sim<KitActor>, condition: Condition, checks: &mut Stale) -> Result<Result<(), String>, Failure> {
     soak(sim, condition, checks)?;
-    let Some((actor, holder, _)) = new_actor_holder_and_another(sim, checks)? else {
+    let Some((actor, holder, other)) = new_actor_holder_and_another(sim, checks)? else {
         return Ok(Err(
             "no node took a new actor with another node up: nothing tested".to_owned()
         ));
@@ -31,6 +31,8 @@ fn script(sim: &mut Sim<KitActor>, condition: Condition, checks: &mut Stale) -> 
             )));
         }
     }
+    let epoch = sim.world().owner_epoch(&actor);
+    let revoked_at_ms = sim.world().elapsed_ms();
     sim.revoke_lease(holder, checks)?;
     let state = sim
         .world()
@@ -47,6 +49,17 @@ fn script(sim: &mut Sim<KitActor>, condition: Condition, checks: &mut Stale) -> 
     if checks.answered.contains(&on_revoked) && checks.ended_on.get(&on_revoked) == Some(&holder) {
         return Ok(Err(format!(
             "node {holder} answered a write after its lease was revoked"
+        )));
+    }
+    let asked = checks.id();
+    sim.send(other, &actor, &request("add", asked), checks)?;
+    settle(sim, &up, checks, |checks| checks.ended.contains(&asked))?;
+    let took_ms = sim.world().elapsed_ms() - revoked_at_ms;
+    let now = sim.world().owner_epoch(&actor);
+    if now <= epoch || took_ms >= sim.lease_ms() {
+        return Ok(Err(format!(
+            "node {holder}'s lease of {} ms was revoked, and {took_ms} ms on, with node {other} asked, the owner epoch went from {epoch:?} to {now:?}",
+            sim.lease_ms()
         )));
     }
     if write_from_elsewhere(sim, checks, &actor, holder)?.is_none() {

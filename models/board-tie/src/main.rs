@@ -79,8 +79,9 @@ impl Txn for Rows {
     }
 }
 
+/// A bundle's hash, by the model's number for it: a control actor takes nothing else as a bundle.
 fn bundle(number: u8) -> String {
-    format!("{number:064x}")
+    format!("{:064x}", u64::from(number) + 1)
 }
 
 /// An app with nothing in it: only its control actor runs here.

@@ -2,7 +2,8 @@
 # The serving program itself, as a real process on a real bucket and real disk (C-15), by tools/first-run/run.sh: only
 # what a verdict lets it load is served, and an app with no verdict gets nothing. Moves commit and read back through the
 # policy door, what the door or the caller's tenant refuses is refused, a record outlives kill -9, and a node whose bucket
-# has gone ends its own process.
+# has gone ends its own process. A role an owner gives by its route decides a move, in that life and the next, and goes
+# when it is taken (S-POLICY-03, S-POLICY-04).
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["C-15"]
@@ -52,9 +53,12 @@ FIRST_RUN_PORT=$((40000 + RANDOM % 20000)) tools/first-run/run.sh "$work/run" "$
 log=$work/run/out/node.log
 
 # Tenant, issuer, tenant, issuer, two apps; a move with no bundle, a bundle, a move, a read and its $metadata; an agent's move and read,
-# another tenant's person, the platform and no credential; a read; after kill -9 a read, a move and a read; and the app
-# with no verdict: its bundle, and a move.
-want="200 200 200 200 200 200 422 200 200 200 200 403 403 404 403 401 200 200 200 200 503 422 "
+# another tenant's person, the platform and no credential; a read; a note, a person with no grant refused a move only a
+# role permits, an owner refused making an owner of someone with no identity record, an owner giving that role and the
+# person's move; after kill -9 a read, a move and a read; two notes, the
+# same person's move under the same grant, the owner taking it, and the person's move refused; and the app with no
+# verdict: its bundle, and a move.
+want="200 200 200 200 200 200 422 200 200 200 200 403 403 404 403 401 200 200 403 422 200 200 200 200 200 200 200 200 200 403 503 422 "
 said="$(sed -n 's/^\([0-9][0-9][0-9]\) .*/\1/p' "$work/printed" | tr '\n' ' ')"
 [ "$said" = "$want" ] || wrong "the answers came to $said, and should be $want"
 [ "$(grep -c '"says":"written over real http"' "$work/printed")" = 3 ] || wrong "a record did not read back, before and after kill -9"

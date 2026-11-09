@@ -228,7 +228,7 @@ impl PlatformAction {
         }
     }
 
-    fn from_word(word: &str) -> Option<Self> {
+    pub(crate) fn from_word(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|action| action.word() == word)
     }
 }
@@ -1264,6 +1264,7 @@ impl Asked<'_> {
         let drawn = drawn_bits(fact::APP, &self.log.name(), self.facts.next_position, self.epoch);
         let app = AppId::new(drawn);
         let key = KeyId::of_app(&mint_drawn_app(tenant, app));
+        let actors = Value::Text(String::from(key.scope_prefix()).into());
         let registered = Registered {
             app,
             readable: name,
@@ -1276,7 +1277,7 @@ impl Asked<'_> {
         Ok(Decided::Moved {
             writes,
             also_read: None,
-            made: fields_of([(field::APP, app_value(app))])?,
+            made: fields_of([(field::APP, app_value(app)), (field::ACTORS, actors)])?,
         })
     }
 
@@ -1469,7 +1470,7 @@ fn made_by(action: PlatformAction, commit: &CommitRecord) -> Fields {
     let wanted: &[&str] = if action == PlatformAction::CreateTenant {
         &[field::TENANT, field::LOG]
     } else if action == PlatformAction::CreateApp {
-        &[field::APP]
+        &[field::APP, field::ACTORS]
     } else if action == PlatformAction::ClaimPair {
         &[field::LOG]
     } else {
