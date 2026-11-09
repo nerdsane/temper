@@ -312,8 +312,7 @@ impl ActorMachine for ServedMachine {
             let nothing = NodeHolds::nothing();
             let mut stored = NothingStored { now_ms, wrote: false };
             let reply = run_control(self.holds.as_ref().unwrap_or(&nothing), request, &mut stored)?;
-            let _ = reply;
-            return Ok(None);
+            return Ok((!stored.wrote).then_some(reply));
         }
         self.moves()?.told_on_nothing(running, request, now_ms)
     }
