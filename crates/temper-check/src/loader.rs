@@ -12,7 +12,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
-use temper_quint::{Refusal, TemplateUse, read_spec, write_generated};
+use temper_quint::{Refusal, read_spec, write_generated};
+
+/// A template's provenance, as the skin reads it. Whatever else in this crate shows one names it here.
+pub use temper_quint::TemplateUse;
 
 use crate::checker::hash::sha256;
 use crate::loader_checks::{Ceilings, LoaderRefusal, check_app};
