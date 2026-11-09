@@ -654,6 +654,45 @@ def t636 : Term := (.app .or [t48, t1, t49])
 def t637 : Term := (.app .or [t1, t1, t49])
 def t638 : Term := (.app .or [t2, t49])
 def t639 : Term := (.app .or [t69, t0])
+def t640 : Term := (.app .eq [t296, t293])
+def t641 : Term := (.quant .exists_ [⟨"v", .int⟩] t33)
+def t642 : Term := (.quant .exists_ [⟨"u", .int⟩] t641)
+def t643 : Term := (.app .eq [t642, t34])
+def t644 : Term := (.var ⟨"t", (.sort "Task")⟩)
+def t645 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"t", (.sort "Task")⟩] t295)
+def t646 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"t", (.sort "Task")⟩, ⟨"v", .int⟩] t33)
+def t647 : Term := (.app .eq [t645, t646])
+def t648 : Term := (.app .add [t5, t41])
+def t649 : Term := (.app .gt [t32, t648])
+def t650 : Term := (.quant .forall_ [⟨"w", .int⟩] t649)
+def t651 : Term := (.quant .forall_ [⟨"v", .int⟩] t650)
+def t652 : Term := (.quant .forall_ [⟨"u", .int⟩] t651)
+def t653 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"v", .int⟩, ⟨"w", .int⟩] t649)
+def t654 : Term := (.app .eq [t652, t653])
+def t655 : Term := (.quant .forall_ [⟨"u", .int⟩] t641)
+def t656 : Term := (.app .eq [t655, t655])
+def t657 : Term := (.app .add [t5, t41, t334])
+def t658 : Term := (.app .gt [t32, t657])
+def t659 : Term := (.quant .forall_ [⟨"t", .int⟩] t658)
+def t660 : Term := (.quant .exists_ [⟨"w", .int⟩] t659)
+def t661 : Term := (.quant .forall_ [⟨"v", .int⟩] t660)
+def t662 : Term := (.quant .forall_ [⟨"u", .int⟩] t661)
+def t663 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"v", .int⟩] t660)
+def t664 : Term := (.app .eq [t662, t663])
+def t665 : Term := (.app .eq [t655, t293])
+def t666 : Term := (.quant .exists_ [⟨"u", .int⟩] t295)
+def t667 : Term := (.app .eq [t666, t34])
+def t668 : Term := (.app .eq [t296, t34])
+def t669 : Term := (.quant .forall_ [⟨"v", .int⟩, ⟨"u", .int⟩] t33)
+def t670 : Term := (.app .eq [t296, t669])
+def t671 : Term := (.app .gt [t32, t32])
+def t672 : Term := (.quant .forall_ [⟨"u", .int⟩] t671)
+def t673 : Term := (.app .eq [t296, t672])
+def t674 : Term := (.quant .forall_ [⟨"u", .int⟩, ⟨"v", .int⟩] t650)
+def t675 : Term := (.app .eq [t652, t674])
+def t676 : Term := (.app .eq [t299, t47])
+def t677 : Term := (.app .eq [t296, t296])
+def t678 : Term := (.app .eq [t293, t296])
 def facts : List Term := [t2, t4, t10]
 
 theorem isQuestion_steps : isQuestion signature facts = true := by decide +kernel
@@ -3289,6 +3328,106 @@ example : firstRefused signature [] facts {} [
 /-- no: (step @s chain_resolution () ((list true) (list p))) -/
 example : firstRefused signature [] facts {} [
   .step .chainResolution [] [(.list [.true_]), (.list [t0])] none] = some 0 := by
+  decide +kernel
+
+/-- ok: (step @s quant-merge-prenex () ((= (forall ((u Int)) (forall ((v Int)) (> u v))) (forall ((u Int) (v Int)) (> u v))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t640] none] = none := by
+  decide +kernel
+
+/-- ok: (step @s quant-merge-prenex () ((= (exists ((u Int)) (exists ((v Int)) (> u v))) (exists ((u Int) (v Int)) (> u v))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t643] none] = none := by
+  decide +kernel
+
+/-- ok: (step @s quant-merge-prenex () ((= (forall ((u Int) (t Task)) (forall ((v Int)) (> u v))) (forall ((u Int) (t Task) (v Int)) (> u v))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t647] none] = none := by
+  decide +kernel
+
+/-- ok: (step @s quant-merge-prenex () ((= (forall ((u Int)) (forall ((v Int)) (forall ((w Int)) (> u (+ v w))))) (forall ((u Int) (v Int) (w Int)) (> u (+ v w)))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t654] none] = none := by
+  decide +kernel
+
+/-- ok: (step @s quant-merge-prenex () ((= (forall ((u Int)) (> u 0)) (forall ((u Int)) (> u 0))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t103] none] = none := by
+  decide +kernel
+
+/-- ok: (step @s quant-merge-prenex () ((= (forall ((u Int)) (exists ((v Int)) (> u v))) (forall ((u Int)) (exists ((v Int)) (> u v)))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t656] none] = none := by
+  decide +kernel
+
+/-- ok: (step @s quant-merge-prenex () ((= (forall ((u Int)) (forall ((v Int)) (exists ((w Int)) (forall ((t Int)) (> u (+ v w t)))))) (forall ((u Int) (v Int)) (exists ((w Int)) (forall ((t Int)) (> u (+ v w t)))))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t664] none] = none := by
+  decide +kernel
+
+/-- ok: (step @s quant-merge-prenex () ((= (forall ((u Int)) (forall ((v Int)) (> u v))) (forall ((u Int) (v Int)) (> u v)))) (= (forall ((u Int)) (forall ((v Int)) (> u v))) (forall ((u Int) (v Int)) (> u v)))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t640] (some t640)] = none := by
+  decide +kernel
+
+/-- no: (step @s quant-merge-prenex () ((= (forall ((u Int)) (exists ((v Int)) (> u v))) (forall ((u Int) (v Int)) (> u v))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t665] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-merge-prenex () ((= (exists ((u Int)) (forall ((v Int)) (> u v))) (exists ((u Int) (v Int)) (> u v))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t667] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-merge-prenex () ((= (forall ((u Int)) (forall ((v Int)) (> u v))) (exists ((u Int) (v Int)) (> u v))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t668] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-merge-prenex () ((= (forall ((u Int)) (forall ((v Int)) (> u v))) (forall ((v Int) (u Int)) (> u v))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t670] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-merge-prenex () ((= (forall ((u Int)) (forall ((v Int)) (> u v))) (forall ((u Int)) (> u u))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t673] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-merge-prenex () ((= (forall ((u Int)) (forall ((v Int)) (forall ((w Int)) (> u (+ v w))))) (forall ((u Int) (v Int)) (forall ((w Int)) (> u (+ v w))))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t675] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-merge-prenex () ((= (forall ((u Int)) (forall ((u Int)) (> u 0))) (forall ((u Int)) (> u 0))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t676] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-merge-prenex () ((= (forall ((u Int)) (forall ((v Int)) (> u v))) (forall ((u Int)) (forall ((v Int)) (> u v)))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t677] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-merge-prenex () ((= (forall ((u Int) (v Int)) (> u v)) (forall ((u Int)) (forall ((v Int)) (> u v)))))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t678] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-merge-prenex () ((= p p))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t40] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-merge-prenex () ((forall ((u Int)) (> u 0)))) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [t47] none] = some 0 := by
+  decide +kernel
+
+/-- no: (step @s quant-merge-prenex () ()) -/
+example : firstRefused signature [] facts {} [
+  .step .quantMergePrenex [] [] none] = some 0 := by
   decide +kernel
 
 end Checker.Replay.Steps
