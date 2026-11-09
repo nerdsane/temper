@@ -1,18 +1,15 @@
 //! One meaning (S-VERIFY-05): the step over solver terms, its result evaluated on a move's concrete values by
-//! this crate's one small evaluator, against the step over values; and the explorer's replay of a list of moves.
+//! this crate's one small evaluator, against the step over values; and a list of moves walked through the step.
 
 use alloc::collections::BTreeMap;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use temper_ir::values::{Name, Value};
-use temper_step::explore::{AppFacts, ExploreStep, Instance, PendingRow, Renaming, RuleAt, Taken};
 use temper_step::interpret::{Decided, Planned, Tables};
 use temper_step::terms::TermId;
 use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable, step};
 
 use crate::evaluator::{Evaluator, NotRead};
-use crate::explorer::replay::replay;
 use crate::explorer::report::Defect;
 use crate::obligation::{OverTerms, move_over_terms};
 
@@ -231,89 +228,28 @@ pub enum Replayed {
     Refused,
 }
 
-/// One real app as the explorer's replay drives it, each move through the one step, offering these moves in every state:
-/// a replay reads what the step makes of a move it is given, so no search chooses any.
-struct ListedMoves<'a> {
-    table: &'a TransitionTable,
-    listed: &'a [Move],
-}
-
-impl ExploreStep for ListedMoves<'_> {
-    type State = ActorRecords;
-    type Move = Move;
-    type Value = i64;
-
-    fn facts(&self) -> AppFacts<i64> {
-        AppFacts {
-            record_types: Vec::new(),
-            messages: Vec::new(),
-            actions: Vec::new(),
-            action_inputs: Vec::new(),
-            branches: Vec::new(),
-            inputs: Vec::new(),
-            rules: Vec::new(),
-        }
-    }
-
-    fn start(&self, _: &Instance<i64>) -> Vec<ActorRecords> {
-        vec![ActorRecords::new()]
-    }
-
-    fn app_moves(&self, _: &Instance<i64>, _: &ActorRecords, moves: &mut Vec<Move>) {
-        moves.extend(self.listed.iter().cloned());
-    }
-
-    fn pending(&self, _: &ActorRecords, _: &mut Vec<PendingRow<Move>>) {}
-
-    fn step(&self, state: &ActorRecords, one: &Move, _: &mut Taken) -> Option<ActorRecords> {
-        match step(self.table, state, one) {
-            StepOutcome::Applied(moved) => Some(moved.next_records().clone()),
-            StepOutcome::Refused(_) => None,
-        }
-    }
-
-    fn action_of(&self, _: &Move) -> usize {
-        0
-    }
-
-    fn rule_at(&self, _: usize, _: &ActorRecords) -> RuleAt {
-        RuleAt::Holds
-    }
-
-    fn encode(&self, _: &ActorRecords, _: &Renaming, _: &mut Vec<u8>) {}
-
-    fn decode(&self, _: &[u8]) -> Option<ActorRecords> {
-        None
-    }
-
-    fn rename_move(&self, one: &Move, _: &Renaming) -> Move {
-        one.clone()
-    }
-}
-
-/// Runs these moves in order from an actor with no records, through the explorer's replay.
+/// Runs these moves in order from an actor with no records, as the explorer's replay walks a run: each move through
+/// the one step from what the last one left, and one the step refuses leaves the state as it found it. A list of moves
+/// holds no follow-on to offer and no input to pick, so this is the walk without the search's `ExploreStep`, which a
+/// core crate can't implement for a real app (`temper_admission::explore_app` does); `checks/49-one-meaning` runs that
+/// one's replay on the same list.
 pub fn replay_moves(table: &TransitionTable, moves: &[Move]) -> Result<Vec<Replayed>, Defect> {
-    let app = ListedMoves { table, listed: moves };
-    let instance = Instance {
-        records: Vec::new(),
-        inputs: Vec::new(),
-    };
     let mut state = ActorRecords::new();
     let mut replayed = Vec::new();
     for one in moves {
-        match replay(&app, &instance, &state, core::slice::from_ref(one)) {
-            Ok(mut states) => {
-                let next = states.pop().ok_or(Defect::StateNotStored)?;
+        match step(table, &state, one) {
+            StepOutcome::Applied(moved) => {
                 let fields = table
                     .app()
                     .action(&one.action)
-                    .and_then(|action| next.record(&action.record, &one.record));
-                let fields = fields.ok_or(Defect::StateNotStored)?;
+                    .and_then(|action| moved.next_records().record(&action.record, &one.record));
+                let fields = fields.ok_or(Defect::DoesNotReplay {
+                    move_number: u64::try_from(replayed.len()).unwrap_or(u64::MAX),
+                })?;
                 replayed.push(Replayed::Applied { next: fields.clone() });
-                state = next;
+                state = moved.next_records().clone();
             }
-            Err(Defect::DoesNotReplay { .. }) => replayed.push(Replayed::Refused),
-            Err(other) => return Err(other),
+            StepOutcome::Refused(_) => replayed.push(Replayed::Refused),
         }
     }
     Ok(replayed)
