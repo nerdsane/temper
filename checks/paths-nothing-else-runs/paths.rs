@@ -17,6 +17,9 @@ use temper_host::scope::{app_bucket_prefix, tenant_bucket_prefix};
 use temper_ir::encoding::Canonical;
 use temper_ir::json::{Json, json_from_text};
 use temper_ir::kinds::App;
+use temper_ir::kinds::action::Require;
+use temper_ir::kinds::expr::{BinaryOp, Expr, UnaryOp};
+use temper_ir::kinds::rule::RuleForm;
 use temper_ir::kinds::policy::Policy;
 use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
 use temper_ir::values::{Name, OpaqueId};
@@ -349,6 +352,39 @@ fn main() -> ExitCode {
             _ => true,
         };
         expect(rule.name.as_str(), wanted, format!("{reach:?}"));
+    }
+
+    // A move's guard that asks of the caller is in the question it comes to, and a person of what no principal is
+    // written as is still someone.
+    let mut built = app.clone();
+    for action in &mut built.actions {
+        if let Some(sentence) = action.guard.first().map(|require| require.sentence.clone()) {
+            action.guard.push(Require {
+                condition: Expr::AgentKindIs(name("helper")),
+                sentence,
+            });
+        }
+    }
+    let person_of_no_principal = || Expr::Unary(UnaryOp::PersonOf, Box::new(Expr::MakeRecord(Default::default())));
+    let like = built.rules.first().cloned();
+    built.rules.extend(like.map(|mut rule| {
+        rule.name = name("someone_is_someone");
+        rule.form = RuleForm::CrossRecord {
+            holds: Expr::Binary(
+                BinaryOp::Equal,
+                Box::new(person_of_no_principal()),
+                Box::new(person_of_no_principal()),
+            ),
+        };
+        rule
+    }));
+    let obligations = obligations_of(&built, Asking::OnePerRule);
+    for (rule, writes) in [("total_not_below_zero", "k_agent_kind_is_"), ("someone_is_someone", "k_some_")] {
+        let questions = obligations.iter().find(|obligation| obligation.rule.as_str() == rule);
+        let asked = questions.is_some_and(|obligation| {
+            matches!(&obligation.questions, Ok(asked) if asked.iter().any(|question| question.contains(writes)))
+        });
+        expect(&format!("{rule}'s question says {writes}"), asked, format!("{:?}", questions.map(|q| &q.questions)));
     }
 
     // A machine prints the same on every run, whatever address a function has, and so does what a node holds.

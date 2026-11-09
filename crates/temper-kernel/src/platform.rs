@@ -1406,6 +1406,17 @@ impl Asked<'_> {
         ]))
     }
 
+    /// May this ask at all? Every read and every move of this log passes here first.
+    fn may_go_on(&self) -> Result<(), PlatformRefusal> {
+        if self.facts.gone {
+            return Err(PlatformRefusal::Gone);
+        }
+        if !self.log.takes(self.request.action) || !may_ask(self.request.action, self.who) {
+            return Err(PlatformRefusal::NotAllowed);
+        }
+        Ok(())
+    }
+
     /// One decision, and that what it would commit has a record: a key's name made of what a caller sent may be too
     /// long to be an id, which refuses it here as what it was given and not after it has been decided.
     fn decide(&self) -> Result<Decided, PlatformRefusal> {
@@ -1419,14 +1430,8 @@ impl Asked<'_> {
     }
 
     fn decide_by_table(&self) -> Result<Decided, PlatformRefusal> {
-        let action = self.request.action;
-        if self.facts.gone {
-            return Err(PlatformRefusal::Gone);
-        }
-        if !self.log.takes(action) || !may_ask(action, self.who) {
-            return Err(PlatformRefusal::NotAllowed);
-        }
-        match action {
+        self.may_go_on()?;
+        match self.request.action {
             PlatformAction::RecordPlatformIssuer => self.record_platform_issuer(),
             PlatformAction::ReadPlatformIssuer => self.read_platform_issuer(),
             PlatformAction::JoinNode => self.join_node(),
@@ -1500,7 +1505,7 @@ impl Default for PlatformMachine {
         Self {
             running: None,
             read_at_start: Ok(ReadAnswer::Absent),
-            read_by_start: StartRead::default(),
+            read_by_start: StartRead { rows: 0, bytes: 0 },
             apps: ServedMachine::empty(),
         }
     }
@@ -1523,7 +1528,10 @@ impl PlatformMachine {
             who: Standing::of(request, &facts),
             epoch: txn.epoch(),
         };
-        match asked.decide() {
+        // Past `may_go_on`, this goes straight to the one read a start asks. `decide`'s match also holds every move, and
+        // a start must not even reach those (S-CLUSTER-02).
+        let found = asked.may_go_on().and_then(|()| asked.read_platform_issuer());
+        match found {
             Err(reason) => Ok(Err(reason)),
             Ok(Decided::Found(fact)) => Ok(Ok(fact)),
             Ok(Decided::Moved { .. }) => Err(MachineError(String::from("a read would move this log"))),
@@ -1572,6 +1580,11 @@ impl ActorMachine for PlatformMachine {
     /// The one machine that runs in no scope, since the cluster's log belongs to no tenant and no app.
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         self.running = running.ok();
+        if let Some(running) = self.running.clone()
+            && let Some(app) = self.of_an_app()
+        {
+            app.runs_in(Ok(running))?;
+        }
         Ok(())
     }
 
