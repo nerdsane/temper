@@ -18,7 +18,7 @@ const HALF_A_MINUTE_MS: u64 = 30_000;
 
 fn reads_label(run: &mut Run<NoMore>, actor: &str, label: &str) -> Result<(), Failure> {
     let fields = run.read(actor)?;
-    if fields.get(&name("label")) != Some(&Value::Text(label.to_owned())) {
+    if fields.get(&name("label")) != Some(&Value::Text(label.into())) {
         return run.fail(format!(
             "a read of {actor} must see its label as {label}, and it reads {fields:?}"
         ));
