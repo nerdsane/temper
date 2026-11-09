@@ -34,30 +34,44 @@ many-core search yet, so that column is empty, which is a loss on every row.
 
 | Shape | States | Ours | ours, renaming | Stateright | hand | tpp | tla-ts | TLC |
 |---|---|---|---|---|---|---|---|---|
-| `registry:8`, one core | 76,544 | 0.27 s | 0.20 s | 0.37 s | 0.25 s | 0.49 s | 1.42 s | 2.33 s |
-| `registry:8`, 8 | | none | none | 0.25 s | 0.11 s | 0.12 s | 1.08 s | 1.31 s |
-| `shop:3:3`, one core | 82,240 | 1.31 s | 0.29 s | 1.38 s | not written | 0.20 s | 0.88 s | 1.30 s |
-| `shop:3:3`, 8 | | none | none | 0.64 s | | 0.06 s | 0.86 s | 1.05 s |
-| `shop:4:2`, one core | 315,900 | 6.66 s | 1.32 s | 7.38 s | not written | 1.38 s | 4.43 s | 4.07 s |
-| `shop:4:2`, 8 | | none | none | 3.58 s | | 0.38 s | 2.26 s | 2.97 s |
-| `calls:3:3`, one core | 1,291,266 | 10.33 s | 0.57 s | 3.68 s | not written | 4.13 s | 15.62 s | 12.57 s |
-| `calls:3:3`, 8 | | none | none | 1.38 s | | 1.21 s | 13.00 s | 4.35 s |
+| `registry:8`, one core | 76,544 | 0.19 s | 0.24 s | 0.32 s | 0.16 s | 0.37 s | 1.20 s | 1.84 s |
+| `registry:8`, 8 | | none | none | 0.19 s | 0.12 s | 0.08 s | 0.84 s | 0.97 s |
+| `shop:3:3`, one core | 82,240 | 0.93 s | 0.41 s | 0.96 s | not written | 0.22 s | 0.83 s | 1.21 s |
+| `shop:3:3`, 8 | | none | none | 0.52 s | | 0.07 s | 1.03 s | 1.35 s |
+| `shop:4:2`, one core | 315,900 | 4.81 s | 1.42 s | 5.11 s | not written | 0.79 s | 2.76 s | 2.77 s |
+| `shop:4:2`, 8 | | none | none | 1.78 s | | 0.22 s | 1.44 s | 1.42 s |
+| `calls:3:3`, one core | 1,291,266 | 8.80 s | 1.14 s | 2.73 s | not written | 3.55 s | 13.40 s | 11.22 s |
+| `calls:3:3`, 8 | | none | none | 3.32 s | | 1.18 s | 4.49 s | 4.73 s |
+
+Those are the build that landed with this file, one after the other within minutes, the least of 2 or 3 runs. Ours on `shop:3:3` peaked
+at 69 MB against Stateright's 42 MB, TLC's 381 MB and tpp's 23 MB, and ours on `calls:3:3` at 606 MB against 154 MB, 2,331 MB and
+512 MB.
 
 Ours with the renaming shortcut, which is what admission runs, reaches fewer states: 3,486 of `shop:3:3`, 9,400 of `shop:4:2`
-and 49,970 of `calls:3:3`. No other tool here ran with symmetry, so that column compares no like with like, and it gave the
-same answer as ours without it on every rule that finished on both. On `calls` ours also builds and replays a run for
-each refused send it keeps, 233,497 of them on `calls:3:2`, which no other tool does. On `calls:3:2` the search's own code is
-53% of its instructions, against 33% on `registry:8`, and that cost was not separated further.
+and 49,970 of `calls:3:3`. On `registry:8` it can't rename 8 records within its limit, so it reaches them all. No other tool here
+ran with symmetry, so that column compares no like with like, and it gave the same answer as ours without it on every rule that
+finished on both. On `calls` ours also builds and replays a run for each refused send it keeps, 233,497 of them on `calls:3:2`,
+which no other tool does. On `calls:3:2` the search's own code is 53% of its instructions, against 33% on `registry:8`, and that
+cost was not separated further.
 
-Read by row, on one core: ours beats everything on `registry:8` but `hand`, loses `shop` to tpp, tla-ts and about ties TLC
-and Stateright, and loses `calls` to Stateright and tpp while beating TLC and tla-ts.
+Read by row, on one core and with no renaming:
+
+| Against | Ours wins | Ours loses |
+|---|---|---|
+| Stateright on the same step | `registry:8`, `shop:4:2` by 6%, `shop:3:3` by 3%, which is noise | `calls:3:3`, 3.2 times |
+| Stateright on a hand model | | `registry:8`, by 3 hundredths |
+| TLC | `registry:8`, `shop:3:3`, `calls:3:3` | `shop:4:2`, 1.7 times |
+| tla-ts | `registry:8`, `calls:3:3` | `shop:3:3` by 12%, `shop:4:2` 1.7 times |
+| tpp | `registry:8` | `shop:3:3` 4.2 times, `shop:4:2` 6.1 times, `calls:3:3` 2.5 times |
 
 | Shape | Ours, instructions per generated state | Stateright on the same step | Ours, bytes of heap per state |
 |---|---|---|---|
-| `registry:8` | 4,306 | 5,286 | 84 |
-| `shop:3:3` | 31,185 | 32,969 | 833 |
-| `shop:4:2` | 37,772 | 35,792 | 780 |
-| `calls:3:3` | 14,780 | 5,366 | 440 |
+| `registry:8` | 4,308 | 5,279 | 84 |
+| `shop:3:3` | 18,629 | 20,440 | 921 |
+| `shop:4:2` | 20,140 | 21,443 | 1,113 |
+| `calls:3:3` | 14,807 | 5,359 | 440 |
+
+Stateright on the same step is the same step, so it gains by what follows as much as ours does.
 
 ### D64, a model of a log and its failover
 
@@ -72,9 +86,13 @@ measured.
 | ours, one core | 84.7 s | 82.6 s | 2.9 GB | 17,842 |
 | Stateright, one thread | 153.4 s | 136.5 s | 4.0 GB | 11,705 |
 | Stateright, 8 | 60.3 s | 371.7 s | 4.0 GB | 11,695 |
-| TLC, 8 workers | 378.8 s (213.9 s on 7 Nov, unloaded) | 2,330 s | 5.2 GB | |
-| tpp, 8 workers | not finished here: it ended twice on SIGTERM, cause not found; 92.6 to 161.2 s on 7 Nov | 626 to 662 s on 7 Nov | 20 GB on 7 Nov | |
+| tpp, 8 workers | 206.0 s | 1,060.2 s | 29.4 GB | |
+| TLC, 8 workers | 529.5 s | 2,655.9 s | 5.2 GB | |
 | tla-ts, 8 workers | did not finish in 1,800 s | 6,295 s by then | 9.8 GB by then | |
+
+All in one hour on the loaded laptop, one after the other, but for tla-ts, an hour before. On the same model on 7 November, on
+an emptier machine: TLC 213.9 s and tpp 92.6 s, at 8 workers. tpp ended twice on SIGTERM under a 22 GB memory cap, and with
+no cap it peaked at 29.4 GB.
 
 The first bad run of plant P6, rule SC-4: ours 0.31 s and 28 MB, Stateright 0.50 s on one thread and 136 MB, 0.12 s on 8, and all
 at the same 9 moves. By TLA+, with 136,858 distinct states before it stops: tpp 0.86 s, TLC 3.4 s, and tla-ts 3.9 s, 10 states
@@ -97,8 +115,8 @@ passed on as a parameter. Ours and Stateright search the Rust model and stop at 
   "at most two lamps are lit", written with `filter(..).size() <= 2`, goes through its table once, so it gets 2 records and its
   search exhausts them finding nothing, though 3 lamps break it. TLC on 3 records finds that, and on 2 it doesn't. Ours claims no
   more than it did: it prints 2 records and "explored to depth 10", and the rule's verdict on that sample, run through the second
-  step, is `rejected-needs-coordination`, never proven. But it isn't reported false either, and the bound doesn't follow the number
-  the rule compares with. **That is the one case found where another tool can do better**, and it is open.
+  step, is `rejected-needs-coordination`, never proven. **That is the one case found where another tool does better**, and its
+  fix lands next.
 - **Not exercised:** TLC or tla-ts on a real app's rule. No tool here reads an app but through the one step, so what holds real
   rules to an outside reading is Stateright on the same step, which shares that step's meaning, and the small apps above.
   The tools not run: Spin, Alloy, FizzBee and P, none pinned here.
@@ -117,9 +135,14 @@ passed on as a parameter. Ours and Stateright search the Rust model and stop at 
 | what the step said of a move on its actor's records kept | 46,254 | 202,296 |
 | each row with its bytes | 33,457 | 140,824 |
 | each part of a state with its bytes, under each renaming | 33,403 | 69,601 |
+| what a move leaves worked out once for each part | 20,146 | 58,046 |
 
-What is left, on `shop:3:2` with no renaming: the step 15,300 a generated state, the search itself 7,100, writing a state 7,200,
-reading one 1,600.
+What is left, on `shop:3:2` with no renaming, of 20,146 a generated state: the step 12,600, at 4.55 moves tried for each generated;
+the search's own code 4,700; offering moves 1,300; reading a rule 400; reading a state 400; writing one 400.
+
+Those tables are one search's working, in `AppOnTheStep`, kept per search and forgotten past a size. They hold only what can be
+worked out again. `checks/47-determinism` allows this crate no thread-local, no hash map from `std`, no pointer's value and no lock
+of its own, so the tables hash the same on every run and the locks are `temper_io::shared`.
 
 The step reads the move and the records of its own actor and nothing else, and each move of a search has one time and one
 principal, so what it said it says again, and that is the one thing that makes a real move cheap. It runs no second meaning:
@@ -190,9 +213,7 @@ what ran:
 - **The step.** `checks/49-core-proofs` proves what one action decides and what each check reads, in terms of its operations, and
   `integers.rs`'s arithmetic. Left: what each other operation gives, in `on_values.rs`, `on_terms.rs` and `sorted_terms.rs`.
 - **The explorer's search.** `checks/49-lean-explorer` proves the search and its shortcuts for any step function, and
-  `checks/49-core-proofs` that the Rust does it as far as its reported runs, what it covers, what its reports say and what a liveness
-  search that finds no run has missed. Left: what `bounds.rs` works out for a rule, and what `explore_app` leaves each search of its
-  budget.
-
-The list itself lands once `checks/49-core-proofs` passes on the tree that holds it. It stops at the moment on a mirror pin of
-`proofs/lean/checker/translate/rows_from_table.py`, on a tree that does not hold this change.
+  `checks/49-core-proofs` that the Rust does it as far as its reported runs, what it covers, what its reports hold, what a liveness
+  search that finds no run has missed, what one search runs over, what each is left of the app's budget and that it renames only
+  by renamings. Left: how a report prints what it holds, `Setting::of` and `OnThisApp`, and `explore_app`, which tells the search
+  what an app's moves, states and rules are and which `checks/explorer` holds to TLC on small apps, and no further.
