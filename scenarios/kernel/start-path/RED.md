@@ -2,47 +2,14 @@
 
 One start path that adds no move (S-CLUSTER-02), ready means recovered (S-CLUSTER-03) and failure that stays in its actor or app (S-TENANT-05), on the real machines through the simulator.
 
-## `a_failed_control_actor_fails_its_app` out again, for its writer
+## `a_failed_control_actor_fails_its_app` stays out, for its writer
 
-It is out of `mod.rs` and its file is out of the tree again. Its file stands at `d534559a`. On main's code merged in at `d5d8a6eb`, it failed on 37 of seeds 0 to 198, in two shapes. The traces, from a build that printed each step and the control actor's stored files, show a correct machine can't pass either:
+Its last version, whose last step is a caller's read of the control actor's pointer, is at `d534559a`, which this merge brings into main's history. It is not in `mod.rs` and its file is not in the tree. On main's code merged in at `d5d8a6eb`, with nothing taken out, it failed on 37 of seeds 0 to 198, in two shapes. The traces, from a build that printed each step and the control actor's stored files, show a correct machine can't pass either:
 
 - A later start recovers. Seeds 4, 6, 7, 29, 56 and more: the stalled epoch-1 holder, resumed by the seed's faults, stores a clean snapshot `{epoch 1, txid 2}` from its own database, at its unload or before it hears it lost the actor. The epoch-2 start had failed before its first snapshot, so section 0's window lets that late record be restored. The epoch-3 start reads it and ends ready, so the app is ready. The files did not stay as they were. Its rot can't simply be done again, because the bucket's rot flips every byte, so a second rot mends the first file.
 - One ask reaches no start. Seed 3 and others: `ask_once` goes to node 1, which still has its epoch-1 activation loaded, runs the read there, and the reply fence blocks it with `Unknown("this node lost the actor")`. Nothing starts the actor again, and no life that saw the failure is left. A caller asks again after an unknown.
 
 With the final ask made as `run.ask`, and with the last check holding the app ready when a file older than the failed start's epoch landed after the rot, main's code passed all of seeds 0 to 198. So the fixed scenario fails nothing on main's code, and it needs a red of its own.
-
-## `a_read_of_no_control_actor_claims_nothing`'s red on the tree main brought
-
-Main brought a change to `crates/temper-scenarios/src/heavy.rs`, a Rust file of the scenarios crate, so its reds below from before that merge no longer count. It ran again at the commit below, which is that merge, with `a_failed_control_actor_fails_its_app` taken out, and with the control actor's door taken out the same way: it sends everything to the actor. The commit after these lines puts it back byte for byte. It failed on an assertion on seeds 0 to 3, all it ran.
-
-scenario=a_read_of_no_control_actor_claims_nothing seed=0 commit=af371904a4596b373ca8c0f826079a7284d75f8e assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
-scenario=a_read_of_no_control_actor_claims_nothing seed=1 commit=af371904a4596b373ca8c0f826079a7284d75f8e assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
-
-Before that green was pushed, main changed `starting.rs` beside it (`through_the_door` asks a door again, at `4812b81e` and the commits before it), so those two lines no longer count either. It ran again at the commit below, main merged in at `d7ea0249` with the door taken out the same way, on seeds 0 and 1, and failed on an assertion on both. The commit after these lines puts the door back byte for byte. These are the lines that count.
-
-scenario=a_read_of_no_control_actor_claims_nothing seed=0 commit=6ca1f2ecdbc97ab25e28a52cd9badf8416d37d40 assertion=transition 81: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
-scenario=a_read_of_no_control_actor_claims_nothing seed=1 commit=6ca1f2ecdbc97ab25e28a52cd9badf8416d37d40 assertion=transition 82: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
-
-## The two that stayed out, back in
-
-`a_failed_control_actor_fails_its_app` and `a_read_of_no_control_actor_claims_nothing` are back in `mod.rs`, each changed for the reason that kept it out.
-
-`a_failed_control_actor_fails_its_app`'s last step was `Step::Load`, which reached no start once every life that knew of the failure had gone. It is now a caller's read of the control actor's pointer, from a node that is up, which the runtime routes to whichever node holds it. Nothing else in the file changed. It ran on seeds 0 to 5 at the commit below, main's code with nothing taken out, through `ws-run`, and failed on an assertion on seeds 3 and 4 and passed on the other four. Both fail at the last check: after the seed's faults and the caller's ask, node 1, the holder that stalled before the failure, still says ready, the other nodes say starting, so the app stands as ready on the word of a start older than the one that failed. No stand-in was needed.
-
-scenario=a_failed_control_actor_fails_its_app seed=3 commit=d534559a339285abc5c3c6f3dc6089a69df4c12f assertion=transition 1990: the latest start of t00000000000000000000000000000003-a0000000000000000000000000000001f-control failed, and its app stands as Ready with the nodes saying [(1, Ready { read: Absent }), (2, Starting), (3, Starting)]
-scenario=a_failed_control_actor_fails_its_app seed=4 commit=d534559a339285abc5c3c6f3dc6089a69df4c12f assertion=transition 2416: the latest start of t00000000000000000000000000000003-a0000000000000000000000000000001f-control failed, and its app stands as Ready with the nodes saying [(1, Starting), (2, Ready { read: Absent })]
-
-What green has to do there: `app_status_of` stands on the latest start that has ended, and a start still going takes nothing back, so once the nodes that saw the failure have restarted, a node's ready from an earlier epoch stands again. Either a node's ready under an epoch older than the actor's latest stops counting, or the caller's ask has to reach a start that ends, failed, typed. Which of those these seeds hit, a stale ready or a start on rotted files that never ends, is for the builder to read from the seed.
-
-`a_read_of_no_control_actor_claims_nothing`'s proposal named `a-later-bundle` on `bundle-of-orders`, which S-DOOR-09 refuses as `NotABundle`. Its app now serves under a bundle hash and its proposal names another, both constants in its own file, and nothing it asserts changed. Its door is built, and it passed on seeds 0 to 5 at `d534559a`. So it ran at the commit below, which takes that door out: a control actor's door sends everything to the actor. The commit after these lines puts it back byte for byte. It failed on an assertion on seeds 0 to 3, all it ran.
-
-scenario=a_read_of_no_control_actor_claims_nothing seed=0 commit=fb981f2abb27f8869543e731aa6590380727d3c8 assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
-scenario=a_read_of_no_control_actor_claims_nothing seed=1 commit=fb981f2abb27f8869543e731aa6590380727d3c8 assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
-
-Its imports then took the form rustfmt gives them, at `a944d3fb`, which changed its file, so those two lines no longer count. It ran again at the commit below, which takes the same door out the same way, on seeds 0 and 1, and failed on an assertion on both. The commit after these lines puts it back byte for byte. These are the lines that count.
-
-scenario=a_read_of_no_control_actor_claims_nothing seed=0 commit=4958379986668e1fa648e501b2d16f0587a4bf21 assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
-scenario=a_read_of_no_control_actor_claims_nothing seed=1 commit=4958379986668e1fa648e501b2d16f0587a4bf21 assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
 
 ## Red on the tree main brought
 
@@ -76,7 +43,7 @@ scenario=a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there seed=1 com
 
 `a_failed_control_actor_fails_its_app` isn't in `mod.rs` yet, and its file is at `5476b7aa`'s parent. What its first check holds is built, and its last step can't reach a start: `Step::Load` on a node other than the one the owner record names routes with nothing to carry, and on a stale holder that hasn't heard does nothing, so no start comes to say anything once every life that knew has died. It comes back once its writer has that.
 
-`a_read_of_no_control_actor_claims_nothing` isn't in `mod.rs` either, since S-DOOR-09 made a proposal hold only bundle hashes: its first move names `a-later-bundle` on `bundle-of-orders` and is refused `NotABundle`. It passed on 100 seeds before that landed, and the door it holds is built. Its file is at `5476b7aa`.
+`a_read_of_no_control_actor_claims_nothing` was out of `mod.rs` for a while, since S-DOOR-09 refused the proposal it named. It is back, its proposal naming a hash, with its red below.
 
 What each failure comes to, and so what green had to do:
 
@@ -263,6 +230,13 @@ Again beside main as it stood before this landed, since the Rust these scenarios
 
 scenario=a_bad_row_fails_its_own_start seed=0 commit=2de9acf12874aa3942c7bab2c97298db3fc38865 assertion=transition 7122: t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row's row went bad before its start read it, and the nodes say [(2, Failed { why: RecoveryFailed }), (3, Starting), (1, Starting)]
 
+## Its proposal names a hash
+
+`a_read_of_no_control_actor_claims_nothing` changed its input, since a control actor refuses a bundle that is no hash (41c584967, decision 102). So it is seen failing again on what it is about: c2c12bb48 takes out what keeps a read of a control actor with no files from claiming, and the next commit puts it back.
+
+scenario=a_read_of_no_control_actor_claims_nothing seed=0 commit=c2c12bb481a9d0a2a39beb3516a5231323adb8fe assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_read_of_no_control_actor_claims_nothing seed=1 commit=c2c12bb481a9d0a2a39beb3516a5231323adb8fe assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
 The door read another actor's files as its own in the simulator (docs/DST-FINDINGS.md), on the simulator as it stood:
 
 scenario=a_door_lists_its_own_actors_files_alone seed=0 commit=4812b81e05d2e7f886b54a7b9b706d4670ac6358 assertion=transition 110: a read on alone, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }, StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
@@ -304,3 +278,26 @@ scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=804e7ea7420f6c9ceb3
 scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
 scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
 scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+
+## Red of a door that reads the cluster's clock and not its node's
+
+`a_door_judges_by_its_nodes_own_clock` ran on 4 seeds at the commit below through `ws-run`, on main's code with R-7 in and nothing taken out, and failed on an assertion on all 4. The door let through a first move that every node's clock had put past its deadline, and the actor it started refused the move on its node's clock, but only once it had been claimed and had written files: `Sim::call` reads `elapsed_ms`, while a real node's door reads `Node::now_ms`, as a handler in the simulator reads its own node's clock.
+
+scenario=a_door_judges_by_its_nodes_own_clock seed=0 commit=fb328320f4a7ffcb5df2a8fac6a0f4c4dc4cca8d assertion=transition 570: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=1 commit=fb328320f4a7ffcb5df2a8fac6a0f4c4dc4cca8d assertion=transition 563: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=2 commit=fb328320f4a7ffcb5df2a8fac6a0f4c4dc4cca8d assertion=transition 740: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=3 commit=fb328320f4a7ffcb5df2a8fac6a0f4c4dc4cca8d assertion=transition 562: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
+The lines above can't count: seed 0 still failed once the door read its node's clock, as its door had not yet read its app's pointer and sent the move on to the actor, which a real node's door does too. So the scenario now asks only once its door answers a read of nothing itself, and ran again at the commit below, with the door's clock as before for that one commit, and failed on all 4 seeds the same way.
+
+scenario=a_door_judges_by_its_nodes_own_clock seed=0 commit=167d6efeb3f06e5de51fe39da71cef9e01af6a92 assertion=transition 573: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=1 commit=167d6efeb3f06e5de51fe39da71cef9e01af6a92 assertion=transition 567: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=2 commit=167d6efeb3f06e5de51fe39da71cef9e01af6a92 assertion=transition 743: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=3 commit=167d6efeb3f06e5de51fe39da71cef9e01af6a92 assertion=transition 565: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
+Those can't count either: seed 0 still failed with the door on its node's clock, since that node's clock was behind the cluster's before the scenario skewed it, and it ended short of the deadline. The scenario now asks for a skew twice as far, which the harness holds to its bound. It ran again at the commit below, with the door's clock as before for that one commit, and failed on all 4 seeds the same way.
+
+scenario=a_door_judges_by_its_nodes_own_clock seed=0 commit=663fe99c17a129fd4b18178a04add9f4b708013b assertion=transition 566: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=1 commit=663fe99c17a129fd4b18178a04add9f4b708013b assertion=transition 566: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=2 commit=663fe99c17a129fd4b18178a04add9f4b708013b assertion=transition 742: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=3 commit=663fe99c17a129fd4b18178a04add9f4b708013b assertion=transition 564: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true

@@ -8,7 +8,7 @@
 //! goes through and claims as ever, and the pointer of a control actor with files is read from its log. The door says
 //! the same with the seed's faults going on around it.
 use super::starting::{
-    CONTROL_POSITION, Heard, Run, actor_of, app, app_prefix, move_of, on_the_seam, scripted, the_agent,
+    BUNDLE, CONTROL_POSITION, Heard, Run, actor_of, app, app_prefix, move_of, on_the_seam, scripted, the_agent,
 };
 use crate::Ending;
 use temper_kernel::commit::Serving;
@@ -18,13 +18,10 @@ use temper_sim::{Event, Failure, Options, Request};
 
 type Script = Run<ServedMachine>;
 
-/// The hash of the bundle these actors run under, and of a later one proposed on it: a proposal names bundles by
-/// their hashes (S-DOOR-09).
-const SERVED: &str = "5e4f0f0c5a0d8b7e9c1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f";
-const LATER: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
-
 const TENANT: u128 = 3;
 const APP: u128 = 41;
+/// A bundle proposed after the one its node serves, by its hash, which is all a proposal takes.
+const LATER_BUNDLE: &str = "3843ff49f301ca9a85ab90587a44935c23c7059bc86cd450429e89b2ae18346a";
 /// An app no node holds a bundle of.
 const NO_BUNDLE_APP: u128 = 42;
 /// The first of the apps asked of with faults going on.
@@ -90,8 +87,8 @@ fn script(run: &mut Script) -> Result<(), Failure> {
 
     // A first move goes through as ever, and then the pointer is the log's to say.
     let proposal = ControlRequest::Propose {
-        bundle: LATER.to_owned(),
-        parent: SERVED.to_owned(),
+        bundle: LATER_BUNDLE.to_owned(),
+        parent: BUNDLE.to_owned(),
         principal: the_agent(),
         key: "a-proposal".to_owned(),
     };
@@ -105,7 +102,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
         "a read of its pointer",
         &body_of(&ControlRequest::Pointer),
     )?;
-    if !matches!(&told, ControlReply::Pointer { bundle, .. } if bundle == SERVED) {
+    if !matches!(&told, ControlReply::Pointer { bundle, .. } if bundle == BUNDLE) {
         return run.fail(format!("the pointer of {control} reads {told:?}"));
     }
 
@@ -130,7 +127,7 @@ fn script(run: &mut Script) -> Result<(), Failure> {
 
 pub fn run(seed: u64) -> Ending {
     let serving = Serving {
-        bundle: SERVED.to_owned(),
+        bundle: BUNDLE.to_owned(),
         control_position: CONTROL_POSITION,
     };
     let options = Options {
