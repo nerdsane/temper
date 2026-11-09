@@ -204,6 +204,13 @@ enum At {
         key: u64,
         nonce: NonceBytes,
     },
+    /// The tenant's log made the app: its first owner goes on its control actor's log (S-POLICY-09).
+    RecordingOwner {
+        first: ApiAnswer,
+        caller: Box<VerifiedCaller>,
+        key: u64,
+        nonce: NonceBytes,
+    },
     RecordingIdentity {
         first: ApiAnswer,
     },
@@ -459,6 +466,14 @@ fn of_control(reason: &ControlRefusal) -> ApiAnswer {
         ControlRefusal::NotAdmitted => refused(Status::Refused, "not_admitted"),
         ControlRefusal::NotCompiled => refused(Status::Refused, "not_compiled"),
         ControlRefusal::KeyConflict => refused(Status::Conflict, "key_conflict"),
+        ControlRefusal::NotAnOwner => refused(Status::NotAllowed, "not_an_owner"),
+        ControlRefusal::LastOwner => refused(Status::Refused, "last_owner"),
+        ControlRefusal::HasOwners => refused(Status::Refused, "has_owners"),
+        ControlRefusal::Erased => refused(Status::Refused, "erased"),
+        ControlRefusal::NoSuchGrant => refused(Status::NotFound, "no_such_grant"),
+        ControlRefusal::BadGrant => refused(Status::Refused, "bad_grant"),
+        ControlRefusal::NotThatContent => refused(Status::Conflict, "not_that_content"),
+        ControlRefusal::NoKey => refused(Status::Refused, "no_key"),
         ControlRefusal::CouldNotRun { .. } => unavailable(),
     }
 }
@@ -766,7 +781,13 @@ impl Api {
                 binding,
             } => Self::heard_claim(platform_reply(reply), key, principal, binding),
             At::Binding => Self::heard_binding(platform_reply(reply)),
-            At::MakingApp { caller, key, nonce } => self.heard_app(platform_reply(reply), &caller, key, nonce),
+            At::MakingApp { caller, key, nonce } => Self::heard_app(platform_reply(reply), caller, key, nonce),
+            At::RecordingOwner {
+                first,
+                caller,
+                key,
+                nonce,
+            } => self.heard_owner(control_reply(reply), first, &caller, key, nonce),
             At::RecordingIdentity { first } => done(first),
             At::AppToChange { principal, key, bundle } => {
                 Self::heard_app_to_change(platform_reply(reply), principal, key, bundle)
@@ -844,19 +865,48 @@ impl Api {
 
     /// The app is made. Its maker's identity record goes with their first write, and once they have one this is
     /// refused and costs nothing (S-AUTH-01). Whether that lands or not, the app is made.
-    fn heard_app(&self, reply: Option<PlatformReply>, caller: &VerifiedCaller, key: u64, nonce: NonceBytes) -> Turn {
+    fn heard_app(reply: Option<PlatformReply>, caller: Box<VerifiedCaller>, key: u64, nonce: NonceBytes) -> Turn {
         let (position, made) = match reply {
             Some(PlatformReply::Applied { position, made, .. }) => (position, made),
             Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
             Some(PlatformReply::Found { .. }) | None => return done(unavailable()),
         };
-        let Some(app) = text_of(&made, field::APP) else {
+        let (Some(app), Some(actors), Some(person)) = (
+            text_of(&made, field::APP),
+            text_of(&made, field::ACTORS),
+            caller.principal.person().cloned(),
+        ) else {
             return done(unavailable());
         };
         let first = answer(
             Status::Done,
             &[("app", quoted(&app)), ("position", position.to_string())],
         );
+        let at = At::RecordingOwner {
+            first,
+            caller,
+            key,
+            nonce,
+        };
+        let control = format!("{actors}{CONTROL_ACTOR}");
+        Self::ask_control(&control, &ControlRequest::first_owner(position, person), at)
+    }
+
+    /// The app has its first owner, so its maker's identity record is what is left of making it. A caller who hears
+    /// otherwise asks again under its key, which is one app and one owner however often it comes.
+    fn heard_owner(
+        &self,
+        reply: Option<ControlReply>,
+        first: ApiAnswer,
+        caller: &VerifiedCaller,
+        key: u64,
+        nonce: NonceBytes,
+    ) -> Turn {
+        match reply {
+            Some(ControlReply::Committed { .. }) => {}
+            Some(ControlReply::Refused { reason }) => return done(of_control(&reason)),
+            Some(_) | None => return done(unavailable()),
+        }
         let identity_key = platform_key(&[&key.to_be_bytes(), field::USER.as_bytes()]);
         match self.door.identity_ask(caller, identity_key, &Nonce(nonce)) {
             Some(ask) => asking(ask.log, ask.body, At::RecordingIdentity { first }),

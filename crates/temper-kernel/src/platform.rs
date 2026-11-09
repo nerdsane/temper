@@ -1394,7 +1394,7 @@ fn made_by(action: PlatformAction, commit: &CommitRecord) -> Fields {
     let wanted: &[&str] = if action == PlatformAction::CreateTenant {
         &[field::TENANT, field::LOG]
     } else if action == PlatformAction::CreateApp {
-        &[field::APP]
+        &[field::APP, field::ACTORS]
     } else if action == PlatformAction::ClaimPair {
         &[field::LOG]
     } else {

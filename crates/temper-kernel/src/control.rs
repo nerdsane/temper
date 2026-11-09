@@ -168,6 +168,17 @@ pub enum ControlRequest {
 }
 
 impl ControlRequest {
+    /// What the commit at this position of a tenant's log, which made an app for this person, asks of its control
+    /// actor: that person is its first owner (S-POLICY-09). However often it comes it is one move, under the key the
+    /// commit's position gives.
+    pub fn first_owner(position: u64, owner: OpaqueId) -> Self {
+        Self::RecordOwner {
+            owner,
+            principal: platform_principal(),
+            key: news_key(position),
+        }
+    }
+
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'c'];
         match self {
@@ -843,30 +854,34 @@ pub fn accepted_diffs(log: &[CommitRecord]) -> Vec<AcceptedDiff> {
     accepted.collect()
 }
 
+/// The key of what the commit at this position of a tenant's log tells a control actor.
+fn news_key(position: u64) -> String {
+    format!("platform/{position}")
+}
+
 /// What this commit of a tenant's platform log tells this app's control actor, if anything (S-POLICY-09): a create-app
 /// of this app gives its first owner, the person the verified credential named, and an erasure says who is gone. Its
 /// key comes from the commit, so a second delivery is one move.
 pub fn owner_news(commit: &CommitRecord, app: AppId) -> Option<ControlRequest> {
     let action = PlatformAction::from_word(commit.action.as_str())?;
-    let key = format!("platform/{}", commit.position);
-    let principal = platform_principal();
     if action == PlatformAction::CreateApp {
         let made = commit.written.first()?;
         if field_in(&made.fields, field::APP) != Some(&app_value(app)) {
             return None;
         }
-        return Some(ControlRequest::RecordOwner {
-            owner: user_of(&made.fields, field::INSTALLING_OWNER)?,
-            principal,
-            key,
-        });
+        let owner = user_of(&made.fields, field::INSTALLING_OWNER)?;
+        return Some(ControlRequest::first_owner(commit.position, owner));
     }
     if action == PlatformAction::EraseUser {
         let person = commit
             .written
             .iter()
             .find_map(|row| user_of(&row.fields, field::USER))?;
-        return Some(ControlRequest::OwnerErased { person, principal, key });
+        return Some(ControlRequest::OwnerErased {
+            person,
+            principal: platform_principal(),
+            key: news_key(commit.position),
+        });
     }
     None
 }
