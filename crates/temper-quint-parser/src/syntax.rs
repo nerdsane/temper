@@ -71,14 +71,6 @@ impl<'text> QualifiedName<'text> {
         self.rest.last().unwrap_or(&self.first)
     }
 
-    /// The whole, from the first part to the last.
-    pub fn span(&self) -> Span {
-        Span {
-            start: self.first.span.start,
-            end: self.last().span.end,
-        }
-    }
-
     /// The name, if it has no qualifier.
     pub fn as_plain(&self) -> Option<&Name<'text>> {
         self.rest.is_empty().then_some(&self.first)
