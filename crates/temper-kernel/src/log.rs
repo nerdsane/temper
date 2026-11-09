@@ -202,11 +202,11 @@ fn key_under(prefix: &[u8], position: u64, digits: u64) -> Vec<u8> /*@ named key
     {
         /*@ let ghost before = from_the_end@; @*/
         /*@ let ghost was = rest; @*/
-        let digit = rest % base;
+        let digit = rest.checked_rem(base).unwrap_or(0);
         let byte = u8::try_from(digit).ok().unwrap_or(0).wrapping_add(b'0');
         /*@ proof { assert(digit < 10); assert(byte == (b'0' + digit) as u8); } @*/
         from_the_end.push(byte);
-        rest /= base;
+        rest = rest.checked_div(base).unwrap_or(0);
         left = left.wrapping_sub(1);
         /*@
         proof {
