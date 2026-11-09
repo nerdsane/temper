@@ -14,10 +14,9 @@ use p256::ecdsa::signature::Verifier;
 use p256::ecdsa::{Signature, VerifyingKey};
 use p256::{FieldBytes, Sec1Point};
 use temper_ir::limits::{Bytes, Count, ISSUER_KEYS, PRESENTED_BYTES};
-use temper_ir::values::Value;
+use temper_ir::values::{Name, Value};
 
 use crate::keys::bytes_of_hex;
-use crate::platform::field_in;
 
 const SCHEME: &str = "bearer";
 const ALGORITHM: &str = "ES256";
@@ -146,7 +145,7 @@ fn kid_of(key: &Value) -> Option<&str> {
     let Value::Record(parts) = key else {
         return None;
     };
-    let Value::Text(kid) = field_in(parts, part::KID)? else {
+    let Value::Text(kid) = parts.get(&Name::parse(part::KID).ok()?)? else {
         return None;
     };
     (!kid.trim().is_empty()).then_some(kid.as_str())
@@ -157,7 +156,7 @@ fn verifying_key_in(key: &Value) -> Option<VerifyingKey> {
     let Value::Record(parts) = key else {
         return None;
     };
-    let text_of = |wanted| match field_in(parts, wanted) {
+    let text_of = |wanted| match parts.get(&Name::parse(wanted).ok()?) {
         Some(Value::Text(text)) => Some(text.as_str()),
         _ => None,
     };

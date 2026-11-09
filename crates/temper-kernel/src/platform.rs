@@ -998,10 +998,10 @@ impl Asked<'_> {
     /// whoever else its issuer is (S-AUTH-08), so a claim comes first.
     fn resolve_issuer(&self) -> Result<Decided, PlatformRefusal> {
         let [issuer, audience] = taken(self.request, [field::ISSUER, field::AUDIENCE])?;
-        let id = pair_id(some_text(issuer)?, some_text(audience)?);
+        let id = pair_id(some_text(issuer)?, some_text(audience)?)?;
         if let Some(claim) = self.facts.fact(fact::CLAIM, &id) {
             let known = field_in(claim, field::TENANT).and_then(tenant_in);
-            let known = known.map(|tenant| OpaqueId::new(tenant.as_value_text()));
+            let known = known.map(|tenant| id_of(&tenant.as_value_text())).transpose()?;
             let tenant = known.and_then(|known| self.facts.fact(fact::TENANT, &known));
             return Ok(Decided::Found(tenant.ok_or(PlatformRefusal::NoSuch)?.clone()));
         }

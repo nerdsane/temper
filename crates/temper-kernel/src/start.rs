@@ -309,7 +309,7 @@ impl FirstStart {
         }
         let (action, input) = if self.to_record {
             let input = vec![
-                (String::from(field::ISSUER), Value::Text(configured.issuer.clone())),
+                (String::from(field::ISSUER), Value::Text(configured.issuer.clone().into())),
                 (String::from(field::KEYS), configured.keys.clone()),
             ];
             (PlatformAction::RecordPlatformIssuer, input)
@@ -374,7 +374,10 @@ impl FirstStart {
 fn stored_issuer(fact: &BTreeMap<Name, Value>) -> Option<ConfiguredIssuer> {
     let field_of = |called: &str| fact.get(&Name::parse(called).ok()?).cloned();
     match (field_of(field::ISSUER)?, field_of(field::KEYS)?) {
-        (Value::Text(issuer), keys) => Some(ConfiguredIssuer { issuer, keys }),
+        (Value::Text(issuer), keys) => Some(ConfiguredIssuer {
+            issuer: String::from(issuer.as_str()),
+            keys,
+        }),
         _ => None,
     }
 }

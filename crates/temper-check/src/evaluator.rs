@@ -106,7 +106,7 @@ fn as_number(value: &Value) -> Result<i128, NotRead> {
 /// What a value of the library's format reads as.
 fn in_a_format(value: &Value) -> String {
     match value {
-        Value::Text(text) => text.clone(),
+        Value::Text(text) => String::from(text.as_str()),
         Value::Bool(holds) => holds.to_string(),
         Value::Int(of) | Value::Milliseconds(of) | Value::Time(Time(of)) => {
             small_number(of).map_or_else(|| format!("{of:?}"), |small| small.to_string())
@@ -134,7 +134,7 @@ fn formatted(template: &str, values: &[Value]) -> Result<Value, NotRead> {
     if values.next().is_some() {
         return Err(NotRead::Stopped);
     }
-    Ok(Value::Text(made))
+    Ok(Value::Text(made.into()))
 }
 
 fn the_person(principal: &Principal) -> Result<Value, NotRead> {
@@ -174,7 +174,7 @@ fn meaning(function: &str, args: &[Value]) -> Result<Value, NotRead> {
         }
         ("member", [item, Value::Set(items)]) => Ok(truth(items.contains(item))),
         ("member", [item, Value::List(items)]) => Ok(truth(items.contains(item))),
-        ("empty_set", []) => Ok(Value::Set(BTreeSet::new())),
+        ("empty_set", []) => Ok(Value::Set(Default::default())),
         ("set_with", [Value::Set(items), item]) => {
             let mut more = items.clone();
             more.insert(item.clone());
@@ -208,7 +208,7 @@ fn meaning(function: &str, args: &[Value]) -> Result<Value, NotRead> {
             let place = usize::try_from(small(place)?).map_err(|_| NotRead::Stopped)?;
             items.get(place).cloned().ok_or(NotRead::Stopped)
         }
-        ("empty_map", []) => Ok(Value::Map(BTreeMap::new())),
+        ("empty_map", []) => Ok(Value::Map(Default::default())),
         ("put", [Value::Map(entries), key, value]) => {
             let mut more = entries.clone();
             more.insert(key.clone(), value.clone());
@@ -217,7 +217,7 @@ fn meaning(function: &str, args: &[Value]) -> Result<Value, NotRead> {
         ("keys", [Value::Map(entries)]) => Ok(Value::Set(entries.keys().cloned().collect())),
         ("has_key", [Value::Map(entries), key]) => Ok(truth(entries.contains_key(key))),
         ("get", [Value::Map(entries), key]) => entries.get(key).cloned().ok_or(NotRead::Stopped),
-        ("empty_record", []) => Ok(Value::Record(BTreeMap::new())),
+        ("empty_record", []) => Ok(Value::Record(Default::default())),
         ("with", [Value::Record(fields), Value::Text(field), value]) => {
             let mut changed = fields.clone();
             changed.insert(word_of(field)?, value.clone());
@@ -234,8 +234,8 @@ fn meaning(function: &str, args: &[Value]) -> Result<Value, NotRead> {
             variant: word_of(name)?,
             payload: Some(payload.clone().into()),
         }),
-        ("is_variant", [Value::Sum { variant, .. }, Value::Text(name)]) => Ok(truth(variant.as_str() == name)),
-        ("payload", [Value::Sum { variant, payload }, Value::Text(name)]) if variant.as_str() == name => {
+        ("is_variant", [Value::Sum { variant, .. }, Value::Text(name)]) => Ok(truth(variant.as_str() == name.as_str())),
+        ("payload", [Value::Sum { variant, payload }, Value::Text(name)]) if variant.as_str() == name.as_str() => {
             match payload {
                 Some(payload) => Ok(payload.as_ref().clone()),
                 None => Err(NotRead::Stopped),
@@ -254,11 +254,11 @@ fn meaning(function: &str, args: &[Value]) -> Result<Value, NotRead> {
         }),
         ("id_named", [Value::Text(record), Value::Text(id)]) => Ok(Value::Id {
             record: word_of(record)?,
-            id: OpaqueId::new(id.clone()),
+            id: OpaqueId::parse(id.as_str()).map_err(|_| NotRead::Stopped)?,
         }),
         ("person_of", [Value::Principal(principal)]) => the_person(principal),
         ("format", [Value::Text(template), Value::List(values)]) => formatted(template, values),
-        ("digest", [Value::Text(text)]) => Ok(Value::Text(sha256(text.as_bytes()).hex())),
+        ("digest", [Value::Text(text)]) => Ok(Value::Text(sha256(text.as_bytes()).hex().into())),
         ("calendar", [Value::Text(part), Value::Time(Time(moment))]) => calendar_part(part, moment),
         _ if SIGNATURE.iter().any(|(name, _, _)| *name == function) => Err(NotRead::Stopped),
         _ => Err(NotRead::NoAnswer),
@@ -434,7 +434,7 @@ impl<'a> Evaluator<'a> {
                     .strip_prefix(TEXT_PREFIX)
                     .or_else(|| name.strip_prefix(WORD_PREFIX))
                 {
-                    Value::Text(literal.to_string())
+                    Value::Text(literal.into())
                 } else if let Some(definition) = self.definitions.get(symbol).copied() {
                     self.run_over(&definition, args, below.child())?
                 } else {

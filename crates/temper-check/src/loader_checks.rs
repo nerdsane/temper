@@ -10,7 +10,7 @@
 //! holds those. Reads a reference makes at run time are the step's too: the types here say only that a
 //! guard or effect can't name a record type outside its action's entity group (S-READ-01).
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;

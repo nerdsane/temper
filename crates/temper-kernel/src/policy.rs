@@ -126,7 +126,7 @@ impl PolicyRequest {
             resource: RequestResource {
                 record: action.record.clone(),
                 id: one.record.clone(),
-                fields: fields.cloned().unwrap_or_default(),
+                fields: fields.unwrap_or_default(),
             },
             input: input.collect(),
         }

@@ -793,7 +793,7 @@ impl CommitRecord {
             None => out.push(0),
         }
         put_position(self.caused_by, &mut out);
-        put_effects(&self.asked_effects, &self.effect_journal, &mut out);
+        put_effects(&self.asked_effects, &self.effect_journal, &mut out)?;
         Ok(out)
     }
 
@@ -1674,11 +1674,11 @@ impl MoveMachine {
             EffectAsk::Next => {
                 let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
                 let work = log.effects.next_work(now, self.table.app());
-                Ok(Working {
+                Working {
                     epoch: txn.epoch(),
                     work,
                 }
-                .to_bytes())
+                .to_bytes()
             }
             EffectAsk::Begin { key, attempt, epoch } => {
                 self.begin_attempt(log, &key, (attempt, epoch), txn)?.to_bytes()
@@ -1875,7 +1875,7 @@ impl MoveMachine {
         let commit_time = log.commit_time(txn.now());
         log.effects.journal(&journal, seam_ms(&commit_time).unwrap_or(0));
         log.wake_due = log.effects.wake_at(self.table.app());
-        let key = CommitKey::Kernel(effect_step_key(&effect.asked.key, step, attempt));
+        let key = CommitKey::Kernel(effect_step_key(&effect.asked.key, step, attempt)?);
         let mut stored = Stored::at(key, commit_time, log.next_due());
         stored.effect_journal = journal;
         stored.caused_by = Some(effect.position);
@@ -1917,7 +1917,7 @@ impl MoveMachine {
             record: effect.asked.record.clone(),
             input,
             principal: effect.principal.clone(),
-            key: effect_key_text(&effect_step_key(&effect.asked.key, b'o', 0)),
+            key: effect_key_text(&effect_step_key(&effect.asked.key, b'o', 0)?),
             trace_context: effect.trace_context.clone(),
             platform_positions: Vec::new(),
         };
@@ -2093,8 +2093,8 @@ pub(crate) fn append_platform_move(
 const PLATFORM: &str = "platform";
 
 /// The platform principal, which a kernel commit and a verified platform credential both act as.
-pub(crate) fn platform_principal() -> Principal {
-    Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None)
+pub(crate) fn platform_principal() -> Result<Principal, InputError> {
+    Ok(Principal::verified(CallerKind::Platform, OpaqueId::parse(PLATFORM)?, None))
 }
 
 /// What a commit the kernel makes on its own asks for: no action of an app and no record, as the platform. Its
@@ -2104,7 +2104,7 @@ fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
         action: Name::parse(KERNEL_COMMIT_ACTION)?,
         record: OpaqueId::parse(PLATFORM)?,
         input: Vec::new(),
-        principal: platform_principal(),
+        principal: platform_principal()?,
         key: String::new(),
         trace_context,
         platform_positions: Vec::new(),
@@ -2136,12 +2136,20 @@ impl ActorMachine for MoveMachine {
         let Some(record) = self.table.app().records.first() else {
             return Ok(());
         };
-        let read = ReadRequest {
-            record: record.name.clone(),
-            id: OpaqueId::new(actor.map_or_else(String::new, |actor| String::from(actor.actor().as_str()))),
-            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+        let id = OpaqueId::parse(actor.map_or("", |actor| actor.actor().as_str()));
+        let read = match id {
+            Ok(id) => {
+                let principal = platform_principal().map_err(|_| StartFailure::RecoveryFailed)?;
+                let record = record.name.clone();
+                self.run_read(&ReadRequest { record, id, principal }, txn)
+            }
+            // An id no record can have is absent, once the log it is absent from has read.
+            Err(_) => LogSoFar::read(self.table.app(), txn).and_then(|log| {
+                let position = log.last_position();
+                ReadReply::Absent { position }.to_bytes()
+            }),
         };
-        self.read_at_start = match self.run_read(&read, txn) {
+        self.read_at_start = match read {
             Err(why) => read_that_did_not_answer(&why, txn)?,
             Ok(reply) => match read_outcome("", CallEnded::Replied(&reply)) {
                 ReadOutcome::Found { .. } => Ok(ReadAnswer::Found),

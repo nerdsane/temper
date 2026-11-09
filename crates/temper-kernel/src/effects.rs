@@ -165,7 +165,7 @@ impl EffectOutcome {
 }
 
 fn put_number(number: u64, out: &mut Vec<u8>) {
-    temper_ir::encoding::Canonical::encode(&number, out);
+    temper_ir::encoding::write_u64(number, out);
 }
 
 fn put_optional_number(number: Option<u64>, out: &mut Vec<u8>) {
@@ -193,20 +193,20 @@ fn read_attempt(reader: &mut Reader<'_>) -> Result<u32, InputError> {
 }
 
 /// Writes what a commit row holds of its effects.
-pub(crate) fn put_effects(asked: &[AskedEffect], journal: &[EffectEntry], out: &mut Vec<u8>) {
+pub(crate) fn put_effects(asked: &[AskedEffect], journal: &[EffectEntry], out: &mut Vec<u8>) -> Result<(), InputError> {
     put_count(asked.len(), out);
     for one in asked {
-        put_text(one.destination.as_str(), out);
-        put_text(&one.key, out);
+        put_text(one.destination.as_str(), out)?;
+        put_text(&one.key, out)?;
         out.push(u8::from(one.may_repeat));
-        put_text(one.record.as_str(), out);
+        put_text(one.record.as_str(), out)?;
     }
     put_count(journal.len(), out);
     for entry in journal {
         match entry {
             EffectEntry::Started { key, attempt, epoch } => {
                 out.push(b's');
-                put_text(key, out);
+                put_text(key, out)?;
                 put_number(u64::from(*attempt), out);
                 put_number(*epoch, out);
             }
@@ -217,7 +217,7 @@ pub(crate) fn put_effects(asked: &[AskedEffect], journal: &[EffectEntry], out: &
                 retry_at,
             } => {
                 out.push(b'e');
-                put_text(key, out);
+                put_text(key, out)?;
                 put_number(u64::from(*attempt), out);
                 out.push(end.tag());
                 put_optional_number(*retry_at, out);
@@ -229,18 +229,19 @@ pub(crate) fn put_effects(asked: &[AskedEffect], journal: &[EffectEntry], out: &
                 retry_at,
             } => {
                 out.push(b'q');
-                put_text(key, out);
+                put_text(key, out)?;
                 put_number(u64::from(*attempt), out);
                 out.push(u8::from(*done));
                 put_optional_number(*retry_at, out);
             }
             EffectEntry::Outcome { key, outcome } => {
                 out.push(b'o');
-                put_text(key, out);
+                put_text(key, out)?;
                 out.push(outcome.tag());
             }
         }
     }
+    Ok(())
 }
 
 /// Reads the form [`put_effects`] writes.
@@ -336,7 +337,7 @@ pub enum EffectAsk {
 fn put_input(input: &[(String, Value)], out: &mut Vec<u8>) -> Result<(), InputError> {
     put_count(input.len(), out);
     for (key, value) in input {
-        put_text(key, out);
+        put_text(key, out)?;
         write_value(value, out)?;
     }
     Ok(())
@@ -356,7 +357,7 @@ impl AttemptHeard {
         match self {
             Self::Answered(body) => {
                 out.push(b'a');
-                put_bytes(body, out);
+                put_bytes(body, out)?;
             }
             Self::Transient => out.push(b't'),
             Self::Unknown => out.push(b'u'),
@@ -392,7 +393,7 @@ impl EffectAsk {
             Self::Next => out.push(b'n'),
             Self::Begin { key, attempt, epoch } => {
                 out.push(b'b');
-                put_text(key, &mut out);
+                put_text(key, &mut out)?;
                 put_number(u64::from(*attempt), &mut out);
                 put_number(*epoch, &mut out);
             }
@@ -403,7 +404,7 @@ impl EffectAsk {
                 jitter,
             } => {
                 out.push(b'e');
-                put_text(key, &mut out);
+                put_text(key, &mut out)?;
                 put_number(u64::from(*attempt), &mut out);
                 heard.put(&mut out)?;
                 put_number(*jitter, &mut out);
@@ -415,7 +416,7 @@ impl EffectAsk {
                 jitter,
             } => {
                 out.push(b'c');
-                put_text(key, &mut out);
+                put_text(key, &mut out)?;
                 put_number(u64::from(*attempt), &mut out);
                 put_number(*epoch, &mut out);
                 put_number(*jitter, &mut out);
@@ -427,12 +428,12 @@ impl EffectAsk {
                 jitter,
             } => {
                 out.push(b'q');
-                put_text(key, &mut out);
+                put_text(key, &mut out)?;
                 put_number(u64::from(*attempt), &mut out);
                 match done {
                     Some(body) => {
                         out.push(1);
-                        put_bytes(body, &mut out);
+                        put_bytes(body, &mut out)?;
                     }
                     None => out.push(0),
                 }
@@ -516,7 +517,7 @@ pub struct Working {
 }
 
 impl Working {
-    pub fn to_bytes(&self) -> Vec<u8> {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
         put_number(self.epoch, &mut out);
         match &self.work {
@@ -524,12 +525,12 @@ impl Working {
             EffectWork::Later => out.push(b'l'),
             EffectWork::Begin { key, attempt } => {
                 out.push(b'b');
-                put_text(key, &mut out);
+                put_text(key, &mut out)?;
                 put_number(u64::from(*attempt), &mut out);
             }
             EffectWork::Close { key, attempt } => {
                 out.push(b'c');
-                put_text(key, &mut out);
+                put_text(key, &mut out)?;
                 put_number(u64::from(*attempt), &mut out);
             }
             EffectWork::Query {
@@ -540,14 +541,14 @@ impl Working {
                 deadline,
             } => {
                 out.push(b'q');
-                put_text(key, &mut out);
+                put_text(key, &mut out)?;
                 put_number(u64::from(*attempt), &mut out);
-                put_text(destination.as_str(), &mut out);
-                put_text(path, &mut out);
+                put_text(destination.as_str(), &mut out)?;
+                put_text(path, &mut out)?;
                 put_number(deadline.0, &mut out);
             }
         }
-        out
+        Ok(out)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
@@ -608,12 +609,12 @@ impl GoAhead {
                 deadline,
             } => {
                 out.push(b's');
-                put_text(destination.as_str(), &mut out);
+                put_text(destination.as_str(), &mut out)?;
                 write_value(request, &mut out)?;
                 match refused_path {
                     Some(path) => {
                         out.push(1);
-                        put_text(path.as_str(), &mut out);
+                        put_text(path.as_str(), &mut out)?;
                     }
                     None => out.push(0),
                 }
@@ -737,7 +738,7 @@ impl WaitingEffect {
                     key,
                     attempt,
                     destination: self.asked.destination.clone(),
-                    path: query.path.clone(),
+                    path: String::from(query.path.as_str()),
                     deadline,
                 };
             }
@@ -898,11 +899,11 @@ pub(crate) fn effect_key_text(key: &[u8]) -> String {
 
 /// The key of one journaling step of an effect: its key and which step, so each is a commit of its own and a repeat
 /// of a step is known by what it finds in the log, and no two share a dedup entry.
-pub(crate) fn effect_step_key(key: &str, step: u8, attempt: u32) -> Vec<u8> {
+pub(crate) fn effect_step_key(key: &str, step: u8, attempt: u32) -> Result<Vec<u8>, InputError> {
     let mut fed = alloc::vec![b'e', step];
-    put_text(key, &mut fed);
+    put_text(key, &mut fed)?;
     put_number(u64::from(attempt), &mut fed);
-    sha256(&fed).0.to_vec()
+    Ok(sha256(&fed).0.to_vec())
 }
 
 /// What this body says of this move's input, or nothing if it does not decode into it: each key its schema takes from
