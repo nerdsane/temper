@@ -87,9 +87,9 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
     }
 }
 
-/// What the basis says of the seeds for a bundle with modules.
-const SEEDS_NOT_RUN_ON_MODULES: &str =
-    "seeds: not run, since a module's run on the simulator needs its answers and the seed set gives none yet";
+/// What the basis says of the seeds for a bundle with modules, which is admitted with them named as not run until module
+/// answers reach the seed program (Sesh, decision 151: "A yes"). A bundle without modules gets no such allowance.
+pub const SEEDS_NOT_RUN_ON_MODULES: &str = "seed checks not run: this app has modules";
 
 /// The last step: the vacuity checks, then the seeds if the seed program was named. A step that refuses stops there.
 fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>) -> LastStep {
@@ -108,8 +108,8 @@ fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>) -> LastStep {
             ..LastStep::not_run()
         };
     };
-    // A module's run on the simulator needs its answers, which the seed set does not give yet, so a bundle with modules
-    // has its seeds named as not run, and its verdict says so.
+    // A module's run on the simulator needs its answers, which the seed program does not get yet, so a bundle with
+    // modules has its seed checks named as not run, and its verdict says so (decision 151).
     if !app.module_contracts.is_empty() {
         bounds.push(SEEDS_NOT_RUN_ON_MODULES.to_string());
         return LastStep {

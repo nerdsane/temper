@@ -1102,10 +1102,15 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
     for (wrong, why) in [
         (VACUITY_NOT_RUN, "a record naming the vacuity and seed checks as not run"),
         (STEP_NOT_RUN_BUT_VACUITY, "a record naming another step as not run"),
+        (NO_MODULES_SEEDS_NOT_RUN, "a module-free record naming its seed checks as not run for modules it has not got"),
+        (MODULES_NO_REASON, "a record with modules naming its seed checks as not run with no reason"),
     ] {
         if admitting_record_is_right(wrong).is_none() {
             return Err(format!("this check passes {why}, so it reads nothing"));
         }
+    }
+    if let Some(why) = admitting_record_is_right(MODULES_SEEDS_NOT_RUN) {
+        return Err(format!("this check refuses a record with modules that decision 151 admits: it {why}"));
     }
     if run.succeeded
         && let Some(why) = admitting_record_is_right(&record)
@@ -1128,10 +1133,24 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
 /// Two records an admitting run must not write, for this check to try itself on.
 const VACUITY_NOT_RUN: &str = "step-not-run the vacuity and seed checks\n";
 const STEP_NOT_RUN_BUT_VACUITY: &str = "step-not-run the evolution check against stored records\n";
+/// The basis line of a bundle with modules admitted with its seed checks not run, as admission's gate writes it.
+const SEEDS_NOT_RUN_ON_MODULES: &str = "bound seed checks not run: this app has modules";
+/// A record with modules that may be admitted so, and two without modules that may not, though they say the same.
+const MODULES_SEEDS_NOT_RUN: &str = "module doubles 00\nbound seed checks not run: this app has modules\nstep-not-run the vacuity and seed checks\n";
+const NO_MODULES_SEEDS_NOT_RUN: &str = "bound seed checks not run: this app has modules\nstep-not-run the vacuity and seed checks\n";
+const MODULES_NO_REASON: &str = "module doubles 00\nstep-not-run the vacuity and seed checks\n";
 
 /// What is wrong with the record of a run that admitted a bundle, if anything: it names a step not run.
+/// The one step a bundle with modules may be admitted without, and what its basis says of it then (Sesh, decision 151: "A
+/// yes"): its seed checks, until module answers reach the seed program. A bundle without modules has no such allowance.
 fn admitting_record_is_right(record: &str) -> Option<String> {
-    let not_run: Vec<&str> = record.lines().filter(|line| line.starts_with("step-not-run ")).collect();
+    let has_modules = record.lines().any(|line| line.starts_with("module "));
+    let says_why = record.lines().any(|line| line == SEEDS_NOT_RUN_ON_MODULES);
+    let not_run: Vec<&str> = record
+        .lines()
+        .filter(|line| line.starts_with("step-not-run "))
+        .filter(|line| !(has_modules && says_why && *line == VACUITY_NOT_RUN.trim_end()))
+        .collect();
     if !not_run.is_empty() {
         return Some(format!("names a step not run ({})", not_run.join("; ")));
     }
