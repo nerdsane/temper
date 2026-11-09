@@ -1,0 +1,51 @@
+==== shop-no-rules
+fill exit 0 in 4.63s; read: moves=35 moves_with_modules=0 rules=0
+admission: admitted 9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575: st6/shop-no-rules/9572e0c97064b78b960062e6ca1c316ee3362a92142aaf20f035bfec4ac42575/1-1-6-0-3.verdict
+admission exit 0 in 10.60s
+==== shop
+fill exit 0 in 3.40s; read: moves=35 moves_with_modules=0 rules=6
+admission: refused bfa238a1dc819e56525c6a507deca81abff6d23d15f4de5164485ef8c5a97e71: a verdict for every rule: rejected never_owes_below_zero stock_never_below_zero bench_is_never_overfull labour_never_below_zero amount_never_below_zero money_across_jobs_and_invoices: st6/shop/bfa238a1dc819e56525c6a507deca81abff6d23d15f4de5164485ef8c5a97e71/1-1-6-0-3.verdict
+admission exit 1 in 33.42s
+refused-at a verdict for every rule: rejected never_owes_below_zero stock_never_below_zero bench_is_never_overfull labour_never_below_zero amount_never_below_zero money_across_jobs_and_invoices
+rule never_owes_below_zero rejected-not-yet-proven
+rule stock_never_below_zero rejected-not-yet-proven
+rule bench_is_never_overfull rejected-not-yet-proven
+rule labour_never_below_zero rejected-not-yet-proven
+rule amount_never_below_zero rejected-not-yet-proven
+rule money_across_jobs_and_invoices rejected-needs-coordination
+bound never_owes_below_zero explored to depth 2: 596 states, 15000 moves tried; cvc5 0 z3 0 checker 0; ran out of states per rule
+bound stock_never_below_zero explored to depth 1: 135 states, 15000 moves tried; cvc5 0 z3 0 checker 0; ran out of states per rule
+bound bench_is_never_overfull explored to depth 1: 135 states, 15000 moves tried; cvc5 0 z3 0 checker 0; ran out of states per rule
+bound labour_never_below_zero explored to depth 1: 135 states, 15000 moves tried; cvc5 0 z3 0 checker 0; ran out of states per rule
+bound amount_never_below_zero explored to depth 1: 75 states, 15000 moves tried; cvc5 0 z3 0 checker 0; ran out of states per rule
+bound money_across_jobs_and_invoices explored to depth 1: 401 states, 15000 moves tried; cvc5 0 z3 0 checker 0; ran out of states per rule
+==== coord
+fill exit 0 in 0.23s; read: moves=5 moves_with_modules=0 rules=3
+admission: refused f16ce5430d1ade25bbcade1da93739caf7260165890ed7782d9868a131ce9d3b: a verdict for every rule: rejected holds_by_each_alone needs_them_to_agree no_two_tills_share_a_sku: st6/coord/f16ce5430d1ade25bbcade1da93739caf7260165890ed7782d9868a131ce9d3b/1-1-6-0-3.verdict
+admission exit 1 in 3.81s
+refused-at a verdict for every rule: rejected holds_by_each_alone needs_them_to_agree no_two_tills_share_a_sku
+rule holds_by_each_alone rejected-needs-coordination
+rule needs_them_to_agree rejected-false
+rule no_two_tills_share_a_sku rejected-false
+bound holds_by_each_alone explored to depth 8: 879 states, 15000 moves tried; cvc5 0 z3 0 checker 0; ran out of states per rule
+bound needs_them_to_agree explored to depth 3: 29 states, 198 moves tried; cvc5 0 z3 0 checker 0; ran out of nothing
+bound no_two_tills_share_a_sku explored to depth 2: 7 states, 42 moves tried; cvc5 0 z3 0 checker 0; ran out of nothing
+bound needs_them_to_agree: false, on this run: [Request { action: Name("open_till"), record: OpaqueId(s0, 2), input: {Name("sku"): Text(fresh)} }, Request { action: Name("shut"), record: OpaqueId(s0, 2), input: {} }, Request { action: Name("fill"), record: OpaqueId(s2, 2), input: {} }]
+bound no_two_tills_share_a_sku: false, on this run: [Request { action: Name("open_till"), record: OpaqueId(s0, 2), input: {Name("sku"): Text(fresh)} }, Request { action: Name("open_till"), record: OpaqueId(s1, 2), input: {Name("sku"): Text(fresh)} }]
+==== module
+fill exit 0 in 0.24s; read: 
+admission: refused 1c8d47a0a2830eec568947c3a2126727778a88e62cbb95cd5a3537e47adfb0c6: parse and type-check into canonical IR: ModuleMissing { hash: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }: st6/module/1c8d47a0a2830eec568947c3a2126727778a88e62cbb95cd5a3537e47adfb0c6/1-1-6-0-3.verdict
+admission exit 1 in 6.00s
+refused-at parse and type-check into canonical IR: ModuleMissing { hash: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }
+==== c-three
+fill exit 0 in 1.20s; read: moves=15 moves_with_modules=0 rules=3
+admission: refused c8c004e6ebba26a673bad30954c7ca85b2074f017004e5713f84744abba9aee0: a verdict for every rule: rejected never_owes_below_zero stock_never_below_zero: st6/c-three/c8c004e6ebba26a673bad30954c7ca85b2074f017004e5713f84744abba9aee0/1-1-6-0-3.verdict
+admission exit 1 in 22.87s
+refused-at a verdict for every rule: rejected never_owes_below_zero stock_never_below_zero
+rule never_owes_below_zero rejected-not-yet-proven
+rule stock_never_below_zero rejected-not-yet-proven
+rule bench_is_never_overfull proven
+bound never_owes_below_zero explored to depth 5: 707 states, 15000 moves tried; cvc5 0 z3 0 checker 0; ran out of states per rule
+bound stock_never_below_zero explored to depth 3: 1147 states, 15000 moves tried; cvc5 0 z3 0 checker 0; ran out of states per rule
+bound bench_is_never_overfull explored to depth 11: 153 states, 1836 moves tried; cvc5 8098 z3 9650 checker 301; ran out of nothing
+ 18:21:14 up 22:20,  0 user,  load average: 150.59, 147.80, 128.37

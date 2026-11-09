@@ -14,7 +14,7 @@ use crate::Ending;
 use temper_check::loader_checks::{Ceilings, Problem, check_app};
 use temper_ir::kinds::App;
 use temper_ir::kinds::door::{
-    Door, KeyHandle, KeyPlace, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Route, Verifier,
+    Door, KeyHandle, KeyPlace, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Route, Verifier, VerifierKind,
 };
 use temper_ir::limits::Milliseconds;
 use temper_kernel::caller::CallerDoor;
@@ -55,13 +55,13 @@ fn with_route_at(path: &str) -> App {
     app.doors = vec![
         Door::KeyHandle(KeyHandle {
             name: name("hook_key"),
-            place: KeyPlace::Header("X-Key".to_owned()),
+            place: KeyPlace::Header("X-Key".into()),
         }),
         Door::Route(Route {
             name: name("hook"),
-            path: path.to_owned(),
+            path: path.into(),
             verifier: Verifier {
-                name: name("hmac_sha256"),
+                kind: VerifierKind::RequestSignature,
                 key: name("hook_key"),
             },
             action: name("Write"),

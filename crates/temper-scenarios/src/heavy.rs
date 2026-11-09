@@ -35,6 +35,10 @@ const LOOK: &str = "Look";
 /// What the harness says once a host has delivered a timer of a scenario's choosing.
 const A_CHOSEN_DELIVERY: &str = "a host delivered a timer of its own choosing";
 
+/// The bucket a heavy run has, in times its usual ceiling: about 120 requests a simulated second (DST findings 50). Past
+/// this the nodes stop no more, and it is still far under what a real bucket serves.
+pub const BUCKET_CEILING: u64 = 4;
+
 /// One seed's run, from the first ask to the last look at what it left.
 pub struct RunShape {
     pub options: Options,
@@ -51,6 +55,8 @@ pub struct Besides<M: MakesMachine, A, R> {
     pub between_rounds: BetweenRounds<M, A, R>,
     /// How long time passes with nothing asking, once the faults are over and the clients have settled.
     pub watch_ms: u64,
+    /// A look runs at most this many seeds, for as long as it has not seen enough.
+    pub most_seeds: u64,
 }
 
 /// What a scenario does between two rounds, drawing from a stream of its own.
@@ -62,6 +68,7 @@ impl<M: MakesMachine, A, R> Besides<M, A, R> {
             rounds: 1,
             between_rounds: |_, _, _| Ok(()),
             watch_ms: 0,
+            most_seeds: MOST_SEEDS,
         }
     }
 }
@@ -751,7 +758,7 @@ where
 {
     let mut shown = Shown::default();
     let mut hashes = vec![];
-    for one in seed..seed.saturating_add(MOST_SEEDS) {
+    for one in seed..seed.saturating_add(besides.most_seeds) {
         match one_seed::<M, A, R>(one, run(), besides, last_look, &mut shown) {
             Ok(hash) => hashes.push(hash),
             Err(mut failed) => {

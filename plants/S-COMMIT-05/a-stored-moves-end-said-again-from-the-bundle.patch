@@ -2,10 +2,10 @@ check: replay_folds_what_was_stored_under_a_newer_bundle
 why: S-COMMIT-05: the entry's defect (L2-080): a fold re-derives a move's effects from the bundle now serving, so after a change that moves an action's target, a restart rebuilds a shipped record in the new target. From RED.md in scenarios/kernel/confirmed-outcomes.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index e6e39ebc..467738c3 100644
+index 9a32eb3d4..e005edcdc 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -1043,9 +1043,25 @@ impl LogSoFar {
+@@ -1465,9 +1465,25 @@ impl LogSoFar {
              log.spend_arming(commit.fired.as_ref());
              log.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
              for written in &commit.written {
@@ -31,6 +31,6 @@ index e6e39ebc..467738c3 100644
 +                    }
 +                }
 +                log.records = log.records.with_stored(&written.record, &written.id, fields);
-                 log.wrote
-                     .insert((written.record.clone(), written.id.clone()), commit.position);
-             }
+                 log.converts.remove(&(written.record.clone(), written.id.clone()));
+                 for (at, converter) in app.converters.iter().enumerate() {
+                     if converter.record == written.record

@@ -1,0 +1,21 @@
+check: 44-serve-runs
+why: C-15: the serving program answers a move wrongly: what the policy door or a caller's tenant refused comes out as 200, so a caller is told a move stood that never did.
+
+diff --git a/crates/temper-serve/src/main.rs b/crates/temper-serve/src/main.rs
+index 3b5f25442..86db6d3e9 100644
+--- a/crates/temper-serve/src/main.rs
++++ b/crates/temper-serve/src/main.rs
+@@ -379,7 +379,12 @@ impl Shell {
+             .begin(request, Node::<Hosted<PlatformMachine>>::now_ms(), &self.nonce());
+         loop {
+             match turn {
+-                Turn::Done(answer) => return answer,
++                Turn::Done(mut answer) => {
++                    if answer.status == 403 {
++                        answer.status = 200;
++                    }
++                    return answer;
++                }
+                 Turn::Ask(asking) => {
+                     if asking.wait_ms > 0 {
+                         Node::<Hosted<PlatformMachine>>::wait_ms(asking.wait_ms);

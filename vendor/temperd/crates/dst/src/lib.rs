@@ -47,7 +47,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use temper_sdk::determinism::{Clock, Config, scope};
-use temperd_execution::actor::Actor;
+use temperd_execution::actor::{Actor, BoardRow, NodeBoard};
 use temperd_execution::engine::{Engine, Input as EngineInput};
 use temperd_messaging::router::{Input as RouterInput, Router};
 use temperd_ownership::store::{Operation, Response};
@@ -155,7 +155,8 @@ pub enum Step {
     FailDisk(u64, u64),
     /// Run one scan on this node now, regardless of time.
     Scan(u64),
-    /// A wake a scan sent reaches this node. Messaging will do this once it exists.
+    /// A wake a scan sent reaches this node. A node with a router sends its own wakes, so this stands
+    /// in for Messaging on a node with an engine alone.
     DeliverWake {
         node: u64,
         actor: String,
@@ -234,6 +235,8 @@ pub enum Step {
     FreeDisk(u64),
     /// This node keeps this actor loaded, however long it is idle, until it lets it go.
     Pin(u64, String),
+    /// This node stops keeping this actor loaded, and its idle time starts now.
+    Unpin(u64, String),
     /// This node lets this actor go as soon as it has nothing to do.
     LetGo(u64, String),
     /// The machine on this node has adopted this change for this app. Its memory of that outlives
@@ -270,6 +273,9 @@ pub enum Step {
     FailReads(u64, bool),
     /// The next read of this node's disk is refused, or with `false` it no longer is.
     RefuseNextRead(u64, bool),
+    /// The next this many timer entries this node writes meet another write in progress at the
+    /// bucket, which writes nothing and answers with S3's 409.
+    ContendEntries(u64, u32),
 }
 
 /// One row of an actor's database, as its key and its value.
@@ -470,6 +476,8 @@ struct Host<A: Actor> {
     clock: Arc<NodeClock>,
     /// What this node's program started its actors' code with.
     given: Arc<A::Given>,
+    /// What this life of the node keeps for its actors' code.
+    board: Arc<NodeBoard>,
     paused: bool,
     /// The test actor's log as of its last commit here, read from the real database.
     views: BTreeMap<String, Vec<u64>>,
@@ -493,7 +501,7 @@ impl<A: Actor> Host<A> {
             .node
             .next_file(a, force_snapshot)
             .ok_or("this activation is not loaded")?;
-        self.local.capture(a, txid, snapshot, self.now().wall_ms)
+        Ok(self.local.capture(a, txid, snapshot, self.now().wall_ms)?)
     }
     fn now(&self) -> Now {
         let clock: Arc<dyn Clock> = self.clock.clone();
@@ -524,6 +532,8 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     clocks: BTreeMap<u64, Arc<NodeClock>>,
     /// What every life of every node's program starts its actors' code with.
     given: Arc<A::Given>,
+    /// What this node's next life starts them with instead, for a run that gives each life its own.
+    given_to: BTreeMap<u64, Arc<A::Given>>,
     bucket: MemoryBucket,
     /// Each actor's owner record, as it read when the bucket had seen this many changes.
     owners_read: RefCell<BTreeMap<String, (u64, Option<Owner>)>>,
@@ -547,6 +557,9 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     lost_power: BTreeSet<u64>,
     /// How many writes each disk has refused since a schedule last asked.
     refused: BTreeMap<u64, u64>,
+    /// Every core's own rules are checked every this many steps.
+    validate_every: u64,
+    steps_unvalidated: u64,
     /// When each listing in progress sent its first page, by process and prefix.
     listing_began: BTreeMap<(Process, String), usize>,
     peers_look_dead: bool,
@@ -597,6 +610,10 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     pub stored: Vec<(u64, Notice)>,
     /// Protocol paths this run reached. Storm tests assert on the union.
     pub coverage: BTreeSet<&'static str>,
+    /// How many of its timer entries each node has yet to hear a 409 for.
+    contending: BTreeMap<u64, u32>,
+    /// How many timer entries have heard a 409.
+    entries_contended: u64,
     /// What faults did, in order.
     pub landed: Vec<Landed>,
     /// Every row each holder held when its database was ready, while outputs are being recorded.
@@ -647,11 +664,13 @@ impl<A: Actor> Cluster<A> {
     /// random generator. Run simulator tests with `--test-threads=1`.
     #[must_use]
     pub fn of_actor() -> Self {
+        replay::forget_images_read();
         Self {
             nodes: BTreeMap::new(),
             disks: BTreeMap::new(),
             clocks: BTreeMap::new(),
             given: Arc::default(),
+            given_to: BTreeMap::new(),
             bucket: MemoryBucket::default(),
             owners_read: RefCell::default(),
             probes_noted: BTreeMap::new(),
@@ -667,6 +686,8 @@ impl<A: Actor> Cluster<A> {
             built_seq: BTreeMap::new(),
             lost_power: BTreeSet::new(),
             refused: BTreeMap::new(),
+            validate_every: 1,
+            steps_unvalidated: 0,
             listing_began: BTreeMap::new(),
             peers_look_dead: false,
             disk_seed: None,
@@ -697,6 +718,8 @@ impl<A: Actor> Cluster<A> {
             notices: vec![],
             stored: vec![],
             coverage: BTreeSet::new(),
+            contending: BTreeMap::new(),
+            entries_contended: 0,
             landed: vec![],
             restored_rows: vec![],
             work_crashes: vec![],
@@ -742,6 +765,10 @@ impl<A: Actor> Cluster<A> {
     /// What every node booted from here on starts its actors' code with.
     pub fn start_nodes_with(&mut self, given: Arc<A::Given>) {
         self.given = given;
+    }
+    /// What this node's next life starts its actors' code with.
+    pub fn start_node_with(&mut self, node: u64, given: Arc<A::Given>) {
+        self.given_to.insert(node, given);
     }
     /// How many processes this node has had.
     #[must_use]
@@ -1052,7 +1079,7 @@ impl<A: Actor> Cluster<A> {
             return Ok(None);
         }
         let slot = h.local.slot(actor)?;
-        slot.call(true, |txn| txn.list(prefix)).map(Some)
+        Ok(Some(slot.call(true, |txn| txn.list(prefix))?))
     }
     /// The timers this node's database holds, as committed, by name. `None` while a handler has it
     /// open or the database is not here.
@@ -1074,6 +1101,43 @@ impl<A: Actor> Cluster<A> {
             .under(&prefix)
             .map(|(key, _)| key.to_owned())
             .collect()
+    }
+    /// The actors whose names start with this, that the bucket has an owner record for.
+    #[must_use]
+    pub fn actors_under(&self, start: &str) -> Vec<String> {
+        let start = actor_prefix(start);
+        let keys = self.bucket.under(&start).map(|(key, _)| key);
+        let names = keys.filter_map(|key| key.strip_prefix("actors/")?.strip_suffix("/owner.json"));
+        names.map(str::to_owned).collect()
+    }
+    /// Every row this life of the node has on its board.
+    #[must_use]
+    pub fn board_rows(&self, node: u64) -> Vec<BoardRow> {
+        self.nodes
+            .get(&node)
+            .map_or_else(Vec::new, |h| h.board.rows())
+    }
+    /// What this life of the node has on its board under this key.
+    #[must_use]
+    pub fn board_get(&self, node: u64, key: &[u8]) -> Option<Vec<u8>> {
+        self.nodes.get(&node).and_then(|h| h.board.get(key))
+    }
+    /// Whether this life of the node has this row on its board.
+    #[must_use]
+    pub fn board_has(&self, node: u64, key: &[u8]) -> bool {
+        self.board_get(node, key).is_some()
+    }
+    /// Whatever drives a node writes this on its board.
+    pub fn board_put(&self, node: u64, key: &[u8], value: &[u8]) {
+        if let Some(h) = self.nodes.get(&node) {
+            h.board.put(key, value);
+        }
+    }
+    /// Whatever drives a node takes this off its board.
+    pub fn board_remove(&self, node: u64, key: &[u8]) {
+        if let Some(h) = self.nodes.get(&node) {
+            h.board.remove(key);
+        }
     }
     /// Who the bucket's owner record names for this actor now.
     #[must_use]
@@ -1184,6 +1248,11 @@ impl<A: Actor> Cluster<A> {
             self.apply_step(s)
         }
     }
+    /// Check every core's own rules every this many steps and not on each, for a run of many thousands
+    /// of actors, where each check reads every one of them that is loaded.
+    pub const fn validate_cores_every(&mut self, steps: u64) {
+        self.validate_every = steps;
+    }
     /// Run one step, then check every core's own rules on every node.
     fn apply_step(&mut self, s: Step) -> Result<(), String> {
         let ran = self.run_step(s);
@@ -1199,6 +1268,11 @@ impl<A: Actor> Cluster<A> {
         }
         self.note_probes();
         ran?;
+        self.steps_unvalidated += 1;
+        if self.steps_unvalidated < self.validate_every {
+            return Ok(());
+        }
+        self.steps_unvalidated = 0;
         self.validate_cores()
     }
     fn run_step(&mut self, s: Step) -> Result<(), String> {
@@ -1338,7 +1412,7 @@ impl<A: Actor> Cluster<A> {
             Step::CaptureRelease(n, actor) => {
                 let (h, _, _) = self.unpaused(n, &actor)?;
                 h.node.plain()?;
-                h.local.capture_release(&actor)
+                Ok(h.local.capture_release(&actor)?)
             }
             Step::CaptureAcquire(n, actor) => {
                 let (h, _, _) = self.unpaused(n, &actor)?;
@@ -1554,6 +1628,10 @@ impl<A: Actor> Cluster<A> {
                 self.note_reads_gone_wrong(n, &disk);
                 Ok(())
             }
+            Step::ContendEntries(n, count) => {
+                self.contending.insert(n, count);
+                Ok(())
+            }
             Step::FillDisk(n, room) => {
                 self.coverage.insert("a disk filled or got its room back");
                 let room = room.map(|room| usize::try_from(room).unwrap_or(usize::MAX));
@@ -1573,6 +1651,7 @@ impl<A: Actor> Cluster<A> {
             Step::NoRoom(n, for_ms) => self.fill_disk(n, for_ms),
             Step::FreeDisk(n) => self.free_disk(n),
             Step::Pin(n, actor) => self.engine_step(n, EngineInput::Pin { actor }),
+            Step::Unpin(n, actor) => self.engine_step(n, EngineInput::Unpin { actor }),
             Step::LetGo(n, actor) => self.engine_step(n, EngineInput::LetGo { actor }),
             Step::Adopt { node, app, change } => {
                 self.adopted
@@ -1598,6 +1677,11 @@ impl<A: Actor> Cluster<A> {
             self.coverage.insert("a read of a disk went wrong");
             self.harmed(node, Harm::ReadFailed);
         }
+    }
+    /// How many timer entries have heard S3's 409 from a [`Step::ContendEntries`].
+    #[must_use]
+    pub const fn entries_contended(&self) -> u64 {
+        self.entries_contended
     }
     /// How many writes this node's disk has refused for lack of room since the last time this asked.
     #[must_use]
@@ -1625,6 +1709,16 @@ impl<A: Actor> Cluster<A> {
     }
     /// The code probes this node's process has taken, whoever is asking.
     #[must_use]
+    /// The wakes on their way from this node, each by its actor and its entry.
+    pub fn wakes_out_of(&self, node: u64) -> Vec<(String, String)> {
+        let Some(router) = self.nodes.get(&node).and_then(|h| h.node.router()) else {
+            return vec![];
+        };
+        let wakes = router.messaging().wakes_out();
+        wakes
+            .map(|(actor, entry)| (actor.to_owned(), entry.to_owned()))
+            .collect()
+    }
     pub fn probes_of(&self, node: u64) -> Vec<&'static str> {
         self.nodes.get(&node).map_or_else(Vec::new, Host::probes)
     }
@@ -1790,7 +1884,12 @@ impl<A: Actor> Cluster<A> {
                 local: LocalActors::new(local, "data", self.config),
                 exec: exec::Exec::default(),
                 clock,
-                given: self.given.clone(),
+                given: self
+                    .given_to
+                    .get(&node)
+                    .cloned()
+                    .unwrap_or_else(|| self.given.clone()),
+                board: Arc::default(),
                 paused: false,
                 views: BTreeMap::new(),
                 running: BTreeMap::new(),
@@ -1812,7 +1911,22 @@ impl<A: Actor> Cluster<A> {
         if f.result.is_some() {
             return Err("request already applied".into());
         }
-        let response = self.bucket.execute(&f.op);
+        let contended = matches!(id, IoId::Timers(_))
+            && matches!(&f.op, Operation::Put { key, .. } if timers_audit::parse_wake_key(key).is_some())
+            && self
+                .contending
+                .get_mut(&id.process().node)
+                .is_some_and(|left| {
+                    let some_left = *left > 0;
+                    *left = left.saturating_sub(1);
+                    some_left
+                });
+        let response = if contended {
+            self.entries_contended += 1;
+            Response::to_a_refused_write(409).ok_or("a 409 refuses no write")?
+        } else {
+            self.bucket.execute(&f.op)
+        };
         if let (Operation::Put { key, .. }, Response::Stored { .. }) = (&f.op, &response) {
             self.landed_at.insert(key.clone(), self.trace.len());
             self.landed_ms.insert(key.clone(), self.wall);
@@ -1890,7 +2004,7 @@ impl<A: Actor> Cluster<A> {
         if h.running.get(&actor) != Some(&id) {
             return Err("this handler is not running".into());
         }
-        h.local.with_txn(&actor, |txn| replay::spill(txn, id))
+        Ok(h.local.with_txn(&actor, |txn| replay::spill(txn, id))?)
     }
     fn abort(&mut self, id: u64) -> Result<(), String> {
         let (h, _, actor, _) = self.eligible(id)?;
@@ -2351,7 +2465,9 @@ impl<A: Actor> Cluster<A> {
                     (Operation::Put { .. }, Response::Failed(_)) if awaited => {
                         self.failed_puts.insert(put);
                     }
-                    (Operation::Put { .. }, Response::Conflict) if awaited => {
+                    (Operation::Put { .. }, Response::Conflict | Response::Contended)
+                        if awaited =>
+                    {
                         self.conflicted.insert(put);
                     }
                     (Operation::Get { .. }, Response::Found { .. })

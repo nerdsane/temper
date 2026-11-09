@@ -1,10 +1,16 @@
 //! What an actor's author writes against.
 //!
 //! Bytes go in and bytes come out. The typed `Handler<M>` API goes on top of this later.
-use crate::{Firing, MessageId, Outgoing, TimerChange};
-use std::{future::Future, sync::Arc};
+use crate::{FirePace, Firing, MessageId, Outgoing, TimerChange};
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    task::Waker,
+};
 use temperd_storage::{
     db::{Page, Txn},
+    failure::{Failure, FailureKind},
     local::Slot,
 };
 
@@ -24,27 +30,43 @@ pub trait Actor: Send + Sized + 'static {
     fn said_at_start(&self) -> Vec<u8> {
         Vec::new()
     }
+    /// How this node keeps this actor's overdue timers to a pace, asked once `activate` has made
+    /// the instance. None runs each as soon as it can.
+    fn fire_pace(&self) -> Option<FirePace> {
+        None
+    }
     /// Handle one message. The changes made through `ctx` and the messages sent through it
     /// take effect together, and only if this returns `Ok`.
     fn handle(
         &mut self,
+        given: &Self::Given,
         message: Vec<u8>,
         ctx: &mut Ctx,
     ) -> impl Future<Output = Result<Vec<u8>>> + Send;
     /// Run a due timer. An error rolls its changes back and spends a retry. The timer runs at
     /// least once, so it may run again after a crash.
-    fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> impl Future<Output = Result> + Send {
+    fn on_timer(
+        &mut self,
+        given: &Self::Given,
+        ctx: &mut Ctx,
+        timer: Timer,
+    ) -> impl Future<Output = Result> + Send {
         async move {
-            let _ = (ctx, timer);
+            let _ = (given, ctx, timer);
             Err("this actor has no timer handler".to_owned())
         }
     }
     /// A timer has spent its retries, and this is the actor's word of it, at least once. A row under
     /// `GAVE_UP_PREFIX` names the timer until the actor calls [`Ctx::forget_give_up`]. An error rolls
     /// its changes back, and this runs again after the backoff, since nothing has ended the timer yet.
-    fn on_give_up(&mut self, ctx: &mut Ctx, timer: Timer) -> impl Future<Output = Result> + Send {
+    fn on_give_up(
+        &mut self,
+        given: &Self::Given,
+        ctx: &mut Ctx,
+        timer: Timer,
+    ) -> impl Future<Output = Result> + Send {
         async move {
-            let _ = (ctx, timer);
+            let _ = (given, ctx, timer);
             Ok(())
         }
     }
@@ -58,6 +80,57 @@ pub struct Timer {
     /// How many times this timer has failed so far.
     pub attempt: u32,
     pub payload: Vec<u8>,
+}
+
+/// One row of a [`NodeBoard`].
+pub type BoardRow = (Vec<u8>, Vec<u8>);
+
+/// What one life of a node keeps for the code of its actors, and for whatever drives that node. It is
+/// outside every transaction and dies with the process, so nothing on it is durable, and each boot
+/// starts with an empty one. The runtime holds it and never reads it.
+#[derive(Debug, Default)]
+pub struct NodeBoard {
+    held: Mutex<BoardHeld>,
+}
+
+#[derive(Debug, Default)]
+struct BoardHeld {
+    rows: BTreeMap<Vec<u8>, Vec<u8>>,
+    waiting: Vec<Waker>,
+}
+
+impl NodeBoard {
+    fn held(&self) -> MutexGuard<'_, BoardHeld> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    #[must_use]
+    pub fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.held().rows.get(key).cloned()
+    }
+    pub fn put(&self, key: &[u8], value: &[u8]) {
+        self.held().rows.insert(key.to_vec(), value.to_vec());
+    }
+    /// Takes this row away, and wakes whatever waits on the board to look again.
+    pub fn remove(&self, key: &[u8]) {
+        let woken = {
+            let mut held = self.held();
+            held.rows.remove(key);
+            std::mem::take(&mut held.waiting)
+        };
+        woken.into_iter().for_each(Waker::wake);
+    }
+    /// Every row, in key order.
+    #[must_use]
+    pub fn rows(&self) -> Vec<BoardRow> {
+        let held = self.held();
+        let rows = held.rows.iter();
+        rows.map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    }
+    /// Wakes this the next time a row is taken away.
+    pub fn wake_me(&self, waker: &Waker) {
+        self.held().waiting.push(waker.clone());
+    }
 }
 
 /// How a handler reaches its actor's database and other actors.
@@ -81,34 +154,51 @@ pub struct Ctx {
     /// The epoch this node holds the actor under.
     epoch: u64,
     slot: Arc<Slot>,
+    board: Arc<NodeBoard>,
     sends: Vec<Outgoing>,
     read_only: bool,
     change: Option<TimerChange>,
+    /// An activation's hook has yet to read, so what its connection holds cached is what a restore's check or anyone
+    /// else read, and what the disk holds now is what this start is to say of.
+    forgets_first: bool,
+    /// What the last failure of its store came to.
+    store_failure: Option<FailureKind>,
 }
 
 impl Ctx {
     /// For a handler, whose transaction the executor has begun.
     #[must_use]
-    pub const fn handler(actor: String, epoch: u64, slot: Arc<Slot>) -> Self {
+    pub const fn handler(
+        actor: String,
+        epoch: u64,
+        slot: Arc<Slot>,
+        board: Arc<NodeBoard>,
+    ) -> Self {
         Self {
             actor,
             epoch,
             slot,
+            board,
             sends: vec![],
             read_only: false,
             change: None,
+            forgets_first: false,
+            store_failure: None,
         }
     }
     /// For an activation hook, which may read and nothing else.
     #[must_use]
-    pub const fn hook(actor: String, epoch: u64, slot: Arc<Slot>) -> Self {
+    pub const fn hook(actor: String, epoch: u64, slot: Arc<Slot>, board: Arc<NodeBoard>) -> Self {
         Self {
             actor,
             epoch,
             slot,
+            board,
             sends: vec![],
             read_only: true,
             change: None,
+            forgets_first: true,
+            store_failure: None,
         }
     }
     #[must_use]
@@ -119,9 +209,32 @@ impl Ctx {
     pub const fn epoch(&self) -> u64 {
         self.epoch
     }
+    /// What this life of the node keeps for its actors' code.
+    #[must_use]
+    pub fn board(&self) -> &NodeBoard {
+        &self.board
+    }
+    /// What the last failure of its store came to, if one has failed this handler or hook.
+    #[must_use]
+    pub const fn store_failure(&self) -> Option<FailureKind> {
+        self.store_failure
+    }
     /// Run one call against the database, with the lock held for the call alone.
-    pub fn with<T>(&mut self, f: impl FnOnce(&mut Txn<'_>) -> Result<T>) -> Result<T> {
-        self.slot.call(self.read_only, f)
+    pub fn with<T>(
+        &mut self,
+        f: impl FnOnce(&mut Txn<'_>) -> std::result::Result<T, Failure>,
+    ) -> Result<T> {
+        let forgotten = if std::mem::take(&mut self.forgets_first) {
+            self.slot.forget_cached_pages()
+        } else {
+            Ok(())
+        };
+        forgotten
+            .and_then(|()| self.slot.call(self.read_only, f))
+            .map_err(|failure| {
+                self.store_failure = Some(failure.kind);
+                failure.said
+            })
     }
     pub fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>> {
         self.with(|txn| txn.get(key))

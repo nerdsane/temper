@@ -12,10 +12,13 @@ use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
+use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::expr::{CalendarPart, Expr};
 use temper_ir::kinds::principal::{Cause, Principal};
+use temper_ir::kinds::record::Stamp;
 use temper_ir::limits::{Below, DepthLeft, RECURSION};
 use temper_ir::schema::{CheckedInput, InputSchema, ServerValues};
+use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 
 use crate::interpret::{Decided, Frame, Planned, Refusal, Tables, Transition, evaluate, transition};
@@ -95,7 +98,7 @@ impl ActorRecords {
         let mut tables = self.tables.clone();
         for declared in app.records.iter() {
             if app.same_group(&declared.name, record) && !tables.contains_key(&declared.name) {
-                tables.insert(declared.name.clone(), Value::Map(BTreeMap::new()));
+                tables.insert(declared.name.clone(), Value::Map(SortedMap::new()));
             }
         }
         tables
@@ -114,29 +117,117 @@ impl ActorRecords {
         let table = self
             .tables
             .entry(record.clone())
-            .or_insert_with(|| Value::Map(BTreeMap::new()));
+            .or_insert_with(|| Value::Map(SortedMap::new()));
         if let Value::Map(rows) = table {
-            rows.insert(id_value(record, id), Value::Record(fields));
+            rows.insert(id_value(record, id), Value::Record(fields.into_iter().collect()));
         }
         self
     }
 
+    /// This stored record as this converter maps it (S-EVOLVE-03): each field the converter names from what the
+    /// record holds, the rest as they are, and updated at this time. It changes nothing here.
+    pub fn converted(
+        &self,
+        app: &App,
+        converter: &Converter,
+        id: &OpaqueId,
+        (now, principal): (&Time, &Principal),
+    ) -> Result<Value, StepError> {
+        let record = &converter.record;
+        let Some(fields) = self.record(record, id) else {
+            return Err(StepError::NoRecordHere);
+        };
+        let server = ServerValues {
+            principal: principal.clone(),
+            commit_time: now.clone(),
+            stored_bytes: None,
+        };
+        let no_keys = InputSchema { keys: Vec::new() };
+        let input = no_keys
+            .check_request(&[], &server)
+            .map_err(|_| StepError::NoRecordHere)?;
+        let mut side = OnValues::new(MoveFacts {
+            input: &input,
+            now,
+            principal,
+            cause: Cause::Request,
+        });
+        let this = Value::Record(
+            fields
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+        );
+        let tables = self.tables_for_group(app, record);
+        let own = id_value(record, id);
+        let frame = Frame::over(app, &tables).reading_this(&this, &own);
+        let mut next = fields.clone();
+        for (field, value) in converter.fields.iter() {
+            next.insert(
+                field.clone(),
+                evaluate(&mut side, value, &frame, DepthLeft::of(RECURSION))?,
+            );
+        }
+        let time = side.now()?;
+        side.stamped(&Value::Record(next.into_iter().collect()), Stamp::Updated, &time)
+    }
+
+    /// What this version's converters make of these records, as one move, the only other thing that makes a [`Moved`]: it
+    /// writes each of them as its converter maps it and leaves nothing for later (S-EVOLVE-03). It passes through the door
+    /// as any move does, and what lets it through there is the converter, not a statement (S-AUTH-04).
+    pub fn conversion_of(
+        &self,
+        app: &App,
+        conversions: &[(&Converter, &OpaqueId)],
+        at: (&Time, &Principal),
+    ) -> Result<Moved, StepError> {
+        let mut next = self.clone();
+        let mut written = Vec::new();
+        for (converter, id) in conversions {
+            let Value::Record(fields) = self.converted(app, converter, id, at)? else {
+                return Err(StepError::NoRecordHere);
+            };
+            let fields = fields.iter().map(|(name, value)| (name.clone(), value.clone()));
+            next = next.with_stored(&converter.record, id, fields.collect());
+            written.push((converter.record.clone(), id_value(&converter.record, id)));
+        }
+        Ok(Moved {
+            next,
+            written,
+            follow_ons: Vec::new(),
+        })
+    }
+
+    /// These records without this one, whether or not it is here: what a first move of it would find if it weren't.
+    pub fn without(&self, record: &Name, id: &OpaqueId) -> Self {
+        let mut tables = self.tables.clone();
+        if let Some(Value::Map(rows)) = tables.get_mut(record) {
+            rows.remove(&id_value(record, id));
+        }
+        Self { tables }
+    }
+
     /// One record's fields, its stamps among them, if it is there.
-    pub fn record(&self, record: &Name, id: &OpaqueId) -> Option<&BTreeMap<Name, Value>> {
+    pub fn record(&self, record: &Name, id: &OpaqueId) -> Option<BTreeMap<Name, Value>> {
         let Value::Map(rows) = self.tables.get(record)? else {
             return None;
         };
         let Value::Record(fields) = rows.get(&id_value(record, id))? else {
             return None;
         };
-        Some(fields)
+        Some(
+            fields
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+        )
     }
 
     /// The ids of every stored record of this type.
     pub fn ids_of(&self, record: &Name) -> impl Iterator<Item = &OpaqueId> {
         let table = self.tables.get(record).into_iter();
         let rows = table.flat_map(|table| if let Value::Map(rows) = table { Some(rows) } else { None });
-        rows.flat_map(BTreeMap::keys)
+        rows.flat_map(SortedMap::keys)
             .filter_map(|key| if let Value::Id { id, .. } = key { Some(id) } else { None })
     }
 }

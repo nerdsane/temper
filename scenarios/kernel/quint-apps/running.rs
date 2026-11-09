@@ -2,9 +2,12 @@
 //! workload and faults, and whatever each scenario then asks of what the run came to.
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
+use temper_ir::encoding::{from_ir_bytes, value_to_ir_bytes};
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
-use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
+use temper_ir::kinds::policy::{ActionRef, Decision, RecordRef, Statement, What, Who};
+use temper_ir::kinds::principal::CallerKind;
+use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
 use temper_kernel::commit::MoveReply;
 use temper_kernel::commit::Serving;
 use temper_kernel::served::{HeldBundle, ServedMachine};
@@ -43,6 +46,9 @@ pub struct Sample {
     pub modules: &'static [(&'static str, &'static str)],
     /// Its file leaves its marked part for the authoring tool, which writes it before it proposes the bundle.
     pub leaves_its_marked_part: bool,
+    /// Its statements show each form of statement and permit little, so for the moves a run needs, this run's bundle
+    /// also permits every action to a person and an agent. Its forbids still win.
+    pub permits_every_move: bool,
 }
 
 impl Sample {
@@ -67,7 +73,23 @@ impl Sample {
         };
         let admitted =
             load(&files, &ceilings).map_err(|why| format!("the one loader refused {}: {why:?}", self.path))?;
-        Ok(admitted.ir)
+        let mut app = admitted.ir;
+        if self.permits_every_move {
+            let every = app.actions.iter().flat_map(|action| {
+                [CallerKind::Person, CallerKind::AgentForPerson].map(|who| Statement {
+                    decision: Decision::Permit,
+                    who: Who::Caller(who),
+                    what: What::Moves {
+                        record: RecordRef(action.record.clone()),
+                        actions: vec![ActionRef(action.name.clone())],
+                    },
+                    condition: None,
+                })
+            });
+            let every: Vec<Statement> = every.collect();
+            app.policy.statements.extend(every);
+        }
+        Ok(app)
     }
 
     /// The hash this app is served under, of its text until the kernel computes one (S-EVOLVE-08).
@@ -103,10 +125,16 @@ pub type Run = Clients<TableAsks, Watching>;
 /// The seed's nodes up, holding this app, with its clients ready.
 pub fn started(seed: u64, sample: Sample, steps: usize) -> Result<(Sim<ServedMachine>, Run), Ending> {
     let app = sample.loaded().map_err(|why| Ending::failed(String::new(), why))?;
+    let bundle = sample.bundle(app.clone());
+    holding(seed, app, bundle, steps)
+}
+
+/// The seed's nodes up, holding this of this app, with its clients ready.
+fn holding(seed: u64, app: App, bundle: HeldBundle, steps: usize) -> Result<(Sim<ServedMachine>, Run), Ending> {
     let options = Options {
         steps,
         work_between_faults: WORK_BETWEEN_FAULTS,
-        bundle: Some(sample.bundle(app.clone())),
+        bundle: Some(bundle),
         ..Options::default()
     };
     let seen = Seen::default();
@@ -124,6 +152,38 @@ pub fn under_faults(
     steps: usize,
 ) -> Result<(Sim<ServedMachine>, Run, Option<Failure>), Ending> {
     let (mut sim, mut run) = started(seed, sample, steps)?;
+    let failure = sim.run(&mut run).err();
+    Ok((sim, run, failure))
+}
+
+/// The seed's run of this app under the seed's faults, its nodes holding it as a store does: the IR's one encoder's
+/// bytes of what the one loader made, which read back as that same app.
+pub fn stored_under_faults(
+    seed: u64,
+    sample: Sample,
+    steps: usize,
+) -> Result<(Sim<ServedMachine>, Run, Option<Failure>), Ending> {
+    let app = sample.loaded().map_err(|why| Ending::failed(String::new(), why))?;
+    let depth = || DepthLeft::of(RECURSION);
+    let stored = value_to_ir_bytes(&app, depth(), depth())
+        .map_err(|why| Ending::failed(String::new(), format!("the app has no stored form: {why:?}")))?;
+    if from_ir_bytes::<App>(stored.as_slice(), depth()).ok().as_ref() != Some(&app) {
+        let said = "what the one loader made did not read back from its stored form as itself";
+        return Err(Ending::failed(String::new(), said));
+    }
+    holding_stored_under_faults(seed, sample, steps, stored.as_slice())
+}
+
+/// The seed's run of this app under the seed's faults, its nodes holding these bytes of it as a store does.
+pub fn holding_stored_under_faults(
+    seed: u64,
+    sample: Sample,
+    steps: usize,
+    stored: &[u8],
+) -> Result<(Sim<ServedMachine>, Run, Option<Failure>), Ending> {
+    let app = sample.loaded().map_err(|why| Ending::failed(String::new(), why))?;
+    let bundle = HeldBundle::of_stored(stored, sample.serving());
+    let (mut sim, mut run) = holding(seed, app, bundle, steps)?;
     let failure = sim.run(&mut run).err();
     Ok((sim, run, failure))
 }

@@ -166,3 +166,16 @@ A wrong change that passed every scenario, from `docs/DST-STRENGTH.md`. The comm
 Another move under one key is told the first move's receipt.
 
 scenario=another_move_under_a_key_is_no_second_delivery seed=0 commit=4430f7b22c4a91f12e9f84ee2075aab36c23804f assertion=transition 144: tdc88c0cdb296e7d50b720b13e951a41c-platform answered two moves at position 1: (4, Name("create_app"), Principal { kind: Person, id: OpaqueId("ann"), acting_for: None, agent_kind: None }) and (4, Name("rename_app"), Principal { kind: Person, id: OpaqueId("ann"), acting_for: None, agent_kind: None })
+
+These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
+
+scenario=ids_are_the_kernels_and_never_come_back seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=create_tenant by Principal { kind: Platform, id: OpaqueId(platform), acting_for: None, agent_kind: None } on cluster-platform should have committed, and got Refused { reason: NoSuch, read: [] }
+scenario=one_request_delivered_twice_is_one_move seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: create_tenant on cluster-platform should have committed: Refused { reason: NoSuch, read: [] }
+
+## What a caller sends stops at its type
+
+S-DOOR-09 and C-03, on the real machine, before `crates/temper-kernel/src/facts.rs`: a platform log commits what is only text with something in it, a key with anything beside its parts, and an app's id in whatever form it came.
+
+scenario=caller_text_stops_at_its_type seed=1 commit=4a47a5001c757537229857031c279fc19c659a7c assertion=record_platform_issuer by Principal { kind: Platform, id: OpaqueId(platform, 8), acting_for: None, agent_kind: None } on cluster-platform should have been refused, and got Applied { position: 4, read: [PlatformPosition { log: "cluster-platform", position: 3 }], made: {} }
+scenario=caller_text_stops_at_its_type seed=2 commit=4a47a5001c757537229857031c279fc19c659a7c assertion=record_platform_issuer by Principal { kind: Platform, id: OpaqueId(platform, 8), acting_for: None, agent_kind: None } on cluster-platform should have been refused, and got Applied { position: 4, read: [PlatformPosition { log: "cluster-platform", position: 3 }], made: {} }
+scenario=caller_text_stops_at_its_type seed=3 commit=4a47a5001c757537229857031c279fc19c659a7c assertion=record_platform_issuer by Principal { kind: Platform, id: OpaqueId(platform, 8), acting_for: None, agent_kind: None } on cluster-platform should have been refused, and got Applied { position: 4, read: [PlatformPosition { log: "cluster-platform", position: 3 }], made: {} }

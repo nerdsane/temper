@@ -54,6 +54,7 @@ impl ExploreStep for Asking {
                 kind: RuleKind::Liveness,
                 mentions: Vec::new(),
                 compares: Vec::new(),
+                at_least: 0,
             }],
         }
     }

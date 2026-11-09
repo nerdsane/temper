@@ -16,6 +16,12 @@ scenario=platform_names_stay_out_of_tenant_reach seed=1 commit=44ff1984ed89d2cc3
 scenario=kinds_come_from_the_binding_alone seed=1 commit=44ff1984ed89d2cc3c3a4a82b0e2b2522ebc78c2 assertion=bind_issuer on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "this move takes other inputs" }, read: [] }
 scenario=policy_sees_the_kind seed=1 commit=44ff1984ed89d2cc3c3a4a82b0e2b2522ebc78c2 assertion=bind_issuer on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "this move takes other inputs" }, read: [] }
 
+## Red again, for a verifier that ships
+
+`platform_names_stay_out_of_tenant_reach` gave its bundle's route a verifier named `hmac_sha256`. The loader has refused any verifier but `hmac` since cea8a587, so the scenario stopped at its first admission and asked nothing about platform names. Its one word changed, and it ran with the loader's refusal of a platform name unfinished.
+
+scenario=platform_names_stay_out_of_tenant_reach seed=1 commit=6d0d61554f00b6b9ebe35f4aeb041a68e87d726f assertion=an action named GenerateCedarPolicy should have been refused for naming the platform, and got Ok(())
+
 ## What the door's shape asks
 
 A scenario moves bytes and no more. `CallerDoor::begin` and `CallerDoor::heard` say what to ask of which log, so which logs are read, in what order and by what actions is the builder's. A reply that never came reaches `heard` as `None`. `PendingAsk` stays `Clone`, and `Verification`, `Verifying` and `VerifiedCaller` stay `PartialEq`. A credential is a compact ES256 JWS, with its `kid` in the header, `iss`, `aud`, `sub` and `exp` in seconds, and optional `client_id` and `agent_kind`. A binding's keys are hex `x` and `y`, as `scenarios/tenant/platform-logs-and-apps/script.rs` writes them, and that file's six-input bind still has to work.
@@ -45,6 +51,12 @@ scenario=platform_names_stay_out_of_tenant_reach seed=1 commit=e4cd92381dc6c2f55
 scenario=kinds_come_from_the_binding_alone seed=1 commit=e4cd92381dc6c2f55c0db2b7391786a8f2f615e9 assertion=bind_issuer on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "this move takes other inputs" }, read: [] }
 scenario=policy_sees_the_kind seed=1 commit=e4cd92381dc6c2f55c0db2b7391786a8f2f615e9 assertion=bind_issuer on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "this move takes other inputs" }, read: [] }
 
+## A verifier the kernel ships
+
+`platform_names_stay_out_of_tenant_reach` named a route's verifier `hmac_sha256`, and `SHIPPED_VERIFIERS` lists only `hmac`, so the loader refused the bundle it must admit. It now names `hmac`. Editing a scenario needs a new red, so the commit named below took out the refusal of a bundle that names the platform, and the scenario failed on its own assertion. The commit after this line puts the code back byte for byte.
+
+scenario=platform_names_stay_out_of_tenant_reach seed=0 commit=f31ef6bdf38cab301895718f9d97637412760852 assertion=an action named GenerateCedarPolicy should have been refused for naming the platform, and got Ok(())
+
 ## Red again, for what the audit found no scenario held
 
 An audit of the green tree found code these scenarios never held: removing it, or breaking it, left all thirteen green, and the door's steps never ran while a fault was on. So each was added to, `world.rs` with them, and `the_door_holds_under_faults` is new. What was added: the platform issuer's forged, expired and tenant-naming credentials; a credential on another tenant's route; what is no credential at all, on a declared route too and past `PRESENTED_BYTES`; another algorithm over the binding's own key; a deleted tenant's credential; the named-tenant check again in `move_from`; a tenant's pair of the platform's issuer; a pair bound to one app that tries to make or change one; one issuer and subject in two tenants and under two root keys; the sealed subject, by its hex in every row and by opening only under that person's key; an id erased before its first write; a blank issuer on the first-start record; complete inputs for what only the platform writes, each refused as `NotAllowed`; and arming the notes' timer in the workload, with the last arming fired once the faults are over.
@@ -67,3 +79,30 @@ scenario=policy_sees_the_kind seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a
 scenario=the_door_holds_under_faults seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a574c assertion=ann should have verified, and got Unavailable
 
 `CallerDoor::subject_in` is the one thing still to build: given a tenant, a person's id and the text of an identity record's `sealed_subject`, the subject it opens to under that person's key, and `None` under anyone else's. It is there unbuilt, answering `None`.
+
+## A verifier the kernel ships, on this main
+
+Main's merge changed `crates/temper-scenarios/src/heavy.rs`, so the line at `f31ef6bd` stops counting. This ran as it stands at the commit below, with `check_no_kernel_name` letting a bundle name the platform for that run, on seed 1, through `ws-run`.
+
+scenario=platform_names_stay_out_of_tenant_reach seed=1 commit=b6e2ab539b6111058739eb9789a33ecfa0caad13 assertion=an action named GenerateCedarPolicy should have been refused for naming the platform, and got Ok(())
+
+Each of these at a commit that takes its behaviour out: any algorithm a credential's header names is taken, and a rotation loses its binding's app. The next commit but one puts them back.
+
+scenario=a_credential_is_read_one_way seed=1 commit=2bbfea14514a2b2a07633473afe5c5e4966f5a55 assertion=no algorithm at all must be refused as BadSignature, and got Verified(VerifiedCaller { principal: Principal { kind: Person, id: OpaqueId("def088666fab96abae72437cc35ff2675400d02e1107b120e9806b3e5b3cc4be"), acting_for: None, agent_kind: None }, acts_in: Tenant(TenantId(293140221965130210559008686370511234076)), verified_under: Some(IssuerAudience { issuer: "https://raw.example/site", audience: "records" }), agent_kind: None, read: [PlatformPosition { log: "cluster-platform", position: 3 }, PlatformPosition { log: "tdc88c0cdb296e7d50b720b13e951a41c-platform", position: 0 }], identity: Some(PersonBehind { tenant: TenantId(293140221965130210559008686370511234076), log: "tdc88c0cdb296e7d50b720b13e951a41c-platform", id: OpaqueId("def088666fab96abae72437cc35ff2675400d02e1107b120e9806b3e5b3cc4be"), first: OpaqueId("def088666fab96abae72437cc35ff2675400d02e1107b120e9806b3e5b3cc4be"), generation: 0, issuer: "https://raw.example/site", subject: [115, 117, 98, 106, 101, 99, 116, 45, 100, 101, 101, 45, 55, 55] }) })
+scenario=a_binding_keeps_what_it_was_bound_with seed=1 commit=2bbfea14514a2b2a07633473afe5c5e4966f5a55 assertion=a rotation left a binding's app at None
+
+These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
+
+scenario=a_credential_is_read_one_way seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=create_tenant on cluster-platform should have committed, and got Refused { reason: NoSuch, read: [] }
+scenario=key_sets_are_checked_where_they_enter seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=create_tenant on cluster-platform should have committed, and got Refused { reason: NoSuch, read: [] }
+scenario=platform_names_stay_out_of_tenant_reach seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=create_tenant on cluster-platform should have committed, and got Refused { reason: NoSuch, read: [] }
+
+## A verifier is a closed type
+
+`platform_names_stay_out_of_tenant_reach` builds a route, and a route's verifier is now `VerifierKind::RequestSignature` and no name, so its file follows that with no assertion changed. Editing a scenario needs a new red, so the commit named below took out the refusal of a bundle that names the platform, and the scenario failed on its own assertion. The commit after this line puts the code back byte for byte. This ran on a build workspace, through `ws-run`.
+
+scenario=platform_names_stay_out_of_tenant_reach seed=0 commit=ac3b971310e5e35717aed4a833912642af1fde21 assertion=an action named GenerateCedarPolicy should have been refused for naming the platform, and got Ok(())
+
+The scenarios crate then lost a dependency and the variant its name, so this red again, at a commit that took out the same refusal. The commit after this line puts it back byte for byte.
+
+scenario=platform_names_stay_out_of_tenant_reach seed=0 commit=321957fea3caed5c4b35d69d3e147de2d03b6890 assertion=an action named GenerateCedarPolicy should have been refused for naming the platform, and got Ok(())

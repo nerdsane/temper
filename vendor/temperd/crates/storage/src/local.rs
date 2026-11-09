@@ -15,6 +15,7 @@ use crate::{
     Config,
     core::Built,
     db::{ActorDb, Capture, Capturer, LocalDisk, Txn, Writer},
+    failure::{Failure, FailureKind},
     ltx::{ChangeFile, checksum},
     names::Plan,
 };
@@ -27,7 +28,7 @@ use std::{
 };
 use temperd_ownership::{Activation, Now, actor_prefix};
 
-type Result<T = ()> = std::result::Result<T, String>;
+type Result<T = ()> = std::result::Result<T, Failure>;
 
 /// One actor's database. The last holder to let go closes its connections, so leftover
 /// work keeps its files open after the actor leaves the node.
@@ -51,7 +52,7 @@ pub struct Saved {
 
 fn locked<T>(lock: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
     lock.lock()
-        .map_err(|_| "a panic left this database's lock poisoned".to_owned())
+        .map_err(|_| "a panic left this database's lock poisoned".into())
 }
 
 impl Slot {
@@ -84,6 +85,13 @@ impl Slot {
         } else {
             f(&mut writer.txn()?)
         }
+    }
+    /// What this database's connection has cached goes, so that its next read is of the disk.
+    pub fn forget_cached_pages(&self) -> Result {
+        if self.is_closed() {
+            return Err("this actor has left the node".into());
+        }
+        self.writer()?.forget_cached_pages()
     }
     /// Save a handler's changes, for the executor.
     pub fn save(&self) -> Result<Saved> {
@@ -197,7 +205,7 @@ impl LocalActors {
         locked(&self.slots)?
             .get(actor)
             .cloned()
-            .ok_or_else(|| "no database".to_owned())
+            .ok_or_else(|| "no database".into())
     }
     /// The database is open here.
     #[must_use]
@@ -360,10 +368,16 @@ fn decode_objects(plan: Option<&Plan>, objects: &[Vec<u8>]) -> Result<Vec<Change
         .iter()
         .zip(objects)
         .map(|(name, bytes)| {
-            let file = ChangeFile::decode(bytes)?;
+            let unreadable = |said| Failure::new(FailureKind::FileUnreadable, said);
+            let file = ChangeFile::decode(bytes).map_err(|why| {
+                unreadable(format!("a stored file does not read: {name:?}: {why}"))
+            })?;
             let same = file.txid == name.txid && file.snapshot() == name.snapshot;
-            same.then_some(file)
-                .ok_or_else(|| format!("the object at {name:?} holds a different file"))
+            same.then_some(file).ok_or_else(|| {
+                unreadable(format!(
+                    "a stored file does not read: the object at {name:?} holds a different file"
+                ))
+            })
         })
         .collect()
 }

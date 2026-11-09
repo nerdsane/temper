@@ -231,6 +231,20 @@ fn a_conflict_reads_back_and_identical_bytes_count_as_stored() {
 }
 
 #[test]
+fn a_409_reads_back_as_a_conflict_does() {
+    let mut s = core();
+    let a = activation(1);
+    let put = active(&mut s, &a);
+    let (get, op) = only_send(&s.step(AT, Event::Completed(put, Response::Contended)));
+    assert_eq!(op, Operation::get("actors/account-42/e1/1.snapshot"));
+    let effects = s.step(AT, Event::Completed(get, found(b"file 1")));
+    assert!(
+        matches!(effects.as_slice(), [Effect::Durable { txid: 1, .. }]),
+        "{effects:?}"
+    );
+}
+
+#[test]
 fn a_conflict_with_different_bytes_fails_the_activation() {
     let mut s = core();
     let a = activation(1);

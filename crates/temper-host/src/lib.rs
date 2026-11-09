@@ -6,19 +6,121 @@ pub mod door;
 pub mod node;
 pub mod scope;
 
-use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
+use core::future::poll_fn;
+use core::task::Poll;
+
+use temper_ir::limits::{OVERDUE_FROM, OVERDUE_RATE_SPAN};
+use temper_kernel::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Row, Txn};
+use temperd_execution::FirePace;
+use temperd_execution::actor::NodeBoard;
 use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
-use temper_kernel::scope::{InputError, RunningScope};
-use temper_kernel::served::NodeBundles;
+use temper_kernel::overdue::{OverduePace, StatedOverdue};
+use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle};
+use temper_kernel::served::{FindsTables, HeldBundle, NodeBundles, table_of_stored};
+use temper_kernel::start::{BundleUnreadable, StartFailure, StartRead, StoreSaid, said_at_start};
+use temper_step::TransitionTable;
+use temperd_execution::FailureKind;
 
+use crate::pointers::board_key;
 use crate::scope::{name_under, running_scope};
 
 pub mod node_task;
+pub mod pointers;
+
+/// What the kernel hears of what the runtime says a failure of a store came to.
+pub const fn store_said(kind: Option<FailureKind>) -> StoreSaid {
+    match kind {
+        Some(FailureKind::FileUnreadable) => StoreSaid::FileUnreadable,
+        Some(FailureKind::DiskRefused) => StoreSaid::DiskRefused,
+        Some(FailureKind::Other) | None => StoreSaid::Other,
+    }
+}
+
+/// What a start that could not go on says as its error: the word for what its store said, if that says anything, and
+/// otherwise why it stopped.
+fn start_error(why: MachineError, store: StoreSaid) -> String {
+    match store {
+        StoreSaid::Other => why.0,
+        StoreSaid::FileUnreadable | StoreSaid::DiskRefused => StartFailure::of_store(store).word().to_owned(),
+    }
+}
 
 /// A machine as the runtime sees it, made by what `M` says.
 pub struct Hosted<M: temper_kernel::MakesMachine>(M::Machine);
+
+/// Where a node finds a bundle it was not started with: a store only admission writes to (C-15). It holds where that is,
+/// and how the node's program reads it, and nothing it read.
+#[derive(Clone)]
+pub struct BundleStore {
+    /// Where its program keeps it.
+    pub at: String,
+    /// The bytes of this bundle of this app there, as the IR's one encoder wrote them, if a verdict lets this node load it.
+    pub read: fn(at: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<u8>>,
+}
+
+/// It prints without its function, whose address differs on every run.
+impl core::fmt::Debug for BundleStore {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("BundleStore")
+            .field("at", &self.at)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a node's program starts its actors' code with: the bundles it holds, and where it finds others.
+#[derive(Debug, Default)]
+pub struct Given {
+    bundles: NodeBundles,
+    store: Option<BundleStore>,
+}
+
+impl From<NodeBundles> for Given {
+    fn from(bundles: NodeBundles) -> Self {
+        Self { bundles, store: None }
+    }
+}
+
+impl Given {
+    /// What this node fires this app's overdue timers at.
+    fn overdue_of(&self, app: &ScopeHandle<AppScope>) -> StatedOverdue {
+        self.bundles.overdue_of(app)
+    }
+
+    /// From here on a bundle this node was not started with is found in this store.
+    #[must_use]
+    pub fn finding_others_in(mut self, store: BundleStore) -> Self {
+        self.store = Some(store);
+        self
+    }
+}
+
+/// The table in this store of this bundle of this app, if it holds one, or why what it holds is none.
+fn table_in(
+    store: Option<&BundleStore>,
+    app: &ScopeHandle<AppScope>,
+    bundle: &str,
+) -> Option<Result<TransitionTable, BundleUnreadable>> {
+    let store = store?;
+    let stored = (store.read)(&store.at, app, bundle)?;
+    Some(table_of_stored(&stored))
+}
+
+impl FindsTables for Given {
+    fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
+        self.bundles.of_app(app)
+    }
+
+    fn follows(&self, app: &ScopeHandle<AppScope>) -> bool {
+        self.store.is_some() || self.bundles.holds_others(app)
+    }
+
+    fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
+        let held = self.bundles.table_held(app, bundle);
+        held.or_else(|| table_in(self.store.as_ref(), app, bundle))
+    }
+}
 
 /// One handler's transaction, for one move. It holds the scope handle minted for that move, from the name
 /// the runtime holds the actor under and from nothing the move carries (S-TENANT-01, the model's
@@ -45,6 +147,9 @@ impl Txn for HandlerTxn<'_> {
     }
     fn epoch(&self) -> u64 {
         self.ctx.epoch()
+    }
+    fn store_said(&self) -> StoreSaid {
+        store_said(self.ctx.store_failure())
     }
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
         self.ctx.get(key).map_err(MachineError)
@@ -77,44 +182,167 @@ impl Txn for HandlerTxn<'_> {
     }
 }
 
+/// What this life of the node keeps, reached through a move's transaction.
+fn board_of<'a>(txn: &'a HandlerTxn<'_>) -> &'a NodeBoard {
+    txn.ctx.board()
+}
+
+/// A row of a node's board is named by its kind alone, and the key is written here from the handle minted for this move,
+/// so what runs in a transaction reaches its own app's rows and no other's. A name in no scope has none.
+impl OnNode for HandlerTxn<'_> {
+    fn running(&self) -> Option<&RunningScope> {
+        self.scope.as_ref().ok()
+    }
+    fn on_node(&self, row: NodeRow) -> Option<Vec<u8>> {
+        let key = board_key(self.running()?, row)?;
+        board_of(self).get(&key)
+    }
+    fn tell_node(&mut self, row: NodeRow, value: &[u8]) {
+        if let Some(key) = self.running().and_then(|running| board_key(running, row)) {
+            board_of(self).put(&key, value);
+        }
+    }
+}
+
+/// Runs under what its node has adopted of its app's pointer, before this transaction decides anything.
+fn following_the_pointer(
+    machine: &mut impl ActorMachine,
+    given: &impl FindsTables,
+    txn: &HandlerTxn<'_>,
+) -> Result<(), MachineError> {
+    let row = txn.on_node(NodeRow::Pointer);
+    machine.follow_the_pointer(row.as_deref(), given, &temper_policy::CedarDoors, txn.running())
+}
+
+/// The transaction a start runs in: it reads what a move's does, counts what it read, and writes nothing, which a start
+/// hook's refuses anyway (S-CLUSTER-02, S-CLUSTER-06).
+struct StartTxn<'a, 'b> {
+    txn: &'a mut HandlerTxn<'b>,
+    read: StartRead,
+}
+
+/// What a start that tries to write hears.
+fn a_start_writes_nothing() -> MachineError {
+    MachineError("a start writes nothing".to_owned())
+}
+
+impl Txn for StartTxn<'_, '_> {
+    fn now(&self) -> u64 {
+        self.txn.now()
+    }
+    fn epoch(&self) -> u64 {
+        self.txn.epoch()
+    }
+    fn store_said(&self) -> StoreSaid {
+        self.txn.store_said()
+    }
+    fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
+        let row = self.txn.get(key)?;
+        self.read.read_row(row.as_ref().map_or(0, Vec::len));
+        Ok(row)
+    }
+    fn put(&mut self, _key: &[u8], _value: &[u8]) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
+    fn delete(&mut self, _key: &[u8]) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
+    fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
+        let rows = self.txn.list(prefix, start, most)?;
+        for (key, value) in &rows {
+            self.read.read_row(key.len().saturating_add(value.len()));
+        }
+        Ok(rows)
+    }
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
+    fn set_timer(&mut self, _name: &str, _deadline: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
+    fn cancel_timer(&mut self, _name: &str) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
+}
+
+/// Tells a machine what its node holds of its app, before it decides anything. A start and a door each do this, so what
+/// a door says of an actor is what that actor's own machine would.
+pub(crate) fn told_what_it_serves(
+    machine: &mut impl ActorMachine,
+    given: &Given,
+    running: &Result<RunningScope, InputError>,
+) {
+    if let Ok(RunningScope::Actor(actor)) = running {
+        let app = actor.app();
+        machine.serves(given, actor);
+        machine.keeps_overdue_to(OverduePace::of(&app, given.overdue_of(&app)));
+    }
+}
+
 impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     /// What this node's program started it with.
-    type Given = NodeBundles;
+    type Given = Given;
 
-    async fn activate(given: &NodeBundles, ctx: &mut Ctx) -> Result<Self, String> {
+    async fn activate(given: &Given, ctx: &mut Ctx) -> Result<Self, String> {
         let mut machine = M::machine();
         let mut txn = HandlerTxn::new(ctx);
         machine.runs_in(txn.scope.clone()).map_err(|e| e.0)?;
-        if let Ok(RunningScope::Actor(actor)) = &txn.scope {
-            machine.serves(given.held(&actor.app()));
+        told_what_it_serves(&mut machine, given, &txn.scope);
+        // The node wakes this once what it waits for is there. Past the runtime's limit on a hook, it gives up.
+        poll_fn(|waiting| {
+            if machine.can_serve(&mut txn) {
+                return Poll::Ready(());
+            }
+            board_of(&txn).wake_me(waiting.waker());
+            Poll::Pending
+        })
+        .await;
+        following_the_pointer(&mut machine, given, &txn).map_err(|e| e.0)?;
+        if let Ok(running) = &txn.scope {
+            machine.answers_through(&temper_policy::CedarDoors, running);
         }
-        machine.start(&mut txn).map_err(|e| e.0)?;
         let running = txn.scope.clone().ok();
+        let mut starting = StartTxn {
+            txn: &mut txn,
+            read: StartRead::default(),
+        };
         machine
-            .recovered(running.as_ref(), &mut txn)
+            .start(&mut starting)
+            .map_err(|why| start_error(why, starting.store_said()))?;
+        machine
+            .recovered(running.as_ref(), &mut starting)
             .map_err(|why| why.word().to_owned())?;
+        let read = starting.read;
+        machine.started_on(read);
         Ok(Self(machine))
+    }
+    /// What the operator states for its app, counted for the whole app on this node (B-10). A platform log is in no app,
+    /// and takes its turn as it comes.
+    fn fire_pace(&self) -> Option<FirePace> {
+        self.0.overdue_pace().map(|pace| FirePace {
+            group: pace.group().to_owned(),
+            overdue_after_ms: OVERDUE_FROM.value().0,
+            most_in_a_span: pace.stated().fires_a_second().0,
+            span_ms: OVERDUE_RATE_SPAN.value().0,
+            at_once: pace.stated().at_once().0,
+        })
     }
     /// What this start's read through the read door came to, which is what its node reports it by.
     fn said_at_start(&self) -> Vec<u8> {
         match self.0.read_at_start() {
-            Ok(read) => vec![read.said()],
+            Ok(read) => said_at_start(read, self.0.read_by_start()),
             Err(why) => why.word().as_bytes().to_vec(),
         }
     }
-    async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
-        self.0.handle(&message, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
-    }
-    async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
-        let timer = DueTimer {
-            name: timer.name,
-            deadline_ms: timer.deadline_ms,
-            attempt: timer.attempt,
-            payload: timer.payload,
+    async fn handle(&mut self, given: &Given, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
+        let mut txn = HandlerTxn::new(ctx);
+        following_the_pointer(&mut self.0, given, &txn).map_err(|e| e.0)?;
+        let on_node = self.0.handle_on_node(&message, given, &mut txn);
+        let replied = match on_node {
+            Some(replied) => replied,
+            None => self.0.handle(&message, &mut txn),
         };
-        self.0.on_timer(&timer, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
+        replied.map_err(|e| e.0)
     }
-    async fn on_give_up(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
+    async fn on_timer(&mut self, given: &Given, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = DueTimer {
             name: timer.name,
             deadline_ms: timer.deadline_ms,
@@ -122,6 +350,18 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             payload: timer.payload,
         };
         let mut txn = HandlerTxn::new(ctx);
+        following_the_pointer(&mut self.0, given, &txn).map_err(|e| e.0)?;
+        self.0.on_timer(&timer, &mut txn).map_err(|e| e.0)
+    }
+    async fn on_give_up(&mut self, given: &Given, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
+        let timer = DueTimer {
+            name: timer.name,
+            deadline_ms: timer.deadline_ms,
+            attempt: timer.attempt,
+            payload: timer.payload,
+        };
+        let mut txn = HandlerTxn::new(ctx);
+        following_the_pointer(&mut self.0, given, &txn).map_err(|e| e.0)?;
         let journaled = self.0.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
         if journaled {
             txn.ctx.forget_give_up(&timer.name)?;

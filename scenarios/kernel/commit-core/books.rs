@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, BindOp, Context, Expr, UnaryOp};
-use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
+use temper_ir::kinds::policy::{ActionRef, Decision, Policy, ReadFields, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::rule::{Rule, RuleForm};
@@ -98,7 +98,7 @@ pub fn record(called: &str, parent: Option<&str>, statuses: &[&str], fields: Vec
         name: name(called),
         fields: all,
         status: name("status"),
-        status_sentences: BTreeMap::new(),
+        status_sentences: Default::default(),
         superstates: vec![],
         alternate_ids: vec![],
         parent: parent.map(name),
@@ -147,7 +147,7 @@ pub fn own(record: &str, called: &str) -> Expr {
 pub fn arm(timer: &str, input: BTreeMap<Name, Expr>) -> FollowOn {
     FollowOn::ArmTimer {
         timer: name(timer),
-        input,
+        input: input.into(),
     }
 }
 
@@ -207,11 +207,11 @@ fn guards_on_an_amount() -> Vec<Require> {
     vec![
         Require {
             condition: binary(BinaryOp::Greater, input("amount"), literal(0)),
-            sentence: Sentence(POSITIVE.to_owned()),
+            sentence: Sentence(POSITIVE.into()),
         },
         Require {
             condition: binary(BinaryOp::Less, input("amount"), literal(MOST_IN_ONE_MOVE)),
-            sentence: Sentence(SMALL.to_owned()),
+            sentence: Sentence(SMALL.into()),
         },
     ]
 }
@@ -244,7 +244,7 @@ fn tell_everything() -> Vec<FollowOn> {
                 record: name("Audit"),
                 id: OpaqueId::new(AUDIT.to_owned()),
             }),
-            input: paid,
+            input: paid.into(),
             paths: OutcomePaths {
                 applied: Some(name("Heard")),
                 failed: Some(name("Unheard")),
@@ -258,7 +258,7 @@ fn tell_everything() -> Vec<FollowOn> {
                 record: name("Entry"),
                 id: entry_id(),
             },
-            input: BTreeMap::from([(name("amount"), input("amount"))]),
+            input: BTreeMap::from([(name("amount"), input("amount"))]).into(),
         },
         arm("payday", BTreeMap::from([(name("amount"), input("amount"))])),
     ]
@@ -274,7 +274,7 @@ fn every_action() -> Vec<Action> {
             Effect::Spawn {
                 record: name("Entry"),
                 id: entry_id(),
-                fields: BTreeMap::from([(name("status"), status("Posted")), (name("amount"), input("amount"))]),
+                fields: BTreeMap::from([(name("status"), status("Posted")), (name("amount"), input("amount"))]).into(),
             },
             set("balance", plus_amount()),
         ],
@@ -412,7 +412,7 @@ fn every_action() -> Vec<Action> {
 fn every_rule() -> Vec<Rule> {
     let rule = |called: &str, form| Rule {
         name: name(called),
-        sentence: Sentence(format!("the sentence of {called}")),
+        sentence: Sentence(format!("the sentence of {called}").into()),
         form,
         helper_facts: vec![],
         proof_steps: vec![],
@@ -486,28 +486,37 @@ fn every_rule() -> Vec<Rule> {
 /// The most entries an account's group may hold, which the group's rule holds to.
 pub const MOST_ENTRIES: i128 = 4;
 
-fn everyone_moves(actions: &[Action]) -> Policy {
-    let statement = |who: CallerKind, of: &str| Statement {
+/// A person and an agent may make each of these moves and read each of the app's records.
+pub fn everyone_moves(actions: &[Action]) -> Policy {
+    let permit = |who: CallerKind, what: What| Statement {
         decision: Decision::Permit,
         who: Who::Caller(who),
-        what: What::Moves {
-            record: RecordRef(name(of)),
-            actions: actions
-                .iter()
-                .filter(|action| action.record == name(of))
-                .map(|action| ActionRef(action.name.clone()))
-                .collect(),
-        },
+        what,
         condition: None,
     };
-    let kinds = [CallerKind::Person, CallerKind::AgentForPerson];
+    let moves = |of: &str| What::Moves {
+        record: RecordRef(name(of)),
+        actions: actions
+            .iter()
+            .filter(|action| action.record == name(of))
+            .map(|action| ActionRef(action.name.clone()))
+            .collect(),
+    };
+    let reads = |of: &str| What::Reads {
+        record: RecordRef(name(of)),
+        fields: ReadFields::All,
+    };
+    let mut statements = vec![];
+    for who in [CallerKind::Person, CallerKind::AgentForPerson] {
+        for of in ["Account", "Entry", "Audit"] {
+            statements.push(permit(who, moves(of)));
+            statements.push(permit(who, reads(of)));
+        }
+    }
     Policy {
         groups: vec![],
         roles: vec![],
-        statements: kinds
-            .into_iter()
-            .flat_map(|who| ["Account", "Entry", "Audit"].map(|of| statement(who, of)))
-            .collect(),
+        statements,
     }
 }
 

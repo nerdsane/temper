@@ -3,6 +3,10 @@
 //!
 //! The script builds this file against the real crates and runs it. Exit 1 is a broken rule.
 
+#[path = "../one-door/under_the_door.rs"]
+mod under_the_door;
+
+use under_the_door::under_the_door;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
@@ -15,8 +19,11 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
-use temper_kernel::commit::{CommitCause, CommitRecord, MoveMachine, MoveReply, MoveRequest, Serving};
+use temper_ir::scope::AppId;
+use temper_kernel::commit::{CommitCause, CommitRecord, MoveMachine, MoveReply, MoveRequest, MoveWatch, Serving};
 use temper_kernel::log::{LOG_PREFIX, log_key};
+use temper_kernel::policy::{Authority, PolicyDoor};
+use temper_kernel::start::{BundleUnreadable, ReadAnswer, StartFailure};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_step::{Planned, TransitionTable};
 
@@ -123,7 +130,7 @@ fn record(called: &str, parent: Option<&str>) -> Record {
         superstates: Vec::new(),
         alternate_ids: Vec::new(),
         parent: parent.map(name),
-        status_sentences: BTreeMap::new(),
+        status_sentences: BTreeMap::new().into(),
     }
 }
 
@@ -148,9 +155,9 @@ fn app() -> App {
     let held = || Sources::Statuses(vec![name("Held")]);
     let arm = |timer: &str, input: BTreeMap<Name, Expr>| FollowOn::ArmTimer {
         timer: name(timer),
-        input,
+        input: input.into(),
     };
-    let takes = BTreeMap::from([(name("reason"), Expr::Literal(Value::Text("late".to_string())))]);
+    let takes = BTreeMap::from([(name("reason"), Expr::Literal(Value::Text("late".to_string().into())))]);
     let mut expire = action("Expire", held(), vec![to_status("Released")], Vec::new());
     expire.input = InputSchema {
         keys: vec![InputKey {
@@ -165,7 +172,7 @@ fn app() -> App {
             record: name("Line"),
             id: id("line-1"),
         }),
-        fields: BTreeMap::from([(name("status"), status("Held"))]),
+        fields: BTreeMap::from([(name("status"), status("Held"))]).into(),
     };
     let actions = vec![
         action("Hold", Sources::Absent, vec![to_status("Held")], vec![arm(EXPIRY, takes.clone())]),
@@ -213,7 +220,7 @@ fn machine_of(app: App) -> MoveMachine {
         bundle: "a fixture's bundle".to_string(),
         control_position: 0,
     };
-    MoveMachine::new(TransitionTable::new(app), serving)
+    under_the_door(TransitionTable::new(app), serving)
 }
 
 fn agent() -> Principal {
@@ -332,7 +339,7 @@ fn the_commit_holds_all_of_an_arming(ran: &Ran, seam_now_ms: u64, broken: &mut V
     if *at != Value::Time(due.clone()) {
         broken.push(format!("the commit stores {at:?} for a timer due at {due:?}: T is absolute wall-clock time"));
     }
-    if input.get(&name("reason")) != Some(&Value::Text("late".to_string())) {
+    if input.get(&name("reason")) != Some(&Value::Text("late".to_string().into())) {
         broken.push(format!("the commit stores {input:?} as what the fire takes"));
     }
     if commit.position != 0 || commit.cause != CommitCause::Move(Cause::Request) {
@@ -353,7 +360,7 @@ fn the_fire_comes_from_the_arming(ran: &Ran, broken: &mut Vec<String>) -> Result
         return Ok(());
     };
     let fire = MoveRequest::from_bytes(payload)?;
-    let stored = vec![("reason".to_string(), Value::Text("late".to_string()))];
+    let stored = vec![("reason".to_string(), Value::Text("late".to_string().into()))];
     if fire.action != name("Expire") || fire.principal != agent() || fire.input != stored || fire.record != id("t") {
         broken.push(format!("the timer's fire would run as {fire:?}"));
     }
@@ -391,9 +398,26 @@ fn walk(app: &App, new_machine_each_run: bool) -> Result<Vec<(Vec<Heard>, BTreeM
     Ok(seen)
 }
 
+/// All a machine holds, field by field, by what each is made of where its own type is the kernel's alone. Sesh allowed
+/// the five after the first two (decision 99, "1 3 4 5 6 - yes"), and none of them keeps a timer: a further field fails.
+type MachineHolds = (
+    TransitionTable,
+    Serving,
+    // `door`
+    Option<(Box<dyn PolicyDoor>, Authority)>,
+    // `watch`
+    Option<Box<dyn MoveWatch>>,
+    // `bundle_of`
+    Option<fn(AppId) -> Result<TransitionTable, BundleUnreadable>>,
+    // `read_at_start`
+    Result<ReadAnswer, StartFailure>,
+    // `own_name`
+    Option<String>,
+);
+
 fn check(broken: &mut Vec<String>) -> Result<(), MachineError> {
-    if size_of::<MoveMachine>() != size_of::<(TransitionTable, Serving)>() {
-        broken.push("a machine holds more than its table and what it serves, and a timer lives in no machine".to_string());
+    if size_of::<MoveMachine>() != size_of::<MachineHolds>() {
+        broken.push("a machine holds more than `MachineHolds` names, and a timer lives in no machine".to_string());
     }
     let app = app();
     let mut machine = machine_of(app.clone());
@@ -464,7 +488,8 @@ fn check(broken: &mut Vec<String>) -> Result<(), MachineError> {
         broken.push("a machine kept something between runs that changed what a later run did".to_string());
     }
     // Only a commit arms a timer, so a delivery of a name no commit armed is no fire, on a log with no commit or any.
-    a_delivery_no_commit_armed_fires_nothing(&app, broken)
+    a_delivery_no_commit_armed_fires_nothing(&app, broken)?;
+    wake_up_behind_pending_work(broken)
 }
 
 fn a_delivery_no_commit_armed_fires_nothing(app: &App, broken: &mut Vec<String>) -> Result<(), MachineError> {
@@ -492,6 +517,52 @@ fn a_delivery_no_commit_armed_fires_nothing(app: &App, broken: &mut Vec<String>)
         if log == "no commit" {
             run(&mut machine, &mut seam, "Hold")?;
         }
+    }
+    Ok(())
+}
+
+/// The machine's own wake-up behind pending work: set in the transaction of the commit that leaves the work, by no name
+/// a declaration can have, so it is no timer of the IR's, and gone once its work has ended.
+fn wake_up_behind_pending_work(broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let mut app = app();
+    let later = FollowOn::Intent {
+        action: name("Again"),
+        on: Target::This,
+        input: BTreeMap::new().into(),
+    };
+    app.actions.push(action("Promise", Sources::Absent, vec![to_status("Held")], vec![later]));
+    let mut machine = machine_of(app);
+    let mut seam = Seam {
+        now_ms: STARTS_AT_MS,
+        ..Seam::default()
+    };
+    let made = run(&mut machine, &mut seam, "Promise")?;
+    let [Heard::Set { name: wake, deadline_ms, .. }] = made.heard.as_slice() else {
+        broken.push(format!("a commit that left an intent set {:?}", made.heard));
+        return Ok(());
+    };
+    if Name::parse(wake).is_ok() {
+        broken.push(format!("the wake-up behind pending work goes by {wake}, which a declaration could name"));
+    }
+    if made.commit.as_ref().map(|commit| &commit.commit_time) != Some(&time_of(*deadline_ms)) {
+        broken.push(format!("a commit's work is due from its commit, and its wake-up is due at {deadline_ms}"));
+    }
+    let due = DueTimer {
+        name: wake.clone(),
+        deadline_ms: *deadline_ms,
+        attempt: 0,
+        payload: Vec::new(),
+    };
+    seam.heard.clear();
+    machine.on_timer(&due, &mut seam)?;
+    let carried = seam.rows.get(&log_key(1)).map(|row| CommitRecord::from_row(row)).transpose()?;
+    if !carried.is_some_and(|one| one.cause == CommitCause::Move(Cause::IntentDelivery) && one.caused_by == Some(0)) {
+        broken.push("the wake-up ran no commit under its intent's cause".to_string());
+    }
+    let rows = seam.rows.len();
+    machine.on_timer(&due, &mut seam)?;
+    if !seam.heard.is_empty() || seam.rows.len() != rows {
+        broken.push(format!("the wake-up outlived its work: the seam heard {:?} after it ended", seam.heard));
     }
     Ok(())
 }

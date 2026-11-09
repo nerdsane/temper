@@ -1,76 +1,56 @@
 //! covers = ["S-TENANT-05", "S-CLUSTER-03"]
 //! route = "dst"
 //!
-//! One tenant's bad row stopped serve for all (L2-188), an install panicked holding the global lock (L2-187), one
-//! unreadable record left its type's healthy records unarmed (L2-053), and one failing app held the rest down.
+//! One tenant's bad row stopped serve for all (L2-188), and one unreadable record left its type's healthy records
+//! unarmed (L2-053), and one failing app held the rest down.
 //!
-//! The cluster boots with one corrupt record, one malformed bundle and one app whose start panics, the bad ones asked
-//! for first. The record goes bad where a stored record can with every node down: the bucket's copy of its files rots,
-//! so no restore of it can read them.
+//! The cluster boots with one corrupt record and one malformed bundle, the bad ones asked for first, and the seed's
+//! faults run through the boot. The record goes bad where a stored record can with every node down: the bucket's copy
+//! of its files rots, so no restore of it can read them. The bundle is bad where a bundle can be: what the node's
+//! store holds of it is bytes that don't read as one.
 //!
 //! Each failure stays in its actor or app and is a typed status there. Every other actor of the corrupt record's app
 //! serves and its timer fires, as do the apps beside the bad ones, in this tenant and another, each ready on its own.
-//! An app stands as its control actor does: the malformed app and the panicking one have failed, and the corrupt
-//! record's app, whose control actor is well, has not.
+//! An app stands as its control actor does: the malformed app has failed, and the corrupt record's app, whose control
+//! actor is well, has not.
 use std::collections::BTreeMap;
 
 use super::starting::{
-    BUNDLE, CONTROL_POSITION, Heard, IDLE_MS, NODES, PAST_ANY_LEASE_MS, Run, actor_of, app_prefix, move_of, name,
-    read_of, scripted, the_table,
+    BUNDLE, CONTROL_POSITION, Heard, IDLE_MS, NODES, PAST_ANY_LEASE_MS, Run, actor_of, app, app_prefix, move_of, name,
+    on_the_seam, read_of, scripted,
 };
 use crate::Ending;
 use temper_ir::values::{Name, Value};
-use temper_kernel::commit::{MachineFrom, MoveTable, Serving};
+use temper_kernel::commit::Serving;
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
-use temper_kernel::scope::AppId;
-use temper_kernel::start::{AppStatus, BundleUnreadable, StartFailure, StartStatus};
-use temper_sim::{Failure, Options, Schedule, Step};
-use temper_step::TransitionTable;
+use temper_kernel::served::{HeldBundle, ServedMachine};
+use temper_kernel::start::{AppStatus, StartFailure, StartStatus};
+use temper_sim::{Failure, Options, Request, Schedule, Step};
 
 const TENANT: u128 = 3;
 const OTHER_TENANT: u128 = 4;
 /// Holds the corrupt record.
 const CORRUPT_APP: u128 = 11;
 const MALFORMED_APP: u128 = 12;
-/// In the other tenant, beside a healthy app.
-const PANICKING_APP: u128 = 13;
 const HEALTHY_APP: u128 = 14;
 /// What an app's control actor is called, under its prefix.
 const CONTROL: &str = "control";
+/// What a node's store holds of the malformed app's bundle.
+const NOT_A_BUNDLE: &[u8] = b"these bytes were never a bundle";
 /// As long as a healthy actor's read may take with its node's lease to wait out.
 const MOST_LATE_MS: u64 = 2 * PAST_ANY_LEASE_MS;
 /// Past a held order's due time.
 const PAST_DUE_MS: u64 = 5 * 60_000;
+/// How many moves the seed's workload asks for under its faults.
+const WORKLOAD: usize = 20;
 
-#[derive(Debug)]
-pub struct ManyApps;
-impl MoveTable for ManyApps {
-    fn table() -> TransitionTable {
-        the_table()
-    }
-    fn serving() -> Serving {
-        Serving {
-            bundle: BUNDLE.to_owned(),
-            control_position: CONTROL_POSITION,
-        }
-    }
-    fn bundle_of(app: AppId) -> Result<TransitionTable, BundleUnreadable> {
-        if app == AppId::new(MALFORMED_APP) {
-            return Err(BundleUnreadable::Malformed);
-        }
-        assert!(app != AppId::new(PANICKING_APP), "this app's start panics");
-        Ok(the_table())
-    }
-}
-type Orders = MachineFrom<ManyApps>;
-type Script = Run<Orders>;
+type Script = Run<ServedMachine>;
 
-fn the_failure(run: &Script, actor: &str) -> Option<StartFailure> {
-    let statuses = run.statuses(actor);
-    statuses.iter().find_map(|(_, status)| match status {
-        StartStatus::Failed { why } => Some(*why),
-        StartStatus::Starting | StartStatus::Ready { .. } => None,
-    })
+fn serving() -> Serving {
+    Serving {
+        bundle: BUNDLE.to_owned(),
+        control_position: CONTROL_POSITION,
+    }
 }
 
 /// A healthy actor answers with no wait beyond its own start.
@@ -107,13 +87,15 @@ fn calls_fail(run: &mut Script, from: u64, actor: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-fn is_failed(run: &Script, actor: &str, why: Option<StartFailure>) -> Result<(), Failure> {
-    let failure = the_failure(run, actor);
-    let typed = why.map_or(failure.is_some(), |why| failure == Some(why));
-    if !typed {
+/// Some node says exactly this of the actor's start. What else any node said of it, a fault made.
+fn is_failed(run: &Script, actor: &str, why: StartFailure) -> Result<(), Failure> {
+    let statuses = run.statuses(actor);
+    if !statuses
+        .iter()
+        .any(|(_, status)| *status == StartStatus::Failed { why })
+    {
         return run.fail(format!(
-            "{actor}'s start can't succeed, and the nodes say {:?}",
-            run.statuses(actor)
+            "{actor}'s start can't succeed for {why:?}, and the nodes say {statuses:?}"
         ));
     }
     Ok(())
@@ -131,7 +113,8 @@ fn is_ready(run: &Script, actor: &str) -> Result<(), Failure> {
 
 fn loads_its_control_actor(run: &mut Script, app: &str) -> Result<(), Failure> {
     let control = format!("{app}{CONTROL}");
-    run.sim.apply(Step::Load(NODES[0], control), &mut run.heard)?;
+    let on = run.a_node_up();
+    run.sim.apply(Step::Load(on, control), &mut run.heard)?;
     run.sim.drive(&mut run.heard, |_| true, |_| false)?;
     Ok(())
 }
@@ -149,8 +132,10 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     let beside = actor_of(TENANT, CORRUPT_APP, "beside");
     let timed = actor_of(TENANT, CORRUPT_APP, "timed");
     let malformed = actor_of(TENANT, MALFORMED_APP, "order");
-    let panicking = actor_of(OTHER_TENANT, PANICKING_APP, "order");
     let healthy = actor_of(OTHER_TENANT, HEALTHY_APP, "order");
+    let corrupt_app = app_prefix(TENANT, CORRUPT_APP);
+    let malformed_app = app_prefix(TENANT, MALFORMED_APP);
+    let healthy_app = app_prefix(OTHER_TENANT, HEALTHY_APP);
 
     run.committed(NODES[0], &corrupt, "Open")?;
     run.committed(NODES[0], &corrupt, "Note")?;
@@ -158,28 +143,37 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     run.committed(NODES[2], &healthy, "Open")?;
     run.committed(NODES[0], &timed, "Hold")?;
 
-    for node in NODES {
-        run.sim.apply(Step::Crash(node), &mut run.heard)?;
-    }
+    run.every_node_dies()?;
     if run.sim.rot_stored_files(&corrupt) == 0 {
         return run.fail(format!(
             "{corrupt} had no files in the bucket to rot, so nothing is tested"
         ));
     }
+    run.heard.damaged(&corrupt, StartFailure::CorruptRecord);
+    run.heard.damaged(&malformed, StartFailure::MalformedBundle);
+    let its_control = format!("{malformed_app}{CONTROL}");
+    run.heard.damaged(&its_control, StartFailure::MalformedBundle);
     let files_before = run.sim.world().stored_files(&corrupt);
-    run.sim.pass(PAST_ANY_LEASE_MS, &[], &mut run.heard)?;
-    for node in NODES {
-        run.sim.apply(Step::Boot(node), &mut run.heard)?;
-    }
-    run.sim.drive(&mut run.heard, |_| true, |_| false)?;
+    run.every_node_boots_after(PAST_ANY_LEASE_MS)?;
 
-    // The bad ones first, as the first thing any node is asked for. Which node asks is the seed's.
+    // The bad ones first, as the first thing any node is asked for, and the good ones behind them. Which node asks is
+    // the seed's, and its faults run from here.
     let mut turns = Schedule::stream(run.seed, "asker");
     let from = NODES[turns.choose(NODES.len())];
+    for actor in [&corrupt, &malformed, &beside, &healthy, &timed] {
+        run.send_now(from, actor, &read_of(actor))?;
+    }
+    for at in 0..WORKLOAD {
+        let actor = [&beside, &healthy][at % 2];
+        run.heard.sends(Request {
+            actor: actor.clone(),
+            body: move_of("Note", actor, &format!("work-{at}")),
+        });
+    }
+    run.under_the_seeds_faults()?;
+
     run.ask_once(from, &corrupt, &read_of(&corrupt))?;
     run.ask_once(from, &malformed, &read_of(&malformed))?;
-    run.ask_once(from, &panicking, &read_of(&panicking))?;
-
     serves(run, from, &beside)?;
     serves(run, from, &healthy)?;
     calls_fail(run, from, &corrupt)?;
@@ -201,22 +195,16 @@ fn script(run: &mut Script) -> Result<(), Failure> {
     run.committed(from, &fresh, "Open")?;
 
     calls_fail(run, from, &malformed)?;
-    calls_fail(run, from, &panicking)?;
 
     serves(run, from, &beside)?;
     serves(run, from, &healthy)?;
     is_ready(run, &beside)?;
     is_ready(run, &healthy)?;
     is_ready(run, &timed)?;
-    is_failed(run, &corrupt, Some(StartFailure::CorruptRecord))?;
-    is_failed(run, &malformed, Some(StartFailure::MalformedBundle))?;
-    is_failed(run, &panicking, None)?;
+    is_failed(run, &corrupt, StartFailure::CorruptRecord)?;
+    is_failed(run, &malformed, StartFailure::MalformedBundle)?;
 
-    let corrupt_app = app_prefix(TENANT, CORRUPT_APP);
-    let malformed_app = app_prefix(TENANT, MALFORMED_APP);
-    let panicking_app = app_prefix(OTHER_TENANT, PANICKING_APP);
-    let healthy_app = app_prefix(OTHER_TENANT, HEALTHY_APP);
-    for app in [&corrupt_app, &malformed_app, &panicking_app, &healthy_app] {
+    for app in [&corrupt_app, &malformed_app, &healthy_app] {
         loads_its_control_actor(run, app)?;
     }
     app_stands(run, &corrupt_app, AppStatus::Ready)?;
@@ -227,21 +215,19 @@ fn script(run: &mut Script) -> Result<(), Failure> {
         AppStatus::Failed {
             why: StartFailure::MalformedBundle,
         },
-    )?;
-    if !matches!(run.sim.world().app_status(&panicking_app), AppStatus::Failed { .. }) {
-        return run.fail(format!(
-            "app {panicking_app}'s control actor can't start, and the app stands as {:?}",
-            run.sim.world().app_status(&panicking_app)
-        ));
-    }
-    Ok(())
+    )
 }
 
 pub fn run(seed: u64) -> Ending {
+    let held = || HeldBundle::of(app(), serving());
     let options = Options {
-        faults: vec![],
         idle_ms: IDLE_MS,
-        ..Options::default()
+        apps: vec![
+            (actor_of(TENANT, CORRUPT_APP, "any"), held()),
+            (actor_of(OTHER_TENANT, HEALTHY_APP, "any"), held()),
+        ],
+        stored_apps: vec![(actor_of(TENANT, MALFORMED_APP, "any"), NOT_A_BUNDLE.to_vec(), serving())],
+        ..on_the_seam()
     };
-    scripted::<Orders>(seed, options, Heard::default(), script)
+    scripted::<ServedMachine>(seed, options, Heard::holding_ready_to_its_word(), script)
 }

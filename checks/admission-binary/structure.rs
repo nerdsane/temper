@@ -73,7 +73,7 @@ const EXIT_CODE: &str = "std::process::ExitCode";
 const WALL_CLOCK_OPTIONS: [&str; 4] = ["tlimit", "timeout", "try-for", "-t:"];
 /// What the serving crate may name of it, once it exists. It can read the store. It can't write it, or run a
 /// program.
-const SERVE_MAY_NAME: [&str; 5] = ["arguments", "files_in", "read_text", "say", "IoFailure"];
+const SERVE_MAY_NAME: [&str; 6] = ["arguments", "files_in", "read_text", "say", "IoFailure", "listen"];
 /// What the serving crate must name, once it exists: the one rule for what a serving node loads.
 const DECIDE_LOAD: &str = "temper_kernel::admitted::decide_load";
 /// The parts of `std` that read the machine. The admission crate names none of them itself.
@@ -117,8 +117,8 @@ const FORCED: &str = r#"build.rustflags=["--force-warn=determinism"]"#;
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
-    let [_, mode, built] = args.as_slice() else {
-        eprintln!("usage: structure no-modes|out-of-serve <a directory to build in>");
+    let [_, mode, built, _kept] = args.as_slice() else {
+        eprintln!("usage: structure no-modes|out-of-serve <a directory to work in> <a directory builds stay in>");
         return ExitCode::from(2);
     };
     let built = Path::new(built);
@@ -221,8 +221,14 @@ fn tools_field(after: &[&str]) -> Option<String> {
     Some(field.to_string())
 }
 
+/// Where builds stay between runs, so that only what changed builds again.
+fn kept() -> PathBuf {
+    PathBuf::from(env::args().nth(3).unwrap_or_default())
+}
+
 /// The compiler's dump of one target of one crate. In a directory of its own, or cargo would find it built
-/// and say nothing, and a dump holding no function is an error.
+/// and say nothing, and a dump holding no function is an error. A dump leaves no output, so cargo never finds
+/// it built in its own directory, and it runs again on every run.
 fn dump(root: &Path, built: &Path, package: &str, target: &[&str]) -> Result<Dump> {
     let name = format!("{package}{}", target.join("-"));
     let file = built.join(format!("{name}.hir"));
@@ -233,7 +239,7 @@ fn dump(root: &Path, built: &Path, package: &str, target: &[&str]) -> Result<Dum
         .args(["--", "-Zunpretty=hir-tree"])
         .current_dir(root)
         .env("RUSTC_BOOTSTRAP", "1")
-        .env("CARGO_TARGET_DIR", built.join("dump").join(&name))
+        .env("CARGO_TARGET_DIR", kept().join("dump").join(&name))
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))
         .output()
@@ -683,7 +689,7 @@ fn succeed(command: &mut Command, doing: &str) -> Result<Output> {
 
 /// The two programs, and the fixtures that link the real crates. Returns where the programs are.
 fn build_programs(root: &Path, built: &Path) -> Result<PathBuf> {
-    let target = built.join("target");
+    let target = kept().join("target");
     let debug = target.join("debug");
     succeed(
         Command::new("cargo")

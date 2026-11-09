@@ -20,7 +20,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, OutcomePaths, Sources, Target};
 use temper_ir::kinds::door::{Destination, Door, Endpoint, Reach, Scheme};
 use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::policy::Policy;
+use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::limits::Milliseconds;
@@ -101,9 +101,9 @@ fn endpoint(destination: &str, scheme: Scheme, host: &str, port: u16, path_prefi
         at_most_once: false,
         reach: Reach::Endpoint(Endpoint {
             scheme,
-            host: host.to_owned(),
+            host: host.into(),
             port,
-            path_prefix: path_prefix.to_owned(),
+            path_prefix: path_prefix.into(),
             streamed: None,
         }),
     })
@@ -144,13 +144,30 @@ fn status(variant: &str) -> Value {
     }
 }
 
+/// The app makes its own two moves, which is all the policy here has to say: these scenarios are about the door out.
+fn the_app_moves() -> Policy {
+    Policy {
+        groups: vec![],
+        roles: vec![],
+        statements: vec![Statement {
+            decision: Decision::Permit,
+            who: Who::Caller(CallerKind::App),
+            what: What::Moves {
+                record: RecordRef(name(RECORD)),
+                actions: vec![ActionRef(name(ASK)), ActionRef(name(CALL_REFUSED))],
+            },
+            condition: None,
+        }],
+    }
+}
+
 fn app() -> App {
     let statuses = [ASKED, REFUSED].iter().map(|status| (name(status), None)).collect();
     let call = Record {
         name: name(RECORD),
         fields: vec![
             field("status", Type::Sum(statuses), status(ASKED)),
-            field("cause", Type::Text, Value::Text(String::new())),
+            field("cause", Type::Text, Value::Text("".into())),
             field("hop", Type::Int, Value::Int(Int::from_i128(0))),
         ],
         status: name("status"),
@@ -205,7 +222,7 @@ fn app() -> App {
         doors: declared(),
         module_contracts: vec![],
         converters: vec![],
-        policy: Policy::default(),
+        policy: the_app_moves(),
         limits: vec![],
     }
 }
@@ -628,7 +645,7 @@ fn the_log_holds(log: &[CommitRecord], record: &OpaqueId, refused: &Refused, nex
                 let is = |key: &str, value: Value| written.fields.get(&name(key)) == Some(&value);
                 written.id == *record
                     && is("status", status(REFUSED))
-                    && is("cause", Value::Text(word.to_owned()))
+                    && is("cause", Value::Text(word.into()))
                     && is("hop", Value::Int(Int::from_i128(i128::from(refused.hop))))
             })
     };

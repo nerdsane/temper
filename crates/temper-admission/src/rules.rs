@@ -8,7 +8,7 @@
 
 use std::string::ToString;
 
-use temper_check::checker::basis::{Basis, EvidenceDoesNotFit, issue};
+use temper_check::checker::basis::{Basis, issue};
 use temper_check::checker::table::this_checker;
 use temper_check::checker::verdict::{Assumes, Exploration, Facts, ProofOutcome, RefusedAs, RuleKind, Verdict};
 use temper_check::explorer::report::{Ending, Report};
@@ -74,12 +74,6 @@ impl From<SolverFailure> for StepFailed {
     }
 }
 
-impl From<EvidenceDoesNotFit> for StepFailed {
-    fn from(_: EvidenceDoesNotFit) -> Self {
-        Self::EvidenceDoesNotFit
-    }
-}
-
 fn outcome_of(verdict: Verdict) -> RuleOutcome {
     match verdict {
         Verdict::Proven => RuleOutcome::Proven,
@@ -104,9 +98,8 @@ fn exploration_of<M>(ending: &Ending<M>) -> Exploration {
     match ending {
         Ending::Broken(_) | Ending::NeverAnswered(_) | Ending::SendRefused(_) => Exploration::FoundARun,
         Ending::Exhausted | Ending::HitDepthBound => Exploration::NoRunWithinItsBounds,
-        Ending::RanOutOfBudget(_) | Ending::AssignmentsPastBudget { .. } | Ending::CheckerDefect(_) => {
-            Exploration::DidNotFinish
-        }
+        Ending::RanOutOfBudget(_) | Ending::AssignmentsPastBudget { .. } => Exploration::StoppedOnABudget,
+        Ending::CheckerDefect(_) => Exploration::DidNotFinish,
     }
 }
 
@@ -187,12 +180,15 @@ pub fn judge_rules_under(
         }
     }
 
-    // Only what the search left open goes to a solver: a run settles a rule, and a search that ran out of its
-    // budget leaves nothing a proof can admit.
+    // A run settles a rule, and goes to no solver. All else goes to one, a search that stopped on a budget too: it says
+    // nothing of the rule, and the checker's acceptance stands for any number of records, however far it got.
     let questions = questions_of(app, Asking::OnePerRule);
     let mut asked_of: Vec<RuleQuestions> = Vec::new();
     for ((question, why), searched) in questions.iter().zip(&report.rules) {
-        let is_open = matches!(exploration_of(&searched.ending), Exploration::NoRunWithinItsBounds);
+        let is_open = matches!(
+            exploration_of(&searched.ending),
+            Exploration::NoRunWithinItsBounds | Exploration::StoppedOnABudget
+        );
         if is_open && why.is_none() {
             asked_of.push(question.clone());
         }
@@ -215,9 +211,11 @@ pub fn judge_rules_under(
         };
         let not_asked = match (why, &exploration) {
             (_, Exploration::FoundARun) => Some("the search found a run".to_string()),
-            (_, Exploration::DidNotFinish) => Some("the search ran out of its budget".to_string()),
-            (Some(why), Exploration::NoRunWithinItsBounds) => Some(no_question_text(*why).to_string()),
-            (None, Exploration::NoRunWithinItsBounds) => None,
+            (_, Exploration::DidNotFinish) => Some("no search says anything of it".to_string()),
+            (Some(why), Exploration::NoRunWithinItsBounds | Exploration::StoppedOnABudget) => {
+                Some(no_question_text(*why).to_string())
+            }
+            (None, Exploration::NoRunWithinItsBounds | Exploration::StoppedOnABudget) => None,
         };
         let (outcome, spent, proof_ran_out, refused) = match proof_of_this {
             Some(proof) => (
@@ -245,7 +243,7 @@ pub fn judge_rules_under(
         let basis = Basis::today(solver.clone(), this_checker(), Vec::new(), Vec::new());
         let run = matches!(facts.exploration, Exploration::FoundARun).then(|| said_by(searched));
         let refusal = refused.as_ref().map(|refused| refused.refusal);
-        let issued = issue(facts, basis, run, refusal)?;
+        let issued = issue(facts, basis, run, refusal).map_err(|_| StepFailed::EvidenceDoesNotFit)?;
         let ran_out = match searched.out_of_budget() {
             Some(kind) => Some(kind.to_string()),
             None => proof_ran_out,

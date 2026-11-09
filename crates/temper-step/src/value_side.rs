@@ -22,7 +22,7 @@ use temper_ir::errors::LimitReached;
 use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::Stamp;
-use temper_ir::values::{Name, Value};
+use temper_ir::values::{Name, Text, Value};
 
 /*@ data { @*/
 
@@ -65,6 +65,8 @@ pub enum StepError {
     NoPerson,
     /// A format's template and its values don't fit each other.
     FormatArguments,
+    /// A parent's id and a part make no child's id: the part is empty or holds a `.`, or the whole is no id.
+    NotAChildId,
     /// A cron's next time is S-WORK-10's, and that function has not landed. A cron timer's move is
     /// refused until it does.
     NoCronFunction,
@@ -140,8 +142,8 @@ pub enum Asked<T> {
     ChildId(T, T),
     IdOf(Name, T),
     PersonOf(T),
-    Format(Seq<char>, Seq<T>),
-    CronNext(Seq<char>, Seq<char>, T),
+    Format(Seq<u8>, Seq<T>),
+    CronNext(Seq<u8>, Seq<u8>, T),
     Digest(T),
     Calendar(CalendarPart, T),
 }
@@ -178,6 +180,22 @@ pub open spec fn gave<T>(
     &&& made matches Ok(value) ==> answers(asked) == Some(value)
 }
 @*/
+
+/// A copy of one term, which is that term if copies are.
+pub fn copy_of<T: Clone>(one: &T) -> T /*@ named copy @*/
+/*@ ensures copies_are_the_term::<T>() ==> copy == *one, @*/
+{
+    let copy = one.clone();
+    /*@ proof { assert(vstd::pervasive::cloned(*one, copy)); } @*/
+    copy
+}
+
+/// Whether these terms compare as equal, which is whether they are one term if comparing says so.
+pub fn are_equal<T: PartialEq>(one: &T, two: &T) -> bool /*@ named same @*/
+/*@ ensures comparing_is_being_one::<T>() ==> same == (*one == *two), @*/
+{
+    *one == *two
+}
 
 /// What the one step runs over.
 pub trait ValueSide: Sized {
@@ -463,9 +481,9 @@ pub trait ValueSide: Sized {
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::PersonOf(*principal), made), @*/;
 
     // The library's opaque functions, which the checker reads as opaque.
-    fn format(&mut self, template: &str, values: Vec<Self::Term>) -> Step<Self::Term> /*@ named made @*/
+    fn format(&mut self, template: &Text, values: Vec<Self::Term>) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Format(template@, values@), made), @*/;
-    fn cron_next(&mut self, schedule: &str, zone: &str, after: &Self::Term) -> Step<Self::Term> /*@ named made @*/
+    fn cron_next(&mut self, schedule: &Text, zone: &Text, after: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::CronNext(schedule@, zone@, *after), made), @*/;
     fn digest(&mut self, text: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Digest(*text), made), @*/;

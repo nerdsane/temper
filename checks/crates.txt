@@ -14,6 +14,8 @@
 #         runtime depend on the pinned runtime, vendor/temperd
 #         entry   be a program: read its arguments and set its exit code, and no more of the OS
 #         build   have a build script or a proc macro, which runs code while the tree builds
+#         one-unsafe-call  hold one `unsafe` call, under the lint `deny` where every other crate has `forbid`, as
+#                 checks/49-one-unsafe-call holds it, and no other crate may. The one crate that says this is why.
 
 crate temper-ir core
 crate temper-step core
@@ -27,10 +29,17 @@ crate temper-host kernel runtime
 crate temper-api kernel
 crate temper-egress kernel http
 crate temper-wasm kernel
+uses temper-wasm wasmtime
+# The one exception to "kernel crates forbid unsafe". A node loads what admission compiled, so serving links no compiler
+# (no-serve), and the one way to do that is `Component::deserialize`, which is `unsafe`. Sesh, on "one small crate may use
+# unsafe to load precompiled modules": "yes (recommneded) to all decisions". It holds that one call, behind a check that the
+# bytes are what a verdict named by hash.
+crate temper-module-load kernel one-unsafe-call
+uses temper-module-load wasmtime
 crate temper-policy kernel
 uses temper-policy cedar-policy-core
 crate temper-io kernel os
-crate temper-serve kernel
+crate temper-serve kernel runtime
 crate temper-admission kernel
 crate temper-bundle kernel
 

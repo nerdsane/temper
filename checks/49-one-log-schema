@@ -21,7 +21,7 @@ mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
 # Exit 1 means a rule is broken, so a build that fails has to say something else.
 rustc --edition 2024 -C opt-level=2 -C debug-assertions=on --cap-lints allow -o "$built/structure" checks/log-schema/structure.rs || exit 2
 "$built/structure" "$built" || exit
-CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-check -p temper-kernel || exit 2
+CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-check -p temper-kernel -p temper-policy || exit 2
 debug="$built/target/debug"
 compile() {
     rustc --edition 2024 --cap-lints allow -o "$built/$1" -L "dependency=$debug/deps" \
@@ -29,6 +29,7 @@ compile() {
         --extern "temper_step=$debug/libtemper_step.rlib" \
         --extern "temper_check=$debug/libtemper_check.rlib" \
         --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+        --extern "temper_policy=$debug/libtemper_policy.rlib" \
         "${@:2}"
 }
 # This program holds every form of a change and all each holds. With a value in one, its build stops, which is

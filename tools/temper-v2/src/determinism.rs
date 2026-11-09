@@ -10,7 +10,8 @@
 //! unless configured, `temperd_ownership::Now::sample` is a real clock read that `temper-host` makes
 //! on purpose, and a value of a hashed type handed back by a dependency that is not linted names
 //! nothing here. Core crates can't reach any of those, since `core-build` refuses outside dependencies
-//! that no `uses` line names. For the others, C-17 running each seed twice is what shows it.
+//! that no `uses` line names. For the others, C-17 running seeds twice is what shows it, on as many
+//! seeds as `checks/60-dst` repeats.
 
 use std::collections::BTreeSet;
 use std::env;
@@ -22,7 +23,8 @@ use std::process::{Command, Output, Stdio};
 
 use crate::json::Json;
 use crate::structure::{
-    build_time_code, deterministic_crates, left_out, members, program_crates, reads_beyond, real_path, verdict,
+    ONE_UNSAFE_FILE, build_time_code, deterministic_crates, left_out, members, program_crates, reads_beyond, real_path,
+    verdict,
 };
 use crate::{Result, cargo, clean_env, repo_root, run_in_box, toml};
 
@@ -269,6 +271,7 @@ fn lint(root: &Path, crates: &BTreeSet<String>, profiles: &[&[&str]]) -> Result<
     let linter = Linter::build(root, &target.join("driver"))?;
     let kept_file = real_path(&root.join(KEPT_FILE));
     let reads_the_kept_one = crates.contains("temper-scenarios");
+    let one_call_file = real_path(&root.join(ONE_UNSAFE_FILE));
 
     for profile in profiles {
         let out = linter.check(root, crates, &target.join("check"), profile)?;
@@ -280,6 +283,14 @@ fn lint(root: &Path, crates: &BTreeSet<String>, profiles: &[&[&str]]) -> Result<
         // A macro reports at its call, and one call can name it any number of times.
         let (kept, others): (Vec<Finding>, Vec<Finding>) =
             found.partition(|f| f.lint == KEPT_LINT && !f.from_a_macro && real_path(&root.join(&f.file)) == kept_file);
+        // Sesh's one exception, one small crate's one call to load a precompiled module (decision 101's item 14), and it
+        // stays at one place: a second one in that file is a finding, and `checks/49-one-unsafe-call` says it is that call.
+        let (one_call, others): (Vec<Finding>, Vec<Finding>) = others
+            .into_iter()
+            .partition(|f| f.lint == UNSAFE_LINT && !f.from_a_macro && real_path(&root.join(&f.file)) == one_call_file);
+        if one_call.len() > 1 {
+            broken.extend(one_call.into_iter().map(|f| f.shown));
+        }
         broken.extend(others.into_iter().map(|f| f.shown));
         if !out.status.success() {
             // A build that can't finish adds nothing to a finding already made.

@@ -15,9 +15,9 @@ theorem: each rests on no more than Lean's three standard axioms, `propext`, `Cl
 what Verus has proved so far, listed under "What Verus proves of the Rust", and past that, the comparison
 below, as far as it reaches.
 
-- **Every rule as Lean states it is sound.** Of the Rust table's 151 rows, 104 are data there and are
+- **Every rule as Lean states it is sound.** Of the Rust table's 160 rows, 105 are data there and are
   generated into `Checker/Rules/Rows.lean` as that same data, each with a theorem `<row>_valid`.
-  `Row.apply_is_sound` proves matching and building right once, for all of them. 46 are written by hand,
+  `Row.apply_is_sound` proves matching and building right once, for all of them. 54 are written by hand,
   each beside a theorem `<row>_is_sound`, as ports of what `apply.rs` and `arith.rs` do: the polynomial
   normal form with its non-linear products, `evaluate` with `xor`, `(* c d 1)`, and binders over any
   number of variables. `lemma` is a kind of command. `every_rule_is_sound` gathers the table, and a row
@@ -61,15 +61,15 @@ below, as far as it reaches.
 - **Stored proofs have gone through both checkers** (`translate/both.py`, results in `both.out`). The
   gate's translator wrote cvc5's proofs into the one proof language, kept in `stored/`, and Lean's kernel
   runs Lean's checker on them, on the very text the Rust checker reads:
-  - 17 solver proofs and 5 agent's proofs, all the manifest accepts, are accepted by both (`Replay/`).
-  - 132 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
+  - 30 solver proofs and 5 agent's proofs, all the manifest accepts, are accepted by both (`Replay/`).
+  - 152 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
     command, but for what "Where the two differ" lists. Of a question it can't read, Lean's side is the
     reader's refusal.
   - 3 proofs citing a real lemma the Rust checker must not hold, under declarations they can't share or as
     another checker's, are refused by it. Lean's reader refuses the first kind too and doesn't model the second.
-  - 344 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
+  - 526 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
     differently, and shapes that a plant in the Rust would otherwise slip past. Each is marked and goes through
-    both. They hold no row's whole behaviour: `plants/rust.py` plants 132 bugs in the Rust, each caught by
+    both. They hold no row's whole behaviour: `plants/rust.py` plants 174 bugs in the Rust, each caught by
     a case or a stored proof, and a bug it doesn't list may still go unseen.
   - 8 whole proofs on a question with no model (`both/whole.txt`), so that a proof reaching `false` is
     seen with a scope open and cut short.
@@ -82,7 +82,7 @@ below, as far as it reaches.
   `accepted_proofs_mean_the_rule_holds` joins this proof to the translation's: if the translation asks
   questions of a rule and the checker accepts a proof of each, the rule holds on every run.
   `Link.Billing.paid_is_never_negative` does it for one real rule: the translation's three questions,
-  printed, two proved by cvc5 and one by hand, since the checker refuses cvc5's proof of `open`
+  printed, two proved by cvc5 and one by hand, from when the checker refused cvc5's proof of `open`
   (`../link/README.md`), and all three accepted by both checkers.
 - **Planted bugs each break what they should** (`plants/run.py`, results in `plants.out`): a rule made
   wrong, a condition or case dropped, a meaning changed. Each must still compile as a definition and break
@@ -124,10 +124,9 @@ each promise below holds of it.
 panic, on any text. What it takes is stated, layer by layer, and `read_question_by` promises each of a text it takes:
 
 - *The S-expressions.* `read_sexps_by` takes exactly what the spec function `all_at` takes and reads what it reads, byte
-  for byte. That it reads only that needs nothing past the proof: the reader holds each word it cuts to the bytes it
-  asked for, since Verus has no statement of `str::get`. Only that it takes all the grammar does leans on `str::get`
-  doing as it says (`cuts_right`). `whitespace_width` is Unicode's `White_Space` in UTF-8, as a reader can check against
-  Unicode's table: Verus has no statement of `char::is_whitespace`. A question holds only a space, a tab and a line's end.
+  for byte, and it cuts each word with `str::split_at` on an edge `str::is_char_boundary` says it is, which `vstd` states.
+  `whitespace_width` is Unicode's `White_Space` in UTF-8, as a reader can check against `vstd`'s `is_white_space`. A
+  question holds only a space, a tab and a line's end.
 - *The words and commands* (`is_a_question`). The text is `plain_text`, every word `plain_word`, and each command one of
   the five `reads_as_command` says, whose sorts and terms are what `reads_as_sort` and `reads_as_term` say. A sort's name
   is no `refused_sort_name`, a function's no `reserved_word`, and a constructor's or selector's no
@@ -183,7 +182,7 @@ what has run as Lean's `runCommands` has it. `run_proof` promises, of a proof it
 - every step is a row of the table it was given, as that row's text reads (`each_rule_is_a_row`), and every lemma known
   is one it was told counts.
 
-`check_within` calls it with `RULES`.
+`check_by` calls it with `RULES`.
 
 | Rust | Lean | proved |
 |---|---|---|
@@ -196,16 +195,16 @@ what has run as Lean's `runCommands` has it. `run_proof` promises, of a proof it
 | `Run::three_words`, `Run::command` | reading one command, which Lean is handed already read | yes |
 | `row_among` | the row of a name, which is one of the rows given | yes |
 | `run_proof` | `accepts` and `isQuestion` on what was read | yes |
-| `check_within`, `check_traced`, `check` | none: one call each, and they make the `Acceptance` | no: Verus reads no `Hash` |
-| `GivenLemmas`, as `Outside` | none: what a stored lemma is | no: Verus reads no `Hash`, as below |
-| `row_named` | none: one call of `row_among` over `RULES`, for what isn't a run | no: `RULES` is built by calls Verus can't read in a `const` |
+| `check_by`, `check_within`, `check_traced`, `check` | none: one call each, and they make the `Acceptance` | no: they name SHA-256 and `RULES`, which Verus doesn't read |
+| `GivenLemmas`, as `Outside` | none: what a stored lemma is | yes, as below |
 
 A lemma's refutation must have been accepted, and that goes as far as this. `hold_lemma` proves a lemma enters `known`
-only when `Outside::accepted` said so, and `GivenLemmas::accepted` is what says: the question as read has the hash the
-`Acceptance` names, under this checker. That is three lines Verus doesn't read, since it has no `Hash`, and no proof
-ties a hash to the facts it was taken from, which is what a hash is for. An `Acceptance`'s fields are private, so only
-`check_within` makes one, and `proof-gate judge-as-another-checker` and the plant `lemma-any-checker` hold the rest.
-So nothing in Verus says the lemmas in `known` are refuted, which is what Lean's `hknown` asks.
+only when `Outside::accepted` said so, and `run_proof` promises that of each. `GivenLemmas::accepted` is proved to say so
+only of a lemma the hash names, whose question as read has the hash its `Acceptance` names, under this checker. What
+SHA-256 computes and which checker this is come through `Hashing`, which takes each to be a function of what it reads,
+and no proof ties a hash to the facts it was taken from, which is what a hash is for. An `Acceptance`'s fields are
+private, so only `check_by` makes one, and `proof-gate judge-as-another-checker` holds the rest. So nothing in Verus
+says the lemmas in `known` are refuted, which is what Lean's `hknown` asks.
 
 Lean has one signature and one `known` for a whole run, each whole before it starts. A run here reads a lemma's question
 when a step first cites it, and may add a map's sort when it reads a term. `grows.rs` proves that changes nothing: a
@@ -218,8 +217,8 @@ command in `lean::Command` because a number is the proof's own: both are compare
 reads to Verus instead of to the cases. `plants_verus.out` is what it found: of 97, 91 fail their proof, and
 `stated-ignored` no longer builds under Verus since its proof names what it took out. Five pass, each for a reason
 a proof of one direction has: three edit a row's text in the table, which a run takes as given and `check.sh` holds to
-Lean through `Rows.lean`; `list-spread-keeps-identity` only refuses more; and `lemma-any-checker` is in `GivenLemmas`,
-which Verus doesn't read. `no-hash-check` passed too until `run_proof` promised what the first line names. The reader's
+Lean through `Rows.lean`; `list-spread-keeps-identity` only refuses more; and `lemma-any-checker` was in code Verus
+didn't read when that was run, and now fails `GivenLemmas`'s proof. `no-hash-check` passed too until `run_proof` promised what the first line names. The reader's
 plants are the reader's, and aren't among these.
 
 **The rows written by hand.** Each function promises that if it gives a conclusion, the rule of the same name in
@@ -229,6 +228,7 @@ plants are the reader's, and aren't among these.
 |---|---|---|---|
 | `resolution` | `resolution` | `apply::resolution`, with `literals`, `clause_of`, `pivot_sides`, `without` | yes |
 | `chain_m_resolution` | `chainMResolution` | `apply::chain_m_resolution` | yes |
+| `chain_resolution` | `chainResolution` | `apply::chain_resolution`, with `clause_items`, `list_diff` | yes |
 | `factoring` | `factoring` | `apply::factoring` | yes |
 | `reordering` | `reordering` | `apply::reordering` | yes |
 | `and_elim` | `andElim` | `apply::and_elim`, with `nth_item` | yes |
@@ -247,6 +247,7 @@ plants are the reader's, and aren't among these.
 | `distinct-elim` | `distinctElim` | `apply::distinct_elim` | yes |
 | `distinct_values` | `distinctValues` | `apply::distinct_values`, `arith::are_distinct_values` | yes |
 | `aci_norm` | `aciNorm` | `apply::aci_norm`, with `flattened` | yes |
+| `absorb` | `absorb` | `apply::absorb`, with `flattened` | yes |
 | `instantiate` | `instantiate` | `apply::instantiate`, with `Terms::substitute` | yes |
 | `skolemize` | `skolemize` | `apply::skolemize`, with `Terms::substitute` | yes |
 | `skolem_intro` | `skolemIntro` | `apply::skolem_intro` | yes |
@@ -255,6 +256,7 @@ plants are the reader's, and aren't among these.
 | `quant-var-elim-eq` | `quantVarElimEq` | `apply::quant_var_elim_eq`, with `Terms::substitute` | yes |
 | `quant-miniscope-and` | `quantMiniscopeAnd` | `apply::quant_miniscope_and` | yes |
 | `quant-unused-vars` | `quantUnusedVars` | `apply::quant_unused_vars` | yes |
+| `quant-merge-prenex` | `quantMergePrenex` | `apply::quant_merge_prenex`, with `merged_prenex` | yes |
 | `dt_split` | `dtSplit` | `apply::dt_split` | yes |
 | `dt-inst` | `dtInst` | `apply::dt_inst` | yes |
 | `dt-collapse-selector` | `dtCollapseSelector` | `apply::dt_collapse_selector` | yes |
@@ -267,8 +269,11 @@ plants are the reader's, and aren't among these.
 | `arith_mult_pos`, `arith_mult_neg` | `arithMultPos`, `arithMultNeg` | `arith::arith_multiply` | yes |
 | `arith_poly_norm` | `arithPolyNorm` | `arith::arith_poly_norm` | yes, as below |
 | `arith_poly_norm_rel` | `arithPolyNormRel` | `arith::arith_poly_norm_rel` | yes |
+| `arith_trichotomy` | `arithTrichotomy` | `arith::arith_trichotomy`, with `relation_denied` | yes |
 | `int_tight_ub`, `int_tight_lb` | `intTightUb`, `intTightLb` | `arith::int_tighten` | yes |
-| the four rows whose variable spreads into a list | `Checker/Rules/Lists.lean` | `schema::apply_row` | yes, as below |
+| `int_geq_scaled` | `intGeqScaled` | `arith::int_geq_scaled` | yes |
+| `int_eq_scaled` | `intEqScaled` | `arith::int_eq_scaled` | yes |
+| the six rows whose variable spreads into a list | `Checker/Rules/Lists.lean` | `schema::apply_row` | yes, as below |
 
 `arith_poly_norm` is one rule in two programs over different data: Lean's normal form is a list that folds a product
 from the right, and the Rust's is a sorted map that folds it from the left. So what `lean.rs` mirrors of it is Lean's
@@ -284,8 +289,8 @@ it promises that what it gives is what `row_apply` in `lean.rs`, which is Lean's
 text says. `shape_of`, `vars_of_row` and `kind_named` in `lean.rs` read a row's text as `lean_term` and `KINDS` do in
 `translate/rows_from_table.py`, which writes `Rows.lean`, so both start from one table: `match_shape`, `match_shapes`,
 `build_shape`, `kind_fits` and `kinds_fit` are Lean's `matchShape`, `matchShapes`, `buildShape`, `Kind.fits` and
-`Row.kindsFit`. That covers all 104 rows at once, whatever their text says. A row is 108 here with the four that hold
-a `List`: Lean writes those four out in `Lists.lean`, and `build_shape` here says what they do, so that they agree
+`Row.kindsFit`. That covers all 104 rows at once, whatever their text says. A row is 110 here with the six that hold
+a `List`: Lean writes those six out in `Lists.lean`, and `build_shape` here says what they do, so that they agree
 with `boolOrDeMorgan` and the rest is compared by reading each row's text. To say it, `apply_row` asks what Lean
 asks. A kind is held to its word when a variable is bound: `Array` a map, `Index` a sort that keys a map, which `Terms::keys_a_map`
 finds in the arena. And every variable a row names must be bound, and named once. No row of the table meets any of
@@ -365,7 +370,7 @@ Verus can say there are no others.
   pins each pair's text in `mirror.txt`, so neither side moves without someone saying they read the two again, and it
   fails on a definition of the Lean a rule's code answers to with no pair and no reason. That forces the reading and
   doesn't do it. And the cases in `both/` run the Rust, which Verus holds to `lean.rs`, against Lean's own checker on
-  344 edges, which is what catches a mirror that says something else where a case reaches it.
+  488 edges, which is what catches a mirror that says something else where a case reaches it.
 - **Where `lean.rs` says more than Lean on what no run reaches.** `build_shape` reads a row's `(and)` as `true`, where Lean
   has `.app .and []`, and a row of `Singleton` or `List` has no `Row` in Lean: no row of the table writes either but as
   `Lists.lean` does, and that is read off the table, not proved. `is_key` answers for a sort outside the table where Lean
@@ -380,9 +385,16 @@ Verus can say there are no others.
   and neither is `Acceptance` or the checker's identity.
 - **The gate's mutation corpus doesn't go through Lean.** Only the corpus above does, and the few broken
   proofs in `Replay/Refused.lean`.
+- **`arith_trichotomy` takes its two literals in one order.** cvc5 writes them in either, and both are sound, but the
+  gate's mutants hold that a proof with a step's premises swapped is broken, and a rule that takes both orders
+  accepts that mutant. So the row asks for `=`, `<`, `>` in that order, and a proof written the other way is refused.
 - **The questions are the gate's, written by the kinds SPEC names**, since no app's questions exist yet. A
   real question may need a rule the table lacks too, and then its proof is refused, never accepted wrongly.
   Nothing here handles `Real`, division, strings or bit-vectors, and neither does the Rust checker.
+  cvc5 reasons about integers through real numbers now and then: `arith-int-geq-tighten` and `arith-int-eq-conflict`.
+  The translator writes those steps in integers, `int_geq_scaled` and `int_eq_scaled`, where it can read back each step
+  it takes the place of, so an edited one is refused. Those rows are proved like any other, and the translator is
+  trusted for nothing. It writes `distinct-card-conflict` over Booleans out in rows the table has.
 
 ## Running it
 

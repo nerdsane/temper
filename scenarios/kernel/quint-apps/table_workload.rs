@@ -11,6 +11,7 @@ use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::Bytes;
 use temper_ir::schema::{InputKey, InputSource};
+use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::commit::{CommitRecord, MoveRequest};
 use temper_sim::clients::Asks;
@@ -215,7 +216,8 @@ impl TableAsks {
             parents.push(format!("{}-{}", parent.as_str().to_lowercase(), self.next_record));
         }
         let actor = parents[rng.choose(parents.len())].clone();
-        (actor.clone(), OpaqueId::new(format!("{actor}:no-such-child")))
+        let parent = OpaqueId::new(actor.clone());
+        (actor, OpaqueId::of_child(&parent, "no-such-child"))
     }
 
     fn input_for(&mut self, action: &Action, rng: &mut Schedule) -> Vec<(String, Value)> {
@@ -233,7 +235,7 @@ impl TableAsks {
         match ty {
             Type::Bool => Value::Bool(rng.choose(2) == 0),
             Type::Int => Value::Int(Int::from_i128(INTS[rng.choose(INTS.len())])),
-            Type::Text => Value::Text(TEXTS[rng.choose(TEXTS.len())].to_owned()),
+            Type::Text => Value::Text(TEXTS[rng.choose(TEXTS.len())].into()),
             Type::Time => Value::Time(Time(Int::from_i128(MILLIS[rng.choose(MILLIS.len())]))),
             Type::Milliseconds => Value::Milliseconds(Int::from_i128(MILLIS[rng.choose(MILLIS.len())])),
             Type::Blob => Value::Blob(Blob {
@@ -269,7 +271,7 @@ impl TableAsks {
         (0..count).map(|_| self.value_of(item, rng, depth + 1)).collect()
     }
 
-    fn sum_of(&mut self, variants: &BTreeMap<Name, Option<Type>>, rng: &mut Schedule, depth: u32) -> Value {
+    fn sum_of(&mut self, variants: &SortedMap<Name, Option<Type>>, rng: &mut Schedule, depth: u32) -> Value {
         // Past the deepest, a variant that holds nothing, if the type has one.
         let plain = variants.iter().find(|(_, payload)| payload.is_none());
         let at = rng.choose(variants.len());

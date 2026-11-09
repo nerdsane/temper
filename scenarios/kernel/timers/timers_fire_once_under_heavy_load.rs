@@ -19,7 +19,7 @@
 //! too few timers, in those logs and with nothing asking, tested less than this says, and so fails.
 use super::tickets::{MINUTE_MS, Tickets, live_armings, move_of};
 use crate::Ending;
-use crate::heavy::{Besides, Promises, RunShape, Shown, View, ViewRule, floor, look_besides, stopped};
+use crate::heavy::{BUCKET_CEILING, Besides, Promises, RunShape, Shown, View, ViewRule, floor, look_besides, stopped};
 use temper_kernel::commit::{MoveReply, MoveRequest, RefusedFor};
 use temper_sim::clients::{Asks, Clients, Shape};
 use temper_sim::{Failure, Options, Request, Schedule, Sim, Step};
@@ -43,11 +43,15 @@ const DOOMED_NOTES: u64 = 3;
 const ROUNDS: usize = 48;
 const CHOSEN_A_ROUND: usize = 4;
 
-/// What a look must reach per run: past a run at the low end of two hundred seeds, and short of the worst three
-/// together, so that a seed below it takes another seed and a real fall fails.
-const ANSWERED: u64 = 280;
-const RECEIPTS: u64 = 150;
-const KILLED_IN_RECOVERY: u64 = 9;
+/// A look runs at most this many seeds. Sesh's ruling on finding 43: with these floors as they stand, a look of 3 fails
+/// on a run of low seeds by chance, and replayed over 1,000 seeds a look of 5 meets none.
+const MOST_SEEDS: u64 = 5;
+
+/// What a look must reach per run. A seed below one takes another seed, and a real fall fails. These don't move to fit a
+/// seed: when a look falls short, the workload does more, or something is wrong.
+const ANSWERED: u64 = 320;
+const RECEIPTS: u64 = 160;
+const KILLED_IN_RECOVERY: u64 = 11;
 const FIRES: u64 = 47;
 const GIVE_UPS: u64 = 1;
 const ENDED_WITH_NOTHING_ASKING: u64 = 4;
@@ -223,6 +227,7 @@ fn load() -> (RunShape, TicketMoves) {
         options: Options {
             steps: STEPS,
             work_between_faults: WORK_BETWEEN_FAULTS,
+            bucket_ceiling: BUCKET_CEILING,
             idle_ms: IDLE_MS,
             ..Options::default()
         },
@@ -307,6 +312,7 @@ pub fn run(seed: u64) -> Ending {
         rounds: ROUNDS,
         between_rounds: a_host_chooses,
         watch_ms: WATCHED_MS,
+        most_seeds: MOST_SEEDS,
     };
     look_besides::<Tickets, _, NamesItsNextDue>(seed, load, &besides, every_arming_ended, enough)
 }

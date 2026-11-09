@@ -26,7 +26,7 @@ use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePat
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
-    Verifier,
+    Verifier, VerifierKind,
 };
 use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, MatchArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
@@ -88,7 +88,7 @@ fn name(text: &str) -> Name {
 }
 
 fn sentence(text: &str) -> Sentence {
-    Sentence(text.to_string())
+    Sentence(text.to_string().into())
 }
 
 fn sum(variants: &[&str]) -> Type {
@@ -160,7 +160,7 @@ fn record(record_name: &str, statuses: &[&str], mut fields: Vec<Field>) -> Recor
         name: name(record_name),
         fields,
         status: name("status"),
-        status_sentences: BTreeMap::new(),
+        status_sentences: Default::default(),
         superstates: Vec::new(),
         alternate_ids: Vec::new(),
         parent: None,
@@ -215,9 +215,9 @@ fn rule(rule_name: &str, form: RuleForm) -> Rule {
 fn endpoint() -> Endpoint {
     Endpoint {
         scheme: Scheme::Https,
-        host: "pay.example.com".to_string(),
+        host: "pay.example.com".to_string().into(),
         port: 443,
-        path_prefix: "/v1/".to_string(),
+        path_prefix: "/v1/".to_string().into(),
         streamed: None,
     }
 }
@@ -230,7 +230,7 @@ fn stated_destination(destination_name: &str, reach: Reach) -> Destination {
         may_carry_personal_data: false,
         keeps_keys_for: Some(Milliseconds(86_400_000)),
         status_query: Some(StatusQuery {
-            path: "/v1/status".to_string(),
+            path: "/v1/status".to_string().into(),
         }),
         at_most_once: false,
         reach,
@@ -305,7 +305,7 @@ fn whole_app() -> App {
                 ..field("ledger_number", Type::Int)
             },
             Field {
-                initial: Some(Value::Text(String::new())),
+                initial: Some(Value::Text(String::new().into())),
                 ..field("summary", Type::Text)
             },
             field("customer", Type::Id(name("Customer"))),
@@ -324,7 +324,7 @@ fn whole_app() -> App {
                     owner: Some(name("owner")),
                     destroyed_by: Some(name("Close")),
                 }),
-                initial: Some(Value::Text(String::new())),
+                initial: Some(Value::Text(String::new().into())),
                 ..field("guest_phone", Type::Text)
             },
             Field {
@@ -332,7 +332,7 @@ fn whole_app() -> App {
                     destroyed_by: Some(name("Close")),
                     expires_after: Some(Milliseconds(60_000)),
                 }),
-                initial: Some(Value::Text(String::new())),
+                initial: Some(Value::Text(String::new().into())),
                 ..field("access_code", Type::Text)
             },
         ],
@@ -418,7 +418,7 @@ fn whole_app() -> App {
         set(
             "summary",
             Expr::Format {
-                template: "paid {}".to_string(),
+                template: "paid {}".to_string().into(),
                 values: vec![input("amount")],
             },
         ),
@@ -433,12 +433,12 @@ fn whole_app() -> App {
         FollowOn::Intent {
             action: name("Close"),
             on: Target::This,
-            input: BTreeMap::new(),
+            input: Default::default(),
         },
         FollowOn::Message {
             action: name("Greet"),
             to: this_field("Order", "customer"),
-            input: [(name("note"), Expr::Literal(Value::Text("thanks".to_string())))].into(),
+            input: [(name("note"), Expr::Literal(Value::Text("thanks".to_string().into())))].into(),
             paths: to_paid.clone(),
         },
         FollowOn::ToOtherApp(AppMessage {
@@ -450,7 +450,7 @@ fn whole_app() -> App {
         }),
         FollowOn::ArmTimer {
             timer: name("reminder"),
-            input: BTreeMap::new(),
+            input: Default::default(),
         },
         FollowOn::CancelTimer { timer: name("nightly") },
         FollowOn::OutsideCall {
@@ -463,7 +463,7 @@ fn whole_app() -> App {
             input: input("amount"),
             paths: to_paid.clone(),
         },
-        FollowOn::Grant(GrantChange {
+        FollowOn::Grant(Box::new(GrantChange {
             gives: true,
             holder: this_field("Order", "owner"),
             what: Grantable::Group(GroupRef(name("staff"))),
@@ -471,7 +471,7 @@ fn whole_app() -> App {
             expiry: Some(Expr::Context(Context::Now)),
             budget: None,
             paths: to_paid,
-        }),
+        })),
     ];
 
     let mut close = action("Close", "Order", from(&["Paid"]), Vec::new());
@@ -702,8 +702,8 @@ fn whole_app() -> App {
                 name: name("nightly"),
                 record: name("Order"),
                 when: TimerWhen::Cron {
-                    schedule: "0 2 * * *".to_string(),
-                    zone: "UTC".to_string(),
+                    schedule: "0 2 * * *".to_string().into(),
+                    zone: "UTC".to_string().into(),
                 },
                 fires: name("Remind"),
             },
@@ -725,25 +725,25 @@ fn whole_app() -> App {
         doors: vec![
             Door::Route(Route {
                 name: name("hook"),
-                path: "/hooks/pay".to_string(),
+                path: "/hooks/pay".to_string().into(),
                 verifier: Verifier {
-                    name: name("hmac"),
+                    kind: VerifierKind::RequestSignature,
                     key: name("hook_key"),
                 },
                 action: name("Pay"),
             }),
             Door::Route(Route {
                 name: name("closing_hook"),
-                path: "/hooks/close".to_string(),
+                path: "/hooks/close".into(),
                 verifier: Verifier {
-                    name: name("hmac"),
+                    kind: VerifierKind::RequestSignature,
                     key: name("hook_key"),
                 },
                 action: name("Close"),
             }),
             Door::KeyHandle(KeyHandle {
                 name: name("hook_key"),
-                place: KeyPlace::Header("X-Signature".to_string()),
+                place: KeyPlace::Header("X-Signature".to_string().into()),
             }),
             destination("payments", Reach::Endpoint(endpoint())),
             Door::Destination(Destination {
@@ -987,7 +987,7 @@ fn close_follows(app: &mut App, follow_on: FollowOn) {
 }
 
 fn granting(what: Grantable) -> FollowOn {
-    FollowOn::Grant(GrantChange {
+    FollowOn::Grant(Box::new(GrantChange {
         gives: true,
         holder: this_field("Order", "owner"),
         what,
@@ -995,19 +995,19 @@ fn granting(what: Grantable) -> FollowOn {
         expiry: None,
         budget: None,
         paths: OutcomePaths::default(),
-    })
+    }))
 }
 
 fn intent_to(action_name: &str, input: BTreeMap<Name, Expr>) -> FollowOn {
     FollowOn::Intent {
         action: name(action_name),
         on: Target::This,
-        input,
+        input: input.into(),
     }
 }
 
 fn arming(timer: Name, input: BTreeMap<Name, Expr>) -> FollowOn {
-    FollowOn::ArmTimer { timer, input }
+    FollowOn::ArmTimer { timer, input: input.into() }
 }
 
 /// A new timer of the Order's actor that fires this action, and its name.
@@ -1017,8 +1017,8 @@ fn app_timer(app: &mut App, fires: &str) -> Name {
         name: timer.clone(),
         record: name("Order"),
         when: TimerWhen::Cron {
-            schedule: "0 2 * * *".to_string(),
-            zone: "UTC".to_string(),
+            schedule: "0 2 * * *".to_string().into(),
+            zone: "UTC".to_string().into(),
         },
         fires: name(fires),
     });
@@ -1027,7 +1027,7 @@ fn app_timer(app: &mut App, fires: &str) -> Name {
 
 fn format_call() -> Expr {
     Expr::Format {
-        template: "{}".to_string(),
+        template: "{}".to_string().into(),
         values: Vec::new(),
     }
 }
@@ -1103,7 +1103,7 @@ fn whole_app_loads(broken: &mut Vec<String>) {
         .push(action("OpenTicket", "Ticket", Sources::Absent, Vec::new()));
     the_action(&mut sharing, "OpenTicket").effects = vec![
         set("status", status("Closed")),
-        set("note", Expr::Literal(Value::Text(String::new()))),
+        set("note", Expr::Literal(Value::Text(String::new().into()))),
     ];
     let mut reopen = action("Reopen", "Ticket", from(&["Closed"]), Vec::new());
     reopen.effects = vec![set("status", status("Done"))];
@@ -1219,14 +1219,14 @@ fn record_breaks() -> Vec<Break> {
             change: |app| {
                 let mut variants: BTreeMap<Name, Option<Type>> = BTreeMap::new();
                 variants.insert(name("Open"), Some(Type::Int));
-                the_field(app, "Order", "status").ty = Type::Sum(variants);
+                the_field(app, "Order", "status").ty = Type::Sum(variants.into());
             },
             kind: Kind::Record,
             problem: Problem::StatusNotPayloadFree(name("status")),
         },
         Break {
             what: "a sum with no status at all",
-            change: |app| the_field(app, "Order", "status").ty = Type::Sum(BTreeMap::new()),
+            change: |app| the_field(app, "Order", "status").ty = Type::Sum(Default::default()),
             kind: Kind::Record,
             problem: Problem::StatusNotPayloadFree(name("status")),
         },
@@ -1893,7 +1893,7 @@ fn action_breaks() -> Vec<Break> {
                         record: name("Item"),
                         id: number(1),
                     },
-                    input: BTreeMap::new(),
+                    input: Default::default(),
                 });
             },
             kind: Kind::Action,
@@ -1931,7 +1931,7 @@ fn action_breaks() -> Vec<Break> {
                 the_action(app, "Close").follow_ons.push(FollowOn::Message {
                     action: name("Greet"),
                     to: this_field("Order", "customer"),
-                    input: BTreeMap::new(),
+                    input: Default::default(),
                     paths: OutcomePaths::default(),
                 });
             },
@@ -1944,7 +1944,7 @@ fn action_breaks() -> Vec<Break> {
                 the_action(app, "Close").follow_ons.push(FollowOn::Message {
                     action: name("Ghost"),
                     to: this_field("Order", "customer"),
-                    input: BTreeMap::new(),
+                    input: Default::default(),
                     paths: OutcomePaths::default(),
                 });
             },
@@ -2016,8 +2016,8 @@ fn action_breaks() -> Vec<Break> {
                     name: name("other"),
                     record: name("Customer"),
                     when: TimerWhen::Cron {
-                        schedule: "0 2 * * *".to_string(),
-                        zone: "UTC".to_string(),
+                        schedule: "0 2 * * *".to_string().into(),
+                        zone: "UTC".to_string().into(),
                     },
                     fires: name("Greet"),
                 });
@@ -2099,7 +2099,7 @@ fn action_breaks() -> Vec<Break> {
             change: |app| {
                 the_action(app, "Close").follow_ons.push(FollowOn::ArmTimer {
                     timer: name("ghost"),
-                    input: BTreeMap::new(),
+                    input: Default::default(),
                 });
             },
             kind: Kind::Action,
@@ -2118,7 +2118,7 @@ fn action_breaks() -> Vec<Break> {
         Break {
             what: "a grant of an undeclared group",
             change: |app| {
-                the_action(app, "Close").follow_ons.push(FollowOn::Grant(GrantChange {
+                the_action(app, "Close").follow_ons.push(FollowOn::Grant(Box::new(GrantChange {
                     gives: true,
                     holder: this_field("Order", "owner"),
                     what: Grantable::Group(GroupRef(name("ghosts"))),
@@ -2126,7 +2126,7 @@ fn action_breaks() -> Vec<Break> {
                     expiry: None,
                     budget: None,
                     paths: OutcomePaths::default(),
-                }));
+                })));
             },
             kind: Kind::Action,
             problem: Problem::Undeclared(name("ghosts")),
@@ -2234,10 +2234,10 @@ fn rule_breaks() -> Vec<Break> {
                     holds: binary(
                         BinaryOp::Equal,
                         Expr::Format {
-                            template: "{}".to_string(),
+                            template: "{}".to_string().into(),
                             values: vec![this_field("Order", "total")],
                         },
-                        Expr::Literal(Value::Text("1".to_string())),
+                        Expr::Literal(Value::Text("1".to_string().into())),
                     ),
                 };
             },
@@ -2252,7 +2252,7 @@ fn rule_breaks() -> Vec<Break> {
                     holds: binary(
                         BinaryOp::Equal,
                         this_field("Order", "summary"),
-                        Expr::Literal(Value::Text("paid 1".to_string())),
+                        Expr::Literal(Value::Text("paid 1".to_string().into())),
                     ),
                 };
             },
@@ -2334,7 +2334,7 @@ fn rule_breaks() -> Vec<Break> {
             what: "a rule that reads format's text copied against the order of the actions",
             change: |app| {
                 the_record(app, "Order").fields.push(Field {
-                    initial: Some(Value::Text(String::new())),
+                    initial: Some(Value::Text(String::new().into())),
                     ..field("note", Type::Text)
                 });
                 // Each copy's action runs before the action that writes what it copies, so each pass
@@ -2357,7 +2357,7 @@ fn rule_breaks() -> Vec<Break> {
                 the_rule(app, "totals_hold").helper_facts.push(HelperFact {
                     name: name("fact"),
                     holds: Expr::Format {
-                        template: "{}".to_string(),
+                        template: "{}".to_string().into(),
                         values: Vec::new(),
                     },
                 });
@@ -2753,68 +2753,62 @@ fn other_kind_breaks() -> Vec<Break> {
             problem: Problem::WrongKindOfDoor(name("payments")),
         },
         Break {
-            what: "a verifier the kernel does not ship",
-            change: |app| the_route(app).verifier.name = name("no_such_verifier"),
-            kind: Kind::Door,
-            problem: Problem::VerifierNotShipped(name("no_such_verifier")),
-        },
-        Break {
             what: "a route's path with no slash at its start",
-            change: |app| the_route(app).path = "no/slash".to_string(),
+            change: |app| the_route(app).path = "no/slash".into(),
             kind: Kind::Door,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "a route's path that goes up",
-            change: |app| the_route(app).path = "/hooks/../pay".to_string(),
+            change: |app| the_route(app).path = "/hooks/../pay".into(),
             kind: Kind::Door,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "a route's path that stays where it is",
-            change: |app| the_route(app).path = "/hooks/./pay".to_string(),
+            change: |app| the_route(app).path = "/hooks/./pay".into(),
             kind: Kind::Door,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "a route's path with a query",
-            change: |app| the_route(app).path = "/hooks/pay?q=1".to_string(),
+            change: |app| the_route(app).path = "/hooks/pay?q=1".into(),
             kind: Kind::Door,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "a route's path with a fragment",
-            change: |app| the_route(app).path = "/hooks/pay#x".to_string(),
+            change: |app| the_route(app).path = "/hooks/pay#x".into(),
             kind: Kind::Door,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "a route's path with a backslash",
-            change: |app| the_route(app).path = "/hooks\\pay".to_string(),
+            change: |app| the_route(app).path = "/hooks\\pay".into(),
             kind: Kind::Door,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "every shape of a route's path at once",
-            change: |app| the_route(app).path = "no/slash/../?q=1#x".to_string(),
+            change: |app| the_route(app).path = "no/slash/../?q=1#x".into(),
             kind: Kind::Door,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "no route's path at all",
-            change: |app| the_route(app).path = String::new(),
+            change: |app| the_route(app).path = String::new().into(),
             kind: Kind::Door,
             problem: Problem::RoutePathNotPlain,
         },
         Break {
             what: "two routes on one path, running two actions",
-            change: |app| the_route(app).path = "/hooks/close".to_string(),
+            change: |app| the_route(app).path = "/hooks/close".into(),
             kind: Kind::Door,
             problem: Problem::TwoRoutesOnOnePath(name("hook")),
         },
         Break {
             what: "two routes on two spellings of one path",
-            change: |app| the_route(app).path = "/hooks//close/".to_string(),
+            change: |app| the_route(app).path = "/hooks//close/".into(),
             kind: Kind::Door,
             problem: Problem::TwoRoutesOnOnePath(name("hook")),
         },
@@ -2850,25 +2844,25 @@ fn other_kind_breaks() -> Vec<Break> {
         },
         Break {
             what: "a host that says more than a host",
-            change: |app| the_endpoint(app, "payments").host = "pay.example.com/other@evil".to_string(),
+            change: |app| the_endpoint(app, "payments").host = "pay.example.com/other@evil".to_string().into(),
             kind: Kind::Door,
             problem: Problem::HostNotFixed,
         },
         Break {
             what: "no host",
-            change: |app| the_endpoint(app, "payments").host = String::new(),
+            change: |app| the_endpoint(app, "payments").host = String::new().into(),
             kind: Kind::Door,
             problem: Problem::HostNotFixed,
         },
         Break {
             what: "a path prefix that is not absolute",
-            change: |app| the_endpoint(app, "payments").path_prefix = "v1".to_string(),
+            change: |app| the_endpoint(app, "payments").path_prefix = "v1".to_string().into(),
             kind: Kind::Door,
             problem: Problem::PathPrefixNotFixed,
         },
         Break {
             what: "a path prefix that climbs out",
-            change: |app| the_endpoint(app, "payments").path_prefix = "/v1/../admin".to_string(),
+            change: |app| the_endpoint(app, "payments").path_prefix = "/v1/../admin".to_string().into(),
             kind: Kind::Door,
             problem: Problem::PathPrefixNotFixed,
         },
@@ -2876,7 +2870,7 @@ fn other_kind_breaks() -> Vec<Break> {
             what: "a status query with a query string of its own",
             change: |app| {
                 the_destination(app, "payments").status_query = Some(StatusQuery {
-                    path: "/v1/status?as=admin".to_string(),
+                    path: "/v1/status?as=admin".to_string().into(),
                 });
             },
             kind: Kind::Door,
@@ -3390,7 +3384,7 @@ fn nestings(inner: &Expr) -> Vec<(&'static str, Expr)> {
         (
             "a format's later value",
             Expr::Format {
-                template: "{}".to_string(),
+                template: "{}".to_string().into(),
                 values: vec![filler(), inner.clone()],
             },
         ),
@@ -3513,7 +3507,7 @@ fn action_places() -> Vec<Place> {
                         record: name("Item"),
                         id: expr,
                     },
-                    input: BTreeMap::new(),
+                    input: Default::default(),
                 },
             );
         }),
@@ -3549,28 +3543,28 @@ fn action_places() -> Vec<Place> {
             close_follows(app, call);
         }),
         ("a grant's holder", |app, expr| {
-            close_follows(app, FollowOn::Grant(grant(expr)))
+            close_follows(app, FollowOn::Grant(Box::new(grant(expr))))
         }),
         ("a grant's scope", |app, expr| {
             let change = GrantChange {
                 scope: Some(expr),
                 ..grant(this_field("Order", "owner"))
             };
-            close_follows(app, FollowOn::Grant(change));
+            close_follows(app, FollowOn::Grant(Box::new(change)));
         }),
         ("a grant's expiry", |app, expr| {
             let change = GrantChange {
                 expiry: Some(expr),
                 ..grant(this_field("Order", "owner"))
             };
-            close_follows(app, FollowOn::Grant(change));
+            close_follows(app, FollowOn::Grant(Box::new(change)));
         }),
         ("a grant's budget", |app, expr| {
             let change = GrantChange {
                 budget: Some(expr),
                 ..grant(this_field("Order", "owner"))
             };
-            close_follows(app, FollowOn::Grant(change));
+            close_follows(app, FollowOn::Grant(Box::new(change)));
         }),
     ]
 }
@@ -3930,7 +3924,7 @@ fn with_paths() -> Vec<(&'static str, fn(OutcomePaths) -> FollowOn)> {
             paths,
         }),
         ("a grant", |paths| {
-            FollowOn::Grant(GrantChange {
+            FollowOn::Grant(Box::new(GrantChange {
                 gives: true,
                 holder: this_field("Order", "owner"),
                 what: Grantable::Group(GroupRef(name("staff"))),
@@ -3938,7 +3932,7 @@ fn with_paths() -> Vec<(&'static str, fn(OutcomePaths) -> FollowOn)> {
                 expiry: None,
                 budget: None,
                 paths,
-            })
+            }))
         }),
     ]
 }
@@ -4177,7 +4171,7 @@ fn counts_outside_the_forms() -> Vec<(&'static str, Expr)> {
         (
             "a fold over a literal that reads a table",
             fold(
-                Expr::Literal(Value::Set(BTreeSet::new())),
+                Expr::Literal(Value::Set(BTreeSet::new().into())),
                 number(0),
                 binary(BinaryOp::Add, total(), field()),
             ),
@@ -4390,8 +4384,8 @@ fn server() -> ServerValues {
 fn good_request() -> Vec<(String, Value)> {
     vec![
         ("total".to_string(), int(3)),
-        ("code".to_string(), Value::Text("A1".to_string())),
-        ("email".to_string(), Value::Text("a@example.com".to_string())),
+        ("code".to_string(), Value::Text("A1".to_string().into())),
+        ("email".to_string(), Value::Text("a@example.com".to_string().into())),
         (
             "customer".to_string(),
             Value::Id {
@@ -4399,7 +4393,7 @@ fn good_request() -> Vec<(String, Value)> {
                 id: OpaqueId::new("c-1".to_string()),
             },
         ),
-        ("tags".to_string(), Value::List(vec![Value::Text("new".to_string())])),
+        ("tags".to_string(), Value::List(vec![Value::Text("new".to_string().into())])),
     ]
 }
 
@@ -4462,7 +4456,7 @@ fn requests(broken: &mut Vec<String>) {
         ),
         refused(with_key("rate", int(1)), "rate", InputRefusalReason::ServerDerived),
         refused(
-            with_key("total", Value::Text("3".to_string())),
+            with_key("total", Value::Text("3".to_string().into())),
             "total",
             InputRefusalReason::WrongType,
         ),
@@ -4493,7 +4487,7 @@ fn requests(broken: &mut Vec<String>) {
     // Stored bytes come only from the kernel: off the upload route there are none.
     let mut app = whole_app();
     let attach = the_action(&mut app, "Attach").input.clone();
-    let part = vec![("part".to_string(), Value::Text("p".to_string()))];
+    let part = vec![("part".to_string(), Value::Text("p".to_string().into()))];
     expect_refused(
         &attach,
         &part,
@@ -4746,7 +4740,7 @@ fn values(broken: &mut Vec<String>) {
     let of_each = [
         (Type::Bool, Value::Bool(true)),
         (Type::Int, int(1)),
-        (Type::Text, Value::Text(String::new())),
+        (Type::Text, Value::Text(String::new().into())),
         (Type::Time, Value::Time(Time(Int::from_i128(1)))),
         (Type::Milliseconds, Value::Milliseconds(Int::from_i128(1))),
         (
@@ -4908,12 +4902,12 @@ fn json_table(broken: &mut Vec<String>) {
         (Type::Bool, Value::Bool(false), Json::Bool(false)),
         (Type::Int, int(-3), json_number(-3)),
         (Type::Int, int(i128::MAX), json_number(i128::MAX)),
-        (Type::Text, Value::Text("a".to_string()), text("a")),
+        (Type::Text, Value::Text("a".to_string().into()), text("a")),
         (Type::Time, Value::Time(Time(Int::from_i128(5))), json_number(5)),
         (Type::Milliseconds, Value::Milliseconds(Int::from_i128(7)), json_number(7)),
         (
             Type::Record([(name("a"), Type::Int), (name("b"), Type::Text)].into()),
-            Value::Record([(name("a"), int(1)), (name("b"), Value::Text("x".to_string()))].into()),
+            Value::Record([(name("a"), int(1)), (name("b"), Value::Text("x".to_string().into()))].into()),
             Json::Object(vec![("a".to_string(), json_number(1)), ("b".to_string(), text("x"))]),
         ),
         (
@@ -4928,7 +4922,7 @@ fn json_table(broken: &mut Vec<String>) {
         ),
         (
             Type::Map(Box::new(Type::Int), Box::new(Type::Text)),
-            Value::Map([(int(2), Value::Text("b".to_string())), (int(1), Value::Text("a".to_string()))].into()),
+            Value::Map([(int(2), Value::Text("b".to_string().into())), (int(1), Value::Text("a".to_string().into()))].into()),
             Json::Array(vec![
                 Json::Array(vec![json_number(1), text("a")]),
                 Json::Array(vec![json_number(2), text("b")]),
@@ -5236,14 +5230,16 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
         Err(refusal) => broken.push(format!("the whole form was refused through the one loader: {refusal:?}")),
     }
     as_each_form_writes(&spec, &score, &charge, broken);
-    let cases: [(&str, &str, &str, Kind, Problem); 10] = [
-        (
-            "a route's verifier the kernel does not ship",
-            "verifier: \"hmac\"",
-            "verifier: \"no_such_verifier\"",
-            Kind::Door,
-            Problem::VerifierNotShipped(name("no_such_verifier")),
-        ),
+    // A verifier is a closed type, so what the kernel does not ship has no place in an app: the skin refuses it.
+    match loaded_with(&spec, &score, &charge, "verifier: \"hmac\"", "verifier: \"no_such_verifier\"") {
+        Err(why) => broken.push(format!("a route's verifier the kernel does not ship: {why}")),
+        Ok(LoadRefusal::Spec(refusal))
+            if format!("{:?}", refusal.reason) == "VerifierNotShipped" && refusal.naming == Some(name("no_such_verifier")) => {}
+        Ok(refusal) => broken.push(format!(
+            "a route's verifier the kernel does not ship, through the one loader, was refused as {refusal:?}"
+        )),
+    }
+    let cases: [(&str, &str, &str, Kind, Problem); 9] = [
         (
             "a route's path that says more than a path",
             "path: \"/hooks/paid\"",
@@ -5336,9 +5332,9 @@ fn same_as_written<T: PartialEq + std::fmt::Debug>(what: &str, lowered: &T, writ
 fn hook_door() -> Door {
     Door::Route(Route {
         name: name("paid_hook"),
-        path: "/hooks/paid".to_string(),
+        path: "/hooks/paid".into(),
         verifier: Verifier {
-            name: name("hmac"),
+            kind: VerifierKind::RequestSignature,
             key: name("hook_key"),
         },
         action: name("remind"),
@@ -5357,9 +5353,9 @@ fn stream_out() -> Destination {
         at_most_once: true,
         reach: Reach::Endpoint(Endpoint {
             scheme: Scheme::Http,
-            host: "local.example.com".to_string(),
+            host: "local.example.com".into(),
             port: 8080,
-            path_prefix: "/".to_string(),
+            path_prefix: "/".into(),
             streamed: Some(StreamDecoder::TextDeltasInNewlineDelimitedJson),
         }),
     }
@@ -5379,38 +5375,38 @@ fn pay_follow_ons(paths: &OutcomePaths, gives: Grantable, scope: Option<Expr>) -
     let amount_key = || -> BTreeMap<Name, Expr> { [(name("amount"), input("amount"))].into() };
     let asks = |variant: &str, fields: BTreeMap<Name, Expr>| Expr::Variant {
         name: name(variant),
-        payload: Some(Box::new(Expr::MakeRecord(fields))),
+        payload: Some(Box::new(Expr::MakeRecord(fields.into()))),
     };
     vec![
         FollowOn::Intent {
             action: name("close"),
             on: Target::This,
-            input: BTreeMap::new(),
+            input: Default::default(),
         },
         FollowOn::Intent {
             action: name("change_item"),
             on: Target::Child {
                 record: name("Item"),
-                id: binary(BinaryOp::ChildId, Expr::This, Expr::Literal(Value::Text("first".to_string()))),
+                id: binary(BinaryOp::ChildId, Expr::This, Expr::Literal(Value::Text("first".into()))),
             },
             input: [(name("quantity"), number(1))].into(),
         },
         FollowOn::Message {
             action: name("greet"),
             to: this_field("Order", "customer"),
-            input: [(name("note"), Expr::Literal(Value::Text("thanks".to_string())))].into(),
+            input: [(name("note"), Expr::Literal(Value::Text("thanks".into())))].into(),
             paths: paths.clone(),
         },
         FollowOn::ToOtherApp(AppMessage {
             alias: name("billing"),
             action: name("invoice"),
             foreign_id: None,
-            input: amount_key(),
+            input: amount_key().into(),
             paths: paths.clone(),
         }),
         FollowOn::ArmTimer {
             timer: name("by_field"),
-            input: BTreeMap::new(),
+            input: Default::default(),
         },
         FollowOn::CancelTimer { timer: name("nightly") },
         FollowOn::OutsideCall {
@@ -5423,7 +5419,7 @@ fn pay_follow_ons(paths: &OutcomePaths, gives: Grantable, scope: Option<Expr>) -
             input: asks("AskScore", [(name("total"), this_field("Order", "total"))].into()),
             paths: paths.clone(),
         },
-        FollowOn::Grant(GrantChange {
+        FollowOn::Grant(Box::new(GrantChange {
             gives: true,
             holder: this_field("Order", "owner"),
             what: gives,
@@ -5431,8 +5427,8 @@ fn pay_follow_ons(paths: &OutcomePaths, gives: Grantable, scope: Option<Expr>) -
             expiry: Some(Expr::Context(Context::Now)),
             budget: None,
             paths: paths.clone(),
-        }),
-        FollowOn::Grant(GrantChange {
+        })),
+        FollowOn::Grant(Box::new(GrantChange {
             gives: false,
             holder: this_field("Order", "owner"),
             what: Grantable::KeyUse {
@@ -5443,7 +5439,7 @@ fn pay_follow_ons(paths: &OutcomePaths, gives: Grantable, scope: Option<Expr>) -
             expiry: None,
             budget: Some(number(3)),
             paths: OutcomePaths::default(),
-        }),
+        })),
     ]
 }
 
@@ -5575,7 +5571,7 @@ fn statements_as_written() -> Vec<Statement> {
 
 /// What `shop.qnt`'s `order_from_old` writes, field by field.
 fn converter_fields_as_written() -> BTreeMap<Name, Expr> {
-    let nothing = || Expr::Literal(Value::Text(String::new()));
+    let nothing = || Expr::Literal(Value::Text(String::new().into()));
     let of_the_old = |field: &str| this_field("Order", field);
     [
         ("status", status("Opened")),
@@ -5609,11 +5605,11 @@ fn as_the_file_writes(ir: &App, broken: &mut Vec<String>) {
     let doors = [
         Door::KeyHandle(KeyHandle {
             name: name("hook_key"),
-            place: KeyPlace::Header("x-signature".to_string()),
+            place: KeyPlace::Header("x-signature".into()),
         }),
         Door::KeyHandle(KeyHandle {
             name: name("query_key"),
-            place: KeyPlace::QueryParameter("key".to_string()),
+            place: KeyPlace::QueryParameter("key".into()),
         }),
         hook_door(),
         Door::Destination(Destination {
@@ -5623,14 +5619,14 @@ fn as_the_file_writes(ir: &App, broken: &mut Vec<String>) {
             may_carry_personal_data: false,
             keeps_keys_for: Some(Milliseconds(86_400_000)),
             status_query: Some(StatusQuery {
-                path: "/v1/status".to_string(),
+                path: "/v1/status".into(),
             }),
             at_most_once: false,
             reach: Reach::Endpoint(Endpoint {
                 scheme: Scheme::Https,
-                host: "pay.example.com".to_string(),
+                host: "pay.example.com".into(),
                 port: 443,
-                path_prefix: "/v1/".to_string(),
+                path_prefix: "/v1/".into(),
                 streamed: None,
             }),
         }),
@@ -5689,7 +5685,7 @@ fn as_the_file_writes(ir: &App, broken: &mut Vec<String>) {
         &vec![Converter {
             record: name("Order"),
             from_version: vec![0x00, 0xff],
-            fields: converter_fields_as_written(),
+            fields: converter_fields_as_written().into(),
         }],
         broken,
     );
@@ -5827,9 +5823,9 @@ fn as_each_form_writes(spec: &str, score: &str, charge: &str, broken: &mut Vec<S
             let stream = Door::Destination(Destination {
                 reach: Reach::Endpoint(Endpoint {
                     scheme: Scheme::Http,
-                    host: "local.example.com".to_string(),
+                    host: "local.example.com".into(),
                     port: 8080,
-                    path_prefix: "/".to_string(),
+                    path_prefix: "/".into(),
                     streamed: Some(StreamDecoder::TextDeltasInServerSentEvents),
                 }),
                 ..stream_out()

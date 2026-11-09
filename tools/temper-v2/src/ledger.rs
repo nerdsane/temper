@@ -13,7 +13,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::dst::DstLine;
+use crate::dst::{self, DstLine, twice_first_in};
 use crate::json::quote;
 use crate::plant::{self, PlantLine};
 use crate::source::{attributes, is_plain_name, scan, source_files};
@@ -444,13 +444,15 @@ pub fn check_cmd() -> Result<bool> {
     }
     let red_cases = red_cases()?;
     broken.extend(red_cases.broken.iter().cloned());
+    let (sample_cases, broken_sample) = dst::sample_cases()?;
+    broken.extend(broken_sample);
 
     for line in &broken {
         println!("ledger-check: {line}");
     }
     if broken.is_empty() {
         println!(
-            "ledger-check: ok ({} IDs, {} covers lines, {} cases of the rules of red)",
+            "ledger-check: ok ({} IDs, {} covers lines, {} cases of the rules of red, {sample_cases} of a sample)",
             ids.len(),
             decls.len(),
             red_cases.ran
@@ -697,6 +699,8 @@ struct RedCases {
     made: usize,
     ran: usize,
     broken: Vec<String>,
+    /// What the last case found.
+    covering: Option<Covering>,
 }
 
 impl Drop for RedCases {
@@ -719,10 +723,12 @@ impl RedCases {
                 dst: HashMap::new(),
                 plants: Vec::new(),
                 seeds_needed: 1,
+                twice_first: None,
             },
             made: 0,
             ran: 0,
             broken: Vec::new(),
+            covering: None,
         })
     }
 
@@ -813,7 +819,8 @@ impl RedCases {
             ids: Vec::new(),
         };
         self.ran = self.ran.saturating_add(1);
-        if self.history.scenario(&decl).counts != counts {
+        let covering = self.history.scenario(&decl);
+        if covering.counts != counts {
             let verdict = if counts {
                 "must count, and did not"
             } else {
@@ -822,9 +829,65 @@ impl RedCases {
             self.broken
                 .push(format!("the rules of red: when {what}, the scenario {verdict}"));
         }
+        self.covering = Some(covering);
         Ok(())
     }
 }
+
+/// `checks/60-dst` asks for this sample, on 200 seeds, and this ran at green. Does the scenario count, and
+/// how many seeds must its row say were repeated, if that isn't all of them?
+type SampleAtGreen = (&'static str, Option<u64>, &'static str, bool, Option<u64>);
+const SAMPLE_AT_GREEN: [SampleAtGreen; 7] = [
+    (
+        "the script asks for a sample and each seed ran once, that many of them twice",
+        Some(20),
+        "seeds=200 also= twice=false repeated=20",
+        true,
+        Some(20),
+    ),
+    (
+        "the script asks for a sample and more than that ran twice, for RED.md's seeds",
+        Some(20),
+        "seeds=200 also= twice=false repeated=23",
+        true,
+        Some(23),
+    ),
+    (
+        "the script asks for a sample and every seed ran twice",
+        Some(20),
+        "seeds=200 also= twice=true repeated=200",
+        true,
+        None,
+    ),
+    (
+        "the script asks for a sample and fewer than that ran twice",
+        Some(20),
+        "seeds=200 also= twice=false repeated=19",
+        false,
+        None,
+    ),
+    (
+        "the script asks for a sample and each seed ran once, none twice",
+        Some(20),
+        "seeds=200 also= twice=false",
+        false,
+        None,
+    ),
+    (
+        "the script asks for a sample, which ran on fewer seeds than the count",
+        Some(20),
+        "seeds=199 also= twice=false repeated=20",
+        false,
+        Some(20),
+    ),
+    (
+        "the script is back to every seed twice, and only a sample ran",
+        None,
+        "seeds=200 also= twice=false repeated=20",
+        false,
+        None,
+    ),
+];
 
 /// What the rule of red allows, each beside what it still refuses, run through the same code as
 /// `status`. A case that can't be set up is an error, so it can't pass for a finding.
@@ -933,6 +996,26 @@ fn red_cases() -> Result<RedCases> {
     cases.builds()?;
     cases.expect("an edit's new red is no ancestor of its green", false)?;
 
+    // Only a run the script at this commit asks for answers, and its row says which it was.
+    cases.history.seeds_needed = 200;
+    for (what, asked, ran, counts, twice_only_on) in SAMPLE_AT_GREEN {
+        cases.back_to(&said_red)?;
+        let green = cases.commit(&[(CODE_FILE, &format!("pub fn code() {{ sampled({}); }}\n", cases.made))])?;
+        let line = format!("scenario=it first=1 {ran} assertion= crash= mismatch=");
+        cases
+            .history
+            .dst
+            .insert(green, DstLine::parse(&line).into_iter().collect());
+        cases.history.twice_first = asked;
+        cases.expect(what, counts)?;
+        let said = cases.covering.as_ref().and_then(|covering| covering.twice_only_on);
+        if said != twice_only_on {
+            cases
+                .broken
+                .push(format!("a sample: when {what}, its row says {said:?} seeds ran twice"));
+        }
+    }
+
     Ok(cases)
 }
 
@@ -1021,6 +1104,8 @@ struct Covering {
     counts: bool,
     last_pass: Option<String>,
     seeds: Option<u64>,
+    /// When the run that answers repeated only some of its seeds, how many: the rest ran once.
+    twice_only_on: Option<u64>,
     /// The commit the scenario was seen failing at, when that came before `green`.
     red: Option<String>,
     green: Option<String>,
@@ -1043,6 +1128,8 @@ struct History {
     /// The plant verdicts at the tip. An older verdict says nothing about this tree.
     plants: Vec<PlantLine>,
     seeds_needed: u64,
+    /// The sample `checks/60-dst` asks for at this commit, if it asks for one.
+    twice_first: Option<u64>,
 }
 
 fn read_lines<T>(path: &Path, parse: impl Fn(&str) -> Option<T>) -> Vec<T> {
@@ -1136,11 +1223,19 @@ impl History {
             gates,
             dst,
             plants: read_lines(&state.join("plants").join(main), PlantLine::parse),
+            // The count checks/60-dst runs, decision 115, and checks/dst-seeds where it names none.
             seeds_needed: at_main
-                .read(root, "checks/dst-seeds")
-                .and_then(|text| text.trim().parse().ok())
+                .read(root, "checks/60-dst")
+                .as_deref()
+                .and_then(dst::seeds_in)
+                .or_else(|| {
+                    at_main
+                        .read(root, "checks/dst-seeds")
+                        .and_then(|text| text.trim().parse().ok())
+                })
                 .filter(|seeds| *seeds > 0)
                 .unwrap_or(u64::MAX),
+            twice_first: at_main.read(root, "checks/60-dst").as_deref().and_then(twice_first_in),
         })
     }
 
@@ -1162,6 +1257,7 @@ impl History {
             counts: ran,
             last_pass: last_pass.cloned(),
             seeds: None,
+            twice_only_on: None,
             red: None,
             green: None,
         }
@@ -1175,7 +1271,8 @@ impl History {
     }
 
     /// A scenario counts if the results at this commit show it passing on the set number of seeds,
-    /// each run twice, after a red that meets `red_before` at a commit before its green one. Its green
+    /// each run twice or as many of them as `checks/60-dst` at this commit asks, after a red that meets
+    /// `red_before` at a commit before its green one. Its green
     /// is the oldest pass of its file as it stands at the tip: a pass of an older file says nothing
     /// about this one, so a scenario edited after its first pass needs a new red, and may have one.
     fn scenario(&self, decl: &Decl) -> Covering {
@@ -1185,7 +1282,10 @@ impl History {
         let lines = tip.and_then(|tip| self.dst.get(tip)).into_iter().flatten();
         let at_tip: Vec<&DstLine> = lines.filter(|l| l.scenario == name).collect();
         let ran = !at_tip.is_empty() && at_tip.iter().all(|l| l.clean());
-        let seeds = at_tip.iter().filter(|l| l.twice).map(|l| l.seeds).max();
+        // The run on the most seeds answers, and at one count a run that repeated them all says more.
+        let repeated = at_tip.iter().filter(|l| l.repeated_enough(self.twice_first));
+        let answers = repeated.max_by_key(|l| (l.seeds, l.twice));
+        let seeds = answers.map(|l| l.seeds);
         let as_it_stands = |c: &String| {
             self.commits
                 .first()
@@ -1202,6 +1302,7 @@ impl History {
             counts: ran && red.is_some() && seeds.is_some_and(|n| n >= self.seeds_needed),
             last_pass: self.commits.iter().find(|c| self.passed_at(name, c)).cloned(),
             seeds,
+            twice_only_on: answers.filter(|l| !l.twice).map(|l| l.repeated),
             red,
             green: green.cloned(),
         }
@@ -1452,6 +1553,10 @@ impl Ledger {
             no_list(apps)
         );
         println!("  3. all promises met: {met} of {all}");
+        let mut checks = self.rows.iter().flat_map(|row| &row.checks);
+        if checks.any(|check| check.twice_only_on.is_some()) {
+            println!("  at this gate each dst seed ran once and only a sample ran twice, not every seed twice");
+        }
         if !self.green {
             println!("no gate has been green on main yet, so no row counts");
         } else if self.rows.is_empty() {
@@ -1481,6 +1586,9 @@ impl Ledger {
                 }
                 if let Some(seeds) = check.seeds {
                     line.push_str(&format!(" on {seeds} seeds"));
+                }
+                if let Some(repeated) = check.twice_only_on {
+                    line.push_str(&format!(", each once and {repeated} of them twice"));
                 }
                 if check.route == "dst" {
                     match (&check.red, &check.green) {
@@ -1523,7 +1631,7 @@ impl Ledger {
                     .iter()
                     .map(|c| {
                         format!(
-                            "{{\"check\":{},\"route\":{},\"ran\":{},\"failing\":{},\"counts\":{},\"last_pass\":{},\"seeds\":{},\"red\":{},\"green\":{}}}",
+                            "{{\"check\":{},\"route\":{},\"ran\":{},\"failing\":{},\"counts\":{},\"last_pass\":{},\"seeds\":{},\"twice_only_on\":{},\"red\":{},\"green\":{}}}",
                             quote(&c.name),
                             quote(&c.route),
                             c.ran,
@@ -1531,6 +1639,7 @@ impl Ledger {
                             c.counts,
                             or_null(&c.last_pass),
                             c.seeds.map_or("null".to_string(), |n| n.to_string()),
+                            c.twice_only_on.map_or("null".to_string(), |n| n.to_string()),
                             or_null(&c.red),
                             or_null(&c.green),
                         )

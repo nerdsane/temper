@@ -2,20 +2,65 @@
 
 S-LOG-06's kit. Each failure below is the line `temper-v2 dst` printed on a clean tree at the commit it names. Seeds run under the condition `Condition::of_seed` draws: seed mod 6 gives torn reads and writes (0), crashes mid-append (1), faults through recovery (2), a full disk (3), a slow store (4) and a slow network (5).
 
-## Out of main until they pass as written
+## Out of main
 
-Three scenarios stay out of main's list and tree for now, each at the commit its lines below name, because each fails as written on main with S-TENANT-01 and C-10 in, and no change outside a scenario can make it pass:
+One scenario stays out of main's list and tree, at the commits its lines below name:
 
-- `kit_send_to_another_apps_actor`: its machine sends to `app-two/inbox`, and the host's `Txn::send` takes a bare name under the sender's own scope, so that name can't be served. S-LOG-06 asks for a send to another app's actor and the seam has no way to write one.
-- `kit_list_reads_one_page`: `fill` writes `row/` keys with no `pair/`, in a run whose other actors write both, which the C-10 library reads as half a commit.
-- `kit_failed_timer_run_commits_nothing`: `done` asks only that the timer ran, so a run can end with its setting's commit in and its answer not back, which then reads as nothing tested. It fails this way on seeds under the gate's count.
+- `kit_send_to_another_apps_actor`: its machine sends to `app-two/inbox`, and the host's `Txn::send` takes a bare name under the sender's own scope, so that name can't be served. S-LOG-06's default line gives it to `messages-between-apps` (S-WORK-06), which settles how that send is written and brings the scenario back with a new red. `promises/held.txt` holds the row for it, and its lines stay here for the seeds they name.
 
-## Two scenarios that fail one seed each, as written
+## Four fixes, and their reds
 
-Both are on main, since neither seed is one the gate runs. At 38eaa5f0, on 1000 seeds run twice, the other 37 of the 39 on main pass. Neither failure is the host's, and neither can be cured outside the scenario:
+Each of these failed as written, and in the scenario, not the host, so none of the old lines for the first three can count: their files changed, or came back. Their new lines are in the section after this one.
 
-- `kit_point_in_time_read_and_actor_from_image`, seed 818: "the stored files gave no database as of 16582 ms". The load before it uses `add 1`, `add 2` and `add 3` on other actors, and `Asks::answered` is keyed by the number alone, so when the scenario's own `add 1`, `add 2` and `add 3` on its actor are not answered, `ask_once` hands back the load's answers. So nothing was stored by the time it asks about. `ask_once` should forget a number's old answer where it forgets `ended`, or the scenario's numbers should sit above the load's.
-- `kit_membership_and_placement`, seed 974: "node 2 still counts 1 as a member past its lease". Node 1 renews with its clock crept ahead by 26666 ms under a 20000 ms lease, and dies, so its record runs 46666 ms from then. `LEASE_PASSED_MS` is 25000, past the longest lease and not past a clock's creep on top of it.
+- `kit_failed_timer_run_commits_nothing`: back in the tree. `done` asks that the timer's setting was answered and that a run succeeded, since a run could end with the setting committed and its answer not back, which read as nothing tested.
+- `kit_list_reads_one_page`: back in the tree. It asks `fill_both`, which writes each row with its pair. `fill` wrote `row/` with no `pair/`, in a run whose other actors write both, and the C-10 library read that as half a commit. `kit_reads_keep_their_page_cache` still uses `fill`. Its page is 64 rows and no longer 100, since `checks/46-limits` read a `PAGE` of 100 as a second copy of `HISTORY_PAGE_MOVES`, which it has nothing to do with. That changed its file again, so its line below is new.
+- `kit_membership_and_placement`: passes `RECORD_PASSED_MS` and not `LEASE_PASSED_MS`. A node that renews with its clock crept ahead has a record running 46666 ms under a 20000 ms lease (seed 974). The assertion stays as it was, and the creep stays on.
+- `kit_point_in_time_read_and_actor_from_image`: `ask_once` in `kit.rs` forgets a number's old answer where it forgets `ended`, so the load's `add 1` can't answer the scenario's (seed 818). This scenario's own file doesn't change, so its lines below stand and it needs no new red.
+
+## The fixed scenarios' first failures
+
+The first failure of each fixed scenario, on the kit as it now stands. The pinned copy and the host keep these facts, so each line is against a patch with its fact removed, which stands in for red and is also its plant. Each stand-in is one commit and the commit after it takes it back, so together they change nothing, except a135f239: the commit after it holds its line, since a green counts only a line already in its parent, and the one after that takes it back. The runs are `temper-v2 dst <name> --seeds 6` on a clean tree on a workspace.
+
+| Commit | Without |
+| --- | --- |
+| a135f239 | a page of a large prefix, in the pinned copy: a page is the whole prefix. It is 824e576d's patch again, for a page of 64 |
+| 0fe9713b | a lost node leaving the members, in the host: a lease that ran out still counts |
+| c478f0bc | all or nothing for a due timer, in the pinned copy: a run that returned an error still commits what it wrote |
+
+scenario=kit_list_reads_one_page seed=1 commit=a135f239a74914c63a47dd130389fc6a6ad56142 assertion=under CrashesMidAppend: a page of at most 64 gave 5000 rows
+scenario=kit_membership_and_placement seed=1 commit=0fe9713b4dc51f39a58f824c92e832b80a80e52a assertion=under CrashesMidAppend: node 2 still counts 1 as a member past its lease: [1, 2, 3]
+scenario=kit_failed_timer_run_commits_nothing seed=1 commit=c478f0bc8259d6bb514ad01b3f535fe39e8a0f7e assertion=transition 16008: under CrashesMidAppend: failing-timer on node 2 holds what a timer's failed run wrote
+
+## Four more fixes, and their reds
+
+The builder found these in scenarios that pass. Each file changed, so the older lines for these four can't count. Their new lines are below. A check edited here asks more than it did: none is weaker.
+
+- `kit_membership_and_placement`: its last check tested nothing on about 4 seeds in 10. Its `add 2` used a number the load also uses, and `settle` returned at once on the load's old answer. It now runs on `Stale`, whose numbers the load can't reach, and the write after the loss has to be answered. A node that does not hold the actor is asked for it before the seed's schedule starts: the holder has to run it and answer, and the owner epoch has to stay where it was. `Sim::placement` reads the owner record and ignores its node, so that half ran no node's code before.
+- `kit_point_in_time_read_and_actor_from_image`: its numbers are above any of the load's, which can still be in flight when it starts.
+- `kit_lease_state_and_revocation`: once a lease is revoked, one ask from another node moves the owner epoch, and inside a lease of the revocation. Nothing held that before, so a revocation that left the record's expiry in place passed.
+- `kit_start_hook_runs_before_an_actor_serves`: `done` asks for a handler at an epoch above 1, and a run with none is nothing tested, so the clause about a later holder's first snapshot is reached on every seed. The run has 40000 transitions and not 8000, since 3 seeds in 240 needed more. A run stops at that handler, so the others don't pay for them.
+
+Each commit below is a stand-in, and a commit after it takes it back. The runs are `temper-v2 dst <name> --seeds 6` on a clean tree on a workspace.
+
+| Commit | Without |
+| --- | --- |
+| cb8f441c | a takeover that doesn't wait, in the pinned copy: a revocation leaves the record's expiry in place, so a peer still reads a live lease |
+| 73ea9e96 | placement, in the pinned copy: a node asked for an actor a live peer holds claims it, in both the lookup and the claim, and sends nothing on to the holder |
+| 15086c23 | a later holder's first snapshot, in the pinned copy: a start hook says none is stored at an epoch above 1 |
+| 2c9d42ea | a point-in-time read, in the pinned copy: an actor's stored files give no database as of a time |
+
+The stand-in for the lease fails 3 of its 6 seeds. On the others the ask still moved the epoch inside a lease.
+
+scenario=kit_lease_state_and_revocation seed=2 commit=cb8f441ccc020f9d818caf841e275312e1b0eb6c assertion=under FaultsThroughRecovery: node 3's lease of 20000 ms was revoked, and 1000 ms on, with node 2 asked, the owner epoch went from Some(1) to Some(1)
+scenario=kit_membership_and_placement seed=1 commit=73ea9e968e974b2eec8ac298e93fdbb20f76f533 assertion=under CrashesMidAppend: node 2 was asked for an actor node 1 holds, and the owner epoch went from Some(1) to Some(2)
+scenario=kit_start_hook_runs_before_an_actor_serves seed=4 commit=15086c23bcd1ab77b956297f69a55f939c46ecc4 assertion=transition 1241: under SlowStore: a handler started for b at epoch 2 on node 2 with no first snapshot stored
+scenario=kit_point_in_time_read_and_actor_from_image seed=1 commit=2c9d42ea003a70f726a53ade3009472bb8ade28b assertion=under CrashesMidAppend: the stored files gave no database as of 15493 ms
+
+## Open, for the lead or Sesh: what "under a condition" says
+
+A line that says `under CrashesMidAppend` names the condition of the seed's run. It does not say the scenario's own fact was asserted with that fault on. `settle`, `pass`, `drive` and `drive_holding` draw no fault, and `Condition::met` counts a fault anywhere in the run, usually on the load's actors. Only a slow store, a slow network, lost syncs and skew carry into those windows. The builder measured this for the `in_rounds` scenarios and read it from the code for the other scripted ones. That measure has not been run again here. The soak does run these faults with the library and the trace check on.
+
+S-LOG-06 asks for the same answers under these conditions, and `AGENTS.md` asks for faults kept on during recovery. So one of two things is owed, and neither is decided: what follows each staged window runs on the seed's schedule, with `run_until` in place of `pass` and `settle` (new reds), or Sesh accepts staged windows plus the soak as the reading, and this section says so.
 
 ## The kit as it stands
 

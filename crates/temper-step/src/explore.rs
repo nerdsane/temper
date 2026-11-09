@@ -34,6 +34,9 @@ pub struct RuleFacts {
     pub mentions: Vec<usize>,
     /// Those of them whose records the rule compares with each other.
     pub compares: Vec<usize>,
+    /// How many records of each type it names the rule takes to break, past what naming and comparing them holds: a
+    /// number it compares a count of them with. None says 0.
+    pub at_least: usize,
 }
 
 /// Where one input's values come from (S-VERIFY-04).
@@ -76,12 +79,35 @@ pub struct AppFacts<V> {
 
 /// A value the search can step around: the constant itself, one below it and one above it.
 pub trait InputValue: Clone + Ord + core::fmt::Debug {
+    /*@
+    /// What each of these gives, a function of what it reads, and `docs/TRUSTED-BASE.md` says why that is taken.
+    closed spec fn first_value() -> Self {
+        vstd::pervasive::arbitrary()
+    }
+
+    closed spec fn one_below(self) -> Option<Self> {
+        vstd::pervasive::arbitrary()
+    }
+
+    closed spec fn one_above(self) -> Option<Self> {
+        vstd::pervasive::arbitrary()
+    }
+
+    closed spec fn of_slot(slot: usize) -> Self {
+        vstd::pervasive::arbitrary()
+    }
+    @*/
+
     /// What to try when no guard or rule compares the input with anything.
-    fn first() -> Self;
-    fn minus_one(&self) -> Option<Self>;
-    fn plus_one(&self) -> Option<Self>;
+    fn first() -> Self /*@ named made @*/
+    /*@ ensures made == Self::first_value(), @*/;
+    fn minus_one(&self) -> Option<Self> /*@ named made @*/
+    /*@ ensures made == (*self).one_below(), @*/;
+    fn plus_one(&self) -> Option<Self> /*@ named made @*/
+    /*@ ensures made == (*self).one_above(), @*/;
     /// The id whose record is in this slot. Past the last slot, it is an id no record has.
-    fn id(slot: usize) -> Self;
+    fn id(slot: usize) -> Self /*@ named made @*/
+    /*@ ensures made == Self::of_slot(slot), @*/;
 }
 
 /*@ } @*/
@@ -133,19 +159,47 @@ pub struct Instance<V> {
 
 /*@ } @*/
 
-impl<V> Instance<V> {
-    /// The slots of one type, none if this instance has no record of it.
-    pub fn slots_of(&self, record_type: usize) -> core::ops::Range<usize> {
-        let found = self.records.iter().find(|records| records.record_type == record_type);
-        found.map_or(0..0, |records| {
-            records.first_slot..records.first_slot.saturating_add(records.count)
-        })
-    }
-}
-
 /*@ verus! { @*/
 
+/*@
+/// The first of these of this type gives these slots, or none does and there are none.
+pub open spec fn slots_are(records: Seq<RecordSlots>, record_type: usize, first: usize, past: usize) -> bool {
+    ||| exists|at: int| {
+        &&& 0 <= at < records.len()
+        &&& (#[trigger] records[at]).record_type == record_type
+        &&& forall|before: int| 0 <= before < at ==> (#[trigger] records[before]).record_type != record_type
+        &&& first == records[at].first_slot
+        &&& past as int == if records[at].first_slot + records[at].count > usize::MAX { usize::MAX as int } else { records[at].first_slot + records[at].count }
+    }
+    ||| first == 0 && past == 0 && forall|at: int| 0 <= at < records.len() ==> (#[trigger] records[at]).record_type != record_type
+}
+@*/
+
 impl<V> Instance<V> {
+    /// The slots of one type, none if this instance has no record of it.
+    pub fn slots_of(&self, record_type: usize) -> core::ops::Range<usize> /*@ named slots @*/
+    /*@ ensures slots_are(self.records@, record_type, slots.start, slots.end), @*/ {
+        for records in /*@ it: @*/ self.records.iter()
+        /*@
+            invariant
+                forall|before: int| 0 <= before < it.index@ ==> (#[trigger] self.records@[before]).record_type != record_type,
+        @*/
+        {
+            /*@ proof { assert(self.records@[it.index@ as int] == *records); } @*/
+            if records.record_type == record_type {
+                let slots = records.first_slot..records.first_slot.saturating_add(records.count);
+                /*@
+                proof {
+                    let at = it.index@ as int;
+                    assert(self.records@[at].record_type == record_type);
+                }
+                @*/
+                return slots;
+            }
+        }
+        0..0
+    }
+
     /// How many record slots there are, of every type.
     pub fn slot_count(&self) -> usize {
         let mut total = 0_usize;
@@ -180,7 +234,7 @@ impl<V> Instance<V> {
 /*@ data { @*/
 
 /// A renaming of record slots, each slot only ever to a slot of its own type.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Renaming {
     /// Where each slot goes.
     forward: Vec<usize>,
@@ -201,6 +255,27 @@ impl Renaming {
         &&& forall|slot: int| 0 <= slot < slots ==> self.forward@[slot] == slot && self.back@[slot] == slot
     }
     @*/
+
+    /// Does it send each slot to itself?
+    pub fn leaves_every_slot(&self) -> bool /*@ named same @*/
+    /*@ ensures same ==> exists|slots: nat| self.renames_nothing(slots), @*/ {
+        if self.forward.len() != self.back.len() {
+            return false;
+        }
+        for slot in 0..self.forward.len()
+        /*@
+            invariant
+                self.forward@.len() == self.back@.len(),
+                forall|earlier: int| 0 <= earlier < slot ==> self.forward@[earlier] == earlier && self.back@[earlier] == earlier,
+        @*/
+        {
+            if self.forward.get(slot).copied() != Some(slot) || self.back.get(slot).copied() != Some(slot) {
+                return false;
+            }
+        }
+        /*@ proof { assert(self.renames_nothing(self.forward@.len() as nat)); } @*/
+        true
+    }
 
     /// Leaves every slot where it is.
     pub fn identity(slots: usize) -> Self /*@ named same @*/
@@ -224,20 +299,180 @@ impl Renaming {
 
 /*@ } @*/
 
+/*@ verus! { @*/
+
+/*@
+/// Each of these slots goes to one of them, and no two to one.
+pub open spec fn are_a_renaming(forward: Seq<usize>) -> bool {
+    &&& forall|slot: int| 0 <= slot < forward.len() ==> #[trigger] forward[slot] < forward.len()
+    &&& forall|one: int, two: int| 0 <= one < two < forward.len() ==> forward[one] != forward[two]
+}
+
+/// Each of these slots goes to itself.
+pub open spec fn are_their_own(forward: Seq<usize>) -> bool {
+    forall|slot: int| 0 <= slot < forward.len() ==> #[trigger] forward[slot] == slot
+}
+@*/
+
 impl Renaming {
+    /*@
+    /// Where each slot goes.
+    pub closed spec fn sends(&self) -> Seq<usize> {
+        self.forward@
+    }
+    @*/
+
     /// The renaming that sends each slot `i` to `forward[i]`, if that is one.
-    pub fn sending(forward: Vec<usize>) -> Option<Self> {
-        let mut back: Vec<Option<usize>> = forward.iter().map(|_| None).collect();
-        for (slot, target) in forward.iter().enumerate() {
-            let place = back.get_mut(*target)?;
-            if place.replace(slot).is_some() {
+    pub fn sending(forward: Vec<usize>) -> Option<Self> /*@ named made @*/
+    /*@
+        ensures
+            made matches Some(renaming) ==> renaming.sends() == forward@ && are_a_renaming(forward@),
+            are_their_own(forward@) ==> (made matches Some(renaming) && renaming.renames_nothing(forward@.len() as nat)),
+    @*/ {
+        let length = forward.len();
+        let mut comes: Vec<usize> = Vec::new();
+        let mut target: usize = 0;
+        while target < length
+        /*@
+            invariant
+                length == forward@.len(),
+                target <= length,
+                comes@.len() == target,
+                forall|one: int| 0 <= one < target ==> forward@[#[trigger] comes@[one] as int] == one && comes@[one] < length,
+                forall|one: int, slot: int| 0 <= one < target && 0 <= slot < length && forward@[slot] == one ==> comes@[one] == slot,
+                are_their_own(forward@) ==> forall|one: int| 0 <= one < target ==> #[trigger] comes@[one] == one,
+            decreases length - target,
+        @*/
+        {
+            /*@ let ghost held = comes@; @*/
+            let slot = Self::the_one_sent_to(forward.as_slice(), target)?;
+            comes.push(slot);
+            /*@
+            proof {
+                assert forall|one: int| 0 <= one < target + 1 implies forward@[#[trigger] comes@[one] as int] == one && comes@[one] < length by {
+                    if one < target {
+                        assert(comes@[one] == held[one]);
+                    }
+                }
+                assert forall|one: int, other: int| 0 <= one < target + 1 && 0 <= other < length && forward@[other] == one implies comes@[one] == other by {
+                    if one < target {
+                        assert(comes@[one] == held[one]);
+                    }
+                }
+                if are_their_own(forward@) {
+                    assert forall|one: int| 0 <= one < target + 1 implies #[trigger] comes@[one] == one by {
+                        if one < target {
+                            assert(comes@[one] == held[one]);
+                        } else {
+                            assert(forward@[comes@[one] as int] == one);
+                            assert(forward@[comes@[one] as int] == comes@[one]);
+                        }
+                    }
+                }
+            }
+            @*/
+            target = target.saturating_add(1);
+        }
+        let mut slot: usize = 0;
+        while slot < length
+        /*@
+            invariant
+                length == forward@.len(),
+                slot <= length,
+                forall|one: int| 0 <= one < slot ==> #[trigger] forward@[one] < length,
+                comes@.len() == length,
+                forall|one: int, other: int| 0 <= one < length && 0 <= other < length && forward@[other] == one ==> comes@[one] == other,
+            decreases length - slot,
+        @*/
+        {
+            let place = match forward.get(slot) {
+                Some(place) => *place,
+                None => length,
+            };
+            /*@ proof { assert(forward@[slot as int] == place); } @*/
+            if place >= length {
+                /*@ proof { if are_their_own(forward@) { assert(forward@[slot as int] == slot); } } @*/
                 return None;
             }
+            slot = slot.saturating_add(1);
         }
-        let back: Option<Vec<usize>> = back.into_iter().collect();
-        Some(Self { forward, back: back? })
+        /*@
+        proof {
+            assert forall|one: int, two: int| 0 <= one < two < forward@.len() implies forward@[one] != forward@[two] by {
+                if forward@[one] == forward@[two] {
+                    let place = forward@[one] as int;
+                    assert(forward@[one] < length);
+                    assert(comes@[place] == one);
+                    assert(comes@[place] == two);
+                }
+            }
+        }
+        @*/
+        Some(Self { forward, back: comes })
     }
 
+    /// The one slot that goes to this target, if just one does.
+    fn the_one_sent_to(forward: &[usize], target: usize) -> Option<usize> /*@ named found @*/
+    /*@
+        ensures
+            found matches Some(slot) ==> {
+                &&& slot < forward@.len()
+                &&& forward@[slot as int] == target
+                &&& forall|other: int| 0 <= other < forward@.len() && forward@[other] == target ==> other == slot
+            },
+            are_their_own(forward@) && target < forward@.len() ==> found is Some,
+    @*/ {
+        let mut found: Option<usize> = None;
+        let mut slot: usize = 0;
+        while slot < forward.len()
+        /*@
+            invariant
+                slot <= forward@.len(),
+                match found {
+                    Some(one) => one < slot && forward@[one as int] == target
+                        && forall|other: int| 0 <= other < slot && forward@[other] == target ==> other == one,
+                    None => forall|other: int| 0 <= other < slot ==> #[trigger] forward@[other] != target,
+                },
+            decreases forward@.len() - slot,
+        @*/
+        {
+            if let Some(place) = forward.get(slot) {
+                /*@ proof { assert(forward@[slot as int] == *place); } @*/
+                if *place == target {
+                    if found.is_some() {
+                        /*@ proof { if are_their_own(forward@) { let one = found->0; assert(forward@[one as int] == one); assert(forward@[slot as int] == slot); } } @*/
+                        return None;
+                    }
+                    found = Some(slot);
+                }
+            }
+            slot = slot.saturating_add(1);
+        }
+        /*@
+        proof {
+            if are_their_own(forward@) && target < forward@.len() {
+                assert(forward@[target as int] == target);
+            }
+        }
+        @*/
+        found
+    }
+}
+
+/*@ } @*/
+
+/*@ verus! { @*/
+
+impl Clone for Renaming {
+    fn clone(&self) -> Self {
+        Renaming {
+            forward: self.forward.clone(),
+            back: self.back.clone(),
+        }
+    }
+}
+
+impl Renaming {
     /// Where `slot` goes. A slot outside the renaming stays where it is.
     pub fn to(&self, slot: usize) -> usize {
         self.forward.get(slot).copied().unwrap_or(slot)
@@ -250,8 +485,14 @@ impl Renaming {
 
     /// This renaming, and `next` after it.
     pub fn then(&self, next: &Renaming) -> Renaming {
-        let forward: Vec<usize> = self.forward.iter().map(|slot| next.to(*slot)).collect();
-        let back: Vec<usize> = next.back.iter().map(|slot| self.from(*slot)).collect();
+        let mut forward = Vec::new();
+        for slot in /*@ it: @*/ self.forward.iter() {
+            forward.push(next.to(*slot));
+        }
+        let mut back = Vec::new();
+        for slot in /*@ it: @*/ next.back.iter() {
+            back.push(self.from(*slot));
+        }
         Renaming { forward, back }
     }
 
@@ -263,6 +504,8 @@ impl Renaming {
         }
     }
 }
+
+/*@ } @*/
 
 /*@ data { @*/
 
@@ -279,6 +522,22 @@ pub struct Taken {
 /*@ } @*/
 
 impl Taken {
+    /// Notes that a move went down this branch.
+    pub fn mark(&mut self, branch: usize) {
+        if let Some(mark) = self.marks.get_mut(branch) {
+            *mark = true;
+        }
+    }
+
+    /// Notes that this move delivered a send and its receiver refused it (S-WORK-12).
+    pub fn refuse_send(&mut self) {
+        self.refused_send = true;
+    }
+}
+
+/*@ verus! { @*/
+
+impl Taken {
     /// None taken yet, out of this many branches.
     pub fn none_of(branches: usize) -> Self {
         // With no memory for its marks, every branch reads as never taken, which errs the safe way.
@@ -293,27 +552,49 @@ impl Taken {
         }
     }
 
-    /// Notes that a move went down this branch.
-    pub fn mark(&mut self, branch: usize) {
-        if let Some(mark) = self.marks.get_mut(branch) {
-            *mark = true;
+    /// A copy of these marks.
+    pub fn copied(&self) -> Self /*@ named copy @*/
+    /*@ ensures copy.same_marks(*self), @*/ {
+        let mut marks = Vec::new();
+        for mark in /*@ it: @*/ self.marks.iter()
+        /*@ invariant marks@ == self.marks@.take(it.index@ as int), @*/
+        {
+            /*@ proof { assert(self.marks@[it.index@ as int] == *mark); } @*/
+            /*@ let ghost at = it.index@ as int; @*/
+            marks.push(*mark);
+            /*@ proof { assert(marks@ =~= self.marks@.take(at + 1)); } @*/
+        }
+        /*@ proof { assert(self.marks@.take(self.marks@.len() as int) =~= self.marks@); } @*/
+        Self {
+            marks,
+            refused_send: self.refused_send,
+            refused_action: self.refused_action,
         }
     }
 
-    pub fn was_taken(&self, branch: usize) -> bool {
+    pub fn was_taken(&self, branch: usize) -> bool /*@ named taken @*/
+    /*@ ensures taken == self.went_down(branch as int), @*/ {
         self.marks.get(branch).copied().unwrap_or(false)
     }
 
-    /// Notes that this move delivered a send and its receiver refused it (S-WORK-12).
-    pub fn refuse_send(&mut self) {
-        self.refused_send = true;
-    }
-}
-
-/*@ verus! { @*/
-
-impl Taken {
     /*@
+    /// How many branches this has room to say of. With no memory for its marks it says of none.
+    pub closed spec fn notes(&self) -> nat {
+        self.marks@.len()
+    }
+
+    /// It says a move went down this branch.
+    pub closed spec fn went_down(&self, branch: int) -> bool {
+        0 <= branch < self.marks@.len() && self.marks@[branch]
+    }
+
+    /// It says of branches what that one says.
+    pub open spec fn same_marks(&self, other: Taken) -> bool {
+        &&& self.notes() == other.notes()
+        &&& forall|branch: int| #[trigger] self.went_down(branch) ==> other.went_down(branch)
+        &&& forall|branch: int| #[trigger] other.went_down(branch) ==> self.went_down(branch)
+    }
+
     /// An action was refused since this was last asked.
     pub closed spec fn holds_a_refused_action(&self) -> bool {
         self.refused_action
@@ -321,7 +602,8 @@ impl Taken {
     @*/
 
     /// Whether a send was refused since this was last asked.
-    pub fn take_refused_send(&mut self) -> bool {
+    pub fn take_refused_send(&mut self) -> bool
+/*@ ensures final(self).same_marks(*old(self)), @*/ {
         let refused = self.refused_send;
         self.refused_send = false;
         refused
@@ -333,6 +615,7 @@ impl Taken {
         ensures
             refused == old(self).holds_a_refused_action(),
             !final(self).holds_a_refused_action(),
+            final(self).same_marks(*old(self)),
     @*/ {
         let refused = self.refused_action;
         self.refused_action = false;
@@ -530,6 +813,24 @@ pub open spec fn is_fair<M: PartialEq>(cycle: Seq<Vec<PendingRow<M>>>) -> bool {
     cycle.len() == 0 || forall|row: PendingRow<M>| #[trigger] cycle[0]@.contains(row) && may_go(cycle[0]@, row)
         ==> stays_not_owed(row, cycle)
 }
+
+/// What this row delivers is delivered by a row allowed among these.
+pub open spec fn delivered_by_one<M: PartialEq>(row: PendingRow<M>, rows: Vec<PendingRow<M>>) -> bool {
+    exists|other: PendingRow<M>| {
+        &&& #[trigger] rows@.contains(other)
+        &&& may_go(rows@, other)
+        &&& call_ensures(M::eq, (&other.delivers, &row.delivers), true)
+    }
+}
+
+/// This row is allowed in the first of these states, and what it delivers is still owed in each of the rest: what
+/// makes a cycle unfair.
+pub open spec fn stays_owed<M: PartialEq>(row: PendingRow<M>, cycle: Seq<Vec<PendingRow<M>>>) -> bool {
+    &&& cycle.len() > 0
+    &&& cycle[0]@.contains(row)
+    &&& may_go(cycle[0]@, row)
+    &&& forall|at: int| 1 <= at < cycle.len() ==> delivered_by_one(row, #[trigger] cycle[at])
+}
 @*/
 
 /// The one fairness predicate (S-VERIFY-04). `cycle` holds the pending rows of each state a run keeps
@@ -541,7 +842,11 @@ pub open spec fn is_fair<M: PartialEq>(cycle: Seq<Vec<PendingRow<M>>>) -> bool {
 /// A held row is not owed, nor is a row behind one: a release is a person's move, and a liveness rule
 /// may never assume that a person or an agent acts. The answer does not depend on where the cycle starts.
 pub fn run_is_fair<M: PartialEq>(cycle: &[Vec<PendingRow<M>>]) -> bool /*@ named fair @*/
-/*@ ensures fair ==> is_fair(cycle@), @*/
+/*@
+    ensures
+        fair ==> is_fair(cycle@),
+        !fair ==> exists|row: PendingRow<M>| stays_owed(row, cycle@),
+@*/
 {
     let Some(first) = cycle.first() else {
         return true;
@@ -554,9 +859,20 @@ pub fn run_is_fair<M: PartialEq>(cycle: &[Vec<PendingRow<M>>]) -> bool /*@ named
             *first == cycle@[0],
             forall|row: PendingRow<M>| #[trigger] first@.contains(row) && may_go(first@, row) ==> allowed@.contains(&row),
             forall|at: int| 0 <= at < it.index@ ==> stays_not_owed(*allowed@[at], cycle@),
+            forall|at: int| 0 <= at < allowed@.len() ==> {
+                &&& first@.contains(*#[trigger] allowed@[at])
+                &&& may_go(first@, *allowed@[at])
+            },
     @*/
     {
         if goes_throughout(*row, cycle) {
+            /*@
+            proof {
+                assert(*allowed@[it.index@ as int] == **row);
+                assert(first@.contains(**row));
+                assert(stays_owed(**row, cycle@));
+            }
+            @*/
             return false;
         }
         /*@ proof { assert(*allowed@[it.index@ as int] == **row); } @*/
@@ -580,12 +896,19 @@ fn goes_throughout<M: PartialEq>(row: &PendingRow<M>, cycle: &[Vec<PendingRow<M>
         cycle@.len() > 0,
     ensures
         !goes ==> stays_not_owed(*row, cycle@),
+        goes ==> forall|at: int| 1 <= at < cycle@.len() ==> delivered_by_one(*row, #[trigger] cycle@[at]),
 @*/
 {
-    for at in 1..cycle.len() {
+    for at in 1..cycle.len()
+    /*@
+        invariant
+            forall|before: int| 1 <= before < at ==> delivered_by_one(*row, #[trigger] cycle@[before]),
+    @*/
+    {
         let Some(rows) = cycle.get(at) else {
             return true;
         };
+        /*@ proof { assert(cycle@[at as int] == *rows); } @*/
         if !one_of_them_delivers(row, rows.as_slice()) {
             /*@ proof { assert(cycle@[at as int] == *rows); assert(delivered_by_none(*row, cycle@[at as int])); } @*/
             return false;
@@ -600,6 +923,11 @@ fn one_of_them_delivers<M: PartialEq>(row: &PendingRow<M>, rows: &[PendingRow<M>
     ensures
         !found ==> forall|other: PendingRow<M>| #[trigger] rows@.contains(other) && may_go(rows@, other)
             ==> call_ensures(M::eq, (&other.delivers, &row.delivers), false),
+        found ==> exists|other: PendingRow<M>| {
+            &&& #[trigger] rows@.contains(other)
+            &&& may_go(rows@, other)
+            &&& call_ensures(M::eq, (&other.delivers, &row.delivers), true)
+        },
 @*/
 {
     let allowed = may_go_next(rows);
@@ -607,10 +935,15 @@ fn one_of_them_delivers<M: PartialEq>(row: &PendingRow<M>, rows: &[PendingRow<M>
     /*@
         invariant
             forall|at: int| 0 <= at < it.index@ ==> call_ensures(M::eq, (&allowed@[at].delivers, &row.delivers), false),
+            forall|at: int| 0 <= at < allowed@.len() ==> {
+                &&& rows@.contains(*#[trigger] allowed@[at])
+                &&& may_go(rows@, *allowed@[at])
+            },
     @*/
     {
         /*@ proof { assert(allowed@[it.index@ as int] == *other); } @*/
         if other.delivers.eq(&row.delivers) {
+            /*@ proof { assert(allowed@[it.index@ as int] == *other); assert(rows@.contains(**other)); } @*/
             return true;
         }
     }
@@ -666,6 +999,9 @@ pub trait ExploreStep: Sized {
     /// `action_of`, as a proof reads it.
     spec fn action_is(&self, one_move: Self::Move) -> usize;
 
+    /// This move goes down this branch from this state, as `step` marks it.
+    spec fn goes_down(&self, state: Self::State, one_move: Self::Move, branch: int) -> bool;
+
     /// The step takes this move only to journal that it refuses it, which `Taken::refuse_action` says.
     spec fn journals_a_refusal(&self, state: Self::State, one_move: Self::Move) -> bool;
 
@@ -707,6 +1043,11 @@ pub trait ExploreStep: Sized {
             next is None ==> forall|other: Self::State| !self.gives(*state, *one_move, other),
             final(taken).holds_a_refused_action()
                 == (old(taken).holds_a_refused_action() || self.journals_a_refusal(*state, *one_move)),
+            final(taken).notes() == old(taken).notes(),
+            forall|branch: int| #[trigger] final(taken).went_down(branch) ==> old(taken).went_down(branch) || self.goes_down(*state, *one_move, branch),
+            forall|branch: int| #[trigger] old(taken).went_down(branch) ==> final(taken).went_down(branch),
+            forall|branch: int| 0 <= branch < old(taken).notes() && #[trigger] self.goes_down(*state, *one_move, branch)
+                ==> final(taken).went_down(branch),
     @*/;
 
     /// Can this action run at all in this instance? One on a type the instance holds none of has none of its

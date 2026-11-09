@@ -155,7 +155,7 @@ impl Actor for TestActor {
 
     /// A firing leaves a row saying so, in its own transaction, and a failing one leaves a row
     /// that its rollback has to undo.
-    async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
+    async fn on_timer(&mut self, _: &(), ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let payload: TimerPayload =
             serde_json::from_slice(&timer.payload).map_err(|e| e.to_string())?;
         if timer.attempt < payload.fail {
@@ -179,7 +179,7 @@ impl Actor for TestActor {
         Ok(())
     }
 
-    async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
+    async fn handle(&mut self, _: &(), message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         let Body { id, ops } = serde_json::from_slice(&message).map_err(|e| e.to_string())?;
         let mut mismatch = false;
         for op in ops {
@@ -202,7 +202,7 @@ impl Actor for TestActor {
                 }
                 Op::PanicInCall => {
                     self.log.push(id);
-                    ctx.with(|_| -> Result<(), String> {
+                    ctx.with(|_| -> Result<(), temperd_execution::Failure> {
                         panic!("handler {id} panicked inside a call")
                     })?;
                 }
@@ -310,12 +310,18 @@ pub struct ExecTuning {
     pub scanner: bool,
     #[serde(default)]
     pub wake_limit: Option<usize>,
+    /// How often the elected scanner lists what is due. By default, what the release runtime has.
+    #[serde(default)]
+    pub scan_ms: Option<u64>,
     /// What the actor machine's seam asks of a node is on.
     #[serde(default)]
     pub seam: bool,
     /// An activation's hook waits for its first snapshot in the bucket.
     #[serde(default)]
     pub start_after_snapshot: bool,
+    /// A node that has not had its lease yet holds what comes in until it has.
+    #[serde(default)]
+    pub waits_for_its_lease: bool,
 }
 impl Default for ExecTuning {
     fn default() -> Self {
@@ -332,8 +338,10 @@ impl Default for ExecTuning {
             log_limit_frames: c.log_limit_frames,
             scanner: false,
             wake_limit: None,
+            scan_ms: None,
             seam: false,
             start_after_snapshot: false,
+            waits_for_its_lease: false,
         }
     }
 }
@@ -354,12 +362,16 @@ impl ExecTuning {
                 wake_limit: self
                     .wake_limit
                     .unwrap_or(temperd_timers::Config::default().wake_limit),
+                scan_ms: self
+                    .scan_ms
+                    .unwrap_or(temperd_timers::Config::default().scan_ms),
                 request_ms: timing.request_ms,
                 entry_retry_ms: timing.retry_ms,
                 ..temperd_timers::Config::default()
             },
             seam: self.seam,
             start_after_snapshot: self.start_after_snapshot,
+            waits_for_its_lease: self.waits_for_its_lease,
             ..ExecConfig::default()
         }
     }
@@ -837,7 +849,9 @@ impl<A: Actor> Cluster<A> {
     }
     // ---- What a journal looks at ----
 
-    pub(super) fn task_actor(&self, node: u64, work: u64) -> Option<String> {
+    /// The actor this future is for.
+    #[must_use]
+    pub fn task_actor(&self, node: u64, work: u64) -> Option<String> {
         Some(self.nodes.get(&node)?.exec.tasks.get(&work)?.actor.clone())
     }
     /// It runs or is about to, with neither its thread held nor an outside call to wait on.
@@ -923,7 +937,7 @@ impl<A: Actor> Cluster<A> {
         if h.paused {
             return Err("node paused".into());
         }
-        let reason = "the disk failed".to_owned();
+        let reason = temperd_execution::Failure::from("the disk failed");
         let done = match h.exec.jobs.remove(&work) {
             Some(Job::Capture { activation, .. }) => Done::CaptureFailed {
                 work,
@@ -1058,7 +1072,10 @@ impl<A: Actor> Cluster<A> {
                     }
                     Done::RolledBack { work, seq }
                 }
-                Err(error) => Done::RollbackFailed { work, error },
+                Err(error) => Done::RollbackFailed {
+                    work,
+                    error: error.into(),
+                },
             },
             Job::Capture {
                 activation,
@@ -1180,7 +1197,7 @@ impl<A: Actor> Cluster<A> {
             }
             Job::Compact { activation, slot } => {
                 match slot
-                    .ok_or_else(|| "no database".to_owned())
+                    .ok_or_else(|| "no database".into())
                     .and_then(|s| s.compact())
                 {
                     Ok(ok) => {
@@ -1528,9 +1545,7 @@ impl<A: Actor> Cluster<A> {
                 Output::WakeRefused { .. } => {
                     self.coverage.insert("a wake was refused");
                 }
-                Output::WakeMoved {
-                    actor, node: to, ..
-                } => {
+                Output::WakeMoved { actor, node: to } => {
                     self.coverage
                         .insert("a wake was routed to the actor's owner");
                     self.wake_routes.insert(actor, to);
@@ -1611,7 +1626,12 @@ impl<A: Actor> Cluster<A> {
                     Ok(slot) => {
                         let future = Box::pin(run::activate::<A>(
                             h.given.clone(),
-                            Ctx::hook(actor.clone(), activation.epoch, slot.clone()),
+                            Ctx::hook(
+                                actor.clone(),
+                                activation.epoch,
+                                slot.clone(),
+                                h.board.clone(),
+                            ),
                         ));
                         h.exec.tasks.insert(
                             work,
@@ -1817,7 +1837,7 @@ impl<A: Actor> Cluster<A> {
                 work,
                 Done::Returned {
                     work,
-                    result: RunResult::Err(error),
+                    result: RunResult::Err(error.into()),
                     sends: vec![],
                     timers: TimerReport::default(),
                 },
@@ -1825,8 +1845,13 @@ impl<A: Actor> Cluster<A> {
             h.exec.report(work, Done::Ended { work });
             return Ok(());
         }
-        let ctx = Ctx::handler(actor.clone(), activation.epoch, slot.clone());
-        let future = Box::pin(run::start(instance, message.body, ctx));
+        let ctx = Ctx::handler(
+            actor.clone(),
+            activation.epoch,
+            slot.clone(),
+            h.board.clone(),
+        );
+        let future = Box::pin(run::start(instance, h.given.clone(), message.body, ctx));
         h.exec.tasks.insert(
             work,
             Task {
@@ -1941,8 +1966,14 @@ impl<A: Actor> Cluster<A> {
                 }
                 let future = Box::pin(run::fire(
                     instance,
+                    h.given.clone(),
                     row.clone(),
-                    Ctx::handler(actor.clone(), activation.epoch, slot.clone()),
+                    Ctx::handler(
+                        actor.clone(),
+                        activation.epoch,
+                        slot.clone(),
+                        h.board.clone(),
+                    ),
                 ));
                 h.exec.tasks.insert(
                     work,
@@ -2264,6 +2295,7 @@ fn finish_hook<A: Actor>(
             match run::read_change(&task.slot) {
                 Ok(change) => {
                     let said = instance.said_at_start();
+                    let pace = instance.fire_pace();
                     exec.parked.insert(work, (task.actor.clone(), instance));
                     exec.report(
                         work,
@@ -2272,6 +2304,7 @@ fn finish_hook<A: Actor>(
                             activation,
                             change,
                             said,
+                            pace,
                         },
                     );
                 }
@@ -2292,7 +2325,7 @@ fn finish_hook<A: Actor>(
                 Done::BuildFailed {
                     work,
                     activation,
-                    error,
+                    error: error.into(),
                 },
             );
             None
@@ -2303,7 +2336,7 @@ fn finish_hook<A: Actor>(
                 Done::BuildFailed {
                     work,
                     activation,
-                    error,
+                    error: run::hook_panicked(&error).into(),
                 },
             );
             None

@@ -17,3 +17,8 @@ scenario=a_kind_on_the_list_is_read_and_no_other seed=3 commit=294cd4d628eb05da7
 scenario=a_forged_claim_changes_nothing seed=1 commit=294cd4d628eb05da7e922163fd0f53e44d6a8b71 assertion=a program of no kind heard Refused { reason: EngineError { why: "statement-5 could not be evaluated" } }
 scenario=a_forged_claim_changes_nothing seed=2 commit=294cd4d628eb05da7e922163fd0f53e44d6a8b71 assertion=a program of no kind heard Refused { reason: EngineError { why: "statement-5 could not be evaluated" } }
 scenario=a_forged_claim_changes_nothing seed=3 commit=294cd4d628eb05da7e922163fd0f53e44d6a8b71 assertion=a program of no kind heard Refused { reason: EngineError { why: "statement-5 could not be evaluated" } }
+
+Sesh, decision 99. An app, the platform and no one have no statement for these moves, so they hear the policy and not a guard. At the commit below they still hear the guard.
+
+scenario=a_guard_reads_an_agents_kind seed=0 commit=52a72530d8cfa0d489d9ecfe9489993ae6d11052 assertion=transition 238: Principal { kind: App, id: OpaqueId(another-app), acting_for: None, agent_kind: None } moving capped on the-note must end as PolicyRefused, and it answered Refused { reason: Guard { sentence: Sentence(Only a person's helper or a service moves this.) } }
+scenario=a_guard_reads_an_agents_kind seed=1 commit=52a72530d8cfa0d489d9ecfe9489993ae6d11052 assertion=transition 238: Principal { kind: App, id: OpaqueId(another-app), acting_for: None, agent_kind: None } moving capped on the-note must end as PolicyRefused, and it answered Refused { reason: Guard { sentence: Sentence(Only a person's helper or a service moves this.) } }

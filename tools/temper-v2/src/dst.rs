@@ -1,5 +1,7 @@
 //! `temper-v2 dst`: runs the scenarios binary, prints each trace hash, and with `--twice` checks
-//! that one seed gives one trace.
+//! that one seed gives one trace. With `--twice-first N` every seed still runs, but only the first N
+//! and those `RED.md` names run a second time: a line of that kind says `twice=false`, and how many
+//! were `repeated=`, so it can't be read as every seed twice.
 //!
 //! The binary comes from the crate `temper-scenarios`, which must link `temper-sim`. It runs with no
 //! environment, in an empty directory:
@@ -14,6 +16,7 @@ use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
@@ -46,7 +49,10 @@ pub struct DstLine {
     pub seeds: u64,
     /// Seeds outside the run of `seeds` from `first`: those its `RED.md` names.
     pub also: Vec<u64>,
+    /// Every seed it tried ran twice. A run that repeated only some of them says false.
     pub twice: bool,
+    /// How many of the seeds it tried ran a second time.
+    pub repeated: u64,
     pub assertion: Vec<u64>,
     pub crash: Vec<u64>,
     pub mismatch: Vec<u64>,
@@ -62,18 +68,31 @@ impl DstLine {
         (self.first..self.first.saturating_add(self.seeds)).contains(&seed) || self.also.contains(&seed)
     }
 
+    /// Did this run repeat what's asked of it? That is every seed, unless `checks/60-dst` at its commit
+    /// asks for a sample, whose number comes from `twice_first_in`.
+    pub fn repeated_enough(&self, twice_first: Option<u64>) -> bool {
+        self.twice || twice_first.is_some_and(|sample| self.repeated >= sample)
+    }
+
     pub fn parse(line: &str) -> Option<DstLine> {
         let field = |key: &str| line.split(' ').find_map(|w| w.strip_prefix(key)?.strip_prefix('='));
         let seeds = |key: &str| -> Vec<u64> {
             let list = field(key).unwrap_or_default().split(',');
             list.filter_map(|s| s.parse().ok()).collect()
         };
+        let count: u64 = field("seeds")?.parse().ok()?;
+        let also = seeds("also");
+        let twice = field("twice")? == "true";
+        // A line older than this field repeated all it tried, or nothing.
+        let every_seed = count.saturating_add(also.len() as u64);
+        let repeated = field("repeated").and_then(|repeated| repeated.parse().ok());
         Some(DstLine {
             scenario: field("scenario")?.to_string(),
             first: field("first").and_then(|first| first.parse().ok()).unwrap_or(0),
-            seeds: field("seeds")?.parse().ok()?,
-            also: seeds("also"),
-            twice: field("twice")? == "true",
+            seeds: count,
+            also,
+            twice,
+            repeated: repeated.unwrap_or(if twice { every_seed } else { 0 }),
             assertion: seeds("assertion"),
             crash: seeds("crash"),
             mismatch: seeds("mismatch"),
@@ -83,17 +102,42 @@ impl DstLine {
     fn write(&self, time: u64) -> String {
         let csv = |seeds: &[u64]| seeds.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
         format!(
-            "scenario={} first={} seeds={} also={} twice={} assertion={} crash={} mismatch={} time={time}\n",
+            "scenario={} first={} seeds={} also={} twice={} repeated={} assertion={} crash={} mismatch={} time={time}\n",
             self.scenario,
             self.first,
             self.seeds,
             csv(&self.also),
             self.twice,
+            self.repeated,
             csv(&self.assertion),
             csv(&self.crash),
             csv(&self.mismatch)
         )
     }
+}
+
+/// The sample a script asks `dst` to repeat, if a line of it, and not a comment, says `--twice-first N`.
+/// With none, nothing but every seed twice answers for a scenario.
+pub fn twice_first_in(script: &str) -> Option<u64> {
+    let lines = script.lines().filter(|line| !line.trim_start().starts_with('#'));
+    let mut words = lines.flat_map(str::split_whitespace);
+    words.find(|word| *word == "--twice-first")?;
+    words.next()?.parse().ok()
+}
+
+/// The seed count a script asks `dst` for, if a line of it, and not a comment, says `--seeds N` with a number.
+pub fn seeds_in(script: &str) -> Option<u64> {
+    let lines = script.lines().filter(|line| !line.trim_start().starts_with('#'));
+    let mut words = lines.flat_map(str::split_whitespace);
+    words.find(|word| *word == "--seeds")?;
+    words.next()?.parse().ok()
+}
+
+/// What a run repeats, from its flags: every seed, a sample, or neither. A sample as large as the run
+/// repeats every seed, and `--twice` says that.
+fn repeats(twice: bool, twice_first: Option<u64>, count: u64) -> (bool, Option<u64>) {
+    let every_seed = twice_first.is_some_and(|sample| sample >= count);
+    (twice || every_seed, twice_first.filter(|_| !every_seed))
 }
 
 enum Outcome {
@@ -115,6 +159,8 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     let mut count = None;
     let mut first = None;
     let mut twice = false;
+    let mut twice_first = None;
+    let mut shard = None;
     let mut flags = args.iter();
     while let Some(arg) = flags.next() {
         let mut number = |name: &str| -> Result<u64> {
@@ -125,6 +171,8 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
             "--seeds" => count = Some(number("--seeds")?),
             "--seed" => first = Some(number("--seed")?),
             "--twice" => twice = true,
+            "--twice-first" => twice_first = Some(number("--twice-first")?),
+            "--shard" => shard = Some(parse_shard(flags.next().map_or("", String::as_str))?),
             other if !other.starts_with("--") => target = Some(other.to_string()),
             other => return Err(format!("dst: unknown flag {other}")),
         }
@@ -132,6 +180,15 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     let target = target.ok_or("dst needs a scenario name, names with commas, or all")?;
     if count == Some(0) {
         return Err("--seeds 0 runs nothing, which is no result".to_string());
+    }
+    if twice_first == Some(0) {
+        return Err("--twice-first 0 repeats no sample, so ask for none".to_string());
+    }
+    if twice && twice_first.is_some() {
+        return Err("--twice repeats every seed and --twice-first only some, so ask for one".to_string());
+    }
+    if shard.is_some() && target != "all" {
+        return Err("--shard splits `dst all`, and a scenario named here runs whole".to_string());
     }
     run_in_box()?;
 
@@ -171,7 +228,10 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
             println!("dst: {BINARY} lists {name}, but no file under scenarios/ declares a covers line for it");
             ok = false;
         }
-        listed
+        match shard {
+            Some(shard) => in_shard(listed, shard),
+            None => listed,
+        }
     } else {
         let asked: Vec<String> = target.split(',').map(str::to_string).collect();
         if let Some(name) = asked.iter().find(|name| !listed.contains(name)) {
@@ -182,6 +242,7 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
 
     let commit = git(&root, &["rev-parse", "HEAD"])?;
     let clean_tree = tree_is_commit(&root)?;
+    let (twice, twice_first) = repeats(twice, twice_first, count.unwrap_or(1));
     let run = SeedRun {
         first: first.unwrap_or(0),
         count: count.unwrap_or(1),
@@ -192,7 +253,9 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
             red_seeds(&root)
         },
         twice,
+        twice_first,
         stop_at_red: env::var_os(STOP_AT_RED).is_some(),
+        quiet: false,
     };
     let bench = Bench {
         root: &root,
@@ -201,6 +264,26 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     };
     let mut crashed = false;
     let mut assertion = false;
+    // One binary and one seed give one trace, so a binary byte for byte the same as one that passed these seeds
+    // answers as that run did: Sesh, decision 115. A plant's own run never takes one, and a failure is never kept.
+    let reuse = (clean_tree && env::var_os(IN_PLANT).is_none() && env::var_os("TEMPER_V2_FRESH").is_none())
+        .then(|| passed_before(&root, &state, &binary, &scenarios, &run))
+        .flatten();
+    if let Some(reuse) = &reuse
+        && let Some((at, kept)) = &reuse.passed
+    {
+        for line in kept.lines() {
+            if let Some(line) = DstLine::parse(line) {
+                record(&state, &commit, &line)?;
+            }
+        }
+        println!("dst: {} scenario(s), {} seed(s) each", scenarios.len(), run.count);
+        println!(
+            "dst: this scenarios binary passed these seeds at {}, byte for byte the same, so that answer stands",
+            &at[..at.len().min(12)]
+        );
+        return Ok(ok);
+    }
     let lines = run_scenarios(&bench, &scenarios, &run, &commit, clean_tree);
     // A run stopped at a seed that failed did not try the others, so it is no result.
     let finished = !run.stop_at_red || lines.iter().all(DstLine::clean);
@@ -213,6 +296,23 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
         }
     }
     println!("dst: {} scenario(s), {} seed(s) each", scenarios.len(), run.count);
+    if let Some((index, shards)) = shard {
+        println!(
+            "dst: shard {} of {shards}: the other shards' scenarios did not run here",
+            index + 1
+        );
+    }
+    if let Some(sample) = run.twice_first {
+        println!("dst: each seed ran once, and only the first {sample} and each seed RED.md names ran twice");
+    }
+    if let Some(reuse) = &reuse
+        && ok
+        && finished
+    {
+        let text: String = lines.iter().map(|line| line.write(now())).collect();
+        fs::create_dir_all(reuse.file.parent().unwrap_or(&state)).ok();
+        fs::write(&reuse.file, format!("{commit}\n{text}")).ok();
+    }
     // Which seed a run stops at is a race, and any assertion is an answer: the crash beside it is no less wrong.
     if crashed && !(run.stop_at_red && assertion) {
         return Err("a scenario crashed instead of finishing or failing an assertion".to_string());
@@ -220,9 +320,73 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     Ok(ok)
 }
 
+/// Where a binary's pass on these seeds is kept, and that pass, if there is one: the commit and its lines.
+struct Reuse {
+    file: PathBuf,
+    passed: Option<(String, String)>,
+}
+
+/// The binary's bytes, the scenarios, and every seed each runs and repeats name a pass.
+fn passed_before(root: &Path, state: &Path, binary: &Path, scenarios: &[String], run: &SeedRun) -> Option<Reuse> {
+    let bytes = git(root, &["hash-object", "--no-filters", &binary.to_string_lossy()]).ok()?;
+    let mut text = format!(
+        "{bytes}\nfirst={} count={} twice={} twice_first={:?}\n",
+        run.first, run.count, run.twice, run.twice_first
+    );
+    for scenario in scenarios {
+        let reds: Vec<String> = run
+            .reds
+            .iter()
+            .filter(|(name, _)| name == scenario)
+            .map(|(_, seed)| seed.to_string())
+            .collect();
+        text.push_str(&format!("{scenario} {}\n", reds.join(",")));
+    }
+    let dir = state.join("dst-passed");
+    fs::create_dir_all(&dir).ok()?;
+    let key_file = dir.join(format!("key-{}", std::process::id()));
+    fs::write(&key_file, &text).ok()?;
+    let key = git(root, &["hash-object", "--no-filters", &key_file.to_string_lossy()]);
+    fs::remove_file(&key_file).ok();
+    let key = key.ok()?;
+    let file = dir.join(key);
+    let passed = fs::read_to_string(&file).ok().and_then(|kept| {
+        let (at, lines) = kept.split_once('\n')?;
+        Some((at.to_string(), lines.to_string()))
+    });
+    Some(Reuse { file, passed })
+}
+
+/// `i/n`, from 1, as the place in the list it starts from and how many shards there are.
+fn parse_shard(value: &str) -> Result<(usize, usize)> {
+    let parsed = value
+        .split_once('/')
+        .and_then(|(index, shards)| Some((index.parse::<usize>().ok()?, shards.parse::<usize>().ok()?)));
+    match parsed {
+        Some((index, shards)) if index >= 1 && index <= shards => Ok((index - 1, shards)),
+        _ => Err(format!("--shard: {value:?} is not i/n with i from 1 to n")),
+    }
+}
+
+/// Every nth scenario, whole. A scenario never splits across shards, so a line in the results is still one
+/// scenario on all its seeds, and the shards of one commit together are every scenario once.
+fn in_shard(listed: Vec<String>, (index, shards): (usize, usize)) -> Vec<String> {
+    let in_it = |(at, _): &(usize, String)| at % shards == index;
+    listed
+        .into_iter()
+        .enumerate()
+        .filter(in_it)
+        .map(|(_, name)| name)
+        .collect()
+}
+
+/// Sesh: "building same stuff many times". `-p` alone settles features for this crate's tree, so its
+/// dependencies come out unlike those `cargo build --workspace` made, and every crate above them builds
+/// a second time in the same directory. `--workspace --bin` settles them as that build does and still
+/// builds only this program and what it links.
 fn build(root: &Path) -> Result<()> {
     let out = cargo()
-        .args(["build", "-q", "--locked", "-p", BINARY])
+        .args(["build", "-q", "--locked", "--workspace", "--bin", BINARY])
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
@@ -335,8 +499,23 @@ struct SeedRun {
     count: u64,
     reds: Vec<(String, u64)>,
     twice: bool,
+    /// Repeat only this many of the first seeds, and those `reds` names, and no other.
+    twice_first: Option<u64>,
     /// End at the first seed that fails, for a run that only needs to know one does.
     stop_at_red: bool,
+    /// Print nothing per seed. A fixture's failures are no scenario's, and the gate reads these lines.
+    quiet: bool,
+}
+
+impl SeedRun {
+    /// Does this seed run a second time?
+    fn repeats(&self, scenario: &str, seed: u64) -> bool {
+        let in_sample = |sample: u64| {
+            (self.first..self.first.saturating_add(sample)).contains(&seed)
+                || self.reds.iter().any(|(name, red)| name == scenario && *red == seed)
+        };
+        self.twice || self.twice_first.is_some_and(in_sample)
+    }
 }
 
 fn run_once(bench: &Bench, scenario: &str, seed: u64) -> Run {
@@ -408,7 +587,7 @@ fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &st
                     if stop.load(Ordering::Relaxed) {
                         return;
                     }
-                    let one = run_seed(bench, scenario, seed, run.twice);
+                    let one = run_seed(bench, scenario, seed, run.repeats(scenario, seed));
                     stop.fetch_or(
                         run.stop_at_red && !matches!(one.outcome, Outcome::Pass),
                         Ordering::Relaxed,
@@ -422,6 +601,11 @@ fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &st
     });
     let mut done = done.into_inner().unwrap_or_default();
     done.sort_by_key(|(_, seed, _)| *seed);
+    let say = |text: String| {
+        if !run.quiet {
+            println!("{text}");
+        }
+    };
     let mut lines = Vec::new();
     for scenario in scenarios {
         let mut line = DstLine {
@@ -430,27 +614,33 @@ fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &st
             seeds: run.count,
             also: also_of(scenario).into_iter().collect(),
             twice: run.twice,
+            repeated: 0,
             assertion: Vec::new(),
             crash: Vec::new(),
             mismatch: Vec::new(),
         };
-        for (_, seed, run) in done.iter().filter(|(of, ..)| *of == scenario.as_str()) {
-            let hash = run.hash.as_deref().unwrap_or("-");
-            match &run.outcome {
-                Outcome::Pass => println!("{scenario} seed {seed} trace {hash}"),
+        for (_, seed, one) in done.iter().filter(|(of, ..)| *of == scenario.as_str()) {
+            line.repeated = line.repeated.saturating_add(u64::from(run.repeats(scenario, *seed)));
+            let hash = one.hash.as_deref().unwrap_or("-");
+            match &one.outcome {
+                Outcome::Pass => say(format!("{scenario} seed {seed} trace {hash}")),
                 Outcome::Assertion(text) => {
-                    println!("{scenario} seed {seed} trace {hash} FAILED: {text}");
+                    say(format!("{scenario} seed {seed} trace {hash} FAILED: {text}"));
                     line.assertion.push(*seed);
                     if clean_tree {
-                        println!("  RED.md line: scenario={scenario} seed={seed} commit={commit} assertion={text}");
+                        say(format!(
+                            "  RED.md line: scenario={scenario} seed={seed} commit={commit} assertion={text}"
+                        ));
                     }
                 }
                 Outcome::Crash(text) => {
-                    println!("{scenario} seed {seed} CRASHED, which is not red: {text}");
+                    say(format!("{scenario} seed {seed} CRASHED, which is not red: {text}"));
                     line.crash.push(*seed);
                 }
                 Outcome::Mismatch(a, b) => {
-                    println!("{scenario} seed {seed} NOT DETERMINISTIC: trace {a} then trace {b}");
+                    say(format!(
+                        "{scenario} seed {seed} NOT DETERMINISTIC: trace {a} then trace {b}"
+                    ));
                     line.mismatch.push(*seed);
                 }
             }
@@ -469,4 +659,167 @@ fn record(state: &Path, commit: &str, line: &DstLine) -> Result<()> {
         .open(dir.join(commit))
         .map_err(|e| e.to_string())?;
     file.write_all(line.write(now()).as_bytes()).map_err(|e| e.to_string())
+}
+
+// ---- what a sample still catches, on a program of its own ----
+
+/// Stands in for the scenarios binary, so nothing here turns on what the real scenarios do. A trace
+/// that holds the shell's process id is one no two runs share.
+const SAMPLE_PROGRAM: &str = r#"#!/bin/sh
+case "$2 $4" in
+  "flaky_in_the_sample 3"|"flaky_outside 25"|"flaky_on_its_red 25"|"flaky_on_a_red_past_the_run 99") echo "trace $$" ;;
+  "fails_outside 25") echo "trace 1"; echo "fails_outside seed 25: it failed" >&2; exit 1 ;;
+  "crashes_outside 25") echo "trace 1"; exit 3 ;;
+  *) echo "trace 1" ;;
+esac
+"#;
+const SAMPLE_SEEDS: u64 = 30;
+const SAMPLE: u64 = 5;
+
+/// One scenario under one way of repeating seeds, and the line it must come to.
+struct SampleCase {
+    what: &'static str,
+    scenario: &'static str,
+    twice: bool,
+    twice_first: Option<u64>,
+    reds: &'static [u64],
+    assertion: &'static [u64],
+    crash: &'static [u64],
+    mismatch: &'static [u64],
+    repeated: u64,
+}
+
+/// A scenario with nothing wrong, under a sample: what each case below changes it from.
+const SAMPLED: SampleCase = SampleCase {
+    what: "a scenario with nothing wrong passes",
+    scenario: "steady",
+    twice: false,
+    twice_first: Some(SAMPLE),
+    reds: &[],
+    assertion: &[],
+    crash: &[],
+    mismatch: &[],
+    repeated: SAMPLE,
+};
+
+const SAMPLE_CASES: [SampleCase; 9] = [
+    SAMPLED,
+    SampleCase {
+        what: "a trace that differs on a seed in the sample fails",
+        scenario: "flaky_in_the_sample",
+        mismatch: &[3],
+        ..SAMPLED
+    },
+    SampleCase {
+        what: "an assertion on a seed outside the sample fails, since every seed runs",
+        scenario: "fails_outside",
+        assertion: &[25],
+        ..SAMPLED
+    },
+    SampleCase {
+        what: "a crash on a seed outside the sample fails, since every seed runs",
+        scenario: "crashes_outside",
+        crash: &[25],
+        ..SAMPLED
+    },
+    SampleCase {
+        what: "a trace that differs on a seed RED.md names, past the sample, fails",
+        scenario: "flaky_on_its_red",
+        reds: &[25],
+        mismatch: &[25],
+        repeated: SAMPLE + 1,
+        ..SAMPLED
+    },
+    SampleCase {
+        what: "a trace that differs on a seed RED.md names, past the run, fails",
+        scenario: "flaky_on_a_red_past_the_run",
+        reds: &[99],
+        mismatch: &[99],
+        repeated: SAMPLE + 1,
+        ..SAMPLED
+    },
+    // What a sample gives up, written down: this is why nothing may read its line as every seed twice.
+    SampleCase {
+        what: "a trace that differs only outside the sample is not seen, and the line says twice=false",
+        scenario: "flaky_outside",
+        ..SAMPLED
+    },
+    SampleCase {
+        what: "that same trace fails under --twice",
+        scenario: "flaky_outside",
+        twice: true,
+        twice_first: None,
+        mismatch: &[25],
+        repeated: SAMPLE_SEEDS,
+        ..SAMPLED
+    },
+    SampleCase {
+        what: "that same trace fails under a sample as large as the run, which is --twice",
+        scenario: "flaky_outside",
+        twice_first: Some(SAMPLE_SEEDS),
+        mismatch: &[25],
+        repeated: SAMPLE_SEEDS,
+        ..SAMPLED
+    },
+];
+
+/// What each way of repeating seeds catches, through the code `dst` itself runs, and what a line of it
+/// says when it is read back. Returns how many cases ran, and what broke.
+pub fn sample_cases() -> Result<(usize, Vec<String>)> {
+    let dir = Nowhere::make(&env::temp_dir())?;
+    let binary = dir.0.join("scenarios");
+    fs::write(&binary, SAMPLE_PROGRAM).map_err(|e| e.to_string())?;
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    let bench = Bench {
+        root: &dir.0,
+        binary: &binary,
+        cwd: &dir.0,
+    };
+    let mut broken = Vec::new();
+    for case in &SAMPLE_CASES {
+        let (twice, twice_first) = repeats(case.twice, case.twice_first, SAMPLE_SEEDS);
+        let run = SeedRun {
+            first: 0,
+            count: SAMPLE_SEEDS,
+            reds: case.reds.iter().map(|red| (case.scenario.to_string(), *red)).collect(),
+            twice,
+            twice_first,
+            stop_at_red: false,
+            quiet: true,
+        };
+        let names = [case.scenario.to_string()];
+        let lines = run_scenarios(&bench, &names, &run, "no commit", false);
+        let read_back = lines.first().and_then(|line| DstLine::parse(&line.write(0)));
+        let as_it_must = read_back.is_some_and(|line| {
+            (
+                line.assertion.as_slice(),
+                line.crash.as_slice(),
+                line.mismatch.as_slice(),
+            ) == (case.assertion, case.crash, case.mismatch)
+                && line.repeated == case.repeated
+                && line.twice == (case.repeated == SAMPLE_SEEDS)
+                && line.seeds == SAMPLE_SEEDS
+        });
+        if !as_it_must {
+            let said = lines.first().map_or(String::new(), |line| line.write(0));
+            broken.push(format!("a sample: {}, and the line was {}", case.what, said.trim_end()));
+        }
+    }
+    // Lines from before `repeated=` say what they did by `twice=` alone.
+    let older = |twice: &str| format!("scenario=a first=0 seeds=8 also=99 twice={twice} assertion= crash= mismatch=");
+    for (twice, repeated) in [("true", 9), ("false", 0)] {
+        if DstLine::parse(&older(twice)).is_none_or(|line| line.repeated != repeated) {
+            broken.push(format!(
+                "a sample: a line from before repeated= with twice={twice} must say {repeated}"
+            ));
+        }
+    }
+    // A flag counts only where it runs: on a line of the script, and not in a comment beside it.
+    let asked =
+        "# back to --twice, not --twice-first 7\ndst all --seeds \"$(cat checks/dst-seeds)\" --twice-first 20\n";
+    let not_asked = "# not --twice-first 20\ndst all --seeds \"$(cat checks/dst-seeds)\" --twice\n";
+    if twice_first_in(asked) != Some(20) || twice_first_in(not_asked).is_some() {
+        broken.push("a sample: --twice-first must be read from the script's command, never its comments".to_string());
+    }
+    Ok((SAMPLE_CASES.len().saturating_add(2), broken))
 }

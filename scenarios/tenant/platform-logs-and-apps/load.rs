@@ -407,7 +407,7 @@ impl Load {
                 let pair = self.fresh_pair();
                 self.tenants.push(TenantView {
                     id,
-                    log,
+                    log: log.to_string(),
                     pair,
                     stage: Stage::ToClaim,
                     answered_version: 1,

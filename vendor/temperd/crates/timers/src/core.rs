@@ -71,6 +71,12 @@ pub enum Event {
     },
     /// The node refused to load the actor. The entry stays, and a later scan tries again.
     LoadRefused(String),
+    /// A wake for this entry never left this node, so it has not failed and owes no backoff. The next
+    /// scan sends it as if for the first time. An entry waiting out a backoff beside it does not stand
+    /// in its way then, as it would if the two came due together on every scan.
+    WakeNotSent {
+        entry: String,
+    },
     /// Run one scan now, regardless of time.
     ScanNow,
 }
@@ -241,11 +247,6 @@ impl Timers {
         let loaded = self.actors.get(actor)?;
         loaded.planned_ms.or(loaded.earliest_ms)
     }
-    /// The wakes waiting for this actor to load, by entry.
-    #[must_use]
-    pub fn waiting_wakes(&self, actor: &str) -> &[String] {
-        self.waiting_wakes.get(actor).map_or(&[], Vec::as_slice)
-    }
     /// The current entry this core knows for a loaded actor.
     #[must_use]
     pub fn current(&self, actor: &str) -> Option<&EntryName> {
@@ -357,6 +358,9 @@ impl Timers {
             Event::LoadRefused(actor) => {
                 self.reached.hit(Probe::LoadRefused);
                 self.waiting_wakes.remove(&actor);
+            }
+            Event::WakeNotSent { entry } => {
+                self.rewakes.remove(&entry);
             }
             Event::ScanNow => self.start_listing(now),
         }
@@ -614,7 +618,8 @@ impl Timers {
         }
         match response {
             // Names do not repeat, so a conflict means an earlier send of this PUT reached the
-            // bucket.
+            // bucket. A `Contended` (S3's 409) does not say that, so it is sent again, as an unknown
+            // outcome is.
             Response::Stored { .. } | Response::Conflict => {
                 self.out.push(Effect::EntryStored { work: put.work });
             }

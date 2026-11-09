@@ -1,12 +1,15 @@
 //! Record: typed fields with their marks, one status field, alternate ids, created and updated times,
 //! references, and for a child type, the parent type that owns it (S-IR-04).
 
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::kinds::Sentence;
 use crate::limits::Milliseconds;
+use crate::sorted::SortedMap;
 use crate::values::{Name, Type, Value};
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 /*~ data { ~*/
 
@@ -19,7 +22,7 @@ pub struct Record {
     /// final.
     pub status: Name,
     /// The one sentence a status may carry, kept in the IR and read by no rule.
-    pub status_sentences: BTreeMap<Name, Sentence>,
+    pub status_sentences: SortedMap<Name, Sentence>,
     /// Named sets of statuses, kept for the sheet.
     pub superstates: Vec<Superstate>,
     /// Its unique keys, enforced with a typed conflict, each value held by the kernel-run registry
@@ -93,6 +96,7 @@ pub enum Stamp {
 }
 
 /*~ } ~*/
+//@ } // verus!
 
 /// The names of the times a record exposes.
 pub const STAMP_NAMES: [&str; 2] = ["created", "updated"];
@@ -117,7 +121,7 @@ impl Record {
     }
 
     /// The statuses this record type declares, if its status mark names a sum.
-    pub fn statuses(&self) -> Option<&BTreeMap<Name, Option<Type>>> {
+    pub fn statuses(&self) -> Option<&SortedMap<Name, Option<Type>>> {
         match &self.field(&self.status)?.ty {
             Type::Sum(variants) => Some(variants),
             Type::Bool

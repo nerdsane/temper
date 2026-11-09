@@ -4,7 +4,7 @@ import Checker.Rules.Common
 # Integer arithmetic
 
 Named after cvc5's: `arith_poly_norm`, `arith_poly_norm_rel`, `arith_sum_ub`, `arith_mult_pos`,
-`arith_mult_neg`, `int_tight_ub` and `int_tight_lb`. Only `Int` is here: no `Real`. `normalForm` is the
+`arith_mult_neg`, `arith_trichotomy`, `int_tight_ub` and `int_tight_lb`. Only `Int` is here: no `Real`. `normalForm` is the
 polynomial normal form `arith.rs` computes: a sum of monomials, each a coefficient and its atoms, where
 an atom is anything arithmetic does not look into.
 -/
@@ -570,5 +570,186 @@ theorem intTightLb_is_sound : Sound intTightLb := by
   open_rule intTightLb
   simp only [holds_gt, holds_ge, eval_int, Value.asInt_ofInt] at hp ⊢
   omega
+
+/-! ## Trichotomy -/
+
+/-- The relation a literal says does not hold of two terms: `(>= a b)` says `(< a b)` doesn't. -/
+def relationDenied : Term → Option (Head × Term × Term)
+  | .not (.eq a b) => some (.eq, a, b)
+  | .not (.lt a b) => some (.lt, a, b)
+  | .not (.gt a b) => some (.gt, a, b)
+  | .ge a b => some (.lt, a, b)
+  | .le a b => some (.gt, a, b)
+  | _ => none
+
+/-- The one of `=`, `<` and `>` that is neither of two others, given in that order. -/
+def thirdRelation : Head → Head → Option Head
+  | .eq, .lt => some .gt
+  | .eq, .gt => some .lt
+  | .lt, .gt => some .eq
+  | _, _ => none
+
+/-- This is cvc5's `arith_trichotomy` on integers: two literals denying two of `=`, `<` and `>` of the same
+terms, in that order, give the third. cvc5 writes them in either order, and the other is refused: taking both
+would take a proof with the two swapped, which the gate's mutants say is broken. -/
+def arithTrichotomy : RuleFn
+  | _, [f, g], _ =>
+      match relationDenied f, relationDenied g with
+      | some (r, a, b), some (s, c, d) =>
+          if a = c ∧ b = d then (thirdRelation r s).map fun t => .app t [a, b] else none
+      | _, _ => none
+  | _, _, _ => none
+
+section Trichotomy
+
+variable {sig : Signature} {m : Model sig} {env : Env m}
+
+theorem not_holds_of_relationDenied {f a b : Term} {r : Head} (h : relationDenied f = some (r, a, b))
+    (hf : Holds m env f) : ¬ Holds m env (.app r [a, b]) := by
+  unfold relationDenied at h
+  split at h <;> simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h
+  all_goals obtain ⟨rfl, rfl, rfl⟩ := h
+  · simpa using hf
+  · simpa using hf
+  · simpa using hf
+  · simp only [holds_ge] at hf; simp only [holds_lt]; omega
+  · simp only [holds_le] at hf; simp only [holds_gt]; omega
+
+theorem sortOf_compare_inv {h : Head} (hh : h = .lt ∨ h = .gt ∨ h = .ge ∨ h = .le) {a b : Term}
+    (hs : sortOf sig (.app h [a, b]) = some .bool) : sortOf sig a = some .int ∧ sortOf sig b = some .int := by
+  cases ha : sortOf sig a with
+  | none => rcases hh with rfl | rfl | rfl | rfl <;> simp [sortOf_app, sortsOf_cons, ha] at hs
+  | some s =>
+    cases hb : sortOf sig b with
+    | none => rcases hh with rfl | rfl | rfl | rfl <;> simp [sortOf_app, sortsOf_cons, sortsOf_nil, ha, hb] at hs
+    | some u =>
+      rcases hh with rfl | rfl | rfl | rfl <;>
+        (simp only [sortOf_app, sortsOf_cons, sortsOf_nil, ha, hb, Option.bind_some, Head.resultSort] at hs
+         split at hs <;> simp_all)
+
+theorem sortOf_not_inv {x : Term} (h : sortOf sig (.not x) = some .bool) : sortOf sig x = some .bool := by
+  cases hx : sortOf sig x with
+  | none => simp [sortOf_app, sortsOf_cons, hx] at h
+  | some t =>
+    simp only [sortOf_app, sortsOf_cons, sortsOf_nil, hx, Option.bind_some, Head.resultSort] at h
+    cases t <;> simp_all
+
+/-- A literal denying any but `=` is over integers. -/
+theorem sortOf_of_relationDenied {f a b : Term} {r : Head} (h : relationDenied f = some (r, a, b))
+    (hr : r ≠ .eq) (hs : sortOf sig f = some .bool) : sortOf sig a = some .int ∧ sortOf sig b = some .int := by
+  unfold relationDenied at h
+  split at h <;> simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h
+  all_goals obtain ⟨rfl, rfl, rfl⟩ := h
+  · exact (hr rfl).elim
+  all_goals first
+    | exact sortOf_compare_inv (by simp) hs
+    | exact sortOf_compare_inv (by simp) (sortOf_not_inv hs)
+
+theorem arithTrichotomy_is_sound : Sound arithTrichotomy := by
+  intro sig premises args c h hs hc m env hEnv hp
+  unfold arithTrichotomy at h
+  split at h
+  · rename_i f g
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hp hs
+    split at h
+    · rename_i r a b s c' d hf hg
+      split at h
+      · rename_i hsame
+        obtain ⟨rfl, rfl⟩ := hsame
+        simp only [Option.map_eq_some_iff] at h
+        obtain ⟨t, ht, rfl⟩ := h
+        have h1 := not_holds_of_relationDenied (m := m) (env := env) hf hp.1
+        have h2 := not_holds_of_relationDenied (m := m) (env := env) hg hp.2
+        have ints : sortOf sig a = some .int ∧ sortOf sig b = some .int := by
+          by_cases hr : r = .eq
+          · have hs' : s ≠ .eq := by
+              rintro rfl; subst hr; simp [thirdRelation] at ht
+            exact sortOf_of_relationDenied hg hs' hs.2
+          · exact sortOf_of_relationDenied hf hr hs.1
+        have heq : eval m a env = eval m b env ↔ (eval m a env).asInt = (eval m b env).asInt :=
+          ⟨fun he => by rw [he], fun he => by
+            rw [eval_int_of_sort m hEnv ints.1, eval_int_of_sort m hEnv ints.2, he]⟩
+        cases r <;> cases s <;> simp [thirdRelation] at ht <;> subst ht <;>
+          simp only [holds_eq, holds_lt, holds_gt, heq] at h1 h2 ⊢ <;> omega
+      · simp at h
+    · simp at h
+  · simp at h
+
+end Trichotomy
+
+/-- `c·x ≥ k` over integers, for a literal `c`, is `x ≥ n`, for the least `n` whose multiple by `c` reaches `k`, which
+says `c` is positive. cvc5's `arith-int-geq-tighten` says this through a real number, and this says it of integers alone. -/
+def intGeqScaled : RuleFn
+  | sig, _, [.eq (.ge (.mul [.int c, x]) (.int k)) (.ge x' (.int n))] =>
+      if x' = x ∧ k ≤ c * n ∧ c * (n - 1) < k ∧ sortOf sig x = some .int then
+        some (.eq (.ge (.mul [.int c, x]) (.int k)) (.ge x' (.int n)))
+      else none
+  | _, _, _ => none
+
+theorem intGeqScaled_is_sound : Sound intGeqScaled := by
+  intro sig premises args c h hs hc m env hEnv hp
+  unfold intGeqScaled at h
+  split at h
+  · rename_i cc x k x' n
+    split at h
+    · simp only [Option.some.injEq] at h; subst h
+      rename_i hcond
+      obtain ⟨rfl, hreach, hbelow, _⟩ := hcond
+      have hpos : 0 < cc := by
+        have hsplit := Int.mul_sub cc n 1
+        rw [Int.mul_one] at hsplit
+        omega
+      simp only [holds_eq, eval_ge, Value.bool.injEq, decide_eq_decide, productOf_two, eval_int, Value.asInt_ofInt]
+      generalize (eval m x' env).asInt = v
+      constructor
+      · intro hv
+        refine Int.not_lt.1 fun hlt => ?_
+        have hle : v ≤ n - 1 := by omega
+        have hmul := Int.mul_le_mul_of_nonneg_left hle (Int.le_of_lt hpos)
+        omega
+      · intro hv
+        have hmul := Int.mul_le_mul_of_nonneg_left hv (Int.le_of_lt hpos)
+        omega
+    · simp at h
+  · simp at h
+
+/-- `c·x = k` over integers is false, for a literal `c` and a `k` strictly between two multiples of `c` in a row, the
+lesser being `c·n` for the `n` a proof gives, which says `c` is positive. cvc5's `arith-int-eq-conflict` says this through a real number. -/
+def intEqScaled : RuleFn
+  | sig, _, [.eq (.eq (.mul [.int c, x]) (.int k)) (.bool false), .int n] =>
+      if c * n < k ∧ k < c * (n + 1) ∧ sortOf sig x = some .int then
+        some (.eq (.eq (.mul [.int c, x]) (.int k)) (.bool false))
+      else none
+  | _, _, _ => none
+
+theorem intEqScaled_is_sound : Sound intEqScaled := by
+  intro sig premises args c h hs hc m env hEnv hp
+  unfold intEqScaled at h
+  split at h
+  · rename_i cc x k n
+    split at h
+    · simp only [Option.some.injEq] at h; subst h
+      rename_i hcond
+      obtain ⟨hlow, hhigh, _⟩ := hcond
+      have hpos : 0 < cc := by
+        have hsplit := Int.mul_add cc n 1
+        rw [Int.mul_one] at hsplit
+        omega
+      simp only [holds_eq, eval_eq, eval_bool, eval_int]
+      congr 1
+      simp only [decide_eq_false_iff_not]
+      intro hv
+      have hprod := productOf_two (m := m) (env := env) (.int cc) x
+      rw [hv] at hprod
+      simp only [eval_int, Value.asInt_ofInt] at hprod
+      generalize (eval m x env).asInt = v at hprod
+      by_cases hle : v ≤ n
+      · have hmul := Int.mul_le_mul_of_nonneg_left hle (Int.le_of_lt hpos)
+        omega
+      · have hge : n + 1 ≤ v := by omega
+        have hmul := Int.mul_le_mul_of_nonneg_left hge (Int.le_of_lt hpos)
+        omega
+    · simp at h
+  · simp at h
 
 end Checker

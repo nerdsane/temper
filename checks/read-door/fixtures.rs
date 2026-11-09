@@ -29,6 +29,7 @@ use temper_ir::values::{Name, OpaqueId, Type, Value};
 use temper_kernel::commit::{MachineFrom, MoveMachine, MoveReply, MoveRequest, MoveTable, RefusedFor, Serving};
 use temper_kernel::outcome::{CallEnded, FailureCode, ReadOutcome, ReadRequest, read_outcome};
 use temper_kernel::policy::{Authority, HeldGrant, PolicyDoor};
+use temper_kernel::scope::mint_running;
 use temper_kernel::{ActorMachine, MachineError, MakesMachine, Row, Txn};
 use temper_policy::{CedarDoor, machine_for};
 use temper_step::TransitionTable;
@@ -51,6 +52,8 @@ const THE_PRICE: &str = "line-price-canary";
 const CLERKS: &str = "clerks";
 const AUDITORS: &str = "auditors";
 const ACTOR: &str = "order-1";
+/// What the runtime would hold that actor under, in a scope a machine can mint a handle from.
+const AN_ACTORS_NAME: &str = "t00000000000000000000000000000001-a00000000000000000000000000000001-order-1";
 /// The part that makes the line's id, and what the kernel's one way of making a child's id makes of it.
 const THE_LINE: &str = "a";
 const THE_LINES_ID: &str = "7:order-1a";
@@ -68,7 +71,7 @@ fn id(text: &str) -> OpaqueId {
 }
 
 fn text(value: &str) -> Expr {
-    Expr::Literal(Value::Text(value.to_owned()))
+    Expr::Literal(Value::Text(value.to_owned().into()))
 }
 
 fn field(called: &str, ty: Type) -> Field {
@@ -88,13 +91,13 @@ fn field(called: &str, ty: Type) -> Field {
 
 fn record_type(called: &str, parent: Option<&str>, more: Vec<Field>) -> Record {
     let live: BTreeMap<Name, Option<Type>> = [(name(LIVE), None)].into();
-    let mut fields = vec![field(STATUS, Type::Sum(live))];
+    let mut fields = vec![field(STATUS, Type::Sum(live.into()))];
     fields.extend(more);
     Record {
         name: name(called),
         fields,
         status: name(STATUS),
-        status_sentences: BTreeMap::new(),
+        status_sentences: BTreeMap::new().into(),
         superstates: vec![],
         alternate_ids: vec![],
         parent: parent.map(name),
@@ -156,7 +159,7 @@ fn the_lines_price_is_cheap() -> Require {
     };
     Require {
         condition: Expr::Binary(BinaryOp::Equal, Box::new(price), Box::new(text("cheap"))),
-        sentence: Sentence(CHEAP_ONLY.to_owned()),
+        sentence: Sentence(CHEAP_ONLY.to_owned().into()),
     }
 }
 
@@ -427,9 +430,17 @@ fn run_reads(broken: &mut Vec<String>) -> Result<(), MachineError> {
     if !refused(&strangers) {
         broken.push(format!("someone with no statement heard {strangers:?}"));
     }
-    let absent = world.read(ORDER, "no-such-order", "ann")?;
+    // A clerk's statement reads nothing of the record, so a clerk hears that it isn't there. The owner's reads who owns
+    // it, and nothing owns what isn't there, so of that she is refused, as a stranger is (Sesh, decision 99).
+    let absent = world.read(ORDER, "no-such-order", "clerk")?;
     if !matches!(absent, ReadOutcome::Absent { .. }) {
         broken.push(format!("a read of no record heard {absent:?}"));
+    }
+    for who in ["ann", "stranger"] {
+        let of_nothing = world.read(ORDER, "no-such-order", who)?;
+        if !refused(&of_nothing) {
+            broken.push(format!("{who} may read no such record, and heard {of_nothing:?}"));
+        }
     }
     world.made(GIVE, "ann", owner_input("stranger"))?;
     let now_owner = world.read(ORDER, ACTOR, "stranger")?;
@@ -445,7 +456,9 @@ fn run_reads(broken: &mut Vec<String>) -> Result<(), MachineError> {
 
 /// A machine made the way a node makes one is under its table's door.
 fn run_served(broken: &mut Vec<String>) -> Result<(), MachineError> {
-    let mut world = World::of(MachineFrom::<Served>::machine());
+    let mut machine = MachineFrom::<Served>::machine();
+    machine.runs_in(mint_running(AN_ACTORS_NAME))?;
+    let mut world = World::of(machine);
     world.made(OPEN, "ann", owner_input("ann"))?;
     let clerks = world.read(ORDER, ACTOR, "clerk")?;
     if fields_of(&clerks) != Some(vec![TITLE.to_owned()]) {

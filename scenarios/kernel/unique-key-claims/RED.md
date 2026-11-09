@@ -1,0 +1,62 @@
+# Red
+
+Records are created only by their initial action, and a registry actor keeps each unique value to one record (S-COMMIT-04), on the real machine through the simulator. Each scenario ran at the commit below, through `ws-run`, on a build workspace. There the machine commits a move that gives a value as any other, and the signatures in `crates/temper-kernel/src/claims.rs` exist with their bodies unfinished, each saying so. Each failed on its own assertion on four seeds of four, with main merged in and S-COMMIT-03 on it, and `each_value_stays_with_one_record_under_faults` under the seed's faults.
+
+scenario=only_an_initial_action_makes_a_record seed=1 commit=615d9063e38a742d1afd3151ab9c62e9f52676a6 assertion=transition 52: a create with no id drew none
+scenario=two_creates_of_one_value_make_one_record seed=1 commit=615d9063e38a742d1afd3151ab9c62e9f52676a6 assertion=transition 108: two creates of one value must be one commit and one typed conflict naming left0: they ended [Some(Applied { position: 0 }), Some(Applied { position: 0 })]
+scenario=a_grant_for_one_value_is_not_taken_for_another seed=1 commit=615d9063e38a742d1afd3151ab9c62e9f52676a6 assertion=transition 80: a create gives a value of a unique key, and must name its claims before anything else: it answered Some(Ok(Applied { position: 0 }))
+scenario=only_the_attempt_that_asked_takes_a_taken_answer seed=1 commit=615d9063e38a742d1afd3151ab9c62e9f52676a6 assertion=transition 80: a create gives a value of a unique key, and must name its claims before anything else: it answered Some(Ok(Applied { position: 0 }))
+scenario=a_claim_is_released_only_once_its_move_cannot_commit seed=1 commit=615d9063e38a742d1afd3151ab9c62e9f52676a6 assertion=transition 80: a create gives a value of a unique key, and must name its claims before anything else: it answered Some(Ok(Applied { position: 0 }))
+scenario=a_value_given_up_is_released_after_its_move seed=1 commit=615d9063e38a742d1afd3151ab9c62e9f52676a6 assertion=transition 122: a rename onto a value holder holds answered Applied { position: 1 }
+scenario=a_move_whose_position_moved_runs_again seed=1 commit=615d9063e38a742d1afd3151ab9c62e9f52676a6 assertion=transition 94: a rename gives a value of a unique key, and must name its claims before anything else: it answered Some(Ok(Applied { position: 1 }))
+scenario=each_value_stays_with_one_record_under_faults seed=1 commit=615d9063e38a742d1afd3151ab9c62e9f52676a6 assertion=transition 168: acct1 at 0: Register gave acct1 a new email and carries no claim on it
+
+The builder found two of these could not pass on any correct machine, so both were fixed at the last commit before the machine and took a new red there, below, through `ws-run`. Each failed on its own assertion on four seeds of four. The other six did not change, nor did `accounts.rs`.
+
+- `only_an_initial_action_makes_a_record` asked the registry's log to be empty after its own first create had claimed a value. It now asks that the moves that could not commit added nothing to that log.
+- `each_value_stays_with_one_record_under_faults` runs without a full disk, as the timers' and the messages' scenarios do and for their reason: a due timer on a full disk spends no retry and runs again with no time passing, so a drive through it never ends, and a claim's wake-up is a due timer. It also read each actor once from node 1, which may be stopped, and then judged an actor no node had loaded as an empty log. It now asks from one node a round, up to eight rounds, with what stopped replaced between rounds, until every actor and the registry have answered in one round, and judges the logs only then.
+
+scenario=only_an_initial_action_makes_a_record seed=1 commit=0130875c29b6c95703ee34db8b46e0dc8abd9978 assertion=transition 52: a create with no id drew none
+scenario=each_value_stays_with_one_record_under_faults seed=1 commit=0130875c29b6c95703ee34db8b46e0dc8abd9978 assertion=transition 168: acct1 at 0: Register gave acct1 a new email and carries no claim on it
+
+The builder found the machine held a move only to an actor named by its record's id, and the door names an actor `<Set>-<id>` (`crates/temper-api/src/route.rs`), so a move that claims failed there and no scenario ran it. `a_value_is_claimed_under_the_name_the_door_gives_its_actor` runs the same claims under the door's names, and at the commit below it fails on its own assertion on four seeds of four, through `ws-run`.
+
+scenario=a_value_is_claimed_under_the_name_the_door_gives_its_actor seed=1 commit=18bdfa73b7f3335cda09aae7e299d81c619085f2 assertion=transition 179: two creates of one value, and neither committed: [Some(Refused { reason: KeyHeld { key: Name("email"), by: None } }), None]
+
+## What the builder fills in
+
+`crates/temper-kernel/src/claims.rs` is the contract these run against. A bare `MoveRequest` is how a task asks the actor: it answers `RefusedFor::NeedsClaims` with the claims, its epoch and its position, writing nothing, or refuses, or, for a move that gives no value, commits. `ClaimRequest` and `ClaimAnswer` go to the holder actor, and `GrantedMove` back to the actor. `MoveMachine::handle` sends them to `decide_claim` and `commit_with_grants`, and the one machine serves the registry actor as it does a record's. `ClaimedMove` is the task as a pure step, whose bytes a scenario carries as a node's shell would. `TaskStep::Ask`'s `after_ms` is how it waits for its own earlier claim to settle. `claims_in` says what a commit holds of claims, which is all the scenarios read of them, so how a commit stores them is the builder's.
+
+`only_an_initial_action_makes_a_record` red's on the digest, since an action on an absent id is already not found on this machine. It holds that part anyway, for the plant that puts get-or-create back.
+
+`a_value_given_up_is_released_after_its_move` needs the release message delivered (S-WORK-05), which main does not do yet.
+
+## What no scenario here holds
+
+Each waits on something not on the machine's path, and goes in `docs/NOT-WIRED.md` with the build:
+
+- The conflict names the holder "when the caller may read it". The task asks the holder under the caller's read door, and every caller of this app may read, so withholding the name is untested.
+- A value sealed under an erased user's key no longer counts as held (S-LOG-08). Here only: a registry actor's rows and every actor's name hold no personal value in the clear.
+- A value stays held for good if its release message ends unknown unapplied, which takes a message's whole bound.
+- Each attempt of a re-run move is authorized afresh, by the one `decide`, and this app runs under no policy door.
+- The typed conflict for an id stays `RecordExists` and `ChildExists`, as the scenarios of other units already match them. `RecordExists` names no record, since the caller gave the id, and `ChildExists` names the type.
+- The logs after the faults, on a seed where no round of eight has every actor answer. On the machine that is 18 of seeds 0 to 999: 41, 95, 187, 240, 274, 336, 594, 631, 639, 668, 717, 735, 824, 832, 870, 927, 928 and 996. There an actor with a log, the registry or an account, goes on answering `NeverRan(BudgetUsed)` or `NeverRan(Refused(ShuttingDown))` with every fault over, and why is not known yet. Those seeds judge the logs only at the look that did read them, if any.
+
+## A value given up, by the kernel's own follow-on
+
+The kernel gave up a value by a message of its own, with the slot under an input key it made and matched by name. `Planned::GiveUp` is at the commit below with nothing making it yet, so a commit that gives up a value still holds that message. This ran on a build workspace, through `ws-run`.
+
+scenario=a_value_given_up_goes_by_the_kernels_own_follow_on seed=0 commit=98a2ae7195a727d52ce58695182eae2e085d9272 assertion=transition 199: the commit at 1 gave up one value and holds [Message { action: Name("kernel_commit"), to: Id { record: Name("Account"), id: OpaqueId(registry-Account-email) }, input: {Name("slot"): Text(8a1b078c061dc4d9acf67a6c42938524f6770e25208ccf1b7e0a3f76e6bb07cf)}, paths: OutcomePaths { applied: None, failed: None, unknown: None, refused: None } }]
+
+The scenario as it now stands draws the seed's faults once the give-up is in its commit. So it took a new red: at the commit below the kernel leaves a message of no kind of its own in the give-up's place. The commit after this line puts the give-up back byte for byte.
+
+scenario=a_value_given_up_goes_by_the_kernels_own_follow_on seed=0 commit=784d2306d2b83d06855364f865d8f8e96003ce36 assertion=transition 199: the commit at 1 gave up one value and holds [Message { action: Name("Account"), to: Id { record: Name("Account"), id: OpaqueId(registry-Account-email, 22) }, input: {}, paths: OutcomePaths { applied: None, failed: None, unknown: None, refused: None } }]
+
+The scenario then brought both logs back with a read once the faults end, since a log no node has loaded has none to read. So it took a new red, the same way, at the commit below. The commit after this line puts the give-up back byte for byte.
+
+scenario=a_value_given_up_goes_by_the_kernels_own_follow_on seed=0 commit=19051e5b88bd18ecc37526f907666f0e92a085d0 assertion=transition 199: the commit at 1 gave up one value and holds [Message { action: Name("Account"), to: Id { record: Name("Account"), id: OpaqueId(registry-Account-email, 22) }, input: {}, paths: OutcomePaths { applied: None, failed: None, unknown: None, refused: None } }]
+
+`a_first_create_through_the_door_claims_its_value_once` came from using Temper as a user (`docs/used-as-a-user/user-big-app.md`, finding 65): on a real `temper-serve` every first move on a unique key answered 503 `DispatchTransient`. These scenarios send each ask to its actor, and a real node's route sends each through the door, so this one sends every ask of its task through `Sim::call`. It ran on the code as main had it, through `ws-run`, and failed on both seeds of two. The commit after it is the fix in `told_on_nothing`, where it passed on both. The same two seeds, at the commit below.
+
+scenario=a_first_create_through_the_door_claims_its_value_once seed=0 commit=b5f76e7c7425adea196ffae8126520d087254364 assertion=transition 433: a create with nobody else asking abandoned claims of its own: [Abandoned { claim: ClaimId("cc71b9d81b989edd6c7c2489b547e16a81b64c2d61eeccc3a2c23767e5c6d30d") }], after 7 asks
+scenario=a_first_create_through_the_door_claims_its_value_once seed=1 commit=b5f76e7c7425adea196ffae8126520d087254364 assertion=transition 433: a create with nobody else asking abandoned claims of its own: [Abandoned { claim: ClaimId("cc71b9d81b989edd6c7c2489b547e16a81b64c2d61eeccc3a2c23767e5c6d30d") }], after 7 asks

@@ -61,6 +61,7 @@ inductive Rule where
   | cnfIteNeg3
   | refl
   | trueIntro
+  | iteNegBranch
   | trueElim
   | falseIntro
   | falseElim
@@ -82,6 +83,8 @@ inductive Rule where
   | boolImpliesDeMorgan
   | boolOrAndDistrib
   | boolImpliesOrDistrib
+  | boolOrTaut
+  | boolOrTaut2
   | boolXorRefl
   | boolXorNrefl
   | boolXorFalse
@@ -132,6 +135,7 @@ inductive Rule where
   | arraysReadOverWrite1
   | resolution
   | chainMResolution
+  | chainResolution
   | factoring
   | reordering
   | andElim
@@ -150,14 +154,18 @@ inductive Rule where
   | distinctElim
   | distinctValues
   | aciNorm
+  | absorb
   | evaluate
   | arithSumUb
   | arithMultPos
   | arithMultNeg
   | arithPolyNorm
   | arithPolyNormRel
+  | arithTrichotomy
   | intTightUb
   | intTightLb
+  | intGeqScaled
+  | intEqScaled
   | instantiate
   | skolemize
   | skolemIntro
@@ -166,6 +174,7 @@ inductive Rule where
   | quantVarElimEq
   | quantMiniscopeAnd
   | quantUnusedVars
+  | quantMergePrenex
   | dtSplit
   | dtInst
   | dtCollapseSelector
@@ -217,6 +226,7 @@ def conclude : Rule → RuleFn
   | .cnfIteNeg3 => Rows.cnfIteNeg3.apply
   | .refl => Rows.refl.apply
   | .trueIntro => Rows.trueIntro.apply
+  | .iteNegBranch => Rows.iteNegBranch.apply
   | .trueElim => Rows.trueElim.apply
   | .falseIntro => Rows.falseIntro.apply
   | .falseElim => Rows.falseElim.apply
@@ -238,6 +248,8 @@ def conclude : Rule → RuleFn
   | .boolImpliesDeMorgan => Rows.boolImpliesDeMorgan.apply
   | .boolOrAndDistrib => Checker.boolOrAndDistrib
   | .boolImpliesOrDistrib => Checker.boolImpliesOrDistrib
+  | .boolOrTaut => Checker.boolOrTaut
+  | .boolOrTaut2 => Checker.boolOrTaut2
   | .boolXorRefl => Rows.boolXorRefl.apply
   | .boolXorNrefl => Rows.boolXorNrefl.apply
   | .boolXorFalse => Rows.boolXorFalse.apply
@@ -288,6 +300,7 @@ def conclude : Rule → RuleFn
   | .arraysReadOverWrite1 => Rows.arraysReadOverWrite1.apply
   | .resolution => Checker.resolution
   | .chainMResolution => Checker.chainMResolution
+  | .chainResolution => Checker.chainResolution
   | .factoring => Checker.factoring
   | .reordering => Checker.reordering
   | .andElim => Checker.andElim
@@ -306,14 +319,18 @@ def conclude : Rule → RuleFn
   | .distinctElim => Checker.distinctElim
   | .distinctValues => Checker.distinctValues
   | .aciNorm => Checker.aciNorm
+  | .absorb => Checker.absorb
   | .evaluate => Checker.evaluate
   | .arithSumUb => Checker.arithSumUb
   | .arithMultPos => Checker.arithMultPos
   | .arithMultNeg => Checker.arithMultNeg
   | .arithPolyNorm => Checker.arithPolyNorm
   | .arithPolyNormRel => Checker.arithPolyNormRel
+  | .arithTrichotomy => Checker.arithTrichotomy
   | .intTightUb => Checker.intTightUb
   | .intTightLb => Checker.intTightLb
+  | .intGeqScaled => Checker.intGeqScaled
+  | .intEqScaled => Checker.intEqScaled
   | .instantiate => Checker.instantiate
   | .skolemize => Checker.skolemize
   | .skolemIntro => Checker.skolemIntro
@@ -322,6 +339,7 @@ def conclude : Rule → RuleFn
   | .quantVarElimEq => Checker.quantVarElimEq
   | .quantMiniscopeAnd => Checker.quantMiniscopeAnd
   | .quantUnusedVars => Checker.quantUnusedVars
+  | .quantMergePrenex => Checker.quantMergePrenex
   | .dtSplit => Checker.dtSplit
   | .dtInst => Checker.dtInst
   | .dtCollapseSelector => Checker.dtCollapseSelector
@@ -370,6 +388,7 @@ def name : Rule → String
   | .cnfIteNeg3 => "cnf_ite_neg3"
   | .refl => "refl"
   | .trueIntro => "true_intro"
+  | .iteNegBranch => "ite-neg-branch"
   | .trueElim => "true_elim"
   | .falseIntro => "false_intro"
   | .falseElim => "false_elim"
@@ -391,6 +410,8 @@ def name : Rule → String
   | .boolImpliesDeMorgan => "bool-implies-de-morgan"
   | .boolOrAndDistrib => "bool-or-and-distrib"
   | .boolImpliesOrDistrib => "bool-implies-or-distrib"
+  | .boolOrTaut => "bool-or-taut"
+  | .boolOrTaut2 => "bool-or-taut2"
   | .boolXorRefl => "bool-xor-refl"
   | .boolXorNrefl => "bool-xor-nrefl"
   | .boolXorFalse => "bool-xor-false"
@@ -441,6 +462,7 @@ def name : Rule → String
   | .arraysReadOverWrite1 => "arrays_read_over_write_1"
   | .resolution => "resolution"
   | .chainMResolution => "chain_m_resolution"
+  | .chainResolution => "chain_resolution"
   | .factoring => "factoring"
   | .reordering => "reordering"
   | .andElim => "and_elim"
@@ -459,14 +481,18 @@ def name : Rule → String
   | .distinctElim => "distinct-elim"
   | .distinctValues => "distinct_values"
   | .aciNorm => "aci_norm"
+  | .absorb => "absorb"
   | .evaluate => "evaluate"
   | .arithSumUb => "arith_sum_ub"
   | .arithMultPos => "arith_mult_pos"
   | .arithMultNeg => "arith_mult_neg"
   | .arithPolyNorm => "arith_poly_norm"
   | .arithPolyNormRel => "arith_poly_norm_rel"
+  | .arithTrichotomy => "arith_trichotomy"
   | .intTightUb => "int_tight_ub"
   | .intTightLb => "int_tight_lb"
+  | .intGeqScaled => "int_geq_scaled"
+  | .intEqScaled => "int_eq_scaled"
   | .instantiate => "instantiate"
   | .skolemize => "skolemize"
   | .skolemIntro => "skolem_intro"
@@ -475,6 +501,7 @@ def name : Rule → String
   | .quantVarElimEq => "quant-var-elim-eq"
   | .quantMiniscopeAnd => "quant-miniscope-and"
   | .quantUnusedVars => "quant-unused-vars"
+  | .quantMergePrenex => "quant-merge-prenex"
   | .dtSplit => "dt_split"
   | .dtInst => "dt-inst"
   | .dtCollapseSelector => "dt-collapse-selector"
@@ -525,6 +552,7 @@ theorem every_rule_is_sound : ∀ r : Rule, Sound r.conclude
   | .cnfIteNeg3 => Row.apply_is_sound Rows.cnfIteNeg3_valid
   | .refl => Row.apply_is_sound Rows.refl_valid
   | .trueIntro => Row.apply_is_sound Rows.trueIntro_valid
+  | .iteNegBranch => Row.apply_is_sound Rows.iteNegBranch_valid
   | .trueElim => Row.apply_is_sound Rows.trueElim_valid
   | .falseIntro => Row.apply_is_sound Rows.falseIntro_valid
   | .falseElim => Row.apply_is_sound Rows.falseElim_valid
@@ -546,6 +574,8 @@ theorem every_rule_is_sound : ∀ r : Rule, Sound r.conclude
   | .boolImpliesDeMorgan => Row.apply_is_sound Rows.boolImpliesDeMorgan_valid
   | .boolOrAndDistrib => boolOrAndDistrib_is_sound
   | .boolImpliesOrDistrib => boolImpliesOrDistrib_is_sound
+  | .boolOrTaut => boolOrTaut_is_sound
+  | .boolOrTaut2 => boolOrTaut2_is_sound
   | .boolXorRefl => Row.apply_is_sound Rows.boolXorRefl_valid
   | .boolXorNrefl => Row.apply_is_sound Rows.boolXorNrefl_valid
   | .boolXorFalse => Row.apply_is_sound Rows.boolXorFalse_valid
@@ -596,6 +626,7 @@ theorem every_rule_is_sound : ∀ r : Rule, Sound r.conclude
   | .arraysReadOverWrite1 => Row.apply_is_sound Rows.arraysReadOverWrite1_valid
   | .resolution => resolution_is_sound
   | .chainMResolution => chainMResolution_is_sound
+  | .chainResolution => chainResolution_is_sound
   | .factoring => factoring_is_sound
   | .reordering => reordering_is_sound
   | .andElim => andElim_is_sound
@@ -614,14 +645,18 @@ theorem every_rule_is_sound : ∀ r : Rule, Sound r.conclude
   | .distinctElim => distinctElim_is_sound
   | .distinctValues => distinctValues_is_sound
   | .aciNorm => aciNorm_is_sound
+  | .absorb => absorb_is_sound
   | .evaluate => evaluate_is_sound
   | .arithSumUb => arithSumUb_is_sound
   | .arithMultPos => arithMultPos_is_sound
   | .arithMultNeg => arithMultNeg_is_sound
   | .arithPolyNorm => arithPolyNorm_is_sound
   | .arithPolyNormRel => arithPolyNormRel_is_sound
+  | .arithTrichotomy => arithTrichotomy_is_sound
   | .intTightUb => intTightUb_is_sound
   | .intTightLb => intTightLb_is_sound
+  | .intGeqScaled => intGeqScaled_is_sound
+  | .intEqScaled => intEqScaled_is_sound
   | .instantiate => instantiate_is_sound
   | .skolemize => skolemize_is_sound
   | .skolemIntro => skolemIntro_is_sound
@@ -630,6 +665,7 @@ theorem every_rule_is_sound : ∀ r : Rule, Sound r.conclude
   | .quantVarElimEq => quantVarElimEq_is_sound
   | .quantMiniscopeAnd => quantMiniscopeAnd_is_sound
   | .quantUnusedVars => quantUnusedVars_is_sound
+  | .quantMergePrenex => quantMergePrenex_is_sound
   | .dtSplit => dtSplit_is_sound
   | .dtInst => dtInst_is_sound
   | .dtCollapseSelector => dtCollapseSelector_is_sound

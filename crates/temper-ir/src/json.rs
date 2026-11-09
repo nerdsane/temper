@@ -23,6 +23,13 @@
 //! `InputSchema::check_request` says, and an object's keys are its own to close. A blob's hash and size
 //! and a principal are what only the kernel gives (S-IR-06), so they leave and never enter.
 //!
+//! An input key of the library's optional type also takes, on the way in, a bare value of what it holds, as `Some`,
+//! since its type says which it is (S-IR-06's default, [`as_its_type`]). The table's forms read first, but for an option
+//! of text, where a bare string is always that text, `"None"` included, so a person who types None doesn't lose it. Its
+//! `None` comes only by leaving the key out, since the table's one other form of it is that string. That is an input
+//! key's rule alone: what nests in a record or a list and an option of an option take only the table's form, a bare
+//! value of another type is refused, and an answer always writes the table's form.
+//!
 //! A field that must keep a text form declares it (`DoorMark::KeepsTextForm`), and then its number is a
 //! string of decimal digits, both ways. [`json_from_text`] is the one reader of JSON's own text, which takes the
 //! numbers' digits through `Int::from_decimal`, and it holds no writer of it, which is the API's.
@@ -35,9 +42,12 @@ use alloc::vec::Vec;
 use crate::errors::{InputError, LimitReached};
 use crate::hash::hex_of;
 use crate::kinds::App;
+use crate::kinds::action::Action;
 use crate::kinds::principal::{CallerKind, Principal};
 use crate::kinds::record::Field;
 use crate::limits::{Bytes, DepthLeft, RECURSION};
+use crate::schema::InputKey;
+use crate::sorted::{SortedMap, SortedSet};
 use crate::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 
 /// One JSON value. An object is a list, since a body can repeat a key and that is for the table to refuse.
@@ -109,7 +119,7 @@ pub fn to_json(value: &Value, depth: DepthLeft) -> Result<Json, LimitReached> {
     Ok(match value {
         Value::Bool(held) => Json::Bool(*held),
         Value::Int(number) | Value::Milliseconds(number) | Value::Time(Time(number)) => Json::Number(number.clone()),
-        Value::Text(text) => Json::Text(text.clone()),
+        Value::Text(text) => Json::Text(text.as_str().to_string()),
         Value::Blob(blob) => blob_form(blob),
         Value::Record(fields) => {
             let mut made = Vec::new();
@@ -185,7 +195,7 @@ fn milliseconds(number: Int) -> Result<Value, JsonRefusal> {
     Ok(Value::Milliseconds(number))
 }
 
-fn record_from(fields: &BTreeMap<Name, Type>, json: &Json, depth: DepthLeft) -> Result<Value, JsonRefusal> {
+fn record_from(fields: &SortedMap<Name, Type>, json: &Json, depth: DepthLeft) -> Result<Value, JsonRefusal> {
     let below = depth.deeper().map_err(JsonRefusal::Limit)?;
     let Json::Object(given) = json else {
         return Err(JsonRefusal::NotOfItsType);
@@ -203,10 +213,10 @@ fn record_from(fields: &BTreeMap<Name, Type>, json: &Json, depth: DepthLeft) -> 
     if let Some(name) = fields.keys().find(|name| !made.contains_key(*name)) {
         return Err(JsonRefusal::MissingKey(name.clone()));
     }
-    Ok(Value::Record(made))
+    Ok(Value::Record(SortedMap::of_within(made, &below)))
 }
 
-fn sum_from(variants: &BTreeMap<Name, Option<Type>>, json: &Json, depth: DepthLeft) -> Result<Value, JsonRefusal> {
+fn sum_from(variants: &SortedMap<Name, Option<Type>>, json: &Json, depth: DepthLeft) -> Result<Value, JsonRefusal> {
     let below = depth.deeper().map_err(JsonRefusal::Limit)?;
     let (key, payload) = match json {
         Json::Text(text) => (text, None),
@@ -245,7 +255,7 @@ fn map_from(key_type: &Type, value_type: &Type, json: &Json, depth: DepthLeft) -
             return Err(JsonRefusal::Repeated);
         }
     }
-    Ok(Value::Map(made))
+    Ok(Value::Map(SortedMap::of_within(made, &below)))
 }
 
 /// The value of this type a JSON form is, by the table, or why it is none.
@@ -259,7 +269,7 @@ pub fn from_json(json: &Json, expected: &Type, depth: DepthLeft) -> Result<Value
             }
         },
         Type::Int => Value::Int(number_of(json)?.clone()),
-        Type::Text => Value::Text(text_of(json)?.to_string()),
+        Type::Text => Value::Text(text_of(json)?.into()),
         Type::Time => Value::Time(Time(number_of(json)?.clone())),
         Type::Milliseconds => milliseconds(number_of(json)?.clone())?,
         Type::Blob | Type::Principal => return Err(JsonRefusal::OnlyTheKernelGives),
@@ -278,7 +288,7 @@ pub fn from_json(json: &Json, expected: &Type, depth: DepthLeft) -> Result<Value
                     return Err(JsonRefusal::Repeated);
                 }
             }
-            Value::Set(made)
+            Value::Set(SortedSet::of_within(made, &below))
         }
         Type::Map(key, value) => map_from(key, value, json, below.child())?,
         Type::Sum(variants) => sum_from(variants, json, below.child())?,
@@ -292,6 +302,70 @@ pub fn from_json(json: &Json, expected: &Type, depth: DepthLeft) -> Result<Value
         },
         Type::User => Value::User(opaque_id(json)?),
     })
+}
+
+/// The `Some` of the library's optional type and what it holds, unless that is optional too, whose forms only the table's
+/// can tell apart.
+fn some_of_an_option(ty: &Type) -> Option<(&Name, &Type)> {
+    ty.left_out_value()?;
+    let Type::Sum(variants) = ty else {
+        return None;
+    };
+    let (some, held) = variants.iter().find(|(name, _)| name.as_str() == "Some")?;
+    let held = held.as_ref()?;
+    held.left_out_value().is_none().then_some((some, held))
+}
+
+/// What a request's value is once its key's type reads it (S-READ-03), for a route that holds no table and hands on
+/// each JSON form as it came: a text as a status, an id or a person, or if this key is optional and the table's forms
+/// don't read it, a bare value of what it holds, as `Some`, and in an option of text a bare string is that text before
+/// anything else it could spell (S-IR-06). It is the value it looks at there and not its form, since a `None` the kernel
+/// already holds writes as that string. A value that is no form of this type comes back as it was, for the action's
+/// schema to refuse, naming the key, as it does any other.
+pub fn as_its_type(value: Value, expected: &Type) -> Value {
+    if matches!(value, Value::Text(_))
+        && let Some((some, Type::Text)) = some_of_an_option(expected)
+    {
+        return Value::Sum {
+            variant: some.clone(),
+            payload: Some(alloc::boxed::Box::new(value)),
+        };
+    }
+    let Ok(form) = to_json(&value, DepthLeft::of(RECURSION)) else {
+        return value;
+    };
+    if let Ok(read) = from_json(&form, expected, DepthLeft::of(RECURSION)) {
+        return read;
+    }
+    let bare = some_of_an_option(expected).and_then(|(some, held)| {
+        let payload = from_json(&form, held, DepthLeft::of(RECURSION)).ok()?;
+        Some(Value::Sum {
+            variant: some.clone(),
+            payload: Some(alloc::boxed::Box::new(payload)),
+        })
+    });
+    bare.unwrap_or(value)
+}
+
+/// The field of its action's record that this key sets and that keeps a text form, if it names one of that type.
+pub fn field_keeping_text<'a>(app: &'a App, action: &Action, key: &InputKey) -> Option<&'a Field> {
+    app.record(&action.record)?
+        .fields
+        .iter()
+        .find(|field| field.name == key.name && field.ty == key.ty)
+        .filter(|field| app.keeps_text_form(&action.record, &field.name))
+}
+
+/// What a request's value of this key is once its action reads it (S-IR-06): [`as_its_type`], or if it sets a field that
+/// keeps a text form, by that field's rule, so a form a read gives can be sent back as it is.
+pub fn key_as_its_type(app: &App, action: &Action, key: &InputKey, value: Value) -> Value {
+    let Some(field) = field_keeping_text(app, action, key) else {
+        return as_its_type(value, &key.ty);
+    };
+    let read = to_json(&value, DepthLeft::of(RECURSION))
+        .ok()
+        .and_then(|form| field_from_json(app, &action.record, field, &form).ok());
+    read.unwrap_or(value)
 }
 
 /// A field's JSON form: the table's, or for a field that keeps a text form, its number's digits.
@@ -353,7 +427,7 @@ pub fn field_from_json(app: &App, record: &Name, field: &Field, json: &Json) -> 
 pub fn json_from_text(text: &[u8], depth: DepthLeft) -> Result<Json, JsonRefusal> {
     let text = core::str::from_utf8(text).map_err(|_| JsonRefusal::NotOfItsType)?;
     let mut reader = TextReader { text, at: 0 };
-    let json = reader.value(depth)?;
+    let json = reader.next_json(depth)?;
     reader.spaces();
     if reader.at == text.len() {
         Ok(json)
@@ -376,18 +450,18 @@ impl TextReader<'_> {
         self.text.as_bytes().get(self.at).copied()
     }
 
-    fn step(&mut self) {
+    fn advance(&mut self) {
         self.at = self.at.saturating_add(1);
     }
 
     fn spaces(&mut self) {
         while matches!(self.next_byte(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-            self.step();
+            self.advance();
         }
     }
 
     /// Goes past this word, if it comes next.
-    fn word(&mut self, word: &str, value: Json) -> Result<Json, JsonRefusal> {
+    fn past_word(&mut self, word: &str, value: Json) -> Result<Json, JsonRefusal> {
         let rest = self.text.get(self.at..).unwrap_or_default();
         if !rest.starts_with(word) {
             return Err(JsonRefusal::NotOfItsType);
@@ -396,60 +470,60 @@ impl TextReader<'_> {
         Ok(value)
     }
 
-    fn expect(&mut self, byte: u8) -> Result<(), JsonRefusal> {
+    fn past(&mut self, byte: u8) -> Result<(), JsonRefusal> {
         if self.next_byte() != Some(byte) {
             return Err(JsonRefusal::NotOfItsType);
         }
-        self.step();
+        self.advance();
         Ok(())
     }
 
-    fn value(&mut self, depth: DepthLeft) -> Result<Json, JsonRefusal> {
+    fn next_json(&mut self, depth: DepthLeft) -> Result<Json, JsonRefusal> {
         let below = depth.deeper().map_err(JsonRefusal::Limit)?;
         self.spaces();
         match self.next_byte() {
-            Some(b'n') => self.word("null", Json::Null),
-            Some(b't') => self.word("true", Json::Bool(true)),
-            Some(b'f') => self.word("false", Json::Bool(false)),
+            Some(b'n') => self.past_word("null", Json::Null),
+            Some(b't') => self.past_word("true", Json::Bool(true)),
+            Some(b'f') => self.past_word("false", Json::Bool(false)),
             Some(b'"') => Ok(Json::Text(self.string()?)),
             Some(b'[') => {
-                self.step();
+                self.advance();
                 let mut items = Vec::new();
                 self.spaces();
                 if self.next_byte() == Some(b']') {
-                    self.step();
+                    self.advance();
                     return Ok(Json::Array(items));
                 }
                 loop {
-                    items.push(self.value(below.child())?);
+                    items.push(self.next_json(below.child())?);
                     self.spaces();
                     if self.next_byte() == Some(b']') {
-                        self.step();
+                        self.advance();
                         return Ok(Json::Array(items));
                     }
-                    self.expect(b',')?;
+                    self.past(b',')?;
                 }
             }
             Some(b'{') => {
-                self.step();
+                self.advance();
                 let mut pairs = Vec::new();
                 self.spaces();
                 if self.next_byte() == Some(b'}') {
-                    self.step();
+                    self.advance();
                     return Ok(Json::Object(pairs));
                 }
                 loop {
                     self.spaces();
                     let key = self.string()?;
                     self.spaces();
-                    self.expect(b':')?;
-                    pairs.push((key, self.value(below.child())?));
+                    self.past(b':')?;
+                    pairs.push((key, self.next_json(below.child())?));
                     self.spaces();
                     if self.next_byte() == Some(b'}') {
-                        self.step();
+                        self.advance();
                         return Ok(Json::Object(pairs));
                     }
-                    self.expect(b',')?;
+                    self.past(b',')?;
                 }
             }
             Some(_) | None => self.written_number(),
@@ -459,7 +533,7 @@ impl TextReader<'_> {
     fn digits(&mut self) -> usize {
         let from = self.at;
         while self.next_byte().is_some_and(|byte| byte.is_ascii_digit()) {
-            self.step();
+            self.advance();
         }
         self.at.saturating_sub(from)
     }
@@ -467,7 +541,7 @@ impl TextReader<'_> {
     fn written_number(&mut self) -> Result<Json, JsonRefusal> {
         let from = self.at;
         if self.next_byte() == Some(b'-') {
-            self.step();
+            self.advance();
         }
         if self.digits() == 0 {
             return Err(JsonRefusal::NotOfItsType);
@@ -476,16 +550,16 @@ impl TextReader<'_> {
         let number = Int::from_decimal(whole).map_err(|_| JsonRefusal::NotOfItsType)?;
         let mut held = Json::Number(number);
         if self.next_byte() == Some(b'.') {
-            self.step();
+            self.advance();
             if self.digits() == 0 {
                 return Err(JsonRefusal::NotOfItsType);
             }
             held = Json::Null;
         }
         if matches!(self.next_byte(), Some(b'e' | b'E')) {
-            self.step();
+            self.advance();
             if matches!(self.next_byte(), Some(b'+' | b'-')) {
-                self.step();
+                self.advance();
             }
             if self.digits() == 0 {
                 return Err(JsonRefusal::NotOfItsType);
@@ -504,7 +578,7 @@ impl TextReader<'_> {
                 .and_then(|byte| char::from(byte).to_digit(0x10))
                 .and_then(|digit| u16::try_from(digit).ok())
                 .ok_or(JsonRefusal::NotOfItsType)?;
-            self.step();
+            self.advance();
             unit = unit.saturating_add(digit.saturating_mul(worth));
         }
         Ok(unit)
@@ -516,8 +590,8 @@ impl TextReader<'_> {
         if let Some(whole) = char::from_u32(u32::from(first)) {
             return Ok(whole);
         }
-        self.expect(b'\\')?;
-        self.expect(b'u')?;
+        self.past(b'\\')?;
+        self.past(b'u')?;
         let second = self.escape_unit()?;
         match char::decode_utf16([first, second]).next() {
             Some(Ok(whole)) => Ok(whole),
@@ -526,7 +600,7 @@ impl TextReader<'_> {
     }
 
     fn string(&mut self) -> Result<String, JsonRefusal> {
-        self.expect(b'"')?;
+        self.past(b'"')?;
         let mut made = String::new();
         loop {
             let rest = self.text.get(self.at..).unwrap_or_default();
@@ -540,13 +614,13 @@ impl TextReader<'_> {
             self.at = self.at.saturating_add(plain);
             match stop {
                 '"' => {
-                    self.step();
+                    self.advance();
                     return Ok(made);
                 }
                 '\\' => {
-                    self.step();
+                    self.advance();
                     let escape = self.next_byte().ok_or(JsonRefusal::NotOfItsType)?;
-                    self.step();
+                    self.advance();
                     made.push(match escape {
                         b'"' => '"',
                         b'\\' => '\\',
