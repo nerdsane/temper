@@ -868,7 +868,6 @@ pub struct Run {
     pub sim: Sim<Payments>,
     pub ledger: Ledger,
     pub outside: Outside,
-    pub seed: u64,
     next_key: u64,
 }
 
@@ -930,7 +929,6 @@ impl Run {
                 sim,
                 ledger,
                 outside: outside.clone(),
-                seed,
                 next_key: 0,
             }),
             Err(failure) => Err(Ending::failed(failure.trace, failure.message)),
