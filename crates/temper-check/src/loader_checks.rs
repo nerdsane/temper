@@ -16,11 +16,14 @@ use alloc::vec::Vec;
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Sources, Target};
 use temper_ir::kinds::converter::Converter;
-use temper_ir::kinds::door::{Destination, Door, DoorMark, Endpoint, Reach, Route};
-use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::door::{
+    Destination, Door, DoorMark, Endpoint, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Reach, Route,
+    SHIPPED_VERIFIERS,
+};
+use temper_ir::kinds::expr::{BinaryOp, Expr, ManyOp, UnaryOp};
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
-use temper_ir::kinds::policy::{Grantable, ReadFields, Statement, What, Who};
+use temper_ir::kinds::policy::{Decision, Grantable, ReadFields, Statement, What, Who};
 use temper_ir::kinds::record::{
     Field, KERNEL_COMMIT_ACTION, OUTSIDE_BLOB_FIELD, OUTSIDE_CHANGE_FIELD, OUTSIDE_CHANGE_RECORD, Record, STAMP_NAMES,
 };
@@ -61,6 +64,10 @@ pub enum Problem {
     RecordTakesKernelName(Name),
     /// A declaration takes a name only the kernel writes or knows.
     DeclaresKernelName(Name),
+    /// A declaration names a hook or a type of the platform's (S-AUTH-03).
+    NamesPlatform(Name),
+    /// A route claims a prefix reserved for the platform (S-AUTH-03).
+    ClaimsReservedRoute(Name),
     /// A record's status mark names a field that is not a payload-free sum.
     StatusNotPayloadFree(Name),
     /// A personal field names an owner that is not a user field.
@@ -101,6 +108,9 @@ pub enum Problem {
     NoRecordHere,
     /// What the kernel hands a move is read outside a move.
     ContextOutsideAMove,
+    /// A guard or a statement's condition reads this agent kind where its being true stops a move or could. It reads
+    /// false for a caller whose kind is unknown, so that caller would get past what stops one of this kind.
+    AgentKindReadStops(Name),
     /// No binder holds this name.
     Unbound(Name),
     /// A rule reads what one of the library's opaque functions built: format's text, a digest or a
@@ -132,6 +142,13 @@ pub enum Problem {
     HostNotFixed,
     /// A destination's path prefix is not a plain absolute path.
     PathPrefixNotFixed,
+    /// A route names a verifier the kernel does not ship.
+    VerifierNotShipped(Name),
+    /// A route's path is not a plain absolute path.
+    RoutePathNotPlain,
+    /// Two routes share one path, so what reaches it could run under either's verifier and action. This names
+    /// the first.
+    TwoRoutesOnOnePath(Name),
     /// This name is a key handle's and not what it is used as, or the other way round.
     WrongKindOfDoor(Name),
     /// A calling module's contract names a streamed destination (S-DOOR-13).
@@ -347,7 +364,7 @@ fn walk<'e>(expr: &'e Expr, site: &Site<'_>, scope: &mut Vec<&'e Name>, depth: D
             let declared = site.input.is_some_and(|schema| schema.key(key).is_some());
             must_declare(declared, site.kind, site.within, key)?;
         }
-        Expr::Context(_) | Expr::CausedBy(_) | Expr::CallerIs(_) => {
+        Expr::Context(_) | Expr::CausedBy(_) | Expr::CallerIs(_) | Expr::AgentKindIs(_) => {
             if !site.context {
                 return site.refuse(Problem::ContextOutsideAMove);
             }
@@ -869,6 +886,7 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
         for require in &action.guard {
             must_have_sentence(require.sentence.is_blank(), kind, &action.name)?;
             site.check(&require.condition)?;
+            check_agent_kind_reads(&require.condition, Leaning::LetsThrough, kind, &action.name)?;
         }
         check_effects(app, action, record, &site)?;
         for follow_on in &action.follow_ons {
@@ -1382,6 +1400,7 @@ fn check_app_message(app: &App, action: &Action, message: &AppMessage) -> Result
 fn check_doors(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
     no_repeats(Kind::Door, app.doors.iter().filter_map(Door::name))?;
     no_repeats(Kind::Door, app.doors.iter().filter_map(reply_mark_of))?;
+    check_route_paths(app)?;
     for door in &app.doors {
         match door {
             Door::Route(route) => check_route(app, route)?,
@@ -1391,6 +1410,23 @@ fn check_doors(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
         }
     }
     Ok(())
+}
+
+/// Whether a route's path, read as a path is, falls under a prefix reserved for the platform (S-AUTH-03).
+fn claims_reserved_prefix(path: &str) -> bool {
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in path.split('/').filter(|segment| !segment.is_empty() && *segment != ".") {
+        if segment == ".." {
+            segments.pop();
+        } else {
+            segments.push(segment);
+        }
+    }
+    RESERVED_ROUTE_PREFIXES.iter().any(|prefix| {
+        let mut reserved = prefix.split('/').filter(|segment| !segment.is_empty());
+        let mut held = segments.iter();
+        reserved.all(|wanted| held.next().is_some_and(|segment| segment.eq_ignore_ascii_case(wanted)))
+    })
 }
 
 /// What a short-lived reply's mark names, if this door is one.
@@ -1437,9 +1473,41 @@ fn check_door_mark(app: &App, mark: &DoorMark) -> Result<(), LoaderRefusal> {
     }
 }
 
+/// One path, one route. Two spellings of one path are one path, since a slash more or less names nothing else.
+fn check_route_paths(app: &App) -> Result<(), LoaderRefusal> {
+    let mut seen: BTreeMap<Vec<&str>, &Name> = BTreeMap::new();
+    for door in &app.doors {
+        if let Door::Route(route) = door {
+            let path = route.path.split('/').filter(|segment| !segment.is_empty()).collect();
+            if let Some(first) = seen.insert(path, &route.name) {
+                return refuse(Kind::Door, &route.name, Problem::TwoRoutesOnOnePath(first.clone()));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
     let kind = Kind::Door;
+    refuse_if(
+        claims_reserved_prefix(&route.path),
+        kind,
+        &route.name,
+        Problem::ClaimsReservedRoute(route.name.clone()),
+    )?;
     must_declare(app.action(&route.action).is_some(), kind, &route.name, &route.action)?;
+    refuse_if(
+        !is_plain_path(&route.path),
+        kind,
+        &route.name,
+        Problem::RoutePathNotPlain,
+    )?;
+    refuse_if(
+        !SHIPPED_VERIFIERS.contains(&route.verifier.name.as_str()),
+        kind,
+        &route.name,
+        Problem::VerifierNotShipped(route.verifier.name.clone()),
+    )?;
     match app.door(&route.verifier.key) {
         None => refuse(kind, &route.name, Problem::Undeclared(route.verifier.key.clone())),
         Some(Door::KeyHandle(_)) => Ok(()),
@@ -1611,6 +1679,89 @@ fn check_statement(app: &App, statement: &Statement) -> Result<(), LoaderRefusal
     let record = check_policy_names(app, kind, &statement.who, &statement.what)?;
     if let Some(condition) = &statement.condition {
         check_statement_condition(app, statement, &record, condition)?;
+        let leaning = match statement.decision {
+            Decision::Permit => Leaning::LetsThrough,
+            Decision::Forbid => Leaning::Stops,
+        };
+        check_agent_kind_reads(condition, leaning, kind, &record)?;
+    }
+    Ok(())
+}
+
+/// What a condition's being true does to the moves it is about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leaning {
+    LetsThrough,
+    Stops,
+    /// Its being true can do either, or something a condition reads in another way.
+    Either,
+}
+
+impl Leaning {
+    /// What the same condition does when it is what is denied.
+    const fn denied(self) -> Self {
+        match self {
+            Self::LetsThrough => Self::Stops,
+            Self::Stops => Self::LetsThrough,
+            Self::Either => Self::Either,
+        }
+    }
+}
+
+/// A caller whose kind is unknown reads false for every kind, so a read of a kind may stand only where its being
+/// true lets more through. Then such a caller gets no further than one of any kind (S-AUTH-08).
+fn check_agent_kind_reads(expr: &Expr, leaning: Leaning, kind: Kind, within: &Name) -> Result<(), LoaderRefusal> {
+    let mut pending = alloc::vec![(expr, leaning)];
+    while let Some((one, leaning)) = pending.pop() {
+        match one {
+            Expr::AgentKindIs(read) => refuse_if(
+                leaning != Leaning::LetsThrough,
+                kind,
+                within,
+                Problem::AgentKindReadStops(read.clone()),
+            )?,
+            Expr::Unary(UnaryOp::Not, inner) => pending.push((inner, leaning.denied())),
+            Expr::Binary(BinaryOp::Implies, given, then) => {
+                pending.push((given, leaning.denied()));
+                pending.push((then, leaning));
+            }
+            Expr::Many(ManyOp::And | ManyOp::Or, items) => pending.extend(items.iter().map(|item| (item, leaning))),
+            Expr::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                pending.push((condition, Leaning::Either));
+                pending.push((then, leaning));
+                pending.push((otherwise, leaning));
+            }
+            Expr::Literal(_)
+            | Expr::Bound(_)
+            | Expr::This
+            | Expr::Table(_)
+            | Expr::NextTable(_)
+            | Expr::Input(_)
+            | Expr::Context(_)
+            | Expr::CausedBy(_)
+            | Expr::CallerIs(_)
+            | Expr::Field { .. }
+            | Expr::Stamp { .. }
+            | Expr::Unary(..)
+            | Expr::Binary(..)
+            | Expr::Many(..)
+            | Expr::MakeRecord(_)
+            | Expr::With { .. }
+            | Expr::MakeMap(_)
+            | Expr::Put { .. }
+            | Expr::Variant { .. }
+            | Expr::Match { .. }
+            | Expr::Bind { .. }
+            | Expr::Fold { .. }
+            | Expr::Format { .. }
+            | Expr::CronNext { .. }
+            | Expr::Digest(_)
+            | Expr::Calendar { .. } => pending.extend(one.parts().into_iter().map(|part| (part, Leaning::Either))),
+        }
     }
     Ok(())
 }
@@ -1651,7 +1802,7 @@ fn check_policy_names(app: &App, kind: Kind, who: &Who, what: &What) -> Result<N
         What::ReadsOfApp(part) => part.name(),
     };
     match who {
-        Who::Caller(_) | Who::Owners => {}
+        Who::Caller(_) | Who::AgentOfKind(_) | Who::Owners => {}
         Who::Group(group) => must_declare(app.policy.groups.contains(&group.0), kind, &record, &group.0)?,
         Who::Role(role) => must_declare(app.policy.roles.contains(&role.0), kind, &record, &role.0)?,
         Who::ImportedApp(alias) => must_declare(app.import(alias).is_some(), kind, &record, alias)?,
@@ -1771,6 +1922,15 @@ fn check_no_kernel_name(app: &App) -> Result<(), LoaderRefusal> {
             kind,
             name,
             Problem::DeclaresKernelName(name.clone()),
+        )?;
+        refuse_if(
+            PLATFORM_HOOKS
+                .iter()
+                .chain(PLATFORM_TYPES.iter())
+                .any(|word| name.as_str().eq_ignore_ascii_case(word)),
+            kind,
+            name,
+            Problem::NamesPlatform(name.clone()),
         )?;
     }
     Ok(())

@@ -96,6 +96,7 @@ pub trait ValueSide {
     fn acting_for(&mut self) -> Step<Self::Term>;
     fn caused_by(&mut self, cause: Cause) -> Step<Self::Term>;
     fn caller_is(&mut self, kind: CallerKind) -> Step<Self::Term>;
+    fn agent_kind_is(&mut self, kind: &Name) -> Step<Self::Term>;
 
     // ---- how a run goes on ----
 

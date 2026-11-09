@@ -1,6 +1,7 @@
 //! The one step: what an expression means, and what one action does (S-VERIFY-05, C-01).
 //!
-//! This file holds the one `match` that gives the IR's kinds their meaning. It runs over any
+//! This file holds the one `match` that gives the IR's kinds their meaning, and [`cedar_form`] says what those of a
+//! policy statement's condition mean in Cedar's forms. It runs over any
 //! [`ValueSide`]: the runtime, the simulator and the explorer pass values through `one_move::step`, and
 //! the prover calls [`transition`] and [`evaluate`] with solver terms. A guard, an effect and a follow-on
 //! all read the records as they were before the move, so the next records are one expression.
@@ -22,6 +23,8 @@ use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::{Name, Value};
 
 use crate::value_side::{Step, StepError, ValueSide};
+
+pub mod cedar_form;
 
 /*@ verus! { @*/
 
@@ -208,6 +211,7 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
         Expr::Context(Context::ActingFor) => side.acting_for(),
         Expr::CausedBy(cause) => side.caused_by(*cause),
         Expr::CallerIs(kind) => side.caller_is(*kind),
+        Expr::AgentKindIs(kind) => side.agent_kind_is(kind),
         Expr::Field { of, record, field } => {
             let of = eval(side, of, frame, below.child())?;
             side.field(&of, record, field)
@@ -220,26 +224,83 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             let one = eval(side, one, frame, below.child())?;
             unary(side, *op, &one)
         }
-        Expr::Binary(op, one, two) => {
+        Expr::Binary(BinaryOp::ChildId, one, two) => {
             // A child's parent, said as the move's own record, is that record's id.
-            let first = if matches!(op, BinaryOp::ChildId) && matches!(**one, Expr::This) {
-                match frame.this_id {
+            let first = match &**one {
+                Expr::This => match frame.this_id {
                     Some(id) => id.clone(),
                     None => return Err(StepError::NoRecordHere),
-                }
-            } else {
-                eval(side, one, frame, below.child())?
+                },
+                Expr::Literal(_)
+                | Expr::Bound(_)
+                | Expr::Table(_)
+                | Expr::NextTable(_)
+                | Expr::Input(_)
+                | Expr::Context(_)
+                | Expr::CausedBy(_)
+                | Expr::CallerIs(_)
+                | Expr::AgentKindIs(_)
+                | Expr::Field { .. }
+                | Expr::Stamp { .. }
+                | Expr::Unary(..)
+                | Expr::Binary(..)
+                | Expr::Many(..)
+                | Expr::If { .. }
+                | Expr::MakeRecord(_)
+                | Expr::With { .. }
+                | Expr::MakeMap(_)
+                | Expr::Put { .. }
+                | Expr::Variant { .. }
+                | Expr::Match { .. }
+                | Expr::Bind { .. }
+                | Expr::Fold { .. }
+                | Expr::Format { .. }
+                | Expr::CronNext { .. }
+                | Expr::Digest(_)
+                | Expr::Calendar { .. } => eval(side, one, frame, below.child())?,
             };
+            let second = eval(side, two, frame, below.child())?;
+            binary(side, BinaryOp::ChildId, &first, &second)
+        }
+        Expr::Binary(BinaryOp::Implies, one, two) => {
+            let first = eval(side, one, frame, below.child())?;
             // What `implies` has settled by its first side, its second never runs for.
-            let second = if matches!(op, BinaryOp::Implies) {
-                side.choose(
-                    &first,
-                    |side: &mut S| eval(side, two, frame, below.child()),
-                    |side: &mut S| side.literal(&Value::Bool(true)),
-                )?
-            } else {
-                eval(side, two, frame, below.child())?
-            };
+            let second = side.choose(
+                &first,
+                |side: &mut S| eval(side, two, frame, below.child()),
+                |side: &mut S| side.literal(&Value::Bool(true)),
+            )?;
+            binary(side, BinaryOp::Implies, &first, &second)
+        }
+        Expr::Binary(
+            op @ (BinaryOp::Iff
+            | BinaryOp::Equal
+            | BinaryOp::NotEqual
+            | BinaryOp::Add
+            | BinaryOp::Subtract
+            | BinaryOp::Multiply
+            | BinaryOp::Divide
+            | BinaryOp::Remainder
+            | BinaryOp::Less
+            | BinaryOp::LessOrEqual
+            | BinaryOp::Greater
+            | BinaryOp::GreaterOrEqual
+            | BinaryOp::TimePlus
+            | BinaryOp::TimeBetween
+            | BinaryOp::Contains
+            | BinaryOp::Union
+            | BinaryOp::Intersection
+            | BinaryOp::Difference
+            | BinaryOp::IsSubset
+            | BinaryOp::Append
+            | BinaryOp::Concat
+            | BinaryOp::At
+            | BinaryOp::Get),
+            one,
+            two,
+        ) => {
+            let first = eval(side, one, frame, below.child())?;
+            let second = eval(side, two, frame, below.child())?;
             binary(side, *op, &first, &second)
         }
         // `and` and `or` stop at the first item that settles them, so a later item that would stop the
@@ -270,18 +331,23 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             }
             Ok(any)
         }
-        Expr::Many(op @ (ManyOp::MakeSet | ManyOp::MakeList), items) => {
+        Expr::Many(ManyOp::MakeSet, items) => {
             let mut made = Vec::new();
             for item in items.iter()
             /*@ invariant names_are_ordered(), below.levels() + 1 == levels, levels == depth.levels(), @*/
             {
                 made.push(eval(side, item, frame, below.child())?);
             }
-            if matches!(op, ManyOp::MakeSet) {
-                side.make_set(made)
-            } else {
-                side.make_list(made)
+            side.make_set(made)
+        }
+        Expr::Many(ManyOp::MakeList, items) => {
+            let mut made = Vec::new();
+            for item in items.iter()
+            /*@ invariant names_are_ordered(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+            {
+                made.push(eval(side, item, frame, below.child())?);
             }
+            side.make_list(made)
         }
         Expr::If {
             condition,

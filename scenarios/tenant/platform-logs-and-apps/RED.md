@@ -50,6 +50,15 @@ scenario=platform_facts_live_in_their_logs seed=1 commit=b70ccd0e7b3233c81a6f2fa
 scenario=a_deleted_tenant_is_gone_for_good seed=1 commit=ee82e74f69ae9e91e51d0e2ebe71ddab8237dcc2 assertion=a tenant's delete left its key tdc88c0cdb296e7d50b720b13e951a41c-/data whole
 scenario=platform_facts_live_in_their_logs seed=1 commit=ee82e74f69ae9e91e51d0e2ebe71ddab8237dcc2 assertion=a node's join is not in the cluster's log
 
+## Four scenarios again: a vault key names its app
+
+The platform machine resolved a vault name across the whole tenant, which S-DOOR-03 forbids. So `platform_facts_live_in_their_logs.rs`, `a_deleted_tenant_is_gone_for_good.rs`, `a_deleted_app_is_gone_for_good.rs` and `caller_text_moves_no_key.rs` now send an app with each vault move, and hold that a key resolves only in its own scope. The commit below has a vault key's new type, and a machine that refuses both vault moves. These four lines are the ones that count for these four.
+
+scenario=platform_facts_live_in_their_logs seed=1 commit=fc08fa397d1f6294d1391311f347682a34354a56 assertion=record_vault_entry by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on tf3599d8fca3e7ae5df18367b81649965-platform should have committed, and got Refused { reason: BadInput { why: "a vault's key names its app, and this machine can't resolve one yet" }, read: [PlatformPosition { log: "tf3599d8fca3e7ae5df18367b81649965-platform", position: 6 }] }
+scenario=a_deleted_tenant_is_gone_for_good seed=1 commit=fc08fa397d1f6294d1391311f347682a34354a56 assertion=record_vault_entry by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "a vault's key names its app, and this machine can't resolve one yet" }, read: [PlatformPosition { log: "tdc88c0cdb296e7d50b720b13e951a41c-platform", position: 4 }] }
+scenario=a_deleted_app_is_gone_for_good seed=1 commit=fc08fa397d1f6294d1391311f347682a34354a56 assertion=record_vault_entry by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "a vault's key names its app, and this machine can't resolve one yet" }, read: [PlatformPosition { log: "tdc88c0cdb296e7d50b720b13e951a41c-platform", position: 3 }] }
+scenario=caller_text_moves_no_key seed=1 commit=fc08fa397d1f6294d1391311f347682a34354a56 assertion=record_vault_entry by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "a vault's key names its app, and this machine can't resolve one yet" }, read: [PlatformPosition { log: "tdc88c0cdb296e7d50b720b13e951a41c-platform", position: 5 }] }
+
 ## What these do not reach yet
 
 Each waits on a machine that is not there, so no scenario here can run it. Whoever counts these rows should know they rest on it.
@@ -59,3 +68,51 @@ Each waits on a machine that is not there, so no scenario here can run it. Whoev
 - An owner who is not the installer: current owners are grants in the control actor, which runs on no simulator yet, so these scenarios' owner is always the one who installed the app.
 - S-TENANT-09's default that a message a deleted app already sent still lands, and its outcome is dropped and counted: it needs messages between apps (S-WORK-06).
 - S-LOG-11's chaining: a commit row holds no chain yet (S-LOG-07), so no scenario here looks at one. These hold a platform log to the one commit schema, whole positions and fencing across a change of holder, and its chain goes unchecked until the commit row has one.
+
+## What wrong platform and door code passed
+
+Wrong changes that passed every scenario, from `docs/DST-STRENGTH.md`. The commit named below took these out of code that exists: a cell of a platform log's table, its answer to a second delivery, a binding made once, a tenant's delete of a person's key, a platform commit's time, the epoch in a drawn id, a 303's method, an escape decoded past once, an unknown outcome, and multicast addresses. Each scenario ran there and failed on its own assertion. The commit after these lines puts the code back byte for byte. So they show that each scenario can fail on what it is for, on the same simulator and machine it now passes on, and not a run before the code was first written. They ran on a build workspace through `ws-run`.
+
+A person may read a binding.
+
+scenario=every_row_of_the_table_is_held seed=0 commit=f44911db0d3b1a79d574e7b902dd96c5f8d0dd39 assertion=read_binding by Person on t2818b2d04341f256411a618435b54387-platform: the table says not allowed, and it answered Refused { reason: BadInput { why: "this move takes other inputs" }, read: [PlatformPosition { log: "t2818b2d04341f256411a618435b54387-platform", position: 2 }] }
+
+A second delivery is decided again.
+
+scenario=one_request_delivered_twice_is_one_move seed=0 commit=f44911db0d3b1a79d574e7b902dd96c5f8d0dd39 assertion=transition 92: cluster-platform holds one request's key at 0 and 1, each as create_tenant
+
+A pair is bound a second time.
+
+scenario=a_platform_move_takes_only_what_it_says seed=0 commit=f44911db0d3b1a79d574e7b902dd96c5f8d0dd39 assertion=bind_issuer by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None, agent_kind: None } on t2818b2d04341f256411a618435b54387-platform should have been refused, and got Applied { position: 3, read: [PlatformPosition { log: "t2818b2d04341f256411a618435b54387-platform", position: 2 }, PlatformPosition { log: "cluster-platform", position: 0 }], made: {} }
+
+A tenant's delete leaves its people's keys.
+
+scenario=a_delete_destroys_each_key_once seed=0 commit=f44911db0d3b1a79d574e7b902dd96c5f8d0dd39 assertion=a tenant's delete had to destroy ["t2818b2d04341f256411a618435b54387-/data", "t2818b2d04341f256411a618435b54387-/identity", "t2818b2d04341f256411a618435b54387-/user/6b657074", "t2818b2d04341f256411a618435b54387-ae0c1f4468b25df34ba805a3606de7613-/app"], and destroyed ["t2818b2d04341f256411a618435b54387-/data", "t2818b2d04341f256411a618435b54387-/identity", "t2818b2d04341f256411a618435b54387-ae0c1f4468b25df34ba805a3606de7613-/app"]
+
+A platform commit is timed by its holder's clock alone.
+
+scenario=a_platform_log_keeps_its_commit_time seed=0 commit=f44911db0d3b1a79d574e7b902dd96c5f8d0dd39 assertion=cluster-platform's commit at 1 is timed before the one at 0
+
+An id is drawn from its log and position alone, with no epoch.
+
+scenario=two_holders_of_one_position_draw_two_ids seed=0 commit=f44911db0d3b1a79d574e7b902dd96c5f8d0dd39 assertion=transition 184: the tenant id Text("a6b712bda0f996e5fe1ce950252cc9b6") was drawn by two moves: Caller("2") and Caller("3")
+
+## What more wrong code passed
+
+Wrong changes that passed every scenario, from `docs/DST-STRENGTH.md`. The commit named below took these out of code that exists: a key's destroying in its order, a node's join recorded once, an unknown outcome of a call, and credentials in a `Location`. Each scenario ran there and failed on its own assertion. The commit after these lines puts the code back byte for byte. So they show that each scenario can fail on what it is for, on the same simulator and machine it now passes on, and not a run before the code was first written. They ran on a build workspace through `ws-run`. `door_says_failed_only_when_nothing_left` changed after its line above, to stop once it has seen enough, so the line here is the one that counts.
+
+A key's object goes before its id is on the list.
+
+scenario=the_key_table_does_what_a_commit_names seed=0 commit=c4b9f331f8f84508da02327cf463f6b8d9c05789 assertion=destroying tdc88c0cdb296e7d50b720b13e951a41c-/user/616e6e takes [Delete { object: "cluster-one/keys/tdc88c0cdb296e7d50b720b13e951a41c-/user/616e6e" }, Write { object: "cluster-one/destroyed-keys/tdc88c0cdb296e7d50b720b13e951a41c-/user/616e6e", bytes: [] }]
+
+A node joins a second time, and its certificate is replaced.
+
+scenario=a_platform_fact_is_recorded_once seed=0 commit=c4b9f331f8f84508da02327cf463f6b8d9c05789 assertion=join_node by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None, agent_kind: None } on cluster-platform should have been refused, and got Applied { position: 2, read: [PlatformPosition { log: "cluster-platform", position: 1 }], made: {} }
+
+## Another move under one key
+
+A wrong change that passed every scenario, from `docs/DST-STRENGTH.md`. The commit named below had a platform log answer another move under one key with the first move's receipt. The scenario ran there and failed on its own assertion. The commit after these lines puts the code back byte for byte. So it shows that this scenario can fail on what it is for, and not a run before the code was first written. It ran on a build workspace through `ws-run`.
+
+Another move under one key is told the first move's receipt.
+
+scenario=another_move_under_a_key_is_no_second_delivery seed=0 commit=4430f7b22c4a91f12e9f84ee2075aab36c23804f assertion=transition 144: tdc88c0cdb296e7d50b720b13e951a41c-platform answered two moves at position 1: (4, Name("create_app"), Principal { kind: Person, id: OpaqueId("ann"), acting_for: None, agent_kind: None }) and (4, Name("rename_app"), Principal { kind: Person, id: OpaqueId("ann"), acting_for: None, agent_kind: None })

@@ -18,10 +18,8 @@ use temper_step::integers::add;
 
 use crate::MachineError;
 use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply, RefusedFor};
-use crate::log::{LOG_PREFIX, put_bytes, put_count, put_text, write_value};
-
-/// Every row of the dedup index starts with this: its rows are the log's, each holding its commit's entry.
-pub const DEDUP_PREFIX: &[u8] = LOG_PREFIX;
+pub use crate::log::DEDUP_PREFIX;
+use crate::log::{put_bytes, put_count, put_text, write_value};
 
 /// What a record settled, which an entry keeps so a holder whose view starts past the record can answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,6 +120,14 @@ pub fn follow_on_key(sender: &str, parent: &CommitKey, position: u64, step: u64)
     parent.put(&mut fed);
     position.encode(&mut fed);
     step.encode(&mut fed);
+    CommitKey::Kernel(sha256(&fed).0.to_vec())
+}
+
+/// The key of the commit that journals how the message under this key ended: a fixed-size digest of that key, so one
+/// message has one outcome however many answers come back.
+pub(crate) fn outcome_key(message: &CommitKey) -> CommitKey {
+    let mut fed = alloc::vec![b'o'];
+    message.put(&mut fed);
     CommitKey::Kernel(sha256(&fed).0.to_vec())
 }
 

@@ -698,7 +698,10 @@ impl ExecutionJournal {
             Output::Wake { .. }
             | Output::WakeRefused { .. }
             | Output::WakeMoved { .. }
-            | Output::EntryTaken { .. } => {}
+            | Output::EntryTaken { .. }
+            | Output::PointerWanted { .. }
+            | Output::StartHook { .. }
+            | Output::Confirmed { .. } => {}
             Output::Owner(effect) => self.owner(n, effect, answering_check)?,
             Output::Notice(notice) => {
                 if let Notice::Installed { activation, .. } = notice {
@@ -1023,6 +1026,7 @@ pub fn execution_tour(c: &mut Cluster, seed: u64) -> Result {
     c.step(Step::UseEngine(ExecTuning {
         scanner: false,
         wake_limit: None,
+        seam: false,
         mailbox_limit: 2,
         loaded_limit: 2,
         loading_limit: 1,
