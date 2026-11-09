@@ -18,17 +18,26 @@ use super::running::{Run, STEPS, ask, committed, ended, started_as_a_node_runs, 
 use super::table_workload::scripted_on;
 use super::texts::TOURS;
 use super::touring::{
-    WATCHED_MS, actor, each_make_ended_once, faults_then_quiet, int, log_of, made_once, planned_and_booked, shown, sum,
-    text, writing,
+    WATCHED_MS, actor, each_make_ended_once, faults_then_quiet, int, log_of, made_once, not_requested,
+    planned_and_booked, shown, sum, text, writing,
 };
 use crate::Ending;
 
 const VENUE: &str = "hall";
 
 /// The tour's fields, as its last commit left them, each make's field naming how that make came back.
-fn heard<'a>(sim: &Sim<ServedMachine>, seed: u64, tour: &str, log: &'a [CommitRecord]) -> Result<[&'a str; 3], Failure> {
+fn heard<'a>(
+    sim: &Sim<ServedMachine>,
+    seed: u64,
+    tour: &str,
+    log: &'a [CommitRecord],
+) -> Result<[&'a str; 3], Failure> {
     let Some(fields) = last_of(log, "Tour", tour) else {
-        return Err(stopped(sim, seed, format!("{}'s log writes no tour", actor("Tour", tour))));
+        return Err(stopped(
+            sim,
+            seed,
+            format!("{}'s log writes no tour", actor("Tour", tour)),
+        ));
     };
     Ok(["ticket", "pass", "hall"].map(|field| variant(fields, field).unwrap_or("nothing")))
 }
@@ -42,7 +51,13 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
     let a_booked = planned_and_booked(sim, run, seed, ("a", "a", VENUE, 2))?;
     let nodes = up(sim);
     sim.pass(WATCHED_MS, &nodes, run)?;
-    let close = scripted_on(&actor("Venue", VENUE), VENUE, "close_venue", vec![], "script-close-hall");
+    let close = scripted_on(
+        &actor("Venue", VENUE),
+        VENUE,
+        "close_venue",
+        vec![],
+        "script-close-hall",
+    );
     let reply = ask(sim, run, seed, &close)?;
     committed(sim, seed, "close_venue", &reply)?;
     let b_booked = planned_and_booked(sim, run, seed, ("b", "b", VENUE, 9))?;
@@ -55,10 +70,11 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
     // The venue: made by a, closed, and nothing of b's or c's written, though each of their makes reached it.
     let log = log_of(sim, run, seed, "Venue", VENUE)?;
     let fields = [("status", sum("Opened")), ("opened_by", text("a")), ("seats", int(2))];
-    made_once(sim, seed, &log[..log.len().min(1)], ("Venue", VENUE, "open_venue"), &fields)?;
+    made_once(sim, seed, &log, ("Venue", VENUE, "open_venue"), &fields)?;
     let wrote: Vec<&str> = writing(&log).iter().map(|commit| commit.action.as_str()).collect();
     let closed = last_of(&log, "Venue", VENUE).and_then(|fields| variant(fields, "status"));
-    if wrote != ["open_venue", "close_venue"] || closed != Some("Closed") || log.len() > 4 {
+    let made_or_answered = not_requested(&log).len();
+    if wrote != ["open_venue", "close_venue"] || closed != Some("Closed") || made_or_answered > 3 {
         return Err(stopped(
             sim,
             seed,
@@ -72,19 +88,29 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
     let Some(last) = last_of(&log, "Venue", VENUE) else {
         return Err(stopped(sim, seed, format!("{} writes no venue", actor("Venue", VENUE))));
     };
-    if last.get(&name("opened_by")) != Some(&text("a")) || last.get(&name("seats")) != Some(&int(2))
-    {
+    if last.get(&name("opened_by")) != Some(&text("a")) || last.get(&name("seats")) != Some(&int(2)) {
         return Err(stopped(
             sim,
             seed,
-            format!("{} ends as {last:?}, and only tour a's make wrote it", actor("Venue", VENUE)),
+            format!(
+                "{} ends as {last:?}, and only tour a's make wrote it",
+                actor("Venue", VENUE)
+            ),
         ));
     }
 
     // Tour a's ticket and pass, which tour c's plain makes reached and could not change.
     for (record, action, fields) in [
-        ("Ticket", "issue", vec![("status", sum("Issued")), ("tour", text("a")), ("seats", int(2))]),
-        ("Pass", "print_pass", vec![("status", sum("Printed")), ("tour", text("a"))]),
+        (
+            "Ticket",
+            "issue",
+            vec![("status", sum("Issued")), ("tour", text("a")), ("seats", int(2))],
+        ),
+        (
+            "Pass",
+            "print_pass",
+            vec![("status", sum("Printed")), ("tour", text("a"))],
+        ),
     ] {
         let log = log_of(sim, run, seed, record, "a")?;
         made_once(sim, seed, &log, (record, "a", action), &fields)?;
@@ -102,7 +128,11 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
     let ends = each_make_ended_once(sim, seed, ("a", &log), a_booked)?;
     let said = heard(sim, seed, "a", &log)?;
     if ends != vec![MessageEnded::Applied; 3] || said != ["Made", "Made", "Made"] {
-        return Err(stopped(sim, seed, format!("tour a, the first, heard {ends:?} and is at {said:?}")));
+        return Err(stopped(
+            sim,
+            seed,
+            format!("tour a, the first, heard {ends:?} and is at {said:?}"),
+        ));
     }
     let log = log_of(sim, run, seed, "Tour", "b")?;
     let ends = each_make_ended_once(sim, seed, ("b", &log), b_booked)?;

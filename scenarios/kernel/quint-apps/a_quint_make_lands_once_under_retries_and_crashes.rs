@@ -17,8 +17,8 @@ use super::held_logs::{holder, kill_holder, last_of, up, variant};
 use super::running::{PAST_ANY_LEASE_MS, Run, STEPS, ask, ended, started_as_a_node_runs, stopped};
 use super::texts::TOURS;
 use super::touring::{
-    MAKES, actor, book, each_make_ended_once, faults_then_quiet, int, log_of, made_once, planned_and_booked, shown, sum,
-    text,
+    MAKES, actor, book, each_make_ended_once, faults_then_quiet, int, log_of, made_once, not_requested,
+    planned_and_booked, shown, sum, text,
 };
 use crate::Ending;
 
@@ -36,7 +36,9 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
             return Err(stopped(
                 sim,
                 seed,
-                format!("book was asked again under its key and answered {reply:?}, and its first receipt is at {booked_at}"),
+                format!(
+                    "book was asked again under its key and answered {reply:?}, and its first receipt is at {booked_at}"
+                ),
             ));
         }
     }
@@ -48,19 +50,42 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
     faults_then_quiet(sim, run)?;
 
     let made = [
-        ("Ticket", TOUR, "issue", vec![("status", sum("Issued")), ("tour", text(TOUR)), ("seats", int(SEATS))]),
-        ("Pass", TOUR, "print_pass", vec![("status", sum("Printed")), ("tour", text(TOUR))]),
-        ("Venue", VENUE, "open_venue", vec![("status", sum("Opened")), ("opened_by", text(TOUR)), ("seats", int(SEATS))]),
+        (
+            "Ticket",
+            TOUR,
+            "issue",
+            vec![("status", sum("Issued")), ("tour", text(TOUR)), ("seats", int(SEATS))],
+        ),
+        (
+            "Pass",
+            TOUR,
+            "print_pass",
+            vec![("status", sum("Printed")), ("tour", text(TOUR))],
+        ),
+        (
+            "Venue",
+            VENUE,
+            "open_venue",
+            vec![
+                ("status", sum("Opened")),
+                ("opened_by", text(TOUR)),
+                ("seats", int(SEATS)),
+            ],
+        ),
     ];
     for (record, id, action, fields) in made {
         let log = log_of(sim, run, seed, record, id)?;
         made_once(sim, seed, &log, (record, id, action), &fields)?;
         // A copy of a make that landed is answered from what its first landing kept, and commits nothing more.
-        if log.len() != 1 {
+        if not_requested(&log).len() != 1 {
             return Err(stopped(
                 sim,
                 seed,
-                format!("{} holds {:?}, and one make, however often its copies came, is one commit", actor(record, id), shown(&log)),
+                format!(
+                    "{} holds {:?}, and one make, however often its copies came, is one commit no request made",
+                    actor(record, id),
+                    shown(&log)
+                ),
             ));
         }
     }
@@ -71,11 +96,18 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
         return Err(stopped(
             sim,
             seed,
-            format!("{}'s makes are journaled {ends:?}, and each made its record once", actor("Tour", TOUR)),
+            format!(
+                "{}'s makes are journaled {ends:?}, and each made its record once",
+                actor("Tour", TOUR)
+            ),
         ));
     }
     let Some(tour) = last_of(&log, "Tour", TOUR) else {
-        return Err(stopped(sim, seed, format!("{}'s log writes no tour", actor("Tour", TOUR))));
+        return Err(stopped(
+            sim,
+            seed,
+            format!("{}'s log writes no tour", actor("Tour", TOUR)),
+        ));
     };
     for field in ["ticket", "pass", "hall"] {
         if variant(tour, field) != Some("Made") {

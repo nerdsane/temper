@@ -31,6 +31,8 @@ use crate::Ending;
 const PRESSED: &str = "p";
 const RINGING: &str = "q";
 const NAG: &str = "nagging";
+/// Past two of the nag's 30-second waits.
+const NAGGED_MS: u64 = 75_000;
 /// Tries at reading a pager's timers while a handler has its database open.
 const TIMER_LOOKS: usize = 10;
 
@@ -100,7 +102,9 @@ fn as_each_status_left_says(
                 commit.position
             )));
         }
-        *tally.entry((commit.action.as_str().to_owned(), left.to_owned())).or_default() += 1;
+        *tally
+            .entry((commit.action.as_str().to_owned(), left.to_owned()))
+            .or_default() += 1;
     }
     let mut nudged: BTreeMap<u64, u64> = BTreeMap::new();
     for commit in log {
@@ -141,7 +145,10 @@ fn as_each_status_left_says(
             )));
         }
     }
-    for commit in log.iter().filter(|commit| commit.fired.as_ref().is_some_and(|timer| timer.as_str() == NAG)) {
+    for commit in log
+        .iter()
+        .filter(|commit| commit.fired.as_ref().is_some_and(|timer| timer.as_str() == NAG))
+    {
         let armed = commit.caused_by.and_then(at);
         let armed_it = armed.is_some_and(|armed| armed.follow_ons.iter().any(|one| shape(one) == "arm nagging"));
         if !armed_it {
@@ -161,7 +168,11 @@ fn no_nag_left(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result
     for _ in 0..TIMER_LOOKS {
         match timers_held(sim, &actor).map_err(|why| stopped(sim, seed, why))? {
             Some(timers) if timers.iter().any(|timer| timer == NAG) => {
-                return Err(stopped(sim, seed, format!("{actor} is silenced and its timers still hold {timers:?}")));
+                return Err(stopped(
+                    sim,
+                    seed,
+                    format!("{actor} is silenced and its timers still hold {timers:?}"),
+                ));
             }
             Some(_) => return Ok(()),
             None => {
@@ -170,11 +181,17 @@ fn no_nag_left(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result
             }
         }
     }
-    Err(stopped(sim, seed, format!("{actor}'s timers could not be read on its holder")))
+    Err(stopped(
+        sim,
+        seed,
+        format!("{actor}'s timers could not be read on its holder"),
+    ))
 }
 
 fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), Failure> {
-    let pressed = ["set_up", "touch", "ring", "touch", "kill", "press", "touch", "press", "press"];
+    let pressed = [
+        "set_up", "touch", "ring", "touch", "kill", "press", "touch", "press", "press",
+    ];
     for (at, action) in pressed.into_iter().enumerate() {
         if action == "kill" {
             kill_holder(sim, run, seed, &actor_of(PRESSED))?;
@@ -187,6 +204,9 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
         let reply = ask(sim, run, seed, &on(RINGING, action, &format!("script-{RINGING}-{at}")))?;
         committed(sim, seed, action, &reply)?;
     }
+    // Two of the nag's waits, with nothing asking, so it fires and arms itself again before the workload can touch it.
+    let nodes = up(sim);
+    sim.pass(NAGGED_MS, &nodes, run)?;
     faults_then_quiet(sim, run)?;
 
     let mut pagers: Vec<String> = run
@@ -201,34 +221,64 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
     pagers.dedup();
     let mut tally = BTreeMap::new();
     let mut scripted = BTreeMap::new();
+    let mut rung = BTreeMap::new();
     for pager in &pagers {
-        let wake = scripted_on(&actor_of(pager), pager, "set_up", vec![], &format!("script-wake-{pager}"));
+        let wake = scripted_on(
+            &actor_of(pager),
+            pager,
+            "set_up",
+            vec![],
+            &format!("script-wake-{pager}"),
+        );
         let log = held_log(sim, run, seed, &actor_of(pager), &wake)?;
-        let counts = if pager == PRESSED { &mut scripted } else { &mut tally };
+        let counts = if pager == PRESSED {
+            &mut scripted
+        } else if pager == RINGING {
+            &mut rung
+        } else {
+            &mut tally
+        };
         as_each_status_left_says(sim, seed, (pager, &log), counts)?;
         if pager == PRESSED {
             let last = log.iter().rev().find_map(|commit| left_by(commit, pager));
             if last != Some("Silenced") {
-                return Err(stopped(sim, seed, format!("{} was pressed three times and is {last:?}", actor_of(pager))));
+                return Err(stopped(
+                    sim,
+                    seed,
+                    format!("{} was pressed three times and is {last:?}", actor_of(pager)),
+                ));
             }
             no_nag_left(sim, run, seed)?;
         }
     }
-    for wanted in [("touch", "Quiet"), ("touch", "Ringing"), ("press", "Ringing"), ("press", "Silenced")] {
+    for wanted in [
+        ("touch", "Quiet"),
+        ("touch", "Ringing"),
+        ("press", "Ringing"),
+        ("press", "Silenced"),
+    ] {
         let key = (wanted.0.to_owned(), wanted.1.to_owned());
         if scripted.get(&key).copied().unwrap_or(0) == 0 {
             return Err(stopped(
                 sim,
                 seed,
-                format!("{}'s log holds no {} that left it {}, which the script asked: {scripted:?}", actor_of(PRESSED), wanted.0, wanted.1),
+                format!(
+                    "{}'s log holds no {} that left it {}, which the script asked: {scripted:?}",
+                    actor_of(PRESSED),
+                    wanted.0,
+                    wanted.1
+                ),
             ));
         }
     }
-    if tally.get(&("fire".to_owned(), NAG.to_owned())).copied().unwrap_or(0) == 0 {
+    if rung.get(&("fire".to_owned(), NAG.to_owned())).copied().unwrap_or(0) < 2 {
         return Err(stopped(
             sim,
             seed,
-            format!("{} was left ringing for minutes and no nag fired: {tally:?}", actor_of(RINGING)),
+            format!(
+                "{} was left ringing past two of its nag's waits, and its log holds {rung:?}",
+                actor_of(RINGING)
+            ),
         ));
     }
     Ok(())

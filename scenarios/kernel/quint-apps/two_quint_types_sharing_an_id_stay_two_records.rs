@@ -25,12 +25,21 @@ const SEATS: i128 = 3;
 
 /// Every commit of this log writes records of this type and id alone.
 fn writes_only(sim: &Sim<ServedMachine>, seed: u64, log: &[CommitRecord], record: &str) -> Result<(), Failure> {
-    let other = |commit: &&CommitRecord| commit.written.iter().any(|one| one.record.as_str() != record || one.id.as_str() != ID);
+    let other = |commit: &&CommitRecord| {
+        commit
+            .written
+            .iter()
+            .any(|one| one.record.as_str() != record || one.id.as_str() != ID)
+    };
     if log.iter().any(|commit| other(&commit)) {
         return Err(stopped(
             sim,
             seed,
-            format!("{} holds {:?}, and an actor holds only its own type's record under the id", actor(record, ID), shown(log)),
+            format!(
+                "{} holds {:?}, and an actor holds only its own type's record under the id",
+                actor(record, ID),
+                shown(log)
+            ),
         ));
     }
     Ok(())
@@ -42,9 +51,25 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
     faults_then_quiet(sim, run)?;
 
     for (record, action, fields) in [
-        ("Ticket", "issue", vec![("status", sum("Issued")), ("tour", text(ID)), ("seats", int(SEATS))]),
-        ("Pass", "print_pass", vec![("status", sum("Printed")), ("tour", text(ID))]),
-        ("Venue", "open_venue", vec![("status", sum("Opened")), ("opened_by", text(ID)), ("seats", int(SEATS))]),
+        (
+            "Ticket",
+            "issue",
+            vec![("status", sum("Issued")), ("tour", text(ID)), ("seats", int(SEATS))],
+        ),
+        (
+            "Pass",
+            "print_pass",
+            vec![("status", sum("Printed")), ("tour", text(ID))],
+        ),
+        (
+            "Venue",
+            "open_venue",
+            vec![
+                ("status", sum("Opened")),
+                ("opened_by", text(ID)),
+                ("seats", int(SEATS)),
+            ],
+        ),
     ] {
         let log = log_of(sim, run, seed, record, ID)?;
         made_once(sim, seed, &log, (record, ID, action), &fields)?;
@@ -66,7 +91,9 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
         return Err(stopped(
             sim,
             seed,
-            format!("a node holds a log under the bare id {ID}, and every record's actor is named by its type and its id"),
+            format!(
+                "a node holds a log under the bare id {ID}, and every record's actor is named by its type and its id"
+            ),
         ));
     }
     Ok(())

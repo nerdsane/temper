@@ -1,5 +1,6 @@
 //! What the scripts over the tours sample ask and read: a tour planned and booked as the door names it, a request that
 //! brings a record's actor up and writes nothing, and what the log of a record a make made must hold.
+use temper_ir::kinds::principal::Cause;
 use temper_ir::values::{Int, Value};
 use temper_kernel::commit::{CommitRecord, MessageEnded, RefusedFor};
 use temper_kernel::served::ServedMachine;
@@ -45,12 +46,24 @@ pub fn plan(tour: &str, code: &str, venue: &str, seats: i128) -> Request {
         ("venue".to_owned(), text(venue)),
         ("seats".to_owned(), int(seats)),
     ];
-    scripted_on(&actor("Tour", tour), tour, "plan", input, &format!("script-plan-{tour}"))
+    scripted_on(
+        &actor("Tour", tour),
+        tour,
+        "plan",
+        input,
+        &format!("script-plan-{tour}"),
+    )
 }
 
 /// The booking of this tour, under its one key.
 pub fn book(tour: &str) -> Request {
-    scripted_on(&actor("Tour", tour), tour, "book", vec![], &format!("script-book-{tour}"))
+    scripted_on(
+        &actor("Tour", tour),
+        tour,
+        "book",
+        vec![],
+        &format!("script-book-{tour}"),
+    )
 }
 
 /// A tour planned and booked, each answered as applied, and where the booking committed.
@@ -75,11 +88,23 @@ pub fn wake(record: &str, id: &str) -> Request {
         _ => ("plan", vec![("code", text(id)), ("venue", text(id)), ("seats", int(0))]),
     };
     let input = input.into_iter().map(|(key, value)| (key.to_owned(), value)).collect();
-    scripted_on(&actor(record, id), id, action, input, &format!("script-wake-{record}-{id}"))
+    scripted_on(
+        &actor(record, id),
+        id,
+        action,
+        input,
+        &format!("script-wake-{record}-{id}"),
+    )
 }
 
 /// This record's log, from the node holding it now.
-pub fn log_of(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64, record: &str, id: &str) -> Result<Vec<CommitRecord>, Failure> {
+pub fn log_of(
+    sim: &mut Sim<ServedMachine>,
+    run: &mut Run,
+    seed: u64,
+    record: &str,
+    id: &str,
+) -> Result<Vec<CommitRecord>, Failure> {
     held_log(sim, run, seed, &actor(record, id), &wake(record, id))
 }
 
@@ -87,8 +112,16 @@ pub fn log_of(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64, record: &s
 pub fn shown(log: &[CommitRecord]) -> Vec<(u64, String, Vec<(String, String)>, Option<RefusedFor>)> {
     log.iter()
         .map(|commit| {
-            let wrote = commit.written.iter().map(|one| (one.record.as_str().to_owned(), one.id.as_str().to_owned()));
-            (commit.position, commit.action.as_str().to_owned(), wrote.collect(), commit.refused.clone())
+            let wrote = commit
+                .written
+                .iter()
+                .map(|one| (one.record.as_str().to_owned(), one.id.as_str().to_owned()));
+            (
+                commit.position,
+                commit.action.as_str().to_owned(),
+                wrote.collect(),
+                commit.refused.clone(),
+            )
         })
         .collect()
 }
@@ -98,8 +131,16 @@ pub fn writing(log: &[CommitRecord]) -> Vec<&CommitRecord> {
     log.iter().filter(|commit| !commit.written.is_empty()).collect()
 }
 
-/// The commit that made this record: its type's first move, writing it and nothing else, holding these fields. It is the
-/// log's first, and no other commit of the log writes anything.
+/// Of a log, the commits of what a follow-on brought, a make's among them, and not of a request: the seed's workload may
+/// move a made record later, by requests of its own.
+pub fn not_requested(log: &[CommitRecord]) -> Vec<&CommitRecord> {
+    log.iter()
+        .filter(|commit| commit.cause.of_move() != Some(Cause::Request))
+        .collect()
+}
+
+/// The commit that made this record: its log's first, of its type's first move, writing it and nothing else, holding
+/// these fields, and the one commit no request made that writes anything.
 pub fn made_once<'a>(
     sim: &Sim<ServedMachine>,
     seed: u64,
@@ -107,13 +148,17 @@ pub fn made_once<'a>(
     (record, id, action): (&str, &str, &str),
     fields: &[(&str, Value)],
 ) -> Result<&'a CommitRecord, Failure> {
-    let wrote_it: Vec<&CommitRecord> = writing(log);
-    let Some(made) = log.first().filter(|_| wrote_it.len() == 1) else {
+    let by_makes = not_requested(log);
+    let wrote_it: Vec<&&CommitRecord> = by_makes.iter().filter(|commit| !commit.written.is_empty()).collect();
+    let first = log
+        .first()
+        .filter(|first| first.cause.of_move() != Some(Cause::Request));
+    let Some(made) = first.filter(|_| wrote_it.len() == 1) else {
         return Err(stopped(
             sim,
             seed,
             format!(
-                "{} was made by one make, and its log writes in {} commits: {:?}",
+                "{} was made by one make, and {} commits of its log no request made write it: {:?}",
                 actor(record, id),
                 wrote_it.len(),
                 shown(log)
@@ -139,7 +184,10 @@ pub fn made_once<'a>(
             return Err(stopped(
                 sim,
                 seed,
-                format!("{} was made with {field} {found:?}, and its make gave {wanted:?}", actor(record, id)),
+                format!(
+                    "{} was made with {field} {found:?}, and its make gave {wanted:?}",
+                    actor(record, id)
+                ),
             ));
         }
     }
@@ -155,7 +203,14 @@ pub fn each_make_ended_once(
     booked_at: u64,
 ) -> Result<Vec<MessageEnded>, Failure> {
     let Some(booking) = log.iter().find(|commit| commit.position == booked_at) else {
-        return Err(stopped(sim, seed, format!("{}'s log holds nothing at {booked_at}, where book was answered", actor("Tour", tour))));
+        return Err(stopped(
+            sim,
+            seed,
+            format!(
+                "{}'s log holds nothing at {booked_at}, where book was answered",
+                actor("Tour", tour)
+            ),
+        ));
     };
     if booking.action.as_str() != "book" || booking.follow_ons.len() as u64 != MAKES {
         return Err(stopped(

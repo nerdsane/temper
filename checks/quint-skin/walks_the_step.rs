@@ -29,9 +29,10 @@ const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
 };
 /// The samples walked, each with its own file, and how many seeds and steps each takes.
-const SAMPLES: [(&str, &[&str]); 5] = [
+const SAMPLES: [(&str, &[&str]); 6] = [
     ("scenarios/kernel/quint-apps/texts/parcels.qnt", &[]),
     ("scenarios/kernel/quint-apps/texts/shelves.qnt", &[]),
+    ("scenarios/kernel/quint-apps/texts/pagers.qnt", &[]),
     ("checks/admission-binary/app.qnt", &[]),
     ("checks/kernel-generic/registry/registry.qnt", &[]),
     (

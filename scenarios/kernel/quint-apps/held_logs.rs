@@ -28,7 +28,11 @@ pub fn holder(sim: &Sim<ServedMachine>, actor: &str) -> Option<u64> {
 /// holds has no holder to kill, and the script that asked for one said wrong.
 pub fn kill_holder(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64, actor: &str) -> Result<u64, Failure> {
     let Some(node) = holder(sim, actor) else {
-        return Err(stopped(sim, seed, format!("no node holds {actor}, so its holder can't be killed")));
+        return Err(stopped(
+            sim,
+            seed,
+            format!("no node holds {actor}, so its holder can't be killed"),
+        ));
     };
     sim.apply(Step::Crash(node), run)?;
     let left = up(sim);
@@ -59,7 +63,11 @@ pub fn held_log(
     };
     let rows = view.rows(actor, LOG_PREFIX).map_err(|why| stopped(sim, seed, why))?;
     let Some(rows) = rows else {
-        return Err(stopped(sim, seed, format!("node {node} holds {actor}, and its log can't be read there now")));
+        return Err(stopped(
+            sim,
+            seed,
+            format!("node {node} holds {actor}, and its log can't be read there now"),
+        ));
     };
     let mut log = Vec::new();
     for (_, row) in &rows {
@@ -116,7 +124,10 @@ pub fn variant<'a>(fields: &'a BTreeMap<Name, Value>, field: &str) -> Option<&'a
 
 /// The record of this type and id as the last commit of the log that wrote it left it.
 pub fn last_of<'a>(log: &'a [CommitRecord], record: &str, id: &str) -> Option<&'a BTreeMap<Name, Value>> {
-    log.iter().rev().find_map(|commit| wrote(commit, record, id)).map(|one| &one.fields)
+    log.iter()
+        .rev()
+        .find_map(|commit| wrote(commit, record, id))
+        .map(|one| &one.fields)
 }
 
 /// How each message the commit at this position sent ended, by its step, as the sender's log journals it.
