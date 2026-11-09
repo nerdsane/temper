@@ -24,15 +24,13 @@ pub enum Unit {
     Levels,
 }
 
-/*~ } ~*/
+/*~ verus! { ~*/
 
 /// An amount in one unit, which only a limit in that unit can be asked about.
 pub trait Amount: Copy + PartialOrd {
-    const UNIT: Unit;
+    fn unit() -> Unit;
     fn get(self) -> u64;
 }
-
-/*~ verus! { ~*/
 
 /// A number of bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -55,7 +53,9 @@ pub struct Levels(pub u64);
 macro_rules! amount {
     ($name:ident) => {
         impl Amount for $name {
-            const UNIT: Unit = Unit::$name;
+            fn unit() -> Unit {
+                Unit::$name
+            }
             fn get(self) -> u64 {
                 self.0
             }
@@ -67,8 +67,6 @@ amount!(Bytes);
 amount!(Milliseconds);
 amount!(Count);
 amount!(Levels);
-
-/*~ verus! { ~*/
 
 /// Why a limit is what it is. A number with none of these reasons is an invented limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +85,22 @@ pub struct Limit<A> {
     resource: &'static str,
     value: A,
     reason: Reason,
+}
+
+impl<A: Amount> Limit<A> {
+    /// The amount, if this limit allows it, or else the typed refusal to show.
+    pub fn within(&self, amount: A) -> Result<A, LimitReached> {
+        if amount > self.value {
+            return Err(LimitReached {
+                resource: self.resource,
+                unit: A::unit(),
+                limit: self.value.get(),
+                amount: amount.get(),
+                reason: self.reason,
+            });
+        }
+        Ok(amount)
+    }
 }
 
 /*~ } ~*/
@@ -111,20 +125,6 @@ impl<A: Amount> Limit<A> {
 
     pub const fn reason(&self) -> Reason {
         self.reason
-    }
-
-    /// The amount, if this limit allows it, or else the typed refusal to show.
-    pub fn within(&self, amount: A) -> Result<A, LimitReached> {
-        if amount > self.value {
-            return Err(LimitReached {
-                resource: self.resource,
-                unit: A::UNIT,
-                limit: self.value.get(),
-                amount: amount.get(),
-                reason: self.reason,
-            });
-        }
-        Ok(amount)
     }
 }
 
@@ -228,8 +228,6 @@ impl Below {
     }
 }
 
-/*~ } ~*/
-
 impl DepthLeft {
     /// All of a limit's levels, for the outermost call.
     pub const fn of(limit: Limit<Levels>) -> Self {
@@ -238,7 +236,14 @@ impl DepthLeft {
             left: limit.value.0,
         }
     }
+
+    /// All of a limit's levels, for as many outermost calls as there are.
+    pub const fn whole(limit: Limit<Levels>) -> Below {
+        Below(Self::of(limit))
+    }
 }
+
+/*~ } ~*/
 
 /// How many nodes the skin may write while it lowers one spec, helpers inlined. A helper that uses its
 /// argument twice doubles what it is given, so a short file could ask for more than the admission's memory
@@ -443,6 +448,27 @@ pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
     "resource units of a question that asks to run out",
     Count(5),
     Reason::Resource("less than any question costs a solver, so that its budget always runs out"),
+);
+
+/// How long a caller's idempotency key may be. A longer one is refused like a missing one (S-COMMIT-03).
+pub const IDEMPOTENCY_KEY: Limit<Bytes> = Limit::new(
+    "a caller's idempotency key",
+    Bytes(255),
+    Reason::Attack("a key long enough to bloat every commit and dedup entry that keeps it"),
+);
+
+/// How long a key the kernel makes is, whatever went into it: a SHA-256 digest's length.
+pub const KERNEL_DIGEST: Limit<Bytes> = Limit::new(
+    "a key the kernel makes",
+    Bytes(32),
+    Reason::Spec("S-COMMIT-03: follow-on keys are fixed-size digests"),
+);
+
+/// The one window dedup and history reads share.
+pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(
+    "the window a dedup entry and a history read last",
+    Milliseconds(2_592_000_000),
+    Reason::Spec("S-LOG-10: the one 30-day history window, which dedup shares"),
 );
 
 /// How many times a timer's delivery that could not run is tried again before the host gives up on it. With the host's

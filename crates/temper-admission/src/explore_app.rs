@@ -1353,8 +1353,11 @@ impl ExploreStep for AppOnTheStep {
                 ..
             } => self.action_place(action),
             AppMove::Fire { row, .. } => {
-                let timer = self.app().timer(&row.timer);
-                timer.map(|timer| self.action_place(&timer.fires)).unwrap_or(usize::MAX)
+                let fires = self
+                    .app()
+                    .timer(&row.timer)
+                    .map(|timer| self.action_place(&timer.fires));
+                fires.unwrap_or(usize::MAX)
             }
             AppMove::Answer { row, path, .. } => self.action_place(path.as_ref().unwrap_or(&row.maker)),
         }
@@ -1519,8 +1522,8 @@ fn caller_tag(kind: CallerKind) -> u8 {
 }
 
 fn put_value(value: &Value, depth: DepthLeft, out: &mut Vec<u8>) {
-    // A value too deep to write leaves a tag no value has, so that it can't pass for a state.
     let Ok(below) = depth.deeper() else {
+        // No value's tag, so that a value too deep to write can't pass for a state.
         out.push(b'!');
         return;
     };

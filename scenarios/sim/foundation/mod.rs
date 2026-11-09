@@ -8,6 +8,7 @@ mod fault_list;
 mod faults_stay_on_through_an_install_and_a_roll;
 mod fence_holds_under_the_fault_list;
 mod full_disk_stays_full_through_a_restart;
+mod holder_serves_again_once_its_disk_has_room;
 mod machine_faults_outlast_a_restart;
 mod node_lost_with_its_disk_restores_from_the_bucket;
 mod partition_holds_through_a_restart;
@@ -31,6 +32,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "every_fault_kind_fires",
         run: every_fault_kind_fires::run,
+    },
+    Entry {
+        name: "holder_serves_again_once_its_disk_has_room",
+        run: holder_serves_again_once_its_disk_has_room::run,
     },
     Entry {
         name: "machine_faults_outlast_a_restart",
