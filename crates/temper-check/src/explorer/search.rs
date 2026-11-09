@@ -935,7 +935,9 @@ fn names_of_bounds<V>(facts: &AppFacts<V>, instance: &Instance<V>, left: &[usize
     @*/
     {
         /*@ let ghost held = inputs@; @*/
-        let values = &instance.inputs[at];
+        let Some(values) = instance.inputs.get(at) else {
+            break;
+        };
         let text = match printed.get(at) {
             Some(text) => text.clone(),
             None => String::new(),
