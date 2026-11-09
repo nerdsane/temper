@@ -13,7 +13,7 @@ use std::{
     task::{Context, Poll},
 };
 use temperd_ownership::Now;
-use temperd_storage::{db::TimerRow, local::Saved, local::Slot};
+use temperd_storage::{db::TimerRow, failure::Failure, local::Saved, local::Slot};
 use temperd_timers::{Timers, names};
 
 /// A handler that returned: the instance, what it sent and its reply, or what went wrong.
@@ -119,7 +119,7 @@ pub fn fire<A: Actor>(
 }
 
 /// What a database holds about timers right now.
-pub fn read_change(slot: &Slot) -> Result<TimerChange, String> {
+pub fn read_change(slot: &Slot) -> Result<TimerChange, Failure> {
     let (earliest_ms, current) = slot.call(true, |txn| txn.timer_summary())?;
     Ok(TimerChange {
         earliest_ms,
@@ -131,7 +131,7 @@ pub fn read_change(slot: &Slot) -> Result<TimerChange, String> {
 /// since the core last looked does not run. Without a row, the run has nothing to do.
 pub fn begin_firing(slot: &Slot, now_ms: u64) -> Result<Option<TimerRow>, String> {
     slot.begin()?;
-    slot.call(false, |txn| txn.next_due_timer(now_ms))
+    Ok(slot.call(false, |txn| txn.next_due_timer(now_ms))?)
 }
 
 /// One library run's work, with its transaction left open for the commit. Run on disk work.
@@ -196,7 +196,7 @@ pub fn save(slot: &Slot, current: Option<&Option<String>>) -> Result<Saved, Stri
     if let Some(current) = current {
         slot.call(false, |txn| txn.set_current_entry(current.as_deref()))?;
     }
-    slot.save()
+    Ok(slot.save()?)
 }
 
 /// What a hook that panicked ended with, which says it was a panic and not any other way a hook ends.

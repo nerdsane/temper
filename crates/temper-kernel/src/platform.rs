@@ -228,7 +228,7 @@ impl PlatformAction {
         }
     }
 
-    fn from_word(word: &str) -> Option<Self> {
+    pub(crate) fn from_word(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|action| action.word() == word)
     }
 }
@@ -1264,6 +1264,7 @@ impl Asked<'_> {
         let drawn = drawn_bits(fact::APP, &self.log.name(), self.facts.next_position, self.epoch);
         let app = AppId::new(drawn);
         let key = KeyId::of_app(&mint_drawn_app(tenant, app));
+        let actors = Value::Text(String::from(key.scope_prefix()).into());
         let registered = Registered {
             app,
             readable: name,
@@ -1276,7 +1277,7 @@ impl Asked<'_> {
         Ok(Decided::Moved {
             writes,
             also_read: None,
-            made: fields_of([(field::APP, app_value(app))])?,
+            made: fields_of([(field::APP, app_value(app)), (field::ACTORS, actors)])?,
         })
     }
 
@@ -1469,7 +1470,7 @@ fn made_by(action: PlatformAction, commit: &CommitRecord) -> Fields {
     let wanted: &[&str] = if action == PlatformAction::CreateTenant {
         &[field::TENANT, field::LOG]
     } else if action == PlatformAction::CreateApp {
-        &[field::APP]
+        &[field::APP, field::ACTORS]
     } else if action == PlatformAction::ClaimPair {
         &[field::LOG]
     } else {
@@ -1581,11 +1582,6 @@ impl ActorMachine for PlatformMachine {
     /// The one machine that runs in no scope, since the cluster's log belongs to no tenant and no app.
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         self.running = running.ok();
-        if let Some(running) = self.running.clone()
-            && let Some(app) = self.of_an_app()
-        {
-            app.runs_in(Ok(running))?;
-        }
         Ok(())
     }
 
@@ -1604,7 +1600,7 @@ impl ActorMachine for PlatformMachine {
             verified_under: None,
         };
         self.read_at_start = match self.what_a_read_finds(&read, txn) {
-            Err(why) => read_that_did_not_answer(&why, txn)?,
+            Err(_) => read_that_did_not_answer(txn)?,
             Ok(Ok(_)) => Ok(ReadAnswer::Found),
             Ok(Err(PlatformRefusal::NoSuch)) => Ok(ReadAnswer::Absent),
             Ok(Err(_)) => Ok(ReadAnswer::Refused),
@@ -1629,9 +1625,14 @@ impl ActorMachine for PlatformMachine {
 
     /// An app's actor is its app's to say. A platform log answers for itself, the one way it decides anything, on no
     /// rows: what leaves nothing is its answer, and what tried to leave something goes to the log, which claims as ever.
-    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+    fn told_on_nothing(
+        &mut self,
+        running: Option<&RunningScope>,
+        request: &[u8],
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, MachineError> {
         if let Some(app) = self.of_an_app() {
-            return app.told_on_nothing(request, now_ms);
+            return app.told_on_nothing(running, request, now_ms);
         }
         let mut nothing = NothingStored { now_ms, wrote: false };
         let reply = self.handle(request, &mut nothing)?;

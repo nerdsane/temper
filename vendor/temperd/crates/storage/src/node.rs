@@ -8,6 +8,7 @@
 use crate::{
     Config,
     core::{Built, Effect as StorageEffect, Event as StorageEvent, Status, Storage},
+    failure::Failure,
     names::{Name, Plan},
 };
 use serde::{Deserialize, Serialize};
@@ -57,7 +58,7 @@ pub enum Input {
     /// An [`Output::Install`] or [`Output::Reuse`] failed.
     InstallFailed {
         activation: Activation,
-        reason: String,
+        reason: Failure,
     },
     /// A pass of the capturer produced a file.
     Built {
@@ -100,7 +101,7 @@ pub enum Notice {
     FinalStored(Activation),
     Failed {
         activation: Activation,
-        reason: String,
+        reason: Failure,
     },
 }
 
@@ -416,13 +417,13 @@ impl Node {
             }
             StorageEffect::FinalStored(a) => out.push(Output::Storage(Notice::FinalStored(a))),
             StorageEffect::Failed { activation, reason } => {
-                fail(activation, reason, work, out);
+                fail(activation, reason.into(), work, out);
             }
         }
     }
 }
 
-fn fail(activation: Activation, reason: String, work: &mut VecDeque<Work>, out: &mut Vec<Output>) {
+fn fail(activation: Activation, reason: Failure, work: &mut VecDeque<Work>, out: &mut Vec<Output>) {
     out.push(Output::Storage(Notice::Failed {
         activation: activation.clone(),
         reason,
