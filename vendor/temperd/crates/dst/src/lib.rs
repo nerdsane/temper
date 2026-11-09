@@ -1004,7 +1004,8 @@ impl<A: Actor> Cluster<A> {
     /// The actors whose names start with this, that the bucket has an owner record for.
     #[must_use]
     pub fn actors_under(&self, start: &str) -> Vec<String> {
-        let keys = self.bucket.under(&actor_prefix(start)).map(|(key, _)| key);
+        let start = actor_prefix(start);
+        let keys = self.bucket.under(&start).map(|(key, _)| key);
         let names = keys.filter_map(|key| key.strip_prefix("actors/")?.strip_suffix("/owner.json"));
         names.map(str::to_owned).collect()
     }
