@@ -6,7 +6,6 @@
 //! can stop a key's form being taken: such a key sorts first, and encoding the whole refuses it. Lookups
 //! compare keys one by one, since a map in an IR value is short.
 
-use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use core::slice;
 
@@ -341,18 +340,6 @@ impl<K: Canonical + PartialEq, V> FromIterator<(K, V)> for SortedMap<K, V> {
     }
 }
 
-impl<K: Canonical + PartialEq, V> From<BTreeMap<K, V>> for SortedMap<K, V> {
-    fn from(entries: BTreeMap<K, V>) -> Self {
-        entries.into_iter().collect()
-    }
-}
-
-impl<K: Canonical + PartialEq, V, const N: usize> From<[(K, V); N]> for SortedMap<K, V> {
-    fn from(entries: [(K, V); N]) -> Self {
-        entries.into_iter().collect()
-    }
-}
-
 impl<'a, K, V> IntoIterator for &'a SortedMap<K, V> {
     type Item = &'a (K, V);
     type IntoIter = slice::Iter<'a, (K, V)>;
@@ -431,18 +418,6 @@ impl<T: Canonical + PartialEq> FromIterator<T> for SortedSet<T> {
             set.insert(item);
         }
         set
-    }
-}
-
-impl<T: Canonical + PartialEq> From<BTreeSet<T>> for SortedSet<T> {
-    fn from(items: BTreeSet<T>) -> Self {
-        items.into_iter().collect()
-    }
-}
-
-impl<T: Canonical + PartialEq, const N: usize> From<[T; N]> for SortedSet<T> {
-    fn from(items: [T; N]) -> Self {
-        items.into_iter().collect()
     }
 }
 

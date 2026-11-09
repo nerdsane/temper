@@ -9,7 +9,8 @@
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::encoding::{write_bytes, write_u64};
+use crate::encoding::{Canonical, write_u64};
+use crate::limits::{DepthLeft, RECURSION};
 use crate::values::Name;
 
 /// What a field of a view shows. The list is closed, and none of it holds text or bytes from a run: a
@@ -59,7 +60,10 @@ impl View<'_> {
 }
 
 fn word(text: &str, out: &mut Vec<u8>) {
-    write_bytes(text.as_bytes(), out);
+    // Bytes hold nothing nested, so the top of the depth limit is never past. Nothing half written goes out if it is.
+    if text.as_bytes().to_vec().encode(out, DepthLeft::of(RECURSION)).is_err() {
+        out.clear();
+    }
 }
 
 /// The one line a log shows: `what label=shown label=shown`.
