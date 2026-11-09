@@ -748,7 +748,7 @@ This record starts from what was written down by 9 November, so some details are
 - **`a_restore_holds_every_answered_write`**, in `a_fire_is_one_append_of_the_whole_move` seed 106 and `a_delivery_fires_only_a_live_due_arming` seed 131 on the timer branch, and in `commit_holds_the_whole_move` seed 165 and `kernel_commit_is_one_append_as_the_platform` seed 64 on main at 52a52618. Traced on the first: a copied frame ran one request twice, the first run's check let go, and the second run's write, not yet in the bucket, was counted as answered, because what a request made is kept by request and not by run. So a false alarm in the assertion library. Not seen since main's d58fcf1e runs a frame once.
 - **`audit_stopped_drain`**, an auditor's scratch scenario at f2d01c76, seed not recorded, not committed. A drained node with its process up swallows wakes too, and this also fails with the wake looped back as the runtime came. The auditor didn't count it, because a real drain ends when the process exits, and the report still lists it as open.
 
-## 79. The simulator's nodes took part in Messaging, which no real node did
+## 82. The simulator's nodes took part in Messaging, which no real node did
 
 - **Scenario:** `a_quint_message_reaches_another_actor` seed 1, as a node runs one (`Options::as_a_node_runs`), which passed with the router in place, so its red had to take the router's delivery out (`scenarios/kernel/quint-apps/RED.md`).
 - **Found at:** f09a56e9c, writing that scenario. `docs/NOT-WIRED.md` already said a real node dropped `Event::Deliver`.
