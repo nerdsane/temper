@@ -4,6 +4,12 @@ An agent building a tool on Temper from outside, from `docs/FIRST-RUN.md`, `docs
 
 Everything below is real: a SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, as `tools/first-run/run.sh` has it), keys made in files for each run and never printed, the real `temper-admission` with its pinned solvers, the real `temper-serve` on a real disk, and real HTTP from curl and Python in other processes. The first admission ran on `workspace-temper-v2-10`; everything else on `workspace-temper-v2-7`, at a load of 20 to 150 on 16 threads all the while, so every time here is that machine's. The scripts are in `user-big-app/`: `lib.sh` (bucket, keys, node, calls), `run1.sh` (tenant, issuer, app, admission, node, deploy, then a `drive*.sh`), `admit.sh` and `admit5.sh` (generator and admission, timed), `gateway.py` (the card gateway), `tap.py` and `tapread.py` (a recorder between the node and its bucket). Findings are by their number in `docs/DST-FINDINGS.md`.
 
+## Where it stands, at b92cda18
+
+- **Works for a user:** a tenant, an issuer, an app, admission and a deploy; a node that starts on its first try (finding 62, fixed by another builder); five records with moves, guards and statuses, each refusal typed and in the app's words; unique keys, under a race too (finding 65, fixed here); idempotency keys; a role by a grant; a timer, after a restart too; `kill -9` with nothing lost; `$metadata` and `$history`.
+- **Doesn't, yet:** a rule (every one of the shop's five one-record rules is proved, and admission stops at the evolution check, which hasn't landed; the rule across jobs and invoices is needs-coordination); a message between records and an outside call (each move answers 200 and its follow-on goes nowhere); a module; a list, `$offered`, `$commits`, `$openapi`, `/status`; a second version over a deployed one; a guide in `docs/` past one record, and a generator outside `checks/`.
+- **Findings:** 62 (fixed by another builder), 63 (open), 64 and 65 (fixed here), 66 (harness, fixed in part).
+
 ## How a person learns to write an app
 
 What's in `docs/` shows one record with no rule, no message, no timer and no outside call: `docs/first-run/spec.qnt`. Nothing in `docs/` says how to write a second record, a unique key, a message, a timer, an outside call, a role or a module. `docs/AUTHORING-PILOT.md` says what its sessions were given: the library's text in `crates/temper-quint/src/library.rs` and an app under `checks/explorer/gate_apps/`. So this app was written from those two, which is reading the crates. **Docs: a person has no guide past one record.**
@@ -113,10 +119,29 @@ Each run: a tenant and an issuer made by the operator, an app made by its owner,
 
 ### The fix for finding 65, and again as a user
 
-`told_on_nothing` sends a reply that names claims to the actor (c4647466). `a_first_create_through_the_door_claims_its_value_once`, which sends each ask through the door as a real node does, was red on seeds 0 and 1 at b5f76e7c and passed on both at c4647466 (`scenarios/kernel/unique-key-claims/RED.md`).
+`told_on_nothing` sends a reply that names claims to the actor (c4647466). `a_first_create_through_the_door_claims_its_value_once`, which sends each ask through the door as a real node does, was red on seeds 0 and 1 at b5f76e7c and passed on both at c4647466 and again at b92cda18, with the same traces (`scenarios/kernel/unique-key-claims/RED.md`). `two_creates_of_one_value_make_one_record` passed seeds 0 and 1 at b92cda18 with the traces it had before the fix.
+
+### Again as a user at b92cda18: main with findings 62 and 65 fixed (`runs/r7.txt`, `runs/admit7-b92cda18.txt`)
+
+| Asked | Answer | Fair? |
+|---|---|---|
+| Start the node, three lives with a `kill -9` between | up on the first try each time, in 1.9 to 2.4 s | Yes: finding 62's fix holds here |
+| `Customer('asha')/App.sign_up` with a fresh email | 200 `recorded`, 1.48 s; the read shows her | Yes: finding 65's fix holds |
+| The same email under `asha2` | 409 `key_held`, `by: "asha"`: `whose value asha holds; another value of that key would pass` | Yes, and it names who |
+| `Part('chain')` with a SKU, `receive` 12; the SKU again under `chain2` | 200, 200; 409 `key_held` `by: "chain"` | Yes |
+| `discontinue`, then `receive` | 200; 409 `wrong_status`: `a record in Stocked would pass` | Yes |
+| `put_back` on a discontinued part | 200, stock 13 | Yes, as the app says |
+| `owe` 300, `close_account`, `settle` 500, `settle` 300, `close_account` | 200; 422 `An account that owes stays open.`; 422 `A customer can't settle more than they owe.`; 200; 200; `$history` shows all four moves | Yes |
+| One email under ten ids at once | 1 `recorded`, 9 `key_held`, all in 1.05 s | Yes |
+| 30 sign-ups one by one | all 30, 3.0 a second, p50 0.32 s, max 0.59 s | At 58fe5099 it was 1.1 a second with a max of 6.7 s |
+| 40 hires one by one | all 200, 0.15 to 1.70 s, none at 2.2 s | |
+| After `kill -9` and a start | `asha` `Closed` at position 3; a new sign-up 200 | Yes |
+| Admission of `shop-no-rules` | admitted, verdict `1-1-6-0-4.verdict`, in 32.6 s | Three times what it took at 73ee1a47, at about the same load: B-04's budgets moved on main between |
+| Admission of `shop`, six rules | refused in 90.8 s: five `proven`, each after a search that ran out at depth 1 or 2; `money_across_jobs_and_invoices rejected-needs-coordination` (cvc5 9167, z3 0) | The five went on to the prover and were proved, which at 73ee1a47 they weren't. The sixth reads a job and an invoice, two actors, and SPEC's S-VERIFY-06 proves only a rule inside one actor or an entity group, so needs-coordination is the typed answer. But SPEC says a refusal carries a suggested fix, here an entity group, and the verdict says none |
+| Admission of `shop-one-record-rules`, the shop with only its five rules that each read one record | refused in 85.5 s: all five `proven`, then `the evolution check against stored records: it has not landed, so this step can't run` | Fair and plain: every rule proved, and the step after isn't built, so no app with a rule can be served yet |
 
 ## What doesn't exist yet, tried
 
-- **A rule admitted.** None can be today, proved or not (above).
+- **A rule admitted.** None can be today: at b92cda18 the shop's five one-record rules are all proved, and admission stops at the evolution check, which hasn't landed.
 - **A message between records, an outside call.** Each move answers 200 and its follow-on goes nowhere (above).
 - **A module.** Refused at parse (above).
