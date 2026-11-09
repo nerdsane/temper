@@ -44,3 +44,7 @@ scenario=a_quint_guard_finds_a_child_by_its_id seed=0 commit=f38459681d8a0000075
 scenario=a_quint_repeat_gets_its_first_receipt seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: repeated-parcel: book was refused for NoKey on the log at None, and the step says otherwise
 scenario=a_quint_rule_compares_rows_by_their_fields seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: scripted-shelf: put_up was refused for NoKey on the log at None, and the step says otherwise
 scenario=a_quint_timer_fires_on_its_own seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: timed-parcel: book was refused for NoKey on the log at None, and the step says otherwise
+
+A Quint app holds to what its text says, at a commit that takes its behaviour out: a Quint `<` reads as at most. The next commit but one puts it back.
+
+scenario=a_quint_app_does_what_its_text_says seed=1 commit=08f982056db071831b3539ad5ffbecb70b5f2720 assertion=transition 364: is_less on guards answered Applied { position: 13 }

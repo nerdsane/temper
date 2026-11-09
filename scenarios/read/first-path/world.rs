@@ -88,6 +88,7 @@ module notes {
 
   pure val statements: List[Statement] = [
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Note", moves: ["write", "amend", "close"] }), when: Always },
+    { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Note", fields: AllFields }), when: Always },
   ]
   // temper:generated begin
   // temper:generated end
