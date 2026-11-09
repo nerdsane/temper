@@ -1,6 +1,5 @@
 // A gauge that counts down as it ticks, for the small checker's first user: two rules on what `%` and `/` give for a
-// negative number, each said only past the 100th tick, beyond any search's reach. If what a proof takes them to mean
-// differs from what a move computes, a rule proven here is broken at run time from the 101st tick.
+// negative number, each said only past the 100th tick.
 module gauge_record {
   import temper.* from "./temper"
 

@@ -109,14 +109,14 @@ call platform POST /tenants "$(body '{}')"
 tenant=$(said tenant)
 call platform POST "/tenants/$tenant/issuers" "$(body "{\"issuer\":\"$site\",\"audience\":\"records\",\"keys\":[{\"kid\":\"k1\",\"crv\":\"P-256\",\"x\":\"$sx\",\"y\":\"$sy\"}],\"signs_people_in\":true}")"
 declare -A app hash
-for name in gauge gauge-false gauge-pair gauge-mod; do
+for name in gauge gauge-false gauge-pair gauge-mod gauge-div; do
     call ann POST /apps "$(body "{\"readable_name\":\"$name\"}")"
     app[$name]=$(said app)
     [ -n "${app[$name]}" ] || { echo "no app"; exit 1; }
 done
 
 # ---- each app: the author's tool writes its marked part, and admission, a program of its own, judges it ----
-for name in gauge gauge-false gauge-pair gauge-mod; do
+for name in gauge gauge-false gauge-pair gauge-mod gauge-div; do
     prefix="t$(width "$tenant")-a$(width "${app[$name]}")-"
     store=$base/stores/$prefix
     echo "\$ fill $name.qnt $name.spec.qnt"
@@ -144,7 +144,7 @@ second=$(find "$again" -name '*.verdict' | head -n 1)
 cmp "$first" "$second" && echo "the two verdicts are the same bytes, $(sha256sum <"$first" | cut -c1-16)"
 
 # ---- the owner deploys each, on the node that has run all along ----
-for name in gauge gauge-false gauge-pair gauge-mod; do
+for name in gauge gauge-false gauge-pair gauge-mod gauge-div; do
     call ann POST "/apps/${app[$name]}/bundles" "$base/$name.spec.qnt"
 done
 sleep 2
@@ -173,7 +173,7 @@ call ann POST "$h/App.tick" "$(body '{}')"
 call ann GET "$h"
 
 # ---- the gauge that counts down: past the 100th tick, what a move computes of % and / ----
-m="/apps/${app[gauge-mod]}/tdata/Gauge('down')"
+m="/apps/${app[gauge-div]}/tdata/Gauge('down')"
 call ann POST "$m/App.start" "$(body '{}')"
 quiet=1 ok=0 other=
 for i in $(seq 1 99); do
@@ -185,8 +185,13 @@ echo "ticks 1 to 99: $ok answered 200; others:${other:- none}"
 for i in 100 101 102 103 104; do call ann POST "$m/App.tick" "$(body '{}')"; done
 call ann GET "$m"
 
-# ---- the two apps admission refused: what a caller meets ----
-for name in gauge-false gauge-pair; do
+# ---- what the pinned Quint says of the same two numbers ----
+quint=$(PATH=$tools command -v quint)
+echo "\$ quint, $quint, $(PATH=$tools quint --version 2>&1 | tail -n 1)"
+printf -- '-101 / 2\n-101 %% 2\n(-101 / 2) * 2 + (-101 %% 2)\n' | PATH=$tools timeout 120 quint 2>&1 | tail -n 8
+
+# ---- the apps admission refused: what a caller meets ----
+for name in gauge-false gauge-pair gauge-mod; do
     call ann POST "/apps/${app[$name]}/tdata/Gauge('one')/App.start" "$(body '{}')"
 done
 
