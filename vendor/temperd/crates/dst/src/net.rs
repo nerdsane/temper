@@ -5,7 +5,8 @@
 //! which a schedule decides. A frame already sent can still arrive after its connection broke,
 //! because the receiving node may have read it first.
 use std::collections::{BTreeMap, BTreeSet};
-use temperd_messaging::wire::{Answer, Envelope};
+use temperd_messaging::router::Output;
+use temperd_messaging::wire::{Answer, Envelope, envelope};
 use temperd_ownership::Process;
 
 /// One direction of connection: who opened it, to whom.
@@ -37,6 +38,30 @@ pub struct Frame {
     pub envelope: Envelope,
     /// A second copy of a frame.
     pub copy: bool,
+}
+
+impl Frame {
+    /// The entry this frame's wake names, if it carries a wake.
+    #[must_use]
+    pub fn wake_entry(&self) -> Option<String> {
+        entry_of_wake(&self.envelope)
+    }
+}
+
+fn entry_of_wake(sent: &Envelope) -> Option<String> {
+    match &sent.kind {
+        Some(envelope::Kind::Wake(entry)) => Some(String::from_utf8_lossy(entry).into_owned()),
+        _ => None,
+    }
+}
+
+/// The actor and the entry of the wake this output sends, if it sends one.
+#[must_use]
+pub fn wake_sent(output: &Output) -> Option<(String, String)> {
+    let Output::Transmit { envelope, .. } = output else {
+        return None;
+    };
+    entry_of_wake(envelope).map(|entry| (envelope.actor.clone(), entry))
 }
 
 /// A frame the receiving node read, and where its answer goes.
@@ -154,7 +179,7 @@ impl Net {
             .map(|(id, _)| *id)
     }
     /// The stream the next frame a node reads gets.
-    pub(super) const fn next_stream_id(&self) -> u64 {
+    pub const fn next_stream_id(&self) -> u64 {
         self.next_stream + 1
     }
     /// Frames with an earlier one ahead of them on their connection.
