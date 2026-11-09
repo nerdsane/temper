@@ -1917,7 +1917,8 @@ impl MoveMachine {
             trace_context: effect.trace_context.clone(),
             platform_positions: Vec::new(),
         };
-        let (position, asked_by) = (log.next_position, Some(effect.position));
+        let position = log.next_position;
+        let asked_by = Some(effect.position);
         self.commit_journaling(
             position,
             log,
@@ -2047,8 +2048,7 @@ fn set_wake(at: Option<u64>, txn: &mut impl Txn) -> Result<(), MachineError> {
     let Some(deadline_ms) = at.as_ref() else {
         return Ok(());
     };
-    let (timer, fires) = (String::from(WAKE_TIMER), Vec::new());
-    txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
+    txn.set_timer(WAKE_TIMER, *deadline_ms, &[], fire_retries())?;
     Ok(())
 }
 
