@@ -1576,6 +1576,10 @@ impl MoveMachine {
         now: &Time,
         records: &ActorRecords,
     ) -> Result<Moved, RefusedFor> {
+        // A registry actor is the kernel's, so no move of an app's makes or finds a record on one (S-COMMIT-04).
+        if names_a_registry(self.table.app(), &request.record) {
+            return Err(RefusedFor::NoSuchRecord);
+        }
         let Some(declared) = self.table.app().action(&request.action) else {
             return Err(RefusedFor::UndeclaredAction);
         };
@@ -1670,9 +1674,6 @@ impl MoveMachine {
         let bytes = u64::try_from(request.key.len()).unwrap_or(u64::MAX);
         if request.key.is_empty() || bytes > IDEMPOTENCY_KEY.value().0 {
             return refused(RefusedFor::NoKey);
-        }
-        if names_a_registry(&request.record) {
-            return refused(RefusedFor::NoSuchRecord);
         }
         let now = log.commit_time(txn.now());
         let key = request.commit_key(CommitCause::Move(Cause::Request));

@@ -27,7 +27,7 @@ use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::kinds::record::{AlternateId, KERNEL_COMMIT_ACTION};
+use temper_ir::kinds::record::{AlternateId, KERNEL_COMMIT_ACTION, Record};
 use temper_ir::limits::{CLAIM_CHECK_AFTER, MOVE_ATTEMPTS};
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_step::{ActorRecords, Planned};
@@ -38,18 +38,19 @@ use crate::commit::{
 };
 use crate::log::{Reader, put_bytes, put_count, put_text, write_value};
 
-/// What the name of a registry actor starts with. No record's id may start so, so no record lives in one.
-const REGISTRY_PREFIX: &str = "registry-";
-
 /// The bare name of the registry actor its app, record type and key name. The app is what the name sits under, and
 /// no value is in it, since a value may be personal.
 pub fn registry_actor(record: &Name, key: &Name) -> String {
-    format!("{REGISTRY_PREFIX}{}-{}", record.as_str(), key.as_str())
+    format!("registry-{}-{}", record.as_str(), key.as_str())
 }
 
-/// Whether an id names a registry actor, which is the kernel's and holds no record.
-pub(crate) fn names_a_registry(id: &OpaqueId) -> bool {
-    id.as_str().starts_with(REGISTRY_PREFIX)
+/// Whether an id names one of this app's registry actors, which are the kernel's and hold no record.
+pub(crate) fn names_a_registry(app: &App, id: &OpaqueId) -> bool {
+    let is_it = |record: &Record| {
+        let mut keys = record.alternate_ids.iter();
+        keys.any(|key| registry_actor(&record.name, &key.name) == id.as_str())
+    };
+    app.records.iter().any(is_it)
 }
 
 /// What a claim's id is a digest of.
