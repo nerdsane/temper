@@ -3,8 +3,8 @@
 # From a checkout with temper-serve, temper-admission and temper-seeds built, as tools/first-run/run.sh is run, in a bucket no
 # earlier run used. A person makes three apps and proposes each a bundle from checks/vacuity-and-seeds/: a lamp one move of which
 # no state enables, a lamp whose rule reads only a field no move changes, and a lamp every move of which some state enables.
-# Admission, a program of its own, judges each into its app's store, the seed program on its search path; the node starts told
-# of each app and that bundle; and each proposal over HTTP says what admission said.
+# Admission, a program of its own, judges each into its app's store, the seed program on its search path, and each proposal
+# over HTTP to the one running node says what admission said.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 base=$1 endpoint=$2 bucket=$3 bucket_keys=$4
@@ -40,9 +40,9 @@ umask 022
 start_node() {
     "$built/temper-serve" --listen ":$port" --bucket-endpoint "$endpoint" --bucket "$bucket" \
         --bucket-keys "$bucket_keys" --node 1 --data "$base/data" --root-key "$keys/root" \
-        --platform-issuer "$keys/operator-issuer" "$@" >>"$base/out/node.log" 2>&1 &
+        --platform-issuer "$keys/operator-issuer" --stores "$base/stores" "$@" >>"$base/out/node.log" 2>&1 &
     pid=$!
-    echo "\$ temper-serve --listen :$port --bucket $bucket --data $base/data $*  # pid $pid"
+    echo "\$ temper-serve --listen :$port --bucket $bucket --data $base/data --stores $base/stores $*  # pid $pid"
 }
 wait_for_life() {
     for _ in $(seq 1 900); do
@@ -74,7 +74,6 @@ call platform POST /tenants "$(body '{}')"
 tenant=$(said tenant)
 [ -n "$tenant" ] || { echo "no tenant: this needs a bucket no earlier run used"; kill -9 "$pid"; exit 1; }
 call platform POST "/tenants/$tenant/issuers" "$(body "{\"issuer\":\"$site\",\"audience\":\"records\",\"keys\":[{\"kid\":\"k1\",\"crv\":\"P-256\",\"x\":\"$sx\",\"y\":\"$sy\"}],\"signs_people_in\":true}")"
-serving=()
 declare -A app_of
 for name in dead-action unaffected-rule lamp; do
     call ann POST /apps "$(body "{\"readable_name\":\"$name\"}")"
@@ -86,14 +85,8 @@ for name in dead-action unaffected-rule lamp; do
     echo "\$ temper-admission --bundle $name.qnt --store $store"
     PATH=$tools "$built/temper-admission" --bundle "$base/specs/$name.qnt" --store "$store" | tee "$base/out/admission-$name"
     echo "exit ${PIPESTATUS[0]}"
-    hash=$(sed -n 's/^admission: [a-z]* \([0-9a-f]*\):.*/\1/p' "$base/out/admission-$name")
-    [ -n "$hash" ] || { echo "admission gave no verdict on $name"; kill -9 "$pid"; exit 1; }
-    serving+=(--app "$prefix" "$hash" "$store/$hash")
 done
 
-echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
-start_node "${serving[@]}"
-wait_for_life 2
 for name in dead-action unaffected-rule lamp; do
     call ann POST "/apps/${app_of[$name]}/bundles" "$base/specs/$name.qnt"
 done
