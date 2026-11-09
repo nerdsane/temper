@@ -11,6 +11,7 @@ use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::mem;
+use std::sync::OnceLock;
 use temper_api::{Api, ApiAnswer, ApiRequest, Asking, Turn};
 use temper_check::gate::{bundle_hash, verdict_on};
 use temper_check::loader::{BundleFile, generate_marked_part, load};
@@ -365,30 +366,31 @@ pub(super) fn loaded(text: &str) -> App {
     load(&files, &ceilings).expect("the one loader takes a spec here").ir
 }
 
-// Each of these is worked out again wherever it is asked for, and nothing here keeps one: a static would outlive its
-// run, so one seed's run could rest on another's, and only the seeded scheduler reaches `std::sync`. A host's machine
-// is made with no world to hold a table in, so it loads its app as `scenarios/read/first-path` does.
-
 /// The sample app's whole spec.
-pub fn sample_bundle() -> String {
-    written(SAMPLE_SPEC)
+pub fn sample_bundle() -> &'static str {
+    static HELD: OnceLock<String> = OnceLock::new();
+    HELD.get_or_init(|| written(SAMPLE_SPEC))
 }
 
-fn sample_app() -> App {
-    loaded(&sample_bundle())
+fn sample_app() -> &'static App {
+    static HELD: OnceLock<App> = OnceLock::new();
+    HELD.get_or_init(|| loaded(sample_bundle()))
 }
 
 /// The first version's whole spec.
-pub fn earlier_bundle() -> String {
-    written(EARLIER_SPEC)
+pub fn earlier_bundle() -> &'static str {
+    static HELD: OnceLock<String> = OnceLock::new();
+    HELD.get_or_init(|| written(EARLIER_SPEC))
 }
 
-fn earlier_app() -> App {
-    loaded(&earlier_bundle())
+fn earlier_app() -> &'static App {
+    static HELD: OnceLock<App> = OnceLock::new();
+    HELD.get_or_init(|| loaded(earlier_bundle()))
 }
 
-fn later_app() -> App {
-    loaded(&written(LATER_SPEC))
+fn later_app() -> &'static App {
+    static HELD: OnceLock<App> = OnceLock::new();
+    HELD.get_or_init(|| loaded(&written(LATER_SPEC)))
 }
 
 /// What a node serves the sample app from, through the real door and Cedar's statements.
@@ -396,7 +398,7 @@ fn later_app() -> App {
 pub struct Sample;
 impl MoveTable for Sample {
     fn table() -> TransitionTable {
-        TransitionTable::new(sample_app())
+        TransitionTable::new(sample_app().clone())
     }
     fn serving() -> Serving {
         Serving {
@@ -405,7 +407,7 @@ impl MoveTable for Sample {
         }
     }
     fn policy() -> Option<(Box<dyn PolicyDoor>, Authority)> {
-        let door = CedarDoor::new(&sample_app(), POLICY_WORK.value());
+        let door = CedarDoor::new(sample_app(), POLICY_WORK.value());
         Some((Box::new(door), Authority::default()))
     }
 }
@@ -419,7 +421,7 @@ pub type SampleNode = MachineFrom<Sample>;
 pub struct Versions;
 impl MoveTable for Versions {
     fn table() -> TransitionTable {
-        TransitionTable::new(earlier_app())
+        TransitionTable::new(earlier_app().clone())
     }
     fn serving() -> Serving {
         Serving {
@@ -442,7 +444,7 @@ fn read_versions(_at: &str, _app: &ScopeHandle<AppScope>, bundle: &str) -> Optio
     } else {
         return None;
     };
-    value_to_ir_bytes(&held, depth(), depth())
+    value_to_ir_bytes(held, depth(), depth())
         .ok()
         .map(|bytes| bytes.as_slice().to_vec())
 }
@@ -456,7 +458,8 @@ fn versions_store() -> BundleStore {
 
 /// The hash of the later version.
 pub fn later_hash() -> String {
-    bundle_hash(written(LATER_SPEC).as_bytes())
+    static HELD: OnceLock<String> = OnceLock::new();
+    HELD.get_or_init(|| bundle_hash(written(LATER_SPEC).as_bytes())).clone()
 }
 
 /// Why a script ended early: what it asserted, or what the simulator's own checks found.
@@ -552,8 +555,8 @@ pub struct Shell {
     pub never_kept: Vec<String>,
     /// The kinds a commit's principal may have, which are what a binding here lists.
     pub kinds_listed: Vec<String>,
-    /// The app whose record types a row is held to, loaded for this run alone.
-    declared: Option<App>,
+    /// The app whose record types a row is held to.
+    declared: Option<&'static App>,
     /// How many commits were held to all that.
     pub commits_read: u64,
     /// The time as of the last transition, for what hears of none.
@@ -561,7 +564,7 @@ pub struct Shell {
 }
 
 impl Shell {
-    fn new(seed: u64, declared: Option<App>) -> Self {
+    fn new(seed: u64, declared: Option<&'static App>) -> Self {
         let mut keys = Schedule::stream(seed, "cluster-root-key");
         let mut bytes = [0; 32];
         for byte in &mut bytes {
@@ -754,7 +757,7 @@ impl Shell {
                 return Err(format!("{here}: {:?} has a kind no binding lists", commit.principal));
             }
         }
-        let Some(app) = &self.declared else {
+        let Some(app) = self.declared else {
             return Ok(());
         };
         for written in &commit.written {
@@ -878,7 +881,7 @@ pub struct World<N: MakesMachine> {
 }
 
 impl<N: MakesMachine> World<N> {
-    fn start(seed: u64, declared: Option<App>, store: Option<BundleStore>) -> Result<Self, Stop> {
+    fn start(seed: u64, declared: Option<&'static App>, store: Option<BundleStore>) -> Result<Self, Stop> {
         let mut shell = Shell::new(seed, declared);
         let options = Options {
             steps: STEPS_UNDER_FAULTS,
@@ -1256,8 +1259,7 @@ impl<N: MakesMachine> World<N> {
     }
 
     /// An app this credential makes, with this bundle admitted and deployed.
-    pub fn installed(&mut self, credential: &str, bundle: impl AsRef<str>) -> Result<String, Stop> {
-        let bundle = bundle.as_ref();
+    pub fn installed(&mut self, credential: &str, bundle: &str) -> Result<String, Stop> {
         let app = self.app_by(credential, "sample")?;
         let request = self.post(&format!("/apps/{app}/bundles"), Some(credential), bundle);
         let answer = self.http(&request)?;
@@ -1305,7 +1307,7 @@ pub fn ran_on_versions(seed: u64, script: impl FnOnce(&mut World<VersionsNode>) 
 
 pub(super) fn ran_on<N: MakesMachine>(
     seed: u64,
-    declared: Option<App>,
+    declared: Option<&'static App>,
     store: Option<BundleStore>,
     script: impl FnOnce(&mut World<N>) -> Result<(), Stop>,
 ) -> Ending {
