@@ -4,6 +4,8 @@
 //! - `run <pack> [threads] [repeats]`: checks every case, says how many it accepted, and the least time.
 //! - `one <question file> <proof file>`: one case as one process, for what a whole process costs.
 //! - `questions <pack>`: reads every case's question and no proof, for what reading alone costs.
+//! - `agree <pack>`: the same answers, the very same refusals included, on 1, 2, 4, 8 and 16 threads, with every other
+//!   proof cut short by a line so that half of them are refused.
 //! - `sha <file>..`: each file's SHA-256 as the checker takes it, to hold it to another program's.
 //!
 //! A pack is `=== <name>`, a question, a line `--- `, a proof, and so on. Its text may hold a private app's question,
@@ -94,6 +96,21 @@ fn questions(path: &str) {
     println!("cases={} read={read}", cases.len());
 }
 
+fn agree(path: &str) {
+    let pack = fs::read_to_string(path).expect("the pack");
+    let mut cases = cases(&pack);
+    for case in cases.iter_mut().step_by(2) {
+        let kept = case.proof.trim_end().rfind('\n').map_or(0, |at| at + 1);
+        case.proof = &case.proof[..kept];
+    }
+    let one = verdicts(&cases, 1);
+    let accepted = one.iter().filter(|verdict| verdict.is_ok()).count();
+    for threads in [2, 4, 8, 16] {
+        assert!(verdicts(&cases, threads) == one, "{threads} threads answered differently from one");
+    }
+    println!("cases={} accepted={accepted} refused={}: the same answers on 1, 2, 4, 8 and 16 threads", cases.len(), cases.len() - accepted);
+}
+
 fn run(path: &str, threads: usize, repeats: usize) {
     let began = Instant::now();
     let pack = fs::read_to_string(path).expect("the pack");
@@ -136,6 +153,7 @@ fn main() {
     match words.as_slice() {
         ["stamp", from, to] => stamp(from, to),
         ["questions", path] => questions(path),
+        ["agree", path] => agree(path),
         ["run", path] => run(path, 1, 1),
         ["run", path, threads] => run(path, threads.parse().expect("threads"), 1),
         ["run", path, threads, repeats] => run(path, threads.parse().expect("threads"), repeats.parse().expect("repeats")),

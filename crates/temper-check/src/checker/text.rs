@@ -526,7 +526,10 @@ fn end_of_word(bytes: &[u8], from: usize) -> usize /*@ named end @*/
         decreases bytes@.len() - at,
     @*/
     {
-        if past_whitespace(bytes, at).is_some() || matches!(bytes.get(at), Some(b'(' | b')' | b';' | b'"')) {
+        // Nearly every byte of a word is ASCII that ends no word, and such a byte says all there is to say.
+        if !matches!(bytes.get(at), Some(b'!' | b'#'..=b'\'' | b'*'..=b':' | b'<'..=b'\x7F'))
+            && (past_whitespace(bytes, at).is_some() || matches!(bytes.get(at), Some(b'(' | b')' | b';' | b'"')))
+        {
             return at;
         }
         at = at.saturating_add(1);

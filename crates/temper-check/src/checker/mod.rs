@@ -252,6 +252,11 @@ impl ThisChecker {
     pub fn worked_out() -> Self {
         Self(this_checker())
     }
+
+    /// Which checker that is.
+    pub fn id(&self) -> CheckerId {
+        self.0
+    }
 }
 
 /// `check_within`, as a checker that knows which it is.

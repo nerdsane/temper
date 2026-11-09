@@ -897,9 +897,6 @@ struct Entry {
     nodes: u64,
 }
 
-/// The terms an arena has room for at once: more than a small proof needs, so that one grows no list.
-const ARENA_ROOM: usize = 64;
-
 /// One arena of terms, with the declarations they are built from.
 pub struct Terms {
     entries: Vec<Entry>,
@@ -1747,7 +1744,7 @@ fn merged(left: &[TermId], right: &[TermId]) -> Vec<TermId> /*@ named out @*/
         forall|id: TermId| out@.contains(id) <==> left@.contains(id) || right@.contains(id),
 @*/
 {
-    let mut out: Vec<TermId> = Vec::with_capacity(left.len().saturating_add(right.len()));
+    let mut out: Vec<TermId> = Vec::new();
     let mut i: usize = 0;
     let mut j: usize = 0;
     while i < left.len() || j < right.len()
@@ -3128,7 +3125,7 @@ impl Terms {
             fresh.well(),
             fresh.ready(),
     @*/ {
-        let mut entries = Vec::with_capacity(ARENA_ROOM);
+        let mut entries = Vec::new();
         let mut sorts = Vec::new();
         let mut ids = BTreeMap::new();
         let mut sort_ids = BTreeMap::new();
