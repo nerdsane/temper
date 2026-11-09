@@ -30,7 +30,7 @@ run_no_kernel_code=(
 seeds="1 2 3"
 list=checks/no-unrun-code/not-yet-run.txt
 # The list only shrinks from this commit's version of it on.
-list_from=6d9d3fd6c755520b9a4e250c09ab907e0f32bf8a
+list_from=886b35e7831cdc54af2731480930c3d6e248d75e
 
 cannot_tell() {
     echo "no-unrun-code: $*" >&2
