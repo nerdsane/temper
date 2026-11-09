@@ -22,7 +22,7 @@ use temper_kernel::control::{
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::platform::{AppId, PlatformMachine};
 use temper_kernel::served::{HeldBundle, ServedMachine};
-use temper_sim::{Event, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World as SimWorld};
+use temper_sim::{Event, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World as SimWorld};
 
 use crate::Ending;
 use crate::auth_caller_identity::{
@@ -269,7 +269,11 @@ impl Work {
 /// What every transition of a control actor's run is held to.
 #[derive(Debug, Default)]
 pub struct Watch {
-    answers: BTreeMap<Vec<u8>, Vec<u8>>,
+    /// What each body asked of an actor was answered, until a script reads it.
+    pub answers: BTreeMap<Vec<u8>, Vec<u8>>,
+    /// What each actor's handlers began on that no caller sent it, which another actor's send brought.
+    pub from_actors: BTreeMap<String, BTreeSet<Vec<u8>>>,
+    called: BTreeSet<(String, Vec<u8>)>,
     unread: BTreeSet<(u64, String)>,
     pub work: Option<Work>,
 }
@@ -282,6 +286,13 @@ impl Scenario for Watch {
         match event {
             Event::Answered { body, reply, .. } => {
                 self.answers.insert(body.clone(), reply.clone());
+            }
+            Event::Called { actor, body } => {
+                self.called.insert((actor.clone(), body.clone()));
+            }
+            Event::Started { actor, body, .. } if !self.called.contains(&(actor.clone(), body.clone())) => {
+                let brought = self.from_actors.entry(actor.clone()).or_default();
+                brought.insert(body.clone());
             }
             Event::Finished { node, actor, .. } | Event::Restored { node, actor, .. } => {
                 self.unread.insert((*node, actor.clone()));
@@ -316,6 +327,12 @@ pub struct Diff {
     pub content: String,
 }
 
+/// What the second simulator's nodes serve, and the faults its run draws from.
+pub struct Serves {
+    pub bundle: HeldBundle,
+    pub faults: Vec<FaultKind>,
+}
+
 /// The second simulator: one app's control actor, and the shell that moves bytes to it.
 pub struct Control {
     pub sim: Sim<ServedMachine>,
@@ -327,11 +344,12 @@ pub struct Control {
 }
 
 impl Control {
-    fn start(seed: u64, installed: &Installed) -> Result<Self, Stop> {
+    fn start(seed: u64, installed: &Installed, serving: Serves) -> Result<Self, Stop> {
         let apps = installed.more.iter().chain([&installed.app]);
         let options = Options {
             steps: TRANSITIONS,
-            apps: apps.map(|app| (app.control.clone(), bundle())).collect(),
+            apps: apps.map(|app| (app.control.clone(), serving.bundle.clone())).collect(),
+            faults: serving.faults,
             ..Options::default()
         };
         let mut watch = Watch::default();
@@ -350,18 +368,23 @@ impl Control {
         format!("key-{}", self.keys)
     }
 
-    fn up(&self) -> Vec<u64> {
+    pub fn up(&self) -> Vec<u64> {
         let world = self.sim.world();
         world.nodes().iter().map(NodeView::id).collect()
     }
 
+    /// The node that holds this control actor.
+    pub fn holder(&self) -> Result<Option<u64>, Stop> {
+        self.holder_of(&self.actor)
+    }
+
     /// The node that holds this actor, whose copy of its log is the longest.
-    fn holder(&self) -> Result<Option<u64>, Stop> {
+    pub fn holder_of(&self, actor: &str) -> Result<Option<u64>, Stop> {
         let world = self.sim.world();
         let mut best = None;
         for node in world.nodes() {
-            if node.ready(&self.actor) {
-                let held = node.rows(&self.actor, LOG_PREFIX)?.map_or(0, |rows| rows.len());
+            if node.ready(actor) {
+                let held = node.rows(actor, LOG_PREFIX)?.map_or(0, |rows| rows.len());
                 if best.is_none_or(|(most, _)| held >= most) {
                     best = Some((held, node.id()));
                 }
@@ -382,24 +405,35 @@ impl Control {
         Ok(())
     }
 
+    /// One ask of this actor, from this node if one is named and otherwise from one the seed draws, sent again as it
+    /// was if time has to pass. It comes back with what the actor answered, and with nothing if it never did.
+    pub fn answer_of(&mut self, from: Option<u64>, actor: &str, body: &[u8]) -> Result<Option<Vec<u8>>, Stop> {
+        self.watch.answers.remove(body);
+        for _ in 0..ATTEMPTS {
+            let up = self.up();
+            let drawn = up.get(self.turns.choose(up.len().max(1))).copied();
+            if let Some(from) = from.or(drawn) {
+                self.sim.send(from, actor, body, &mut self.watch)?;
+            }
+            self.sim.drive(&mut self.watch, |_| true, |_| false)?;
+            if !self.watch.answers.contains_key(body) {
+                self.sim.pass(LEASE_PASSED_MS, &up, &mut self.watch)?;
+            }
+            if let Some(reply) = self.watch.answers.remove(body) {
+                return Ok(Some(reply));
+            }
+        }
+        Ok(None)
+    }
+
     /// One ask, sent again as it was if time has to pass.
     fn ask_now(&mut self, request: &ControlRequest) -> Result<ControlReply, Stop> {
         let body = request.to_bytes()?;
-        self.watch.answers.remove(&body);
-        for _ in 0..ATTEMPTS {
-            let up = self.up();
-            if let Some(from) = up.get(self.turns.choose(up.len().max(1))).copied() {
-                self.sim.send(from, &self.actor, &body, &mut self.watch)?;
-            }
-            self.sim.drive(&mut self.watch, |_| true, |_| false)?;
-            if !self.watch.answers.contains_key(&body) {
-                self.sim.pass(LEASE_PASSED_MS, &up, &mut self.watch)?;
-            }
-            if let Some(reply) = self.watch.answers.remove(&body) {
-                return Ok(ControlReply::from_bytes(&reply)?);
-            }
+        let actor = self.actor.clone();
+        match self.answer_of(None, &actor, &body)? {
+            Some(reply) => Ok(ControlReply::from_bytes(&reply)?),
+            None => Err(format!("{request:?} was never answered").into()),
         }
-        Err(format!("{request:?} was never answered").into())
     }
 
     /// One ask, and the seed says if the actor's holder just died.
@@ -413,15 +447,20 @@ impl Control {
     /// This control actor's log, as its holder has it.
     pub fn log(&mut self) -> Result<Vec<CommitRecord>, Stop> {
         self.ask_now(&ControlRequest::Pointer)?;
-        let Some(holder) = self.holder()? else {
-            return Err(format!("{} answered and no node holds it", self.actor).into());
+        self.log_held(&self.actor)
+    }
+
+    /// This actor's log as the node that holds it has it, with nothing asked of it. It must have just answered.
+    pub fn log_held(&self, actor: &str) -> Result<Vec<CommitRecord>, Stop> {
+        let Some(holder) = self.holder_of(actor)? else {
+            return Err(format!("{actor} answered and no node holds it").into());
         };
         let world = self.sim.world();
         let nodes = world.nodes();
         let rows = nodes
             .iter()
             .find(|node| node.id() == holder)
-            .map(|node| node.rows(&self.actor, LOG_PREFIX))
+            .map(|node| node.rows(actor, LOG_PREFIX))
             .transpose()?
             .flatten()
             .unwrap_or_default();
@@ -555,30 +594,40 @@ impl Control {
         }
     }
 
-    /// A version waiting for an owner: proposed by a person and admitted, so what is left of it is the owner's yes.
+    /// A version waiting for an owner: proposed by a person and admitted, so what is left of it is the owner's yes. A
+    /// holder replaced before its end comes has ended that admission unknown (S-EVOLVE-03), and that person proposes
+    /// again. Any other end of it is a failure, and so is never getting one admitted.
     pub fn a_diff(&mut self, by: &Principal) -> Result<Diff, Stop> {
-        let propose = ControlRequest::Propose {
-            bundle: SECOND.to_owned(),
-            parent: FIRST.to_owned(),
-            principal: by.clone(),
-            key: self.key(),
-        };
-        let ControlReply::Proposed { position } = self.ask(&propose)? else {
-            return Err("a person's proposal was not journaled".into());
-        };
-        let end = ControlRequest::EndAdmission {
-            proposal: position,
-            verdict: verdict_admitting(SECOND),
-        };
-        match self.ask(&end)? {
-            ControlReply::Admission {
-                outcome: AdmissionOutcome::Admitted,
-            } => Ok(Diff {
+        for _ in 0..ATTEMPTS {
+            let propose = ControlRequest::Propose {
+                bundle: SECOND.to_owned(),
+                parent: FIRST.to_owned(),
+                principal: by.clone(),
+                key: self.key(),
+            };
+            let ControlReply::Proposed { position } = self.ask(&propose)? else {
+                return Err("a person's proposal was not journaled".into());
+            };
+            let end = ControlRequest::EndAdmission {
                 proposal: position,
-                content: SECOND.to_owned(),
-            }),
-            other => Err(format!("a verdict admitting {SECOND} ended its admission {other:?}").into()),
+                verdict: verdict_admitting(SECOND),
+            };
+            match self.ask_now(&end)? {
+                ControlReply::Admission {
+                    outcome: AdmissionOutcome::Admitted,
+                } => {
+                    return Ok(Diff {
+                        proposal: position,
+                        content: SECOND.to_owned(),
+                    });
+                }
+                ControlReply::Admission {
+                    outcome: AdmissionOutcome::Unknown,
+                } => {}
+                other => return Err(format!("a verdict admitting {SECOND} ended its admission {other:?}").into()),
+            }
         }
+        Err(format!("{ATTEMPTS} proposals of {SECOND} each ended their admission unknown").into())
     }
 
     /// Everything only an owner may do is refused for this caller, and the owners stay as they were.
@@ -632,6 +681,20 @@ pub fn scenario(
     platform: impl FnOnce(&mut World<PlatformMachine>, &CallerDoor, u64) -> Result<Installed, Stop>,
     control: impl FnOnce(&mut Control, &Installed) -> Result<(), Stop>,
 ) -> Ending {
+    let serving = Serves {
+        bundle: bundle(),
+        faults: Options::default().faults,
+    };
+    scenario_serving(seed, serving, platform, control)
+}
+
+/// As [`scenario`], with the second simulator's nodes serving this.
+pub fn scenario_serving(
+    seed: u64,
+    serving: Serves,
+    platform: impl FnOnce(&mut World<PlatformMachine>, &CallerDoor, u64) -> Result<Installed, Stop>,
+    control: impl FnOnce(&mut Control, &Installed) -> Result<(), Stop>,
+) -> Ending {
     let door = door_of(seed);
     let mut traces = vec![];
     let made = in_a_world::<PlatformMachine, _>(seed, with_faults(), &mut traces, |world| platform(world, &door, seed));
@@ -639,7 +702,7 @@ pub fn scenario(
         Ok(installed) => installed,
         Err(ending) => return ending,
     };
-    let mut run = match Control::start(seed, &installed) {
+    let mut run = match Control::start(seed, &installed, serving) {
         Ok(run) => run,
         Err(stop) => return ending_of(String::new(), stop),
     };

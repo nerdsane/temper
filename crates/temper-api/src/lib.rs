@@ -491,6 +491,9 @@ fn of_control(reason: &ControlRefusal) -> ApiAnswer {
         ControlRefusal::NotAdmitted => refused(Status::Refused, "not_admitted"),
         ControlRefusal::NotCompiled => refused(Status::Refused, "not_compiled"),
         ControlRefusal::KeyConflict => refused(Status::Conflict, "key_conflict"),
+        ControlRefusal::NotAnOwner => refused(Status::NotAllowed, "not_an_owner"),
+        ControlRefusal::LastOwner => refused(Status::Refused, "last_owner"),
+        ControlRefusal::HasOwners => refused(Status::Refused, "has_owners"),
         ControlRefusal::CouldNotRun { .. } => unavailable(),
     }
 }
