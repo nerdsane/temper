@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  const LIMIT: int // here
+  const LIMIT: int // here 3
 }
 
 module app {

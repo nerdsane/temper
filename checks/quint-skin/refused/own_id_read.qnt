@@ -23,7 +23,7 @@ module thing_record {
   type Ask = NoAsks
   pure val record: RecordDecl = { name: "Thing", status: "status" }
   pure val moves: List[MoveDecl[Status]] = [{ name: "go", from: Statuses([On]) }]
-  pure def go_guard(v: View, i: NoInput, c: Ctx): bool = require(v.id == v.self.other, "It holds.") // here
+  pure def go_guard(v: View, i: NoInput, c: Ctx): bool = require(v.id == v.self.other, "It holds.") // here 66
   pure def go_apply(v: View, i: NoInput, c: Ctx): Move[View, Do, Msg, Ask] = { next: v, follow: [] }
 }
 
