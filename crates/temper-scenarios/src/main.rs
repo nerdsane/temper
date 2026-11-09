@@ -36,6 +36,8 @@ mod kernel_quint_apps;
 mod kernel_start_path;
 #[path = "../../../scenarios/kernel/timers/mod.rs"]
 mod kernel_timers;
+#[path = "../../../scenarios/kernel/typed-status/mod.rs"]
+mod kernel_typed_status;
 #[path = "../../../scenarios/kernel/unique-key-claims/mod.rs"]
 mod kernel_unique_key_claims;
 #[path = "../../../scenarios/policy/grants-and-owners/mod.rs"]
@@ -94,8 +96,8 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(tenant_platform_logs_and_apps::SCENARIOS)
         .chain(door_declared_destinations::SCENARIOS)
         .chain(policy_policy_engine::SCENARIOS)
-        .chain(policy_typed_refusals::SCENARIOS)
         .chain(policy_grants_and_owners::SCENARIOS)
+        .chain(policy_typed_refusals::SCENARIOS)
         .chain(read_read_door::SCENARIOS)
         .chain(read_history_reads::SCENARIOS)
         .chain(kernel_app_input::SCENARIOS)
@@ -109,6 +111,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_timers::SCENARIOS)
         .chain(kernel_messages_between_actors::SCENARIOS)
         .chain(kernel_unique_key_claims::SCENARIOS)
+        .chain(kernel_typed_status::SCENARIOS)
         .chain(read_first_path::SCENARIOS)
         .chain(kernel_start_path::SCENARIOS)
         .chain(auth_agent_kind::SCENARIOS)

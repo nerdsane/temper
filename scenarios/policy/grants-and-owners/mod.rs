@@ -2,6 +2,7 @@
 //! what that log says to the app's real control actor, on real nodes.
 use crate::Entry;
 
+mod a_grant_comes_by_its_follow_on;
 mod a_role_called_owner_is_no_owner;
 mod after_the_last_owner_is_erased_the_platform_names_the_next;
 mod an_install_names_its_first_owner;
@@ -34,5 +35,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "owners_hold_under_faults",
         run: owners_hold_under_faults::run,
+    },
+    Entry {
+        name: "a_grant_comes_by_its_follow_on",
+        run: a_grant_comes_by_its_follow_on::run,
     },
 ];
