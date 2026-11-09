@@ -15,7 +15,8 @@ use std::process::ExitCode;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, Sources, Target};
 use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::policy::{Grantable, Policy};
+use temper_ir::kinds::policy::{ActionRef, Decision, Grantable, Policy, ReadFields, RecordRef, Statement, What, Who};
+use temper_ir::limits::POLICY_WORK;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::InputSchema;
@@ -23,10 +24,9 @@ use temper_ir::values::{Name, OpaqueId, Type};
 use temper_kernel::chain::{CommitRange, Link, Verdict, links_from_reply, verify};
 use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest, Serving};
 use temper_kernel::outcome::{CallEnded, ReadRequest, chain_head_named};
-use temper_kernel::policy::{Authority, DecidedBy, HeldGrant, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest as PolicyRead};
+use temper_kernel::policy::{Authority, HeldGrant};
 use temper_kernel::{ActorMachine, MachineError, Row, Txn};
-use temper_step::TransitionTable;
-use temper_step::authorized::{Authorized, NotAuthorized, WriteRecord};
+use temper_policy::machine_for;
 
 fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in this check is a name")
@@ -88,7 +88,26 @@ fn app() -> App {
         policy: Policy {
             groups: vec![],
             roles: vec![],
-            statements: vec![],
+            statements: vec![
+                Statement {
+                    decision: Decision::Permit,
+                    who: Who::Caller(CallerKind::Person),
+                    what: What::Moves {
+                        record: RecordRef(name("Item")),
+                        actions: ["Open", "Flip", "Back"].iter().map(|one| ActionRef(name(one))).collect(),
+                    },
+                    condition: None,
+                },
+                Statement {
+                    decision: Decision::Permit,
+                    who: Who::Caller(CallerKind::Person),
+                    what: What::Reads {
+                        record: RecordRef(name("Item")),
+                        fields: ReadFields::All,
+                    },
+                    condition: None,
+                },
+            ],
         },
         actions: vec![
             action("Open", Sources::Absent, status("A")),
@@ -111,45 +130,13 @@ fn person(called: &str) -> Principal {
 
 const OWNER: &str = "the-owner";
 
-#[derive(Debug)]
-struct Opens;
-
-impl PolicyDoor for Opens {
-    fn decide(&self, _: &PolicyRequest) -> PolicyAnswer {
-        PolicyAnswer::Permit
-    }
-    fn authorize(&self, _: &PolicyRequest, _: u64) -> Result<Authorized<WriteRecord>, NotAuthorized> {
-        Err(NotAuthorized::Refused)
-    }
-    fn decided_by(&self, _: &PolicyRequest) -> DecidedBy {
-        DecidedBy::Permit
-    }
-    fn read_decided_by(&self, _: &PolicyRead) -> DecidedBy {
-        DecidedBy::Permit
-    }
-    fn readable(&self, request: &PolicyRead) -> ReadAnswer {
-        ReadAnswer::Fields(request.resource.fields.keys().cloned().collect())
-    }
-    fn part_readable(&self, _: &PartRequest) -> PolicyAnswer {
-        PolicyAnswer::Refuse
-    }
-}
-
+/// The one machine, under the real door, with its one owner's grant.
 fn machine() -> MoveMachine {
-    let serving = Serving {
-        bundle: "a-bundle".to_owned(),
-        control_position: 1,
-    };
-    MoveMachine::new(TransitionTable::new(app()), serving)
-}
-
-/// The same machine, knowing who owns the app, for what only an owner reads.
-fn owners_machine() -> MoveMachine {
     let owner = HeldGrant {
         holder: opaque(OWNER),
         gives: Grantable::Ownership,
     };
-    machine().under_policy(Box::new(Opens), Authority::of(vec![owner]))
+    machine_for(app(), Authority::of(vec![owner]), POLICY_WORK.value())
 }
 
 #[derive(Default)]
@@ -213,7 +200,6 @@ type Says = Result<(), String>;
 fn run(broken: &mut Vec<String>) -> Says {
     let fails = |why: MachineError| format!("{why:?}");
     let mut machine = machine();
-    let mut owners = owners_machine();
     let mut one = Store::default();
     let mut heads = Vec::new();
     for (at, called) in ["Open", "Flip", "Back", "Flip", "Back"].iter().enumerate() {
@@ -231,10 +217,10 @@ fn run(broken: &mut Vec<String>) -> Says {
         let reply = machine.handle(&range(who, from).map_err(fails)?, one).map_err(fails)?;
         links_from_reply(&reply).map_err(fails)
     };
-    if of_range(&mut owners, &mut one, "someone", 0)?.is_some() {
+    if of_range(&mut machine, &mut one, "someone", 0)?.is_some() {
         broken.push("a range of commits answered someone who owns nothing".to_owned());
     }
-    let Some(links) = of_range(&mut owners, &mut one, OWNER, 0)? else {
+    let Some(links) = of_range(&mut machine, &mut one, OWNER, 0)? else {
         return Err("a range of commits refused an owner".to_owned());
     };
     if links.len() != heads.len() {
@@ -243,7 +229,7 @@ fn run(broken: &mut Vec<String>) -> Says {
     if verify(&links, &heads) != Verdict::Holds {
         broken.push(format!("an honest log does not verify: {:?}", verify(&links, &heads)));
     }
-    let Some(past_compaction) = of_range(&mut owners, &mut one, OWNER, 2)? else {
+    let Some(past_compaction) = of_range(&mut machine, &mut one, OWNER, 2)? else {
         return Err("a range of commits from past the start refused an owner".to_owned());
     };
     if verify(&past_compaction, heads.get(2..).unwrap_or_default()) != Verdict::Holds {
