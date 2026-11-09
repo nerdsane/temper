@@ -118,6 +118,7 @@ module note_record {
     says: str,
     aside: Opt[str],
     count: Opt[int],
+    twice: Opt[Opt[int]],
     tag: tag_record::TagId,
     also_tag: Opt[tag_record::TagId],
     billed_to: Foreign_billing,
@@ -142,6 +143,7 @@ module note_record {
     says: str,
     aside: Opt[str],
     count: Opt[int],
+    twice: Opt[Opt[int]],
     tag: tag_record::TagId,
     also_tag: Opt[tag_record::TagId],
     billed_to: Foreign_billing,
@@ -182,6 +184,7 @@ module note_record {
       says: i.says,
       aside: i.aside,
       count: i.count,
+      twice: i.twice,
       tag: i.tag,
       also_tag: i.also_tag,
       billed_to: i.billed_to,
@@ -227,6 +230,7 @@ module sample {
   pure val agent_kinds: List[str] = ["reviewer", "helper"]
   pure val statements: List[Statement] = [
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Note", moves: ["write", "amend", "checked", "told"] }), when: Always },
+    { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Note", fields: AllFields }), when: Always },
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Tag", moves: ["make_tag"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Account", moves: ["sign_up"] }), when: Always },
     { decide: Permit, who: CallerAgentOfKind("reviewer"), what: MovesOf({ record: "Note", moves: ["review"] }), when: Always },
@@ -238,9 +242,28 @@ module sample {
 }
 "#;
 
-/// A later version of a record the first version calls text, which calls it a number: what a repeat of a first
-/// version's move finds if the bundle moves under it.
+/// A later version of a record the first version calls text, which calls it a number, and which has given `rewrite` to
+/// another record: what a repeat of a first version's move finds if the bundle moves under it.
 const LATER_SPEC: &str = r#"
+module entry_record {
+  import temper.* from "./temper"
+
+  type EntryId = Id
+  type Phase = | Standing
+  type Row = { phase: Phase, says: int }
+  type Msg = NoMsgs
+  type Ask = NoAsks
+  type RewriteIn = { says: int }
+
+  pure val record: RecordDecl = { name: "Entry", status: "phase" }
+  pure val moves: List[MoveDecl[Phase]] = [{ name: "rewrite", from: FirstMove }]
+
+  pure def rewrite_guard(i: RewriteIn, c: Ctx): bool = true
+  pure def rewrite_apply(i: RewriteIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { phase: Standing, says: i.says }, follow: [] }
+  // temper:generated begin
+  // temper:generated end
+}
+
 module note_record {
   import temper.* from "./temper"
 
@@ -262,10 +285,12 @@ module note_record {
 
 module later {
   import temper.* from "./temper"
+  import entry_record as entry_record
   import note_record as note_record
 
   pure val statements: List[Statement] = [
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Note", moves: ["write"] }), when: Always },
+    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Entry", moves: ["rewrite"] }), when: Always },
   ]
   // temper:generated begin
   // temper:generated end
