@@ -62,6 +62,10 @@ pub enum Input {
     Pin {
         actor: String,
     },
+    /// Stop keeping this actor loaded: its idle time starts now.
+    Unpin {
+        actor: String,
+    },
     /// Let this actor go as soon as it has nothing to do, whatever its idle time.
     LetGo {
         actor: String,
@@ -478,6 +482,7 @@ impl Engine {
             Input::Scan => self.tell_timers(TimerEvent::ScanNow),
             Input::Owner(event) => self.tell_node(NodeInput::Owner(event)),
             Input::Pin { actor } => self.tell_core(Event::Pin(actor)),
+            Input::Unpin { actor } => self.tell_core(Event::Unpin(actor)),
             Input::LetGo { actor } => self.tell_core(Event::LetGo(actor)),
             Input::PointerRead {
                 activation,

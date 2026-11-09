@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{DepthLeft, RECURSION};
-use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use wasmtime::component::Val;
 
@@ -23,6 +22,8 @@ pub enum DidNotCross {
     NotItsType,
     /// It is deeper than any value may be (C-03).
     TooDeep(LimitReached),
+    /// There was no memory to carry it in.
+    NoRoom,
 }
 
 impl From<LimitReached> for DidNotCross {
@@ -88,6 +89,13 @@ fn principal_to_val(principal: &Principal) -> Val {
     ])
 }
 
+/// A list with room for this many, or why it can't have it, so what an app gave can't end the process (C-03).
+fn room_for<T>(count: usize) -> Result<Vec<T>, DidNotCross> {
+    let mut room = Vec::new();
+    room.try_reserve_exact(count).map_err(|_| DidNotCross::NoRoom)?;
+    Ok(room)
+}
+
 /// A value as the component's interface carries it.
 pub fn to_val(value: &Value, depth: DepthLeft) -> Result<Val, DidNotCross> {
     let below = depth.deeper()?;
@@ -108,28 +116,28 @@ pub fn to_val(value: &Value, depth: DepthLeft) -> Result<Val, DidNotCross> {
             ("size".to_owned(), Val::U64(blob.size.0)),
         ]),
         Value::Record(fields) => {
-            let mut crossing = Vec::with_capacity(fields.len());
+            let mut crossing = room_for(fields.len())?;
             for (name, held) in fields {
                 crossing.push((label_of(name), to_val(held, below.child())?));
             }
             Val::Record(crossing)
         }
         Value::List(items) => {
-            let mut crossing = Vec::with_capacity(items.len());
+            let mut crossing = room_for(items.len())?;
             for held in items {
                 crossing.push(to_val(held, below.child())?);
             }
             Val::List(crossing)
         }
         Value::Set(items) => {
-            let mut crossing = Vec::with_capacity(items.len());
+            let mut crossing = room_for(items.len())?;
             for held in items {
                 crossing.push(to_val(held, below.child())?);
             }
             Val::List(crossing)
         }
         Value::Map(entries) => {
-            let mut crossing = Vec::with_capacity(entries.len());
+            let mut crossing = room_for(entries.len())?;
             for (key, held) in entries {
                 crossing.push(Val::Tuple(vec![
                     to_val(key, below.child())?,
@@ -171,48 +179,6 @@ fn items_of(val: &Val) -> Result<&[Val], DidNotCross> {
     Ok(items)
 }
 
-fn record_of(val: &Val, fields: &SortedMap<Name, Type>, depth: temper_ir::limits::Below) -> Result<Value, DidNotCross> {
-    let Val::Record(crossing) = val else {
-        return Err(DidNotCross::NotItsType);
-    };
-    if crossing.len() != fields.len() {
-        return Err(DidNotCross::NotItsType);
-    }
-    let mut made = BTreeMap::new();
-    for (name, field_type) in fields {
-        let label = label_of(name);
-        let held = crossing
-            .iter()
-            .find(|(named, _)| *named == label)
-            .ok_or(DidNotCross::NotItsType)?;
-        made.insert(name.clone(), from_val(&held.1, field_type, depth.child())?);
-    }
-    Ok(Value::Record(made.into()))
-}
-
-fn sum_of(
-    val: &Val,
-    variants: &SortedMap<Name, Option<Type>>,
-    depth: temper_ir::limits::Below,
-) -> Result<Value, DidNotCross> {
-    let Val::Variant(label, crossing) = val else {
-        return Err(DidNotCross::NotItsType);
-    };
-    let (variant, payload_type) = variants
-        .iter()
-        .find(|(name, _)| label_of(name) == *label)
-        .ok_or(DidNotCross::NotItsType)?;
-    let payload = match (crossing, payload_type) {
-        (Some(held), Some(payload_type)) => Some(Box::new(from_val(held, payload_type, depth.child())?)),
-        (None, None) => None,
-        (Some(_), None) | (None, Some(_)) => return Err(DidNotCross::NotItsType),
-    };
-    Ok(Value::Sum {
-        variant: variant.clone(),
-        payload,
-    })
-}
-
 /// What a module answered, as a value of the type its contract declares, or why it is none.
 pub fn from_val(val: &Val, expected: &Type, depth: DepthLeft) -> Result<Value, DidNotCross> {
     let below = depth.deeper()?;
@@ -233,7 +199,24 @@ pub fn from_val(val: &Val, expected: &Type, depth: DepthLeft) -> Result<Value, D
         }
         Type::Text => Value::Text(text_of(val)?.into()),
         Type::Blob | Type::Principal => return Err(DidNotCross::NotItsType),
-        Type::Record(fields) => record_of(val, fields, below)?,
+        Type::Record(fields) => {
+            let Val::Record(crossing) = val else {
+                return Err(DidNotCross::NotItsType);
+            };
+            if crossing.len() != fields.len() {
+                return Err(DidNotCross::NotItsType);
+            }
+            let mut made = BTreeMap::new();
+            for (name, field_type) in fields {
+                let label = label_of(name);
+                let held = crossing
+                    .iter()
+                    .find(|(named, _)| *named == label)
+                    .ok_or(DidNotCross::NotItsType)?;
+                made.insert(name.clone(), from_val(&held.1, field_type, below.child())?);
+            }
+            Value::Record(made.into())
+        }
         Type::List(item) => {
             let mut made = Vec::new();
             for held in items_of(val)? {
@@ -269,7 +252,24 @@ pub fn from_val(val: &Val, expected: &Type, depth: DepthLeft) -> Result<Value, D
             }
             Value::Map(made.into())
         }
-        Type::Sum(variants) => sum_of(val, variants, below)?,
+        Type::Sum(variants) => {
+            let Val::Variant(label, crossing) = val else {
+                return Err(DidNotCross::NotItsType);
+            };
+            let (variant, payload_type) = variants
+                .iter()
+                .find(|(name, _)| label_of(name) == *label)
+                .ok_or(DidNotCross::NotItsType)?;
+            let payload = match (crossing, payload_type) {
+                (Some(held), Some(payload_type)) => Some(Box::new(from_val(held, payload_type, below.child())?)),
+                (None, None) => None,
+                (Some(_), None) | (None, Some(_)) => return Err(DidNotCross::NotItsType),
+            };
+            Value::Sum {
+                variant: variant.clone(),
+                payload,
+            }
+        }
         Type::Id(record) => Value::Id {
             record: record.clone(),
             id: OpaqueId::new(text_of(val)?.to_owned()),

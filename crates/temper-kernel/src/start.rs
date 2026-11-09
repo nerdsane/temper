@@ -7,10 +7,12 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use temper_ir::encoding::write_u64;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{BOOT_ASK_AGAIN, BOOT_ASK_LASTS};
 use temper_ir::values::{Name, OpaqueId, Value};
 
+use crate::log::Reader;
 use crate::platform::{PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, field, key_named};
 use crate::status::{ActorReport, Placed};
 use crate::{MachineError, Row, Txn};
@@ -49,6 +51,44 @@ impl ReadAnswer {
             _ => None,
         }
     }
+}
+
+/// What an actor's start read through its transaction, which is everything its machine can read: B-06's bytes read and
+/// records decoded, on the way to being served (S-CLUSTER-06). The runtime's restore of the actor's database is its own
+/// and shown apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StartRead {
+    pub rows: u64,
+    pub bytes: u64,
+}
+
+impl StartRead {
+    /// One row more, or one that was not there, of this many bytes.
+    pub fn read_row(&mut self, bytes: usize) {
+        self.rows = self.rows.saturating_add(1);
+        self.bytes = self.bytes.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+    }
+}
+
+/// How an instance says how its start went and what it read, to whoever runs its node.
+pub fn said_at_start(read: ReadAnswer, cost: StartRead) -> Vec<u8> {
+    let mut said = vec![read.said()];
+    write_u64(cost.rows, &mut said);
+    write_u64(cost.bytes, &mut said);
+    said
+}
+
+/// What an instance said of a start that ended ready, if that is what this is, which a failure's word is not.
+fn ready_said(said: &[u8]) -> Option<(ReadAnswer, StartRead)> {
+    let (read, cost) = said.split_first()?;
+    let mut reader = Reader::over(cost);
+    let rows = reader.number().ok()?;
+    let bytes = reader.number().ok()?;
+    reader.finished().ok()?;
+    Some((
+        ReadAnswer::of_said(core::slice::from_ref(read))?,
+        StartRead { rows, bytes },
+    ))
 }
 
 /// Why a start failed (S-TENANT-05). It fails only the actor it names, or the app if that actor is its control actor.
@@ -166,8 +206,15 @@ pub enum StartReport {
 /// How an actor's latest start on a node ended, as that node keeps it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartEnded {
-    Ready { epoch: u64, read: ReadAnswer },
-    Failed { epoch: u64, why: StartFailure },
+    Ready {
+        epoch: u64,
+        read: ReadAnswer,
+        cost: StartRead,
+    },
+    Failed {
+        epoch: u64,
+        why: StartFailure,
+    },
 }
 
 /// How a node holds an actor right now.
@@ -189,7 +236,7 @@ pub enum Holding {
 pub const fn status_of(ended: Option<StartEnded>, holding: Holding) -> StartStatus {
     match (ended, holding) {
         (Some(StartEnded::Ready { read, .. }), Holding::NotHeld) => StartStatus::Ready { read },
-        (Some(StartEnded::Ready { epoch, read }), Holding::Serving { epoch: serves }) if epoch == serves => {
+        (Some(StartEnded::Ready { epoch, read, .. }), Holding::Serving { epoch: serves }) if epoch == serves => {
             StartStatus::Ready { read }
         }
         (Some(StartEnded::Failed { why, .. }), Holding::NotHeld | Holding::OnItsWay | Holding::Serving { .. }) => {
@@ -234,8 +281,8 @@ impl NodeStarts {
 
     /// This actor's hook ended, with this said by its instance.
     pub fn hook_said(&mut self, actor: &str, epoch: u64, said: &[u8]) {
-        let ended = match ReadAnswer::of_said(said) {
-            Some(read) => StartEnded::Ready { epoch, read },
+        let ended = match ready_said(said) {
+            Some((read, cost)) => StartEnded::Ready { epoch, read, cost },
             None => StartEnded::Failed {
                 epoch,
                 why: StartFailure::of_hook(core::str::from_utf8(said).unwrap_or_default()),
@@ -261,6 +308,14 @@ impl NodeStarts {
     /// How this actor's start stands, given how this node holds it now.
     pub fn status(&self, actor: &str, holding: Holding) -> StartStatus {
         status_of(self.ended.get(actor).copied(), holding)
+    }
+
+    /// What this actor's latest start read, if it ended ready (S-CLUSTER-06, B-06).
+    pub fn read_by_start(&self, actor: &str) -> Option<StartRead> {
+        match self.ended.get(actor)? {
+            StartEnded::Ready { cost, .. } => Some(*cost),
+            StartEnded::Failed { .. } => None,
+        }
     }
 
     /// What this life says of each actor it has a place for, and of each other it has seen a start of end

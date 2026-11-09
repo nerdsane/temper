@@ -21,6 +21,8 @@ use crate::OutsideWork;
 struct Desk {
     next_ticket: u64,
     asked: Vec<Ask>,
+    /// What this node's work has said to keep loaded or not, in order.
+    kept: Vec<(String, bool)>,
     answers: BTreeMap<u64, Result<Vec<u8>, AskFailed>>,
     now_ms: u64,
     random: Schedule,
@@ -77,6 +79,10 @@ impl NodeSeam for Seam {
         }))
     }
 
+    fn keep_loaded(&self, actor: &str, keep: bool) {
+        self.desk().kept.push((actor.to_owned(), keep));
+    }
+
     fn random(&self) -> u64 {
         let mut desk = self.desk();
         desk.random.choose(usize::MAX) as u64
@@ -123,6 +129,7 @@ impl NodesWork {
                 desk: Arc::new(Mutex::new(Desk {
                     next_ticket: 0,
                     asked: vec![],
+                    kept: vec![],
                     answers: BTreeMap::new(),
                     now_ms: 0,
                     random: Schedule::stream(seed.wrapping_add(node), "effects"),
@@ -149,6 +156,13 @@ impl NodesWork {
         on.seam.desk().now_ms = now_ms;
         on.work.turn(&mut Context::from_waker(Waker::noop()));
         std::mem::take(&mut on.seam.desk().asked)
+    }
+
+    /// What this node's work has said to keep loaded or not, since it was last asked.
+    pub(crate) fn kept(&mut self, node: u64) -> Vec<(String, bool)> {
+        self.on
+            .get_mut(&node)
+            .map_or_else(Vec::new, |on| std::mem::take(&mut on.seam.desk().kept))
     }
 
     /// This ask has become this call.

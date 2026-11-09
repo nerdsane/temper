@@ -14,6 +14,7 @@
 extern crate alloc;
 /*@ use vstd::prelude::*; @*/
 
+pub mod authorized;
 pub mod calendar;
 pub mod explore;
 pub mod integers;

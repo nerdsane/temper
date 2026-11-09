@@ -815,9 +815,9 @@ pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(
 );
 
 /// The most moves one page of a record's history holds, however many its caller asks for.
-pub const HISTORY_PAGE_MOVES: Limit<Count> = Limit::new(
+pub const HISTORY_PAGE: Limit<Count> = Limit::new(
     "the moves one page of a record's history holds",
-    Count(100),
+    Count(128),
     Reason::Attack("a page asked for without end, so that one read copies a whole log into one reply"),
 );
 
@@ -894,3 +894,28 @@ pub const TIMER_DELIVERY_RETRIES: Limit<Count> = Limit::new(
     Count(8),
     Reason::Spec("S-WORK-03: a passing fault ends in a later fire, and only an actor that can't run gives up"),
 );
+
+/// How many commits of its log an actor's start reads at most, and how often a commit says where they begin. It is what
+/// the cost of a start is built from, so it is small; a row the size of a position is all it costs a log, once in this
+/// many commits.
+pub const LOG_TAIL_COMMITS: Limit<Count> = Limit::new(
+    "commits an actor's start reads of its log",
+    Count(32),
+    Reason::Spec("S-CLUSTER-06: a start reads its log since its latest snapshot and never its history"),
+);
+
+/// The stated idle period: how long an actor with no request, due timer or pending work stays loaded before its node
+/// unloads it. It is the runtime's own default, five minutes, which outlasts the gap between a person's clicks, so a
+/// session stays warm, and is short enough that a sleeping app holds nothing soon after its last call.
+pub const ACTOR_IDLE_PERIOD: Limit<Milliseconds> = Limit::new(
+    "how long an idle actor stays loaded",
+    Milliseconds(300_000),
+    Reason::Spec("B-07: an actor with nothing to do for the stated idle period keeps nothing in memory"),
+);
+
+// An actor with a message pending wakes for it well inside its idle period, so its node never unloads it (S-CLUSTER-06).
+const _: [(); 1] = [(); if MESSAGE_COPY_WAIT.value().0 < ACTOR_IDLE_PERIOD.value().0 {
+    1
+} else {
+    0
+}];
