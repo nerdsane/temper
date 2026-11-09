@@ -937,7 +937,7 @@ pub struct CheckerId {
 /// This checker. Its version moves whenever what the code accepts changes without the table changing.
 pub fn this_checker() -> CheckerId {
     CheckerId {
-        version: "small-checker-5",
+        version: "small-checker-6",
         table: sha256(table_text().as_bytes()),
     }
 }
