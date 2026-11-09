@@ -15,6 +15,7 @@ extern crate alloc;
 pub mod admitted;
 pub mod caller;
 pub mod commit;
+pub mod control;
 pub mod dedup;
 pub mod deploy;
 pub mod effects;
