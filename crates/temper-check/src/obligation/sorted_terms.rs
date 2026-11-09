@@ -5,20 +5,27 @@
 //!
 //! A record is not a term here: it stays a map from each field to that field's term, so a move's next record
 //! is one term per field, as `termsAfter` in `proofs/lean/translation/Translation/Questions.lean` has it. A
-//! record type's stored rows are functions of an id: `f_<type>_<field>` for a field and `p_<type>` for being
-//! there. So one question covers any number of records. Every name comes from the app with a prefix on it,
-//! which keeps it from what a solver holds as its own: a field called `mod` is `f_<type>.mod` here.
+//! record type's stored rows are functions of an id: `f_` then its type's name and the field's for a field, and
+//! `p_<type>` for being there. So one question covers any number of records. Every name comes from the app with a
+//! prefix on it, which keeps it from what a solver holds as its own: a field called `mod` of `T` is `f_1T3mod` here.
 //!
-//! One word means one thing, or a proof could confuse two. An app's names hold letters, digits and underscores, so a
-//! `.` is what stands between two of them: `f_a_b.c` and `f_a.b_c` are two fields' functions, and `f_t.a.b` is field `b`
-//! of field `a` where `f_t.a_b` is field `a_b`. What goes by a hash, a literal's text and a type, is held beside its
-//! word, and a second thing under a word already taken is not written: it is left unknown, or the step stops.
+//! One word means one thing, or a proof could confuse two. An app's names hold letters, digits and underscores, so
+//! nothing a name holds can stand between two of them. Each is written as its count of letters and then its letters
+//! (`word_with`), as the IR's own encoding writes a name, and a name never starts with a digit, so a word reads back
+//! one way: `f_1a3b_c` and `f_3a_b1c` are two fields' functions, and `f_1t1a1b` is field `b` of field `a` where
+//! `f_1t3a_b` is field `a_b`. What goes by a hash, a literal's text and a type, is held beside its word, and a second
+//! thing under a word already taken is not written: it is left unknown, or the step stops.
 //!
 //! What the language has no form for is [`Term::Unknown`], which stands for some value of the right type and
 //! says nothing of which. A condition that is unknown is left out of what a question may assume, and that can
 //! only lose a proof. A rule that is unknown on the records after a move has no question at all, and is never
 //! proven: S-VERIFY-03's unsupported construct. Each step of a move that can stop on a value says what would
 //! stop it, as a condition of the move, so a question asks nothing of a move that stops, as `moveAllowed` does.
+//!
+//! `checks/49-core-proofs` proves what this writes for a literal truth or a number an `i128` holds, arithmetic, a
+//! comparison, a negation, a moment a wait later, two moments apart, a count left and a truth's `not`: a literal stands
+//! for its value (`stands_for`), and of texts that stand for values, what an operation writes stands for what the step
+//! over values gives of them, and for a count left, a condition that holds exactly when that step goes on.
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -35,16 +42,18 @@ use temper_ir::kinds::record::{Record, STAMP_NAMES, Stamp};
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::schema::{InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
-use temper_ir::values::{Name, Text, Type, Value};
+use temper_ir::values::{Int, Name, Text, Type, Value};
 use temper_step::integers::decimal;
 use temper_step::interpret::Tables;
 use temper_step::value_side::{Step, StepError, ValueSide};
 
 use super::truth_text::{
     all_of, any_of, arithmetic_text, as_texts, at_least_none_text, between_text, bound_text, call_text_of,
-    choose_truth, comparison_text, equal_words, implies_text, ite_text, not_text, one_call_text, tester_text,
-    two_call_text,
+    choose_truth, comparison_text, equal_words, implies_text, ite_text, not_text, number_text, one_call_text,
+    tester_text, two_call_text,
 };
+
+/*@ data { @*/
 
 /// What a word of the proof language says of a term's values.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,6 +67,8 @@ pub enum Sort {
     /// A sort or a datatype, by the name it is declared under.
     Named(String),
 }
+
+/*@ } @*/
 
 impl Sort {
     fn word(&self) -> &str {
@@ -76,12 +87,445 @@ impl Sort {
     }
 }
 
+/*@ data { @*/
+
 /// Text of the proof language, of one sort.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Written {
     pub text: String,
     pub sort: Sort,
 }
+
+/*@ } @*/
+
+/*@ use super::text_means::{Model, Val, a_negation_means, a_sum_means, a_written_number_means, arithmetic_means, at_least_none_means, between_means, comparison_means, holds, is_term_text, means, not_means, truth_words_mean}; @*/
+/*@ use super::truth_text::{arithmetic_of, at_least_none_of, between_of, comparison_of, not_of, number_written, one_call, two_call}; @*/
+/*@ use temper_step::{compares, gives_number, is_truth, number_in as value_number, one_kind}; @*/
+/*@ use vstd::prelude::*; @*/
+/*@ use vstd::string::*; @*/
+
+/*@ verus! { @*/
+
+/*@
+// ---- what an operation on numbers and truths writes, and what that means ----
+//
+// What an operation gives is the step over values' (`on_values.rs` in temper-step), and what a text means is
+// `text_means.rs`'s, as the reader reads it. A text stands for a value when it is one term and what it means, over a
+// model and the binders in scope, is that value as a solver holds it: a truth, or an integer for an integer, a count of
+// milliseconds and a moment alike. Each function below writes, of texts that stand for values, a text that stands for
+// what the step over values gives of those values, whenever that gives anything. Each method of `OnSortedTerms` that
+// calls one does so in a line, as `OnValues`'s do.
+
+/// A sort a solver holds as an integer.
+pub open spec fn is_number_sort(sort: Sort) -> bool {
+    sort is Int || sort is Time || sort is Count
+}
+
+/// This text stands for this value, over this model and these binders.
+pub open spec fn stands_for(m: Model, scope: Seq<(Seq<char>, Val)>, written: Written, value: Value) -> bool {
+    &&& is_term_text(written.text@)
+    &&& match (written.sort, value) {
+        (Sort::Bool, Value::Bool(truth)) => holds(m, scope, written.text@) == truth,
+        (Sort::Int, Value::Int(number)) => number.is_well() && means(m, scope, written.text@) == Val::Number(number.number()),
+        (Sort::Count, Value::Milliseconds(number)) => number.is_well() && means(m, scope, written.text@) == Val::Number(number.number()),
+        (Sort::Time, Value::Time(moment)) => moment.0.is_well() && means(m, scope, written.text@) == Val::Number(moment.0.number()),
+        _ => false,
+    }
+}
+
+/// What `sum_of`, `difference_of` and `product_of` work out of two numbers, by the operation's word.
+pub open spec fn worked_on_values(word: Seq<char>, one: Value, two: Value) -> int {
+    if word == "+"@ {
+        value_number(one) + value_number(two)
+    } else if word == "-"@ {
+        value_number(one) - value_number(two)
+    } else {
+        value_number(one) * value_number(two)
+    }
+}
+@*/
+
+/// The sort two numbers share, or nothing if they aren't numbers of one sort.
+fn number_sort_of(one: &Sort, two: &Sort) -> Option<Sort> /*@ named shared @*/
+/*@
+    ensures
+        shared matches Some(sort) ==> sort == *one && sort == *two && is_number_sort(sort),
+        shared is None ==> !(is_number_sort(*one) && *one == *two),
+@*/
+{
+    match (one, two) {
+        (Sort::Int, Sort::Int) => Some(Sort::Int),
+        (Sort::Time, Sort::Time) => Some(Sort::Time),
+        (Sort::Count, Sort::Count) => Some(Sort::Count),
+        _ => None,
+    }
+}
+
+/// The sort of a number, or nothing if it isn't one.
+fn number_sort(one: &Sort) -> Option<Sort> /*@ named sort @*/
+/*@
+    ensures
+        sort matches Some(found) ==> found == *one,
+        sort is Some <==> is_number_sort(*one),
+@*/
+{
+    match one {
+        Sort::Int => Some(Sort::Int),
+        Sort::Time => Some(Sort::Time),
+        Sort::Count => Some(Sort::Count),
+        Sort::Bool | Sort::Named(_) => None,
+    }
+}
+
+/// `+`, `-` or `*` on two numbers of one sort, in that sort, worked out when both are literals.
+fn numbers_written(word: &str, first: &Written, second: &Written) -> Option<Written> /*@ named made @*/
+/*@
+    ensures
+        made matches Some(written) ==> written.text@ == arithmetic_of(word@, first.text@, second.text@) && written.sort == first.sort,
+        made is Some <==> (is_number_sort(first.sort) && first.sort == second.sort),
+@*/
+{
+    let sort = number_sort_of(&first.sort, &second.sort)?;
+    Some(Written {
+        text: arithmetic_text(word, first.text.as_str(), second.text.as_str()),
+        sort,
+    })
+}
+
+/// Whether one number is below another, or at most it, settled when both are literals.
+fn comparison_written(less: bool, first: &Written, second: &Written) -> Option<Written> /*@ named made @*/
+/*@
+    ensures
+        made matches Some(written) ==> written.text@ == comparison_of(less, first.text@, second.text@) && written.sort == Sort::Bool,
+        made is Some <==> (is_number_sort(first.sort) && first.sort == second.sort),
+@*/
+{
+    let _sort = number_sort_of(&first.sort, &second.sort)?;
+    Some(Written {
+        text: comparison_text(less, first.text.as_str(), second.text.as_str()),
+        sort: Sort::Bool,
+    })
+}
+
+/// A number taken from nothing, in its sort.
+fn negation_written(one: &Written) -> Option<Written> /*@ named made @*/
+/*@
+    ensures
+        made matches Some(written) ==> written.text@ == one_call("-"@, one.text@) && written.sort == one.sort,
+        made is Some <==> is_number_sort(one.sort),
+@*/
+{
+    let sort = number_sort(&one.sort)?;
+    Some(Written {
+        text: one_call_text("-", one.text.as_str()),
+        sort,
+    })
+}
+
+/// A moment a count of milliseconds after another.
+fn later_written(moment: &Written, wait: &Written) -> Option<Written> /*@ named made @*/
+/*@
+    ensures
+        made matches Some(written) ==> written.text@ == two_call("+"@, moment.text@, wait.text@) && written.sort == Sort::Time,
+        made is Some <==> (is_number_sort(moment.sort) && is_number_sort(wait.sort)),
+@*/
+{
+    let _moment = number_sort(&moment.sort)?;
+    let _wait = number_sort(&wait.sort)?;
+    Some(Written {
+        text: two_call_text("+", moment.text.as_str(), wait.text.as_str()),
+        sort: Sort::Time,
+    })
+}
+
+/// How far apart two moments are, as a count of milliseconds.
+fn between_written(first: &Written, second: &Written) -> Option<Written> /*@ named made @*/
+/*@
+    ensures
+        made matches Some(written) ==> written.text@ == between_of(first.text@, second.text@) && written.sort == Sort::Count,
+        made is Some <==> (is_number_sort(first.sort) && is_number_sort(second.sort)),
+@*/
+{
+    let _first = number_sort(&first.sort)?;
+    let _second = number_sort(&second.sort)?;
+    Some(Written {
+        text: between_text(first.text.as_str(), second.text.as_str()),
+        sort: Sort::Count,
+    })
+}
+
+/// `true` or `false`.
+fn truth_word(holds: bool) -> String /*@ named text @*/
+/*@ ensures text@ == (if holds { "true"@ } else { "false"@ }), @*/
+{
+    if holds { "true".to_string() } else { "false".to_string() }
+}
+
+/// A number in its one form that an `i128` holds, as a solver's word or a minus over one.
+fn small_number_text(number: &Int) -> Option<String> /*@ named text @*/
+/*@ ensures text matches Some(written) ==> number.is_well() && written@ == number_written(number.number()), @*/
+{
+    if !number.in_its_one_form() {
+        return None;
+    }
+    let small = number.small()?;
+    Some(number_text(small))
+}
+
+/// A truth, or a number in its one form that an `i128` holds, as a literal: what it stands for is that value, in any
+/// model and under any binders.
+fn literal_written(value: &Value) -> Option<Written> /*@ named made @*/
+/*@
+    ensures
+        made matches Some(written) ==> forall|m: Model, scope: Seq<(Seq<char>, Val)>| #[trigger] stands_for(m, scope, written, *value),
+@*/
+{
+    let written = match value {
+        Value::Bool(holds) => Written {
+            text: truth_word(*holds),
+            sort: Sort::Bool,
+        },
+        Value::Int(number) => Written {
+            text: small_number_text(number)?,
+            sort: Sort::Int,
+        },
+        Value::Milliseconds(number) => Written {
+            text: small_number_text(number)?,
+            sort: Sort::Count,
+        },
+        Value::Time(moment) => Written {
+            text: small_number_text(&moment.0)?,
+            sort: Sort::Time,
+        },
+        Value::Text(_)
+        | Value::Sum { .. }
+        | Value::Record(_)
+        | Value::List(_)
+        | Value::Set(_)
+        | Value::Blob(_)
+        | Value::Map(_)
+        | Value::Id { .. }
+        | Value::ForeignId { .. }
+        | Value::User(_)
+        | Value::Principal(_) => return None,
+    };
+    /*@
+    proof {
+        assert forall|m: Model, scope: Seq<(Seq<char>, Val)>| #[trigger] stands_for(m, scope, written, *value) by {
+            truth_words_mean(m, scope);
+            match *value {
+                Value::Int(number) => a_written_number_means(m, scope, number.number()),
+                Value::Milliseconds(number) => a_written_number_means(m, scope, number.number()),
+                Value::Time(moment) => a_written_number_means(m, scope, moment.0.number()),
+                _ => {},
+            }
+        }
+    }
+    @*/
+    Some(written)
+}
+
+/*@
+/// What `numbers_written` writes of texts standing for two values stands for what `sum_of`, `difference_of` or
+/// `product_of` gives of them, whenever that gives anything. It gives a number only of two numbers of one kind, and
+/// their texts' sorts are then one, so `numbers_written` writes something.
+pub proof fn numbers_written_mean(
+    m: Model,
+    scope: Seq<(Seq<char>, Val)>,
+    word: Seq<char>,
+    first: Written,
+    second: Written,
+    one: Value,
+    two: Value,
+    made: Step<Value>,
+    written: Written,
+)
+    requires
+        word == "+"@ || word == "-"@ || word == "*"@,
+        stands_for(m, scope, first, one),
+        stands_for(m, scope, second, two),
+        one_kind(one, two) ==> gives_number(one, worked_on_values(word, one, two), made),
+        !one_kind(one, two) ==> made is Err,
+        made is Ok,
+    ensures
+        is_number_sort(first.sort) && first.sort == second.sort,
+        written.text@ == arithmetic_of(word, first.text@, second.text@) && written.sort == first.sort
+            ==> stands_for(m, scope, written, made->Ok_0),
+{
+    arithmetic_means(m, scope, word, first.text@, second.text@);
+}
+
+/// A count of milliseconds taken from another is below zero exactly when the step over values stops on it, and the
+/// condition `subtract` puts on the move, that what it wrote is at least zero, holds exactly when the step goes on.
+pub proof fn a_count_left_means(
+    m: Model,
+    scope: Seq<(Seq<char>, Val)>,
+    first: Written,
+    second: Written,
+    one: Value,
+    two: Value,
+    made: Step<Value>,
+    written: Written,
+)
+    requires
+        first.sort == Sort::Count,
+        second.sort == Sort::Count,
+        stands_for(m, scope, first, one),
+        stands_for(m, scope, second, two),
+        one_kind(one, two) ==> gives_number(one, worked_on_values("-"@, one, two), made),
+        !one_kind(one, two) ==> made is Err,
+        written.text@ == arithmetic_of("-"@, first.text@, second.text@),
+    ensures
+        holds(m, scope, at_least_none_of(written.text@)) == (made is Ok),
+{
+    arithmetic_means(m, scope, "-"@, first.text@, second.text@);
+    at_least_none_means(m, scope, written.text@);
+}
+
+/// What `comparison_written` writes of texts standing for two values stands for what `is_below` or `is_at_most`
+/// gives of them, whenever that gives anything.
+pub proof fn comparison_written_means(
+    m: Model,
+    scope: Seq<(Seq<char>, Val)>,
+    less: bool,
+    first: Written,
+    second: Written,
+    one: Value,
+    two: Value,
+    made: Step<Value>,
+    written: Written,
+)
+    requires
+        stands_for(m, scope, first, one),
+        stands_for(m, scope, second, two),
+        compares(one, two) ==> is_truth(
+            made,
+            if less { value_number(one) < value_number(two) } else { value_number(one) <= value_number(two) },
+        ),
+        !compares(one, two) ==> made is Err,
+        made is Ok,
+    ensures
+        is_number_sort(first.sort) && first.sort == second.sort,
+        written.text@ == comparison_of(less, first.text@, second.text@) && written.sort == Sort::Bool
+            ==> stands_for(m, scope, written, made->Ok_0),
+{
+    comparison_means(m, scope, less, first.text@, second.text@);
+}
+
+/// What `negation_written` writes of a text standing for a value stands for what `negated` gives of it, whenever that
+/// gives anything.
+pub proof fn negation_written_means(
+    m: Model,
+    scope: Seq<(Seq<char>, Val)>,
+    first: Written,
+    one: Value,
+    made: Step<Value>,
+    written: Written,
+)
+    requires
+        stands_for(m, scope, first, one),
+        match one {
+            Value::Int(number) if number.is_well() => gives_number(one, -number.number(), made),
+            _ => made is Err,
+        },
+        made is Ok,
+    ensures
+        is_number_sort(first.sort),
+        written.text@ == one_call("-"@, first.text@) && written.sort == first.sort ==> stands_for(m, scope, written, made->Ok_0),
+{
+    a_negation_means(m, scope, first.text@);
+}
+
+/// What `later_written` writes of texts standing for a moment and a count of milliseconds stands for what `later_by`
+/// gives of them, whenever that gives anything.
+pub proof fn later_written_means(
+    m: Model,
+    scope: Seq<(Seq<char>, Val)>,
+    moment: Written,
+    wait: Written,
+    time: Value,
+    count: Value,
+    made: Step<Value>,
+    written: Written,
+)
+    requires
+        stands_for(m, scope, moment, time),
+        stands_for(m, scope, wait, count),
+        match (time, count) {
+            (Value::Time(start), Value::Milliseconds(after)) if start.0.is_well() && after.is_well() =>
+                made matches Ok(Value::Time(later)) && later.0.is_well() && later.0.number() == start.0.number() + after.number(),
+            _ => made is Err,
+        },
+        made is Ok,
+    ensures
+        is_number_sort(moment.sort) && is_number_sort(wait.sort),
+        written.text@ == two_call("+"@, moment.text@, wait.text@) && written.sort == Sort::Time
+            ==> stands_for(m, scope, written, made->Ok_0),
+{
+    a_sum_means(m, scope, moment.text@, wait.text@);
+}
+
+/// What `between_written` writes of texts standing for two moments stands for what `time_apart` gives of them,
+/// whenever that gives anything.
+pub proof fn between_written_means(
+    m: Model,
+    scope: Seq<(Seq<char>, Val)>,
+    first: Written,
+    second: Written,
+    one: Value,
+    two: Value,
+    made: Step<Value>,
+    written: Written,
+)
+    requires
+        stands_for(m, scope, first, one),
+        stands_for(m, scope, second, two),
+        match (one, two) {
+            (Value::Time(earlier), Value::Time(later)) if earlier.0.is_well() && later.0.is_well() =>
+                made matches Ok(Value::Milliseconds(apart)) && apart.is_well() && apart.number() == (
+                    if earlier.0.number() < later.0.number() {
+                        later.0.number() - earlier.0.number()
+                    } else {
+                        earlier.0.number() - later.0.number()
+                    }
+                ),
+            _ => made is Err,
+        },
+        made is Ok,
+    ensures
+        is_number_sort(first.sort) && is_number_sort(second.sort),
+        written.text@ == between_of(first.text@, second.text@) && written.sort == Sort::Count
+            ==> stands_for(m, scope, written, made->Ok_0),
+{
+    between_means(m, scope, first.text@, second.text@);
+}
+
+/// What `not` writes of a truth written as one term, `not_text` of its text, stands for what `opposite` gives of the
+/// truth it stands for, whenever that gives anything.
+pub proof fn not_written_means(
+    m: Model,
+    scope: Seq<(Seq<char>, Val)>,
+    first: Written,
+    one: Value,
+    made: Step<Value>,
+    written: Written,
+)
+    requires
+        first.sort == Sort::Bool,
+        stands_for(m, scope, first, one),
+        match one {
+            Value::Bool(truth) => is_truth(made, !truth),
+            _ => made is Err,
+        },
+        made is Ok,
+    ensures
+        written.text@ == not_of(first.text@) && written.sort == Sort::Bool ==> stands_for(m, scope, written, made->Ok_0),
+{
+    not_means(m, scope, first.text@);
+}
+@*/
+
+/*@ } @*/
 
 /// The rows of a record type, as the rows before the move with these writes over them, the last one last.
 #[derive(Clone, Debug, PartialEq)]
@@ -145,6 +589,14 @@ fn short_hash(text: &str) -> String {
     let hex = sha256(text.as_bytes()).hex();
     let short = hex.len().checked_div(size_of::<u32>()).unwrap_or(hex.len());
     hex.chars().take(short).collect()
+}
+
+/// A word, with one more name after it: the name's count of letters, then its letters, as the IR's own encoding writes
+/// a name. A name never starts with a digit, so each count ends where its name starts and two lists of names are two
+/// words: `f_1T3a_b` is field `a_b` of `T`, where `f_1T1a1b` is field `b` of field `a`.
+fn word_with(word: &str, part: &Name) -> String {
+    let letters = part.as_str();
+    format!("{word}{}{letters}", letters.len())
 }
 
 /// One type as text, each form its own.
@@ -572,7 +1024,7 @@ impl<'a> OnSortedTerms<'a> {
         if let Type::Record(fields) = ty {
             let mut made = BTreeMap::new();
             for (field, field_type) in fields {
-                let part = format!("{name}.{}", field.as_str());
+                let part = word_with(name, field);
                 made.insert(field.clone(), self.given(&part, args, field_type, below.child())?);
             }
             return Ok(Term::Record(made));
@@ -625,15 +1077,15 @@ impl<'a> OnSortedTerms<'a> {
     fn base_row(&mut self, record: &Record, id: &Written) -> Step<Term> {
         let mut made = BTreeMap::new();
         for field in &record.fields {
-            let name = format!("f_{}.{}", record.name.as_str(), field.name.as_str());
+            let name = word_with(&word_with("f_", &record.name), &field.name);
             made.insert(
                 field.name.clone(),
                 self.given(&name, &[id], &field.ty, DepthLeft::of(RECURSION))?,
             );
         }
         for stamp in STAMP_NAMES {
-            let name = format!("f_{}.{stamp}", record.name.as_str());
             let stamp_name = Name::parse(stamp).map_err(|_| StepError::WrongType { operation: "a stamp" })?;
+            let name = word_with(&word_with("f_", &record.name), &stamp_name);
             made.insert(
                 stamp_name,
                 self.given(&name, &[id], &Type::Time, DepthLeft::of(RECURSION))?,
@@ -822,6 +1274,9 @@ impl<'a> OnSortedTerms<'a> {
     /// A literal of the app, as deep as it goes.
     fn literal_within(&mut self, value: &Value, depth: DepthLeft) -> Step<Term> {
         let below = depth.deeper().map_err(StepError::Limit)?;
+        if let Some(written) = literal_written(value) {
+            return Ok(Term::Written(written));
+        }
         Ok(match value {
             Value::Bool(holds) => truth(*holds),
             Value::Int(number) => Term::Written(Written {
@@ -974,29 +1429,20 @@ impl<'a> OnSortedTerms<'a> {
         }
     }
 
-    /// Two numbers of one kind, or nothing if either can't be written.
-    fn two_numbers<'t>(one: &'t Term, two: &'t Term) -> Option<(&'t Written, &'t Written)> {
-        let (first, second) = (Self::number_of(one)?, Self::number_of(two)?);
-        (first.sort == second.sort).then_some((first, second))
-    }
-
-    /// An operation on two numbers, worked out here when both are literals.
+    /// An operation on two numbers of one kind, worked out here when both are literals.
     fn arithmetic(one: &Term, two: &Term, word: &str) -> Term {
-        let Some((first, second)) = Self::two_numbers(one, two) else {
-            return Term::Unknown;
-        };
-        Term::Written(Written {
-            text: arithmetic_text(word, &first.text, &second.text),
-            sort: first.sort.clone(),
-        })
+        match (Self::number_of(one), Self::number_of(two)) {
+            (Some(first), Some(second)) => numbers_written(word, first, second).map_or(Term::Unknown, Term::Written),
+            _ => Term::Unknown,
+        }
     }
 
-    /// A comparison of two numbers, settled here when both are literals.
+    /// A comparison of two numbers of one kind, settled here when both are literals.
     fn comparison(one: &Term, two: &Term, less: bool) -> Term {
-        let Some((first, second)) = Self::two_numbers(one, two) else {
-            return Term::Unknown;
-        };
-        boolean(&comparison_text(less, &first.text, &second.text))
+        match (Self::number_of(one), Self::number_of(two)) {
+            (Some(first), Some(second)) => comparison_written(less, first, second).map_or(Term::Unknown, Term::Written),
+            _ => Term::Unknown,
+        }
     }
 
     /// One bind over a table's ids or over known items: `forall` or `exists`.
@@ -1074,7 +1520,7 @@ fn equal_texts(one: &Written, two: &Written) -> String {
     equal_words(&one.text, &two.text, one.sort == Sort::Bool)
 }
 
-fn number_literal(number: &temper_ir::values::Int) -> String {
+fn number_literal(number: &Int) -> String {
     let text = decimal(number);
     match text.strip_prefix('-') {
         Some(digits) => format!("(- {digits})"),
@@ -1098,7 +1544,7 @@ impl ValueSide for OnSortedTerms<'_> {
             InputSource::Server(ServerSource::Principal) => self.principal(),
             InputSource::Server(ServerSource::ActingFor) => self.acting_for(),
             InputSource::Caller | InputSource::Server(ServerSource::StoredBytes) => {
-                let name = format!("i_{}.{}", action.name.as_str(), key.as_str());
+                let name = word_with(&word_with("i_", &action.name), key);
                 self.given(&name, &[], &declared.ty, DepthLeft::of(RECURSION))
             }
         }
@@ -1129,7 +1575,7 @@ impl ValueSide for OnSortedTerms<'_> {
     }
 
     fn agent_kind_is(&mut self, kind: &Name) -> Step<Term> {
-        let text = format!("k_agent_kind_is.{}", kind.as_str());
+        let text = word_with("k_agent_kind_is_", kind);
         Ok(Term::Written(self.applied(&text, &[], &Sort::Bool)))
     }
 
@@ -1218,13 +1664,9 @@ impl ValueSide for OnSortedTerms<'_> {
     }
 
     fn negate(&mut self, one: &Term) -> Step<Term> {
-        Ok(match Self::number_of(one) {
-            Some(number) => Term::Written(Written {
-                text: one_call_text("-", &number.text),
-                sort: number.sort.clone(),
-            }),
-            None => Term::Unknown,
-        })
+        Ok(Self::number_of(one)
+            .and_then(negation_written)
+            .map_or(Term::Unknown, Term::Written))
     }
 
     fn add(&mut self, one: &Term, two: &Term) -> Step<Term> {
@@ -1264,23 +1706,17 @@ impl ValueSide for OnSortedTerms<'_> {
     }
 
     fn time_plus(&mut self, time: &Term, count: &Term) -> Step<Term> {
-        let (Some(moment), Some(amount)) = (Self::number_of(time), Self::number_of(count)) else {
-            return Ok(Term::Unknown);
-        };
-        Ok(Term::Written(Written {
-            text: two_call_text("+", &moment.text, &amount.text),
-            sort: Sort::Time,
-        }))
+        Ok(match (Self::number_of(time), Self::number_of(count)) {
+            (Some(moment), Some(wait)) => later_written(moment, wait).map_or(Term::Unknown, Term::Written),
+            _ => Term::Unknown,
+        })
     }
 
     fn time_between(&mut self, one: &Term, two: &Term) -> Step<Term> {
-        let (Some(first), Some(second)) = (Self::number_of(one), Self::number_of(two)) else {
-            return Ok(Term::Unknown);
-        };
-        Ok(Term::Written(Written {
-            text: between_text(&first.text, &second.text),
-            sort: Sort::Count,
-        }))
+        Ok(match (Self::number_of(one), Self::number_of(two)) {
+            (Some(first), Some(second)) => between_written(first, second).map_or(Term::Unknown, Term::Written),
+            _ => Term::Unknown,
+        })
     }
 
     fn make_set(&mut self, items: Vec<Term>) -> Step<Term> {
