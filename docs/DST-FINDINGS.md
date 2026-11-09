@@ -149,7 +149,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** in the commit that adds this entry. It reads `Principal::person()`, as the step does.
 
-## 30. A claim that reached another actor ran there
+## 33. A claim that reached another actor ran there
 
 - **Scenario:** `each_value_stays_with_one_record_under_faults`, seeds 782, 799, 813, 839 and 848, among 14 of 1000.
 - **Found at:** 3f671143.
@@ -157,7 +157,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `MoveMachine::handle`.
 - **Fixed:** 80be6785, where each runs only on the actor it names.
 
-## 31. After the faults, some actors stay unreachable with a node lost for good
+## 34. After the faults, some actors stay unreachable with a node lost for good
 
 - **Scenario:** `each_value_stays_with_one_record_under_faults` with its reads retried across nodes, as written in that unit's issue to its scenario writer, seeds 94 and 119 of 300.
 - **Found at:** bca5a991, on a scratch copy of the scenario.
