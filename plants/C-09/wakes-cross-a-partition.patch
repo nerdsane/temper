@@ -5,7 +5,7 @@ diff --git a/crates/temper-sim/src/sustained.rs b/crates/temper-sim/src/sustaine
 index bc17bf9..98d9ac4 100644
 --- a/crates/temper-sim/src/sustained.rs
 +++ b/crates/temper-sim/src/sustained.rs
-@@ -119,7 +119,10 @@ impl<M: MakesMachine> Sim<M> {
+@@ -119,7 +119,9 @@ impl<M: MakesMachine> Sim<M> {
              }
              Step::NetOpen(from, to) | Step::NetRefuseOpen(from, to) => cut.cuts(*from, *to),
              Step::NetCarry(frame) | Step::NetPass(frame) | Step::NetCopy(frame) => {
