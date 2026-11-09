@@ -402,8 +402,8 @@ impl ExploreStep for LyingDoors {
     fn app_moves(&self, instance: &Instance<i64>, state: &Vec<Door>, moves: &mut Vec<DoorMove>) {
         Doors.app_moves(instance, state, moves);
     }
-    fn pending(&self, state: &Vec<Door>, rows: &mut Vec<PendingRow<DoorMove>>) {
-        Doors.pending(state, rows);
+    fn pending(&self, instance: &Instance<Self::Value>, state: &Vec<Door>, rows: &mut Vec<PendingRow<DoorMove>>) {
+        Doors.pending(instance, state, rows);
     }
     fn step(&self, state: &Vec<Door>, one_move: &DoorMove, taken: &mut Taken) -> Option<Vec<Door>> {
         Doors.step(state, one_move, taken)
@@ -844,7 +844,7 @@ impl ExploreStep for PastAnyCount {
     fn app_moves(&self, _: &Instance<i64>, _: &u8, moves: &mut Vec<u8>) {
         moves.push(0);
     }
-    fn pending(&self, _: &u8, _: &mut Vec<PendingRow<u8>>) {}
+    fn pending(&self, _: &Instance<Self::Value>, _: &u8, _: &mut Vec<PendingRow<u8>>) {}
     fn step(&self, _: &u8, _: &u8, _: &mut Taken) -> Option<u8> {
         None
     }
