@@ -127,3 +127,7 @@ scenario=a_quint_message_reaches_another_actor seed=1 commit=22a1c171acb3cf9713d
 The same, again on main's tree, since `watching.rs`, the judge it shares, changed on main after the line above. The next commit but one puts the router back.
 
 scenario=a_quint_message_reaches_another_actor seed=1 commit=58198536840a98d2bb8e838372405a728bef4cd7 assertion=transition 2018: 3 errands were sent to Desk-d1 and no message landed: the logs hold only {Name("open_desk"), Name("send"), Name("tidy")}
+
+The same, with the scenario as `cargo fmt` writes it, at a merge with main that holds what the scenarios crate shares now. The next commit but one puts the router back.
+
+scenario=a_quint_message_reaches_another_actor seed=1 commit=cf2f99a53563dc23417516c78d9f7b3133c7fcde assertion=transition 2018: 3 errands were sent to Desk-d1 and no message landed: the logs hold only {Name("open_desk"), Name("send"), Name("tidy")}
