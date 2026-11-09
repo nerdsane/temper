@@ -18,7 +18,7 @@ Two small models of the kernel on the host, in Quint, checked by TLC on the outp
 
 ## On every gate run
 
-`checks/85-quint-models-on-tlc` runs both models and both ports under TLC on every gate run, and holds what TLC finds to `checks/quint-models/results.txt`:
+`checks/85-quint-models-on-tlc` runs both models and both ports under TLC on a gate run whose commit changed what it reads, and holds what TLC finds to `checks/quint-models/results.txt`. A pass is kept under the hash of that check, `results.txt`, the Quint text, the modules in `tla/`, the TLC on PATH with its jar, and whether a compiler was there, so a commit that changes none of those runs no TLC (decision 116):
 
 - each model at its default size to a complete pass with every property, the timers model with `every_timer_ends_under_a_fair_schedule` and the quiet check too;
 - each rule in the table below taken out, and caught by the property RESULTS.md names, or by the quiet check;
