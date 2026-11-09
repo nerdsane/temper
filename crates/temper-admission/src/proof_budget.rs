@@ -310,7 +310,15 @@ fn recheck_stored(
         .into_iter()
         .zip(said)
         // A run that stopped on its budget says only that this one did. The walk runs it again, under what it has left.
-        .filter(|(_, run)| !matches!(run.said, Err(Refusal { why: Why::StepsPastBudget, .. })))
+        .filter(|(_, run)| {
+            !matches!(
+                run.said,
+                Err(Refusal {
+                    why: Why::StepsPastBudget,
+                    ..
+                })
+            )
+        })
         .map(|(one, run)| (one.key, run))
         .collect()
 }
