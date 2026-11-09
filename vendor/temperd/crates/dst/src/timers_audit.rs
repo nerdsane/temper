@@ -6,7 +6,7 @@ use super::exec::{Op, TimerPayload};
 use super::replay::{self, TimerImage};
 use super::{Activation, BTreeMap, BTreeSet, Cluster, IoId, Operation, Response};
 use temperd_execution::actor::Actor;
-use temperd_ownership::actor_segment;
+use temperd_ownership::bucket_segment;
 use temperd_storage::db::TimerRow;
 
 const MINUTE_MS: u64 = 60_000;
@@ -136,7 +136,7 @@ impl TimerAudit {
     /// A restore of this actor would return a timer.
     pub(super) fn holds_rows(&self, actor: &str) -> bool {
         self.restorable
-            .get(&actor_segment(actor))
+            .get(&bucket_segment(actor))
             .is_some_and(|r| !r.image.rows.is_empty())
     }
     /// What a restore would return now, by actor segment.
@@ -293,7 +293,7 @@ impl<A: Actor> Cluster<A> {
     }
     /// A check failed, and the entry the actor relied on stays for its new owner.
     pub(super) fn timers_fenced(&mut self, actor: &str) {
-        let segment = actor_segment(actor);
+        let segment = bucket_segment(actor);
         let holds = self
             .audit
             .timers
@@ -422,7 +422,7 @@ impl<A: Actor> Cluster<A> {
             .audit
             .timers
             .restorable
-            .get(&actor_segment(&activation.actor))
+            .get(&bucket_segment(&activation.actor))
             .and_then(|r| r.image.current.as_deref())
             .and_then(|key| key.rsplit('/').next())
             .and_then(|id| id.split('-').next())
@@ -527,7 +527,7 @@ impl<A: Actor> Cluster<A> {
         }
         // A firing already in what a restore returns must not start again, on the owner whose
         // own files those are. An owner of another epoch may lawfully repeat it: at least once.
-        let segment = actor_segment(&actor);
+        let segment = bucket_segment(&actor);
         if let Some(r) = t.restorable.get(&segment)
             && r.epoch == activation.epoch
             && r.image.fired.contains(&payload.setting)
@@ -589,7 +589,7 @@ impl<A: Actor> Cluster<A> {
     pub fn timers_settled(&self, actors: &[&str]) -> Result<(), String> {
         let t = &self.audit.timers;
         for actor in actors {
-            let segment = actor_segment(actor);
+            let segment = bucket_segment(actor);
             let Some(r) = t.restorable.get(&segment) else {
                 continue;
             };
@@ -683,7 +683,7 @@ impl<A: Actor> Cluster<A> {
         self.audit
             .timers
             .restorable
-            .get(&actor_segment(actor))
+            .get(&bucket_segment(actor))
             .map(|r| &r.image)
     }
 }

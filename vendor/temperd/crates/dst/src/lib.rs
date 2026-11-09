@@ -1114,9 +1114,11 @@ impl<A: Actor> Cluster<A> {
     #[must_use]
     pub fn actors_under(&self, start: &str) -> Vec<String> {
         let start = actor_prefix(start);
-        let keys = self.bucket.under(&start).map(|(key, _)| key);
-        let names = keys.filter_map(|key| key.strip_prefix("actors/")?.strip_suffix("/owner.json"));
-        names.map(str::to_owned).collect()
+        let records = self.bucket.under(&start).filter_map(|(key, bytes)| {
+            let segment = key.strip_prefix("actors/")?.strip_suffix("/owner.json")?;
+            temperd_ownership::named_in(segment, bytes)
+        });
+        records.collect()
     }
     /// Every row this life of the node has on its board.
     #[must_use]

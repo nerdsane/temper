@@ -9,7 +9,7 @@ use crate::{
     wire::{Answer, Copied, Envelope, Refusal, answer, envelope},
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use temperd_execution::{Message, MessageId, Outcome, RefuseReason, parse_entry_key};
+use temperd_execution::{Message, MessageId, Outcome, RefuseReason, parse_entry_key_of};
 use temperd_ownership::{
     GiveUpResult, Lease, Now, Owner, Process, Request, RequestId, lease_key, owner_key,
     store::{Operation, Response},
@@ -231,7 +231,7 @@ impl Payload {
             envelope::Kind::Body(body) => Some(Self::Body(body)),
             envelope::Kind::Wake(entry) => String::from_utf8(entry)
                 .ok()
-                .filter(|entry| parse_entry_key(entry).is_some_and(|name| name.actor == actor))
+                .filter(|entry| parse_entry_key_of(entry, actor).is_some())
                 .map(Self::Wake),
         }
     }
