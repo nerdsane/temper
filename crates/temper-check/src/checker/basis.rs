@@ -38,9 +38,10 @@ pub const NOT_YET_PROVEN: [&str; 4] = [
      operations, and integers.rs's arithmetic; left: what each other operation gives, in on_values.rs, on_terms.rs and \
      sorted_terms.rs",
     "the explorer's search: checks/49-lean-explorer proves the search and its shortcuts for any step function, and \
-     checks/49-core-proofs that the Rust does it as far as its reported runs, what it covers, what its reports say and \
-     what a liveness search that finds no run has missed; left: what bounds.rs works out for a rule, and what \
-     explore_app leaves each search of its budget",
+     checks/49-core-proofs that the Rust does it as far as its reported runs, what it covers, what its reports hold, \
+     what a liveness search that finds no run has missed, what one search runs over, what each is left of the app's \
+     budget and that it renames only by renamings; left: how a report prints what it holds, Setting::of and OnThisApp, \
+     and explore_app, which tells the search what an app's moves, states and rules are",
 ];
 
 /// How strongly a kernel fact is known today.
