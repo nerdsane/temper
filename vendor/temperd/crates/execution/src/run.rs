@@ -62,6 +62,7 @@ fn message(payload: &(dyn Any + Send)) -> String {
 /// The future of one handler.
 pub fn start<A: Actor>(
     mut instance: A,
+    given: std::sync::Arc<A::Given>,
     message: Vec<u8>,
     mut ctx: Ctx,
 ) -> CatchPanic<impl Future<Output = Finished<A>> + Send> {
@@ -72,7 +73,7 @@ pub fn start<A: Actor>(
                 Err(error) => Err((ctx, error)),
             };
         }
-        match instance.handle(message, &mut ctx).await {
+        match instance.handle(&given, message, &mut ctx).await {
             Ok(reply) => match ctx.note_change() {
                 Ok(()) => Ok((instance, ctx, reply)),
                 Err(error) => Err((ctx, error)),
@@ -87,6 +88,7 @@ pub fn start<A: Actor>(
 /// handler set the name again.
 pub fn fire<A: Actor>(
     mut instance: A,
+    given: std::sync::Arc<A::Given>,
     row: TimerRow,
     mut ctx: Ctx,
 ) -> CatchPanic<impl Future<Output = Finished<A>> + Send> {
@@ -103,9 +105,9 @@ pub fn fire<A: Actor>(
             payload: row.payload,
         };
         let ran = if gave_up {
-            instance.on_give_up(&mut ctx, timer).await
+            instance.on_give_up(&given, &mut ctx, timer).await
         } else {
-            instance.on_timer(&mut ctx, timer).await
+            instance.on_timer(&given, &mut ctx, timer).await
         };
         let done = match ran {
             Ok(()) => ctx.fired(&firing).and_then(|()| ctx.note_change()),
@@ -260,13 +262,13 @@ mod tests {
             async fn activate(_: &(), _: &mut Ctx) -> Result<Self, String> {
                 Ok(Self)
             }
-            async fn handle(&mut self, _: Vec<u8>, _: &mut Ctx) -> Result<Vec<u8>, String> {
+            async fn handle(&mut self, _: &(), _: Vec<u8>, _: &mut Ctx) -> Result<Vec<u8>, String> {
                 Ok(vec![])
             }
         }
         fn check(slot: Arc<temperd_storage::local::Slot>) {
-            let ctx = Ctx::handler("a".into(), 1, slot);
-            must_be_send(&start(Nothing, vec![], ctx));
+            let ctx = Ctx::handler("a".into(), 1, slot, Arc::default());
+            must_be_send(&start(Nothing, Arc::default(), vec![], ctx));
         }
         let _ = check;
     }

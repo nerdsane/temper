@@ -19,7 +19,7 @@ use temper_ir::kinds::action::{Action, OutcomePaths};
 use temper_ir::kinds::door::{Destination, Door};
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
-    DESTINATION_DEADLINE_CEILING, DepthLeft, EFFECT_FIRST_RESEND_WAIT, EFFECT_LONGEST_WAIT, EFFECT_RETRY_WINDOW,
+    Count, DESTINATION_DEADLINE_CEILING, DepthLeft, EFFECT_FIRST_RESEND_WAIT, EFFECT_LONGEST_WAIT, EFFECT_RETRY_WINDOW,
     EFFECT_WAKE_AFTER, Milliseconds, RECURSION,
 };
 use temper_ir::schema::InputSource;
@@ -30,6 +30,7 @@ use crate::MachineError;
 use crate::commit::CommitRecord;
 use crate::keys::hex_of;
 use crate::log::{Reader, put_bytes, put_count, put_text, read_value, write_value};
+use crate::module_call::ModuleEnded;
 
 /// The name of an actor's one wake-up behind pending work on the seam (S-WORK-01). It is no name a timer an app
 /// declares could have, since a declared name holds no `-`.
@@ -333,6 +334,14 @@ pub enum EffectAsk {
         done: Option<Vec<u8>>,
         jitter: u64,
     },
+    /// This actor's first module call came out so, and ran this much. A repeat finds no such call waiting, and changes
+    /// nothing, so what a second run of a pure module came to is never journaled.
+    ModuleEnded {
+        key: String,
+        module: Name,
+        ended: ModuleEnded,
+        instructions: Count,
+    },
 }
 
 fn put_input(input: &[(String, Value)], out: &mut Vec<u8>) -> Result<(), InputError> {
@@ -440,6 +449,18 @@ impl EffectAsk {
                 }
                 put_number(*jitter, &mut out);
             }
+            Self::ModuleEnded {
+                key,
+                module,
+                ended,
+                instructions,
+            } => {
+                out.push(b'm');
+                put_text(key, &mut out)?;
+                put_text(module.as_str(), &mut out)?;
+                ended.put(&mut out)?;
+                put_number(instructions.0, &mut out);
+            }
         }
         Ok(out)
     }
@@ -477,6 +498,12 @@ impl EffectAsk {
                 done: if reader.present()? { Some(reader.bytes()?) } else { None },
                 jitter: reader.number()?,
             },
+            b'm' => Self::ModuleEnded {
+                key: reader.text()?,
+                module: reader.name()?,
+                ended: ModuleEnded::read(&mut reader)?,
+                instructions: Count(reader.number()?),
+            },
             _ => {
                 return Err(InputError::Malformed {
                     reading: "what a node asks of an effect",
@@ -506,11 +533,14 @@ pub enum EffectWork {
         path: String,
         deadline: Milliseconds,
     },
+    /// This module call has no outcome yet, so the node runs it, on what its asking commit stored. A pure module touches
+    /// nothing outside, so running it twice costs what it ran, and the first end to reach the log is the one that counts.
+    RunModule { key: String, module: Name, input: Value },
 }
 
 /// The answer to [`EffectAsk::Next`]: the holder that answered, and for each record with an effect waiting, in the
-/// order of its first such effect, what comes next. None at all means no effect waits, so the node has nothing to
-/// do here until it hears of a commit.
+/// order of its first such effect, what comes next, or while a module call waits, that call alone. None at all means
+/// nothing waits, so the node has nothing to do here until it hears of a commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Working {
     pub epoch: u64,
@@ -545,6 +575,12 @@ impl EffectWork {
                 put_text(path, out)?;
                 put_number(deadline.0, out);
             }
+            EffectWork::RunModule { key, module, input } => {
+                out.push(b'r');
+                put_text(key, out)?;
+                put_text(module.as_str(), out)?;
+                write_value(input, out)?;
+            }
         }
         Ok(())
     }
@@ -566,6 +602,11 @@ impl EffectWork {
                 destination: reader.name()?,
                 path: reader.text()?,
                 deadline: Milliseconds(reader.number()?),
+            },
+            b'r' => EffectWork::RunModule {
+                key: reader.text()?,
+                module: reader.name()?,
+                input: read_value(reader)?,
             },
             _ => {
                 return Err(InputError::Malformed {
@@ -848,7 +889,10 @@ impl EffectsSoFar {
             if let EffectEntry::Outcome { .. } = entry {
                 let ended = self.waiting.remove(place);
                 // What comes next of its record starts its wait now.
-                let next = self.waiting.iter_mut().find(|one| one.asked.record == ended.asked.record);
+                let next = self
+                    .waiting
+                    .iter_mut()
+                    .find(|one| one.asked.record == ended.asked.record);
                 if let Some(next) = next {
                     next.moved_at = time;
                 }

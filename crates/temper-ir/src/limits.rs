@@ -273,6 +273,51 @@ pub const PROPOSALS_OF_ONE_REQUEST: Limit<Count> = Limit::new(
     Reason::Resource("each runs a whole admission and adds two commits to the control log"),
 );
 
+/// How many times a bundle route asks whether the node has what it just deployed, before it answers that the node has not
+/// said so yet.
+pub const DEPLOY_ANSWER_ASKS: Limit<Count> = Limit::new(
+    "asks whether a node has a deploy, from one request",
+    Count(40),
+    Reason::Resource("a request holds its connection while it asks, and a deploy stands whatever it hears"),
+);
+
+/// How long a node waits to ask an app's control actor for its pointer again, when asking failed.
+pub const POINTER_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
+    "a wait to ask a control actor for its pointer again",
+    Milliseconds(1_000),
+    Reason::Resource("an ask that failed is likely to fail again at once"),
+);
+
+/// How long a node waits for a reply to its asking for an app's pointer, or for a record's conversion, before it asks
+/// again. A late reply still counts.
+pub const POINTER_ASK_LASTS: Limit<Milliseconds> = Limit::new(
+    "a wait for a control actor's or an actor's reply to a node's ask, before asking again",
+    Milliseconds(30_000),
+    Reason::Resource("an ask out is a message held at the actor, and asking again sooner piles them up there"),
+);
+
+/// How long a node waits after a deploy with converters before it asks each actor of the app to convert, so the
+/// deploy's own answer goes first.
+pub const CONVERSION_PASS_AFTER: Limit<Milliseconds> = Limit::new(
+    "a wait after a deploy before its background pass of conversions",
+    Milliseconds(30_000),
+    Reason::Spec("S-EVOLVE-03: a record no one moves converts too, after the deploy's answer"),
+);
+
+/// How often a node takes a turn at its apps' pointers: what its handlers left on its board, and what is due.
+pub const POINTER_TURN_EVERY: Limit<Milliseconds> = Limit::new(
+    "a wait between a node's turns at its apps' pointers",
+    Milliseconds(50),
+    Reason::Resource("a turn reads the board and what is open, and a deploy waits on it"),
+);
+
+/// How long a bundle route waits to ask again whether the node has what it just deployed.
+pub const DEPLOY_ANSWER_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
+    "a wait to ask again whether a node has a deploy",
+    Milliseconds(250),
+    Reason::Resource("each ask is one message to the app's control actor, and a node takes up a deploy in moments"),
+);
+
 /// How many rows one page of a list may hold. A `$top` past it is refused and never cut down to it, since a caller
 /// who asked for more should hear it did not get it (S-READ-03).
 pub const PAGE_ROWS: Limit<Count> = Limit::new(
