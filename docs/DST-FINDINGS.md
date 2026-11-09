@@ -159,6 +159,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the pinned runtime, `crates/messaging` under `vendor/temperd`.
 - **Fixed:** 67924c51. A boot pushed out keeps a line above all it ever sent, so nothing of it runs, and the boot that goes is the one first read longest ago.
 
+## 34. A platform log took a second write under one key, and told another write the first one's receipt
+
+- **Scenario:** `another_move_under_a_key_is_no_second_delivery` seed 0, at 514435c4. An audit of this unit wrote it.
+- **Found at:** 514435c4.
+- **Wrong:** a retry after another move under its key ran again, since a log's fold kept the last commit under a key, and made a second app. The same key, caller and move with other input was told the first receipt and did nothing, since `handle` committed no input and so a commit's digest covered nothing: a rotation read as done while the old keys stayed. S-LOG-11 puts a platform log under the commit rules of any other actor, where either is a typed conflict.
+- **Where:** our code, `PlatformMachine::handle`.
+- **Fixed:** f0593ea2 on the branch `work/platform-logs-and-apps`. A commit's digest covers its input, a log's fold keeps the first commit under a key, its own write again is told that commit's receipt, and every other write under that key is `KeyConflict`, before anything else is looked at. A read writes nothing and stays out of it.
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1
