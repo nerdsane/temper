@@ -216,7 +216,8 @@ impl TableAsks {
             parents.push(format!("{}-{}", parent.as_str().to_lowercase(), self.next_record));
         }
         let actor = parents[rng.choose(parents.len())].clone();
-        (actor.clone(), OpaqueId::new(format!("{actor}:no-such-child")))
+        let parent = OpaqueId::new(actor.clone());
+        (actor, OpaqueId::of_child(&parent, "no-such-child"))
     }
 
     fn input_for(&mut self, action: &Action, rng: &mut Schedule) -> Vec<(String, Value)> {

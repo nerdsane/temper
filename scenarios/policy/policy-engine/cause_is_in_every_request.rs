@@ -24,11 +24,10 @@ fn fire(at: Named<'_>, kind: &str, ends: Ends) -> Asked {
 }
 
 /// A look at a note: a move no statement names.
-fn look_at_note(actor: &str) -> Asked {
-    let record_id = actor.strip_prefix("note-").unwrap_or(actor);
+fn look_at_note(at: Named<'_>) -> Asked {
     Asked {
-        actor: actor.to_owned(),
-        request: request_of(record_id, &action_name(NOTE, "Nobody"), &caller(DAVE), vec![]),
+        actor: actor_of(at),
+        request: request_of(at.1, &action_name(NOTE, "Nobody"), &caller(DAVE), vec![]),
         ends: Ends::PolicyRefused,
     }
 }
@@ -45,7 +44,7 @@ pub fn run(seed: u64) -> Ending {
             asked(DIRECT, "Settle", ALICE, &mut rng),
             asked(DIRECT, "Stamp", ALICE, &mut rng),
         ],
-        looks: [FIRED, STAMPED].map(|at| look_at_note(&actor_of(at))).to_vec(),
+        looks: [FIRED, STAMPED].map(look_at_note).to_vec(),
     };
     run_fires::<TwinApp>(seed, &plan)
 }
