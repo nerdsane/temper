@@ -22,7 +22,7 @@ use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, POLICY_WORK, RE
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveTable, Serving};
 use temper_kernel::log::LOG_PREFIX;
-use temper_kernel::outcome::ReadRequest;
+use temper_kernel::outcome::{CallEnded, ReadRequest};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, field};
 use temper_kernel::policy::{Authority, PolicyDoor};
 use temper_kernel::seal::{KeyMaterial, Nonce};
@@ -651,7 +651,7 @@ impl Shell {
             return Ok(());
         }
         if let At::Asking { asking, .. } = mem::replace(&mut self.out[index].at, At::Abandoned) {
-            let turn = self.api.heard(asking, None, now_ms);
+            let turn = self.api.heard(asking, CallEnded::MayHaveRun, now_ms);
             self.settle(index, turn, now_ms)?;
         }
         Ok(())

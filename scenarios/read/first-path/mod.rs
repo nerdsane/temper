@@ -2,6 +2,7 @@
 //! API to real platform logs and a real Quint app's actors, on real nodes, under the seed's faults.
 use crate::Entry;
 
+mod a_failed_commit_says_what_failed;
 mod a_path_names_the_record_it_moves;
 mod a_quint_app_answers_its_own_tenant;
 mod a_route_says_what_a_refusal_says;
@@ -15,6 +16,10 @@ mod world;
 pub use world::{Claims, Issuer, Marks, bind_body};
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_failed_commit_says_what_failed",
+        run: a_failed_commit_says_what_failed::run,
+    },
     Entry {
         name: "a_path_names_the_record_it_moves",
         run: a_path_names_the_record_it_moves::run,

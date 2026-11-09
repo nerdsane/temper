@@ -1548,7 +1548,8 @@ impl Api {
     }
 
     /// What the actor answered, or `None` when no answer came.
-    pub fn heard(&self, asked: Asking, reply: Option<&[u8]>, now_ms: u64) -> Turn {
+    pub fn heard<'a>(&self, asked: Asking, ended: impl Into<CallEnded<'a>>, now_ms: u64) -> Turn {
+        let reply = ended.into().reply();
         match *asked.at {
             At::Verifying { door, job } => self.go_on_from(self.door.heard(door, reply), job, now_ms),
             At::MakingTenant => Self::heard_tenant(platform_reply(reply)),
