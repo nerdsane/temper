@@ -13,9 +13,9 @@
 //! The verifier's and the kernel's versions in `THIS_RELEASE` are tied to no hash, unlike the proof checker's, the
 //! budget's and the library's, and a checker whose code moved with its table unchanged is not seen either: a
 //! change to any of these with no new version leaves old verdicts counting as this version's.
-//! And today admission refuses a bundle the loader takes at the next step, since the verifier has not landed,
-//! so its runs here compare that refusal, of `app.qnt`, and hold that it came past the first step. Records of
-//! rule verdicts are `fixtures.rs`'s until the verifier lands. And the serving binary has no crate yet, so what
+//! And today admission gives a bundle the loader takes a verdict for each rule and stops at the step after, which has
+//! not landed, so its runs here compare that record, of `app.qnt`, and hold that it came past the first step. And the
+//! serving binary has no crate yet, so what
 //! binds it here binds the crates it will be built from, and binds it the moment it joins the workspace; then
 //! its code must name the load decision, though this can't see what it does with the answer.
 //!

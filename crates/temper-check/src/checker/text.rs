@@ -98,7 +98,8 @@ impl<'a> Sexp<'a> {
 // takes, and reads what it reads.
 
 /// How many bytes of whitespace start here: what `char::is_whitespace` takes, Unicode's `White_Space`, in UTF-8.
-/// `whitespace_is_rusts` says it is that. A question holds only its space, tab and line's end.
+/// Verus has no statement of `char::is_whitespace`, so that this is that table is read against Unicode, not proved.
+/// A question holds only its space, tab and line's end.
 pub open spec fn whitespace_width(b: Seq<u8>, at: int) -> int {
     if 0 <= at < b.len() && (b'\x09' <= b[at] <= b'\x0D' || b[at] == b'\x20') {
         1

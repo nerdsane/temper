@@ -737,7 +737,8 @@ fn facts_of(app: &App, principal: &Principal) -> AppFacts<Pick> {
         for (key, ty) in caller_keys(&action.input) {
             action_inputs.push((index, inputs.len()));
             inputs.push(InputFacts {
-                name: format!("{}.{}", action.name.as_str(), key.as_str()),
+                // Words for a report's reader: no code reads this back, so it is no identifier.
+                name: format!("{} of {}", key.as_str(), action.name.as_str()),
                 kind: kind_of_key(app, &compared, action, key, ty, principal),
             });
         }
@@ -1270,26 +1271,36 @@ impl ExploreStep for AppOnTheStep {
         }
     }
 
+    fn action_runs_in(&self, action: usize, instance: &Instance<Pick>) -> bool {
+        let record = self.app().actions.get(action).map(|action| &action.record);
+        let record_type = record.and_then(|record| type_index(self.app(), record));
+        record_type.is_some_and(|record_type| !instance.slots_of(record_type).is_empty())
+    }
+
     fn step(&self, state: &AppState, one_move: &AppMove, taken: &mut Taken) -> Option<AppState> {
+        // Most moves a search tries are refused, and those need no copy of the state to be.
+        let ran = match one_move {
+            AppMove::Request { action, record, input } => Some(self.run(state, action, record, input, Cause::Request)),
+            AppMove::Deliver { .. } | AppMove::Fire { .. } | AppMove::Answer { .. } => None,
+        };
+        if let (Some(Ran::Refused), AppMove::Request { action, .. }) = (&ran, one_move) {
+            self.mark(taken, action, false);
+            return None;
+        }
         let mut next = state.clone();
         next.broke = None;
         match one_move {
-            AppMove::Request { action, record, input } => {
-                match self.run(state, action, record, input, Cause::Request) {
-                    Ran::Applied(moved) => {
-                        self.mark(taken, action, true);
-                        self.apply(&mut next, &moved, action, record, Delivered::Nothing);
-                    }
-                    Ran::Refused => {
-                        self.mark(taken, action, false);
-                        return None;
-                    }
-                    Ran::BrokeRule(rule) => {
-                        self.mark(taken, action, false);
-                        next.broke = Some(rule);
-                    }
+            AppMove::Request { action, record, .. } => match ran {
+                Some(Ran::Applied(moved)) => {
+                    self.mark(taken, action, true);
+                    self.apply(&mut next, &moved, action, record, Delivered::Nothing);
                 }
-            }
+                Some(Ran::BrokeRule(rule)) => {
+                    self.mark(taken, action, false);
+                    next.broke = Some(rule);
+                }
+                Some(Ran::Refused) | None => return None,
+            },
             AppMove::Deliver { lane, row } => {
                 let rows = next.lanes.get_mut(lane)?;
                 let oldest = rows.iter().position(|pending| pending == row)?;
@@ -1597,6 +1608,10 @@ fn put_value(value: &Value, depth: DepthLeft, out: &mut Vec<u8>) {
             if let Some(person) = principal.acting_for() {
                 put_id(person, out);
             }
+            out.push(u8::from(principal.agent_kind().is_some()));
+            if let Some(kind) = principal.agent_kind() {
+                put_name(kind, out);
+            }
         }
     }
 }
@@ -1817,7 +1832,11 @@ impl<'a> Reader<'a> {
                 let kind = self.caller()?;
                 let id = self.id()?;
                 let acting_for = if self.flag()? { Some(self.id()?) } else { None };
-                Value::Principal(Principal::verified(kind, id, acting_for))
+                let agent_kind = if self.flag()? { Some(self.name()?) } else { None };
+                Value::Principal(match (agent_kind, acting_for) {
+                    (Some(agent_kind), Some(person)) => Principal::verified_agent(id, person, Some(agent_kind)),
+                    (_, acting_for) => Principal::verified(kind, id, acting_for),
+                })
             }
             _ => return None,
         })
