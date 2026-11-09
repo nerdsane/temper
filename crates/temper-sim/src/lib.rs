@@ -2829,7 +2829,7 @@ impl<M: MakesMachine> Sim<M> {
                     node,
                     actor: runtime_name(&control),
                     id: self.next_call,
-                    program: vec![Op::Body(body)],
+                    program: vec![Op::Raw(body)],
                     limit_ms: None,
                     wait_ms: None,
                     has_caller: true,
