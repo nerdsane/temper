@@ -157,7 +157,8 @@ fn asked(sim: &mut Sim<Node>, door: &mut Door, body: &[u8]) -> Result<(), Failur
     let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
     let from = up.first().copied().unwrap_or(1);
     sim.send(from, THE_ORDER, body, door)?;
-    sim.drive(door, |_| true, |_| false)
+    sim.drive(door, |_| true, |_| false)?;
+    Ok(())
 }
 
 fn script(sim: &mut Sim<Node>, door: &mut Door) -> Result<(), Failure> {
