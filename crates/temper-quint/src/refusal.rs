@@ -121,6 +121,8 @@ pub enum Reason {
     ReadsATable,
     /// One action's guard or apply called from another's: a transition raised or eventless inside one step.
     TransitionInsideOneStep,
+    /// A route's verifier that the kernel does not ship: declared, it would then be run by nothing.
+    VerifierNotShipped,
 
     // ---- What a type or a name can be (the typechecker, against Quint's)
     TypeMismatch {

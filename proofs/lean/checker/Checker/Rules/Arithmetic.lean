@@ -677,4 +677,79 @@ theorem arithTrichotomy_is_sound : Sound arithTrichotomy := by
 
 end Trichotomy
 
+/-- `c·x ≥ k` over integers, for a literal `c`, is `x ≥ n`, for the least `n` whose multiple by `c` reaches `k`, which
+says `c` is positive. cvc5's `arith-int-geq-tighten` says this through a real number, and this says it of integers alone. -/
+def intGeqScaled : RuleFn
+  | sig, _, [.eq (.ge (.mul [.int c, x]) (.int k)) (.ge x' (.int n))] =>
+      if x' = x ∧ k ≤ c * n ∧ c * (n - 1) < k ∧ sortOf sig x = some .int then
+        some (.eq (.ge (.mul [.int c, x]) (.int k)) (.ge x' (.int n)))
+      else none
+  | _, _, _ => none
+
+theorem intGeqScaled_is_sound : Sound intGeqScaled := by
+  intro sig premises args c h hs hc m env hEnv hp
+  unfold intGeqScaled at h
+  split at h
+  · rename_i cc x k x' n
+    split at h
+    · simp only [Option.some.injEq] at h; subst h
+      rename_i hcond
+      obtain ⟨rfl, hreach, hbelow, _⟩ := hcond
+      have hpos : 0 < cc := by
+        have hsplit := Int.mul_sub cc n 1
+        rw [Int.mul_one] at hsplit
+        omega
+      simp only [holds_eq, eval_ge, Value.bool.injEq, decide_eq_decide, productOf_two, eval_int, Value.asInt_ofInt]
+      generalize (eval m x' env).asInt = v
+      constructor
+      · intro hv
+        refine Int.not_lt.1 fun hlt => ?_
+        have hle : v ≤ n - 1 := by omega
+        have hmul := Int.mul_le_mul_of_nonneg_left hle (Int.le_of_lt hpos)
+        omega
+      · intro hv
+        have hmul := Int.mul_le_mul_of_nonneg_left hv (Int.le_of_lt hpos)
+        omega
+    · simp at h
+  · simp at h
+
+/-- `c·x = k` over integers is false, for a literal `c` and a `k` strictly between two multiples of `c` in a row, the
+lesser being `c·n` for the `n` a proof gives, which says `c` is positive. cvc5's `arith-int-eq-conflict` says this through a real number. -/
+def intEqScaled : RuleFn
+  | sig, _, [.eq (.eq (.mul [.int c, x]) (.int k)) (.bool false), .int n] =>
+      if c * n < k ∧ k < c * (n + 1) ∧ sortOf sig x = some .int then
+        some (.eq (.eq (.mul [.int c, x]) (.int k)) (.bool false))
+      else none
+  | _, _, _ => none
+
+theorem intEqScaled_is_sound : Sound intEqScaled := by
+  intro sig premises args c h hs hc m env hEnv hp
+  unfold intEqScaled at h
+  split at h
+  · rename_i cc x k n
+    split at h
+    · simp only [Option.some.injEq] at h; subst h
+      rename_i hcond
+      obtain ⟨hlow, hhigh, _⟩ := hcond
+      have hpos : 0 < cc := by
+        have hsplit := Int.mul_add cc n 1
+        rw [Int.mul_one] at hsplit
+        omega
+      simp only [holds_eq, eval_eq, eval_bool, eval_int]
+      congr 1
+      simp only [decide_eq_false_iff_not]
+      intro hv
+      have hprod := productOf_two (m := m) (env := env) (.int cc) x
+      rw [hv] at hprod
+      simp only [eval_int, Value.asInt_ofInt] at hprod
+      generalize (eval m x env).asInt = v at hprod
+      by_cases hle : v ≤ n
+      · have hmul := Int.mul_le_mul_of_nonneg_left hle (Int.le_of_lt hpos)
+        omega
+      · have hge : n + 1 ≤ v := by omega
+        have hmul := Int.mul_le_mul_of_nonneg_left hge (Int.le_of_lt hpos)
+        omega
+    · simp at h
+  · simp at h
+
 end Checker

@@ -122,12 +122,14 @@ const LIBRARY_FILE: &str = "crates/temper-quint/src/library.rs";
 /// Where the number `IR_VERSION` holds is written.
 const LIMITS_FILE: &str = "crates/temper-ir/src/limits.rs";
 /// The version the theorems below state the forms of, with a row of its own in `LIBRARY_BY_VERSION`.
-const STATED_VERSION: u64 = 4;
-const LIBRARY_BY_VERSION: [(u64, &str); 4] = [
+const STATED_VERSION: u64 = 6;
+const LIBRARY_BY_VERSION: [(u64, &str); 6] = [
     (1, "0e63731888669f6d151c2703478cc07c42baace3746a83b93b3941339db958bc"),
     (2, "361caee90841ae370c858c9a0980d54bbe1b7fbf12106ffdc439fb0edafba048"),
     (3, "fed582d84d1974e3be7a656f1030cc2e041b97bd51b1518498423998c491e064"),
     (4, "aad05b17881369472e3044476cc26470ed76367a434b73bde429a399e8db1974"),
+    (5, "05b22dd724db50395d656ecac67af32ea6c39cc5490b554bd44fd0a659562cb1"),
+    (6, "2c9071b6a8c579d5dbf20ee9a407dbd38daf11014731c00601595598a11a1a9c"),
 ];
 /// What a signature's line starts with.
 const SIGNATURES: [&str; 6] = ["fn ", "pub fn ", "pub(crate) fn ", "const fn ", "pub const fn ", ") -> "];
@@ -1094,12 +1096,12 @@ pub mod encoding_theorems {
 
     proof fn pins_of_Verifier()
         ensures
-            forall|one: Verifier| #[trigger] one.encoded() == match one { Verifier { name: name, key: key } => name.encoded() + key.encoded() },
-            forall|one: Verifier, levels: nat| #[trigger] one.is_value(levels) == match one { Verifier { name: name, key: key } => levels > 1 && name.is_value((levels - 2) as nat) && key.is_value((levels - 2) as nat) },
-            forall|one: Verifier, other: Verifier| #[trigger] one.same_as(&other) == match (one, other) { (Verifier { name: name, key: key }, Verifier { name: name_b, key: key_b }) => name.same_as(&name_b) && key.same_as(&key_b) },
+            forall|one: Verifier| #[trigger] one.encoded() == match one { Verifier { kind: kind, key: key } => kind.encoded() + key.encoded() },
+            forall|one: Verifier, levels: nat| #[trigger] one.is_value(levels) == match one { Verifier { kind: kind, key: key } => levels > 1 && kind.is_value((levels - 2) as nat) && key.is_value((levels - 2) as nat) },
+            forall|one: Verifier, other: Verifier| #[trigger] one.same_as(&other) == match (one, other) { (Verifier { kind: kind, key: key }, Verifier { kind: kind_b, key: key_b }) => kind.same_as(&kind_b) && key.same_as(&key_b) },
     {
-        assert forall|one: Verifier| #[trigger] one.encoded() == match one { Verifier { name: name, key: key } => name.encoded() + key.encoded() } by {
-            lemma_fields2(one.name, one.key);
+        assert forall|one: Verifier| #[trigger] one.encoded() == match one { Verifier { kind: kind, key: key } => kind.encoded() + key.encoded() } by {
+            lemma_fields2(one.kind, one.key);
         }
     }
 
@@ -1433,14 +1435,18 @@ pub mod encoding_theorems {
 
     proof fn pins_of_KeyPlace()
         ensures
-            forall|one: KeyPlace| #[trigger] one.encoded() == match one { KeyPlace::Header(p0) => seq![0u8] + (p0.encoded()), KeyPlace::QueryParameter(p0) => seq![1u8] + (p0.encoded()) },
-            forall|one: KeyPlace, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { KeyPlace::Header(p0) => levels > 0 && p0.is_value((levels - 1) as nat), KeyPlace::QueryParameter(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
-            forall|one: KeyPlace, other: KeyPlace| #[trigger] one.same_as(&other) == match (one, other) { (KeyPlace::Header(p0), KeyPlace::Header(p0_b)) => p0.same_as(&p0_b), (KeyPlace::QueryParameter(p0), KeyPlace::QueryParameter(p0_b)) => p0.same_as(&p0_b), _ => false },
+            forall|one: KeyPlace| #[trigger] one.encoded() == match one { KeyPlace::Header(p0) => seq![0u8] + (p0.encoded()), KeyPlace::QueryParameter(p0) => seq![1u8] + (p0.encoded()), KeyPlace::HeaderOf { destination, header, prefix } => seq![2u8] + (destination.encoded() + header.encoded() + prefix.encoded()), KeyPlace::BasicPasswordOf { destination, user } => seq![3u8] + (destination.encoded() + user.encoded()), KeyPlace::JsonFieldOf { destination, field } => seq![4u8] + (destination.encoded() + field.encoded()), KeyPlace::FormFieldOf { destination, field } => seq![5u8] + (destination.encoded() + field.encoded()) },
+            forall|one: KeyPlace, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { KeyPlace::Header(p0) => levels > 0 && p0.is_value((levels - 1) as nat), KeyPlace::QueryParameter(p0) => levels > 0 && p0.is_value((levels - 1) as nat), KeyPlace::HeaderOf { destination, header, prefix } => levels > 1 && destination.is_value((levels - 2) as nat) && header.is_value((levels - 2) as nat) && prefix.is_value((levels - 2) as nat), KeyPlace::BasicPasswordOf { destination, user } => levels > 1 && destination.is_value((levels - 2) as nat) && user.is_value((levels - 2) as nat), KeyPlace::JsonFieldOf { destination, field } => levels > 1 && destination.is_value((levels - 2) as nat) && field.is_value((levels - 2) as nat), KeyPlace::FormFieldOf { destination, field } => levels > 1 && destination.is_value((levels - 2) as nat) && field.is_value((levels - 2) as nat) }),
+            forall|one: KeyPlace, other: KeyPlace| #[trigger] one.same_as(&other) == match (one, other) { (KeyPlace::Header(p0), KeyPlace::Header(p0_b)) => p0.same_as(&p0_b), (KeyPlace::QueryParameter(p0), KeyPlace::QueryParameter(p0_b)) => p0.same_as(&p0_b), (KeyPlace::HeaderOf { destination, header, prefix }, KeyPlace::HeaderOf { destination: destination_b, header: header_b, prefix: prefix_b }) => destination.same_as(&destination_b) && header.same_as(&header_b) && prefix.same_as(&prefix_b), (KeyPlace::BasicPasswordOf { destination, user }, KeyPlace::BasicPasswordOf { destination: destination_b, user: user_b }) => destination.same_as(&destination_b) && user.same_as(&user_b), (KeyPlace::JsonFieldOf { destination, field }, KeyPlace::JsonFieldOf { destination: destination_b, field: field_b }) => destination.same_as(&destination_b) && field.same_as(&field_b), (KeyPlace::FormFieldOf { destination, field }, KeyPlace::FormFieldOf { destination: destination_b, field: field_b }) => destination.same_as(&destination_b) && field.same_as(&field_b), _ => false },
     {
-        assert forall|one: KeyPlace| #[trigger] one.encoded() == match one { KeyPlace::Header(p0) => seq![0u8] + (p0.encoded()), KeyPlace::QueryParameter(p0) => seq![1u8] + (p0.encoded()) } by {
+        assert forall|one: KeyPlace| #[trigger] one.encoded() == match one { KeyPlace::Header(p0) => seq![0u8] + (p0.encoded()), KeyPlace::QueryParameter(p0) => seq![1u8] + (p0.encoded()), KeyPlace::HeaderOf { destination, header, prefix } => seq![2u8] + (destination.encoded() + header.encoded() + prefix.encoded()), KeyPlace::BasicPasswordOf { destination, user } => seq![3u8] + (destination.encoded() + user.encoded()), KeyPlace::JsonFieldOf { destination, field } => seq![4u8] + (destination.encoded() + field.encoded()), KeyPlace::FormFieldOf { destination, field } => seq![5u8] + (destination.encoded() + field.encoded()) } by {
             match one {
                 KeyPlace::Header(p0) => { lemma_fields1(p0); }
                 KeyPlace::QueryParameter(p0) => { lemma_fields1(p0); }
+                KeyPlace::HeaderOf { destination, header, prefix } => { lemma_fields3(destination, header, prefix); }
+                KeyPlace::BasicPasswordOf { destination, user } => { lemma_fields2(destination, user); }
+                KeyPlace::JsonFieldOf { destination, field } => { lemma_fields2(destination, field); }
+                KeyPlace::FormFieldOf { destination, field } => { lemma_fields2(destination, field); }
             }
         }
     }
@@ -1750,6 +1756,19 @@ pub mod encoding_theorems {
             match one {
                 Scheme::Http => {}
                 Scheme::Https => {}
+            }
+        }
+    }
+
+    proof fn pins_of_VerifierKind()
+        ensures
+            forall|one: VerifierKind| #[trigger] one.encoded() == match one { VerifierKind::RequestSignature => seq![0u8] },
+            forall|one: VerifierKind, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: VerifierKind, other: VerifierKind| #[trigger] one.same_as(&other) == (one == other),
+    {
+        assert forall|one: VerifierKind| #[trigger] one.encoded() == match one { VerifierKind::RequestSignature => seq![0u8] } by {
+            match one {
+                VerifierKind::RequestSignature => {}
             }
         }
     }

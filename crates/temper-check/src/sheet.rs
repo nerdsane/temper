@@ -15,7 +15,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::action::{Action, Sources};
-use temper_ir::kinds::door::{Destination, Door, KeyPlace, Reach, Scheme};
+use temper_ir::kinds::door::{Destination, Door, KeyPlace, Reach, Scheme, VerifierKind};
 use temper_ir::kinds::message::{Import, PublishedKey};
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Decision, Grantable, GroupRef, ReadFields, RoleRef, Statement, What, Who};
@@ -217,7 +217,7 @@ pub struct SecretShown {
 pub struct RouteShown {
     pub name: Name,
     pub path: String,
-    pub verifier: Name,
+    pub verifier: VerifierKind,
     pub key: Name,
     pub action: Name,
 }
@@ -719,6 +719,20 @@ fn secrets_shown(app: &App) -> Vec<SecretShown> {
             place: match &handle.place {
                 KeyPlace::Header(header) => format!("header {header}"),
                 KeyPlace::QueryParameter(parameter) => format!("query parameter {parameter}"),
+                KeyPlace::HeaderOf {
+                    destination,
+                    header,
+                    prefix,
+                } => format!("header {header} of {}, behind \"{prefix}\"", destination.as_str()),
+                KeyPlace::BasicPasswordOf { destination, user } => {
+                    format!("basic-auth password of {}, as {user}", destination.as_str())
+                }
+                KeyPlace::JsonFieldOf { destination, field } => {
+                    format!("JSON field {field} of {}", destination.as_str())
+                }
+                KeyPlace::FormFieldOf { destination, field } => {
+                    format!("form field {field} of {}", destination.as_str())
+                }
             },
         }),
         Door::Route(_) | Door::Destination(_) | Door::Mark(_) => None,
@@ -731,7 +745,7 @@ fn routes_shown(app: &App) -> Vec<RouteShown> {
         Door::Route(route) => Some(RouteShown {
             name: route.name.clone(),
             path: route.path.to_string(),
-            verifier: route.verifier.name.clone(),
+            verifier: route.verifier.kind,
             key: route.verifier.key.clone(),
             action: route.action.clone(),
         }),
@@ -1229,7 +1243,7 @@ impl PolicySheet {
             vec![
                 route.name.as_str().to_string(),
                 cell(&route.path),
-                route.verifier.as_str().to_string(),
+                route.verifier.word().to_string(),
                 route.key.as_str().to_string(),
                 route.action.as_str().to_string(),
             ]

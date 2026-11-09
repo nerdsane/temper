@@ -1,6 +1,7 @@
 //! The checks a run of any loaded app holds, on every transition, inside each node. They read what they compare from
 //! the run itself: what was sent from each call, and what a commit is from a log. Each commit a node's log shows
-//! must be what the one step and the app's real door say of that move on the records before it; the app's own rules,
+//! must be what the app's real door says first and then the one step and that door say of that move on the records
+//! before it, asked by the kernel's own `asked_first`, so nothing here reads a statement or a record's absence; the app's own rules,
 //! read off its table, must hold of what it leaves; every commit an answer named must be in every later restore; and
 //! a repeat must get its first receipt. A refusal is held to them too, on the records the reply says it was decided
 //! on, unless what decides it reads the clock, whose reading on that holder no one here can know, or the door decided
@@ -12,9 +13,11 @@ use temper_ir::kinds::principal::Cause;
 use temper_ir::limits::POLICY_WORK;
 use temper_ir::schema::ServerValues;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
-use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, KernelCause, MoveReply, MoveRequest, RefusedFor};
+use temper_kernel::commit::{
+    CommitCause, CommitKey, CommitRecord, KernelCause, MoveReply, MoveRequest, RefusedFor, asked_first,
+};
 use temper_kernel::log::{LOG_PREFIX, log_key};
-use temper_kernel::policy::{Authority, PolicyDoor, PolicyRequest};
+use temper_kernel::policy::{Authority, PolicyAnswer, PolicyDoor, PolicyRequest};
 use temper_policy::CedarDoor;
 use temper_sim::{Event, NodeView, Scenario, World};
 use temper_step::authorized::{
@@ -172,7 +175,8 @@ impl Watching {
         self.answered.keys().all(|actor| self.restored.contains(actor))
     }
 
-    /// What the one step makes of this request on these records, and what the app's door says of what it applies.
+    /// What the app's door says of this request first, on these records, and if it lets it through, what the one step
+    /// makes of it and what the door says of what that applies.
     fn step_says(
         &self,
         request: &MoveRequest,
@@ -202,6 +206,19 @@ impl Watching {
             principal: request.principal.clone(),
             cause,
         };
+        let stands = records.record(&declared.record, &one.record);
+        let first = asked_first(
+            &self.table,
+            (&self.door.0, &Authority::default()),
+            (declared, &one, records, stands.as_ref()),
+            |door, asked| door.decide(asked),
+            |said| *said == PolicyAnswer::Permit,
+        );
+        match first {
+            PolicyAnswer::Permit => {}
+            PolicyAnswer::Refuse => return Err(RefusedFor::PolicyRefused),
+            PolicyAnswer::EngineError { why } => return Err(RefusedFor::EngineError { why }),
+        }
         match step(&self.table, records, &one) {
             StepOutcome::Applied(moved) => through_the_door(moved, records, &one, 0, &self.door)
                 .map(AuthorizedMove::into_moved)

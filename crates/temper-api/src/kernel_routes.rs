@@ -38,6 +38,7 @@ impl KernelRoute {
 }
 
 use crate::described::BUDGET_HEADER;
+pub use crate::described::{VAULT_EXPECTED_HEADER, VAULT_USER_HEADER};
 use crate::query::CHECK_ONLY;
 
 const GET: &str = "GET";
@@ -154,6 +155,24 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         options: &[],
         headers: &[],
         outcomes: &["no_bundle", "description_not_held", "no_such", "gone", "unavailable"],
+    },
+    KernelRoute {
+        method: POST,
+        path: "/apps/{app}/vault/{handle}",
+        operation: "write_vault_key",
+        principal: "a person, under a binding that signs people in",
+        takes_key: true,
+        body: RouteBody::Bytes,
+        options: &[],
+        headers: &[VAULT_EXPECTED_HEADER, VAULT_USER_HEADER],
+        outcomes: &[
+            "version",
+            "stale_version",
+            "not_allowed",
+            "no_such",
+            "gone",
+            "unavailable",
+        ],
     },
     KernelRoute {
         method: GET,
