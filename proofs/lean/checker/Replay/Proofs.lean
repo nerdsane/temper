@@ -22,6 +22,7 @@ import Replay.TwoWaysInAndBothAreShut
 import Replay.EitherClauseLeavesTheSameThing
 import Replay.TimerRankGoesDown
 import Replay.ApprovalWaitsForAPerson
+import Replay.BudgetWithMultiplication
 import Replay.AgentNoNumberIsBoth
 import Replay.AgentCitesALemma
 import Replay.AgentEveryRowNoSolverReaches

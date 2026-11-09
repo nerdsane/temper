@@ -61,6 +61,7 @@ inductive Rule where
   | cnfIteNeg3
   | refl
   | trueIntro
+  | iteNegBranch
   | trueElim
   | falseIntro
   | falseElim
@@ -163,6 +164,8 @@ inductive Rule where
   | arithTrichotomy
   | intTightUb
   | intTightLb
+  | intGeqScaled
+  | intEqScaled
   | instantiate
   | skolemize
   | skolemIntro
@@ -222,6 +225,7 @@ def conclude : Rule → RuleFn
   | .cnfIteNeg3 => Rows.cnfIteNeg3.apply
   | .refl => Rows.refl.apply
   | .trueIntro => Rows.trueIntro.apply
+  | .iteNegBranch => Rows.iteNegBranch.apply
   | .trueElim => Rows.trueElim.apply
   | .falseIntro => Rows.falseIntro.apply
   | .falseElim => Rows.falseElim.apply
@@ -324,6 +328,8 @@ def conclude : Rule → RuleFn
   | .arithTrichotomy => Checker.arithTrichotomy
   | .intTightUb => Checker.intTightUb
   | .intTightLb => Checker.intTightLb
+  | .intGeqScaled => Checker.intGeqScaled
+  | .intEqScaled => Checker.intEqScaled
   | .instantiate => Checker.instantiate
   | .skolemize => Checker.skolemize
   | .skolemIntro => Checker.skolemIntro
@@ -380,6 +386,7 @@ def name : Rule → String
   | .cnfIteNeg3 => "cnf_ite_neg3"
   | .refl => "refl"
   | .trueIntro => "true_intro"
+  | .iteNegBranch => "ite-neg-branch"
   | .trueElim => "true_elim"
   | .falseIntro => "false_intro"
   | .falseElim => "false_elim"
@@ -482,6 +489,8 @@ def name : Rule → String
   | .arithTrichotomy => "arith_trichotomy"
   | .intTightUb => "int_tight_ub"
   | .intTightLb => "int_tight_lb"
+  | .intGeqScaled => "int_geq_scaled"
+  | .intEqScaled => "int_eq_scaled"
   | .instantiate => "instantiate"
   | .skolemize => "skolemize"
   | .skolemIntro => "skolem_intro"
@@ -540,6 +549,7 @@ theorem every_rule_is_sound : ∀ r : Rule, Sound r.conclude
   | .cnfIteNeg3 => Row.apply_is_sound Rows.cnfIteNeg3_valid
   | .refl => Row.apply_is_sound Rows.refl_valid
   | .trueIntro => Row.apply_is_sound Rows.trueIntro_valid
+  | .iteNegBranch => Row.apply_is_sound Rows.iteNegBranch_valid
   | .trueElim => Row.apply_is_sound Rows.trueElim_valid
   | .falseIntro => Row.apply_is_sound Rows.falseIntro_valid
   | .falseElim => Row.apply_is_sound Rows.falseElim_valid
@@ -642,6 +652,8 @@ theorem every_rule_is_sound : ∀ r : Rule, Sound r.conclude
   | .arithTrichotomy => arithTrichotomy_is_sound
   | .intTightUb => intTightUb_is_sound
   | .intTightLb => intTightLb_is_sound
+  | .intGeqScaled => intGeqScaled_is_sound
+  | .intEqScaled => intEqScaled_is_sound
   | .instantiate => instantiate_is_sound
   | .skolemize => skolemize_is_sound
   | .skolemIntro => skolemIntro_is_sound

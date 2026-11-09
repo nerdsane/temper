@@ -98,6 +98,39 @@ example : firstRefused signature [] facts {} commands = some 2 := by
 
 end NamesAClosedScopesStep
 
+namespace ABoundTightenedPastTheLeast
+
+def signature : Signature where
+  sorts := []
+  symbols := [("x", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "x") [])
+def t1 : Term := (.app .mul [(.int (2)), t0])
+def t2 : Term := (.app .ge [t1, (.int (6))])
+def t3 : Term := (.app .lt [t0, (.int (4))])
+def t4 : Term := (.app .ge [t0, (.int (4))])
+def t5 : Term := (.app .eq [t2, t4])
+def facts : List Term := [t2, t3]
+def commands : List Command := [
+  .assume t2,
+  .assume t3,
+  .step .intGeqScaled [] [t5] none,
+  .step .eqResolve [0, 2] [] none,
+  .step .arithElimLt [] [t0, (.int (4))] none,
+  .step .eqResolve [1, 4] [] none,
+  .step .contra [3, 5] [] (some .false_)]
+
+/-- Rust: refused at command 3, SideConditionFails. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 2 := by
+  decide +kernel
+
+end ABoundTightenedPastTheLeast
+
 namespace AssumesWhatIsNoFact
 
 def signature : Signature where
