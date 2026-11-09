@@ -653,15 +653,13 @@ fn the_tables_decide_what_the_door_does(path: &str, found: &mut Findings) -> Res
                 .iter()
                 .map(|field| (field.name.clone(), Value::Bool(true)))
                 .collect();
-            let of_field = |field: &Name| {
-                sheet.reads.iter().filter(move |cell| {
-                    matches!(&cell.of, ReadOf::Field { record, field: read, .. } if *record == one.name && read == field)
-                })
-            };
             let mut said = Vec::new();
             let mut undecided = false;
             for field in fields.keys() {
-                let rows = of_field(field).map(|cell| (cell.who.as_ref(), cell.decision, cell.when.is_some()));
+                let of_this = sheet.reads.iter().filter(|cell| {
+                    matches!(&cell.of, ReadOf::Field { record, field: read, .. } if *record == one.name && read == field)
+                });
+                let rows = of_this.map(|cell| (cell.who.as_ref(), cell.decision, cell.when.is_some()));
                 match sheet_decides(rows, &caller) {
                     Some(true) => said.push(field.clone()),
                     Some(false) => {}
