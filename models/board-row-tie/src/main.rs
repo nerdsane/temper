@@ -14,7 +14,7 @@ use small::Small;
 use stateright::Model;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
-use temper_host::pointers::{Asked, NodeFacts, NodeWork, OpenWork, Pointers, Standing, barrier_key, board_key};
+use temper_host::pointers::{Asked, BoardApp, NodeFacts, NodeWork, OpenWork, Pointers, Standing, barrier_key, board_key};
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::Policy;
 use temper_ir::kinds::principal::{CallerKind, Principal};
@@ -287,7 +287,7 @@ struct Real {
     /// Each actor of the model's, by its runtime name and the machine whose start hook runs.
     actors: Vec<(RunningScope, ServedMachine)>,
     names: Vec<String>,
-    app: String,
+    app: BoardApp,
     /// What has landed, which a handler runs on.
     rows: Rows,
     /// A handler's write, not landed.
@@ -317,7 +317,7 @@ impl Real {
         let RunningScope::Actor(handle) = &control else {
             return Err(String::from("a control actor's name is no actor's"));
         };
-        let app = handle.app().app_key_prefix();
+        let app = BoardApp::of(&handle.app());
         let mut given = NodeBundles::default();
         given.hold(&handle.app(), held());
         let (mut hooks, mut names) = (vec![], vec![]);
