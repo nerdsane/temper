@@ -2049,6 +2049,8 @@ fn set_wake(at: Option<u64>, txn: &mut impl Txn) -> Result<(), MachineError> {
     let (timer, fires) = (String::from(WAKE_TIMER), Vec::new());
     txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
     Ok(())
+}
+
 /// What a start's read that ended in this comes to. A log with a row that does not read fails what needs it, and the
 /// holder stays, so that its damage goes nowhere. Anything else in the way means it has nothing to serve with.
 pub(crate) fn read_that_did_not_answer(

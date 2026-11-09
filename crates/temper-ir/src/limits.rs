@@ -552,6 +552,8 @@ pub const EFFECT_ASK_TRIES: Limit<Count> = Limit::new(
     "tries to journal an attempt's end",
     Count(3),
     Reason::Resource("what a node cut off from its actor's holder spends before that attempt ends unknown"),
+);
+
 /// How long a node waits to ask the cluster's log again when what it asked at boot came to nothing.
 pub const BOOT_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
     "a wait to ask the cluster's log again at boot",
