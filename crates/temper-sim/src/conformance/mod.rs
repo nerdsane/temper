@@ -18,6 +18,7 @@ use temperd_execution::engine::Output as EngineOutput;
 use temperd_messaging::router::Output;
 use temperd_ownership::store::Operation;
 use temperd_ownership::{Activation, Effect, adoption_key};
+use temperd_storage::db::{image_kv, open_image};
 use temperd_storage::names::{image_of, list_prefix, parse_key, seed_actor};
 
 pub use temper_host::node::{Barrier, GiveUp, LeaseState, give_up_key, give_ups};
@@ -445,8 +446,21 @@ impl<M: MakesMachine> Sim<M> {
         image: &DatabaseImage,
         scenario: &mut impl Scenario,
     ) -> Result<(), Failure> {
+        let named = actor.to_owned();
         let actor = runtime_name(actor);
         let seed: Vec<Operation> = seed_actor(&actor, &image.0, self.cluster.elapsed_ms());
+        // What the image holds is what this actor starts with, though no commit of its own made it.
+        let rows = open_image(image.0.clone())
+            .and_then(|database| image_kv(&database, b""))
+            .ok();
+        self.kit.events.push(Event::Committing {
+            node,
+            actor: named,
+            request: None,
+            made: rows.iter().flatten().map(|(key, _)| key.clone()).collect(),
+            rows,
+            sends: vec![],
+        });
         self.take(Step::Outside(seed), scenario)?;
         if self.reachable(node) {
             self.take(Step::Load(node, actor), scenario)?;
