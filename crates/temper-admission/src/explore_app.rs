@@ -1270,26 +1270,36 @@ impl ExploreStep for AppOnTheStep {
         }
     }
 
+    fn action_runs_in(&self, action: usize, instance: &Instance<Pick>) -> bool {
+        let record = self.app().actions.get(action).map(|action| &action.record);
+        let record_type = record.and_then(|record| type_index(self.app(), record));
+        record_type.is_some_and(|record_type| !instance.slots_of(record_type).is_empty())
+    }
+
     fn step(&self, state: &AppState, one_move: &AppMove, taken: &mut Taken) -> Option<AppState> {
+        // Most moves a search tries are refused, and those need no copy of the state to be.
+        let ran = match one_move {
+            AppMove::Request { action, record, input } => Some(self.run(state, action, record, input, Cause::Request)),
+            AppMove::Deliver { .. } | AppMove::Fire { .. } | AppMove::Answer { .. } => None,
+        };
+        if let (Some(Ran::Refused), AppMove::Request { action, .. }) = (&ran, one_move) {
+            self.mark(taken, action, false);
+            return None;
+        }
         let mut next = state.clone();
         next.broke = None;
         match one_move {
-            AppMove::Request { action, record, input } => {
-                match self.run(state, action, record, input, Cause::Request) {
-                    Ran::Applied(moved) => {
-                        self.mark(taken, action, true);
-                        self.apply(&mut next, &moved, action, record, Delivered::Nothing);
-                    }
-                    Ran::Refused => {
-                        self.mark(taken, action, false);
-                        return None;
-                    }
-                    Ran::BrokeRule(rule) => {
-                        self.mark(taken, action, false);
-                        next.broke = Some(rule);
-                    }
+            AppMove::Request { action, record, .. } => match ran {
+                Some(Ran::Applied(moved)) => {
+                    self.mark(taken, action, true);
+                    self.apply(&mut next, &moved, action, record, Delivered::Nothing);
                 }
-            }
+                Some(Ran::BrokeRule(rule)) => {
+                    self.mark(taken, action, false);
+                    next.broke = Some(rule);
+                }
+                Some(Ran::Refused) | None => return None,
+            },
             AppMove::Deliver { lane, row } => {
                 let rows = next.lanes.get_mut(lane)?;
                 let oldest = rows.iter().position(|pending| pending == row)?;

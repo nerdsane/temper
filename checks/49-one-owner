@@ -16,5 +16,5 @@ trap 'rm -rf "$built"' EXIT
 libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
 mkdir -p "$libs" || exit 2
 # Exit 1 means a rule is broken, so a build that fails has to say something else.
-rustc --edition 2024 -o "$built/structure" checks/one-step/structure.rs || exit 2
+rustc --edition 2024 -C opt-level=2 -C debug-assertions=on -o "$built/structure" checks/one-step/structure.rs || exit 2
 "$built/structure" one-owner "$libs"

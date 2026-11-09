@@ -62,9 +62,20 @@ impl Principal {
         &self.id
     }
 
-    /// The person behind the move, if any.
+    /// The person behind the move, if any, as a commit stores it.
     pub fn acting_for(&self) -> Option<&OpaqueId> {
         self.acting_for.as_ref()
+    }
+
+    /// The person this principal is, or acts for, if any: what the library's `person_of` and `acting_for` read, so a
+    /// person calling for themselves is who they act for.
+    pub fn person(&self) -> Option<&OpaqueId> {
+        match self.kind {
+            CallerKind::Person => Some(&self.id),
+            CallerKind::AgentForPerson | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => {
+                self.acting_for.as_ref()
+            }
+        }
     }
 
     /// The agent type apps read, not one of the caller kinds. Only an agent can have one, and an agent whose kind
