@@ -142,7 +142,7 @@ const ORDERS: std::ops::Range<usize> = 0..2;
 const INVOICES: std::ops::Range<usize> = 2..4;
 
 #[derive(Clone, Copy)]
-struct Shop;
+pub struct Shop;
 
 impl SmallApp for Shop {
     const MODULE: &'static str = "shop";
@@ -221,7 +221,7 @@ impl SmallApp for Shop {
 }
 
 #[derive(Clone, Copy)]
-struct Timers;
+pub struct Timers;
 
 impl SmallApp for Timers {
     const MODULE: &'static str = "rounds";
@@ -285,7 +285,7 @@ fn queued_flag(state: &AppState, action: &str, sender: usize) -> u8 {
 const HOLDERS: std::ops::Range<usize> = 0..2;
 
 #[derive(Clone, Copy)]
-struct Carried;
+pub struct Carried;
 
 impl SmallApp for Carried {
     const MODULE: &'static str = "carried";
@@ -333,7 +333,7 @@ const SENDERS: std::ops::Range<usize> = 0..2;
 const RECEIVERS: std::ops::Range<usize> = 2..4;
 
 #[derive(Clone, Copy)]
-struct Heard;
+pub struct Heard;
 
 impl SmallApp for Heard {
     const MODULE: &'static str = "heard";
@@ -383,9 +383,7 @@ impl SmallApp for Heard {
             ),
             format!(
                 "receiver={}",
-                numbered(RECEIVERS, |slot| u8::from(
-                    status_of(state, "Receiver", slot).is_some()
-                ))
+                numbered(RECEIVERS, |slot| u8::from(status_of(state, "Receiver", slot).is_some()))
             ),
             format!(
                 "took={}",
@@ -410,7 +408,7 @@ impl SmallApp for Heard {
 
 /// An app that only the explorer and Stateright read.
 #[derive(Clone, Copy)]
-struct NoTwin(fn() -> App);
+pub struct NoTwin(pub fn() -> App);
 
 impl SmallApp for NoTwin {
     const MODULE: &'static str = "";
@@ -458,6 +456,7 @@ pub fn search_on_the_step(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     a_guard_reads_only_its_own_actor(log);
     a_state_costs_what_b04_allows(on_step(Shop), log);
     a_state_costs_what_b04_allows(on_step(Timers), log);
+    crate::same_states::run(tlc, log)?;
     Ok(())
 }
 
@@ -787,7 +786,10 @@ fn an_answer_tries_what_the_report_prints(log: &mut Log) {
         return;
     };
     let printed = settling.to_string();
-    for bound in ["score of settle in [9, 10, 11, 12]", "partner of pair_up in [s0, s1, s2]"] {
+    for bound in [
+        "score of settle in [9, 10, 11, 12]",
+        "partner of pair_up in [s0, s1, s2]",
+    ] {
         log.check(
             printed.contains(bound),
             format!("answer bound, on the step: it prints {bound}:\n{printed}"),
@@ -965,7 +967,9 @@ fn bounds_come_from_the_rules(log: &mut Log) {
     let printed = never_forty.to_string();
     log.check(
         printed.contains("amount of open_tally in [39, 40, 41, 42]"),
-        format!("bound by rules, on the step: an input no guard compares tries what a rule compares it with:\n{printed}"),
+        format!(
+            "bound by rules, on the step: an input no guard compares tries what a rule compares it with:\n{printed}"
+        ),
     );
     log.check(
         matches!(&never_forty.ending, Ending::Broken(run) if named_moves(&run.moves) == ["open_tally"]),

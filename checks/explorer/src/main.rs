@@ -13,6 +13,7 @@
 
 mod apps;
 mod b04;
+mod bar;
 mod budget;
 mod compare;
 mod fixtures;
@@ -21,7 +22,9 @@ mod gate_checks;
 mod gate_times;
 mod lean_agreement;
 mod on_the_step;
+mod proof_bar;
 mod reference;
+mod same_states;
 mod search_checks;
 mod tlc;
 
@@ -50,6 +53,13 @@ fn main() -> ExitCode {
         ["calibrate", solvers, scratch] => b04::calibrate(solvers, scratch),
         ["lean-agreement", _] => lean_agreement::run(&mut log),
         ["gate-times", solvers, out, how, ref apps @ ..] => gate_times::run(solvers, out, how, apps),
+        ["bar", shape, rule, tool, threads] => threads
+            .parse()
+            .map_err(|_| "a number of threads".to_string())
+            .and_then(|threads| bar::run(shape, rule, tool, threads)),
+        ["bar-cfg", shape, rule] => bar::run(shape, rule, "cfg", 1),
+        ["bar-phases", shape, rule, how] => bar::phases(shape, rule, how == "renaming"),
+        ["proof-bar", solvers, scratch, out, ref paths @ ..] => proof_bar::run(solvers, scratch, out, paths),
         _ => Err(
             "usage: explorer-check <search|follow-ons|instructions|lean-agreement> <scratch> | \
              <proof-budget|calibrate> <solvers> <scratch> | gate-times <solvers> <out> <names|counts> <app>.."

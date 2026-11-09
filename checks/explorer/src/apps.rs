@@ -46,7 +46,7 @@ fn record(called: &str, parent: Option<&str>, statuses: &[&str], fields: Vec<Fie
         name: name(called),
         fields: all,
         status: name("status"),
-        status_sentences: BTreeMap::new(),
+        status_sentences: BTreeMap::new().into(),
         superstates: vec![],
         alternate_ids: vec![],
         parent: parent.map(name),
@@ -69,7 +69,7 @@ fn app(records: Vec<Record>, actions: Vec<Action>, rules: Vec<Rule>, timers: Vec
 }
 
 fn sentence(text: &str) -> Sentence {
-    Sentence(text.to_string())
+    Sentence(text.to_string().into())
 }
 
 fn status(variant: &str) -> Expr {
@@ -141,7 +141,7 @@ fn intent(target: &str) -> FollowOn {
     FollowOn::Intent {
         action: name(target),
         on: Target::This,
-        input: BTreeMap::new(),
+        input: BTreeMap::new().into(),
     }
 }
 
@@ -149,7 +149,7 @@ fn message(target: &str, to: Expr, refused: Option<&str>) -> FollowOn {
     FollowOn::Message {
         action: name(target),
         to,
-        input: BTreeMap::new(),
+        input: BTreeMap::new().into(),
         paths: OutcomePaths {
             refused: refused.map(name),
             ..OutcomePaths::default()
@@ -160,7 +160,7 @@ fn message(target: &str, to: Expr, refused: Option<&str>) -> FollowOn {
 fn arm(timer: &str) -> FollowOn {
     FollowOn::ArmTimer {
         timer: name(timer),
-        input: BTreeMap::new(),
+        input: BTreeMap::new().into(),
     }
 }
 
@@ -487,7 +487,7 @@ pub fn jobs() -> App {
         binary(
             BinaryOp::ChildId,
             Expr::This,
-            Expr::Literal(Value::Text("part".to_string())),
+            Expr::Literal(Value::Text("part".to_string().into())),
         )
     };
     let open_job = Action {
@@ -506,7 +506,7 @@ pub fn jobs() -> App {
                 record: name("Part"),
                 id: part_id(),
             },
-            input: BTreeMap::new(),
+            input: BTreeMap::new().into(),
         }],
         ..action("add_part", "Job", from(&["Open"]))
     };
@@ -601,7 +601,7 @@ pub fn calls_out(all_paths: bool) -> App {
                     alias: name("billing"),
                     action: name("charge"),
                     foreign_id: None,
-                    input: BTreeMap::new(),
+                    input: BTreeMap::new().into(),
                     paths: paths(),
                 }),
             ),
@@ -830,7 +830,7 @@ pub fn carried() -> App {
     let takes_flag = || InputSchema { keys: vec![flag_key()] };
     let the_arming = || FollowOn::ArmTimer {
         timer: name("later"),
-        input: hands_on_its_flag(),
+        input: hands_on_its_flag().into(),
     };
     let fill = Action {
         input: takes_flag(),
@@ -839,7 +839,7 @@ pub fn carried() -> App {
             FollowOn::Intent {
                 action: name("take_intent"),
                 on: Target::This,
-                input: hands_on_its_flag(),
+                input: hands_on_its_flag().into(),
             },
             the_arming(),
         ],
@@ -888,7 +888,7 @@ pub fn heard() -> App {
         follow_ons: vec![FollowOn::Message {
             action: name("take"),
             to: Expr::Input(name("to")),
-            input: hands_on_its_flag(),
+            input: hands_on_its_flag().into(),
             paths: OutcomePaths {
                 applied: Some(name("hear")),
                 refused: Some(name("hear_nothing")),
@@ -999,7 +999,7 @@ pub fn answers_by_cause() -> App {
                     alias: name("billing"),
                     action: name("charge"),
                     foreign_id: None,
-                    input: BTreeMap::new(),
+                    input: BTreeMap::new().into(),
                     paths: on_answer("settle_other_app"),
                 }),
             ),
@@ -1016,7 +1016,10 @@ pub fn answers_by_cause() -> App {
                 }),
             ),
         ],
-        vec![cross("jobs_are_jobs", over_rows(BindOp::ForAll, "Job", "j", truth(true)))],
+        vec![cross(
+            "jobs_are_jobs",
+            over_rows(BindOp::ForAll, "Job", "j", truth(true)),
+        )],
         vec![],
     )
 }
@@ -1072,7 +1075,10 @@ pub fn answer_bound() -> App {
     app(
         vec![job],
         vec![begin, settle, pair_up],
-        vec![nobody_is("nobody_settles", "Settled"), nobody_is("nobody_pairs", "Paired")],
+        vec![
+            nobody_is("nobody_settles", "Settled"),
+            nobody_is("nobody_pairs", "Paired"),
+        ],
         vec![],
     )
 }
@@ -1095,7 +1101,11 @@ pub fn stored_reference(kept: Kept) -> App {
     let given = || Expr::Input(name("invoice"));
     let this_invoice = || Expr::Bound(name("i"));
     let what_it_keeps = || Expr::Field {
-        of: Box::new(binary(BinaryOp::Get, Expr::Table(name("Order")), Expr::Bound(name("o")))),
+        of: Box::new(binary(
+            BinaryOp::Get,
+            Expr::Table(name("Order")),
+            Expr::Bound(name("o")),
+        )),
         record: name("Order"),
         field: name("invoice"),
     };
