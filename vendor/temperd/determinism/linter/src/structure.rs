@@ -197,7 +197,9 @@ const SIMULATOR: &[Rule] = &[
         // A reading of the simulated node's clock, as `cluster.now_on(node)` hands it out. The `$` keeps `Now::sample`,
         // the real clock's fallback, unlisted.
         "temperd_ownership::Now$",
-        // Pure functions of names and keys, constants, and plain data types.
+        // Pure functions of names and keys, constants, and plain data types. `store::Response` is the answer to the
+        // `store::Operation` above, which the simulated bucket hands back: a door's listing reads its `Listed` page.
+        "temperd_ownership::store::Response",
         "temperd_ownership::actor_prefix",
         "temperd_ownership::Lease",
         "temperd_ownership::Ownership",
