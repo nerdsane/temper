@@ -125,10 +125,15 @@ call ann GET "$record"
 # ---- a role is a grant on the app's control actor's log, which its owner gives by naming a subject ----
 call ann POST "$second/App.write" "$(body '{"says":"only a closer closes this"}')"
 call cara POST "$second/App.close" "$(body '{}')"
+# Only an owner or a closer makes a note, so Cara may not, until she is given the role.
+fifth="/apps/$app/tdata/Note('fifth')" sixth="/apps/$app/tdata/Note('sixth')"
+call cara POST "$fifth/App.write" "$(body '{"says":"a closer makes this"}')"
 call ann POST "/apps/$app/grants" "$(body '{"subject":"subject-who-never-signed-in","ownership":true}')"
 call ann POST "/apps/$app/grants" "$(body '{"subject":"subject-cara","role":"closer"}')"
 sleep 1
 call cara POST "$second/App.close" "$(body '{}')"
+# A role's first move, on a record that has no files, goes through the node's door under the grant.
+call cara POST "$fifth/App.write" "$(body '{"says":"a closer makes this"}')"
 
 # ---- the node dies, and comes back on the same disk and bucket ----
 echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
@@ -144,6 +149,7 @@ call cara POST "$third/App.close" "$(body '{}')"
 call ann POST "/apps/$app/grants/take" "$(body '{"subject":"subject-cara","role":"closer"}')"
 sleep 1
 call cara POST "$fourth/App.close" "$(body '{}')"
+call cara POST "$sixth/App.write" "$(body '{"says":"not made once it is taken"}')"
 # With no role she hears the same of a note already closed and of one that was never written.
 call cara POST "$third/App.close" "$(body '{}')"
 call cara POST "$never/App.close" "$(body '{}')"
