@@ -1656,9 +1656,8 @@ fn of_claim(making: u8, claim: &ClaimId) -> (CommitKey, CommitCause) {
 /// Sets one claim's wake-up, a machine's own and in no commit's follow-ons: it decides nothing, and nothing about a
 /// claim rests on when it runs, as the model's `AskCheck` adds no record (S-COMMIT-04).
 fn wake_to_ask(at: u64, fires: &[u8], txn: &mut impl Txn) -> Result<(), MachineError> {
-    let timer = format!("claim-{at}");
     let deadline_ms = txn.now().saturating_add(CLAIM_CHECK_AFTER.value().0);
-    txn.set_timer(timer.as_str(), deadline_ms, fires, fire_retries())?;
+    txn.set_timer(&format!("claim-{at}"), deadline_ms, fires, fire_retries())?;
     Ok(())
 }
 
