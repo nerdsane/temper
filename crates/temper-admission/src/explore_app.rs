@@ -59,6 +59,8 @@ use temper_step::rule_checks::Reads;
 
 /// How many readings of a rule a search keeps before it starts again. It only costs time to forget one.
 const RULE_READS_KEPT: usize = 1 << 16;
+/// How many states read from their bytes a search keeps before it starts again. It only costs time to forget one.
+const STATES_KEPT: usize = 1 << 14;
 /// Who every move a search tries runs as.
 const SEARCH_PRINCIPAL: &str = "the_explorer";
 /// What a text input tries besides the texts that guards and rules compare it with.
@@ -781,6 +783,8 @@ fn search_time() -> Time {
 pub struct AppOnTheStep {
     /// What each rule said of each set of records seen, by rule and those records' bytes (`rule_at`).
     read_rules: Mutex<BTreeMap<(usize, Vec<u8>), RuleAt>>,
+    /// States read from their bytes that a search will read again: it reads a level for its rule and then to go on.
+    read_states: Mutex<BTreeMap<Vec<u8>, AppState>>,
     table: TransitionTable,
     facts: AppFacts<Pick>,
     principal: Principal,
@@ -809,6 +813,7 @@ impl AppOnTheStep {
         let facts = facts_of(&app, &principal);
         Self {
             read_rules: Mutex::new(BTreeMap::new()),
+            read_states: Mutex::new(BTreeMap::new()),
             table: TransitionTable::new(app),
             facts,
             principal,
@@ -1450,9 +1455,24 @@ impl ExploreStep for AppOnTheStep {
         }
     }
     fn decode(&self, bytes: &[u8]) -> Option<AppState> {
+        // A state is all its bytes say, so one read before is what these bytes read as again.
+        if let Ok(mut kept) = self.read_states.lock()
+            && let Some(state) = kept.remove(bytes)
+        {
+            return Some(state);
+        }
         let mut reader = Reader { bytes };
         let state = read_state(&mut reader)?;
-        reader.bytes.is_empty().then_some(state)
+        if !reader.bytes.is_empty() {
+            return None;
+        }
+        if let Ok(mut kept) = self.read_states.lock() {
+            if kept.len() >= STATES_KEPT {
+                kept.clear();
+            }
+            kept.insert(bytes.to_vec(), state.clone());
+        }
+        Some(state)
     }
 
     fn rename_move(&self, one_move: &AppMove, renaming: &Renaming) -> AppMove {
