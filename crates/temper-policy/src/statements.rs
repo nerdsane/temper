@@ -324,12 +324,12 @@ fn expr_of(types: &Types, form: CedarForm<'_>, depth: DepthLeft) -> cedar::Expr 
         CedarForm::And(items) => joined(types, items, below.child(), cedar::Expr::and),
         CedarForm::Or(items) => joined(types, items, below.child(), cedar::Expr::or),
         CedarForm::Set(items) => cedar::Expr::set(items.into_iter().map(|item| expr_of(types, item, below.child()))),
-        CedarForm::Record(pairs) => {
-            let pairs = pairs
+        CedarForm::Record(pairs) => cedar::Expr::record(
+            pairs
                 .into_iter()
-                .map(|(key, part)| (key.into(), expr_of(types, part, below.child())));
-            cedar::Expr::record(pairs).unwrap_or_else(|_| no_form_in_cedar())
-        }
+                .map(|(key, part)| (key.into(), expr_of(types, part, below.child()))),
+        )
+        .unwrap_or_else(|_| no_form_in_cedar()),
     }
 }
 
@@ -387,19 +387,21 @@ pub fn of_the_record(condition: &Expr) -> OfTheRecord {
                 said.reads_it |= *key == RESOURCE && matches!(**of, CedarForm::Context);
                 pending.push(of);
             }
-            CedarForm::IsCaller(one, _) | CedarForm::Not(one) | CedarForm::Negate(one) => pending.push(one),
-            CedarForm::Two(_, one, other) => pending.extend([&**one, &**other]),
+            CedarForm::IsCaller(one, ..) | CedarForm::Not(one) | CedarForm::Negate(one) => pending.push(one),
+            CedarForm::Two(_op, one, other) => pending.extend([&**one, &**other]),
             CedarForm::If(condition, then, otherwise) => pending.extend([&**condition, &**then, &**otherwise]),
-            CedarForm::And(items) | CedarForm::Or(items) | CedarForm::Set(items) => pending.extend(items),
-            CedarForm::Record(pairs) => pending.extend(pairs.iter().map(|(_, part)| part)),
-            CedarForm::Literal(_)
-            | CedarForm::Text(_)
-            | CedarForm::Truth(_)
-            | CedarForm::Cause(_)
+            CedarForm::And(each_part) | CedarForm::Or(each_part) | CedarForm::Set(each_part) => {
+                pending.extend(each_part);
+            }
+            CedarForm::Record(keyed_parts) => pending.extend(keyed_parts.iter().map(|(_, part)| part)),
+            CedarForm::Literal(..)
+            | CedarForm::Text(..)
+            | CedarForm::Truth(..)
+            | CedarForm::Cause(..)
             | CedarForm::Principal
             | CedarForm::Resource
             | CedarForm::Context
-            | CedarForm::AgentOfKind(_)
+            | CedarForm::AgentOfKind(..)
             | CedarForm::AgentOfNoKnownKind => {}
         }
     }
@@ -447,6 +449,11 @@ fn covers(types: &Types, app: &App, statement: &Statement) -> Vec<cedar::EntityU
     }
 }
 
+/// What a forbid of an agent's kind says of its caller.
+fn the_kind_forbidden(types: &Types, kind: &Name) -> cedar::Expr {
+    expr_of(types, forbidden_as_of_kind(kind), DepthLeft::of(RECURSION))
+}
+
 /// One statement as Cedar's policy, under its name, and what it weighs.
 pub fn policy_of(
     types: &Types,
@@ -467,11 +474,10 @@ pub fn policy_of(
         Who::AgentOfKind(kind) => match statement.decision {
             Decision::Permit => cedar::PrincipalConstraint::is_in(types.agent_kind(kind).into()),
             Decision::Forbid => {
-                let who = expr_of(types, forbidden_as_of_kind(kind), DepthLeft::of(RECURSION));
-                says = Some(
-                    says.take()
-                        .map_or_else(|| who.clone(), |condition| cedar::Expr::and(who.clone(), condition)),
-                );
+                says = Some(match says.take() {
+                    Some(condition) => cedar::Expr::and(the_kind_forbidden(types, kind), condition),
+                    None => the_kind_forbidden(types, kind),
+                });
                 let agent = types.of_kind(CallerKind::AgentForPerson).clone();
                 cedar::PrincipalConstraint::is_entity_type(agent.into())
             }
