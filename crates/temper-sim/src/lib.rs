@@ -1244,6 +1244,10 @@ impl<M: MakesMachine> Sim<M> {
                 self.take(Step::Resume(node), scenario)?;
             }
         }
+        // A node a roll left draining refuses everything until it exits, and no more of the roll's moves are coming.
+        if let Some(node) = self.node_draining().filter(|node| self.cluster.booted(*node)) {
+            self.take(Step::Crash(node), scenario)?;
+        }
         self.revive(scenario)?;
         self.pass(QUIET_LEASES * self.lease_ms(), &nodes, scenario)?;
         // A node that woke with its lease long gone has only now looked at it, and stopped.
