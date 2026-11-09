@@ -1116,7 +1116,7 @@ impl<A: Actor> Cluster<A> {
     /// reads before anything claims an actor (`temperd_runtime::node::Node::has_files`).
     #[must_use]
     pub fn first_page(&self, prefix: &str) -> Response {
-        self.bucket.list_hiding(prefix, None, &[])
+        self.bucket.list_page(prefix, None)
     }
     /// The actors whose names start with this, that the bucket has an owner record for.
     #[must_use]
