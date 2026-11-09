@@ -19,6 +19,8 @@
 # plant has to move a result to be caught. A stopped search is no result, never a pass.
 # covers = ["C-11", "S-CLUSTER-05"]
 # route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/models-on-host-every-rule", "models/kernel/stateright", "version:python3", ".cargo"]
 
 import os
 import re

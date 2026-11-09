@@ -3,6 +3,7 @@
 use crate::Entry;
 
 mod a_query_that_does_not_settle_lets_the_resend_go;
+mod a_stuck_call_delays_only_its_own_record;
 mod at_most_once_is_never_sent_twice;
 mod each_answer_takes_its_own_path;
 mod each_destination_holds_its_own_deadline;
@@ -76,5 +77,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "every_asked_effect_reaches_the_door",
         run: every_asked_effect_reaches_the_door::run,
+    },
+    Entry {
+        name: "a_stuck_call_delays_only_its_own_record",
+        run: a_stuck_call_delays_only_its_own_record::run,
     },
 ];
