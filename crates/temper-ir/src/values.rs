@@ -12,6 +12,7 @@
 //! whose order it does not know.
 
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
@@ -617,11 +618,6 @@ impl OpaqueId {
         Some(Self::new(String::from(parent)))
     }
 
-    /// The own part this child's id ends in, read as `parent_of_child` reads it. An id with no parts has none.
-    pub fn own_part(&self) -> Option<&str> {
-        self.0.as_str().get(self.1.checked_add(1)?..)
-    }
-
     /// An id with no rule read, for a scenario's own fixed ids and for one the kernel makes from parts it holds. Text
     /// from outside becomes an id through `parse` or a decoder, which `checks/48-typed-ids` runs, and an invalid one
     /// built here gets no bytes.
@@ -641,17 +637,16 @@ impl OpaqueId {
         Self::parse_bytes(text.as_bytes())
     }
 
-    /// A child's id as a move makes one (S-COMMIT-04): the wire's one form, of its parent's id and an own part with something
-    /// in it and nothing that stands between parts, so read from the right no two pairs of a parent and a part give one id,
-    /// and the whole is held to the one rule of an id.
+    /// A child's id (S-COMMIT-04): the parent's id with its length before it, and its own part, so that no two pairs
+    /// of a parent and a part give one id, and the whole is held to the one rule of an id.
     pub fn child(&self, own: &str) -> Result<Self, InputError> {
-        let whole = Self::of_child(self, own);
-        if own.is_empty() || own.contains(CHILD_PART) || !id_text(whole.0.as_str().as_bytes()) {
+        let whole = format!("{}:{}{own}", self.0.utf8.len(), self.0.as_str());
+        if !id_text(whole.as_bytes()) {
             return Err(InputError::Malformed {
                 reading: "a child's id",
             });
         }
-        Ok(whole)
+        Ok(Self::new(whole))
     }
 
     /// How many bytes it holds, which is what copying it costs.

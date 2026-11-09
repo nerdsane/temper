@@ -27,7 +27,7 @@ use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{AlternateId, Record};
-use temper_ir::limits::{Bytes, CLAIM_CHECK_AFTER, ID_IN_AN_ACTORS_NAME, MOVE_ATTEMPTS};
+use temper_ir::limits::{CLAIM_CHECK_AFTER, MOVE_ATTEMPTS};
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_step::Planned;
 
@@ -36,11 +36,9 @@ use crate::commit::{
     AskedOfASet, ClaimId, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, NeededClaim, RefusedFor, Slot,
     WrittenRecord,
 };
-use crate::log::{Reader, feed, put_bytes, put_count, put_text, write, write_value};
+use crate::log::{Reader, feed, put_bytes, put_count, put_text, write_value};
+use crate::outcome::{CallEnded, ReadOutcome, ReadRequest, read_outcome};
 use crate::read::StoredRecord;
-
-/// What a digest in an actor's name starts with, in place of an id that can't stand there.
-const DIGEST_IN_A_NAME: &str = "_";
 
 /// The bare name of the registry actor its app, record type and key name. The app is what the name sits under, and
 /// no value is in it, since a value may be personal.
@@ -143,27 +141,9 @@ pub fn actor_of_record(app: &App, record: &Name, id: &OpaqueId) -> OpaqueId {
 }
 
 /// What the door calls the actor of a root record: its set, which no id holds a name's place in, so no two records of
-/// different sets share an actor and no id names an actor the kernel runs, and then its id. An id is opaque (S-IR-05) and an
-/// actor's name is one segment of every key it has, so an id that can't be one, or that won't fit beside what stands in
-/// front of it, goes there as its digest, whose first mark no id standing for itself holds, so no two ids share a name.
+/// different sets share an actor and no id names an actor the kernel runs, and then its id.
 pub fn name_at_the_door(set: &Name, id: &str) -> String {
-    let stands_for_itself = !id.starts_with(DIGEST_IN_A_NAME)
-        && u64::try_from(id.len()).is_ok_and(|bytes| ID_IN_AN_ACTORS_NAME.within(Bytes(bytes)).is_ok())
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
-    if stands_for_itself {
-        format!("{}-{id}", set.as_str())
-    } else {
-        format!("{}-{DIGEST_IN_A_NAME}{}", set.as_str(), sha256(id.as_bytes()).hex())
-    }
-}
-
-/// What the door calls the actor this record's id names, by the parents its type declares: a child's is its group's root's
-/// (S-COMMIT-04).
-pub fn actor_at_the_door(app: &App, record: &Name, id: &OpaqueId) -> String {
-    let (set, root) = root_of(app, record, id);
-    name_at_the_door(set, root.as_str())
+    format!("{}-{id}", set.as_str())
 }
 
 /// Whether an actor of this bare name is the one this record's id names: by the root's id, or by what the door calls it.
@@ -173,16 +153,9 @@ pub(crate) fn is_actor_of(me: &str, app: &App, record: &Name, id: &OpaqueId) -> 
 }
 
 /// The bare name a send from an actor of this name reaches this record's actor by. An actor the door named sends to what
-/// the door would ask, and a registry actor is the kernel's, under its one name. What its log wrote first may be a child, so
-/// its own id's parts are read back to whichever of them the door named it by.
+/// the door would ask, and a registry actor is the kernel's, under its one name.
 pub(crate) fn name_to_send_to(me: &str, own_id: &str, app: &App, record: &Name, id: &OpaqueId) -> String {
-    let named_by = |own: &str| app.records.iter().any(|one| me == name_at_the_door(&one.name, own));
-    let mut own = Some(OpaqueId::new(String::from(own_id)));
-    let mut at_the_door = false;
-    while let Some(here) = own {
-        at_the_door = at_the_door || named_by(here.as_str());
-        own = here.parent_of_child();
-    }
+    let at_the_door = app.records.iter().any(|one| me == name_at_the_door(&one.name, own_id));
     let (set, root) = root_of(app, record, id);
     if at_the_door && !names_a_registry(app, id) {
         name_at_the_door(set, root.as_str())
@@ -191,68 +164,11 @@ pub(crate) fn name_to_send_to(me: &str, own_id: &str, app: &App, record: &Name, 
     }
 }
 
-/// What a conflict asks the actor that claimed a value: which of its records holds this value of this key now, of those the
-/// caller may read (S-READ-01). An actor holds a group, so its name says nothing of which, and the value's slot does.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WhoHolds {
-    pub record: Name,
-    pub key: Name,
-    pub slot: Slot,
-    pub principal: Principal,
-}
-
-impl WhoHolds {
-    pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
-        let mut out = alloc::vec![b'n'];
-        write(&self.record, &mut out)?;
-        write(&self.key, &mut out)?;
-        put_bytes(&self.slot.0, &mut out)?;
-        write(&self.principal, &mut out)?;
-        Ok(out)
-    }
-
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
-        let mut reader = Reader::over(bytes);
-        let b'n' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "what a conflict asks's kind",
-            }
-            .into());
-        };
-        let asked = Self {
-            record: reader.name()?,
-            key: reader.name()?,
-            slot: Slot(reader.bytes()?),
-            principal: reader.read()?,
-        };
-        reader.finished()?;
-        Ok(asked)
-    }
-
-    /// Do these fields of a record hold this value of this key? Only a digest leaves what it reads (S-READ-01).
-    pub(crate) fn holds_it(&self, alternate: &AlternateId, fields: &BTreeMap<Name, Value>) -> bool {
-        alternate.name == self.key && slot_of(alternate, fields).is_ok_and(|slot| slot.as_ref() == Some(&self.slot))
-    }
-
-    /// What the actor's answer says: the record's id, if one the caller may read holds it.
-    pub fn answer_to_bytes(by: Option<&OpaqueId>) -> Result<Vec<u8>, InputError> {
-        let mut out = Vec::new();
-        if let Some(by) = by {
-            write(by, &mut out)?;
-        }
-        Ok(out)
-    }
-
-    /// The id its answer names, if it names one. An answer that doesn't read names no one.
-    pub fn answer_from_bytes(bytes: &[u8]) -> Option<OpaqueId> {
-        if bytes.is_empty() {
-            return None;
-        }
-        let mut reader = Reader::over(bytes);
-        let id = reader.id().ok()?;
-        reader.finished().ok()?;
-        Some(id)
-    }
+/// The id of the record of this set that an actor of this bare name holds, whichever way it was named. A conflict asks it
+/// by this id, and names it so.
+fn id_held_by(set: &Name, actor: &str) -> OpaqueId {
+    let door = name_at_the_door(set, "");
+    OpaqueId::new(String::from(actor.strip_prefix(door.as_str()).unwrap_or(actor)))
 }
 
 /// What a claiming task asks a holder actor. Its attempt's number comes back on a taken answer.
@@ -816,15 +732,10 @@ enum Asked {
     Commit,
     /// The actor again, having heard its value is taken: `GotClaim`'s last look, so a repeat of a write that has
     /// committed by now hears its first receipt and never a conflict with itself (S-2(f)).
-    Confirming {
-        record: Name,
-        key: Name,
-        slot: Slot,
-        by: String,
-    },
+    Confirming { record: Name, key: Name, by: String },
     /// The actor that holds the value, under the caller's own read door: a conflict names the record holding it only
     /// when the caller may read it (S-READ-01).
-    Naming { key: Name },
+    Naming { key: Name, by: OpaqueId },
 }
 
 /// The node-local task of one move that may need claims, as a pure step. A shell moves its bytes, so it dies with
@@ -973,8 +884,8 @@ impl ClaimedMove {
                 let Some(one) = self.named.get(at) else {
                     return Err(MachineError(format!("an answer for no claim the task named, at {at}")));
                 };
-                let (record, key, slot) = (one.record.clone(), one.key.clone(), one.slot.clone());
-                self.ask_actor(Asked::Confirming { record, key, slot, by }, 0)
+                let (record, key) = (one.record.clone(), one.key.clone());
+                self.ask_actor(Asked::Confirming { record, key, by }, 0)
             }
             // The claim is gone, and its abandon moved the position, so the step runs again.
             ClaimAnswer::Released => self.ask_actor(Asked::Actor, 0),
@@ -988,7 +899,7 @@ impl ClaimedMove {
         match self.asked.clone() {
             Asked::Actor | Asked::Commit => self.heard_move(MoveReply::from_bytes(reply)?),
             Asked::Holder(at) => self.heard_claim(at, ClaimAnswer::from_bytes(reply)?),
-            Asked::Confirming { record, key, slot, by } => {
+            Asked::Confirming { record, key, by } => {
                 let reply = MoveReply::from_bytes(reply)?;
                 if !matches!(
                     reply,
@@ -998,21 +909,25 @@ impl ClaimedMove {
                 ) {
                     return Ok(TaskStep::Answer(reply));
                 }
-                let who = WhoHolds {
+                let holding = id_held_by(&record, &by);
+                let read = ReadRequest {
                     record,
-                    key: key.clone(),
-                    slot,
+                    id: holding.clone(),
                     principal: self.request.principal.clone(),
                 };
                 let step = TaskStep::Ask {
                     actor: by,
-                    body: who.to_bytes()?,
+                    body: read.to_bytes()?,
                     after_ms: 0,
                 };
-                self.asked = Asked::Naming { key };
+                self.asked = Asked::Naming { key, by: holding };
                 Ok(step)
             }
-            Asked::Naming { key } => Ok(held(key, WhoHolds::answer_from_bytes(reply))),
+            Asked::Naming { key, by } => {
+                let ended = read_outcome(by.as_str(), CallEnded::Replied(reply));
+                let may_read = matches!(ended, ReadOutcome::Found { .. });
+                Ok(held(key, may_read.then_some(by)))
+            }
         }
     }
 
@@ -1020,7 +935,7 @@ impl ClaimedMove {
     /// conflict known and only who may be named missing, it names no one.
     pub fn not_heard(&mut self) -> TaskStep {
         match &self.asked {
-            Asked::Naming { key } => held(key.clone(), None),
+            Asked::Naming { key, .. } => held(key.clone(), None),
             Asked::Actor | Asked::Holder(_) | Asked::Commit | Asked::Confirming { .. } => TaskStep::NoAnswer,
         }
     }

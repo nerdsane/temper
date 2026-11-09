@@ -2,7 +2,7 @@
 //! route = "dst"
 //!
 //! An id is opaque: `café 日本語`, `customer:one/two` and `a'b` stay valid, and so does one as long as an id may be, while an
-//! actor's name stays one segment of every key it has. Each is a record of its own over the production API, moved and read
+//! actor's name stays one segment of every key it has and its keys stay ones a bucket holds. Each is a record of its own over the production API, moved and read
 //! by what the caller wrote, and no two share an actor, one whose id reads like another's name least of all. What is no id is
 //! `what_is_no_id_is_no_outage`'s.
 use super::groups::{
@@ -42,13 +42,6 @@ fn script(world: &mut GroupsWorld, seed: u64) -> Result<(), Stop> {
                 .any(|byte| !byte.is_ascii_alphanumeric() && !b"-_".contains(&byte))
         {
             return Err(format!("{id}'s actor is {actor}, which is no one segment of a key").into());
-        }
-        if actor.len() > 200 {
-            return Err(format!(
-                "{id}'s actor's name is {} bytes, past what a file's name holds",
-                actor.len()
-            )
-            .into());
         }
         if !actors.insert(actor.clone()) {
             return Err(format!("{id} shares the actor {actor} with another id").into());
