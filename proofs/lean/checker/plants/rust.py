@@ -38,6 +38,12 @@ TB = "crates/temper-check/src/checker/table.rs"
 GENERATED_ROWS = ("Checker/Rules/Rows.lean", "Checker/RuleTable.lean", "Axioms.lean")
 
 PLANTS = [
+    ("int-eq-not-above",AR,"    if lower >= *value || *value >= upper {","    if *value >= upper {"),
+    ("int-eq-not-below",AR,"    if lower >= *value || *value >= upper {","    if lower >= *value {"),
+    ("ite-neg-branch-any-sides",TB,"        \"(= (not y) x)\",\n        \"c x y\",\n        \"(= (ite c x y) (= c x))\",","        \"(= y x)\",\n        \"c x y\",\n        \"(= (ite c x y) (= c x))\","),
+    ("int-geq-any-variable",AR,"    if *times != *variable || terms.sort_of(*times)? != INT {","    if terms.sort_of(*times)? != INT {"),
+    ("int-geq-bound-too-low",AR,"    if reached < *bound || short >= *bound {","    if short >= *bound {"),
+    ("int-geq-bound-too-high",AR,"    if reached < *bound || short >= *bound {","    if reached < *bound {"),
     ("trans-no-middle",A,"        if left != end {\n            return Err(Why::SideConditionFails);\n        }\n","        let _ = left;\n"),
     ("cong-no-left-check",A,"        if left != id_at(children, place) {\n            return Err(Why::SideConditionFails);\n        }\n","        let _ = (left, place);\n"),
     ("cong-ignores-open-scopes",A,"                    if terms.is_free_in(id_at(vars.as_slice(), at_var), id_at(context.open_assumptions, at_open))? {\n                        return Err(Why::SideConditionFails);\n                    }\n",""),

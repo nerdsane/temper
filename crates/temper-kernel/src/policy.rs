@@ -149,9 +149,9 @@ impl PolicyRequest {
         Self::on_fields(one, action, fields.as_ref(), authority)
     }
 
-    /// The request for one move the step refused, on the fields its record stands at, if it is there, which is all
-    /// there is to ask about: what it says decides what that refusal may tell its caller (S-POLICY-06).
-    pub fn for_refused_move(
+    /// The request for one move before any of it runs, on the fields its record stands at, if it is there. This is what
+    /// decides whether a caller hears more than the policy says (S-POLICY-06).
+    pub fn before_its_step(
         one: &Move,
         action: &Action,
         fields: Option<&BTreeMap<Name, Value>>,
@@ -293,6 +293,11 @@ pub trait PolicyDoor: Debug + Send {
     /// What decided this read, of the record as a whole: a forbid only if forbids stopped every field.
     fn read_decided_by(&self, request: &ReadRequest) -> DecidedBy;
     fn part_readable(&self, request: &PartRequest) -> PolicyAnswer;
+    /// This policy as it is asked of a record that isn't there. A statement that reads the record has nothing to read
+    /// and holds nothing, so it fails closed: a permit of that kind lets no one through and a forbid stops no one, and
+    /// neither is an engine error, so its caller hears what a caller it doesn't hold of would. A read asks of each field
+    /// the record's type declares. This door can write nothing: a move's records go through the door itself (S-AUTH-04).
+    fn of_nothing(&self) -> &dyn PolicyDoor;
 }
 
 /// What a host hands every machine it starts, so that each app's actors answer to that app's own policy and no

@@ -25,9 +25,8 @@ use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::kinds::record::{AlternateId, KERNEL_COMMIT_ACTION, Record};
+use temper_ir::kinds::record::{AlternateId, Record};
 use temper_ir::limits::{Bytes, CLAIM_CHECK_AFTER, ID_IN_AN_ACTORS_NAME, MOVE_ATTEMPTS};
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_step::Planned;
@@ -735,47 +734,15 @@ fn slot_of(alternate: &AlternateId, fields: &BTreeMap<Name, Value>) -> Result<Op
     Ok(Some(Slot(sha256(&fed).hex().into_bytes())))
 }
 
-/// What the kernel's message that gives a value up names its slot by.
-const GIVEN_UP_SLOT: &str = "slot";
-
-/// The message a commit that gives up this value carries to its holder actor (S-WORK-05): no action of an app's, so
-/// it has no path to take and no app can send one, since no app may declare a kernel commit's action.
-pub(crate) fn give_up_message(given: &KeyedSlot) -> Result<Planned<Value>, MachineError> {
-    let slot = String::from_utf8(given.slot.0.clone())
-        .map_err(|_| MachineError(String::from("a slot that is no digest's text")))?;
-    Ok(Planned::Message {
-        action: Name::parse(KERNEL_COMMIT_ACTION)?,
+/// What a commit that gives up this value carries to its holder actor (S-WORK-05): the kernel's own follow-on, no
+/// action of an app's, so it has no path to take and no app can send one.
+pub(crate) fn give_up_message(given: &KeyedSlot) -> Planned<Value> {
+    Planned::GiveUp {
         to: Value::Id {
             record: given.record.clone(),
             id: OpaqueId::new(given.holder.clone()),
         },
-        input: BTreeMap::from([(Name::parse(GIVEN_UP_SLOT)?, Value::Text(slot.into()))]),
-        paths: OutcomePaths::default(),
-    })
-}
-
-/// The slot this move gives up, if it is the kernel's message that does.
-pub(crate) fn given_up(request: &MoveRequest) -> Option<Slot> {
-    if request.action.as_str() != KERNEL_COMMIT_ACTION {
-        return None;
-    }
-    let slot = request.input.iter().find(|(key, _)| key == GIVEN_UP_SLOT)?;
-    match &slot.1 {
-        Value::Text(text) => Some(Slot(text.as_str().as_bytes().to_vec())),
-        Value::Bool(_)
-        | Value::Int(_)
-        | Value::Time(_)
-        | Value::Milliseconds(_)
-        | Value::Blob(_)
-        | Value::Record(_)
-        | Value::List(_)
-        | Value::Set(_)
-        | Value::Map(..)
-        | Value::Sum { .. }
-        | Value::Id { .. }
-        | Value::ForeignId { .. }
-        | Value::User(_)
-        | Value::Principal(_) => None,
+        slot: given.slot.0.clone(),
     }
 }
 

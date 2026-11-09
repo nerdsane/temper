@@ -122,6 +122,15 @@ impl ActorRecords {
         self
     }
 
+    /// These records without this one, whether or not it is here: what a first move of it would find if it weren't.
+    pub fn without(&self, record: &Name, id: &OpaqueId) -> Self {
+        let mut tables = self.tables.clone();
+        if let Some(Value::Map(rows)) = tables.get_mut(record) {
+            rows.remove(&id_value(record, id));
+        }
+        Self { tables }
+    }
+
     /// One record's fields, its stamps among them, if it is there.
     pub fn record(&self, record: &Name, id: &OpaqueId) -> Option<BTreeMap<Name, Value>> {
         let Value::Map(rows) = self.tables.get(record)? else {

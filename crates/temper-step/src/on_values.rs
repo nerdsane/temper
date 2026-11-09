@@ -777,26 +777,7 @@ fn is_in_set(set: &Value, item: &Value) -> Step<Value> /*@ named made @*/
         },
 @*/
 {
-    let items = as_set(set, "contains")?.items();
-    let mut at: usize = 0;
-    while at < items.len()
-    /*@
-        invariant
-            at <= items@.len(),
-            *set matches Value::Set(held) && held@ == items@,
-            comparing_is_being_one::<Value>() ==> forall|before: int| 0 <= before < at ==> #[trigger] items@[before] != *item,
-        decreases items@.len() - at,
-    @*/
-    {
-        if let Some(held) = items.get(at) {
-            /*@ proof { assert(items@[at as int] == *held); } @*/
-            if are_equal(held, item) {
-                return Ok(truth(true));
-            }
-        }
-        at = at.saturating_add(1);
-    }
-    Ok(truth(false))
+    Ok(truth(holds_item(as_set(set, "contains")?.items(), item)))
 }
 
 fn has_entry(map: &Value, key: &Value) -> Step<Value> /*@ named made @*/
@@ -1110,6 +1091,178 @@ fn any_gives<S, F: FnMut(&mut S, &Value) -> Step<Value>>(
     }
     @*/
     Ok(found)
+}
+
+/// Whether this set holds this item, by comparing.
+fn holds_item(items: &[Value], item: &Value) -> bool /*@ named holds @*/
+/*@ ensures comparing_is_being_one::<Value>() ==> holds == items@.contains(*item), @*/
+{
+    let mut at: usize = 0;
+    while at < items.len()
+    /*@
+        invariant
+            at <= items@.len(),
+            comparing_is_being_one::<Value>() ==> forall|before: int| 0 <= before < at ==> #[trigger] items@[before] != *item,
+        decreases items@.len() - at,
+    @*/
+    {
+        if let Some(held) = items.get(at) {
+            /*@ proof { assert(items@[at as int] == *held); } @*/
+            if are_equal(held, item) {
+                return true;
+            }
+        }
+        at = at.saturating_add(1);
+    }
+    false
+}
+
+/*@
+/// Each of these is one of `from` that `other` holds or doesn't as this says, and each such is here.
+pub open spec fn are_those_of<T>(made: Seq<T>, from: Seq<T>, other: Seq<T>, in_other: bool) -> bool {
+    &&& forall|one: T| #[trigger] made.contains(one) ==> from.contains(one) && other.contains(one) == in_other
+    &&& forall|one: T| #[trigger] from.contains(one) && other.contains(one) == in_other ==> made.contains(one)
+}
+@*/
+
+/// Copies of those of `from` that `other` holds, or doesn't, as this says.
+fn those_of(from: &[Value], other: &[Value], in_other: bool) -> Vec<Value> /*@ named made @*/
+/*@ ensures terms_behave::<Value>() ==> are_those_of(made@, from@, other@, in_other), @*/
+{
+    let mut made: Vec<Value> = Vec::new();
+    for item in /*@ it: @*/ from.iter()
+    /*@
+        invariant
+            terms_behave::<Value>() ==> are_those_of(made@, from@.take(it.index@ as int), other@, in_other),
+    @*/
+    {
+        /*@ let ghost before = made@; let ghost at = it.index@ as int; @*/
+        /*@ proof { assert(from@[at] == *item); } @*/
+        if holds_item(other, item) == in_other {
+            made.push(copy_of(item));
+        }
+        /*@
+        proof {
+            if terms_behave::<Value>() {
+                lemma_a_longer_prefix_holds(from@, at, *item);
+                assert forall|one: Value| #[trigger] made@.contains(one) implies from@.take(at + 1).contains(one) && other@.contains(one) == in_other by {
+                    let place = choose|place: int| 0 <= place < made@.len() && made@[place] == one;
+                    if place < before.len() {
+                        assert(before[place] == one);
+                        assert(before.contains(one));
+                    }
+                }
+                assert forall|one: Value| #[trigger] from@.take(at + 1).contains(one) && other@.contains(one) == in_other implies made@.contains(one) by {
+                    if one == *item {
+                        assert(made@[made@.len() - 1] == one);
+                    } else {
+                        assert(from@.take(at).contains(one));
+                        assert(before.contains(one));
+                        let place = choose|place: int| 0 <= place < before.len() && before[place] == one;
+                        assert(made@[place] == one);
+                    }
+                }
+            }
+        }
+        @*/
+    }
+    /*@ proof { assert(from@.take(from@.len() as int) =~= from@); } @*/
+    made
+}
+
+/*@
+/// What the first this many and one more hold, is what the first this many hold and that one.
+proof fn lemma_a_longer_prefix_holds<T>(all: Seq<T>, count: int, next: T)
+    requires
+        0 <= count < all.len(),
+        all[count] == next,
+    ensures
+        forall|one: T| #[trigger] all.take(count + 1).contains(one) <==> all.take(count).contains(one) || one == next,
+{
+    assert(all.take(count + 1) =~= all.take(count).push(next));
+    assert forall|one: T| #[trigger] all.take(count + 1).contains(one) <==> all.take(count).contains(one) || one == next by {
+        let longer = all.take(count + 1);
+        let shorter = all.take(count);
+        if longer.contains(one) && one != next {
+            let at = choose|at: int| 0 <= at < longer.len() && longer[at] == one;
+            assert(shorter[at] == one);
+        }
+        if shorter.contains(one) {
+            let at = choose|at: int| 0 <= at < shorter.len() && shorter[at] == one;
+            assert(longer[at] == one);
+        }
+        if one == next {
+            assert(longer[count] == next);
+        }
+    }
+}
+@*/
+
+/// Copies of what either holds: the first's, then those of the second that the first doesn't hold.
+fn in_either(first: &[Value], second: &[Value]) -> Vec<Value> /*@ named made @*/
+/*@
+    ensures
+        terms_behave::<Value>() ==> forall|one: Value| #[trigger] made@.contains(one) <==> first@.contains(one) || second@.contains(one),
+@*/
+{
+    let rest = those_of(second, first, false);
+    let mine = with_copies(Vec::new(), first, 0);
+    /*@ proof { assert(first@.skip(0) =~= first@); assert(rest@.skip(0) =~= rest@); } @*/
+    let made = with_copies(mine, rest.as_slice(), 0);
+    /*@
+    proof {
+        if terms_behave::<Value>() {
+            assert(made@ =~= first@ + rest@);
+            assert forall|one: Value| #[trigger] made@.contains(one) <==> first@.contains(one) || second@.contains(one) by {
+                if made@.contains(one) {
+                    let at = choose|at: int| 0 <= at < made@.len() && made@[at] == one;
+                    if at >= first@.len() {
+                        assert(rest@[at - first@.len()] == one);
+                        assert(rest@.contains(one));
+                    } else {
+                        assert(first@[at] == one);
+                    }
+                }
+                if first@.contains(one) {
+                    let at = choose|at: int| 0 <= at < first@.len() && first@[at] == one;
+                    assert(made@[at] == one);
+                } else if second@.contains(one) {
+                    assert(rest@.contains(one));
+                    let at = choose|at: int| 0 <= at < rest@.len() && rest@[at] == one;
+                    assert(made@[first@.len() + at] == one);
+                }
+            }
+        }
+    }
+    @*/
+    made
+}
+
+/// Whether `other` holds each of these.
+fn all_held(items: &[Value], other: &[Value]) -> bool /*@ named holds @*/
+/*@
+    ensures
+        comparing_is_being_one::<Value>() ==> holds == forall|at: int| 0 <= at < items@.len() ==> other@.contains(#[trigger] items@[at]),
+@*/
+{
+    let mut at: usize = 0;
+    while at < items.len()
+    /*@
+        invariant
+            at <= items@.len(),
+            comparing_is_being_one::<Value>() ==> forall|before: int| 0 <= before < at ==> other@.contains(#[trigger] items@[before]),
+        decreases items@.len() - at,
+    @*/
+    {
+        if let Some(item) = items.get(at) {
+            /*@ proof { assert(items@[at as int] == *item); } @*/
+            if !holds_item(other, item) {
+                return false;
+            }
+        }
+        at = at.saturating_add(1);
+    }
+    true
 }
 
 /// Runs a body over each item, keeping what it makes of each.
@@ -1594,23 +1747,27 @@ impl ValueSide for OnValues<'_> {
 
     fn union(&mut self, one: &Value, two: &Value) -> Step<Value> {
         let (first, second) = self.both_sets(one, two, "union")?;
-        Ok(Value::Set(first.union(second).cloned().collect()))
+        Ok(Value::Set(
+            in_either(first.items(), second.items()).into_iter().collect(),
+        ))
     }
 
     fn intersection(&mut self, one: &Value, two: &Value) -> Step<Value> {
         let (first, second) = self.both_sets(one, two, "intersection")?;
-        Ok(Value::Set(first.intersection(second).cloned().collect()))
+        let both = those_of(first.items(), second.items(), true);
+        Ok(Value::Set(both.into_iter().collect()))
     }
 
     fn difference(&mut self, one: &Value, two: &Value) -> Step<Value> {
         let (first, second) = self.both_sets(one, two, "difference")?;
-        Ok(Value::Set(first.difference(second).cloned().collect()))
+        let left = those_of(first.items(), second.items(), false);
+        Ok(Value::Set(left.into_iter().collect()))
     }
 
     fn is_subset(&mut self, one: &Value, two: &Value) -> Step<Value> {
         let (first, second) = (as_set(one, "is subset")?, as_set(two, "is subset")?);
         self.charge(first.len())?;
-        Ok(truth(first.is_subset(second)))
+        Ok(truth(all_held(first.items(), second.items())))
     }
 
     fn make_list(&mut self, items: Vec<Value>) -> Step<Value> {

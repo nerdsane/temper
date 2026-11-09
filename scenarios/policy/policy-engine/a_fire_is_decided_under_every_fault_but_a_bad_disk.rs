@@ -2,15 +2,18 @@
 //! route = "dst"
 //!
 //! A fire is decided as a request's move is, whatever the faults do to it: on three nodes, with crashes in a commit and
-//! between its writes, a lost node, a partition, a takeover, torn writes, lost fsyncs and a disk that errors, as well as
-//! what `cause_is_in_every_request` and `engine_error_on_a_fire_is_journaled` run under. A move permitted only as a
-//! fire applies when it fires, one permitted only on a request is journaled as refused, and one that policy can't decide
-//! is journaled as an engine error, in each case on whichever node holds its actor by then. Only a disk that stays full
-//! or goes bad under the log is left out, since neither is about a decision.
+//! between its writes, a lost node, a partition, a takeover, torn writes, lost fsyncs, a disk that errors and a disk that
+//! stays full, as well as what `cause_is_in_every_request` and `engine_error_on_a_fire_is_journaled` run under. A move
+//! permitted only as a fire applies when it fires, one permitted only on a request is journaled as refused, and one that
+//! policy can't decide is journaled as an engine error, in each case on whichever node holds its actor by then.
+//!
+//! A byte changed on a node's own disk is left out, as `Options::default` leaves it out. Under it a run can't end, for
+//! no reason of a fire's: a holder's capture of a changed log file runs again and again with no time passing, so a
+//! drive never ends (finding 6 of `docs/DST-FINDINGS.md`, and `corrupted_disk_keeps_answered_writes`).
 use temper_kernel::MakesMachine;
 use temper_kernel::commit::{CommitRecord, RefusedFor};
 use temper_kernel::log::LOG_PREFIX;
-use temper_sim::{Failure, FaultKind, NodeView, Options, Schedule, Sim};
+use temper_sim::{Failure, NodeView, Options, Schedule, Sim};
 
 use super::judge::{Asked, Drawn, Ends, Judge, Work, arm_fire, ask, ask_once_settled, stopped};
 use super::ledger::{
@@ -37,12 +40,8 @@ const CLEAN: &str = "fire-clean";
 const FORBIDDEN: &str = "fire-forbidden";
 const POISONED: &str = "fire-poisoned";
 
-fn every_fault_of_a_decision() -> Options {
+fn the_faults() -> Options {
     Options {
-        faults: FaultKind::ALL
-            .into_iter()
-            .filter(|kind| !matches!(kind, FaultKind::DiskCorrupted | FaultKind::DiskFull))
-            .collect(),
         steps: STEPS_UNDER_FAULTS,
         ..Options::default()
     }
@@ -112,7 +111,7 @@ fn run_plan<M: MakesMachine>(seed: u64, plan: &Plan) -> Ending {
         armed: 0,
     };
     let mut judge = Judge::new(work);
-    let mut sim = match Sim::<M>::start(seed, every_fault_of_a_decision(), &mut judge) {
+    let mut sim = match Sim::<M>::start(seed, the_faults(), &mut judge) {
         Ok(sim) => sim,
         Err(failure) => return Ending::failed(failure.trace, failure.message),
     };
@@ -183,7 +182,7 @@ fn look_at_a_note(at: Named<'_>) -> Asked {
 }
 
 fn by_its_cause(seed: u64) -> Ending {
-    let mut rng = Schedule::stream(seed, "a_fire_is_decided_under_every_fault");
+    let mut rng = Schedule::stream(seed, "a_fire_is_decided_under_every_fault_but_a_bad_disk");
     let plan = Plan {
         opens: [FIRED, STAMPED, DIRECT].map(|at| open(at, &mut rng)).to_vec(),
         fires: vec![
@@ -200,7 +199,7 @@ fn by_its_cause(seed: u64) -> Ending {
 }
 
 fn when_it_cannot_decide(seed: u64) -> Ending {
-    let mut rng = Schedule::stream(seed, "a_fire_is_decided_under_every_fault/engine");
+    let mut rng = Schedule::stream(seed, "a_fire_is_decided_under_every_fault_but_a_bad_disk/engine");
     let plan = Plan {
         opens: [CLEAN, FORBIDDEN, POISONED]
             .map(|account| open_account(account, UNDER_THE_LINE))
