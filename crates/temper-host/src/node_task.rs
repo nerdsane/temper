@@ -15,7 +15,9 @@ use std::task::Context;
 
 use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard};
 use temper_ir::limits::{Count, EFFECT_JOURNAL_ASKS, Milliseconds};
+use temper_ir::values::{Name, Value};
 use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
+use temper_kernel::module_call::ModuleEnded;
 
 /// An ask that found no answer. What it did is not known, so nothing reads it as having happened or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +27,8 @@ pub struct AskFailed;
 pub type Asking<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>, AskFailed>> + Send + 'a>>;
 /// A wait still under way.
 pub type Waiting<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+/// A module call still under way, which comes to how it ended and what it ran.
+pub type Running<'a> = Pin<Box<dyn Future<Output = (ModuleEnded, Count)> + Send + 'a>>;
 
 /// What a node's outside work needs of the node it runs on. Each is at the I/O boundary.
 pub trait NodeSeam: Send + Sync {
@@ -42,6 +46,10 @@ pub trait NodeSeam: Send + Sync {
     /// for it, starting when first asked how it is going, so what has no time left never leaves. A network whose steps
     /// hold their thread needs a thread of its own for this.
     fn send(&self, call: DoorCall) -> DoorCalling<'_>;
+    /// Runs one call of this actor's app's module on what its asking commit stored, in a fresh instance, inside its limits
+    /// (S-MODULE-04, S-MODULE-05, S-MODULE-09). A call can take as long as its deadline, so a node whose handlers it would hold
+    /// up runs it on a thread of its own.
+    fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value) -> Running<'a>;
 }
 
 /// One actor's work on this node: the pass going, and the epoch of what was heard since it began.
@@ -154,6 +162,16 @@ async fn one_pass(seam: &dyn NodeSeam, actor: &str, epoch: u64) {
                     attempt,
                     done,
                     jitter: seam.random(),
+                };
+                ask_again(seam, actor, &asked).await
+            }
+            EffectWork::RunModule { key, module, input } => {
+                let (ended, instructions) = seam.run_module(actor, &module, &input).await;
+                let asked = EffectAsk::ModuleEnded {
+                    key,
+                    module,
+                    ended,
+                    instructions,
                 };
                 ask_again(seam, actor, &asked).await
             }
