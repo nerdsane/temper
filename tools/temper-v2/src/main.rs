@@ -593,6 +593,22 @@ fn passed_at(state: &Path, commit: &str) -> Vec<String> {
     text.lines().map(str::to_string).collect()
 }
 
+/// What a check's last lines don't have to be: the lines `dst` says a seed failed by, each with its scenario, its seed
+/// and why, which a run of many passing seeds after it would otherwise push out of a gate's log.
+const A_SEED_FAILED: [&str; 3] = [" FAILED: ", " CRASHED, which is not red: ", " NOT DETERMINISTIC: "];
+/// How many of a failed check's last lines a log keeps.
+const LAST_LINES: usize = 40;
+
+/// What a failed check says in a log: each line above its last ones that says a seed failed, and then its last ones.
+fn what_a_failure_keeps(lines: &[&str]) -> String {
+    let last = lines.len().saturating_sub(LAST_LINES);
+    let (above, kept) = lines.split_at(last);
+    let failed = above
+        .iter()
+        .filter(|line| A_SEED_FAILED.iter().any(|said| line.contains(said)));
+    failed.chain(kept).copied().collect::<Vec<_>>().join("\n")
+}
+
 /// One check, in a scope of its own if `boxed`. Alone it says its name as it starts, and side by side, as it ends.
 fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool) -> Result<CheckRun> {
     let file_name = script.file_name().unwrap_or_default().to_string_lossy().to_string();
@@ -630,10 +646,9 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool) -> Result
         String::from_utf8_lossy(&out.stderr)
     );
     let lines: Vec<&str> = text.lines().collect();
-    let tail = lines[lines.len().saturating_sub(40)..].join("\n");
     let mut shown = format!("{} ({secs:.1}s)", if ok { "ok" } else { "FAIL" });
     if !ok {
-        shown = format!("{shown}\n{tail}");
+        shown = format!("{shown}\n{}", what_a_failure_keeps(&lines));
     } else {
         // A check that passes says nothing here, but for what it left another machine to judge.
         for line in lines.iter().filter(|line| line.starts_with("judged elsewhere: ")) {
