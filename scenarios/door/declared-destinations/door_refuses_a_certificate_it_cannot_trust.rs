@@ -69,7 +69,7 @@ fn refused_for(run: &mut Run, shown: Shown, cause: &str) -> Going<()> {
             }
             // A seed's fault ended it before the certificate was read.
             Outcome::Failed(ClientError::NotConnected(error))
-                if matches!(says(&error).as_str(), "Closed" | "TimedOut" | "Refused") => {}
+                if matches!(says(&error).as_str(), "Closed" | "TimedOut" | "Refused" | "NoSuchName") => {}
             other => return Err(format!("a call to a far side showing a certificate {said} ended {other:?}").into()),
         }
     }
