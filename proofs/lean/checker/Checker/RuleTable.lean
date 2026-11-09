@@ -171,6 +171,7 @@ inductive Rule where
   | quantVarElimEq
   | quantMiniscopeAnd
   | quantUnusedVars
+  | quantMergePrenex
   | dtSplit
   | dtInst
   | dtCollapseSelector
@@ -332,6 +333,7 @@ def conclude : Rule → RuleFn
   | .quantVarElimEq => Checker.quantVarElimEq
   | .quantMiniscopeAnd => Checker.quantMiniscopeAnd
   | .quantUnusedVars => Checker.quantUnusedVars
+  | .quantMergePrenex => Checker.quantMergePrenex
   | .dtSplit => Checker.dtSplit
   | .dtInst => Checker.dtInst
   | .dtCollapseSelector => Checker.dtCollapseSelector
@@ -490,6 +492,7 @@ def name : Rule → String
   | .quantVarElimEq => "quant-var-elim-eq"
   | .quantMiniscopeAnd => "quant-miniscope-and"
   | .quantUnusedVars => "quant-unused-vars"
+  | .quantMergePrenex => "quant-merge-prenex"
   | .dtSplit => "dt_split"
   | .dtInst => "dt-inst"
   | .dtCollapseSelector => "dt-collapse-selector"
@@ -650,6 +653,7 @@ theorem every_rule_is_sound : ∀ r : Rule, Sound r.conclude
   | .quantVarElimEq => quantVarElimEq_is_sound
   | .quantMiniscopeAnd => quantMiniscopeAnd_is_sound
   | .quantUnusedVars => quantUnusedVars_is_sound
+  | .quantMergePrenex => quantMergePrenex_is_sound
   | .dtSplit => dtSplit_is_sound
   | .dtInst => dtInst_is_sound
   | .dtCollapseSelector => dtCollapseSelector_is_sound
