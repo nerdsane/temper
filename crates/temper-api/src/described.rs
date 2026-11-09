@@ -3,7 +3,7 @@
 //! and it reads no record. The namespace is the app's id, and an action a request could never reach, which no statement
 //! permits to one, is not described.
 
-use temper_ir::json::{Json, field_keeping_text};
+use temper_ir::json::Json;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::policy::{Decision, Policy, What, Who};
@@ -42,8 +42,6 @@ const OPENAPI_VERSION: &str = "3.0.3";
 const KERNEL_API_VERSION: &str = "1";
 const JSON_TYPE: &str = "application/json";
 const THE_ID: &str = "id";
-/// What a number's digits look like, in a field that keeps its text form.
-const DIGITS: &str = "^-?[0-9]+$";
 
 /// May a request ever run this action? A statement that permits it to anyone but an app behind an import says so, and
 /// with none it is internal: only the kernel's own follow-ons reach it.
@@ -94,12 +92,11 @@ fn csdl_field(field: &Field) -> Option<String> {
     ))
 }
 
-/// A bound action, on one record or for a first move that names no id on its whole set.
-fn csdl_action(action: &Action, bound_to: &str) -> Option<String> {
+fn csdl_action(action: &Action) -> Option<String> {
     let mut parts = vec![format!(
-        r#"<Action Name="{}" IsBound="true"><Parameter Name="bindingParameter" Type="{}"/>"#,
+        r#"<Action Name="{}" IsBound="true"><Parameter Name="bindingParameter" Type="{UNDER_THE_ALIAS}{}"/>"#,
         escaped(action.name.as_str()),
-        escaped(bound_to)
+        escaped(action.record.as_str())
     )];
     for key in action.input.keys.iter().filter(|key| is_callers(key)) {
         parts.push(format!(
@@ -131,11 +128,7 @@ pub fn metadata(app: &App, id: &str) -> Option<String> {
         schema.push(fields.concat());
     }
     for action in requestable(app) {
-        let record = format!("{UNDER_THE_ALIAS}{}", action.record.as_str());
-        schema.push(csdl_action(action, &record)?);
-        if matches!(action.sources, Sources::Absent | Sources::Opening(_)) {
-            schema.push(csdl_action(action, &format!("Collection({record})"))?);
-        }
+        schema.push(csdl_action(action)?);
     }
     let sets: Vec<String> = app
         .records
@@ -254,24 +247,17 @@ fn schema_of(ty: &Type, depth: DepthLeft) -> Option<Json> {
     })
 }
 
-/// A field that keeps a text form, in the form it keeps (`temper_ir::json`): its number's digits.
-fn digits_schema() -> Json {
-    object(vec![("type", text("string")), ("pattern", text(DIGITS))])
-}
-
 /// A record's row, as a read answers it.
-fn row_schema(app: &App, record: &Record) -> Option<Json> {
+fn row_schema(record: &Record) -> Option<Json> {
     let mut properties = vec![(THE_ID.to_owned(), object(vec![("type", text("string"))]))];
     for stamp in STAMP_NAMES {
         properties.push((stamp.to_owned(), object(vec![("type", text("integer"))])));
     }
     for field in &record.fields {
-        let schema = if app.keeps_text_form(&record.name, &field.name) {
-            digits_schema()
-        } else {
-            schema_of(&field.ty, DepthLeft::of(RECURSION))?
-        };
-        properties.push((field.name.as_str().to_owned(), schema));
+        properties.push((
+            field.name.as_str().to_owned(),
+            schema_of(&field.ty, DepthLeft::of(RECURSION))?,
+        ));
     }
     Some(object(vec![
         ("type", text("object")),
@@ -280,17 +266,15 @@ fn row_schema(app: &App, record: &Record) -> Option<Json> {
 }
 
 /// A closed input's schema: the keys a caller gives, each required unless it has a value when left out.
-fn input_schema(app: &App, action: &Action) -> Option<Json> {
+fn input_schema(action: &Action) -> Option<Json> {
     let keys = action.input.keys.iter().filter(|key| is_callers(key));
     let mut properties = Vec::new();
     let mut required = Vec::new();
     for key in keys {
-        let schema = if field_keeping_text(app, action, key).is_some() {
-            digits_schema()
-        } else {
-            schema_of(&key.ty, DepthLeft::of(RECURSION))?
-        };
-        properties.push((key.name.as_str().to_owned(), schema));
+        properties.push((
+            key.name.as_str().to_owned(),
+            schema_of(&key.ty, DepthLeft::of(RECURSION))?,
+        ));
         if key.ty.left_out_value().is_none() {
             required.push(text(key.name.as_str()));
         }
@@ -385,7 +369,7 @@ fn list_parameters() -> Vec<Json> {
 /// A set's paths, and those of its actions, each named by its set so that two sets can't share one.
 fn paths_of_set(app: &App, record: &Record) -> Option<Vec<(String, Json)>> {
     let set = record.name.as_str();
-    let row = row_schema(app, record)?;
+    let row = row_schema(record)?;
     let rows = object(vec![
         ("type", text("object")),
         (
@@ -421,7 +405,6 @@ fn paths_of_set(app: &App, record: &Record) -> Option<Vec<(String, Json)>> {
                 ("position", integer_schema()),
                 ("bundle", string_schema()),
                 ("mark", string_schema()),
-                (THE_ID, string_schema()),
             ]),
         ),
     ]);
@@ -435,7 +418,7 @@ fn paths_of_set(app: &App, record: &Record) -> Option<Vec<(String, Json)>> {
                 parameter(IF_MATCH_HEADER, "header", false, integer_schema()),
                 pin_parameter(),
             ],
-            Some(input_schema(app, action)?),
+            Some(input_schema(action)?),
             receipt.clone(),
         );
         let mut fields = vec![("post", moved)];
@@ -448,21 +431,6 @@ fn paths_of_set(app: &App, record: &Record) -> Option<Vec<(String, Json)>> {
             format!("/tdata/{set}('{{id}}')/{UNDER_THE_ALIAS}{name}"),
             object(fields),
         ));
-        if opening {
-            let made = operation(
-                &format!("{set}_{name}_no_id"),
-                vec![
-                    parameter(IDEMPOTENCY_HEADER, "header", true, string_schema()),
-                    pin_parameter(),
-                ],
-                Some(input_schema(app, action)?),
-                receipt.clone(),
-            );
-            paths.push((
-                format!("/tdata/{set}/{UNDER_THE_ALIAS}{name}"),
-                object(vec![("post", made), ("x-temper-first-move", Json::Bool(true))]),
-            ));
-        }
     }
     Some(paths)
 }

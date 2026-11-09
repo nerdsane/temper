@@ -3336,35 +3336,17 @@ impl MoveMachine {
             cause: Cause::Request,
             now: &now,
         };
-        let named = (&asked.record, &asked.id);
-        // What a refused caller reads of why, as a refused read says it (S-POLICY-06).
-        let refused = |said: Option<DecidedBy>| HistoryReply::Refused {
-            told: Some(refusal::of_read(
-                self.table.app(),
-                &asked.record,
-                &asked.id,
-                &asked.principal,
-                said.as_ref(),
-            )),
-        };
         let reply = match log.stored(&asked.record, &asked.id) {
             Some(stored) => match AuthorizedRead::mint(stored, &asked.principal, at, self.door.as_ref()) {
                 Minted::Read(read) => history_page(asked, &read, &now, txn)?,
-                Minted::Refused => {
-                    let stored = log.stored(&asked.record, &asked.id);
-                    let said = stored.zip(self.door.as_ref());
-                    refused(said.map(|(stored, under)| decided_read(stored, &asked.principal, at, under)))
-                }
+                Minted::Refused => HistoryReply::Refused,
                 Minted::Undecided { .. } => HistoryReply::Undecided,
             },
-            None => match read_of_nothing(named, &asked.principal, at, self.door.as_ref()) {
+            None => match read_of_nothing((&asked.record, &asked.id), &asked.principal, at, self.door.as_ref()) {
                 ReadOfNothing::MayHear => HistoryReply::Absent {
                     position: log.last_position(),
                 },
-                ReadOfNothing::Refused => {
-                    let under = self.door.as_ref();
-                    refused(under.map(|under| decided_read_of_nothing(named, &asked.principal, at, under)))
-                }
+                ReadOfNothing::Refused => HistoryReply::Refused,
                 ReadOfNothing::Undecided => HistoryReply::Undecided,
             },
         };
