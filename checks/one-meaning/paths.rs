@@ -40,9 +40,11 @@ pub struct PathTally {
     pub read_their_rule: u64,
     /// The rules whose runs read them.
     pub rules_read: BTreeSet<String>,
-    /// By which kind of move, what ran: request, delivery, fire, answer, and a delivery or fire refused.
+    /// What ran, by kind of move, and how many of them the receiver refused.
     pub requests: u64,
-    pub follow_ons: u64,
+    pub fires: u64,
+    pub deliveries: u64,
+    pub answers: u64,
     pub refused: u64,
     pub broken: Vec<String>,
 }
@@ -296,12 +298,13 @@ impl Writing<'_> {
                 .step(&state, one, &mut taken)
                 .ok_or_else(|| format!("{}: move {place} of the run does not replay", run.said_of))?;
             tally.moves = tally.moves.saturating_add(1);
-            match one {
-                AppMove::Request { .. } => tally.requests = tally.requests.saturating_add(1),
-                AppMove::Deliver { .. } | AppMove::Fire { .. } | AppMove::Answer { .. } => {
-                    tally.follow_ons = tally.follow_ons.saturating_add(1);
-                }
-            }
+            let kind = match one {
+                AppMove::Request { .. } => &mut tally.requests,
+                AppMove::Deliver { .. } => &mut tally.deliveries,
+                AppMove::Fire { .. } => &mut tally.fires,
+                AppMove::Answer { .. } => &mut tally.answers,
+            };
+            *kind = kind.saturating_add(1);
             // An answer that ends a call with nothing more to do is no move of the app's.
             if let Some(asked) = asked_of(self.app, one) {
                 let branch = self

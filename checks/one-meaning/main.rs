@@ -33,12 +33,11 @@ use temper_check::loader_checks::Ceilings;
 use temper_check::obligation::on_terms::move_over_terms;
 use temper_check::one_meaning::{Disagreement, compare_move, values_of_the_move};
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Action, Effect, FollowOn, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, Target};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::STAMP_NAMES;
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
-use temper_ir::schema::InputSource;
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_quint::library::TEXT as LIBRARY;
 use temper_step::explore::{ExploreStep, InputValues, Instance, RecordSlots};
@@ -407,26 +406,19 @@ fn traces_against_the_step(
     Ok(())
 }
 
-/// An app its author left for the generator to finish: what `temper-bundle` writes before it proposes one. A file with a
-/// part already written stands as it is, so what the loader refuses of it, it still refuses.
-fn with_its_generated_part(spec: String) -> Option<String> {
-    let left_empty = spec.lines().collect::<Vec<_>>().windows(2).any(|pair| {
-        pair[0].trim() == "// temper:generated begin" && pair[1].trim() == "// temper:generated end"
-    });
-    if left_empty {
-        generate_marked_part(&spec).ok()
+/// An app its author left for the generator to finish, as an authoring tool finishes it before it proposes one. A file with
+/// a part already written stands as it is, so what the loader refuses of it, it still refuses.
+fn with_its_generated_part(spec: &str) -> Option<String> {
+    let lines: Vec<&str> = spec.lines().collect();
+    let left_empty = lines
+        .windows(2)
+        .any(|pair| pair[0].trim() == "// temper:generated begin" && pair[1].trim() == "// temper:generated end");
+    let has_no_part = !spec.contains("// temper:generated begin");
+    if left_empty || has_no_part {
+        generate_marked_part(spec).ok()
     } else {
-        Some(spec)
+        None
     }
-}
-
-/// A trace stops at a move whose input only the kernel gives (`quint::replay_trace`), so with no other first move it never
-/// starts. `checks/49-quint-walks-the-step` reads such moves, for the samples it lists.
-fn a_first_move_can_be_asked(app: &App) -> bool {
-    app.actions
-        .iter()
-        .filter(|action| matches!(action.sources, Sources::Absent | Sources::Opening(_)))
-        .any(|action| action.input.keys.iter().all(|key| key.source == InputSource::Caller))
 }
 
 /// Every Quint file in the tree an app loads from, beside the fixture: the module last in it is what its wrapper steps.
@@ -446,9 +438,9 @@ fn every_other_app_in_the_tree(
     };
     for (place, path) in listed.lines().enumerate() {
         let spec = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-        let Some(spec) = with_its_generated_part(spec) else {
-            continue;
-        };
+        let finished = with_its_generated_part(&spec);
+        let wrote_its_part = finished.is_some();
+        let spec = finished.unwrap_or(spec);
         let files = [BundleFile {
             path: "app.qnt".to_owned(),
             text: spec.clone(),
@@ -464,10 +456,10 @@ fn every_other_app_in_the_tree(
         fs::write(dir.join("temper.qnt"), LIBRARY).map_err(|e| e.to_string())?;
         let table = TransitionTable::new(admitted.ir);
         println!("one-meaning: {path}");
-        if a_first_move_can_be_asked(table.app()) {
+        // A file that stands as an author wrote it. The others' traces are `checks/49-quint-walks-the-step`'s, which reads
+        // what a caller with no person comes to, and what only the kernel gives.
+        if !wrote_its_part {
             traces_against_the_step(&dir, "app.qnt", main, &spec, &table, broken)?;
-        } else {
-            println!("one-meaning: no trace of it reads here, since each first move's input is the kernel's to give");
         }
         reported_paths_as_tests(&dir, "app.qnt", main, &spec, table.app(), &mut tallies.0)?;
         stored_proofs_through_the_judges(path, table.app(), tools, &mut tallies.1)?;
@@ -475,12 +467,13 @@ fn every_other_app_in_the_tree(
     Ok(())
 }
 
-/// That these two parts read something: the tree's apps hold rules a search finds false and rules a solver proves.
+/// That these two parts read something: `checks/explorer/gate_apps/lamps.qnt` holds rules false on requests alone, and
+/// `checks/one-meaning/bells.qnt` rules false only past each kind of follow-on, and the tree's apps hold rules a solver proves.
 fn paths_and_proofs_were_read(tallies: (PathTally, ProofTally), broken: &mut Vec<String>) {
     let (paths, proofs) = tallies;
     println!(
-        "one-meaning: {} paths admission reports ran as Quint tests, {} moves: {} requests, {} follow-ons, {} refused; {} read their rule at the end, and the rest their moves alone",
-        paths.paths, paths.moves, paths.requests, paths.follow_ons, paths.refused, paths.read_their_rule
+        "one-meaning: {} paths admission reports ran as Quint tests, {} moves: {} requests, {} fires, {} deliveries, {} answers, and {} refused; {} read their rule at the end, and the rest their moves alone",
+        paths.paths, paths.moves, paths.requests, paths.fires, paths.deliveries, paths.answers, paths.refused, paths.read_their_rule
     );
     println!(
         "one-meaning: Ethos and Logos each judged {} of the {} proofs the gate's rule step stored",
@@ -488,12 +481,24 @@ fn paths_and_proofs_were_read(tallies: (PathTally, ProofTally), broken: &mut Vec
     );
     broken.extend(paths.broken);
     broken.extend(proofs.broken);
-    for rule in ["exp_stays_zero", "only_one_lit"] {
+    let false_rules = [
+        "exp_stays_zero",
+        "only_one_lit",
+        "no_bell_rings",
+        "no_bell_is_struck",
+        "no_ringer_is_told_no",
+        "no_ringer_hears",
+    ];
+    for rule in false_rules {
         if !paths.rules_read.contains(rule) {
-            broken.push(format!(
-                "checks/explorer/gate_apps/lamps.qnt's {rule} is false, and no path of it ran as a Quint test"
-            ));
+            broken.push(format!("{rule} is false, and no path of it ran as a Quint test"));
         }
+    }
+    if paths.fires == 0 || paths.deliveries == 0 || paths.answers == 0 || paths.refused == 0 {
+        broken.push(format!(
+            "the paths held {} fires, {} deliveries, {} answers and {} refused deliveries, and each must be read",
+            paths.fires, paths.deliveries, paths.answers, paths.refused
+        ));
     }
     if proofs.judged == 0 {
         broken.push("the tree's apps gave Ethos and Logos no stored proof".to_owned());
