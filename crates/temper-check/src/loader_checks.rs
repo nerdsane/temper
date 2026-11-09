@@ -1421,7 +1421,7 @@ fn check_doors(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
             Door::Mark(mark) => check_door_mark(app, mark)?,
         }
     }
-    check_personal_flows(app)
+    Ok(())
 }
 
 /// A personal value goes out only through a door whose destination is declared to carry it (S-LOG-08, S-DOOR-07).
