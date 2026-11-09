@@ -184,3 +184,10 @@ scenario=a_message_reaches_a_child_of_another_group seed=1 commit=68ed0021e2d7d1
 `any_id_names_one_actor` again, once it left what is no id to `what_is_no_id_is_no_outage`, over main's code with nothing of this work's under `crates/`.
 
 scenario=any_id_names_one_actor seed=1 commit=73fcdd21addb72f1f4e6e982fc9209c63676bed6 assertion=transition 891: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-plain, add_line at position 1: it wrote 5:plainl under an id that names no parent
+
+Again at a later merge, where main had changed shared files of the scenarios crate and, for read-door, this scenario's own file: the scenarios as they stand, over main's code with nothing of this work's under `crates/`.
+
+scenario=a_child_is_reached_by_its_id seed=1 commit=9071e878aeaa5ece7d3caad0099a5ba283029a59 assertion=transition 829: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote 2:o1l1 under an id that names no parent
+scenario=any_id_names_one_actor seed=1 commit=9071e878aeaa5ece7d3caad0099a5ba283029a59 assertion=transition 891: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-plain, add_line at position 1: it wrote 5:plainl under an id that names no parent
+scenario=a_conflict_names_the_child_that_holds_a_value seed=1 commit=9071e878aeaa5ece7d3caad0099a5ba283029a59 assertion=transition 829: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o1, add_line at position 1: it wrote 2:o1l1 under an id that names no parent
+scenario=a_message_reaches_a_child_of_another_group seed=1 commit=9071e878aeaa5ece7d3caad0099a5ba283029a59 assertion=transition 829: teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Order-o3, add_line at position 1: it wrote 2:o3l1 under an id that names no parent

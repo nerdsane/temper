@@ -23,3 +23,7 @@ scenario=a_read_is_decided_for_who_asks seed=1 commit=0dfb80024d3bca665ea066eb8b
 Again on main's code at a later merge, with nothing of this work's under `crates/`, so the red is the one just before its green.
 
 scenario=a_read_is_decided_for_who_asks seed=1 commit=68ed0021e2d7d1165d475186192365cca233d62d assertion=transition 249: pricer's peek at an entry heard Refused { reason: CouldNotRun { why: "NoSuchKey" } }
+
+Again at a later merge, where main had changed shared files of the scenarios crate and, for read-door, this scenario's own file: the scenarios as they stand, over main's code with nothing of this work's under `crates/`.
+
+scenario=a_read_is_decided_for_who_asks seed=1 commit=9071e878aeaa5ece7d3caad0099a5ba283029a59 assertion=transition 359: pricer's peek at an entry heard Refused { reason: CouldNotRun { why: "NoSuchKey" } }
