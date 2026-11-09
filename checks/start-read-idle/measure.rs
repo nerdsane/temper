@@ -114,7 +114,7 @@ fn record(called: &str, parent: Option<&str>) -> Record {
         name: name(called),
         fields: vec![field("status", statuses)],
         status: name("status"),
-        status_sentences: BTreeMap::new(),
+        status_sentences: Default::default(),
         superstates: vec![],
         alternate_ids: vec![],
         parent: parent.map(name),
@@ -156,7 +156,7 @@ fn app() -> App {
     let arm = |timer: &str| {
         vec![FollowOn::ArmTimer {
             timer: name(timer),
-            input: BTreeMap::new(),
+            input: Default::default(),
         }]
     };
     let part = InputKey {
@@ -437,7 +437,7 @@ fn cold_read(seed: u64, sizes: Sizes) -> Done<Cold> {
     let mut run = Run::start(seed, IDLE_MS)?;
     let mut last = run.moved(1, ORDER, "Hold", vec![])?;
     for line in 0..sizes.lines {
-        let input = vec![("part".to_owned(), Value::Text(format!("line-{line:06}")))];
+        let input = vec![("part".to_owned(), Value::Text(format!("line-{line:06}").into()))];
         last = run.moved(1, ORDER, "AddLine", input)?;
     }
     for _ in 0..sizes.notes {
@@ -675,7 +675,7 @@ fn kept_after(held: &HeldBundle, lines: u64) -> Done<u64> {
     };
     let mut moves = vec![asked("Hold", "first".to_owned(), vec![])];
     for line in 0..lines {
-        let input = vec![("part".to_owned(), Value::Text(format!("line-{line:06}")))];
+        let input = vec![("part".to_owned(), Value::Text(format!("line-{line:06}").into()))];
         moves.push(asked("AddLine", format!("line-{line}"), input));
     }
     for one in moves {
@@ -753,9 +753,9 @@ fn far_door() -> Door {
         at_most_once: false,
         reach: Reach::Endpoint(Endpoint {
             scheme: Scheme::Http,
-            host: FAR_HOST.to_owned(),
+            host: FAR_HOST.into(),
             port: 80,
-            path_prefix: "/v1/".to_owned(),
+            path_prefix: "/v1/".into(),
             streamed: None,
         }),
     })
@@ -763,14 +763,17 @@ fn far_door() -> Door {
 
 fn payments() -> App {
     let live = || Sources::Statuses(vec![name("Live")]);
-    let text = |value: &str| Value::Text(value.to_owned());
+    let text = |value: &str| Value::Text(value.into());
     let call = FollowOn::OutsideCall {
         destination: name("far"),
-        request: Expr::Literal(Value::Record(BTreeMap::from([
-            (name("method"), text("POST")),
-            (name("path"), text("charge")),
-            (name("body"), text("{}")),
-        ]))),
+        request: Expr::Literal(Value::Record(
+            BTreeMap::from([
+                (name("method"), text("POST")),
+                (name("path"), text("charge")),
+                (name("body"), text("{}")),
+            ])
+            .into(),
+        )),
         paths: OutcomePaths {
             applied: Some(name("Settle")),
             failed: Some(name("Settle")),
