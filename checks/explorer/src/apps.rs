@@ -1016,7 +1016,10 @@ pub fn answers_by_cause() -> App {
                 })),
             ),
         ],
-        vec![cross("jobs_are_jobs", over_rows(BindOp::ForAll, "Job", "j", truth(true)))],
+        vec![cross(
+            "jobs_are_jobs",
+            over_rows(BindOp::ForAll, "Job", "j", truth(true)),
+        )],
         vec![],
     )
 }
@@ -1072,7 +1075,10 @@ pub fn answer_bound() -> App {
     app(
         vec![job],
         vec![begin, settle, pair_up],
-        vec![nobody_is("nobody_settles", "Settled"), nobody_is("nobody_pairs", "Paired")],
+        vec![
+            nobody_is("nobody_settles", "Settled"),
+            nobody_is("nobody_pairs", "Paired"),
+        ],
         vec![],
     )
 }
@@ -1096,7 +1102,11 @@ pub fn stored_reference(kept: Kept) -> App {
     let given = || Expr::Input(name("invoice"));
     let this_invoice = || Expr::Bound(name("i"));
     let what_it_keeps = || Expr::Field {
-        of: Box::new(binary(BinaryOp::Get, Expr::Table(name("Order")), Expr::Bound(name("o")))),
+        of: Box::new(binary(
+            BinaryOp::Get,
+            Expr::Table(name("Order")),
+            Expr::Bound(name("o")),
+        )),
         record: name("Order"),
         field: name("invoice"),
     };

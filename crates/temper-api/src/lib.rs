@@ -72,12 +72,12 @@ use temper_kernel::status::NodeReport;
 
 use crate::clients::client_from;
 use crate::described::{
-    BUNDLE_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_HEADER, MIN_POSITION_HEADER, PIN_HEADER, WAIT_HEADER, is_internal,
+    BUDGET_HEADER, BUNDLE_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_HEADER, MIN_POSITION_HEADER, PIN_HEADER, is_internal,
     kernel_openapi, metadata, openapi, text_of as document_text,
 };
 use crate::json::{as_value, object, parse, quoted, written};
 use crate::kernel_routes::KERNEL_ROUTES;
-use crate::query::{CHECK_ONLY, EXPAND, ListAsk, Options, PageAsked, SELECT, option_named};
+use crate::query::{CHECK_ONLY, EXPAND, ListAsk, Options, PageAsked, SELECT};
 use crate::refusal::{
     Status, answer, by_policy, document, of_caller, of_control, of_move, of_platform, refused, refused_for,
     refused_naming, telling, unavailable,
@@ -608,10 +608,10 @@ fn pin_of(request: &ApiRequest) -> Result<Option<String>, ApiAnswer> {
 
 /// How long a proposal's caller will wait.
 fn budget_of(request: &ApiRequest) -> Result<Option<u64>, ApiAnswer> {
-    match one_header(request, WAIT_HEADER)? {
+    match one_header(request, BUDGET_HEADER)? {
         Some(text) => match text.parse() {
             Ok(wait) => Ok(Some(wait)),
-            Err(_) => Err(refused_naming(Status::Malformed, "malformed_budget", WAIT_HEADER)),
+            Err(_) => Err(refused_naming(Status::Malformed, "malformed_budget", BUDGET_HEADER)),
         },
         None => Ok(None),
     }
@@ -965,7 +965,7 @@ impl Api {
                 actor,
             } => {
                 body_empty()?;
-                options.only_system(&[SELECT, EXPAND])?;
+                options.only(&[SELECT, EXPAND])?;
                 let ask = ListAsk::of(options)?;
                 let pinned = pin_of(request)?;
                 let least = match one_header(request, MIN_POSITION_HEADER)? {
@@ -2013,11 +2013,7 @@ impl Api {
         };
         match reading.ask.held_to(&held.app, record) {
             Err(refusal) => Some(refusal),
-            Ok(()) if reading.ask.expands() => Some(refused_naming(
-                Status::Unavailable,
-                "not_served_yet",
-                &option_named(EXPAND),
-            )),
+            Ok(()) if reading.ask.expands() => Some(refused_naming(Status::Unavailable, "not_served_yet", EXPAND)),
             Ok(()) => None,
         }
     }

@@ -4,6 +4,7 @@ use crate::Entry;
 
 mod a_deploy_on_an_old_base_is_a_conflict;
 mod a_key_on_the_control_actor_answers_only_its_move;
+mod a_move_names_a_record_of_its_actor;
 mod a_node_with_no_bundle_serves_only_the_control_actor;
 mod a_proposal_holds_only_bundle_hashes;
 mod a_refused_admission_moves_no_pointer;
@@ -16,6 +17,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_proposal_holds_only_bundle_hashes",
         run: a_proposal_holds_only_bundle_hashes::run,
+    },
+    Entry {
+        name: "a_move_names_a_record_of_its_actor",
+        run: a_move_names_a_record_of_its_actor::run,
     },
     Entry {
         name: "an_admission_ends_once_by_its_verdict",
