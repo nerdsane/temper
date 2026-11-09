@@ -30,13 +30,12 @@
 //! the kernel-run actors behind unique keys and grants, policy, a Quarantine's hold, and the moves that retry,
 //! cancel or fail pending work.
 
-use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fmt::{self, Debug, Formatter};
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
-use std::thread::LocalKey;
 
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
@@ -413,12 +412,125 @@ type Rows = BTreeMap<OpaqueId, Arc<Row>>;
 trait Writes: Sized + 'static {
     fn put(&self, out: &mut Vec<u8>);
     fn put_renamed(&self, renaming: &Renaming, out: &mut Vec<u8>);
-    /// The parts of this kind this thread has met, by the bytes they write as.
-    fn met() -> &'static LocalKey<PartsMet<Self>>;
+    /// The parts of this kind a search has met, by the bytes they write as.
+    fn met(met: &Met) -> &Mutex<ByBytes<Part<Self>>>;
 }
 
-/// The parts of one kind a thread has met, by the bytes they write as.
-type PartsMet<T> = RefCell<HashMap<Box<[u8]>, Part<T>>>;
+/// A table by a key's bytes, in no order anything reads, as many parts of a search ask it far more often than they add
+/// to it. Its hash is the same on every run, so nothing here depends on where a run's memory is.
+struct ByBytes<V> {
+    buckets: Vec<Vec<(Box<[u8]>, V)>>,
+    held: usize,
+}
+
+impl<V> Default for ByBytes<V> {
+    fn default() -> Self {
+        Self {
+            buckets: Vec::new(),
+            held: 0,
+        }
+    }
+}
+
+fn hash_of(bytes: &[u8]) -> usize {
+    let mut hash: u64 = u64::try_from(bytes.len()).unwrap_or(0);
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        let word = chunk.try_into().map_or(0, u64::from_le_bytes);
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    for byte in chunks.remainder() {
+        hash = (hash.rotate_left(5) ^ u64::from(*byte)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    usize::try_from(hash ^ (hash >> 29)).unwrap_or(0)
+}
+
+impl<V> ByBytes<V> {
+    fn get(&self, key: &[u8]) -> Option<&V> {
+        let count = self.buckets.len();
+        if count == 0 {
+            return None;
+        }
+        let bucket = self.buckets.get(hash_of(key) % count)?;
+        bucket
+            .iter()
+            .find(|(held, _)| held.as_ref() == key)
+            .map(|(_, value)| value)
+    }
+
+    /// Puts this in under a key not in it yet, forgetting all it held once it holds `most`: what is here is only ever
+    /// what can be worked out again.
+    fn insert(&mut self, key: &[u8], value: V, most: usize) {
+        if self.held >= most {
+            *self = Self::default();
+        }
+        if self.held >= self.buckets.len().saturating_mul(2) {
+            let wider = self.buckets.len().saturating_mul(4).max(64);
+            let mut buckets: Vec<Vec<(Box<[u8]>, V)>> = Vec::new();
+            buckets.resize_with(wider, Vec::new);
+            for (held, value) in core::mem::take(&mut self.buckets).into_iter().flatten() {
+                if let Some(bucket) = buckets.get_mut(hash_of(&held) % wider) {
+                    bucket.push((held, value));
+                }
+            }
+            self.buckets = buckets;
+        }
+        let count = self.buckets.len().max(1);
+        if let Some(bucket) = self.buckets.get_mut(hash_of(key) % count) {
+            bucket.push((key.into(), value));
+            self.held = self.held.saturating_add(1);
+        }
+    }
+}
+
+/// All one search of an app has read and worked out, by bytes, since states have few rows and fewer parts for how many
+/// of them there are. Everything here can be worked out again from what it is under, so forgetting any of it costs only
+/// time, and nothing in it changes what a state is.
+#[derive(Default)]
+struct Met {
+    names: Mutex<ByBytes<Name>>,
+    ids: Mutex<ByBytes<OpaqueId>>,
+    rows: Mutex<ByBytes<Arc<Row>>>,
+    records: Mutex<ByBytes<Part<Records>>>,
+    lanes: Mutex<ByBytes<Part<Lanes>>>,
+    timers: Mutex<ByBytes<Part<Timers>>>,
+    answers: Mutex<ByBytes<Part<Vec<AnswerRow>>>>,
+    /// Every renaming asked of a state, so that a part can keep what it writes as under each by its number, and the last
+    /// one asked, since a search asks them in one order.
+    renamings: RwLock<Vec<Renaming>>,
+    last_renaming: AtomicUsize,
+    numbers: AtomicU64,
+}
+
+impl Met {
+    /// A number nothing else here has, or ever will, to tell a part or a move's outcome by.
+    fn next_number(&self) -> u64 {
+        self.numbers.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn renaming_number(&self, renaming: &Renaming) -> usize {
+        let next = self.last_renaming.load(Ordering::Relaxed).saturating_add(1);
+        if let Ok(known) = self.renamings.read() {
+            if known.get(next).is_some_and(|same| same == renaming) {
+                self.last_renaming.store(next, Ordering::Relaxed);
+                return next;
+            }
+            if let Some(number) = known.iter().position(|same| same == renaming) {
+                self.last_renaming.store(number, Ordering::Relaxed);
+                return number;
+            }
+        }
+        let Ok(mut known) = self.renamings.write() else {
+            return usize::MAX;
+        };
+        let number = known.iter().position(|same| same == renaming).unwrap_or_else(|| {
+            known.push(renaming.clone());
+            known.len().saturating_sub(1)
+        });
+        self.last_renaming.store(number, Ordering::Relaxed);
+        number
+    }
+}
 
 /// One part of a state, shared with every state that holds the same one, with the bytes it writes as, worked out once
 /// and kept under each renaming they are asked for. A search makes far more states than it makes parts: most moves
@@ -433,6 +545,8 @@ struct Held<T> {
     plain: OnceLock<Vec<u8>>,
     /// The part met first with these bytes, if this is not it: it says what they are under each renaming.
     first_met: OnceLock<Option<Part<T>>>,
+    /// The number this first-met part goes by.
+    number: OnceLock<u64>,
     /// What it writes as under each renaming asked for, by that renaming's number (`renaming_number`).
     renamed: Mutex<Vec<(usize, Vec<u8>)>>,
 }
@@ -443,6 +557,7 @@ impl<T> Held<T> {
             value,
             plain: OnceLock::new(),
             first_met: OnceLock::new(),
+            number: OnceLock::new(),
             renamed: Mutex::new(Vec::new()),
         }
     }
@@ -504,6 +619,7 @@ impl<T: Clone> Part<T> {
         let held = Arc::make_mut(&mut self.held);
         held.plain = OnceLock::new();
         held.first_met = OnceLock::new();
+        held.number = OnceLock::new();
         held.renamed = Mutex::new(Vec::new());
         &mut held.value
     }
@@ -525,31 +641,34 @@ impl<T: Writes> Part<T> {
     }
 
     /// The one part with these bytes that holds what they are under a renaming, so that it is worked out once, however
-    /// many moves come to the same part. A part that two threads met is worked out by each, and says the same.
-    fn first_met(&self) -> &Self {
+    /// many moves come to the same part.
+    fn first_met(&self, met: &Met) -> &Self {
         let first = self.held.first_met.get_or_init(|| {
-            T::met().with_borrow_mut(|parts| {
-                let plain = self.plain_bytes();
-                if let Some(found) = parts.get(plain) {
-                    return (!Arc::ptr_eq(&found.held, &self.held)).then(|| found.clone());
-                }
-                if parts.len() >= PARTS_KEPT {
-                    parts.clear();
-                }
-                parts.insert(plain.into(), self.clone());
-                None
-            })
+            let Ok(mut parts) = T::met(met).lock() else {
+                return None;
+            };
+            let plain = self.plain_bytes();
+            if let Some(found) = parts.get(plain) {
+                return (!Arc::ptr_eq(&found.held, &self.held)).then(|| found.clone());
+            }
+            parts.insert(plain, self.clone(), PARTS_KEPT);
+            None
         });
         first.as_ref().unwrap_or(self)
     }
 
-    fn put_piece_renamed(&self, number: usize, renaming: &Renaming, out: &mut Vec<u8>) {
+    /// The number this part goes by among those met, the same for every part with its bytes.
+    fn number(&self, met: &Met) -> u64 {
+        *self.first_met(met).held.number.get_or_init(|| met.next_number())
+    }
+
+    fn put_piece_renamed(&self, met: &Met, number: usize, renaming: &Renaming, out: &mut Vec<u8>) {
         // Nothing here to rename, which is most timers and answers.
         if matches!(self.plain_bytes(), [0]) {
             put_piece(&[0], out);
             return;
         }
-        let first = self.first_met();
+        let first = self.first_met(met);
         let Ok(mut kept) = first.held.renamed.lock() else {
             let mut bytes = Vec::new();
             first.held.value.put_renamed(renaming, &mut bytes);
@@ -565,37 +684,6 @@ impl<T: Writes> Part<T> {
         put_piece(&bytes, out);
         kept.push((number, bytes));
     }
-}
-
-/// Every renaming any search here has asked of a state, so that a part can keep what it writes as under each by its
-/// number. A thread's search asks them in one order, so it looks at the one after the last it asked first.
-static RENAMINGS: RwLock<Vec<Renaming>> = RwLock::new(Vec::new());
-
-thread_local! {
-    static LAST_RENAMING: Cell<usize> = const { Cell::new(0) };
-}
-
-fn renaming_number(renaming: &Renaming) -> usize {
-    let next = LAST_RENAMING.get().saturating_add(1);
-    if let Ok(known) = RENAMINGS.read() {
-        if known.get(next).is_some_and(|same| same == renaming) {
-            LAST_RENAMING.set(next);
-            return next;
-        }
-        if let Some(number) = known.iter().position(|same| same == renaming) {
-            LAST_RENAMING.set(number);
-            return number;
-        }
-    }
-    let Ok(mut known) = RENAMINGS.write() else {
-        return usize::MAX;
-    };
-    let number = known.iter().position(|same| same == renaming).unwrap_or_else(|| {
-        known.push(renaming.clone());
-        known.len().saturating_sub(1)
-    });
-    LAST_RENAMING.set(number);
-    number
 }
 
 type Records = BTreeMap<Name, Rows>;
@@ -1047,11 +1135,15 @@ fn search_time() -> Time {
 /// An app's transition table, as the search and the reference checkers drive it.
 pub struct AppOnTheStep {
     /// What each rule said of each set of records seen, by rule and those records' bytes (`rule_at`).
-    read_rules: Vec<Mutex<HashMap<Vec<u8>, RuleAt>>>,
+    read_rules: Vec<Mutex<ByBytes<RuleAt>>>,
     /// What the instance a search is on offers of each action.
     offered: Mutex<Option<Arc<Offered>>>,
+    /// What a move leaves of records and of what is pending (`records_after`, `pending_after`).
+    after_records: Vec<Mutex<ByBytes<Part<Records>>>>,
+    after_pending: Vec<Mutex<ByBytes<Option<Pending>>>>,
+    met: Met,
     /// What each move came to, by what the step reads of it (`run_step`), in shards so that workers rarely wait.
-    runs: Vec<Mutex<HashMap<Vec<u8>, Ran>>>,
+    runs: Vec<Mutex<ByBytes<Ran>>>,
     table: TransitionTable,
     facts: AppFacts<Pick>,
     principal: Principal,
@@ -1069,12 +1161,14 @@ enum Ran {
 
 /// What a move the step applied leaves: each row it wrote, and its follow-ons.
 struct Applied {
+    /// A number no other of these has, to tell it by.
+    number: u64,
     written: Vec<(Name, OpaqueId, Arc<Row>)>,
     follow_ons: Vec<Planned<Value>>,
 }
 
 impl Applied {
-    fn of(moved: &Moved) -> Self {
+    fn of(moved: &Moved, number: u64) -> Self {
         let mut written = Vec::new();
         for (of_type, id) in moved.written() {
             let Value::Id { id, .. } = id else {
@@ -1085,8 +1179,43 @@ impl Applied {
             }
         }
         Self {
+            number,
             written,
             follow_ons: moved.follow_ons().to_vec(),
+        }
+    }
+}
+
+/// What a state holds pending.
+type Pending = (Part<Lanes>, Part<Timers>, Part<Vec<AnswerRow>>);
+/// A move, as bytes that say all of it.
+fn put_move(one_move: &AppMove, out: &mut Vec<u8>) {
+    match one_move {
+        AppMove::Request { action, record, input } => {
+            out.push(0);
+            put_name(action, out);
+            put_id(record, out);
+            put_fields(input, out);
+        }
+        AppMove::Deliver { lane, row } => {
+            out.push(1);
+            put_actor(&lane.from, out);
+            put_actor(&lane.to, out);
+            put_queued(row, out);
+        }
+        AppMove::Fire { actor, row } => {
+            out.push(2);
+            put_actor(actor, out);
+            put_name(&row.timer, out);
+            put_id(&row.record, out);
+            put_fields(&row.input, out);
+            out.push(u8::from(row.arming));
+        }
+        AppMove::Answer { row, path, input } => {
+            out.push(3);
+            put_answer(row, out);
+            put_optional_name(path.as_ref(), out);
+            put_fields(input, out);
         }
     }
 }
@@ -1117,9 +1246,12 @@ impl AppOnTheStep {
         let principal = Principal::verified(CallerKind::Person, OpaqueId::new(SEARCH_PRINCIPAL.to_string()), None);
         let facts = facts_of(&app, &principal);
         Self {
-            read_rules: facts.rules.iter().map(|_| Mutex::new(HashMap::new())).collect(),
+            read_rules: facts.rules.iter().map(|_| Mutex::default()).collect(),
             offered: Mutex::new(None),
-            runs: (0..RUN_SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
+            runs: (0..RUN_SHARDS).map(|_| Mutex::default()).collect(),
+            after_records: (0..RUN_SHARDS).map(|_| Mutex::default()).collect(),
+            after_pending: (0..RUN_SHARDS).map(|_| Mutex::default()).collect(),
+            met: Met::default(),
             table: TransitionTable::new(app),
             facts,
             principal,
@@ -1273,10 +1405,7 @@ impl AppOnTheStep {
         }
         let ran = self.run_fresh(state, declared, action, record, input, cause);
         if let Some(mut kept) = shard.and_then(|shard| shard.lock().ok()) {
-            if kept.len() >= RUNS_KEPT {
-                kept.clear();
-            }
-            kept.insert(key, ran.clone());
+            kept.insert(&key, ran.clone(), RUNS_KEPT);
         }
         ran
     }
@@ -1308,7 +1437,7 @@ impl AppOnTheStep {
             cause,
         };
         match step(&self.table, &self.records_of(state, &actor), &one) {
-            StepOutcome::Applied(moved) => Ran::Applied(Arc::new(Applied::of(&moved))),
+            StepOutcome::Applied(moved) => Ran::Applied(Arc::new(Applied::of(&moved, self.met.next_number()))),
             StepOutcome::Refused(refused) => match refused.refusal {
                 Refusal::RuleBroken { rule, .. } | Refusal::RuleUnreadable { rule, .. } => {
                     let place = self.app().rules.iter().position(|declared| declared.name == rule);
@@ -1327,13 +1456,126 @@ impl AppOnTheStep {
         }
     }
 
-    /// What a move leaves: its records, and each follow-on as a row of its own.
-    fn apply(&self, state: &mut AppState, moved: &Applied, action: &Name, record: &OpaqueId, delivered: Delivered<'_>) {
-        state.broke = None;
+    /// What a move leaves of records. Most moves come to rows a search has seen on records it has seen, so this is
+    /// worked out once for each.
+    fn records_after(&self, records: &Part<Records>, moved: &Arc<Applied>) -> Part<Records> {
+        let numbers = [records.number(&self.met), moved.number];
+        let mut key = [0_u8; 16];
+        for (place, number) in key.chunks_exact_mut(8).zip(numbers) {
+            place.copy_from_slice(&number.to_le_bytes());
+        }
+        let shard = hash_of(&key) % RUN_SHARDS;
+        let shard = self.after_records.get(shard);
+        if let Some(kept) = shard.and_then(|shard| shard.lock().ok())
+            && let Some(after) = kept.get(&key)
+        {
+            return after.clone();
+        }
+        let mut after = records.clone();
         for (of_type, id, fields) in &moved.written {
-            let rows = state.records.write().entry(of_type.clone()).or_default();
+            let rows = after.write().entry(of_type.clone()).or_default();
             rows.insert(id.clone(), Arc::clone(fields));
         }
+        let after = after.first_met(&self.met).clone();
+        if let Some(mut kept) = shard.and_then(|shard| shard.lock().ok()) {
+            kept.insert(&key, after.clone(), RUNS_KEPT);
+        }
+        after
+    }
+
+    /// What a move leaves pending, worked out once for what was pending before it and what it did. A search makes few
+    /// of these for all the states it reaches, since what a move changes of them doesn't depend on the records.
+    fn pending_after(&self, state: &AppState, one_move: &AppMove, ran: Option<&Ran>) -> Option<Pending> {
+        let mut key = Vec::with_capacity(BYTES_OF_A_PART);
+        key.extend_from_slice(&state.lanes.number(&self.met).to_le_bytes());
+        key.extend_from_slice(&state.timers.number(&self.met).to_le_bytes());
+        key.extend_from_slice(&state.answers.number(&self.met).to_le_bytes());
+        match ran {
+            Some(Ran::Applied(moved)) => {
+                key.push(0);
+                key.extend_from_slice(&moved.number.to_le_bytes());
+            }
+            Some(Ran::Refused) => key.push(1),
+            Some(Ran::BrokeRule(_)) => key.push(2),
+            None => key.push(3),
+        }
+        put_move(one_move, &mut key);
+        let shard = self.after_pending.get(hash_of(&key) % RUN_SHARDS);
+        if let Some(kept) = shard.and_then(|shard| shard.lock().ok())
+            && let Some(after) = kept.get(&key)
+        {
+            return after.clone();
+        }
+        let after = self
+            .work_out_pending(state, one_move, ran)
+            .map(|(lanes, timers, answers)| {
+                (
+                    lanes.first_met(&self.met).clone(),
+                    timers.first_met(&self.met).clone(),
+                    answers.first_met(&self.met).clone(),
+                )
+            });
+        if let Some(mut kept) = shard.and_then(|shard| shard.lock().ok()) {
+            kept.insert(&key, after.clone(), RUNS_KEPT);
+        }
+        after
+    }
+
+    fn work_out_pending(&self, state: &AppState, one_move: &AppMove, ran: Option<&Ran>) -> Option<Pending> {
+        let mut next = state.clone();
+        match one_move {
+            AppMove::Request { action, record, .. } => {
+                if let Some(Ran::Applied(moved)) = ran {
+                    self.plan_rows(&mut next, moved, action, record, Delivered::Nothing);
+                }
+            }
+            AppMove::Deliver { lane, row } => {
+                let lanes = next.lanes.write();
+                let rows = lanes.get_mut(lane)?;
+                let oldest = rows.iter().position(|pending| pending == row)?;
+                rows.remove(oldest);
+                if rows.is_empty() {
+                    lanes.remove(lane);
+                }
+                match ran {
+                    Some(Ran::Applied(moved)) => {
+                        self.plan_rows(&mut next, moved, &row.action, &row.record, Delivered::Queued(row));
+                        self.go_back(&mut next, lane, row, row.on_applied.as_ref());
+                    }
+                    Some(Ran::Refused) => self.go_back(&mut next, lane, row, row.on_refused.as_ref()),
+                    Some(Ran::BrokeRule(_)) | None => {}
+                }
+            }
+            AppMove::Fire { actor, row } => {
+                let key = (actor.clone(), row.timer.clone());
+                if next.timers.write().remove(&key).as_ref() != Some(row) {
+                    return None;
+                }
+                if let Some(Ran::Applied(moved)) = ran {
+                    let fires = self.app().timer(&row.timer)?.fires.clone();
+                    self.plan_rows(&mut next, moved, &fires, &row.record, Delivered::Fire(row));
+                }
+            }
+            AppMove::Answer { row, path, .. } => {
+                let waiting = next.answers.iter().position(|pending| pending == row)?;
+                next.answers.write().remove(waiting);
+                if let (Some(Ran::Applied(moved)), Some(path)) = (ran, path) {
+                    self.plan_rows(&mut next, moved, path, &row.record, Delivered::Nothing);
+                }
+            }
+        }
+        Some((next.lanes, next.timers, next.answers))
+    }
+
+    /// Each follow-on of a move, as a row of its own.
+    fn plan_rows(
+        &self,
+        state: &mut AppState,
+        moved: &Applied,
+        action: &Name,
+        record: &OpaqueId,
+        delivered: Delivered<'_>,
+    ) {
         let Some(of_type) = self.record_of(action) else {
             return;
         };
@@ -1438,32 +1680,6 @@ impl AppOnTheStep {
                 answers.sort();
             }
         }
-    }
-
-    /// The outcome of a delivered row: the state with its row gone, and whatever the row's move leaves.
-    fn delivered(&self, mut next: AppState, lane: &Lane, row: &QueuedRow, taken: &mut Taken) -> AppState {
-        next.broke = None;
-        match self.run(&next, &row.action, &row.record, &row.input, row.cause) {
-            Ran::Applied(moved) => {
-                self.mark(taken, &row.action, true);
-                self.apply(&mut next, &moved, &row.action, &row.record, Delivered::Queued(row));
-                self.go_back(&mut next, lane, row, row.on_applied.as_ref());
-            }
-            Ran::Refused => {
-                self.mark(taken, &row.action, false);
-                taken.refuse_action();
-                // A send with no path for a refusal claims there will be none (S-WORK-12).
-                if row.on_refused.is_none() {
-                    taken.refuse_send();
-                }
-                self.go_back(&mut next, lane, row, row.on_refused.as_ref());
-            }
-            Ran::BrokeRule(rule) => {
-                self.mark(taken, &row.action, false);
-                next.broke = Some(rule);
-            }
-        }
-        next
     }
 
     /// An outcome's own move, on the sender's record and behind whatever else the receiver sent it.
@@ -1713,83 +1929,78 @@ impl ExploreStep for AppOnTheStep {
     }
 
     fn step(&self, state: &AppState, one_move: &AppMove, taken: &mut Taken) -> Option<AppState> {
-        // Most moves a search tries are refused, and those need no copy of the state to be.
-        let ran = match one_move {
-            AppMove::Request { action, record, input } => Some(self.run(state, action, record, input, Cause::Request)),
-            AppMove::Deliver { .. } | AppMove::Fire { .. } | AppMove::Answer { .. } => None,
-        };
-        if let (Some(Ran::Refused), AppMove::Request { action, .. }) = (&ran, one_move) {
-            self.mark(taken, action, false);
-            return None;
-        }
-        let mut next = state.clone();
-        next.broke = None;
-        match one_move {
-            AppMove::Request { action, record, .. } => match ran {
-                Some(Ran::Applied(moved)) => {
-                    self.mark(taken, action, true);
-                    self.apply(&mut next, &moved, action, record, Delivered::Nothing);
-                }
-                Some(Ran::BrokeRule(rule)) => {
-                    self.mark(taken, action, false);
-                    next.broke = Some(rule);
-                }
-                Some(Ran::Refused) | None => return None,
-            },
+        // What ran and what it was: a request runs on what is there, and a delivery, a fire and an answer only if what
+        // it delivers is still pending.
+        let (acted, ran) = match one_move {
+            AppMove::Request { action, record, input } => (
+                Some(action),
+                Some(self.run(state, action, record, input, Cause::Request)),
+            ),
             AppMove::Deliver { lane, row } => {
-                let lanes = next.lanes.write();
-                let rows = lanes.get_mut(lane)?;
-                let oldest = rows.iter().position(|pending| pending == row)?;
-                rows.remove(oldest);
-                if rows.is_empty() {
-                    lanes.remove(lane);
-                }
-                return Some(self.delivered(next, lane, row, taken));
-            }
-            AppMove::Fire { actor, row } => {
-                let key = (actor.clone(), row.timer.clone());
-                if next.timers.write().remove(&key).as_ref() != Some(row) {
+                if !state.lanes.get(lane).is_some_and(|rows| rows.contains(row)) {
                     return None;
                 }
-                let fires = self.app().timer(&row.timer)?.fires.clone();
-                match self.run(&next, &fires, &row.record, &row.input, Cause::TimerFire) {
-                    Ran::Applied(moved) => {
-                        self.mark(taken, &fires, true);
-                        self.apply(&mut next, &moved, &fires, &row.record, Delivered::Fire(row));
-                    }
-                    Ran::Refused => {
-                        self.mark(taken, &fires, false);
-                        taken.refuse_action();
-                    }
-                    Ran::BrokeRule(rule) => {
-                        self.mark(taken, &fires, false);
-                        next.broke = Some(rule);
-                    }
+                (
+                    Some(&row.action),
+                    Some(self.run(state, &row.action, &row.record, &row.input, row.cause)),
+                )
+            }
+            AppMove::Fire { actor, row } => {
+                if state.timers.get(&(actor.clone(), row.timer.clone())) != Some(row) {
+                    return None;
                 }
+                let fires = &self.app().timer(&row.timer)?.fires;
+                (
+                    Some(fires),
+                    Some(self.run(state, fires, &row.record, &row.input, Cause::TimerFire)),
+                )
             }
             AppMove::Answer { row, path, input } => {
-                let waiting = next.answers.iter().position(|pending| pending == row)?;
-                next.answers.write().remove(waiting);
-                let Some(path) = path else {
-                    return Some(next);
-                };
-                match self.run(&next, path, &row.record, input, row.cause) {
-                    Ran::Applied(moved) => {
-                        self.mark(taken, path, true);
-                        self.apply(&mut next, &moved, path, &row.record, Delivered::Nothing);
-                    }
-                    Ran::Refused => {
-                        self.mark(taken, path, false);
-                        taken.refuse_action();
-                    }
-                    Ran::BrokeRule(rule) => {
-                        self.mark(taken, path, false);
-                        next.broke = Some(rule);
-                    }
+                if !state.answers.contains(row) {
+                    return None;
+                }
+                match path {
+                    Some(path) => (Some(path), Some(self.run(state, path, &row.record, input, row.cause))),
+                    None => (None, None),
                 }
             }
+        };
+        match (&ran, acted) {
+            (Some(Ran::Applied(_)), Some(action)) => self.mark(taken, action, true),
+            (Some(Ran::BrokeRule(_)), Some(action)) => self.mark(taken, action, false),
+            (Some(Ran::Refused), Some(action)) => {
+                self.mark(taken, action, false);
+                match one_move {
+                    // A refused request changes nothing, and most moves a search tries are that.
+                    AppMove::Request { .. } => return None,
+                    AppMove::Deliver { row, .. } => {
+                        taken.refuse_action();
+                        // A send with no path for a refusal claims there will be none (S-WORK-12).
+                        if row.on_refused.is_none() {
+                            taken.refuse_send();
+                        }
+                    }
+                    AppMove::Fire { .. } | AppMove::Answer { .. } => taken.refuse_action(),
+                }
+            }
+            _ => {}
         }
-        Some(next)
+        let records = match &ran {
+            Some(Ran::Applied(moved)) => self.records_after(&state.records, moved),
+            _ => state.records.clone(),
+        };
+        let (lanes, timers, answers) = self.pending_after(state, one_move, ran.as_ref())?;
+        let broke = match ran {
+            Some(Ran::BrokeRule(rule)) => Some(rule),
+            _ => None,
+        };
+        Some(AppState {
+            records,
+            lanes,
+            timers,
+            answers,
+            broke,
+        })
     }
 
     fn action_of(&self, one_move: &AppMove) -> usize {
@@ -1828,10 +2039,7 @@ impl ExploreStep for AppOnTheStep {
         }
         let said = self.rule_on_records(rule, state);
         if let Ok(mut read) = kept.lock() {
-            if read.len() >= RULE_READS_KEPT {
-                read.clear();
-            }
-            read.insert(key.to_vec(), said);
+            read.insert(key, said, RULE_READS_KEPT);
         }
         said
     }
@@ -1840,11 +2048,11 @@ impl ExploreStep for AppOnTheStep {
         if renaming.leaves_every_slot() {
             put_state(state, bytes);
         } else {
-            put_state_renamed(state, renaming, bytes);
+            put_state_renamed(&self.met, state, renaming, bytes);
         }
     }
     fn decode(&self, bytes: &[u8]) -> Option<AppState> {
-        let mut reader = Reader { bytes };
+        let mut reader = Reader { bytes, met: &self.met };
         let state = read_state(&mut reader)?;
         reader.bytes.is_empty().then_some(state)
     }
@@ -2257,18 +2465,18 @@ fn put_queued_renamed(row: &QueuedRow, renaming: &Renaming, out: &mut Vec<u8>) {
 
 /// What `put_state` writes of this state as the renaming sends it, in the order its renamed ids sort, with no copy of
 /// the state: a search asks this of every state it reaches, once for each renaming.
-fn put_state_renamed(state: &AppState, renaming: &Renaming, out: &mut Vec<u8>) {
-    let number = renaming_number(renaming);
-    state.records.put_piece_renamed(number, renaming, out);
-    state.lanes.put_piece_renamed(number, renaming, out);
-    state.timers.put_piece_renamed(number, renaming, out);
-    state.answers.put_piece_renamed(number, renaming, out);
+fn put_state_renamed(met: &Met, state: &AppState, renaming: &Renaming, out: &mut Vec<u8>) {
+    let number = met.renaming_number(renaming);
+    state.records.put_piece_renamed(met, number, renaming, out);
+    state.lanes.put_piece_renamed(met, number, renaming, out);
+    state.timers.put_piece_renamed(met, number, renaming, out);
+    state.answers.put_piece_renamed(met, number, renaming, out);
     put_broke(state, out);
 }
 
 impl Writes for Records {
-    fn met() -> &'static LocalKey<PartsMet<Self>> {
-        &READ_RECORDS
+    fn met(met: &Met) -> &Mutex<ByBytes<Part<Self>>> {
+        &met.records
     }
 
     fn put(&self, out: &mut Vec<u8>) {
@@ -2308,8 +2516,8 @@ impl Writes for Records {
 }
 
 impl Writes for Lanes {
-    fn met() -> &'static LocalKey<PartsMet<Self>> {
-        &READ_LANES
+    fn met(met: &Met) -> &Mutex<ByBytes<Part<Self>>> {
+        &met.lanes
     }
 
     fn put(&self, out: &mut Vec<u8>) {
@@ -2351,8 +2559,8 @@ impl Writes for Lanes {
 }
 
 impl Writes for Timers {
-    fn met() -> &'static LocalKey<PartsMet<Self>> {
-        &READ_TIMERS
+    fn met(met: &Met) -> &Mutex<ByBytes<Part<Self>>> {
+        &met.timers
     }
 
     fn put(&self, out: &mut Vec<u8>) {
@@ -2384,8 +2592,8 @@ impl Writes for Timers {
 }
 
 impl Writes for Vec<AnswerRow> {
-    fn met() -> &'static LocalKey<PartsMet<Self>> {
-        &READ_ANSWERS
+    fn met(met: &Met) -> &Mutex<ByBytes<Part<Self>>> {
+        &met.answers
     }
 
     fn put(&self, out: &mut Vec<u8>) {
@@ -2407,16 +2615,6 @@ impl Writes for Vec<AnswerRow> {
     }
 }
 
-thread_local! {
-    static READ_NAMES: RefCell<BTreeMap<Box<[u8]>, Name>> = const { RefCell::new(BTreeMap::new()) };
-    static READ_IDS: RefCell<BTreeMap<Box<[u8]>, OpaqueId>> = const { RefCell::new(BTreeMap::new()) };
-    static READ_ROWS: RefCell<BTreeMap<Box<[u8]>, Arc<Row>>> = const { RefCell::new(BTreeMap::new()) };
-    static READ_RECORDS: PartsMet<Records> = RefCell::new(HashMap::new());
-    static READ_LANES: PartsMet<Lanes> = RefCell::new(HashMap::new());
-    static READ_TIMERS: PartsMet<Timers> = RefCell::new(HashMap::new());
-    static READ_ANSWERS: PartsMet<Vec<AnswerRow>> = RefCell::new(HashMap::new());
-}
-
 /// What a part's bytes start with room for, which is most parts' whole size.
 const BYTES_OF_A_PART: usize = 512;
 /// How many of each part of a state a thread keeps from what it read. It only costs time to forget one.
@@ -2425,11 +2623,12 @@ const PARTS_KEPT: usize = 1 << 14;
 /// One part of a state as a piece of its own: looked up if it has been read, and if not read and written again, as only
 /// the bytes a part writes as may stand for it.
 fn read_part<T: Writes>(reader: &mut Reader<'_>, read: fn(&mut Reader<'_>) -> Option<T>) -> Option<Part<T>> {
+    let met = reader.met;
     let piece = reader.piece()?;
-    if let Some(part) = T::met().with_borrow(|parts| parts.get(piece).cloned()) {
+    if let Some(part) = T::met(met).lock().ok().and_then(|parts| parts.get(piece).cloned()) {
         return Some(part);
     }
-    let mut inside = Reader { bytes: piece };
+    let mut inside = Reader { bytes: piece, met };
     let value = read(&mut inside)?;
     if !inside.bytes.is_empty() {
         return None;
@@ -2438,12 +2637,9 @@ fn read_part<T: Writes>(reader: &mut Reader<'_>, read: fn(&mut Reader<'_>) -> Op
     if part.plain_bytes() != piece {
         return None;
     }
-    T::met().with_borrow_mut(|parts| {
-        if parts.len() >= PARTS_KEPT {
-            parts.clear();
-        }
-        parts.insert(piece.into(), part.clone());
-    });
+    if let Ok(mut parts) = T::met(met).lock() {
+        parts.insert(piece, part.clone(), PARTS_KEPT);
+    }
     Some(part)
 }
 
@@ -2455,6 +2651,7 @@ const ROWS_KEPT: usize = 1 << 16;
 /// Reads what `put_state` wrote. Anything else is no state.
 struct Reader<'a> {
     bytes: &'a [u8],
+    met: &'a Met,
 }
 
 impl<'a> Reader<'a> {
@@ -2510,33 +2707,25 @@ impl<'a> Reader<'a> {
     /// of the last one is the same name, and a state holds few names many times.
     fn name(&mut self) -> Option<Name> {
         let piece = self.piece()?;
-        READ_NAMES.with_borrow_mut(|names| {
-            if let Some(name) = names.get(piece) {
-                return Some(name.clone());
-            }
-            let name = Name::parse(core::str::from_utf8(piece).ok()?).ok()?;
-            if names.len() >= WORDS_KEPT {
-                names.clear();
-            }
-            names.insert(piece.into(), name.clone());
-            Some(name)
-        })
+        let mut names = self.met.names.lock().ok()?;
+        if let Some(name) = names.get(piece) {
+            return Some(name.clone());
+        }
+        let name = Name::parse(core::str::from_utf8(piece).ok()?).ok()?;
+        names.insert(piece, name.clone(), WORDS_KEPT);
+        Some(name)
     }
 
     /// An id, as `name` reads a name.
     fn id(&mut self) -> Option<OpaqueId> {
         let piece = self.piece()?;
-        READ_IDS.with_borrow_mut(|ids| {
-            if let Some(id) = ids.get(piece) {
-                return Some(id.clone());
-            }
-            let id = OpaqueId::new(core::str::from_utf8(piece).ok()?.to_string());
-            if ids.len() >= WORDS_KEPT {
-                ids.clear();
-            }
-            ids.insert(piece.into(), id.clone());
-            Some(id)
-        })
+        let mut ids = self.met.ids.lock().ok()?;
+        if let Some(id) = ids.get(piece) {
+            return Some(id.clone());
+        }
+        let id = OpaqueId::new(core::str::from_utf8(piece).ok()?.to_string());
+        ids.insert(piece, id.clone(), WORDS_KEPT);
+        Some(id)
     }
 
     fn optional_name(&mut self) -> Option<Option<Name>> {
@@ -2647,26 +2836,24 @@ impl<'a> Reader<'a> {
     /// A row, read once for all the states a search reads it in, as `name` reads a name.
     fn row(&mut self) -> Option<Arc<Row>> {
         let piece = self.piece()?;
-        READ_ROWS.with_borrow_mut(|rows| {
-            if let Some(row) = rows.get(piece) {
-                return Some(Arc::clone(row));
-            }
-            let mut reader = Reader { bytes: piece };
-            let fields = reader.fields()?;
-            if !reader.bytes.is_empty() {
-                return None;
-            }
-            let row = Row::of(fields);
-            // Only the bytes it writes as may stand for it: read otherwise, it is no state's.
-            if row.bytes != piece {
-                return None;
-            }
-            if rows.len() >= ROWS_KEPT {
-                rows.clear();
-            }
-            rows.insert(piece.into(), Arc::clone(&row));
-            Some(row)
-        })
+        if let Some(row) = self.met.rows.lock().ok()?.get(piece) {
+            return Some(Arc::clone(row));
+        }
+        let mut reader = Reader {
+            bytes: piece,
+            met: self.met,
+        };
+        let fields = reader.fields()?;
+        if !reader.bytes.is_empty() {
+            return None;
+        }
+        let row = Row::of(fields);
+        // Only the bytes it writes as may stand for it: read otherwise, it is no state's.
+        if row.bytes != piece {
+            return None;
+        }
+        self.met.rows.lock().ok()?.insert(piece, Arc::clone(&row), ROWS_KEPT);
+        Some(row)
     }
 
     fn fields(&mut self) -> Option<BTreeMap<Name, Value>> {
