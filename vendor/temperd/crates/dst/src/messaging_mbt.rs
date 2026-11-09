@@ -194,7 +194,7 @@ impl World {
                 Effect::AskLocal { .. } => {
                     self.asks.insert(node);
                 }
-                Effect::Open { .. } | Effect::WakeArrived { .. } => {}
+                Effect::Open { .. } => {}
                 Effect::Transmit { envelope, .. } => {
                     self.transmits
                         .entry(envelope.sequence)
@@ -210,6 +210,9 @@ impl World {
                 }
                 Effect::Finish { call, result } => {
                     self.finished.insert(call, result);
+                }
+                Effect::Wake { .. } | Effect::WakeNotSent { .. } => {
+                    return Err("the model has no timers, so no wake".into());
                 }
             }
         }

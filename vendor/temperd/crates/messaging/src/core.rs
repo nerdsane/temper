@@ -9,7 +9,7 @@ use crate::{
     wire::{Answer, Copied, Envelope, Refusal, answer, envelope},
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use temperd_execution::{Message, MessageId, Outcome, RefuseReason};
+use temperd_execution::{Message, MessageId, Outcome, RefuseReason, parse_entry_key};
 use temperd_ownership::{
     GiveUpResult, Lease, Now, Owner, Process, Request, RequestId, lease_key, owner_key,
     store::{Operation, Response},
@@ -39,6 +39,13 @@ pub enum Event {
         wait_ms: Option<u64>,
         has_caller: bool,
         retry_ms: Option<u64>,
+        local: Local,
+    },
+    /// A scan found this entry due, for an actor Execution does not have ready here. The wake goes
+    /// where a message for the actor would go, and nobody waits to hear how it ended.
+    Wake {
+        actor: String,
+        entry: String,
         local: Local,
     },
     Timer,
@@ -122,9 +129,16 @@ pub enum Effect {
     },
     /// Hand a message to Execution.
     Receive(Message),
-    /// A wake for an actor this node owns came from another node.
-    WakeArrived {
+    /// Hand a wake to Execution, whose load answers nobody. So `Router`, which can see whether this
+    /// node admits anything, answers with [`Event::Reply`] or [`Event::Refuse`] under this name. A
+    /// reply says only that the wake got here, since Execution may yet refuse the load.
+    Wake {
+        message: MessageId,
         actor: String,
+        entry: String,
+    },
+    /// This wake met a peer's waiting limit and never left this node, so the scan need not back off.
+    WakeNotSent {
         entry: String,
     },
     /// Tell the code that sent this message how it ended.
@@ -203,12 +217,40 @@ impl Stage {
     }
 }
 
+/// What a send carries, and what an arrival holds until Execution can take it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Payload {
+    Body(Vec<u8>),
+    /// A wake's entry. It ends as soon as Execution has it, with no handler's reply to wait for.
+    Wake(String),
+}
+
+impl Payload {
+    fn kind(&self) -> envelope::Kind {
+        match self {
+            Self::Body(body) => envelope::Kind::Body(body.clone()),
+            Self::Wake(entry) => envelope::Kind::Wake(entry.clone().into_bytes()),
+        }
+    }
+    /// What arrived, if it is something this build runs. An entry that names another actor, or no
+    /// entry at all, is not, because a wake's cleanup deletes any key it names but the actor's current.
+    fn arrived(kind: Option<envelope::Kind>, actor: &str) -> Option<Self> {
+        match kind? {
+            envelope::Kind::Body(body) => Some(Self::Body(body)),
+            envelope::Kind::Wake(entry) => String::from_utf8(entry)
+                .ok()
+                .filter(|entry| parse_entry_key(entry).is_some_and(|name| name.actor == actor))
+                .map(Self::Wake),
+        }
+    }
+}
+
 /// A send in progress.
 #[derive(Debug)]
 struct Send {
     call: u64,
     actor: String,
-    body: Vec<u8>,
+    payload: Payload,
     limit_ms: Option<u64>,
     wait_until_ms: Option<u64>,
     has_caller: bool,
@@ -265,7 +307,7 @@ enum ArrivalStage {
 struct Arrival {
     origin: Origin,
     actor: String,
-    body: Vec<u8>,
+    payload: Payload,
     limit_ms: Option<u64>,
     may_wait: bool,
     stage: ArrivalStage,
@@ -329,6 +371,10 @@ pub struct Counts {
     pub highest_arrivals_held: usize,
     /// Sends that used up their refusals.
     pub refusal_limit_ended: u64,
+    /// Wakes that reached Execution, here or on the node they were sent to.
+    pub wakes_delivered: u64,
+    /// Wakes that ended any other way. Each entry stays, and a later scan sends another.
+    pub wakes_ended: u64,
 }
 
 #[derive(Debug)]
@@ -405,6 +451,8 @@ impl Messaging {
                 highest_peer_waiting: 0,
                 highest_arrivals_held: 0,
                 refusal_limit_ended: 0,
+                wakes_delivered: 0,
+                wakes_ended: 0,
             },
             stopped: false,
             reached: Reached::new(),
@@ -419,6 +467,13 @@ impl Messaging {
     #[must_use]
     pub const fn probe_bits(&self) -> u64 {
         self.reached.bits()
+    }
+    /// The wakes on their way from this node, each by its actor and its entry.
+    pub fn wakes_out(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.sends.values().filter_map(|send| match &send.payload {
+            Payload::Wake(entry) => Some((send.actor.as_str(), entry.as_str())),
+            Payload::Body(_) => None,
+        })
     }
     #[must_use]
     pub const fn counts(&self) -> Counts {
@@ -507,8 +562,33 @@ impl Messaging {
                 retry_ms,
                 local,
             } => self.send(
-                now, call, actor, body, limit_ms, wait_ms, has_caller, retry_ms, local,
+                now,
+                call,
+                actor,
+                Payload::Body(body),
+                limit_ms,
+                wait_ms,
+                has_caller,
+                retry_ms,
+                local,
             ),
+            // A stopped node has nobody to send for, and the entry is still in the bucket.
+            Event::Wake {
+                actor,
+                entry,
+                local,
+            } if !self.stopped => self.send(
+                now,
+                0,
+                actor,
+                Payload::Wake(entry),
+                None,
+                None,
+                false,
+                None,
+                local,
+            ),
+            Event::Wake { .. } => {}
             Event::Timer => self.timer(now),
             Event::Completed(id, response) => self.completed(now, id, response),
             Event::GaveUp { actor, result } => self.gave_up(now, &actor, result),
@@ -557,7 +637,7 @@ impl Messaging {
         now: Now,
         call: u64,
         actor: String,
-        body: Vec<u8>,
+        payload: Payload,
         limit_ms: Option<u64>,
         wait_ms: Option<u64>,
         has_caller: bool,
@@ -577,7 +657,7 @@ impl Messaging {
             }
             return;
         }
-        if body.len() > self.config.max_message_bytes {
+        if matches!(&payload, Payload::Body(body) if body.len() > self.config.max_message_bytes) {
             self.reached.hit(Probe::SendTooLarge);
             self.out.push(Effect::Finish {
                 call,
@@ -593,8 +673,12 @@ impl Messaging {
             .checked_add(1)
             .expect("message sequence exhausted");
         let sequence = self.next_sequence;
-        // A send with no waiter has the budget, and a client can ask for one through the helper.
-        let budget_ms = retry_ms.or((!has_caller).then_some(self.config.handler_budget_ms));
+        // A send with no waiter has the budget, and a client can ask for one through the helper. A
+        // wake has none: whatever would make it wait ends it, and the scan's backoff is its retry.
+        let budget_ms = match payload {
+            Payload::Body(_) => retry_ms.or((!has_caller).then_some(self.config.handler_budget_ms)),
+            Payload::Wake(_) => None,
+        };
         let target = if local.holds {
             Some(Target::Here)
         } else {
@@ -605,7 +689,7 @@ impl Messaging {
             Send {
                 call,
                 actor: actor.clone(),
-                body,
+                payload,
                 limit_ms,
                 wait_until_ms: wait_ms.map(|w| now.mono_ms.saturating_add(w)),
                 has_caller,
@@ -647,9 +731,19 @@ impl Messaging {
             Target::Here => self.attempt_here(now, sequence),
             Target::Peer { node, address } => {
                 let waiting = self.peer_waiting.get(&node).copied().unwrap_or(0);
-                if waiting >= self.config.peer_waiting_limit {
+                // A wake can wait for a later scan, and a caller cannot. So wakes stop at half, and a
+                // backlog of them leaves callers the other half.
+                let limit = match y.payload {
+                    Payload::Body(_) => self.config.peer_waiting_limit,
+                    Payload::Wake(_) => self.config.peer_waiting_limit.div_ceil(2),
+                };
+                if waiting >= limit {
                     self.counts.over_peer_limit += 1;
                     self.reached.hit(Probe::PeerLimitReached);
+                    if let Payload::Wake(entry) = &y.payload {
+                        let entry = entry.clone();
+                        self.out.push(Effect::WakeNotSent { entry });
+                    }
                     self.finish(sequence, Err(SendError::NeverRan(NeverRan::TooManyWaiting)));
                     return;
                 }
@@ -708,7 +802,7 @@ impl Messaging {
             wants_reply: true,
             limit_ms: y.limit_ms,
             may_wait_for_room: y.may_wait,
-            kind: Some(envelope::Kind::Body(y.body.clone())),
+            kind: Some(y.payload.kind()),
             attempt: y.attempts,
         }
     }
@@ -743,8 +837,8 @@ impl Messaging {
         let held_here = std::mem::take(&mut y.held_here);
         let looked = std::mem::take(&mut y.looked);
         let own = y.own.take();
-        let (actor, body, limit_ms, may_wait) =
-            (y.actor.clone(), y.body.clone(), y.limit_ms, y.may_wait);
+        let (actor, payload, limit_ms, may_wait) =
+            (y.actor.clone(), y.payload.clone(), y.limit_ms, y.may_wait);
         self.set_stage(
             sequence,
             Stage::Waiting {
@@ -754,7 +848,7 @@ impl Messaging {
         let id = self.new_arrival(
             Origin::Here(sequence),
             actor.clone(),
-            body,
+            payload,
             limit_ms,
             may_wait,
         );
@@ -775,6 +869,15 @@ impl Messaging {
             return;
         };
         self.left_peer(&y.stage);
+        // Nobody waits for a wake, and it can be lost: its entry is still in the bucket.
+        if matches!(y.payload, Payload::Wake(_)) {
+            if result.is_err() {
+                self.counts.wakes_ended += 1;
+            } else {
+                self.counts.wakes_delivered += 1;
+            }
+            return;
+        }
         if !y.has_caller && result.is_err() {
             self.counts.handler_send_errors += 1;
         }
@@ -1347,7 +1450,7 @@ impl Messaging {
         &mut self,
         origin: Origin,
         actor: String,
-        body: Vec<u8>,
+        payload: Payload,
         limit_ms: Option<u64>,
         may_wait: bool,
     ) -> MessageId {
@@ -1361,7 +1464,7 @@ impl Messaging {
             Arrival {
                 origin,
                 actor,
-                body,
+                payload,
                 limit_ms,
                 may_wait,
                 stage: ArrivalStage::Held,
@@ -1379,26 +1482,12 @@ impl Messaging {
         Some(a)
     }
     fn arrived(&mut self, now: Now, stream: u64, envelope: Envelope, local: Local) {
-        if let Some(envelope::Kind::Wake(entry)) = &envelope.kind {
-            // Nobody waits on a wake, so its answer says nothing.
-            self.out.push(Effect::Respond {
-                stream,
-                answer: Answer { kind: None },
-            });
-            if let Ok(entry) = String::from_utf8(entry.clone()) {
-                self.out.push(Effect::WakeArrived {
-                    actor: envelope.actor,
-                    entry,
-                });
-            }
-            return;
-        }
         if let Some(answer) = self.answer_to_a_copy(&envelope) {
             self.out.push(Effect::Respond { stream, answer });
             return;
         }
         // A frame with no body, or a kind this build does not run, ends at once at the sender.
-        let Some(envelope::Kind::Body(body)) = envelope.kind else {
+        let Some(payload) = Payload::arrived(envelope.kind, &envelope.actor) else {
             self.reached.hit(Probe::ArrivalWithNoBody);
             self.out.push(Effect::Respond {
                 stream,
@@ -1420,7 +1509,7 @@ impl Messaging {
         let id = self.new_arrival(
             Origin::Stream(stream),
             actor.clone(),
-            body,
+            payload,
             envelope.limit_ms,
             envelope.may_wait_for_room,
         );
@@ -1593,14 +1682,21 @@ impl Messaging {
             self.held -= 1;
         }
         a.stage = ArrivalStage::WithExecution;
-        let message = Message {
-            id,
-            actor: a.actor.clone(),
-            body: std::mem::take(&mut a.body),
-            limit_ms: a.limit_ms,
-            may_wait_for_room: a.may_wait,
-        };
-        self.out.push(Effect::Receive(message));
+        let actor = a.actor.clone();
+        self.out.push(match &mut a.payload {
+            Payload::Body(body) => Effect::Receive(Message {
+                id,
+                actor,
+                body: std::mem::take(body),
+                limit_ms: a.limit_ms,
+                may_wait_for_room: a.may_wait,
+            }),
+            Payload::Wake(entry) => Effect::Wake {
+                message: id,
+                actor,
+                entry: std::mem::take(entry),
+            },
+        });
     }
     fn answer(&mut self, now: Now, origin: Origin, answer: Answer) {
         match origin {
