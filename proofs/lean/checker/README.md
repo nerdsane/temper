@@ -113,10 +113,13 @@ variables are what `freeVars` says, sorted, and two ids are one exactly when the
 `truth`, `int`, `op`, `not`, `equals`, `call`, `is_built_by`, `quantified`, `purified`, `witness`, and all they use.
 That rests on `keys_are_lawful`, which `docs/TRUSTED-BASE.md` lists under rustc.
 
-Not proved yet in `terms.rs`: `var`, `substitute`, and what declares: `name`, `sort`, `declare_sort`,
-`declare_function`, `declare_datatype`, `array_sort`, `datatype_sort`. Those last are what the reader calls. Until
-they are proved, that `well` holds of the arena a question was read into rests on reading them, so each promise
-below holds of an arena that is `well`.
+`substitute` does what `Term.subst` does, with what a `Subst` holds as a map from each variable it names, which
+is all a rule can make of one: each it builds is over a binder's distinct variables.
+
+Not proved yet in `terms.rs`: `var`, and what declares: `name`, `sort`, `declare_sort`, `declare_function`,
+`declare_datatype`, `array_sort`, `datatype_sort`. Those are what the reader calls. Until they are proved, that
+`well` holds of the arena a question was read into rests on reading them, so each promise below holds of an arena
+that is `well`.
 
 **A run, `Judge` in `mod.rs`.** Each of these does what `checkCommand` does in that case, on Lean's state, which a
 ghost field holds beside the run's (`Judge::mirrors`), each step's name standing for its number:
@@ -133,6 +136,56 @@ ghost field holds beside the run's (`Judge::mirrors`), each step's name standing
 So a step's name can't be named once its scope closes, and a proof that doesn't end on `false` outside any scope
 earns no token. Not proved yet: `Run::command`, which reads a command's text and calls these, `Run::term`,
 `Run::rule_conclusion`, `Run::hold_lemma` and `check_within`, which need the reader's proof and the rows' below.
+
+**The rows written by hand.** Each function promises that if it gives a conclusion, the rule of the same name in
+`lean.rs` gives the same term, and `lean.rs` says what the Lean of that name says:
+
+| Row | Lean | Rust | proved |
+|---|---|---|---|
+| `resolution` | `resolution` | `apply::resolution`, with `literals`, `clause_of`, `pivot_sides`, `without` | yes |
+| `chain_m_resolution` | `chainMResolution` | `apply::chain_m_resolution` | yes |
+| `factoring` | `factoring` | `apply::factoring` | yes |
+| `reordering` | `reordering` | `apply::reordering` | yes |
+| `and_elim` | `andElim` | `apply::and_elim`, with `nth_item` | yes |
+| `and_intro` | `andIntro` | `apply::and_intro` | yes |
+| `not_or_elim` | `notOrElim` | `apply::not_or_elim` | yes |
+| `not_and` | `notAnd` | `apply::not_and`, with `each_negated` | yes |
+| `cnf_and_pos` | `cnfAndPos` | `apply::cnf_and_pos` | yes |
+| `cnf_and_neg` | `cnfAndNeg` | `apply::cnf_and_neg` | yes |
+| `cnf_or_pos` | `cnfOrPos` | `apply::cnf_or_pos` | yes |
+| `cnf_or_neg` | `cnfOrNeg` | `apply::cnf_or_neg` | yes |
+| `symm` | `symm` | `apply::symm` | yes |
+| `trans` | `trans` | `apply::trans` | yes |
+| `cong` | `cong`, `congUnderQuantifier` | `apply::cong`, with `with_last_replaced` | yes |
+| `nary_cong` | `naryCong` | `apply::nary_cong` | yes |
+| `process_scope` | `processScope` | `apply::process_scope` | yes |
+| `distinct-elim` | `distinctElim` | `apply::distinct_elim` | yes |
+| `distinct_values` | `distinctValues` | `apply::distinct_values`, `arith::are_distinct_values` | yes |
+| `aci_norm` | `aciNorm` | `apply::aci_norm`, with `flattened` | yes |
+| `instantiate` | `instantiate` | `apply::instantiate`, with `Terms::substitute` | yes |
+| `skolemize` | `skolemize` | `apply::skolemize`, with `Terms::substitute` | yes |
+| `skolem_intro` | `skolemIntro` | `apply::skolem_intro` | yes |
+| `alpha_equiv` | `alphaEquiv` | `apply::alpha_equiv`, with `renamed` | yes |
+| `exists-elim` | `existsElim` | `apply::exists_elim` | yes |
+| `quant-var-elim-eq` | `quantVarElimEq` | `apply::quant_var_elim_eq`, with `Terms::substitute` | yes |
+| `quant-miniscope-and` | `quantMiniscopeAnd` | `apply::quant_miniscope_and` | yes |
+| `quant-unused-vars` | `quantUnusedVars` | `apply::quant_unused_vars` | yes |
+| `dt_split` | `dtSplit` | `apply::dt_split` | yes |
+| `dt-inst` | `dtInst` | `apply::dt_inst` | yes |
+| `dt-collapse-selector` | `dtCollapseSelector` | `apply::dt_collapse_selector` | yes |
+| `dt-collapse-tester` | `dtCollapseTester` | `apply::dt_collapse_tester` | yes |
+| `dt-cons-eq` | `dtConsEq` | `apply::dt_cons_eq` | yes |
+| `dt-cons-eq-clash` | `dtConsEqClash` | `apply::dt_cons_eq_clash` | yes |
+| `lemma` | `.lemma` in `checkCommand` | `apply::lemma` | yes |
+| `evaluate` | `evaluate` | `arith::evaluate` | not yet |
+| `arith_sum_ub` | `arithSumUb` | `arith::arith_sum_ub` | not yet |
+| `arith_mult_pos`, `arith_mult_neg` | `arithMultPos`, `arithMultNeg` | `arith::arith_multiply` | not yet |
+| `arith_poly_norm` | `arithPolyNorm` | `arith::arith_poly_norm` | not yet |
+| `arith_poly_norm_rel` | `arithPolyNormRel` | `arith::arith_poly_norm_rel` | not yet |
+| `int_tight_ub`, `int_tight_lb` | `intTightUb`, `intTightLb` | `arith::int_tighten` | not yet |
+| the four rows whose variable spreads into a list | `Checker/Rules/Lists.lean` | `schema::apply_schema` | not yet |
+
+**The rows that are data.** Not proved yet: the 104 rows `schema::apply_schema` applies, against `Row.apply`.
 
 ## What's assumed
 

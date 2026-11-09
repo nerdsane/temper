@@ -11,6 +11,7 @@
 /*@ verus! { @*/
 
 /*@
+use alloc::boxed::Box;
 use super::{Arg, Why};
 use temper_step::terms::*;
 
@@ -261,6 +262,68 @@ pub open spec fn resolution(sig: Sig, ps: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> 
     }
 }
 
+/// Lean's `readClause`.
+pub open spec fn read_clause(pivot: Option<Tm>, c: Tm) -> Seq<Tm> {
+    if pivot == Some(c) { seq![c] } else { literals_of(c) }
+}
+
+/// Lean's `(· ≠ x)`.
+pub open spec fn other_than(x: Tm) -> spec_fn(Tm) -> bool {
+    |t: Tm| t != x
+}
+
+/// Lean's `chainStep`.
+pub open spec fn chain_step(acc: Seq<Tm>, clause: Tm, sides: (Tm, Tm)) -> Seq<Tm> {
+    acc.filter(other_than(sides.0)) + read_clause(Some(sides.1), clause).filter(other_than(sides.1))
+}
+
+/// Lean's `chainLeft`.
+pub open spec fn chain_left(sig: Sig, acc: Seq<Tm>, cs: Seq<Tm>, pols: Seq<Tm>, ls: Seq<Tm>) -> Option<Seq<Tm>>
+    decreases cs.len(),
+{
+    if cs.len() == 0 {
+        if pols.len() == 0 && ls.len() == 0 { Some(acc) } else { None }
+    } else if pols.len() == 0 || ls.len() == 0 {
+        None
+    } else if pols[0] is Bool && sort_of(sig, ls[0]) == Some(BOOL) {
+        chain_left(sig, chain_step(acc, cs[0], pivot_sides(pols[0]->Bool_0, ls[0])),
+            cs.drop_first(), pols.drop_first(), ls.drop_first())
+    } else {
+        None
+    }
+}
+
+/// `t` is a step's `(list ..)`.
+pub open spec fn is_list(t: Tm) -> bool {
+    t is App && t->App_0 == Head::List
+}
+
+/// Lean's `chainMResolution`.
+pub open spec fn chain_m_resolution(sig: Sig, ps: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
+    if ps.len() >= 1 && args.len() == 3 && is_list(args[1]) && is_list(args[2]) {
+        let pols = args[1]->App_1;
+        let ls = args[2]->App_1;
+        let first_pivot = if pols.len() > 0 && pols[0] is Bool && ls.len() > 0 {
+            Some(pivot_sides(pols[0]->Bool_0, ls[0]).0)
+        } else {
+            None
+        };
+        match chain_left(sig, read_clause(first_pivot, ps[0]), ps.drop_first(), pols, ls) {
+            Some(left) => {
+                if (left.len() > 0 && forall|i: int| 0 <= i < left.len() ==> #[trigger] left[i] == args[0])
+                    || (forall|i: int| 0 <= i < left.len() ==> literals_of(args[0]).contains(#[trigger] left[i])) {
+                    Some(args[0])
+                } else {
+                    None
+                }
+            }
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
 /// Lean's `factoring`, with `List.eraseDups`: each literal kept at its first place.
 pub open spec fn factoring(ps: Seq<Tm>) -> Option<Tm> {
     if ps.len() == 1 { Some(clause_of(erase_dups(literals_of(ps[0])))) } else { None }
@@ -395,6 +458,654 @@ pub open spec fn cnf_or_neg(args: Seq<Tm>) -> Option<Tm> {
     }
 }
 
+
+// ---- Checker/Rules/Equality.lean ----
+
+/// `t` is `(= a b)`.
+pub open spec fn is_eq(t: Tm) -> bool {
+    is_op(t, Op::Eq) && t->App_1.len() == 2
+}
+
+/// `(= a b)`'s `a`.
+pub open spec fn eq_left(t: Tm) -> Tm {
+    t->App_1[0]
+}
+
+/// `(= a b)`'s `b`.
+pub open spec fn eq_right(t: Tm) -> Tm {
+    t->App_1[1]
+}
+
+/// Lean's `symm`.
+pub open spec fn symm(ps: Seq<Tm>) -> Option<Tm> {
+    if ps.len() == 1 && is_eq(ps[0]) {
+        Some(tm_eq(eq_right(ps[0]), eq_left(ps[0])))
+    } else if ps.len() == 1 && is_not_of(ps[0], Op::Eq) && is_eq(under_not(ps[0])) {
+        Some(tm_not(tm_eq(eq_right(under_not(ps[0])), eq_left(under_not(ps[0])))))
+    } else {
+        None
+    }
+}
+
+/// Lean's `endOfChain`.
+pub open spec fn end_of_chain(b: Tm, rest: Seq<Tm>) -> Option<Tm>
+    decreases rest.len(),
+{
+    if rest.len() == 0 {
+        Some(b)
+    } else if is_eq(rest[0]) && eq_left(rest[0]) == b {
+        end_of_chain(eq_right(rest[0]), rest.drop_first())
+    } else {
+        None
+    }
+}
+
+/// Lean's `trans`.
+pub open spec fn trans(ps: Seq<Tm>) -> Option<Tm> {
+    if ps.len() >= 1 && is_eq(ps[0]) {
+        match end_of_chain(eq_right(ps[0]), ps.drop_first()) {
+            Some(end) => Some(tm_eq(eq_left(ps[0]), end)),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `rightSides`.
+pub open spec fn right_sides(lefts: Seq<Tm>, eqs: Seq<Tm>) -> Option<Seq<Tm>>
+    decreases lefts.len(),
+{
+    if lefts.len() == 0 && eqs.len() == 0 {
+        Some(seq![])
+    } else if lefts.len() > 0 && eqs.len() > 0 && is_eq(eqs[0]) && lefts[0] == eq_left(eqs[0]) {
+        match right_sides(lefts.drop_first(), eqs.drop_first()) {
+            Some(rights) => Some(seq![eq_right(eqs[0])] + rights),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `Head.notForCong`.
+pub open spec fn not_for_cong(h: Head) -> bool {
+    match h {
+        Head::Op(Op::And) | Head::Op(Op::Or) | Head::Op(Op::Add) | Head::Op(Op::Mul) | Head::Op(Op::Distinct)
+        | Head::Purify | Head::List => true,
+        _ => false,
+    }
+}
+
+/// Lean's `cong`, for an application.
+pub open spec fn cong(eqs: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && args[0] is App {
+        let f = args[0]->App_0;
+        let lefts = args[0]->App_1;
+        if not_for_cong(f) || lefts.len() < eqs.len() {
+            None
+        } else {
+            let kept = lefts.len() - eqs.len();
+            match right_sides(lefts.skip(kept as int), eqs) {
+                Some(rights) => Some(tm_eq(args[0], Tm::App(f, lefts.take(kept as int) + rights))),
+                None => None,
+            }
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `naryCong`.
+pub open spec fn nary_cong(eqs: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && args[0] is App {
+        let f = args[0]->App_0;
+        let lefts = args[0]->App_1;
+        match f {
+            Head::Op(Op::And) | Head::Op(Op::Or) | Head::Op(Op::Add) | Head::Op(Op::Mul) => match right_sides(lefts, eqs) {
+                Some(rights) => Some(tm_eq(args[0], Tm::App(f, rights))),
+                None => None,
+            },
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `congUnderQuantifier`.
+pub open spec fn cong_under_quantifier(opens: Seq<Tm>, q: Quantifier, vs: Seq<V>, body: Tm, ps: Seq<Tm>) -> Option<Tm> {
+    let closed = forall|i: int, j: int| 0 <= i < vs.len() && 0 <= j < opens.len()
+        ==> !has_free(#[trigger] vs[i], #[trigger] opens[j]);
+    let whole = Tm::Quant(q, vs, Box::new(body));
+    if ps.len() == 0 {
+        if closed { Some(tm_eq(whole, whole)) } else { None }
+    } else if ps.len() == 1 && is_eq(ps[0]) && eq_left(ps[0]) == body && closed {
+        Some(tm_eq(whole, Tm::Quant(q, vs, Box::new(eq_right(ps[0])))))
+    } else {
+        None
+    }
+}
+
+// ---- Checker/Rules/Boolean.lean: reading a discharged assumption ----
+
+/// Lean's `antecedents`.
+pub open spec fn antecedents(c: Tm, t: Tm) -> Option<Seq<Tm>>
+    decreases t,
+{
+    if t == c {
+        Some(seq![])
+    } else {
+        match t {
+            Tm::App(Head::Op(Op::Implies), args) => {
+                if args.len() == 2 {
+                    match antecedents(c, args[1]) {
+                        Some(gs) => Some(seq![args[0]] + gs),
+                        None => None,
+                    }
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Lean's `conjunctionOf`.
+pub open spec fn conjunction_of(gs: Seq<Tm>) -> Tm {
+    if gs.len() == 1 { gs[0] } else { tm_and(gs) }
+}
+
+/// Lean's `processScope`.
+pub open spec fn process_scope(ps: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
+    if ps.len() == 1 && args.len() == 1 {
+        match antecedents(args[0], ps[0]) {
+            Some(gs) => {
+                if gs.len() == 0 {
+                    None
+                } else if args[0] == Tm::Bool(false) {
+                    Some(tm_not(conjunction_of(gs)))
+                } else {
+                    Some(tm_implies(conjunction_of(gs), args[0]))
+                }
+            }
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+// ---- Checker/Rules/Evaluate.lean: `distinct_values` and `distinct-elim` ----
+
+/// `name` is a constructor, which Lean's `Head.ctor` says outright.
+pub open spec fn is_ctor(sig: Sig, name: NameId) -> bool {
+    sig.symbols.contains_key(name) && sig.symbols[name] is Constructor
+}
+
+/// Lean's `areDistinct`.
+pub open spec fn are_distinct(sig: Sig, a: Tm, b: Tm) -> bool
+    decreases a,
+{
+    match (a, b) {
+        (Tm::Int(x), Tm::Int(y)) => x != y,
+        (Tm::Bool(x), Tm::Bool(y)) => x != y,
+        (Tm::App(Head::Symbol(c), xs), Tm::App(Head::Symbol(d), ys)) => {
+            is_ctor(sig, c) && is_ctor(sig, d) && (c != d || are_distinct_list(sig, xs, ys))
+        }
+        _ => false,
+    }
+}
+
+/// Lean's `areDistinctList`.
+pub open spec fn are_distinct_list(sig: Sig, xs: Seq<Tm>, ys: Seq<Tm>) -> bool
+    decreases xs,
+{
+    if xs.len() > 0 && ys.len() > 0 {
+        are_distinct(sig, xs[0], ys[0]) || are_distinct_list(sig, xs.drop_first(), ys.drop_first())
+    } else {
+        false
+    }
+}
+
+/// Lean's `distinctValues`.
+pub open spec fn distinct_values(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 2 && are_distinct(sig, args[0], args[1]) {
+        Some(tm_not(tm_eq(args[0], args[1])))
+    } else {
+        None
+    }
+}
+
+/// `xᵢ ≠ yⱼ` for one `x` against a list, as Lean's `xs.map (fun y => .not (.eq x y))`.
+pub open spec fn differing_from(x: Tm, ys: Seq<Tm>) -> Seq<Tm> {
+    ys.map_values(|y: Tm| tm_not(tm_eq(x, y)))
+}
+
+/// Lean's `differingPairs`.
+pub open spec fn differing_pairs(xs: Seq<Tm>) -> Seq<Tm>
+    decreases xs.len(),
+{
+    if xs.len() == 0 {
+        seq![]
+    } else {
+        differing_from(xs[0], xs.drop_first()) + differing_pairs(xs.drop_first())
+    }
+}
+
+/// Lean's `distinctElim`.
+pub open spec fn distinct_elim(args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && is_op(eq_left(args[0]), Op::Distinct)
+        && and_of(differing_pairs(eq_left(args[0])->App_1)) == eq_right(args[0]) {
+        Some(args[0])
+    } else {
+        None
+    }
+}
+
+// ---- Checker/Rules/Clauses.lean: flattening ----
+
+/// Lean's `flattenOr` and `flattenAnd`, as a set of what they list: `sameMembers` only asks that.
+pub open spec fn flatten(op: Op, identity: bool, t: Tm) -> Set<Tm>
+    decreases t,
+{
+    if t == Tm::Bool(identity) {
+        Set::empty()
+    } else {
+        match t {
+            Tm::App(Head::Op(found), ls) if found == op => flatten_list(op, identity, ls),
+            _ => Set::empty().insert(t),
+        }
+    }
+}
+
+/// Lean's `flattenOrList` and `flattenAndList`, as a set.
+pub open spec fn flatten_list(op: Op, identity: bool, ts: Seq<Tm>) -> Set<Tm>
+    decreases ts,
+{
+    if ts.len() == 0 {
+        Set::empty()
+    } else {
+        flatten(op, identity, ts[0]).union(flatten_list(op, identity, ts.drop_first()))
+    }
+}
+
+/// Lean's `sameUnderAci`.
+pub open spec fn same_under_aci(a: Tm, b: Tm) -> bool {
+    if is_op(a, Op::And) || is_op(b, Op::And) {
+        flatten(Op::And, true, a) == flatten(Op::And, true, b)
+    } else {
+        (is_op(a, Op::Or) || is_op(b, Op::Or)) && flatten(Op::Or, false, a) == flatten(Op::Or, false, b)
+    }
+}
+
+/// Lean's `aciNorm`.
+pub open spec fn aci_norm(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && sort_of(sig, eq_left(args[0])) == Some(BOOL)
+        && same_under_aci(eq_left(args[0]), eq_right(args[0])) {
+        Some(args[0])
+    } else {
+        None
+    }
+}
+
+// ---- Checker/Rules/Quantifiers.lean ----
+
+/// `t` is `(forall ..)`.
+pub open spec fn is_forall(t: Tm) -> bool {
+    t is Quant && t->Quant_0 == Quantifier::Forall
+}
+
+/// Lean's `fitsVars`.
+pub open spec fn fits_vars(sig: Sig, vs: Seq<V>, ts: Seq<Tm>) -> bool {
+    vs.len() == ts.len() && forall|i: int| 0 <= i < vs.len() ==> sort_of(sig, #[trigger] ts[i]) == Some(vs[i].sort)
+}
+
+/// Lean's `instantiate`.
+pub open spec fn instantiate(sig: Sig, ps: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
+    if ps.len() == 1 && args.len() == 1 && is_forall(ps[0]) && is_list(args[0])
+        && fits_vars(sig, ps[0]->Quant_1, args[0]->App_1) {
+        subst(zip_subst(ps[0]->Quant_1, args[0]->App_1), *ps[0]->Quant_2)
+    } else {
+        None
+    }
+}
+
+/// Lean's `witnessesOf`.
+pub open spec fn witnesses_of(q: Tm, count: nat) -> Seq<Tm> {
+    Seq::new(count, |i: int| Tm::Witness(Box::new(q), i as nat))
+}
+
+/// Lean's `skolemize`.
+pub open spec fn skolemize(ps: Seq<Tm>) -> Option<Tm> {
+    if ps.len() == 1 && ps[0] is App && ps[0]->App_0 == Head::Op(Op::Not) && ps[0]->App_1.len() == 1
+        && is_forall(under_not(ps[0])) && free_vars(under_not(ps[0])).len() == 0 {
+        let q = under_not(ps[0]);
+        subst(zip_subst(q->Quant_1, witnesses_of(q, q->Quant_1.len())), tm_not(*q->Quant_2))
+    } else {
+        None
+    }
+}
+
+/// Lean's `skolemIntro`.
+pub open spec fn skolem_intro(args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && args[0] is App && args[0]->App_0 == Head::Purify && args[0]->App_1.len() == 1 {
+        Some(tm_eq(args[0], args[0]->App_1[0]))
+    } else {
+        None
+    }
+}
+
+/// Lean's `existsElim`.
+pub open spec fn exists_elim(args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && eq_left(args[0]) is Quant && eq_left(args[0])->Quant_0 == Quantifier::Exists {
+        let q = eq_left(args[0]);
+        if eq_right(args[0]) == tm_not(Tm::Quant(Quantifier::Forall, q->Quant_1, Box::new(tm_not(*q->Quant_2)))) {
+            Some(args[0])
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// `f` under `forall vs`, as Lean's `.forall_ vs`.
+pub open spec fn each_forall(vs: Seq<V>, fs: Seq<Tm>) -> Seq<Tm> {
+    fs.map_values(|f: Tm| Tm::Quant(Quantifier::Forall, vs, Box::new(f)))
+}
+
+/// Lean's `quantMiniscopeAnd`.
+pub open spec fn quant_miniscope_and(args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && is_forall(eq_left(args[0])) && is_op(*eq_left(args[0])->Quant_2, Op::And) {
+        let q = eq_left(args[0]);
+        if eq_right(args[0]) == tm_and(each_forall(q->Quant_1, (*q->Quant_2)->App_1)) {
+            Some(args[0])
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `firstLiteral`.
+pub open spec fn first_literal(body: Tm) -> (Tm, Tm) {
+    if is_op(body, Op::Or) && body->App_1.len() >= 1 {
+        (body->App_1[0], clause_of(body->App_1.drop_first()))
+    } else {
+        (body, Tm::Bool(false))
+    }
+}
+
+/// Lean's `quantVarElimEq`.
+pub open spec fn quant_var_elim_eq(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && is_forall(eq_left(args[0])) && eq_left(args[0])->Quant_1.len() == 1 {
+        let x = eq_left(args[0])->Quant_1[0];
+        let (disequality, remaining) = first_literal(*eq_left(args[0])->Quant_2);
+        if is_not_of(disequality, Op::Eq) && is_eq(under_not(disequality)) {
+            let t = eq_right(under_not(disequality));
+            if eq_left(under_not(disequality)) == Tm::Var(x) && !has_free(x, t) && sort_of(sig, t) == Some(x.sort)
+                && subst(Map::empty().insert(x, t), remaining) == Some(eq_right(args[0])) {
+                Some(args[0])
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `renameVar`.
+pub open spec fn rename_var(rho: Map<V, V>, v: V) -> V {
+    if rho.contains_key(v) { rho[v] } else { v }
+}
+
+/// Lean's `renamed`.
+pub open spec fn renamed(rho: Map<V, V>, t: Tm) -> Option<Tm>
+    decreases t,
+{
+    match t {
+        Tm::Var(v) => Some(Tm::Var(rename_var(rho, v))),
+        Tm::Bool(_) | Tm::Int(_) | Tm::Witness(..) => Some(t),
+        Tm::App(head, args) => match renamed_list(rho, args) {
+            Some(ts) => Some(Tm::App(head, ts)),
+            None => None,
+        },
+        Tm::Quant(q, vs, body) => {
+            if exists|v: V, x: V| #[trigger] vs.contains(v) && #[trigger] rho.contains_key(x) && rho[x] == v {
+                None
+            } else {
+                match renamed(rho, *body) {
+                    Some(b) => Some(Tm::Quant(q, vs.map_values(|v: V| rename_var(rho, v)), Box::new(b))),
+                    None => None,
+                }
+            }
+        }
+    }
+}
+
+/// Lean's `renamedList`.
+pub open spec fn renamed_list(rho: Map<V, V>, ts: Seq<Tm>) -> Option<Seq<Tm>>
+    decreases ts,
+{
+    if ts.len() == 0 {
+        Some(seq![])
+    } else {
+        match (renamed(rho, ts[0]), renamed_list(rho, ts.drop_first())) {
+            (Some(t), Some(rest)) => Some(seq![t] + rest),
+            _ => None,
+        }
+    }
+}
+
+/// Lean's `fs.zip gs`, and its `lookup`: the first entry for a variable counts.
+pub open spec fn zip_vars(fs: Seq<V>, gs: Seq<V>) -> Map<V, V>
+    decreases fs.len(),
+{
+    if fs.len() == 0 || gs.len() == 0 {
+        Map::empty()
+    } else {
+        zip_vars(fs.drop_first(), gs.drop_first()).insert(fs[0], gs[0])
+    }
+}
+
+/// Lean's `renames`.
+pub open spec fn renames(fs: Seq<V>, gs: Seq<V>, t: Tm) -> bool {
+    &&& fs.len() == gs.len()
+    &&& forall|i: int| 0 <= i < fs.len() ==> #[trigger] fs[i].sort == gs[i].sort
+    &&& distinct_vars(fs)
+    &&& distinct_vars(gs)
+    &&& forall|i: int| 0 <= i < fs.len() ==> !has_free(#[trigger] fs[i], t)
+    &&& forall|i: int| 0 <= i < gs.len() ==> !has_free(#[trigger] gs[i], t)
+}
+
+/// Lean's `alphaEquiv`.
+pub open spec fn alpha_equiv(args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 3 && is_list(args[1]) && is_list(args[2]) && all_vars(args[1]->App_1) && all_vars(args[2]->App_1) {
+        let fs = vars_of(args[1]->App_1);
+        let gs = vars_of(args[2]->App_1);
+        if renames(fs, gs, args[0]) {
+            match renamed(zip_vars(fs, gs), args[0]) {
+                Some(other) => Some(tm_eq(args[0], other)),
+                None => None,
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `(Term.hasFree · f)`.
+pub open spec fn free_in(f: Tm) -> spec_fn(V) -> bool {
+    |v: V| has_free(v, f)
+}
+
+/// Lean's `withoutUnused`.
+pub open spec fn without_unused(q: Quantifier, vs: Seq<V>, f: Tm) -> Tm {
+    let used = vs.filter(free_in(f));
+    if used.len() == 0 { f } else { Tm::Quant(q, used, Box::new(f)) }
+}
+
+/// Lean's `quantUnusedVars`.
+pub open spec fn quant_unused_vars(args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && eq_left(args[0]) is Quant {
+        let q = eq_left(args[0]);
+        if eq_right(args[0]) == without_unused(q->Quant_0, q->Quant_1, *q->Quant_2) {
+            Some(args[0])
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+// ---- Checker/Rules/Datatypes.lean ----
+
+/// Lean's `dtSplit`.
+pub open spec fn dt_split(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && sort_of(sig, args[0]) is Some {
+        let s = sort_of(sig, args[0])->0;
+        match sort_node_of(sig, s) {
+            Some(SortNode::Datatype(_)) => {
+                Some(clause_of(ctors_of(sig, s).map_values(|c: NameId| Tm::App(Head::Is(c), seq![args[0]]))))
+            }
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// The selectors of a constructor, which is what Lean's `.field d c i` names at each `i`.
+pub open spec fn selectors_of(sig: Sig, c: NameId) -> Seq<NameId> {
+    sig.symbols[c]->selectors@
+}
+
+/// The datatype of a constructor, which Lean's `Head.ctor d c` says outright.
+pub open spec fn ctor_datatype(sig: Sig, c: NameId) -> SortId {
+    match sig.symbols[c] {
+        Symbol::Constructor { datatype, .. } => datatype,
+        Symbol::Function { result, .. } => result,
+        Symbol::Selector { datatype, .. } => datatype,
+    }
+}
+
+/// `t` is `(is c x)`.
+pub open spec fn is_tester(t: Tm) -> bool {
+    t is App && t->App_0 is Is && t->App_1.len() == 1
+}
+
+/// Lean's `fieldReads`: a selector of `c` over `x`, for each of its fields.
+pub open spec fn field_reads(selectors: Seq<NameId>, x: Tm) -> Seq<Tm> {
+    selectors.map_values(|s: NameId| Tm::App(Head::Symbol(s), seq![x]))
+}
+
+/// Lean's `dtInst`.
+pub open spec fn dt_inst(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && is_tester(eq_left(args[0])) {
+        let c = eq_left(args[0])->App_0->Is_0;
+        let x = eq_left(args[0])->App_1[0];
+        if is_ctor(sig, c) && sort_of(sig, x) == Some(ctor_datatype(sig, c))
+            && eq_right(args[0]) == tm_eq(x, Tm::App(Head::Symbol(c), field_reads(selectors_of(sig, c), x))) {
+            Some(args[0])
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// `t` is a call of a constructor.
+pub open spec fn is_ctor_call(sig: Sig, t: Tm) -> bool {
+    t is App && t->App_0 is Symbol && is_ctor(sig, t->App_0->Symbol_0)
+}
+
+/// Lean's `dtCollapseSelector`. Its `.field d c i` over a term of constructor `c'`, with `c' = c`, is the `i`th
+/// selector of `c'`: a name is one selector of one constructor, which is what Lean's `Signature` can say.
+pub open spec fn dt_collapse_selector(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && eq_left(args[0]) is App && eq_left(args[0])->App_0 is Symbol
+        && eq_left(args[0])->App_1.len() == 1 && is_ctor_call(sig, eq_left(args[0])->App_1[0]) {
+        let selector = eq_left(args[0])->App_0->Symbol_0;
+        let built = eq_left(args[0])->App_1[0];
+        if exists|i: int| 0 <= i < built->App_1.len() && 0 <= i < selectors_of(sig, built->App_0->Symbol_0).len()
+            && selectors_of(sig, built->App_0->Symbol_0)[i] == selector
+            && #[trigger] built->App_1[i] == eq_right(args[0]) {
+            Some(args[0])
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `dtCollapseTester`.
+pub open spec fn dt_collapse_tester(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && is_tester(eq_left(args[0])) && is_ctor_call(sig, eq_left(args[0])->App_1[0])
+        && eq_right(args[0]) is Bool {
+        let c = eq_left(args[0])->App_0->Is_0;
+        let k = eq_left(args[0])->App_1[0]->App_0->Symbol_0;
+        if eq_right(args[0])->Bool_0 == (k == c) { Some(args[0]) } else { None }
+    } else {
+        None
+    }
+}
+
+/// Lean's `equationsBetween`.
+pub open spec fn equations_between(xs: Seq<Tm>, ys: Seq<Tm>) -> Option<Seq<Tm>>
+    decreases xs.len(),
+{
+    if xs.len() == 0 && ys.len() == 0 {
+        Some(seq![])
+    } else if xs.len() > 0 && ys.len() > 0 {
+        match equations_between(xs.drop_first(), ys.drop_first()) {
+            Some(eqs) => Some(seq![tm_eq(xs[0], ys[0])] + eqs),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `dtConsEq`.
+pub open spec fn dt_cons_eq(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && is_eq(eq_left(args[0]))
+        && is_ctor_call(sig, eq_left(eq_left(args[0]))) && is_ctor_call(sig, eq_right(eq_left(args[0])))
+        && eq_left(eq_left(args[0]))->App_0 == eq_right(eq_left(args[0]))->App_0 {
+        match equations_between(eq_left(eq_left(args[0]))->App_1, eq_right(eq_left(args[0]))->App_1) {
+            Some(eqs) => if and_of(eqs) == eq_right(args[0]) { Some(args[0]) } else { None },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `dtConsEqClash`.
+pub open spec fn dt_cons_eq_clash(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && is_eq(eq_left(args[0])) && eq_right(args[0]) == Tm::Bool(false)
+        && are_distinct(sig, eq_left(eq_left(args[0])), eq_right(eq_left(args[0]))) {
+        Some(args[0])
+    } else {
+        None
+    }
+}
+
+// ---- Checker/Proof.lean: `.lemma` ----
+
+/// What `.lemma` concludes of what another accepted proof refuted.
+pub open spec fn lemma_conclusion(refuted: Seq<Tm>) -> Tm {
+    tm_not(and_of(refuted))
+}
 @*/
 
 /*@ } @*/

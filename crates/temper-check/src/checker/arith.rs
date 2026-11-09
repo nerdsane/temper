@@ -5,11 +5,12 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use temper_ir::limits::{Count, DepthLeft, POLYNOMIAL_TERMS, RECURSION};
-use temper_step::terms::{FALSE, INT, Node, Op, TRUE, TermId, Terms};
+use temper_step::terms::{FALSE, INT, NameId, Node, Op, Symbol, TRUE, TermId, Terms};
 
 use super::{Arg, Why};
 
-/*@ use temper_step::terms::Tm; @*/
+/*@ use super::lean; @*/
+/*@ use temper_step::terms::{Head, Tm}; @*/
 
 /// A value `evaluate` can reach.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -368,9 +369,22 @@ pub fn int_tighten(terms: &mut Terms, premises: &[TermId], upper: bool) -> Resul
     Ok(terms.op(relation, alloc::vec![left, bound])?)
 }
 
+/*@ verus! { @*/
+
 /// Whether two terms are values that differ: literals that are not one, or constructor terms whose
 /// heads differ or one of whose arguments differs as a value.
-pub fn are_distinct_values(terms: &Terms, left: TermId, right: TermId, depth: DepthLeft) -> Result<bool, Why> {
+pub fn are_distinct_values(terms: &Terms, left: TermId, right: TermId, depth: DepthLeft) -> Result<bool, Why> /*@ named told @*/
+/*@
+    requires
+        terms.well(),
+        terms.holds(left),
+        terms.holds(right),
+    ensures
+        told matches Ok(true) ==> lean::are_distinct(terms.sig(), terms.tm(left), terms.tm(right)),
+    decreases
+        depth.levels(),
+@*/ {
+    /*@ proof { terms.lemma_trees_tell_ids(); } @*/
     if left == right {
         return Ok(false);
     }
@@ -386,29 +400,80 @@ pub fn are_distinct_values(terms: &Terms, left: TermId, right: TermId, depth: De
                 args: right_args,
             },
         ) => {
-            let is_constructor = |symbol| {
-                matches!(
-                    terms.symbol(symbol),
-                    Some(temper_step::terms::Symbol::Constructor { .. })
-                )
-            };
-            if !is_constructor(*left_symbol) || !is_constructor(*right_symbol) {
+            if !is_constructor(terms, *left_symbol) || !is_constructor(terms, *right_symbol) {
                 return Ok(false);
             }
             if left_symbol != right_symbol {
                 return Ok(true);
             }
             let below = depth.deeper()?;
-            for (left_arg, right_arg) in left_args.iter().zip(right_args) {
-                if are_distinct_values(terms, *left_arg, *right_arg, below.child())? {
+            let mut at: usize = 0;
+            /*@
+            let ghost xs = terms.tms(left_args@);
+            let ghost ys = terms.tms(right_args@);
+            @*/
+            while at < left_args.len() && at < right_args.len()
+            /*@
+                invariant
+                    terms.well(),
+                    terms.holds(left),
+                    terms.holds(right),
+                    terms.all_held(left_args@),
+                    terms.all_held(right_args@),
+                    xs == terms.tms(left_args@),
+                    ys == terms.tms(right_args@),
+                    terms.tm(left) == Tm::App(Head::Symbol(*left_symbol), xs),
+                    terms.tm(right) == Tm::App(Head::Symbol(*left_symbol), ys),
+                    lean::is_ctor(terms.sig(), *left_symbol),
+                    below.levels() < depth.levels(),
+                    0 <= at <= left_args@.len(),
+                    at <= right_args@.len(),
+                decreases left_args@.len() - at,
+            @*/
+            {
+                /*@ proof { assert(terms.holds(left_args@[at as int])); assert(terms.holds(right_args@[at as int])); } @*/
+                if are_distinct_values(terms, left_args[at], right_args[at], below.child())? {
+                    /*@
+                    proof {
+                        lemma_distinct_at(terms.sig(), xs, ys, at as int);
+                    }
+                    @*/
                     return Ok(true);
                 }
+                at = at.saturating_add(1);
             }
             Ok(false)
         }
         _ => Ok(false),
     }
 }
+
+/// This name is a constructor.
+fn is_constructor(terms: &Terms, symbol: NameId) -> bool /*@ named is @*/
+/*@ ensures is == lean::is_ctor(terms.sig(), symbol), @*/ {
+    matches!(terms.symbol(symbol), Some(Symbol::Constructor { .. }))
+}
+
+/*@
+/// Two lists differ as values if some pair at one place does.
+proof fn lemma_distinct_at(sig: temper_step::terms::Sig, xs: Seq<Tm>, ys: Seq<Tm>, at: int)
+    requires
+        0 <= at < xs.len(),
+        at < ys.len(),
+        lean::are_distinct(sig, xs[at], ys[at]),
+    ensures
+        lean::are_distinct_list(sig, xs, ys),
+    decreases at,
+{
+    if at > 0 {
+        assert(xs.drop_first()[at - 1] == xs[at]);
+        assert(ys.drop_first()[at - 1] == ys[at]);
+        lemma_distinct_at(sig, xs.drop_first(), ys.drop_first(), at - 1);
+    }
+}
+@*/
+
+/*@ } @*/
 
 /*@ verus! { @*/
 
