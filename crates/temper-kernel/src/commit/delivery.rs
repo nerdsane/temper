@@ -26,6 +26,7 @@ use alloc::vec::Vec;
 
 use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
+use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::limits::{EFFECT_WAKE_AFTER, MESSAGE_COPY_WAIT, MESSAGE_RESEND_BOUND, message_ends_unknown_after};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
@@ -34,9 +35,9 @@ use temper_step::explore::{FollowOn, PendingRow, may_go_next};
 
 use super::{
     Carried, CommitCause, CommitKey, CommitRecord, KernelCause, LogSoFar, MessageEnded, MessageOutcome, MoveMachine,
-    MoveReply, MoveRequest, Stored, kernel_request, seam_ms, set_wake,
+    MoveReply, MoveRequest, Slot, Stored, kernel_request, seam_ms, set_wake,
 };
-use crate::claims::{ClaimFact, given_up, name_to_send_to};
+use crate::claims::{ClaimFact, name_to_send_to};
 use crate::dedup::{Settled, outcome_key};
 use crate::log::{Reader, put_bytes, put_text, read_value, write_value};
 use crate::{MachineError, Txn};
@@ -52,7 +53,10 @@ pub(super) fn leaves_work(follow_ons: &[Planned<Value>]) -> bool {
 }
 
 const fn is_work(follow_on: &Planned<Value>) -> bool {
-    matches!(follow_on, Planned::Intent { .. } | Planned::Message { .. })
+    matches!(
+        follow_on,
+        Planned::Intent { .. } | Planned::Message { .. } | Planned::GiveUp { .. }
+    )
 }
 
 /// One intent or message a commit left, with what its commit says of it, until it ends.
@@ -80,6 +84,10 @@ impl Pending {
         if let Planned::Message {
             to: Value::Id { id, .. },
             ..
+        }
+        | Planned::GiveUp {
+            to: Value::Id { id, .. },
+            ..
         } = &self.follow_on
         {
             Some(id.as_str())
@@ -89,7 +97,7 @@ impl Pending {
     }
 
     const fn is_message(&self) -> bool {
-        matches!(self.follow_on, Planned::Message { .. })
+        matches!(self.follow_on, Planned::Message { .. } | Planned::GiveUp { .. })
     }
 
     /// A move this work makes, as the identity its commit stored (S-AUTH-07).
@@ -111,17 +119,21 @@ impl Pending {
     /// A copy of this message as this actor sends it, and the record it goes to, unless it is past its bound or names no
     /// actor.
     fn copy_from(&self, from: &str, now_ms: u64) -> Result<Option<(&Value, Vec<u8>)>, MachineError> {
-        let (
-            Some(to),
+        let Some(to) = self.receiver() else {
+            return Ok(None);
+        };
+        let (record, asks) = match &self.follow_on {
             Planned::Message {
                 action,
                 input,
                 to: record,
                 ..
-            },
-        ) = (self.receiver(), &self.follow_on)
-        else {
-            return Ok(None);
+            } => {
+                let request = self.move_of(action.clone(), OpaqueId::new(String::from(to)), input);
+                (record, Asks::Move(request))
+            }
+            Planned::GiveUp { to: record, slot } => (record, Asks::GiveUp(Slot(slot.clone()))),
+            _ => return Ok(None),
         };
         if now_ms >= ms_of(&self.at)?.saturating_add(MESSAGE_RESEND_BOUND.value().0) {
             return Ok(None);
@@ -133,7 +145,7 @@ impl Pending {
             key: self.key.clone(),
             at: self.at.clone(),
             control_position: self.control_position,
-            request: self.move_of(action.clone(), OpaqueId::new(String::from(to)), input),
+            asks,
         };
         Ok(Some((record, copy.to_bytes()?)))
     }
@@ -150,8 +162,15 @@ struct Copy {
     at: Time,
     /// The control position its sender ran under, which its receiver must have reached (S-VERIFY-02).
     control_position: u64,
-    /// The move it asks of its receiver.
-    request: MoveRequest,
+    asks: Asks,
+}
+
+/// What a copy of a message asks of its receiver.
+enum Asks {
+    /// This move.
+    Move(MoveRequest),
+    /// To give up this value of a unique key, for the actor that sent it (S-COMMIT-04). It runs no action of the app's.
+    GiveUp(Slot),
 }
 
 impl Copy {
@@ -163,7 +182,16 @@ impl Copy {
         self.key.put(&mut out)?;
         write_value(&Value::Time(self.at.clone()), &mut out)?;
         write_u64(self.control_position, &mut out);
-        put_bytes(&self.request.to_bytes()?, &mut out)?;
+        match &self.asks {
+            Asks::Move(request) => {
+                out.push(b'm');
+                put_bytes(&request.to_bytes()?, &mut out)?;
+            }
+            Asks::GiveUp(slot) => {
+                out.push(b'u');
+                put_bytes(&slot.0, &mut out)?;
+            }
+        }
         Ok(out)
     }
 
@@ -186,7 +214,16 @@ impl Copy {
             .into());
         };
         let control_position = reader.number()?;
-        let request = MoveRequest::from_bytes(&reader.bytes()?)?;
+        let asks = match reader.byte()? {
+            b'm' => Asks::Move(MoveRequest::from_bytes(&reader.bytes()?)?),
+            b'u' => Asks::GiveUp(Slot(reader.bytes()?)),
+            _ => {
+                return Err(InputError::Malformed {
+                    reading: "what a copy of a message asks",
+                }
+                .into());
+            }
+        };
         reader.finished()?;
         Ok(Self {
             from,
@@ -195,7 +232,7 @@ impl Copy {
             key,
             at,
             control_position,
-            request,
+            asks,
         })
     }
 }
@@ -429,8 +466,11 @@ impl MoveMachine {
         ended: MessageEnded,
         txn: &mut impl Txn,
     ) -> Result<(), MachineError> {
-        let Planned::Message { paths, .. } = &message.follow_on else {
-            return Err(MachineError(String::from("only a message ends as a message")));
+        let no_paths = OutcomePaths::default();
+        let paths = match &message.follow_on {
+            Planned::Message { paths, .. } => paths,
+            Planned::GiveUp { .. } => &no_paths,
+            _ => return Err(MachineError(String::from("only a message ends as a message"))),
         };
         let path = match &ended {
             MessageEnded::Applied => &paths.applied,
@@ -482,21 +522,24 @@ impl MoveMachine {
                 Settled::Applied => MessageEnded::Applied,
                 Settled::Refused(reason) => MessageEnded::Refused { reason: reason.clone() },
             },
-            None => match given_up(&copy.request) {
+            None => match &copy.asks {
                 // The kernel's own message: a value given up (S-COMMIT-04), which runs no action of the app's. It frees
                 // the slot only if the hold still names the actor that gave it up, which the fold says (L-9).
-                Some(slot) => {
+                Asks::GiveUp(slot) => {
                     let how = (copy.key.clone(), CommitCause::Move(Cause::Message));
-                    let by = copy.from.clone();
-                    self.commit_claim_fact(&log, how, ClaimFact::GivenUp { slot, by }, txn)?;
+                    let fact = ClaimFact::GivenUp {
+                        slot: slot.clone(),
+                        by: copy.from.clone(),
+                    };
+                    self.commit_claim_fact(&log, how, fact, txn)?;
                     MessageEnded::Applied
                 }
-                None => {
+                Asks::Move(request) => {
                     let carried = Carried {
                         key: copy.key.clone(),
                         message_outcome: None,
                     };
-                    let asked = (&copy.request, Cause::Message, None, Some(carried));
+                    let asked = (request, Cause::Message, None, Some(carried));
                     let position = log.next_position;
                     match self.commit_journaling(position, log, asked, None, Vec::new(), txn)?.0 {
                         MoveReply::Refused { reason } => MessageEnded::Refused { reason },

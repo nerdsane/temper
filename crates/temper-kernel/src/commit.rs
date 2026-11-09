@@ -2342,7 +2342,7 @@ impl MoveMachine {
         for given in &gives_up {
             let step = u64::try_from(stored.follow_ons.len()).unwrap_or(u64::MAX);
             let key = follow_on_key(request.record.as_str(), &stored.key, position, step);
-            stored.follow_ons.push(give_up_message(given)?);
+            stored.follow_ons.push(give_up_message(given));
             stored.follow_on_keys.push(key);
         }
         let reply = Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
