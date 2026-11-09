@@ -243,6 +243,17 @@ fn admission_reads_through_the_loader(shop: &str, broken: &mut Vec<String>) {
         Ok(kernel_name) => stops_at_the_loader("an app declaring kernel_commit", &kernel_name, "DeclaresKernelName", broken),
         Err(refusal) => broken.push(format!("the app declaring kernel_commit has no marked part to write: {refusal:?}")),
     }
+    // Quint takes `all { }` in a guard, and the skin keeps it for the wrapper: the refusal says what to write instead.
+    let joined = small.replacen(
+        "pure def flip_guard(t: Row, i: NoInput, c: Ctx): bool = true",
+        "pure def flip_guard(t: Row, i: NoInput, c: Ctx): bool = all { true, true }",
+        1,
+    );
+    if joined == small {
+        broken.push("the small app has no guard to join with all { }".to_string());
+    }
+    stops_at_the_loader("a guard joined with all { }", &joined, "AllOutsideTheWrapper", broken);
+    stops_at_the_loader("a guard joined with all { }", &joined, "instead, join a guard's or a helper's conditions with `and { }`", broken);
     // Only the loader's module rule refuses this: the spec names sources and these bytes hold none.
     stops_at_the_loader("a spec that names modules with no source of them", shop, "ModuleMissing", broken);
 }
