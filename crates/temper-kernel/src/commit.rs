@@ -2885,7 +2885,20 @@ impl MoveMachine {
                 };
                 match AuthorizedRead::mint(stored, &asked.principal, at, self.door.as_ref()) {
                     Minted::Read(read) => history_page(asked, &read, &now, txn)?,
-                    Minted::Refused => HistoryReply::Refused,
+                    Minted::Refused => {
+                        let stored = log.stored(&asked.record, &asked.id);
+                        let said = stored.zip(self.door.as_ref());
+                        let said = said.map(|(stored, under)| decided_read(stored, &asked.principal, at, under));
+                        HistoryReply::Refused {
+                            told: Some(refusal::of_read(
+                                self.table.app(),
+                                &asked.record,
+                                &asked.id,
+                                &asked.principal,
+                                said.as_ref(),
+                            )),
+                        }
+                    }
                     Minted::Undecided { .. } => HistoryReply::Undecided,
                 }
             }

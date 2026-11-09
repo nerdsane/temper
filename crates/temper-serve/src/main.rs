@@ -411,6 +411,8 @@ impl Shell {
             match turn {
                 Turn::Done(answer) => return answer,
                 Turn::Ask(asking) => {
+                    // A claim that waits is asked about later, and its task says when.
+                    Node::<Hosted<PlatformMachine>>::wait_ms(asking.wait_ms);
                     let reply = self.ask(&asking.actor, &asking.body);
                     if is_of_a_move(&asking.body) {
                         tell_a_moves_end(&asking.actor, reply.as_deref());
