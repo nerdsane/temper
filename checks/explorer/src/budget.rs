@@ -119,7 +119,7 @@ impl ExploreStep for Refusals {
         }
     }
 
-    fn pending(&self, state: &u32, rows: &mut Vec<PendingRow<RefusalMove>>) {
+    fn pending(&self, _: &Instance<Self::Value>, state: &u32, rows: &mut Vec<PendingRow<RefusalMove>>) {
         if *state >= self.refused_from {
             rows.extend((0..self.rows).map(|row| PendingRow {
                 follow_on: FollowOn::Timer,
@@ -273,7 +273,7 @@ impl ExploreStep for TwoStarts {
         }
     }
 
-    fn pending(&self, state: &(u32, usize), rows: &mut Vec<PendingRow<RefusalMove>>) {
+    fn pending(&self, _: &Instance<Self::Value>, state: &(u32, usize), rows: &mut Vec<PendingRow<RefusalMove>>) {
         let count = if state.0 == LARGE_START {
             self.large_rows
         } else {
