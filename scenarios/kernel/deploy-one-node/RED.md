@@ -12,6 +12,20 @@ scenario=a_second_proposal_on_one_base_is_a_conflict seed=1 commit=4569862aece86
 scenario=a_deploy_answers_after_moves_already_sent seed=1 commit=4569862aece864459c2e0e56cf3f621744183757 assertion=transition 156: a proposal of bundle-second was not journaled: it answered Refused { reason: CouldNotRun { why: "an app's control actor is not built yet" } }
 scenario=converted_records_move_by_their_own_commits seed=1 commit=4569862aece864459c2e0e56cf3f621744183757 assertion=transition 100: a proposal of bundle-converting was not journaled: it answered Refused { reason: CouldNotRun { why: "an app's control actor is not built yet" } }
 
+The lines above can no longer count. Merging main after them added another unit's scenarios to `crates/temper-scenarios/src/main.rs`, and the ledger reads any change to that file between a red and its green as the scenario having changed. So the same nine ran again at the merged commit below, with the same files and the same bodies, and each failed on the same assertion.
+
+scenario=moves_run_under_the_hash_their_position_named seed=1 commit=bec82fa3a2810fac76a8190883696a05edef23e5 assertion=transition 72: a proposal of bundle-second was not journaled: it answered Refused { reason: CouldNotRun { why: "an app's control actor is not built yet" } }
+scenario=refused_admission_leaves_every_app_as_it_was seed=1 commit=bec82fa3a2810fac76a8190883696a05edef23e5 assertion=transition 108: a proposal of bundle-never-admitted was not journaled: it answered Refused { reason: CouldNotRun { why: "an app's control actor is not built yet" } }
+scenario=crashed_admission_ends_refused_and_unknown seed=1 commit=bec82fa3a2810fac76a8190883696a05edef23e5 assertion=transition 145: the pointer was asked for, and it answered Refused { reason: CouldNotRun { why: "an app's control actor is not built yet" } }
+scenario=the_old_hash_serves_through_admission_and_the_flip seed=1 commit=bec82fa3a2810fac76a8190883696a05edef23e5 assertion=transition 128: a proposal of bundle-second was not journaled: it answered Refused { reason: CouldNotRun { why: "an app's control actor is not built yet" } }
+scenario=a_deploy_survives_a_restart seed=1 commit=bec82fa3a2810fac76a8190883696a05edef23e5 assertion=transition 72: a proposal of bundle-second was not journaled: it answered Refused { reason: CouldNotRun { why: "an app's control actor is not built yet" } }
+scenario=a_deploy_is_one_small_move seed=1 commit=bec82fa3a2810fac76a8190883696a05edef23e5 assertion=transition 100: a proposal of bundle-second was not journaled: it answered Refused { reason: CouldNotRun { why: "an app's control actor is not built yet" } }
+scenario=a_second_proposal_on_one_base_is_a_conflict seed=1 commit=bec82fa3a2810fac76a8190883696a05edef23e5 assertion=transition 72: a proposal of bundle-second was not journaled: it answered Refused { reason: CouldNotRun { why: "an app's control actor is not built yet" } }
+scenario=a_deploy_answers_after_moves_already_sent seed=1 commit=bec82fa3a2810fac76a8190883696a05edef23e5 assertion=transition 156: a proposal of bundle-second was not journaled: it answered Refused { reason: CouldNotRun { why: "an app's control actor is not built yet" } }
+scenario=converted_records_move_by_their_own_commits seed=1 commit=bec82fa3a2810fac76a8190883696a05edef23e5 assertion=transition 100: a proposal of bundle-converting was not journaled: it answered Refused { reason: CouldNotRun { why: "an app's control actor is not built yet" } }
+
+These lines hold only while `main.rs` stays as it is at that commit up to the first green commit. So the builder commits green on top of this commit before merging main, or takes a new red if a merge reaches that file first.
+
 These say less than each scenario holds. The body refuses everything, so eight of the nine stop at their first proposal, and the ninth at its first read of the pointer after a crash. No assertion past those has run, so a builder may find a script wrong and can say so.
 
 ## What the scenarios need of the machine
