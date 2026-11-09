@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::{Future, poll_fn};
 use std::io;
+use std::net::TcpListener;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -15,19 +16,23 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 use temperd_execution::actor::Actor;
-use temperd_execution::{Config, Message, Outcome, RefuseReason};
+use temperd_execution::Config;
+use temperd_messaging::SendError;
+use temperd_messaging::retry::send_with_budget;
 use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{Now, Process};
 use temperd_s3::{Bucket, PlainSettings};
 use temperd_storage::names::list_prefix;
 use tokio::runtime::{Builder, Runtime as Tokio};
 
-use crate::{Event, Options, Runtime, Threads, spawn};
+use crate::{Event, MessagingOptions, Options, Runtime, Threads, Tls, spawn};
 
 /// How long one ask waits, its goes again included. A taken-over actor's lease has to run out first.
 const ASK_WITHIN_MS: u64 = 60_000;
-/// How long a refused ask waits before it goes again.
-const ASK_AGAIN_MS: u64 = 200;
+/// How long past that an ask's caller waits to hear so, for the core to end what is out.
+const HEAR_ITS_END_MS: u64 = 5_000;
+/// How long a thread that holds a wait's steps waits before it looks again.
+const TURN_AGAIN_MS: u64 = 200;
 
 /// How many actors a node remembers seeing a file of, so a warm request pays for no listing. Past this it forgets them
 /// all, and each costs one listing more.
@@ -44,6 +49,19 @@ pub struct NodeSettings {
     pub bucket_keys: PlainSettings,
     /// How often this node, if it is the elected scanner, lists what is due.
     pub scan_ms: u64,
+    /// How it takes part in Messaging, which carries what an actor's handler sends, to whichever node holds its receiver.
+    pub messaging: NodeMessaging,
+}
+
+/// How a node reaches the others and they it: over mutual TLS, under its operator's own authority.
+#[derive(Clone, Debug)]
+pub struct NodeMessaging {
+    /// Where it takes their calls, which its lease tells them. A port alone is that port on loopback.
+    pub listen: String,
+    /// The PEM files that prove it: the operator's authority, the only one it trusts, and its own certificate and key.
+    pub authority: Vec<u8>,
+    pub certificate: Vec<u8>,
+    pub key: Vec<u8>,
 }
 
 /// How an ask ended.
@@ -86,10 +104,7 @@ impl<T: Clone> Latest<T> {
 }
 
 /// What came of one send.
-enum Heard {
-    Ended(Outcome),
-    Refused(RefuseReason),
-}
+type Heard = Result<Vec<u8>, SendError>;
 
 type Waiting = Arc<Mutex<BTreeMap<u64, Sender<Heard>>>>;
 
@@ -161,16 +176,16 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
                     let _ = tell.send(Told::Commit(Confirmed { actor, epoch }));
                 }
             }
-            Event::Reply { message, outcome } => {
-                if let Some(asker) = held(waiting).remove(&message) {
-                    let _ = asker.send(Heard::Ended(outcome));
+            Event::Finished { call, result } => {
+                if let Some(asker) = held(waiting).remove(&call) {
+                    let _ = asker.send(result);
                 }
             }
-            Event::Refuse { message, reason } => {
-                if let Some(asker) = held(waiting).remove(&message) {
-                    let _ = asker.send(Heard::Refused(reason));
-                }
-            }
+            Event::DeliveryEnded {
+                from,
+                message,
+                result: Err(why),
+            } => eprintln!("node: message {message} from {from} ended: {why:?}"),
             Event::Stopped(reason) => {
                 eprintln!("node: stopped: {reason}");
                 std::process::exit(1);
@@ -185,10 +200,19 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
             } => eprintln!("node: the start of {actor} failed: {why}"),
             Event::StartEnded { .. }
             | Event::HandedOff(_)
+            | Event::Reply { .. }
+            | Event::Refuse { .. }
             | Event::Deliver { .. }
-            | Event::Finished { .. }
             | Event::DeliveryEnded { .. } => {}
         }
+    }
+}
+
+/// Messaging's port, as its operator named it. A port alone is on loopback.
+fn bound(listen: &str) -> io::Result<TcpListener> {
+    match listen.strip_prefix(':') {
+        Some(port) => TcpListener::bind(format!("127.0.0.1:{port}")),
+        None => TcpListener::bind(listen),
     }
 }
 
@@ -214,12 +238,13 @@ impl<A: Actor> Node<A> {
         say_open_files();
         let mut execution = Config::of_a_node();
         execution.timers.scan_ms = settings.scan_ms;
+        let listener = bound(&settings.messaging.listen)?;
         let options = Options {
             process: Process {
                 node: settings.node,
                 boot: Now::sample().wall_ms,
             },
-            address: format!("node-{}", settings.node),
+            address: listener.local_addr()?.to_string(),
             root: settings.root,
             execution,
             storage: temperd_storage::Config::default(),
@@ -232,7 +257,16 @@ impl<A: Actor> Node<A> {
             Some(&settings.bucket_endpoint),
         );
         let given = Arc::new(given);
-        let mut runtime = Runtime::start_with(options, bucket.clone(), given.clone())?;
+        let messaging = MessagingOptions::new(
+            listener,
+            Tls {
+                authority: settings.messaging.authority,
+                certificate: settings.messaging.certificate,
+                key: settings.messaging.key,
+            },
+        );
+        let mut runtime =
+            Runtime::start_with_given_and_messaging(options, bucket.clone(), given.clone(), messaging)?;
         let events = runtime
             .take_events()
             .ok_or_else(|| io::Error::other("a new node's events were taken"))?;
@@ -306,51 +340,37 @@ impl<A: Actor> Node<A> {
         Ok(())
     }
 
-    /// Sends this to this actor, and goes on sending it while it is refused, until it ends or its
-    /// time is up.
+    /// Sends this to this actor, wherever it is, and the core goes on sending it while what stops it can clear up,
+    /// until it ends or its time is up.
     pub fn ask(&self, actor: &str, body: &[u8]) -> Asked {
-        let until = Now::sample().mono_ms.saturating_add(ASK_WITHIN_MS);
-        loop {
-            let left = until.saturating_sub(Now::sample().mono_ms);
-            match self.send_once(actor, body, left) {
-                Ok(Heard::Ended(Outcome::Ok(reply))) => return Asked::Replied(reply),
-                Ok(Heard::Ended(Outcome::HandlerError(why))) => {
-                    eprintln!("node: a handler of {actor} failed: {why}");
-                    return Asked::HandlerFailed;
-                }
-                Ok(Heard::Ended(Outcome::Unknown(why))) => {
-                    eprintln!("node: the end of an ask of {actor} is unknown: {why}");
-                    return Asked::MayHaveRun;
-                }
-                Ok(Heard::Refused(reason)) => {
-                    if Now::sample().mono_ms >= until {
-                        eprintln!("node: an ask of {actor} was still refused: {reason:?}");
-                        return Asked::NeverRan;
-                    }
-                    Self::wait_ms(ASK_AGAIN_MS);
-                }
-                Err(()) => return Asked::MayHaveRun,
-            }
-        }
-    }
-
-    /// One send, and how it ended, or nothing if no end came in this long.
-    fn send_once(&self, actor: &str, body: &[u8], within_ms: u64) -> Result<Heard, ()> {
-        let id = self.0.next.fetch_add(1, Ordering::Relaxed);
+        let call = self.0.next.fetch_add(1, Ordering::Relaxed);
         let (asker, ended) = mpsc::channel();
-        held(&self.0.waiting).insert(id, asker);
-        held(&self.0.runtime).send(Message {
-            id,
-            actor: actor.to_owned(),
-            body: body.to_vec(),
-            limit_ms: None,
-            may_wait_for_room: true,
-        });
-        match ended.recv_timeout(Duration::from_millis(within_ms)) {
-            Ok(heard) => Ok(heard),
+        held(&self.0.waiting).insert(call, asker);
+        held(&self.0.runtime).call(send_with_budget(
+            call,
+            actor,
+            body.to_vec(),
+            None,
+            ASK_WITHIN_MS,
+        ));
+        let within = ASK_WITHIN_MS.saturating_add(HEAR_ITS_END_MS);
+        match ended.recv_timeout(Duration::from_millis(within)) {
+            Ok(Ok(reply)) => Asked::Replied(reply),
+            Ok(Err(SendError::Handler(why))) => {
+                eprintln!("node: a handler of {actor} failed: {why}");
+                Asked::HandlerFailed
+            }
+            Ok(Err(SendError::NeverRan(why))) => {
+                eprintln!("node: an ask of {actor} never ran: {why:?}");
+                Asked::NeverRan
+            }
+            Ok(Err(SendError::Unknown(why))) => {
+                eprintln!("node: the end of an ask of {actor} is unknown: {why}");
+                Asked::MayHaveRun
+            }
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
-                held(&self.0.waiting).remove(&id);
-                Err(())
+                held(&self.0.waiting).remove(&call);
+                Asked::MayHaveRun
             }
         }
     }
@@ -426,6 +446,6 @@ pub fn run_here<T>(mut work: Pin<Box<dyn Future<Output = T> + Send>>) -> T {
         if let Poll::Ready(done) = work.as_mut().poll(&mut turn) {
             return done;
         }
-        std::thread::sleep(Duration::from_millis(ASK_AGAIN_MS));
+        std::thread::sleep(Duration::from_millis(TURN_AGAIN_MS));
     }
 }

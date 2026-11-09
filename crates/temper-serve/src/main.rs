@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! temper-serve --node <number> --listen <address> --bucket-endpoint <url> --bucket <name> --bucket-keys <file> --data <directory>
-//!     --root-key <file> --platform-issuer <file> [--app <app's key prefix> <bundle's hash> <verdicts directory>]...
+//!     --root-key <file> --platform-issuer <file> --messaging <address> --node-authority <file> --node-certificate <file>
+//!     --node-key <file> [--app <app's key prefix> <bundle's hash> <verdicts directory>]...
 //! ```
 //!
 //! It decides nothing: [`temper_api`] says what a request asks, the node's actors say what comes of it, and a verdict
@@ -38,7 +39,7 @@ use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport};
-use temperd_runtime::node::{Asked, Confirmed, Latest, Node, NodeSettings};
+use temperd_runtime::node::{Asked, Confirmed, Latest, Node, NodeMessaging, NodeSettings};
 use temperd_s3::PlainSettings;
 
 /// A region's name, which a bucket that is not a cloud's takes as given.
@@ -111,6 +112,10 @@ struct Settings {
     data: String,
     root_key: String,
     platform_issuer: String,
+    messaging: String,
+    node_authority: String,
+    node_certificate: String,
+    node_key: String,
     apps: Vec<NamedApp>,
     overdue_fires: Vec<StatedFires>,
 }
@@ -129,6 +134,10 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
             "--data" => settings.data = next("--data takes a directory")?,
             "--root-key" => settings.root_key = next("--root-key takes a file")?,
             "--platform-issuer" => settings.platform_issuer = next("--platform-issuer takes a file")?,
+            "--messaging" => settings.messaging = next("--messaging takes an address")?,
+            "--node-authority" => settings.node_authority = next("--node-authority takes a file")?,
+            "--node-certificate" => settings.node_certificate = next("--node-certificate takes a file")?,
+            "--node-key" => settings.node_key = next("--node-key takes a file")?,
             "--app" => settings.apps.push(NamedApp {
                 prefix: next("--app takes the app's key prefix")?,
                 bundle: next("--app takes a bundle's hash")?,
@@ -153,6 +162,10 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
         &settings.data,
         &settings.root_key,
         &settings.platform_issuer,
+        &settings.messaging,
+        &settings.node_authority,
+        &settings.node_certificate,
+        &settings.node_key,
     ];
     if told.iter().any(|setting| setting.is_empty()) {
         return Err(WillNotServe::Usage(
@@ -504,6 +517,12 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         .map_err(|_| WillNotServe::Usage("--node takes a number"))?;
     let bucket_keys = bucket_keys_of(&read("the bucket's keys", &settings.bucket_keys)?)?;
     let issuer = configured_issuer_of(&read("the platform issuer", &settings.platform_issuer)?)?;
+    let messaging = NodeMessaging {
+        listen: settings.messaging.clone(),
+        authority: read("the node's authority", &settings.node_authority)?.into_bytes(),
+        certificate: read("the node's certificate", &settings.node_certificate)?.into_bytes(),
+        key: read("the node's key", &settings.node_key)?.into_bytes(),
+    };
     let mut api = Api::new(KeyMaterial::from_bytes(seed));
     let (bundles, followed) = bundles_of(&settings.apps, &settings.overdue_fires, &mut api)?;
     let node = Node::start(
@@ -514,6 +533,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             bucket_name: settings.bucket.clone(),
             bucket_keys,
             scan_ms: WAKE_SCAN_EVERY.value().0,
+            messaging,
         },
         bundles,
     )
