@@ -37,7 +37,7 @@ pub use temper_ir::values::{Int, Name, OpaqueId, Value};
 
 pub use crate::commit::PlatformPosition as LogPosition;
 use crate::commit::{CommitKey, CommitRecord, MoveRequest, WrittenRecord, append_platform_move, commit_time_after};
-use crate::keys::{KeyId, TenantKey};
+use crate::keys::{KeyId, TenantKey, VaultKey};
 use crate::log::{LOG_PREFIX, Reader, put_count, put_text, read_value, write_value};
 use crate::outside::OutsideChange;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
@@ -526,7 +526,8 @@ struct Facts {
     last_time: Option<Time>,
     /// The last of each fact its commits wrote.
     records: BTreeMap<(Name, OpaqueId), Fields>,
-    vault: BTreeSet<Name>,
+    /// The vault's keys sealed here, each whole, so a name in one app or for one user says nothing of another's.
+    vault: BTreeSet<VaultKey>,
     /// The keys each app's create move made, by the app's id.
     app_keys: BTreeMap<OpaqueId, Vec<KeyId>>,
     /// The commit each key made, which is what an earlier delivery of a request finds.
@@ -551,8 +552,8 @@ impl Facts {
             facts.gone |= action == PlatformAction::DeleteTenant;
             let mut made = Vec::new();
             for journaled in commit.outside_changes()? {
-                if let OutsideChange::VaultSealed { handle } = journaled.change() {
-                    facts.vault.insert(handle.clone());
+                if let OutsideChange::VaultSealed { key } = journaled.change() {
+                    facts.vault.insert(key.clone());
                 }
                 if let OutsideChange::KeyMade { key } = journaled.change() {
                     made.push(key.clone());
@@ -985,23 +986,40 @@ impl Asked<'_> {
         Ok(Decided::Found(fields.clone()))
     }
 
-    fn a_handle(value: &Value) -> Result<Name, PlatformRefusal> {
-        Name::parse(some_text(value)?).map_err(|_| bad_input("a vault's handle is a declared name"))
+    /// The vault key a move names, with the input's handle: a handle in a live app, scoped to one user of it if
+    /// the input names one (S-DOOR-03). Its scope comes from the data key the app's create move made from the
+    /// app's own handle, so the id in the input finds that key and never becomes a scope.
+    fn vault_key(&self) -> Result<(VaultKey, &Value), PlatformRefusal> {
+        let (app, user, handle) = match taken(self.request, [field::APP, field::USER, field::HANDLE]) {
+            Ok([app, user, handle]) => (app, Some(a_user(user)?), handle),
+            Err(_) => {
+                let [app, handle] = taken(self.request, [field::APP, field::HANDLE])?;
+                (app, None, handle)
+            }
+        };
+        let name = Name::parse(some_text(handle)?).map_err(|_| bad_input("a vault's handle is a declared name"))?;
+        let (id, _) = self.live_app(app)?;
+        let mut made = self.facts.app_keys.get(&id).into_iter().flatten();
+        let key = made.find_map(|data_key| match user {
+            Some(user) => VaultKey::of_user(data_key, user.clone(), name.clone()),
+            None => VaultKey::of_app(data_key, name.clone()),
+        });
+        Ok((key.ok_or(PlatformRefusal::NoSuch)?, handle))
     }
 
     fn record_vault_entry(&self) -> Result<Decided, PlatformRefusal> {
-        let [handle] = taken(self.request, [field::HANDLE])?;
-        let handle = Self::a_handle(handle)?;
-        Ok(Decided::moved(vec![journaled(&OutsideChange::VaultSealed { handle })?]))
+        let (key, _) = self.vault_key()?;
+        Ok(Decided::moved(vec![journaled(&OutsideChange::VaultSealed { key })?]))
     }
 
+    /// It finds only what was sealed under this very key, with no fallback to another app's or another user's, or
+    /// from a user's to the app's.
     fn read_vault_entry(&self) -> Result<Decided, PlatformRefusal> {
-        let [value] = taken(self.request, [field::HANDLE])?;
-        let handle = Self::a_handle(value)?;
-        if !self.facts.vault.contains(&handle) {
+        let (key, handle) = self.vault_key()?;
+        if !self.facts.vault.contains(&key) {
             return Err(PlatformRefusal::NoSuch);
         }
-        Ok(Decided::Found(fields_of([(field::HANDLE, value.clone())])?))
+        Ok(Decided::Found(fields_of([(field::HANDLE, handle.clone())])?))
     }
 
     /// Draws an app's id, before its first bundle, for the person behind this caller, who no input can name.
@@ -1016,13 +1034,13 @@ impl Asked<'_> {
         let tenant = self.tenant_handle()?;
         let drawn = drawn_bits(fact::APP, &self.log.name(), self.facts.next_position, self.epoch);
         let app = AppId::new(drawn);
+        let key = KeyId::of_app(&mint_drawn_app(tenant, app));
         let fields = fields_of([
             (field::APP, app_value(app)),
             (field::READABLE_NAME, readable.clone()),
             (field::INSTALLING_OWNER, owner),
             (field::IMPORTED_BY, Value::List(Vec::new())),
         ])?;
-        let key = KeyId::of_app(&mint_drawn_app(tenant, app));
         let writes = vec![
             written(fact::APP, OpaqueId::new(app.as_value_text()), fields)?,
             journaled(&OutsideChange::KeyMade { key })?,

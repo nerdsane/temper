@@ -29,6 +29,8 @@ mod sim_trace_check;
 #[path = "../../../scenarios/tenant/platform-logs-and-apps/mod.rs"]
 mod tenant_platform_logs_and_apps;
 mod trace_check;
+#[path = "../../../scenarios/verify/one-meaning-cross-checks/mod.rs"]
+mod verify_one_meaning;
 mod workload;
 
 /// A scenario's ending: its trace hash, and what failed if something did.
@@ -64,6 +66,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(policy_policy_engine::SCENARIOS)
         .chain(kernel_app_input::SCENARIOS)
         .chain(kernel_commit_core::SCENARIOS)
+        .chain(verify_one_meaning::SCENARIOS)
         .chain(kernel_confirmed_outcomes::SCENARIOS)
         .chain(kernel_idempotent_retries::SCENARIOS)
         .chain(kernel_timers::SCENARIOS)
