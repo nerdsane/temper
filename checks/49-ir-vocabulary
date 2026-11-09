@@ -3,8 +3,10 @@
 # and no catch-all in any code that reads them, and each action's input is a closed schema: the real
 # loader and the real request check refuse every fixture they must, each for its typed reason. The real
 # step reads every effect on the records before the move, on the worked example's loss message too, and
-# changes a field only through a declared effect; a fixture statechart runs as its written rules say; and
-# the real actor machine refuses an undeclared key.
+# changes a field only through a declared effect, on a child too; a fixture statechart runs as its written
+# rules say; every mark and each key's source comes through the skin as it was written; the real actor machine
+# refuses an undeclared key and hands in what each key the kernel gives must hold; and an integer past any
+# machine word stays whole through the step, the store encoding and a commit row.
 # covers = ["S-IR-04", "S-IR-06"]
 # route = "structure"
 set -euo pipefail
