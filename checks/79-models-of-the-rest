@@ -10,7 +10,9 @@
 #
 # Each tie checks/models-of-the-rest/walks.txt names then walks its model against the real code, so a guard changed on either side
 # fails: models/board-tie walks the board model against the real control actor, and each row there names another. A tie compiles
-# its model's own source beside the crates it walks, and each rule a row says it walks must be a rule of that model.
+# its model's own source beside the crates it walks, and each rule a row says it walks must be a rule of that model. The tie is
+# handed those rules, takes each out of the model in turn, and must find the model and the code apart without it, so a rule
+# named there is one the walk really holds the code to.
 # `docs/MODELS.md` says what each one reaches and what's next.
 #
 # checks/models-of-the-rest/ties.txt names which scenario holds the program to which rule, and a name there that no longer
@@ -163,7 +165,7 @@ def judge_walks(copy, target, tie_target, known):
         if built.returncode != 0:
             stop(2, f"{tie} does not build:\n{built.stderr}")
         try:
-            out = subprocess.run([Path(tie_target) / "debug" / package, "walk"], capture_output=True, text=True, timeout=LIMIT_SECONDS)
+            out = subprocess.run([Path(tie_target) / "debug" / package, "walk", *rules], capture_output=True, text=True, timeout=LIMIT_SECONDS)
         except subprocess.TimeoutExpired:
             stop(2, f"{tie} stopped at {LIMIT_SECONDS} s: no result")
         print(out.stdout.strip(), flush=True)
