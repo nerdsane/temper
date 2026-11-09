@@ -87,6 +87,8 @@ const LOST_SYNCS_LEASES: u64 = 2;
 const CLAIM_STEPS: usize = 40;
 /// How many leases pass once the faults have ended, so that every lease left behind has run out.
 const QUIET_LEASES: u64 = 2;
+/// How many times a quiet looks for a node to bring back, and lets those leases pass after.
+const QUIET_ROUNDS: usize = 3;
 /// How many small moves a creeping clock takes, a third of a lease each with a renewal between. Then it
 /// reads other nodes' leases as lapsed, and it has kept its own.
 const CREEPS: u64 = 4;
@@ -1235,13 +1237,20 @@ impl<M: MakesMachine> Sim<M> {
                 self.take(Step::Resume(node), scenario)?;
             }
         }
-        // A node that stopped is replaced, and then it is down like any other.
-        for _ in 0..2 {
-            for step in self.revive_steps() {
-                self.take(step, scenario)?;
+        // A node that stopped is replaced, and then it is down like any other. One with a request still out counts
+        // as stopped only once that lands, which may be only now a cut has healed, so look again after time passes.
+        for _ in 0..QUIET_ROUNDS {
+            for _ in 0..2 {
+                for step in self.revive_steps() {
+                    self.take(step, scenario)?;
+                }
+            }
+            self.pass(QUIET_LEASES * self.lease_ms(), &nodes, scenario)?;
+            if self.revive_steps().is_empty() {
+                break;
             }
         }
-        self.pass(QUIET_LEASES * self.lease_ms(), &nodes, scenario)
+        Ok(())
     }
 
     /// No more faults are drawn, for a last look at what a run left by the schedule's own moves. Unlike
