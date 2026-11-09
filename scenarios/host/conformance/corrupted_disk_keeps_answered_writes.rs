@@ -80,7 +80,10 @@ fn at_random(seed: u64) -> (Vec<String>, Result<bool, String>) {
         let (sim, failure) = run_seed::<Sample>(s, options, &mut Load(Writes::new()));
         hashes.push(sim.trace_hash());
         if let Some(failure) = failure {
-            let said = format!("seed {s} at random, transition {}: {}", failure.transition, failure.message);
+            let said = format!(
+                "seed {s} at random, transition {}: {}",
+                failure.transition, failure.message
+            );
             return (hashes, Err(said));
         }
         if sim.landed().contains_key(&FaultKind::DiskCorrupted) {
