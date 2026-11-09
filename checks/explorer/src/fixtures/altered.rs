@@ -187,4 +187,8 @@ impl<F: ExploreStep> ExploreStep for Altered<F> {
     fn rename_move(&self, one_move: &F::Move, renaming: &Renaming) -> F::Move {
         self.fixture.rename_move(one_move, renaming)
     }
+
+    fn action_runs_in(&self, action: usize, instance: &Instance<F::Value>) -> bool {
+        self.fixture.action_runs_in(action, instance)
+    }
 }

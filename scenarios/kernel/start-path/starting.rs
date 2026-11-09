@@ -318,8 +318,10 @@ pub struct Heard {
     pub unloaded: BTreeSet<String>,
     /// How many restores have ended.
     pub restores: u64,
-    /// The seed's workload.
+    /// The asks of the seed's workload still to come, each of which the seed makes something of.
     pub work: Vec<Request>,
+    /// How many of them it has drawn.
+    drawn: u64,
     holds_ready: bool,
     /// What callers have sent.
     callers: BTreeSet<Vec<u8>>,
@@ -362,6 +364,23 @@ impl Heard {
     pub fn sends(&mut self, request: Request) {
         self.callers.insert(request.body.clone());
         self.work.push(request);
+    }
+
+    /// What the seed makes of one ask of the workload: the ask itself, a read of its actor, or on an order of the
+    /// same app that nothing has asked for yet, a first move, a read, or a first move the step refuses.
+    fn draw(&mut self, asked: Request, rng: &mut Schedule) -> Request {
+        self.drawn += 1;
+        let fresh = format!("{}-drawn-{}", asked.actor, self.drawn);
+        let key = format!("drawn-{}", self.drawn);
+        let (actor, body) = match rng.choose(6) {
+            0 => (asked.actor.clone(), read_of(&asked.actor)),
+            1 => (fresh.clone(), move_of("Open", &fresh, &key)),
+            2 => (fresh.clone(), read_of(&fresh)),
+            3 => (fresh.clone(), move_of("Picky", &fresh, &key)),
+            _ => (asked.actor, asked.body),
+        };
+        self.callers.insert(body.clone());
+        Request { actor, body }
     }
 
     /// A read of an actor that answered before its nodes died gets that or later, or a typed failure.
@@ -435,8 +454,12 @@ impl Heard {
 }
 
 impl Scenario for Heard {
-    fn next_request(&mut self, _: &mut Schedule) -> Option<Request> {
-        self.work.pop()
+    fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
+        if self.work.is_empty() {
+            return None;
+        }
+        let asked = self.work.swap_remove(rng.choose(self.work.len()));
+        Some(self.draw(asked, rng))
     }
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         match event {
@@ -490,6 +513,16 @@ impl Scenario for Heard {
             }
         }
         Ok(())
+    }
+}
+
+/// How a call ended, as its caller hears it, with no body in it.
+pub fn how_it_ended(ended: Option<&Event>) -> String {
+    match ended {
+        Some(Event::Answered { reply, .. }) => format!("answered with {} bytes", reply.len()),
+        Some(Event::NotAnswered { node, told, .. }) => format!("told on node {node} {told:?}"),
+        Some(other) => format!("{other:?}"),
+        None => "with no end yet".to_owned(),
     }
 }
 
@@ -698,6 +731,16 @@ impl<M: MakesMachine> Run<M> {
             Some(event) => Ok(event),
             None => self.fail(format!("{actor} was asked through the door and said nothing")),
         }
+    }
+
+    /// A call through this node's door, and what has been heard of it once what it set going has settled, with no time
+    /// passing: nothing, if its listing is still out.
+    pub fn door_of(&mut self, from: u64, actor: &str, body: &[u8]) -> Result<Option<Event>, Failure> {
+        self.heard.callers.insert(body.to_vec());
+        self.heard.ended.remove(body);
+        self.sim.call(from, actor, body, &mut self.heard)?;
+        self.sim.drive(&mut self.heard, |_| true, |_| false)?;
+        Ok(self.heard_of(body))
     }
 
     /// Nothing of this actor came of being asked: no owner, no file, no claim and no handler.
