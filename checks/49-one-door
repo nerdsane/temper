@@ -53,7 +53,7 @@ refused_for() {
 refused_for authorized_by_hand E0451
 refused_for authorized_move_by_hand E0451
 refused_for a_step_alone_writes_nothing E0308
-refused_for a_value_copied E0599
+refused_for a_value_copied E0308
 rustc --edition 2024 --cap-lints allow -o "$built/fixtures" -L "dependency=$debug/deps" \
     --extern "temper_ir=$debug/libtemper_ir.rlib" \
     --extern "temper_step=$debug/libtemper_step.rlib" \
