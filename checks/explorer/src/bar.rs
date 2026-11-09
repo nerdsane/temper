@@ -449,6 +449,7 @@ pub fn phases(shape: &str, rule: &str, renaming: bool) -> Result<(), String> {
     match parts[0] {
         "registry" => phases_of(Registry, &counts, rule, shortcut),
         "seats" => phases_of(Seats, &counts, rule, shortcut),
+        "calls" => phases_of(Calls { journal_only: true }, &counts, rule, shortcut),
         "shop" => phases_of(on_step(Shop), &counts, rule, shortcut),
         "carried" => phases_of(on_step(Carried), &counts, rule, shortcut),
         "heard" => phases_of(on_step(Heard), &counts, rule, shortcut),

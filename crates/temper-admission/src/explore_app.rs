@@ -60,8 +60,9 @@ use temper_step::rule_checks::Reads;
 
 /// How many readings of a rule a search keeps before it starts again. It only costs time to forget one.
 const RULE_READS_KEPT: usize = 1 << 16;
-/// How many states read from their bytes a search keeps before it starts again. It only costs time to forget one.
-const STATES_KEPT: usize = 1 << 14;
+/// How many outcomes of the step each shard keeps before it starts again. It only costs time to forget one.
+const RUNS_KEPT: usize = 1 << 14;
+const RUN_SHARDS: usize = 16;
 /// Who every move a search tries runs as.
 const SEARCH_PRINCIPAL: &str = "the_explorer";
 /// What a text input tries besides the texts that guards and rules compare it with.
@@ -83,6 +84,15 @@ fn slot_of(id: &str) -> Option<usize> {
 fn child_parts(id: &str) -> Option<(&str, &str)> {
     let (length, rest) = id.split_once(':')?;
     rest.split_at_checked(length.parse().ok()?)
+}
+
+/// The text of the id at the top of an entity group.
+fn top_id(id: &str) -> &str {
+    let mut top = id;
+    while let Some((parent, _)) = child_parts(top) {
+        top = parent;
+    }
+    top
 }
 
 /// The id at the top of an entity group, which names its actor.
@@ -333,8 +343,69 @@ pub struct AnswerRow {
     pub may_end_here: bool,
 }
 
-/// One type's records, each row's fields shared until a move writes them.
-type Rows = BTreeMap<OpaqueId, Arc<BTreeMap<Name, Value>>>;
+/// One record's fields with the bytes they write as, worked out once, for the many states that hold one row. A search
+/// sees few rows in very many states, so a state is little more than which rows it holds.
+#[derive(PartialEq, Eq)]
+struct Row {
+    fields: BTreeMap<Name, Value>,
+    bytes: Vec<u8>,
+    /// Whether a renaming can change what it says, by its holding an id.
+    names_a_record: bool,
+}
+
+impl Row {
+    fn of(fields: BTreeMap<Name, Value>) -> Arc<Self> {
+        let mut bytes = Vec::new();
+        put_fields(&fields, &mut bytes);
+        let names_a_record = fields
+            .values()
+            .any(|value| names_a_record(value, DepthLeft::of(RECURSION)));
+        Arc::new(Self {
+            fields,
+            bytes,
+            names_a_record,
+        })
+    }
+}
+
+/// What a row prints is what it holds, as what is worked out from that says nothing more.
+impl Debug for Row {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.fields.fmt(f)
+    }
+}
+
+/// Whether this holds an id a renaming would send elsewhere. A value too deep to read is treated as if it did, so that
+/// it takes the way that looks at it.
+fn names_a_record(value: &Value, depth: DepthLeft) -> bool {
+    let Ok(below) = depth.deeper() else {
+        return true;
+    };
+    match value {
+        Value::Id { .. } => true,
+        Value::Record(fields) => fields.values().any(|field| names_a_record(field, below.child())),
+        Value::List(items) => items.iter().any(|item| names_a_record(item, below.child())),
+        Value::Set(items) => items.items().iter().any(|item| names_a_record(item, below.child())),
+        Value::Map(entries) => entries
+            .iter()
+            .any(|(key, item)| names_a_record(key, below.child()) || names_a_record(item, below.child())),
+        Value::Sum { payload, .. } => payload
+            .as_ref()
+            .is_some_and(|payload| names_a_record(payload, below.child())),
+        Value::Bool(_)
+        | Value::Int(_)
+        | Value::Text(_)
+        | Value::Time(_)
+        | Value::Milliseconds(_)
+        | Value::Blob(_)
+        | Value::ForeignId { .. }
+        | Value::User(_)
+        | Value::Principal(_) => false,
+    }
+}
+
+/// One type's records, each row shared with every other state that holds it.
+type Rows = BTreeMap<OpaqueId, Arc<Row>>;
 
 /// Every actor's records and all that their commits left pending.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -353,7 +424,7 @@ pub struct AppState {
 impl AppState {
     /// One record's fields, its stamps among them, if it is there.
     pub fn record(&self, record: &Name, id: &OpaqueId) -> Option<&BTreeMap<Name, Value>> {
-        self.records.get(record)?.get(id).map(Arc::as_ref)
+        self.records.get(record)?.get(id).map(|row| &row.fields)
     }
 
     /// The rows waiting on each lane, oldest first.
@@ -786,8 +857,8 @@ pub struct AppOnTheStep {
     read_rules: Mutex<BTreeMap<(usize, Vec<u8>), RuleAt>>,
     /// What the instance a search is on offers of each action.
     offered: Mutex<Option<Arc<Offered>>>,
-    /// States read from their bytes that a search will read again: it reads a level for its rule and then to go on.
-    read_states: Mutex<BTreeMap<Vec<u8>, AppState>>,
+    /// What each move came to, by what the step reads of it (`run_step`), in shards so that workers rarely wait.
+    runs: Vec<Mutex<BTreeMap<Vec<u8>, Ran>>>,
     table: TransitionTable,
     facts: AppFacts<Pick>,
     principal: Principal,
@@ -795,11 +866,36 @@ pub struct AppOnTheStep {
 }
 
 /// What one try of the one step came to.
+#[derive(Clone)]
 enum Ran {
-    Applied(Moved),
+    Applied(Arc<Applied>),
     Refused,
     /// A generated rule check refused it, for this rule, by its place among the app's.
     BrokeRule(u64),
+}
+
+/// What a move the step applied leaves: each row it wrote, and its follow-ons.
+struct Applied {
+    written: Vec<(Name, OpaqueId, Arc<Row>)>,
+    follow_ons: Vec<Planned<Value>>,
+}
+
+impl Applied {
+    fn of(moved: &Moved) -> Self {
+        let mut written = Vec::new();
+        for (of_type, id) in moved.written() {
+            let Value::Id { id, .. } = id else {
+                continue;
+            };
+            if let Some(fields) = moved.next_records().record(of_type, id) {
+                written.push((of_type.clone(), id.clone(), Row::of(fields)));
+            }
+        }
+        Self {
+            written,
+            follow_ons: moved.follow_ons().to_vec(),
+        }
+    }
 }
 
 /// What one instance offers of each action, in the app's order.
@@ -830,7 +926,7 @@ impl AppOnTheStep {
         Self {
             read_rules: Mutex::new(BTreeMap::new()),
             offered: Mutex::new(None),
-            read_states: Mutex::new(BTreeMap::new()),
+            runs: (0..RUN_SHARDS).map(|_| Mutex::new(BTreeMap::new())).collect(),
             table: TransitionTable::new(app),
             facts,
             principal,
@@ -871,7 +967,7 @@ impl AppOnTheStep {
             }
             for (id, fields) in rows {
                 if group_id(id) == actor.id {
-                    records = records.with_stored(record, id, fields.as_ref().clone());
+                    records = records.with_stored(record, id, fields.fields.clone());
                 }
             }
         }
@@ -883,7 +979,11 @@ impl AppOnTheStep {
     /// starts from. It says yes only of what `step` refuses, and `step` goes on deciding all the rest, and every refusal
     /// is one to a search. So this costs a search no answer, and `checks/explorer` holds it to the step on every move.
     fn source_refuses(&self, state: &AppState, action: &Action, record: &OpaqueId) -> bool {
-        let found = state.records.get(&action.record).and_then(|rows| rows.get(record));
+        let found = state
+            .records
+            .get(&action.record)
+            .and_then(|rows| rows.get(record))
+            .map(|row| &row.fields);
         let Some(declared) = self.app().record(&action.record) else {
             return false;
         };
@@ -938,6 +1038,9 @@ impl AppOnTheStep {
         self.run_step(state, action, record, input, cause)
     }
 
+    /// What the step says of this move. The step reads the move and the records of its own actor and nothing else, and
+    /// every move has one time and one principal, so what it said of them once it says each time, in whatever state the
+    /// rest of the app is. A state differs from the next in little, so most moves a search tries it has seen before.
     fn run_step(
         &self,
         state: &AppState,
@@ -949,6 +1052,52 @@ impl AppOnTheStep {
         let Some(declared) = self.app().action(action) else {
             return Ran::Refused;
         };
+        let actor = self.actor_of(&declared.record, record);
+        let mut key = Vec::new();
+        key.push(cause_tag(cause));
+        put_name(action, &mut key);
+        put_id(record, &mut key);
+        put_fields(input, &mut key);
+        for (of_type, rows) in state.records.iter() {
+            if self.app().same_group(of_type, &actor.record) {
+                put_name(of_type, &mut key);
+                let of_this_actor = || rows.iter().filter(|(id, _)| top_id(id.as_str()) == actor.id.as_str());
+                put_count(of_this_actor().count(), &mut key);
+                for (id, row) in of_this_actor() {
+                    put_id(id, &mut key);
+                    key.extend_from_slice(&row.bytes);
+                }
+            }
+        }
+        let shard = key.iter().fold(0_usize, |sum, byte| {
+            sum.wrapping_mul(31).wrapping_add(usize::from(*byte))
+        }) % RUN_SHARDS;
+        let shard = self.runs.get(shard);
+        if let Some(kept) = shard.and_then(|shard| shard.lock().ok())
+            && let Some(ran) = kept.get(&key)
+        {
+            return ran.clone();
+        }
+        let ran = self.run_fresh(state, declared, action, record, input, cause);
+        if let Some(mut kept) = shard.and_then(|shard| shard.lock().ok()) {
+            if kept.len() >= RUNS_KEPT {
+                kept.clear();
+            }
+            kept.insert(key, ran.clone());
+        }
+        ran
+    }
+
+    /// The one step itself.
+    fn run_fresh(
+        &self,
+        state: &AppState,
+        declared: &Action,
+        action: &Name,
+        record: &OpaqueId,
+        input: &BTreeMap<Name, Value>,
+        cause: Cause,
+    ) -> Ran {
         let request: Vec<(String, Value)> = input
             .iter()
             .map(|(key, value)| (key.as_str().to_string(), value.clone()))
@@ -966,7 +1115,7 @@ impl AppOnTheStep {
             cause,
         };
         match step(&self.table, &self.records_of(state, &actor), &one) {
-            StepOutcome::Applied(moved) => Ran::Applied(moved),
+            StepOutcome::Applied(moved) => Ran::Applied(Arc::new(Applied::of(&moved))),
             StepOutcome::Refused(refused) => match refused.refusal {
                 Refusal::RuleBroken { rule, .. } | Refusal::RuleUnreadable { rule, .. } => {
                     let place = self.app().rules.iter().position(|declared| declared.name == rule);
@@ -986,22 +1135,17 @@ impl AppOnTheStep {
     }
 
     /// What a move leaves: its records, and each follow-on as a row of its own.
-    fn apply(&self, state: &mut AppState, moved: &Moved, action: &Name, record: &OpaqueId, delivered: Delivered<'_>) {
+    fn apply(&self, state: &mut AppState, moved: &Applied, action: &Name, record: &OpaqueId, delivered: Delivered<'_>) {
         state.broke = None;
-        for (of_type, id) in moved.written() {
-            let Value::Id { id, .. } = id else {
-                continue;
-            };
-            if let Some(fields) = moved.next_records().record(of_type, id) {
-                let rows = Arc::make_mut(&mut state.records).entry(of_type.clone()).or_default();
-                rows.insert(id.clone(), Arc::new(fields));
-            }
+        for (of_type, id, fields) in &moved.written {
+            let rows = Arc::make_mut(&mut state.records).entry(of_type.clone()).or_default();
+            rows.insert(id.clone(), Arc::clone(fields));
         }
         let Some(of_type) = self.record_of(action) else {
             return;
         };
         let actor = self.actor_of(of_type, record);
-        for follow_on in moved.follow_ons() {
+        for follow_on in &moved.follow_ons {
             self.add_row(state, follow_on, action, record, &actor, delivered);
         }
     }
@@ -1506,24 +1650,9 @@ impl ExploreStep for AppOnTheStep {
         }
     }
     fn decode(&self, bytes: &[u8]) -> Option<AppState> {
-        // A state is all its bytes say, so one read before is what these bytes read as again.
-        if let Ok(mut kept) = self.read_states.lock()
-            && let Some(state) = kept.remove(bytes)
-        {
-            return Some(state);
-        }
         let mut reader = Reader { bytes };
         let state = read_state(&mut reader)?;
-        if !reader.bytes.is_empty() {
-            return None;
-        }
-        if let Ok(mut kept) = self.read_states.lock() {
-            if kept.len() >= STATES_KEPT {
-                kept.clear();
-            }
-            kept.insert(bytes.to_vec(), state.clone());
-        }
-        Some(state)
+        reader.bytes.is_empty().then_some(state)
     }
 
     fn rename_move(&self, one_move: &AppMove, renaming: &Renaming) -> AppMove {
@@ -1576,7 +1705,7 @@ impl AppOnTheStep {
                 let rows = state.records.get(record).into_iter().flatten();
                 let mut all_hold = true;
                 for (id, fields) in rows {
-                    let this = Value::Record(fields.as_ref().clone().into());
+                    let this = Value::Record(fields.fields.clone().into());
                     let id = Value::Id {
                         record: record.clone(),
                         id: id.clone(),
@@ -1612,7 +1741,7 @@ impl AppOnTheStep {
                     record: declared.name.clone(),
                     id: id.clone(),
                 };
-                rows.insert(id, Value::Record(fields.as_ref().clone().into()));
+                rows.insert(id, Value::Record(fields.fields.clone().into()));
             }
             tables.insert(declared.name.clone(), Value::Map(rows.into()));
         }
@@ -1803,9 +1932,9 @@ fn put_records(state: &AppState, out: &mut Vec<u8>) {
     for (record, rows) in state.records.iter() {
         put_name(record, out);
         put_count(rows.len(), out);
-        for (id, fields) in rows {
+        for (id, row) in rows {
             put_id(id, out);
-            put_fields(fields, out);
+            put_piece(&row.bytes, out);
         }
     }
 }
@@ -1969,14 +2098,20 @@ fn put_state_renamed(state: &AppState, renaming: &Renaming, out: &mut Vec<u8>) {
     for (record, rows) in state.records.iter() {
         put_name(record, out);
         put_count(rows.len(), out);
-        let mut renamed: Vec<(RenamedId, &BTreeMap<Name, Value>)> = rows
+        let mut renamed: Vec<(RenamedId, &Row)> = rows
             .iter()
-            .map(|(id, fields)| (RenamedId::of(id, renaming), fields.as_ref()))
+            .map(|(id, row)| (RenamedId::of(id, renaming), row.as_ref()))
             .collect();
         renamed.sort_by(|one, other| one.0.cmp(&other.0));
-        for (id, fields) in renamed {
+        for (id, row) in renamed {
             put_piece(id.bytes(), out);
-            put_fields_renamed(fields, renaming, out);
+            if row.names_a_record {
+                let mut bytes = Vec::new();
+                put_fields_renamed(&row.fields, renaming, &mut bytes);
+                put_piece(&bytes, out);
+            } else {
+                put_piece(&row.bytes, out);
+            }
         }
     }
     put_count(state.lanes.len(), out);
@@ -2030,10 +2165,13 @@ fn put_state_renamed(state: &AppState, renaming: &Renaming, out: &mut Vec<u8>) {
 thread_local! {
     static READ_NAMES: RefCell<BTreeMap<Box<[u8]>, Name>> = const { RefCell::new(BTreeMap::new()) };
     static READ_IDS: RefCell<BTreeMap<Box<[u8]>, OpaqueId>> = const { RefCell::new(BTreeMap::new()) };
+    static READ_ROWS: RefCell<BTreeMap<Box<[u8]>, Arc<Row>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 /// How many names and how many ids a thread keeps from what it read. It only costs time to forget one.
 const WORDS_KEPT: usize = 1 << 12;
+/// How many rows a thread keeps from what it read. It only costs time to forget one.
+const ROWS_KEPT: usize = 1 << 16;
 
 /// Reads what `put_state` wrote. Anything else is no state.
 struct Reader<'a> {
@@ -2227,6 +2365,31 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// A row, read once for all the states a search reads it in, as `name` reads a name.
+    fn row(&mut self) -> Option<Arc<Row>> {
+        let piece = self.piece()?;
+        READ_ROWS.with_borrow_mut(|rows| {
+            if let Some(row) = rows.get(piece) {
+                return Some(Arc::clone(row));
+            }
+            let mut reader = Reader { bytes: piece };
+            let fields = reader.fields()?;
+            if !reader.bytes.is_empty() {
+                return None;
+            }
+            let row = Row::of(fields);
+            // Only the bytes it writes as may stand for it: read otherwise, it is no state's.
+            if row.bytes != piece {
+                return None;
+            }
+            if rows.len() >= ROWS_KEPT {
+                rows.clear();
+            }
+            rows.insert(piece.into(), Arc::clone(&row));
+            Some(row)
+        })
+    }
+
     fn fields(&mut self) -> Option<BTreeMap<Name, Value>> {
         let mut fields = BTreeMap::new();
         for _ in 0..self.next_count()? {
@@ -2281,7 +2444,7 @@ fn read_state(reader: &mut Reader<'_>) -> Option<AppState> {
         let mut rows = BTreeMap::new();
         for _ in 0..reader.next_count()? {
             let id = reader.id()?;
-            rows.insert(id, Arc::new(reader.fields()?));
+            rows.insert(id, reader.row()?);
         }
         records.insert(record, rows);
     }
