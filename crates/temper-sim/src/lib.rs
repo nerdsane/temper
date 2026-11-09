@@ -1281,6 +1281,13 @@ impl<M: MakesMachine> Sim<M> {
                 self.take(Step::Resume(node), scenario)?;
             }
         }
+        // Work a node still has to carry out after the faults must reach it, and a roll left to itself would keep a
+        // node draining for good.
+        if self.options.outside.is_some() {
+            for step in self.roll_ends() {
+                self.take(step, scenario)?;
+            }
+        }
         // A node that stopped is replaced, and then it is down like any other.
         for _ in 0..2 {
             for step in self.revive_steps() {

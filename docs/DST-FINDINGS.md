@@ -228,6 +228,12 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** `watch.rs`, `crosses_the_line`. Scans on two sides of a cut can each hold a wake of one entry, and the check read the first it found, not the delivering node's own, so a run that had done nothing wrong failed with "DeliverWake crossed a partition".
 - **Fixed:** the check now holds it to all of that entry's wakes, in the push that adds this line.
 
+## 24. A roll under way at `quiet` left its node draining for good
+
+- **Scenario:** `every_asked_effect_reaches_the_door` seeds 36, 51, 64, 180 and 189, in this unit's first runs of it.
+- **Where:** `Sim::quiet`, whose word is that every node is up and serving after it. Only the schedule's own moves take a roll further, so a node it was draining refused every call from then on (`Refused(ShuttingDown)`). `tickets.rs` works around this with more runs. A script with no such loop failed with "no answer in 4 tries".
+- **Fixed:** for a run with outside work, `Sim::quiet` ends a roll where it stands and brings its node back, in the push that adds this line. A run without any still has this.
+
 # Not sorted
 
 ## Not sure
