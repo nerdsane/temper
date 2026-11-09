@@ -3,7 +3,8 @@
 # every scenario on a few seeds and every script in checks/ but those named below as running none. A
 # function ran if any instance of it ran, and a closure is part of the function around it. An async fn
 # ran if its body did, which takes a poll: called and never polled, it made a future and ran nothing. A
-# const fn ran if the compiler evaluated it for a const or static item, on every build, as its MIR shows. The
+# const fn ran if the compiler's own interpreter entered it while it compiled a kernel crate, on every build,
+# by its whole path: a call in a branch not taken, or another function of its name, counts for nothing. The
 # tree is also built with every feature on, so a function behind a switch no check turns on is counted,
 # and found not to have run. A source file of a kernel crate that no compiler read holds code none of
 # this can count, so it fails too.
@@ -16,9 +17,8 @@
 #
 # What this can't see: two functions a macro makes on one source line count as one, what a script named
 # below runs counts for nothing, a closure or an async block inside a function that ran counts as run
-# though it never did, a const fn the compiler did not evaluate counts as run if it shares its name with one
-# the same crate's compiler did, and a build script or a proc macro carries no counters, since it runs in the
-# compiler and is no kernel code.
+# though it never did, and a build script or a proc macro carries no counters, since it runs in the compiler
+# and is no kernel code.
 # covers = ["C-14"]
 # route = "structure"
 set -uo pipefail
@@ -31,10 +31,14 @@ run_no_kernel_code=(
     61-no-unrun-code 70-plants 71-trace-check-canaries 72-trace-check-against-the-model 80-largest-future
     81-lines-and-packages 49-lean-translation 49-messages-between-actors
 )
+# Scripts that do run kernel code, on no real path: what only these reach has not run. Sesh, decision 109, shown "'Run' in
+# 61-no-unrun-code means run on a real path" among a table: "all yes". Each still runs on its own on the gate, for what it
+# asserts, and what nothing else reaches is on the list below and in docs/NOT-WIRED.md, with the unit that owes its caller.
+run_on_no_real_path=(49-paths-nothing-else-runs)
 seeds="1 2 3"
 list=checks/no-unrun-code/not-yet-run.txt
 # The list only shrinks from this commit's version of it on.
-list_from=886b35e7831cdc54af2731480930c3d6e248d75e
+list_from=1124f7c341da74c1702c2eb9750e11c84c91d23d
 
 cannot_tell() {
     echo "no-unrun-code: $*" >&2
@@ -134,7 +138,7 @@ export -f run_script
 export work
 for path in checks/*; do
     script="$(basename "$path")"
-    if [ ! -f "$path" ] || [ ! -x "$path" ] || [[ " ${run_no_kernel_code[*]} " == *" $script "* ]]; then
+    if [ ! -f "$path" ] || [ ! -x "$path" ] || [[ " ${run_no_kernel_code[*]} ${run_on_no_real_path[*]} " == *" $script "* ]]; then
         continue
     fi
     printf '%s\0' "$path"
@@ -201,7 +205,7 @@ awk '
             next
         }
         key = file ":" at[part[2]]
-        seen[key] = 1
+        seen[key] = part[2]
         if (part[1] > 0) ran[key] = 1
     }
     END {
@@ -210,9 +214,9 @@ awk '
             line = where[2] + 0
             if (is_async(where[1], line)) {
                 while (!((where[1], line) in closure) && (where[1], line) in source) line++
-                print ((where[1], line) in closure_ran ? "ran" : "unrun"), key
+                print ((where[1], line) in closure_ran ? "ran" : "unrun"), key, seen[key]
             } else {
-                print (key in ran ? "ran" : "unrun"), key
+                print (key in ran ? "ran" : "unrun"), key, seen[key]
             }
         }
     }
@@ -224,53 +228,82 @@ if [ "$ran" -eq 0 ]; then
     cannot_tell "no function in kernel code ran at all, so this measured nothing"
 fi
 
-# A const fn the compiler evaluates runs with no counter, so a table of them looks unrun. It ran if its crate's
-# own MIR says so: a const or static item calls it, or a const fn one of those reaches does.
-compiler_ran() {
-    local crate="$1" mir
-    [ -f "$work/evaluated-$crate" ] && return
-    cargo rustc -q --locked -p "$crate" --lib -- --emit=mir </dev/null || cannot_tell "$crate gave no MIR"
-    mir="$(find "$CARGO_TARGET_DIR/debug/deps" -name "${crate//-/_}-*.mir" -printf '%T@ %p\n' | sort -n | tail -n 1 | cut -d' ' -f2)"
-    [ -n "$mir" ] || cannot_tell "$crate gave no MIR"
-    awk '
-        function last_part(path) {
-            sub(/\(.*/, "", path)
-            gsub(/::<[^>]*>/, "", path)
-            sub(/.*::/, "", path)
-            return path
-        }
-        /^(const|static) / { in_item = 1; next }
-        /^fn / { in_item = 0; name = last_part(substr($0, 4)); next }
-        /-> \[return:/ {
-            called = $0
-            sub(/^[^=]*= /, "", called)
-            called = last_part(called)
-            if (in_item) reached[++found] = called
-            else calls[name] = calls[name] " " called
-        }
-        END {
-            for (at = 1; at <= found; at++) {
-                if (reached[at] in seen) continue
-                seen[reached[at]] = 1
-                print reached[at]
-                count = split(calls[reached[at]], more, " ")
-                for (one = 1; one <= count; one++) reached[++found] = more[one]
+# A path as one reads it with no generic arguments, whichever side says it: `<a::B<_>>::c`, `a::B::<u8>::c` and `a::d::<_>`
+# are a::B::c, a::B::c and a::d.
+plain_paths='
+    function plain(path,    depth, at, one, out) {
+        gsub(/->/, "", path)
+        if (substr(path, 1, 1) == "<") {
+            depth = 0
+            for (at = 1; at <= length(path); at++) {
+                one = substr(path, at, 1)
+                if (one == "<") depth++
+                if (one == ">" && --depth == 0) break
             }
+            path = substr(path, 2, at - 2) substr(path, at + 1)
         }
-    ' "$mir" >"$work/evaluated-$crate"
+        depth = 0
+        out = ""
+        for (at = 1; at <= length(path); at++) {
+            one = substr(path, at, 1)
+            if (one == "<") depth++
+            else if (one == ">") depth--
+            else if (depth == 0) out = out one
+        }
+        gsub(/::::/, "::", out)
+        sub(/::$/, "", out)
+        return out
+    }
+'
+
+# A const fn the compiler evaluates runs with no counter, so a table of them looks unrun. It ran if the compiler's own
+# interpreter entered it, which its log says of every frame it pushes, by the whole path, and says nothing of a branch not
+# taken. Only a frame inside another counts: a frame at the root is a const or static item, or a promoted constant, which
+# the log names by the function around it, so a const fn holding `&[1, 2]` shows one with nobody calling it. A kernel
+# crate's own items print with no crate's name in front, so each path is written both ways, and only the same whole path
+# as a function's own symbol counts. An item of another crate prints by the path that crate shows, so one behind a
+# `pub use` and evaluated only from another crate stays named, which is the safe way to be wrong.
+compiler_ran() {
+    [ -f "$work/evaluated" ] && return
+    local crate kind one
+    : >"$work/entered"
+    for dir in crates/*/; do
+        crate="$(basename "$dir")"
+        if [[ "$crate" =~ ^($harness)$ ]]; then
+            continue
+        fi
+        kind=(--lib)
+        [ -f "$dir/src/lib.rs" ] || kind=(--bins)
+        one="${crate//-/_}"
+        # A frame shows in the log when something is said inside it, and a frame's leaving is the least that can be.
+        RUSTC_BOOTSTRAP=1 RUSTC_LOG=rustc_const_eval::interpret::stack=info,rustc_const_eval::interpret::call=info \
+            cargo rustc -q --locked -p "$crate" "${kind[@]}" -- -Ztrim-diagnostic-paths=no </dev/null 2>"$work/said-$crate" ||
+            { tail -n 5 "$work/said-$crate" >&2; cannot_tell "$crate did not compile for its compiler's log"; }
+        sed -nE 's/^ {3,}rustc_const_eval::interpret::stack::frame frame=//p' "$work/said-$crate" |
+            awk -v crate="$one" "$plain_paths"'{ print plain($0); print crate "::" plain($0) }' >>"$work/entered"
+    done
+    [ -s "$work/entered" ] || cannot_tell "no compiler said it evaluated anything, so this measured nothing"
+    LC_ALL=C sort -u -o "$work/evaluated" "$work/entered"
+}
+
+# Who a function is, from its symbol, as LLVM's own reader of symbols says it. It reads an object's, so here is one.
+whole_path() {
+    local symbol="$1" made="$work/symbol-$$"
+    printf '#![no_std]\n#[unsafe(export_name = "%s")]\npub static ONE: u8 = 0;\n' "$symbol" >"$made.rs"
+    "$real_rustc" --edition 2024 --crate-type=lib --crate-name symbol --emit=obj -o "$made.o" "$made.rs" ||
+        cannot_tell "no object could hold $symbol"
+    "$tools/llvm-nm" -C --defined-only --format=just-symbols "$made.o" | awk "$plain_paths"'{ print plain($0) }'
 }
 
 # What a line of the list says: the file and the function's name, which survive other lines moving.
 const_fn='(^|[ )])const +(unsafe +)?fn '
 : >"$work/unrun"
-while IFS=: read -r file line; do
+while IFS=': ' read -r file line symbol; do
     text="$(sed -n "${line}p" "$file" | sed -E 's/^ +//')"
     name="$(grep -oE '\bfn +[A-Za-z0-9_]+' <<<"$text" | head -n 1)"
     if [[ "$text" =~ $const_fn ]]; then
-        crate="${file#crates/}"
-        crate="${crate%%/*}"
-        compiler_ran "$crate"
-        grep -qFx "${name#fn }" "$work/evaluated-$crate" && continue
+        compiler_ran
+        grep -qFx "$(whole_path "$symbol")" "$work/evaluated" && continue
     fi
     echo "$file: ${name:-$text}" >>"$work/unrun"
 done < <(sed -n 's/^unrun //p' "$work/functions")
