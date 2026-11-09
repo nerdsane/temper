@@ -821,7 +821,9 @@ impl<A: Actor> Executor<A> {
                 let bucket = self.bucket.clone();
                 let to_core = self.to_core.clone();
                 let on = match id {
-                    IoId::Core(_) | IoId::Timers(_) | IoId::Messaging(_) => self.control(),
+                    IoId::Core(_) | IoId::Timers(_) | IoId::Messaging(_) | IoId::Door(_) => {
+                        self.control()
+                    }
                     IoId::Storage(_) => self.files(),
                 };
                 spawn::task(&on, async move {
