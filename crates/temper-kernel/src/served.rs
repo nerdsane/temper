@@ -59,9 +59,12 @@ impl HeldBundle {
     fn holds(&self) -> NodeHolds {
         let mut compiled = self.also_compiled.clone();
         compiled.push(self.serving.bundle.clone());
+        let policy = &self.table.app().policy;
         NodeHolds {
             first: self.serving.clone(),
             compiled,
+            groups: policy.groups.clone(),
+            roles: policy.roles.clone(),
         }
     }
 

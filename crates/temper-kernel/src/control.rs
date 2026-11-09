@@ -1,5 +1,6 @@
-//! An app's control actor (S-VERIFY-02, S-EVOLVE-03): the one actor that commits a proposal, its admission's
-//! end and a deploy, and whose log says what the app's one pointer names at each of its positions.
+//! An app's control actor (S-VERIFY-02, S-EVOLVE-03, S-POLICY-03, S-POLICY-09): the one actor that commits a proposal,
+//! its admission's end, a deploy and every change of the app's grants, and whose log says what the app's one pointer
+//! names and who holds what at each of its positions.
 //!
 //! A proposal is a move of this actor, and is answered as soon as it is journaled. Admission runs as outside
 //! work, and [`ControlRequest::EndAdmission`] is how its answer, the text of the verdict record it wrote, comes
@@ -12,28 +13,32 @@
 //! `docs/NOT-WIRED.md` gives, so no node has adopted any deploy, and [`ControlRequest::AnswerOf`] says
 //! [`ControlReply::Waiting`] of each one, since an answer says every node has adopted it or lost its lease.
 
-use alloc::collections::BTreeMap;
+use alloc::boxed::Box;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
-use temper_ir::kinds::policy::Grantable;
+use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::scope::AppId;
+use temper_ir::limits::IDEMPOTENCY_KEY;
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 
 use crate::admitted::{Load, decide_load};
 use crate::commit::{
     CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_control_move, commit_time_after, every_commit,
-    kernel_request, read_that_did_not_answer,
+    kernel_request, platform_principal, read_that_did_not_answer,
 };
+use crate::dedup::{fingerprint, params_digest};
 use crate::log::{
     Reader, put_text, read_grantable, read_optional, read_value, write_grantable, write_optional, write_value,
 };
-use crate::policy::Authority;
+use crate::platform::{PlatformAction, a_position, app_value, field, field_in};
+use crate::policy::{Authority, HeldGrant};
 use crate::scope::RunningScope;
 use crate::start::{ReadAnswer, StartFailure};
 use crate::{MachineError, Txn};
@@ -330,6 +335,19 @@ pub enum ControlRefusal {
     LastOwner,
     /// The platform records an owner only for an app that has none (S-POLICY-09).
     HasOwners,
+    /// That person was erased, and no one acts as that id again (S-POLICY-09).
+    Erased,
+    /// The log holds no such grant.
+    NoSuchGrant,
+    /// What this grant gives or how far it reaches can't be: a role or group the bundle does not declare, an ownership
+    /// that ends or reaches less than the app, or an expiry or budget of the wrong type (S-POLICY-03, S-POLICY-09).
+    BadGrant,
+    /// The content named is not what that proposal would put live (S-POLICY-05).
+    NotThatContent,
+    /// This key is empty or too long to dedup a move by (S-COMMIT-03).
+    NoKey,
+    /// This key already committed another move (S-COMMIT-03).
+    KeyConflict,
     /// The machine could not do this.
     CouldNotRun { why: String },
 }
@@ -366,6 +384,12 @@ impl ControlRefusal {
             Self::NotAnOwner => out.push(b'o'),
             Self::LastOwner => out.push(b'l'),
             Self::HasOwners => out.push(b'h'),
+            Self::Erased => out.push(b'e'),
+            Self::NoSuchGrant => out.push(b'g'),
+            Self::BadGrant => out.push(b'b'),
+            Self::NotThatContent => out.push(b't'),
+            Self::NoKey => out.push(b'k'),
+            Self::KeyConflict => out.push(b'f'),
             Self::CouldNotRun { why } => {
                 out.push(b'x');
                 put_text(why, out);
@@ -382,6 +406,12 @@ impl ControlRefusal {
             b'o' => Self::NotAnOwner,
             b'l' => Self::LastOwner,
             b'h' => Self::HasOwners,
+            b'e' => Self::Erased,
+            b'g' => Self::NoSuchGrant,
+            b'b' => Self::BadGrant,
+            b't' => Self::NotThatContent,
+            b'k' => Self::NoKey,
+            b'f' => Self::KeyConflict,
             b'x' => Self::CouldNotRun { why: reader.text()? },
             _ => {
                 return Err(InputError::Malformed {
@@ -527,6 +557,31 @@ const PARENT: &str = "parent";
 const HOLDER_EPOCH: &str = "holder_epoch";
 const REFUSED_WHY: &str = "refused_why";
 const ADMITTED: &str = "admitted";
+/// What holds a grant given or taken in the log, an erased person, and a diff an owner accepted.
+const GRANT: &str = "Grant";
+const ERASED: &str = "Erased";
+const ACCEPTED: &str = "AcceptedDiff";
+const RECORD_OWNER: &str = "RecordOwner";
+const OWNER_ERASED: &str = "OwnerErased";
+const GIVE: &str = "Give";
+const TAKE: &str = "Take";
+const ACCEPT_DIFF: &str = "AcceptDiff";
+const HOLDER: &str = "holder";
+const GIVES: &str = "gives";
+const SCOPE: &str = "scope";
+const EXPIRY: &str = "expiry";
+const BUDGET: &str = "budget";
+const TAKEN: &str = "taken";
+const PERSON: &str = "person";
+const OF_PROPOSAL: &str = "proposal";
+const CONTENT: &str = "content";
+/// What a grant gives, as a row holds it.
+const GROUP: &str = "group";
+const ROLE: &str = "role";
+const CLASS: &str = "class";
+const KEY_USE: &str = "key_use";
+const OWNERSHIP: &str = "ownership";
+const APPROVER: &str = "approver";
 
 fn name(text: &str) -> Result<Name, MachineError> {
     Ok(Name::parse(text)?)
@@ -567,26 +622,208 @@ pub struct AcceptedDiff {
     pub by: Principal,
 }
 
-/// The current owners at the end of this control actor's log: whoever holds an ownership grant it holds and has not
-/// been erased (S-POLICY-09). Not built yet.
-pub const fn owners_in(_log: &[CommitRecord]) -> Vec<OpaqueId> {
-    Vec::new()
+/// One grant as a control actor's log holds it (S-POLICY-03): who holds it, what it gives, how far it reaches, and who
+/// gave it where.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Grant {
+    pub holder: OpaqueId,
+    pub gives: Grantable,
+    pub scope: Option<Value>,
+    pub expiry: Option<Value>,
+    pub budget: Option<Value>,
+    pub given_by: Principal,
+    pub given_at: u64,
 }
 
-/// What the grants at the end of this control actor's log give (S-POLICY-03, S-POLICY-04). Not built yet.
-pub fn authority_in(_log: &[CommitRecord]) -> Authority {
-    Authority::default()
+fn gives_value(gives: &Grantable) -> Result<Value, MachineError> {
+    let sum = |variant: &str, payload: Option<Value>| {
+        Ok(Value::Sum {
+            variant: name(variant)?,
+            payload: payload.map(Box::new),
+        })
+    };
+    let named = |text: &Name| Value::Text(String::from(text.as_str()));
+    match gives {
+        Grantable::Group(GroupRef(group)) => sum(GROUP, Some(named(group))),
+        Grantable::Role(RoleRef(role)) => sum(ROLE, Some(named(role))),
+        Grantable::ConsequenceClass(class) => sum(CLASS, Some(named(class))),
+        Grantable::KeyUse { module, destination } => {
+            sum(KEY_USE, Some(Value::List(alloc::vec![named(module), named(destination)])))
+        }
+        Grantable::Ownership => sum(OWNERSHIP, None),
+        Grantable::Approver => sum(APPROVER, None),
+    }
 }
 
-/// Each permission diff accepted in this control actor's log, in the log's order. Not built yet.
-pub const fn accepted_diffs(_log: &[CommitRecord]) -> Vec<AcceptedDiff> {
-    Vec::new()
+fn gives_in(value: &Value) -> Option<Grantable> {
+    let Value::Sum { variant, payload } = value else {
+        return None;
+    };
+    let named = |value: &Value| {
+        let Value::Text(text) = value else {
+            return None;
+        };
+        Name::parse(text).ok()
+    };
+    let of_payload = || named(payload.as_deref()?);
+    Some(match variant.as_str() {
+        GROUP => Grantable::Group(GroupRef(of_payload()?)),
+        ROLE => Grantable::Role(RoleRef(of_payload()?)),
+        CLASS => Grantable::ConsequenceClass(of_payload()?),
+        KEY_USE => {
+            let Value::List(both) = payload.as_deref()? else {
+                return None;
+            };
+            let [module, destination] = both.as_slice() else {
+                return None;
+            };
+            Grantable::KeyUse {
+                module: named(module)?,
+                destination: named(destination)?,
+            }
+        }
+        OWNERSHIP => Grantable::Ownership,
+        APPROVER => Grantable::Approver,
+        _ => return None,
+    })
+}
+
+fn user_of(fields: &BTreeMap<Name, Value>, word: &str) -> Option<OpaqueId> {
+    match fields.get(&Name::parse(word).ok()?) {
+        Some(Value::User(user)) => Some(user.clone()),
+        _ => None,
+    }
+}
+
+/// What a grant's row holds, a take's row with the mark that says so.
+fn grant_fields(grant: &GrantAsked) -> Result<BTreeMap<Name, Value>, MachineError> {
+    let mut fields = BTreeMap::new();
+    fields.insert(name(HOLDER)?, Value::User(grant.holder.clone()));
+    fields.insert(name(GIVES)?, gives_value(&grant.gives)?);
+    for (word, value) in [(SCOPE, &grant.scope), (EXPIRY, &grant.expiry), (BUDGET, &grant.budget)] {
+        if let Some(value) = value {
+            fields.insert(name(word)?, value.clone());
+        }
+    }
+    Ok(fields)
+}
+
+/// What the rows of a control actor's log say of who holds what.
+#[derive(Default)]
+struct Held {
+    /// Each grant given and not taken, an erased person's included.
+    grants: Vec<Grant>,
+    erased: BTreeSet<OpaqueId>,
+}
+
+impl Held {
+    fn of(log: &[CommitRecord]) -> Self {
+        let mut held = Self::default();
+        for commit in log {
+            if let Some(person) = written_of(commit, ERASED).and_then(|row| user_of(&row.fields, PERSON)) {
+                held.erased.insert(person);
+            }
+            if let Some(row) = written_of(commit, GRANT) {
+                held.apply(commit, row);
+            }
+        }
+        held
+    }
+
+    fn apply(&mut self, commit: &CommitRecord, row: &WrittenRecord) {
+        let word = |word: &str| Name::parse(word).ok().and_then(|word| row.fields.get(&word).cloned());
+        let (Some(holder), Some(gives)) = (user_of(&row.fields, HOLDER), word(GIVES).as_ref().and_then(gives_in)) else {
+            return;
+        };
+        let scope = word(SCOPE);
+        if word(TAKEN).is_some() {
+            self.grants
+                .retain(|one| one.holder != holder || one.gives != gives || one.scope != scope);
+            return;
+        }
+        self.grants.push(Grant {
+            holder,
+            gives,
+            scope,
+            expiry: word(EXPIRY),
+            budget: word(BUDGET),
+            given_by: commit.principal.clone(),
+            given_at: commit.position,
+        });
+    }
+
+    /// Each grant that counts: no one acts as an erased person's id.
+    fn live(self) -> Vec<Grant> {
+        let erased = self.erased;
+        let mut grants = self.grants;
+        grants.retain(|one| !erased.contains(&one.holder));
+        grants
+    }
+}
+
+/// Each grant in force at the end of this control actor's log, in the order they were given: not taken, not held by
+/// an erased person, and not past its expiry at the log's last commit (S-POLICY-03).
+pub fn grants_in(log: &[CommitRecord]) -> Vec<Grant> {
+    let mut grants = Held::of(log).live();
+    if let Some(last) = log.last() {
+        grants.retain(|one| !matches!(&one.expiry, Some(Value::Time(ends)) if *ends <= last.commit_time));
+    }
+    grants
+}
+
+/// The current owners at the end of this control actor's log, one each however often they were given it: whoever holds
+/// an ownership grant it holds and has not been erased (S-POLICY-09).
+pub fn owners_in(log: &[CommitRecord]) -> Vec<OpaqueId> {
+    let holders = grants_in(log).into_iter().filter(|one| one.gives == Grantable::Ownership);
+    let owners: BTreeSet<OpaqueId> = holders.map(|one| one.holder).collect();
+    owners.into_iter().collect()
+}
+
+/// What the grants at the end of this control actor's log give (S-POLICY-03, S-POLICY-04), which Cedar reads as each
+/// principal's parents.
+pub fn authority_in(log: &[CommitRecord]) -> Authority {
+    let held = grants_in(log).into_iter().map(|one| HeldGrant {
+        holder: one.holder,
+        gives: one.gives,
+    });
+    Authority::of(held.collect())
+}
+
+/// Each permission diff accepted in this control actor's log, in the log's order.
+pub fn accepted_diffs(log: &[CommitRecord]) -> Vec<AcceptedDiff> {
+    let accepted = log.iter().filter_map(|commit| {
+        let fields = &written_of(commit, ACCEPTED)?.fields;
+        Some(AcceptedDiff {
+            position: commit.position,
+            proposal: a_position(field_in(fields, OF_PROPOSAL)?).ok()?,
+            by: commit.principal.clone(),
+        })
+    });
+    accepted.collect()
 }
 
 /// What this commit of a tenant's platform log tells this app's control actor, if anything (S-POLICY-09): a create-app
 /// of this app gives its first owner, the person the verified credential named, and an erasure says who is gone. Its
-/// key comes from the commit, so a second delivery is one move. Not built yet.
-pub const fn owner_news(_commit: &CommitRecord, _app: AppId) -> Option<ControlRequest> {
+/// key comes from the commit, so a second delivery is one move.
+pub fn owner_news(commit: &CommitRecord, app: AppId) -> Option<ControlRequest> {
+    let action = PlatformAction::from_word(commit.action.as_str())?;
+    let key = format!("platform/{}", commit.position);
+    let principal = platform_principal();
+    if action == PlatformAction::CreateApp {
+        let made = commit.written.first()?;
+        if field_in(&made.fields, field::APP) != Some(&app_value(app)) {
+            return None;
+        }
+        return Some(ControlRequest::RecordOwner {
+            owner: user_of(&made.fields, field::INSTALLING_OWNER)?,
+            principal,
+            key,
+        });
+    }
+    if action == PlatformAction::EraseUser {
+        let person = commit.written.iter().find_map(|row| user_of(&row.fields, field::USER))?;
+        return Some(ControlRequest::OwnerErased { person, principal, key });
+    }
     None
 }
 
@@ -843,6 +1080,281 @@ impl Control<'_> {
         Ok(ControlReply::Committed { position })
     }
 
+    /// Is this caller a current owner? A person, and only by a grant this log holds (S-POLICY-05, S-POLICY-09).
+    fn is_owner(&self, principal: &Principal) -> bool {
+        principal.kind() == CallerKind::Person && owners_in(&self.log.commits).contains(principal.id())
+    }
+
+    fn is_erased(&self, person: &OpaqueId) -> bool {
+        Held::of(&self.log.commits).erased.contains(person)
+    }
+
+    /// A move a caller asks with these params, under the key it came with.
+    fn asked(
+        action: &str,
+        input: Vec<(String, Value)>,
+        principal: &Principal,
+        key: &str,
+    ) -> Result<MoveRequest, MachineError> {
+        Ok(MoveRequest {
+            input,
+            ..Self::caller_request(name(action)?, principal, key)?
+        })
+    }
+
+    /// What a caller's key already comes to: its first receipt if it asks the same thing, and otherwise a refusal, or
+    /// nothing if this key is new and will do (S-COMMIT-03).
+    fn known_key(&self, asked: &MoveRequest) -> Result<Option<ControlReply>, MachineError> {
+        let refused = |reason| Ok(Some(ControlReply::Refused { reason }));
+        let bytes = u64::try_from(asked.key.len()).unwrap_or(u64::MAX);
+        if asked.key.is_empty() || bytes > IDEMPOTENCY_KEY.value().0 {
+            return refused(ControlRefusal::NoKey);
+        }
+        let Some(made) = self.log.made_by(&asked.key) else {
+            return Ok(None);
+        };
+        let digest = params_digest(&asked.record, &asked.input)?;
+        let same = fingerprint(&asked.action, &digest, &asked.principal)?
+            == fingerprint(&made.action, &made.params_digest, &made.principal)?;
+        if same {
+            Ok(Some(ControlReply::Committed {
+                position: made.position,
+            }))
+        } else {
+            refused(ControlRefusal::KeyConflict)
+        }
+    }
+
+    /// One move only the platform makes, writing these fields into a row of this record, under a key no caller can
+    /// send, so a caller's own key can't stand in its way (S-POLICY-09).
+    fn platform_move(
+        &self,
+        action: &str,
+        (record, fields): (&str, BTreeMap<Name, Value>),
+        principal: &Principal,
+        key: &str,
+        txn: &mut impl Txn,
+    ) -> Result<ControlReply, MachineError> {
+        let position = self.log.next_position;
+        let written = WrittenRecord {
+            record: name(record)?,
+            id: OpaqueId::new(position.to_string()),
+            fields,
+        };
+        let request = Self::caller_request(name(action)?, principal, key)?;
+        self.append(position, &request, Cause::Message, written, txn)?;
+        Ok(ControlReply::Committed { position })
+    }
+
+    /// What a key the platform came with already comes to.
+    fn known_news(&self, action: &str, row: &str, fields: &BTreeMap<Name, Value>, key: &str) -> Option<ControlReply> {
+        let key = CommitKey::Kernel(String::from(key).into_bytes());
+        let made = self.log.commits.iter().find(|commit| commit.key == key)?;
+        let same = made.action.as_str() == action && written_of(made, row).is_some_and(|one| one.fields == *fields);
+        Some(if same {
+            ControlReply::Committed {
+                position: made.position,
+            }
+        } else {
+            ControlReply::Refused {
+                reason: ControlRefusal::KeyConflict,
+            }
+        })
+    }
+
+    /// The platform names an owner, as a grant row, for an app that has none: a create-app's person, or the one the
+    /// tenant asks for once the last owner is erased (S-POLICY-09).
+    fn record_owner(
+        &self,
+        owner: &OpaqueId,
+        principal: &Principal,
+        key: &str,
+        txn: &mut impl Txn,
+    ) -> Result<ControlReply, MachineError> {
+        let refused = |reason| Ok(ControlReply::Refused { reason });
+        if principal.kind() != CallerKind::Platform {
+            return refused(ControlRefusal::Caller);
+        }
+        let fields = grant_fields(&GrantAsked::of(owner.clone(), Grantable::Ownership))?;
+        if let Some(known) = self.known_news(RECORD_OWNER, GRANT, &fields, key) {
+            return Ok(known);
+        }
+        if self.is_erased(owner) {
+            return refused(ControlRefusal::Erased);
+        }
+        if !owners_in(&self.log.commits).is_empty() {
+            return refused(ControlRefusal::HasOwners);
+        }
+        self.platform_move(RECORD_OWNER, (GRANT, fields), principal, key, txn)
+    }
+
+    /// The tenant's log erased this person: their row stays, and their id counts for nothing here from now on
+    /// (S-POLICY-09, S-LOG-08).
+    fn owner_erased(
+        &self,
+        person: &OpaqueId,
+        principal: &Principal,
+        key: &str,
+        txn: &mut impl Txn,
+    ) -> Result<ControlReply, MachineError> {
+        let refused = |reason| Ok(ControlReply::Refused { reason });
+        if principal.kind() != CallerKind::Platform {
+            return refused(ControlRefusal::Caller);
+        }
+        let fields: BTreeMap<Name, Value> = [(name(PERSON)?, Value::User(person.clone()))].into_iter().collect();
+        if let Some(known) = self.known_news(OWNER_ERASED, ERASED, &fields, key) {
+            return Ok(known);
+        }
+        if self.is_erased(person) {
+            return refused(ControlRefusal::Erased);
+        }
+        self.platform_move(OWNER_ERASED, (ERASED, fields), principal, key, txn)
+    }
+
+    /// What this grant can be: only what the bundle declares, and an ownership only whole and with no end, so that an
+    /// app's owners change only by a move (S-POLICY-03, S-POLICY-09).
+    fn can_be_given(&self, grant: &GrantAsked) -> bool {
+        let reaches = match &grant.gives {
+            Grantable::Group(GroupRef(group)) => self.holds.groups.contains(group),
+            Grantable::Role(RoleRef(role)) => self.holds.roles.contains(role),
+            Grantable::Ownership => grant.scope.is_none() && grant.expiry.is_none() && grant.budget.is_none(),
+            Grantable::ConsequenceClass(_) | Grantable::KeyUse { .. } | Grantable::Approver => true,
+        };
+        let expiry = matches!(grant.expiry, None | Some(Value::Time(_)));
+        let budget = matches!(grant.budget, None | Some(Value::Int(_)));
+        reaches && expiry && budget
+    }
+
+    /// One row of a grant, given or taken, as the next move of this log.
+    fn grant_move(
+        &self,
+        request: &MoveRequest,
+        fields: BTreeMap<Name, Value>,
+        txn: &mut impl Txn,
+    ) -> Result<ControlReply, MachineError> {
+        let position = self.log.next_position;
+        let written = WrittenRecord {
+            record: name(GRANT)?,
+            id: OpaqueId::new(position.to_string()),
+            fields,
+        };
+        self.append(position, request, Cause::Request, written, txn)?;
+        Ok(ControlReply::Committed { position })
+    }
+
+    fn grant_params(grant: &GrantAsked) -> Result<Vec<(String, Value)>, MachineError> {
+        let fields = grant_fields(grant)?;
+        Ok(fields
+            .into_iter()
+            .map(|(word, value)| (String::from(word.as_str()), value))
+            .collect())
+    }
+
+    /// A current owner gives this grant (S-POLICY-03, S-POLICY-09).
+    fn give(
+        &self,
+        grant: &GrantAsked,
+        principal: &Principal,
+        key: &str,
+        txn: &mut impl Txn,
+    ) -> Result<ControlReply, MachineError> {
+        let refused = |reason| Ok(ControlReply::Refused { reason });
+        let request = Self::asked(GIVE, Self::grant_params(grant)?, principal, key)?;
+        if let Some(known) = self.known_key(&request)? {
+            return Ok(known);
+        }
+        if !self.is_owner(principal) {
+            return refused(ControlRefusal::NotAnOwner);
+        }
+        if self.is_erased(&grant.holder) {
+            return refused(ControlRefusal::Erased);
+        }
+        if !self.can_be_given(grant) {
+            return refused(ControlRefusal::BadGrant);
+        }
+        self.grant_move(&request, grant_fields(grant)?, txn)
+    }
+
+    /// A current owner takes this grant away, and never the last owner's (S-POLICY-09).
+    fn take(
+        &self,
+        grant: &GrantAsked,
+        principal: &Principal,
+        key: &str,
+        txn: &mut impl Txn,
+    ) -> Result<ControlReply, MachineError> {
+        let refused = |reason| Ok(ControlReply::Refused { reason });
+        let request = Self::asked(TAKE, Self::grant_params(grant)?, principal, key)?;
+        if let Some(known) = self.known_key(&request)? {
+            return Ok(known);
+        }
+        if !self.is_owner(principal) {
+            return refused(ControlRefusal::NotAnOwner);
+        }
+        let live = grants_in(&self.log.commits);
+        let holds = |one: &Grant| one.holder == grant.holder && one.gives == grant.gives && one.scope == grant.scope;
+        if !live.iter().any(holds) {
+            return refused(ControlRefusal::NoSuchGrant);
+        }
+        let owners = owners_in(&self.log.commits);
+        if grant.gives == Grantable::Ownership && owners.iter().all(|owner| *owner == grant.holder) {
+            return refused(ControlRefusal::LastOwner);
+        }
+        let mut fields = grant_fields(grant)?;
+        fields.insert(name(TAKEN)?, Value::Bool(true));
+        self.grant_move(&request, fields, txn)
+    }
+
+    /// A current owner says yes to this proposal's permission diff, naming the content it allows, which commits only
+    /// if that content is still what would take effect (S-POLICY-05, S-POLICY-09).
+    fn accept_diff(
+        &self,
+        proposal: u64,
+        content: &str,
+        principal: &Principal,
+        key: &str,
+        txn: &mut impl Txn,
+    ) -> Result<ControlReply, MachineError> {
+        let refused = |reason| Ok(ControlReply::Refused { reason });
+        let at = Value::Int(Int::from_i128(i128::from(proposal)));
+        let named = Value::Text(String::from(content));
+        let params = alloc::vec![
+            (String::from(OF_PROPOSAL), at.clone()),
+            (String::from(CONTENT), named.clone())
+        ];
+        let request = Self::asked(ACCEPT_DIFF, params, principal, key)?;
+        if let Some(known) = self.known_key(&request)? {
+            return Ok(known);
+        }
+        if !self.is_owner(principal) {
+            return refused(ControlRefusal::NotAnOwner);
+        }
+        let Some(asked) = self.log.proposal(proposal, txn.epoch()) else {
+            return refused(ControlRefusal::NoSuchProposal);
+        };
+        if asked.outcome != AdmissionOutcome::Admitted {
+            return refused(ControlRefusal::NotAdmitted);
+        }
+        if asked.bundle != content {
+            return refused(ControlRefusal::NotThatContent);
+        }
+        if self.head.bundle != asked.parent {
+            return Ok(ControlReply::Conflict {
+                head: self.head.bundle.clone(),
+                parent: asked.parent,
+            });
+        }
+        let position = self.log.next_position;
+        let fields = [(name(OF_PROPOSAL)?, at), (name(CONTENT)?, named)];
+        let written = WrittenRecord {
+            record: name(ACCEPTED)?,
+            id: OpaqueId::new(position.to_string()),
+            fields: fields.into_iter().collect(),
+        };
+        self.append(position, &request, Cause::Request, written, txn)?;
+        Ok(ControlReply::Committed { position })
+    }
+
     /// Whether the barrier has answered this deploy. No node has adopted one yet, so none is answered.
     fn answer_of(&self, deploy: u64) -> ControlReply {
         let moves = pointer_moves(&self.log.commits);
@@ -884,14 +1396,16 @@ impl Control<'_> {
             } => self.deploy(position, *proposal, principal, key, txn),
             ControlRequest::AnswerOf { deploy } => Ok(self.answer_of(*deploy)),
             ControlRequest::Pointer => Ok(self.pointer()),
-            // Not built yet (S-POLICY-09).
-            ControlRequest::RecordOwner { .. }
-            | ControlRequest::OwnerErased { .. }
-            | ControlRequest::Give { .. }
-            | ControlRequest::Take { .. }
-            | ControlRequest::AcceptDiff { .. } => Ok(ControlReply::Refused {
-                reason: ControlRefusal::Caller,
-            }),
+            ControlRequest::RecordOwner { owner, principal, key } => self.record_owner(owner, principal, key, txn),
+            ControlRequest::OwnerErased { person, principal, key } => self.owner_erased(person, principal, key, txn),
+            ControlRequest::Give { grant, principal, key } => self.give(grant, principal, key, txn),
+            ControlRequest::Take { grant, principal, key } => self.take(grant, principal, key, txn),
+            ControlRequest::AcceptDiff {
+                proposal,
+                content,
+                principal,
+                key,
+            } => self.accept_diff(*proposal, content, principal, key, txn),
         }
     }
 }
@@ -903,6 +1417,9 @@ pub(crate) struct NodeHolds {
     pub(crate) first: Serving,
     /// The hashes of the bundles whose modules are compiled on this node.
     pub(crate) compiled: Vec<String>,
+    /// The groups and roles the app's served bundle declares, the only ones a grant may give (S-POLICY-03).
+    pub(crate) groups: Vec<Name>,
+    pub(crate) roles: Vec<Name>,
 }
 
 impl NodeHolds {
@@ -914,6 +1431,8 @@ impl NodeHolds {
                 control_position: 0,
             },
             compiled: Vec::new(),
+            groups: Vec::new(),
+            roles: Vec::new(),
         }
     }
 }
