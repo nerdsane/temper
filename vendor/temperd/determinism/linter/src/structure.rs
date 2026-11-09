@@ -63,6 +63,15 @@ const KERNEL_THAT_SEALS: &[Rule] = &[
     NoSuppression,
     NoPanic,
 ];
+/// The crate that runs an app's modules: it decides, and asks wasmtime, which returns its errors as `anyhow`'s and says
+/// what stopped a module by this one type.
+const MODULE_HOST: &[Rule] = &[
+    NoTests,
+    NoWorld(&[]),
+    ListedReach(&["anyhow", "wasmtime", "wasmtime_environ::trap_encoding::Trap"]),
+    NoSuppression,
+    NoPanic,
+];
 /// The crate that evaluates policy: it decides, and asks Cedar, the one engine it may call (S-POLICY-02), by Cedar's
 /// syntax tree, whose names are made of this string type.
 const POLICY: &[Rule] = &[
@@ -202,7 +211,7 @@ static CRATES: &[(&str, &[Rule])] = &[
     ("temper-quint-parser", KERNEL),
     ("temper-host", HOST),
     ("temper-api", KERNEL),
-    ("temper-wasm", KERNEL),
+    ("temper-wasm", MODULE_HOST),
     ("temper-policy", POLICY),
     ("temper-serve", KERNEL),
     ("temper-admission", ADMISSION),
