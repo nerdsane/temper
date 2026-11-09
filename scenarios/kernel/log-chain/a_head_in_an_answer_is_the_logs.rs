@@ -24,6 +24,11 @@ fn holds(sim: &Sim<Items>, reached: &Reached) -> Result<(), String> {
     Ok(())
 }
 
+/// What this asks of a run's answers it holds of the run as it came, so a run goes no further for them.
+fn enough(_: &Reached) -> bool {
+    true
+}
+
 pub fn run(seed: u64) -> Ending {
-    a_run(seed, holds)
+    a_run(seed, enough, holds)
 }

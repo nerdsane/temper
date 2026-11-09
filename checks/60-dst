@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Every scenario on its first 20 seeds and on each seed its RED.md names, each seed twice to one trace, and the
-# scenarios listed and the covers lines declared must agree. Only a scenario that never passed on main may fail, on
-# the seed its RED.md names, and it counts for nothing. A scenarios binary byte for byte the same as one that already
-# passed on these seeds takes that answer, since one binary and one seed give one trace. Further seeds run without
-# stopping on the gate's continuous machine, which names each red seed with its commit. Sesh, decisions 115 and 116:
-# "a gate that runs two and a half hours ... on every commit is insane", and "Per commit we check very light only what
-# the commit touches". checks/dst-seeds stays the count a plant's scenario runs on.
+# Every scenario on its first 3 seeds and on each seed its RED.md names, the first of them and each RED.md seed run
+# twice to one trace, and the scenarios listed and the covers lines declared must agree. Only a scenario that never
+# passed on main may fail, on the seed its RED.md names, and it counts for nothing. A scenarios binary byte for byte the
+# same as one that already passed on these seeds takes that answer, since one binary and one seed give one trace. Every
+# scenario on 200 seeds, and new seeds past them, run without stopping on main's newest commit on the gate's
+# continuous machine, which names each red seed with its commit. Sesh, decision 138: "per code commit, `60-dst` runs
+# every scenario at 3 seeds, one of them run twice to compare", in place of decisions 115 and 116's 20 seeds twice.
+# checks/dst-seeds stays the count a plant's scenario runs on.
 # covers = ["C-17"]
 # route = "structure"
 set -euo pipefail
 # In the workspace's own build, at its opt-level, so the scenarios binary checks/10-build has just built is the one that
-# runs: 20 seeds twice cost about 1.5 minutes more than at opt-level 3, and a build of its own at opt-level 3 cost about
-# 8 minutes on every commit that changed the code. Debug assertions and overflow checks stay on, and a seed's trace is
-# the same at either level.
-cargo run -q --locked -p temper-v2 -- dst all --seeds 20 --twice
+# runs: a build of its own at opt-level 3 cost about 8 minutes on every commit that changed the code. Debug assertions
+# and overflow checks stay on, and a seed's trace is the same at either level.
+cargo run -q --locked -p temper-v2 -- dst all --seeds 3 --twice-first 1
