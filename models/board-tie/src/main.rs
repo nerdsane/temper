@@ -18,9 +18,9 @@ use temper_ir::values::OpaqueId;
 use temper_ir::verdict_record::THIS_RELEASE;
 use temper_kernel::commit::Serving;
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
-use temper_kernel::scope::mint_running;
-use temper_kernel::served::{HeldBundle, ServedMachine};
-use temper_kernel::{ActorMachine, MachineError, Row, Txn};
+use temper_kernel::scope::{RunningScope, mint_running};
+use temper_kernel::served::{HeldBundle, NodeBundles, ServedMachine};
+use temper_kernel::{ActorMachine, MachineError, NodeRow, OnNode, Row, Txn};
 
 /// Long enough to go through both proposals with a restart among them, and short enough that there are many.
 const WALKS: u64 = 300;
@@ -34,6 +34,18 @@ const APP: u128 = 1;
 struct Rows {
     rows: BTreeMap<Vec<u8>, Vec<u8>>,
     epoch: u64,
+    running: Option<RunningScope>,
+}
+
+/// No node stands under these rows: the row, the drain and the barrier are `temper_host::pointers`, which this doesn't walk.
+impl OnNode for Rows {
+    fn running(&self) -> Option<&RunningScope> {
+        self.running.as_ref()
+    }
+    fn on_node(&self, _row: NodeRow) -> Option<Vec<u8>> {
+        None
+    }
+    fn tell_node(&mut self, _row: NodeRow, _value: &[u8]) {}
 }
 
 impl Txn for Rows {
@@ -87,7 +99,7 @@ fn held() -> HeldBundle {
         limits: vec![],
     };
     let serving = Serving { bundle: bundle(0), control_position: 0 };
-    HeldBundle::of(app, serving).also_compiled(&bundle(1)).also_compiled(&bundle(2))
+    HeldBundle::of(app.clone(), serving).also_holds(&bundle(1), app.clone()).also_holds(&bundle(2), app)
 }
 
 fn a_person() -> Principal {
@@ -109,6 +121,8 @@ fn verdict(of: &str, admits: bool) -> String {
 /// The real control actor on one holder, and what the model's commit steps have done with its rows.
 struct Real {
     machine: ServedMachine,
+    /// What the node holds, which a control request reads through.
+    given: NodeBundles,
     /// What has landed, which a handler runs on.
     rows: Rows,
     /// A handler's write, not landed.
@@ -121,26 +135,39 @@ struct Real {
 
 impl Real {
     fn new() -> Result<Self, MachineError> {
-        let rows = Rows { rows: BTreeMap::new(), epoch: 1 };
-        let machine = Self::started(&rows)?;
-        Ok(Self { machine, rows, tail: None, late: None, proposals: BTreeMap::new() })
+        let name = format!("t{TENANT:032x}-a{APP:032x}-{CONTROL_ACTOR}");
+        let running = mint_running(&name).map_err(|why| MachineError(format!("{why:?}")))?;
+        let RunningScope::Actor(actor) = &running else {
+            return Err(MachineError(String::from("a control actor's name is no actor's")));
+        };
+        let mut given = NodeBundles::default();
+        given.hold(&actor.app(), held());
+        let rows = Rows { rows: BTreeMap::new(), epoch: 1, running: Some(running) };
+        let machine = Self::started(&rows, &given)?;
+        Ok(Self { machine, given, rows, tail: None, late: None, proposals: BTreeMap::new() })
     }
 
     /// A holder's machine, as a host makes one and starts it: on what its restore holds.
-    fn started(rows: &Rows) -> Result<ServedMachine, MachineError> {
-        let name = format!("t{TENANT:032x}-a{APP:032x}-{CONTROL_ACTOR}");
+    fn started(rows: &Rows, given: &NodeBundles) -> Result<ServedMachine, MachineError> {
         let mut machine = ServedMachine::default();
-        machine.runs_in(mint_running(&name))?;
-        machine.serves(Some(&held()));
-        let running = mint_running(&name).ok();
-        machine.recovered(running.as_ref(), &mut rows.clone()).map_err(|why| MachineError(format!("{why:?}")))?;
+        if let Some(RunningScope::Actor(actor)) = &rows.running {
+            machine.serves(given, actor);
+        }
+        machine.recovered(rows.running.as_ref(), &mut rows.clone()).map_err(|why| MachineError(format!("{why:?}")))?;
         Ok(machine)
+    }
+
+    /// What the control actor says to this, as a handler has it answered.
+    fn answer(&mut self, request: &ControlRequest, on: &mut Rows) -> Result<ControlReply, MachineError> {
+        let asked = request.to_bytes()?;
+        let answered = self.machine.handle_on_node(&asked, &self.given, on);
+        ControlReply::from_bytes(&answered.ok_or_else(|| MachineError(String::from("the control actor did not take this")))??)
     }
 
     /// Asks the actor as a handler would. `Ok` says whether it wrote, and keeps what it wrote as a tail.
     fn ask(&mut self, request: &ControlRequest) -> Result<(ControlReply, bool), MachineError> {
         let mut after = self.rows.clone();
-        let reply = ControlReply::from_bytes(&self.machine.handle(&request.to_bytes()?, &mut after)?)?;
+        let reply = self.answer(request, &mut after)?;
         let wrote = after.rows.keys().filter(|key| !self.rows.rows.contains_key(*key)).count() > 0;
         if wrote {
             self.tail = Some(after);
@@ -151,7 +178,7 @@ impl Real {
     /// A read that leaves nothing behind.
     fn read(&mut self, request: &ControlRequest) -> Result<ControlReply, MachineError> {
         let mut seen = self.rows.clone();
-        ControlReply::from_bytes(&self.machine.handle(&request.to_bytes()?, &mut seen)?)
+        self.answer(request, &mut seen)
     }
 }
 
@@ -212,7 +239,7 @@ fn step_both(m: &Board, s: &State, step: Step, real: &mut Real) -> Result<Option
         Step::Restart if next.is_some() => {
             real.late = real.tail.take();
             real.rows.epoch += 1;
-            real.machine = Real::started(&real.rows).map_err(failed)?;
+            real.machine = Real::started(&real.rows, &real.given).map_err(failed)?;
         }
         _ => {}
     }
