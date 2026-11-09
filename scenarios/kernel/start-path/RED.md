@@ -2,6 +2,22 @@
 
 One start path that adds no move (S-CLUSTER-02), ready means recovered (S-CLUSTER-03) and failure that stays in its actor or app (S-TENANT-05), on the real machines through the simulator.
 
+## The two that stayed out, back in
+
+`a_failed_control_actor_fails_its_app` and `a_read_of_no_control_actor_claims_nothing` are back in `mod.rs`, each changed for the reason that kept it out.
+
+`a_failed_control_actor_fails_its_app`'s last step was `Step::Load`, which reached no start once every life that knew of the failure had gone. It is now a caller's read of the control actor's pointer, from a node that is up, which the runtime routes to whichever node holds it. Nothing else in the file changed. It ran on seeds 0 to 5 at the commit below, main's code with nothing taken out, through `ws-run`, and failed on an assertion on seeds 3 and 4 and passed on the other four. Both fail at the last check: after the seed's faults and the caller's ask, node 1, the holder that stalled before the failure, still says ready, the other nodes say starting, so the app stands as ready on the word of a start older than the one that failed. No stand-in was needed.
+
+scenario=a_failed_control_actor_fails_its_app seed=3 commit=d534559a339285abc5c3c6f3dc6089a69df4c12f assertion=transition 1990: the latest start of t00000000000000000000000000000003-a0000000000000000000000000000001f-control failed, and its app stands as Ready with the nodes saying [(1, Ready { read: Absent }), (2, Starting), (3, Starting)]
+scenario=a_failed_control_actor_fails_its_app seed=4 commit=d534559a339285abc5c3c6f3dc6089a69df4c12f assertion=transition 2416: the latest start of t00000000000000000000000000000003-a0000000000000000000000000000001f-control failed, and its app stands as Ready with the nodes saying [(1, Starting), (2, Ready { read: Absent })]
+
+What green has to do there: `app_status_of` stands on the latest start that has ended, and a start still going takes nothing back, so once the nodes that saw the failure have restarted, a node's ready from an earlier epoch stands again. Either a node's ready under an epoch older than the actor's latest stops counting, or the caller's ask has to reach a start that ends, failed, typed. Which of those these seeds hit, a stale ready or a start on rotted files that never ends, is for the builder to read from the seed.
+
+`a_read_of_no_control_actor_claims_nothing`'s proposal named `a-later-bundle` on `bundle-of-orders`, which S-DOOR-09 refuses as `NotABundle`. Its app now serves under a bundle hash and its proposal names another, both constants in its own file, and nothing it asserts changed. Its door is built, and it passed on seeds 0 to 5 at `d534559a`. So it ran at the commit below, which takes that door out: a control actor's door sends everything to the actor. The commit after these lines puts it back byte for byte. It failed on an assertion on seeds 0 to 3, all it ran.
+
+scenario=a_read_of_no_control_actor_claims_nothing seed=0 commit=fb981f2abb27f8869543e731aa6590380727d3c8 assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_read_of_no_control_actor_claims_nothing seed=1 commit=fb981f2abb27f8869543e731aa6590380727d3c8 assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
 ## Red on the tree main brought
 
 `starting.rs` changed under these after the lines in the next section, when main gave its app the read statements a real default deny needs, so each of the five ran again on that tree. The first four ran at the merge below, main's code with nothing taken out, on seeds 0 to 3, and each failed on an assertion on all 4. The fifth passes on that tree, since main's `read_stored` is one call of the decoder, so it ran at the commit below it, which is that merge with a `read_stored` that decodes and then says no bytes read. The commit after these lines takes that back, and nothing else. It failed on an assertion on all 4.
