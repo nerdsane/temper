@@ -11,8 +11,8 @@
 //!   Any other crate names none. To compute a next record from an effect, a program has to name one.
 //! - The IR defines these kinds, and in it only their definitions, what the compiler derives for them and
 //!   `Expr::parts`, which walks an expression's children, name them.
-//! - The step's `transition` and `evaluate`, and `Evaluates::evaluated`, which is `evaluate` as a method, are
-//!   named only in `temper-step` and the obligation builder, and a kernel crate's bodies reach them nowhere
+//! - The step's `transition` and `evaluate` are named only in `temper-step` and the obligation builder, and a
+//!   kernel crate's bodies reach them nowhere
 //!   else, however the name got there. Anything else that took next records from them, over a side of its
 //!   own, would run no rule.
 //! - What holds next records and generated checks has no public way in: each program under
@@ -50,8 +50,8 @@
 //! What this can't see: a second interpreter that names none of those kinds, which can only read them
 //! through their `Debug` text, a block copied with its shape changed, a macro in the IR that writes a
 //! function called what a derive writes, a write that goes round the transaction to the runtime's own,
-//! which `checks/49-one-log-schema` refuses, a crate outside the kernel that calls `evaluated` under a glob
-//! import, and what a host does behind one of `Txn`'s methods. The script's fixtures and S-VERIFY-05's
+//! which `checks/49-one-log-schema` refuses, and what a host does behind one of `Txn`'s methods. The script's
+//! fixtures and S-VERIFY-05's
 //! differential are what catch a meaning that changed.
 //!
 //! The script builds this file alone, as a program. Exit 1 is a broken rule and exit 2 means the check
@@ -101,13 +101,14 @@ const LOG_VALUE: &str = "CommitRecord::to_row";
 /// What hears each move in the simulator, as it sits in `temper-kernel`, and its one method.
 const WATCH: &str = "commit::MoveWatch";
 const WATCH_HEARS: &str = "commit::MoveWatch::decided";
-/// The step's two functions, as they sit in `temper-step`, with `evaluate` as a method and the trait it is on.
-const STEP_FUNCTIONS: [&str; 4] = [
-    "interpret::transition",
-    "interpret::evaluate",
-    "interpret::Evaluates",
-    "interpret::Evaluates::evaluated",
-];
+/// What asks the app's policy, as it sits in `temper-kernel`, and the two files that may hold one (decision 99).
+const DOOR: &str = "policy::PolicyDoor";
+const DOOR_FILES: [&str; 2] = ["crates/temper-kernel/src/commit.rs:", "crates/temper-kernel/src/read.rs:"];
+/// The one pointer a machine holds, which loads the bundle of the app an actor runs in, and its one file (decision 99).
+const BUNDLE_OF: &str = "commit::BundleOf";
+const BUNDLE_OF_FILE: &str = "crates/temper-kernel/src/commit.rs:";
+/// The step's two functions, as they sit in `temper-step`.
+const STEP_FUNCTIONS: [&str; 2] = ["interpret::transition", "interpret::evaluate"];
 /// Where the transaction declares what writes to the store, as it sits in `temper-kernel`.
 const PUT: &str = "Txn::put";
 const SEAM_WRITES: [&str; 2] = [PUT, "Txn::delete"];
@@ -713,12 +714,15 @@ fn no_waits(built: &Path) -> Result<Vec<String>> {
             }
             if in_an_object && names_a_trait {
                 in_an_object = false;
-                if into_crate(place.line, "temper_kernel") != Some(WATCH) {
+                let named = into_crate(place.line, "temper_kernel");
+                let the_door = is_kernel && named == Some(DOOR) && DOOR_FILES.iter().any(|file| place.span.starts_with(file));
+                if named != Some(WATCH) && !the_door {
                     found.push("a trait object: a handle to the outside can be carried in by one");
                 }
             }
             names_a_trait = place.line == "Trait,";
-            if can_reach_the_step && place.line.starts_with("kind: FnPtr(") {
+            let the_bundle_of = is_kernel && place.owner == BUNDLE_OF && place.span.starts_with(BUNDLE_OF_FILE);
+            if can_reach_the_step && place.line.starts_with("kind: FnPtr(") && !the_bundle_of {
                 found.push("a function pointer: a handle to the outside can be carried in by one");
             }
             for what in found {

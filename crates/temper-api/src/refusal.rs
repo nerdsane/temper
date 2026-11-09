@@ -7,8 +7,9 @@ use temper_ir::kinds::principal::CallerKind;
 use temper_ir::values::Name;
 use temper_kernel::caller::CallerRefusal;
 use temper_kernel::commit::RefusedFor;
+use temper_kernel::control::ControlRefusal;
 use temper_kernel::platform::PlatformRefusal;
-use temper_kernel::refusal::{Asked, HowToAsk, InputProblem, Passes, RefusedBy, TypedRefusal, WouldPass};
+use temper_kernel::refusal::{Asked, HowToAsk, InputProblem, LetThrough, RefusedBy, TypedRefusal, WouldLetThrough};
 
 use crate::ApiAnswer;
 use crate::json::{object, quoted, written_list, written_object};
@@ -159,13 +160,16 @@ fn code_of_move(reason: &RefusedFor) -> (Status, &'static str, Option<&str>) {
 
 const NOT_ALLOWED: &str = "not_allowed";
 
+/// Is this what the policy refused, which a caller hears whatever else stopped the step?
+pub fn by_policy(told: Option<&TypedRefusal>) -> bool {
+    told.is_some_and(|told| matches!(told.refused_by, RefusedBy::NoStatement | RefusedBy::Statement { .. }))
+}
+
 /// What a caller hears of a move the kernel refused: a typed code, and what the machine says this caller may read of
 /// it. A caller the policy would not let make the move hears that it may not, whatever else stopped the step, so its
 /// code says no more of a record than its fields do.
 pub fn of_move(reason: &RefusedFor, told: Option<&TypedRefusal>) -> ApiAnswer {
-    let by_policy =
-        told.is_some_and(|told| matches!(told.refused_by, RefusedBy::NoStatement | RefusedBy::Statement { .. }));
-    let (status, code, why) = if by_policy {
+    let (status, code, why) = if by_policy(told) {
         (Status::NotAllowed, NOT_ALLOWED, None)
     } else {
         code_of_move(reason)
@@ -181,6 +185,18 @@ pub fn of_move(reason: &RefusedFor, told: Option<&TypedRefusal>) -> ApiAnswer {
         None
     };
     telling(status, fields, told.or(held.as_ref()))
+}
+
+/// What a caller hears of a control actor's refusal.
+pub fn of_control(reason: &ControlRefusal) -> ApiAnswer {
+    match reason {
+        ControlRefusal::Caller => refused(Status::NotAllowed, "not_allowed"),
+        ControlRefusal::NoSuchProposal => refused(Status::NotFound, "no_such_proposal"),
+        ControlRefusal::NotAdmitted => refused(Status::Refused, "not_admitted"),
+        ControlRefusal::NotCompiled => refused(Status::Refused, "not_compiled"),
+        ControlRefusal::KeyConflict => refused(Status::Conflict, "key_conflict"),
+        ControlRefusal::CouldNotRun { .. } => unavailable(),
+    }
 }
 
 /// An answer with these fields and what the machine says a refused caller may read.
@@ -263,8 +279,8 @@ fn refused_by(by: &RefusedBy) -> String {
     }
 }
 
-fn would_pass(pass: &WouldPass) -> String {
-    let passes = |one: &Passes| {
+fn would_pass(pass: &WouldLetThrough) -> String {
+    let passes = |one: &LetThrough| {
         let (kind, name) = match &one.who {
             Who::Caller(CallerKind::Person) => ("caller", quoted("person")),
             Who::Caller(CallerKind::AgentForPerson) => ("caller", quoted("agent_for_person")),
@@ -280,24 +296,24 @@ fn would_pass(pass: &WouldPass) -> String {
         of_kind(kind, &[("name", name), ("on_condition", one.on_condition.to_string())])
     };
     match pass {
-        WouldPass::Callers { who } => {
+        WouldLetThrough::Callers { who } => {
             let each: Vec<String> = who.iter().map(passes).collect();
             of_kind("callers", &[("who", written_list(&each))])
         }
-        WouldPass::Statuses { statuses } => {
+        WouldLetThrough::Statuses { statuses } => {
             let each: Vec<String> = statuses.iter().map(named).collect();
             of_kind("earlier_state", &[("statuses", written_list(&each))])
         }
-        WouldPass::AnotherState => of_kind("another_state", &[]),
-        WouldPass::AnotherValueOfTheKey => of_kind("another_value_of_the_key", &[]),
-        WouldPass::ForbidNoLongerHolding => of_kind("forbid_no_longer_holding", &[]),
-        WouldPass::AnAbsentRecord => of_kind("an_absent_record", &[]),
-        WouldPass::ARecordThatExists => of_kind("a_record_that_exists", &[]),
-        WouldPass::InputItsSchemaTakes => of_kind("input_its_schema_takes", &[]),
-        WouldPass::AKey => of_kind("a_key", &[]),
-        WouldPass::AnotherKey => of_kind("another_key", &[]),
-        WouldPass::TheRecordAsItStands => of_kind("the_record_as_it_stands", &[]),
-        WouldPass::Nothing => of_kind("nothing", &[]),
+        WouldLetThrough::AnotherState => of_kind("another_state", &[]),
+        WouldLetThrough::AnotherValueOfTheKey => of_kind("another_value_of_the_key", &[]),
+        WouldLetThrough::ForbidNoLongerHolding => of_kind("forbid_no_longer_holding", &[]),
+        WouldLetThrough::AnAbsentRecord => of_kind("an_absent_record", &[]),
+        WouldLetThrough::ARecordThatExists => of_kind("a_record_that_exists", &[]),
+        WouldLetThrough::InputItsSchemaTakes => of_kind("input_its_schema_takes", &[]),
+        WouldLetThrough::AKey => of_kind("a_key", &[]),
+        WouldLetThrough::AnotherKey => of_kind("another_key", &[]),
+        WouldLetThrough::TheRecordAsItStands => of_kind("the_record_as_it_stands", &[]),
+        WouldLetThrough::Nothing => of_kind("nothing", &[]),
     }
 }
 

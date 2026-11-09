@@ -19,8 +19,11 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
-use temper_kernel::commit::{CommitCause, CommitRecord, MoveMachine, MoveReply, MoveRequest, Serving};
+use temper_ir::scope::AppId;
+use temper_kernel::commit::{CommitCause, CommitRecord, MoveMachine, MoveReply, MoveRequest, MoveWatch, Serving};
 use temper_kernel::log::{LOG_PREFIX, log_key};
+use temper_kernel::policy::{Authority, PolicyDoor};
+use temper_kernel::start::{BundleUnreadable, ReadAnswer, StartFailure};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_step::{Planned, TransitionTable};
 
@@ -395,9 +398,26 @@ fn walk(app: &App, new_machine_each_run: bool) -> Result<Vec<(Vec<Heard>, BTreeM
     Ok(seen)
 }
 
+/// All a machine holds, field by field, by what each is made of where its own type is the kernel's alone. Sesh allowed
+/// the five after the first two (decision 99, "1 3 4 5 6 - yes"), and none of them keeps a timer: a further field fails.
+type MachineHolds = (
+    TransitionTable,
+    Serving,
+    // `door`
+    Option<(Box<dyn PolicyDoor>, Authority)>,
+    // `watch`
+    Option<Box<dyn MoveWatch>>,
+    // `bundle_of`
+    Option<fn(AppId) -> Result<TransitionTable, BundleUnreadable>>,
+    // `read_at_start`
+    Result<ReadAnswer, StartFailure>,
+    // `own_name`
+    Option<String>,
+);
+
 fn check(broken: &mut Vec<String>) -> Result<(), MachineError> {
-    if size_of::<MoveMachine>() != size_of::<(TransitionTable, Serving)>() {
-        broken.push("a machine holds more than its table and what it serves, and a timer lives in no machine".to_string());
+    if size_of::<MoveMachine>() != size_of::<MachineHolds>() {
+        broken.push("a machine holds more than `MachineHolds` names, and a timer lives in no machine".to_string());
     }
     let app = app();
     let mut machine = machine_of(app.clone());
@@ -508,7 +528,7 @@ fn wake_up_behind_pending_work(broken: &mut Vec<String>) -> Result<(), MachineEr
     let later = FollowOn::Intent {
         action: name("Again"),
         on: Target::This,
-        input: BTreeMap::new(),
+        input: BTreeMap::new().into(),
     };
     app.actions.push(action("Promise", Sources::Absent, vec![to_status("Held")], vec![later]));
     let mut machine = machine_of(app);
