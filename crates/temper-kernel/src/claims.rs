@@ -837,17 +837,25 @@ impl ClaimedMove {
         match self.asked.clone() {
             Asked::Actor | Asked::Commit => self.heard_move(MoveReply::from_bytes(reply)?),
             Asked::Holder(at) => self.heard_claim(at, ClaimAnswer::from_bytes(reply)?),
-            Asked::Confirming { key, by } => Ok(TaskStep::Answer(match MoveReply::from_bytes(reply)? {
-                MoveReply::Refused {
-                    reason: RefusedFor::NeedsClaims { .. },
-                } => MoveReply::Refused {
-                    reason: RefusedFor::KeyHeld {
-                        key,
-                        by: Some(OpaqueId::new(by)),
-                    },
-                },
-                other => other,
-            })),
+            Asked::Confirming { key, by } => {
+                let reply = MoveReply::from_bytes(reply)?;
+                let needs_claims = matches!(
+                    reply,
+                    MoveReply::Refused {
+                        reason: RefusedFor::NeedsClaims { .. }
+                    }
+                );
+                Ok(TaskStep::Answer(if needs_claims {
+                    MoveReply::Refused {
+                        reason: RefusedFor::KeyHeld {
+                            key,
+                            by: Some(OpaqueId::new(by)),
+                        },
+                    }
+                } else {
+                    reply
+                }))
+            }
         }
     }
 
