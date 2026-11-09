@@ -104,6 +104,11 @@ fn line(
 
 fn timed<T>(work: impl FnOnce() -> T) -> (T, f64, u64, u64) {
     let began = Instant::now();
+    // Where there is no hardware counter, as on a workspace, only the clock and the heap are read.
+    if crate::budget::instruction_counter().is_err() {
+        let (result, heap) = heap_during(work);
+        return (result, began.elapsed().as_secs_f64(), 0, heap);
+    }
     let ((result, heap), instructions) = match instructions_during(|| heap_during(work)) {
         Ok(counted) => counted,
         Err(why) => panic!("{why}"),
