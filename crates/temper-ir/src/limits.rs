@@ -174,10 +174,10 @@ pub const fn fits_a_record_id(length: usize) -> Option<usize>
 
 //@ } // verus!
 
-/// How deep kernel code may recurse on what an app gave it. A deep input once overflowed the stack and
-/// took every tenant on the node with it (L2-180).
 /*~ verus! { ~*/
 
+/// How deep kernel code may recurse on what an app gave it. A deep input once overflowed the stack and
+/// took every tenant on the node with it (L2-180).
 pub /*~ exec ~*/ const RECURSION: Limit<Levels> = Limit::new(
     "recursion on app input",
     Levels(128),
@@ -605,10 +605,10 @@ pub const RENAMINGS_PER_STATE: Limit<Count> = Limit::new(
     Reason::Attack("a rule naming many record types, to make its renamings the product of their factorials"),
 );
 
-/// How many terms a polynomial may have while the checker normalizes one. Each product of sums multiplies
-/// what it holds, so without this a short proof text could ask for more terms than the machine has room.
 /*~ verus! { ~*/
 
+/// How many terms a polynomial may have while the checker normalizes one. Each product of sums multiplies
+/// what it holds, so without this a short proof text could ask for more terms than the machine has room.
 pub /*~ exec ~*/ const POLYNOMIAL_TERMS: Limit<Count> = Limit::new(
     "terms of one polynomial in a proof step",
     Count(4096),
@@ -617,11 +617,11 @@ pub /*~ exec ~*/ const POLYNOMIAL_TERMS: Limit<Count> = Limit::new(
 
 /*~ } ~*/
 
+/*~ verus! { ~*/
+
 /// How many nodes one term of a proof may have, written out in full. The arena shares what repeats, so a
 /// few lines of `let` can name a term whose full form has more nodes than there are atoms, and a walk over
 /// a term costs its full form.
-/*~ verus! { ~*/
-
 pub /*~ exec ~*/ const TERM_NODES: Limit<Count> = Limit::new(
     "nodes of one term in a proof, written out in full",
     Count(1_048_576),
