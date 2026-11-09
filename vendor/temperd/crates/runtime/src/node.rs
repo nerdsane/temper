@@ -146,10 +146,20 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
     }
 }
 
+/// What this process may hold open, which a node's store runs out of at about 75 actors under a shell's default of
+/// 1,024, so whoever runs it can see that from its first line.
+fn say_open_files() {
+    let limits = std::fs::read_to_string("/proc/self/limits").unwrap_or_default();
+    if let Some(line) = limits.lines().find(|line| line.starts_with("Max open files")) {
+        eprintln!("node: {}", line.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+}
+
 impl<A: Actor> Node<A> {
     /// A node on a real bucket and real disk, whose actors' code starts with `given`. Each start is
     /// a new boot of its node, by the clock.
     pub fn start(settings: NodeSettings, given: A::Given) -> io::Result<Self> {
+        say_open_files();
         let options = Options {
             process: Process {
                 node: settings.node,
