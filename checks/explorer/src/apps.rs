@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
-use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr, ManyOp, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, Context, Expr, ManyOp, MatchArm, UnaryOp};
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::policy::{Grantable, Policy};
 use temper_ir::kinds::principal::Cause;
@@ -13,7 +13,7 @@ use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, Sentence};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
-use temper_ir::values::{Int, Name, Type, Value};
+use temper_ir::values::{Int, Name, Time, Type, Value};
 
 pub fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in these apps is a name")
@@ -810,6 +810,508 @@ pub fn every_kind_of_input() -> App {
                 },
             ),
         ],
+        vec![],
+    )
+}
+
+/// One input key, `flag`, a boolean, and a follow-on's input that hands it on.
+fn flag_key() -> InputKey {
+    caller_key("flag", Type::Bool)
+}
+
+fn hands_on_its_flag() -> BTreeMap<Name, Expr> {
+    [(name("flag"), Expr::Input(name("flag")))].into()
+}
+
+/// A holder's first move sends a flag on by an intent and by a timer's arming, each to a later move of its own, and
+/// arming again replaces what the arming carries. It reads as `tla/carried.tla` does.
+pub fn carried() -> App {
+    let holder = record("Holder", None, &["Filled"], vec![flag("by_intent"), flag("by_timer")]);
+    let takes_flag = || InputSchema { keys: vec![flag_key()] };
+    let the_arming = || FollowOn::ArmTimer {
+        timer: name("later"),
+        input: hands_on_its_flag(),
+    };
+    let fill = Action {
+        input: takes_flag(),
+        effects: vec![set_status("Filled")],
+        follow_ons: vec![
+            FollowOn::Intent {
+                action: name("take_intent"),
+                on: Target::This,
+                input: hands_on_its_flag(),
+            },
+            the_arming(),
+        ],
+        ..action("fill", "Holder", Sources::Absent)
+    };
+    let arm_again = Action {
+        input: takes_flag(),
+        follow_ons: vec![the_arming()],
+        ..action("arm_again", "Holder", from(&["Filled"]))
+    };
+    let take_intent = Action {
+        input: takes_flag(),
+        guard: vec![only_by(Cause::IntentDelivery)],
+        effects: vec![set("by_intent", Expr::Input(name("flag")))],
+        ..action("take_intent", "Holder", from(&["Filled"]))
+    };
+    let take_timer = Action {
+        input: takes_flag(),
+        guard: vec![only_by(Cause::TimerFire)],
+        effects: vec![set("by_timer", Expr::Input(name("flag")))],
+        ..action("take_timer", "Holder", from(&["Filled"]))
+    };
+    // Its rule holds whatever is carried: a rule on what a holder's flags hold would have the check on every move
+    // refuse what breaks it, and this is here so that every state stays to be read.
+    app(
+        vec![holder],
+        vec![fill, arm_again, take_intent, take_timer],
+        vec![cross(
+            "holders_are_holders",
+            over_rows(BindOp::ForAll, "Holder", "h", truth(true)),
+        )],
+        vec![timer("later", "Holder", "take_timer")],
+    )
+}
+
+/// A message hands a flag to its receiver, and its outcome comes back to its sender as a move of its own, heard if
+/// it was applied and unheard if it was refused. It reads as `tla/heard.tla` does.
+pub fn heard() -> App {
+    let sender = record("Sender", None, &["Sent", "Heard", "Unheard"], vec![]);
+    let receiver = record("Receiver", None, &["Open"], vec![flag("took")]);
+    let send = Action {
+        input: InputSchema {
+            keys: vec![flag_key(), caller_key("to", Type::Id(name("Receiver")))],
+        },
+        effects: vec![set_status("Sent")],
+        follow_ons: vec![FollowOn::Message {
+            action: name("take"),
+            to: Expr::Input(name("to")),
+            input: hands_on_its_flag(),
+            paths: OutcomePaths {
+                applied: Some(name("hear")),
+                refused: Some(name("hear_nothing")),
+                ..OutcomePaths::default()
+            },
+        }],
+        ..action("send", "Sender", Sources::Absent)
+    };
+    let comes_back = |called: &str, to: &str| Action {
+        guard: vec![only_by(Cause::Message)],
+        effects: vec![set_status(to)],
+        ..action(called, "Sender", from(&["Sent"]))
+    };
+    let open_receiver = Action {
+        effects: vec![set_status("Open")],
+        ..action("open_receiver", "Receiver", Sources::Absent)
+    };
+    let take = Action {
+        input: InputSchema { keys: vec![flag_key()] },
+        guard: vec![only_by(Cause::Message)],
+        effects: vec![set("took", Expr::Input(name("flag")))],
+        ..action("take", "Receiver", from(&["Open"]))
+    };
+    let some_sender_heard = || some_row_is("Sender", "s", &["Heard"]);
+    let some_receiver_took = || {
+        let took = Expr::Field {
+            of: Box::new(binary(
+                BinaryOp::Get,
+                Expr::Table(name("Receiver")),
+                Expr::Bound(name("r")),
+            )),
+            record: name("Receiver"),
+            field: name("took"),
+        };
+        over_rows(BindOp::Exists, "Receiver", "r", took)
+    };
+    app(
+        vec![sender, receiver],
+        vec![
+            send,
+            comes_back("hear", "Heard"),
+            comes_back("hear_nothing", "Unheard"),
+            open_receiver,
+            take,
+        ],
+        vec![
+            cross(
+                "heard_means_taken",
+                binary(BinaryOp::Implies, some_sender_heard(), some_receiver_took()),
+            ),
+            cross(
+                "took_means_heard",
+                binary(BinaryOp::Implies, some_receiver_took(), some_sender_heard()),
+            ),
+        ],
+        vec![],
+    )
+}
+
+/// Each of the four kinds of call has its answer run under its own cause, on a path that takes no other.
+pub fn answers_by_cause() -> App {
+    let job = record("Job", None, &["Idle", "Waiting", "Settled"], vec![]);
+    let on_answer = |path: &str| OutcomePaths {
+        applied: Some(name(path)),
+        ..OutcomePaths::default()
+    };
+    let asks = |called: &str, follow_on: FollowOn| Action {
+        effects: vec![set_status("Waiting")],
+        follow_ons: vec![follow_on],
+        ..action(called, "Job", from(&["Idle"]))
+    };
+    let settles_by = |called: &str, cause: Cause| Action {
+        guard: vec![only_by(cause)],
+        effects: vec![set_status("Settled")],
+        ..action(called, "Job", from(&["Waiting"]))
+    };
+    let begin = Action {
+        effects: vec![set_status("Idle")],
+        ..action("begin", "Job", Sources::Absent)
+    };
+    app(
+        vec![job],
+        vec![
+            begin,
+            settles_by("settle_outside", Cause::EffectAnswer),
+            settles_by("settle_module", Cause::ModuleAnswer),
+            settles_by("settle_other_app", Cause::Message),
+            settles_by("settle_grant", Cause::Message),
+            asks(
+                "ask_outside",
+                FollowOn::OutsideCall {
+                    destination: name("mailer"),
+                    request: truth(true),
+                    paths: on_answer("settle_outside"),
+                },
+            ),
+            asks(
+                "ask_module",
+                FollowOn::ModuleCall {
+                    module: name("scorer"),
+                    input: truth(true),
+                    paths: on_answer("settle_module"),
+                },
+            ),
+            asks(
+                "ask_other_app",
+                FollowOn::ToOtherApp(AppMessage {
+                    alias: name("billing"),
+                    action: name("charge"),
+                    foreign_id: None,
+                    input: BTreeMap::new(),
+                    paths: on_answer("settle_other_app"),
+                }),
+            ),
+            asks(
+                "ask_grant",
+                FollowOn::Grant(GrantChange {
+                    gives: true,
+                    holder: truth(true),
+                    what: Grantable::Ownership,
+                    scope: None,
+                    expiry: None,
+                    budget: None,
+                    paths: on_answer("settle_grant"),
+                }),
+            ),
+        ],
+        vec![cross("jobs_are_jobs", over_rows(BindOp::ForAll, "Job", "j", truth(true)))],
+        vec![],
+    )
+}
+
+/// A module's answer goes on to a path that only an answer may run, with a value its guard reads or with an id,
+/// so that each of its rules is false only on what the report says an answer tries.
+pub fn answer_bound() -> App {
+    let job = record(
+        "Job",
+        None,
+        &["Waiting", "Settled", "Paired"],
+        vec![field("partner", Type::Id(name("Job")), None)],
+    );
+    let begin = Action {
+        effects: vec![set_status("Waiting")],
+        follow_ons: vec![FollowOn::ModuleCall {
+            module: name("scorer"),
+            input: truth(true),
+            paths: OutcomePaths {
+                applied: Some(name("settle")),
+                failed: Some(name("pair_up")),
+                ..OutcomePaths::default()
+            },
+        }],
+        ..action("begin", "Job", Sources::Absent)
+    };
+    let settle = Action {
+        input: InputSchema {
+            keys: vec![caller_key("score", Type::Int)],
+        },
+        guard: vec![
+            only_by(Cause::ModuleAnswer),
+            Require {
+                condition: binary(BinaryOp::Greater, Expr::Input(name("score")), Expr::Literal(number(10))),
+                sentence: sentence("A high score settles it."),
+            },
+        ],
+        effects: vec![set_status("Settled")],
+        ..action("settle", "Job", from(&["Waiting"]))
+    };
+    let pair_up = Action {
+        input: InputSchema {
+            keys: vec![caller_key("partner", Type::Id(name("Job")))],
+        },
+        guard: vec![only_by(Cause::ModuleAnswer)],
+        effects: vec![set_status("Paired"), set("partner", Expr::Input(name("partner")))],
+        ..action("pair_up", "Job", from(&["Waiting"]))
+    };
+    let nobody_is = |called: &str, the_status: &str| {
+        let not_it = binary(BinaryOp::NotEqual, status_of("Job", "j"), status(the_status));
+        cross(called, over_rows(BindOp::ForAll, "Job", "j", not_it))
+    };
+    app(
+        vec![job],
+        vec![begin, settle, pair_up],
+        vec![nobody_is("nobody_settles", "Settled"), nobody_is("nobody_pairs", "Paired")],
+        vec![],
+    )
+}
+
+/// What holds a reference to another record's id.
+#[derive(Clone, Copy)]
+pub enum Kept {
+    Alone,
+    InList,
+    InSet,
+    InMap,
+    InRecord,
+    InSum,
+}
+
+/// An order keeps a reference to an invoice, the most ordinary thing an app does, either way round: it may be paid
+/// before that invoice is there. The rule is false once an order points at an invoice that is there, two moves in.
+pub fn stored_reference(kept: Kept) -> App {
+    let invoice_id = || Type::Id(name("Invoice"));
+    let given = || Expr::Input(name("invoice"));
+    let this_invoice = || Expr::Bound(name("i"));
+    let what_it_keeps = || Expr::Field {
+        of: Box::new(binary(BinaryOp::Get, Expr::Table(name("Order")), Expr::Bound(name("o")))),
+        record: name("Order"),
+        field: name("invoice"),
+    };
+    let is_it = |held: Expr| binary(BinaryOp::Equal, this_invoice(), held);
+    let (ty, value, points_at) = match kept {
+        Kept::Alone => (invoice_id(), given(), is_it(what_it_keeps())),
+        Kept::InList => (
+            Type::List(Box::new(invoice_id())),
+            Expr::Many(ManyOp::MakeList, vec![given()]),
+            is_it(Expr::Unary(UnaryOp::Head, Box::new(what_it_keeps()))),
+        ),
+        Kept::InSet => (
+            Type::Set(Box::new(invoice_id())),
+            Expr::Many(ManyOp::MakeSet, vec![given()]),
+            binary(BinaryOp::Contains, what_it_keeps(), this_invoice()),
+        ),
+        Kept::InMap => (
+            Type::Map(Box::new(invoice_id()), Box::new(Type::Bool)),
+            Expr::MakeMap(vec![(given(), truth(true))]),
+            binary(
+                BinaryOp::Contains,
+                Expr::Unary(UnaryOp::Keys, Box::new(what_it_keeps())),
+                this_invoice(),
+            ),
+        ),
+        Kept::InRecord => (
+            Type::Record([(name("of"), invoice_id())].into()),
+            Expr::MakeRecord([(name("of"), given())].into()),
+            is_it(Expr::Field {
+                of: Box::new(what_it_keeps()),
+                record: name("Order"),
+                field: name("of"),
+            }),
+        ),
+        Kept::InSum => (
+            Type::Sum([(name("Held"), Some(invoice_id()))].into()),
+            Expr::Variant {
+                name: name("Held"),
+                payload: Some(Box::new(given())),
+            },
+            Expr::Match {
+                on: Box::new(what_it_keeps()),
+                arms: vec![MatchArm {
+                    variant: name("Held"),
+                    bound: Some(name("held")),
+                    body: is_it(Expr::Bound(name("held"))),
+                }],
+            },
+        ),
+    };
+    let order = record("Order", None, &["Paid"], vec![field("invoice", ty, None)]);
+    let invoice = record("Invoice", None, &["Open"], vec![]);
+    let pay = Action {
+        input: InputSchema {
+            keys: vec![caller_key("invoice", invoice_id())],
+        },
+        effects: vec![set_status("Paid"), set("invoice", value)],
+        ..action("pay", "Order", Sources::Absent)
+    };
+    let open_invoice = Action {
+        effects: vec![set_status("Open")],
+        ..action("open_invoice", "Invoice", Sources::Absent)
+    };
+    let there = over_rows(BindOp::Exists, "Invoice", "i", points_at);
+    let none = Expr::Unary(UnaryOp::Not, Box::new(there));
+    app(
+        vec![order, invoice],
+        vec![pay, open_invoice],
+        vec![cross(
+            "no_order_points_at_an_invoice",
+            over_rows(BindOp::ForAll, "Order", "o", none),
+        )],
+        vec![],
+    )
+}
+
+/// Bounds that only rules set. No guard compares `amount`, so its values come from what a rule compares a count
+/// with, and a rule about one record that goes through its own type compares records of it.
+pub fn bound_by_rules() -> App {
+    let tally = record(
+        "Tally",
+        None,
+        &["Open"],
+        vec![field("count", Type::Int, Some(number(0)))],
+    );
+    let open_tally = Action {
+        input: InputSchema {
+            keys: vec![caller_key("amount", Type::Int)],
+        },
+        effects: vec![set_status("Open"), set("count", Expr::Input(name("amount")))],
+        ..action("open_tally", "Tally", Sources::Absent)
+    };
+    let its_count = Expr::Field {
+        of: Box::new(Expr::This),
+        record: name("Tally"),
+        field: name("count"),
+    };
+    app(
+        vec![tally],
+        vec![open_tally],
+        vec![
+            rule(
+                "never_forty",
+                RuleForm::SingleRecord {
+                    record: name("Tally"),
+                    holds: binary(BinaryOp::NotEqual, its_count, Expr::Literal(number(40))),
+                },
+            ),
+            rule(
+                "goes_through_its_own_type",
+                RuleForm::SingleRecord {
+                    record: name("Tally"),
+                    holds: over_rows(BindOp::ForAll, "Tally", "t", truth(true)),
+                },
+            ),
+        ],
+        vec![],
+    )
+}
+
+/// A time input is an unbounded input: one guard needs it past a moment the app names, and one before the commit's.
+pub fn booked() -> App {
+    let booking = record("Booking", None, &["Booked"], vec![]);
+    let takes_a_time = |called: &str, op: BinaryOp, against: Expr| Action {
+        input: InputSchema {
+            keys: vec![caller_key("at", Type::Time)],
+        },
+        guard: vec![Require {
+            condition: binary(op, Expr::Input(name("at")), against),
+            sentence: sentence("Only at the right moment."),
+        }],
+        effects: vec![set_status("Booked")],
+        ..action(called, "Booking", Sources::Absent)
+    };
+    let a_moment = Expr::Literal(Value::Time(Time(Int::from_i128(100))));
+    let not_booked = binary(BinaryOp::NotEqual, status_of("Booking", "b"), status("Booked"));
+    app(
+        vec![booking],
+        vec![
+            takes_a_time("book_late", BinaryOp::Greater, a_moment),
+            takes_a_time("book_past", BinaryOp::Less, Expr::Context(Context::Now)),
+        ],
+        vec![cross(
+            "nobody_books",
+            over_rows(BindOp::ForAll, "Booking", "b", not_booked),
+        )],
+        vec![],
+    )
+}
+
+/// A timer whose fire its guard always refuses: the row goes, and its action never ran.
+pub fn a_fire_it_refuses() -> App {
+    let alarm = record("Alarm", None, &["Set"], vec![]);
+    let set_alarm = Action {
+        effects: vec![set_status("Set")],
+        follow_ons: vec![arm("alarm")],
+        ..action("set_alarm", "Alarm", Sources::Absent)
+    };
+    let ring = Action {
+        guard: vec![Require {
+            condition: truth(false),
+            sentence: sentence("Nothing lets this in."),
+        }],
+        ..action("ring", "Alarm", from(&["Set"]))
+    };
+    app(
+        vec![alarm],
+        vec![set_alarm, ring],
+        vec![cross(
+            "alarms_are_alarms",
+            over_rows(BindOp::ForAll, "Alarm", "a", truth(true)),
+        )],
+        vec![timer("alarm", "Alarm", "ring")],
+    )
+}
+
+/// A guard reads only its own actor's state (section 0). An order's guard asks that no order be paid, and it can see
+/// only itself, so that any number can be paid, and a rule that reads them all is false.
+pub fn sees_only_itself() -> App {
+    let order = record("Order", None, &["Paid"], vec![]);
+    let is_paid = |bound: &str| binary(BinaryOp::Equal, status_of("Order", bound), status("Paid"));
+    let none_paid = over_rows(
+        BindOp::ForAll,
+        "Order",
+        "o",
+        Expr::Unary(UnaryOp::Not, Box::new(is_paid("o"))),
+    );
+    let pay = Action {
+        guard: vec![Require {
+            condition: none_paid,
+            sentence: sentence("No order is paid yet."),
+        }],
+        effects: vec![set_status("Paid")],
+        ..action("pay", "Order", Sources::Absent)
+    };
+    let two_paid = Expr::Many(
+        ManyOp::And,
+        vec![
+            binary(BinaryOp::NotEqual, Expr::Bound(name("a")), Expr::Bound(name("b"))),
+            is_paid("a"),
+            is_paid("b"),
+        ],
+    );
+    let some_two = over_rows(
+        BindOp::Exists,
+        "Order",
+        "a",
+        over_rows(BindOp::Exists, "Order", "b", two_paid),
+    );
+    app(
+        vec![order],
+        vec![pay],
+        vec![cross(
+            "at_most_one_is_paid",
+            Expr::Unary(UnaryOp::Not, Box::new(some_two)),
+        )],
         vec![],
     )
 }

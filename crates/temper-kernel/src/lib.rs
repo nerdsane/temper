@@ -24,15 +24,18 @@ pub mod outcome;
 pub mod outside;
 pub mod platform;
 pub mod policy;
-mod presented;
+mod presentation;
 pub mod read;
 pub mod read_models;
 pub mod scope;
 pub mod seal;
+pub mod served;
+pub mod start;
 
 use alloc::{string::String, vec::Vec};
 
 use crate::scope::{InputError, RunningScope};
+use crate::start::{ReadAnswer, StartFailure};
 
 /// Why a machine or its transaction could not go on. The run's changes roll back.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,9 +97,30 @@ pub trait ActorMachine {
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         running.map(drop).map_err(MachineError::from)
     }
+    /// Told, before it starts, what its node was started with for this actor's app, if anything. Most machines were
+    /// made knowing what they serve, and have no use for it.
+    fn serves(&mut self, _bundle: Option<&served::HeldBundle>) {}
     /// Runs before this holder serves anything, with what a restore gave it.
     fn start(&mut self, _txn: &mut impl Txn) -> Result<(), MachineError> {
         Ok(())
+    }
+    /// The rest of this holder's start path, once its first snapshot is stored and its ownership rechecked
+    /// (S-CLUSTER-03): it loads what the actor serves under and reads through the read door callers use, and keeps
+    /// what that read came to for [`Self::read_at_start`]. `Err` means there is nothing to serve with, and that
+    /// stays in this actor, typed (S-TENANT-05). A machine that wraps another hands this, [`Self::read_at_start`] and
+    /// [`Self::told_on_nothing`] on to it, or its actors never load a bundle and every door claims.
+    fn recovered(&mut self, _running: Option<&RunningScope>, _txn: &mut impl Txn) -> Result<(), StartFailure> {
+        Ok(())
+    }
+    /// What the read of [`Self::recovered`] came to. A log with a row that does not read fails what needs it, here
+    /// and on every request, and closing would only carry a damaged disk's page to the bucket.
+    fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
+        Ok(ReadAnswer::Absent)
+    }
+    /// What a request is told on an actor with no files, with no claim, activation or snapshot (S-CLUSTER-02), or
+    /// `None` if it goes to the actor. A machine that says nothing has every request go there.
+    fn told_on_nothing(&mut self, _request: &[u8], _now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+        Ok(None)
     }
     /// Run one request, and return the reply.
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError>;

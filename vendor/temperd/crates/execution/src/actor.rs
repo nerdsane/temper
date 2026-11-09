@@ -12,9 +12,18 @@ type Result<T = ()> = std::result::Result<T, String>;
 
 /// An actor's code. An instance belongs to one activation of the actor on this node.
 pub trait Actor: Send + Sized + 'static {
-    /// Build the instance from saved state. The `Ctx` here refuses writes, so a rebuild
-    /// leaves state as it was, and a hook must cope with tables that do not exist yet.
-    fn activate(ctx: &mut Ctx) -> impl Future<Output = Result<Self>> + Send;
+    /// What a node's program starts this actor's code with, for every activation of it on that
+    /// node. The runtime holds it and never reads it, and it lasts as long as the program does.
+    type Given: Default + Send + Sync + 'static;
+    /// Build the instance from what its node was given and from saved state. The `Ctx` here
+    /// refuses writes, so a rebuild leaves state as it was, and a hook must cope with tables that
+    /// do not exist yet.
+    fn activate(given: &Self::Given, ctx: &mut Ctx) -> impl Future<Output = Result<Self>> + Send;
+    /// What this instance says of how its start went, for whoever runs the node, once
+    /// `activate` has made it. The runtime carries it and never reads it.
+    fn said_at_start(&self) -> Vec<u8> {
+        Vec::new()
+    }
     /// Handle one message. The changes made through `ctx` and the messages sent through it
     /// take effect together, and only if this returns `Ok`.
     fn handle(

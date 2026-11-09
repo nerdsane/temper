@@ -3,10 +3,11 @@ must-say: trace check: G-RECHECK
 why: Replies whose files became durable after the read reached the store join its batch.
 
 diff --git a/vendor/temperd/crates/ownership/src/actor.rs b/vendor/temperd/crates/ownership/src/actor.rs
+index 5d64881f..211862b7 100644
 --- a/vendor/temperd/crates/ownership/src/actor.rs
 +++ b/vendor/temperd/crates/ownership/src/actor.rs
-@@ -331,6 +331,15 @@ impl Ownership {
-         match r.object::<Owner>() {
+@@ -376,6 +376,15 @@ impl Ownership {
+         match parsed {
              Ok(Some((actual, _))) if actual == expected => {
                  a.checking = false;
 +                let mut batch = batch;
