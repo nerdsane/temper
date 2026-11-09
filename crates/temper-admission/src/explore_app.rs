@@ -857,15 +857,78 @@ fn tables_counted(side: &Expr) -> Vec<&Name> {
     let mut tables = Vec::new();
     let mut pending = vec![side];
     while let Some(current) = pending.pop() {
-        if let Expr::Unary(UnaryOp::Size | UnaryOp::Length, counted) = current {
-            tables.extend(tables_gone_through(counted));
-        } else if let Expr::Fold { over, .. } = current {
-            tables.extend(tables_gone_through(over));
-        } else {
-            pending.extend(current.parts());
+        match current {
+            Expr::Unary(op, counted) => match op {
+                UnaryOp::Size | UnaryOp::Length => tables.extend(tables_gone_through(counted)),
+                UnaryOp::Not | UnaryOp::Negate | UnaryOp::Head | UnaryOp::Tail | UnaryOp::Keys | UnaryOp::PersonOf => {
+                    pending.extend(current.parts())
+                }
+            },
+            Expr::Fold { over, .. } => tables.extend(tables_gone_through(over)),
+            Expr::Literal(_)
+            | Expr::Bound(_)
+            | Expr::This
+            | Expr::Table(_)
+            | Expr::NextTable(_)
+            | Expr::Input(_)
+            | Expr::Context(_)
+            | Expr::CausedBy(_)
+            | Expr::CallerIs(_)
+            | Expr::AgentKindIs(_)
+            | Expr::Field { .. }
+            | Expr::Stamp { .. }
+            | Expr::Binary(..)
+            | Expr::Many(..)
+            | Expr::If { .. }
+            | Expr::MakeRecord(_)
+            | Expr::With { .. }
+            | Expr::MakeMap(_)
+            | Expr::Put { .. }
+            | Expr::Variant { .. }
+            | Expr::Match { .. }
+            | Expr::Bind { .. }
+            | Expr::Format { .. }
+            | Expr::CronNext { .. }
+            | Expr::Digest(_)
+            | Expr::Calendar { .. } => pending.extend(current.parts()),
         }
     }
     tables
+}
+
+/// The whole number this expression is, if the spec writes it as one.
+fn literal_int(expr: &Expr) -> Option<&Int> {
+    match expr {
+        Expr::Literal(Value::Int(number)) => Some(number),
+        Expr::Literal(_)
+        | Expr::Bound(_)
+        | Expr::This
+        | Expr::Table(_)
+        | Expr::NextTable(_)
+        | Expr::Input(_)
+        | Expr::Context(_)
+        | Expr::CausedBy(_)
+        | Expr::CallerIs(_)
+        | Expr::AgentKindIs(_)
+        | Expr::Field { .. }
+        | Expr::Stamp { .. }
+        | Expr::Unary(..)
+        | Expr::Binary(..)
+        | Expr::Many(..)
+        | Expr::If { .. }
+        | Expr::MakeRecord(_)
+        | Expr::With { .. }
+        | Expr::MakeMap(_)
+        | Expr::Put { .. }
+        | Expr::Variant { .. }
+        | Expr::Match { .. }
+        | Expr::Bind { .. }
+        | Expr::Fold { .. }
+        | Expr::Format { .. }
+        | Expr::CronNext { .. }
+        | Expr::Digest(_)
+        | Expr::Calendar { .. } => None,
+    }
 }
 
 /// How many records of each type this expression takes to break, past what it names: a count of them it compares with
@@ -887,7 +950,7 @@ fn records_it_takes(expr: &Expr) -> Vec<(&Name, usize)> {
         ) = current
         {
             for (side, other) in [(one, two), (two, one)] {
-                let Expr::Literal(Value::Int(number)) = other.as_ref() else {
+                let Some(number) = literal_int(other) else {
                     continue;
                 };
                 let Ok(number) = number.to_decimal().parse::<usize>() else {

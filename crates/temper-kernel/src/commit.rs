@@ -2616,7 +2616,7 @@ impl MoveMachine {
 
     /// The same, and this commit also journals these of outside effects, whatever becomes of its move. Whatever
     /// effects its move asks are stored with their keys and labels, and the actor's one wake-up in this same
-    /// transaction looks after the first effect still waiting (S-WORK-01).
+    /// transaction looks after each record's first effect still waiting (S-WORK-01).
     fn commit_journaling(
         &mut self,
         position: u64,
@@ -2774,17 +2774,20 @@ impl MoveMachine {
             EffectAsk::Next => {
                 let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
                 // A module call waits on nothing and an effect may wait a long time, so a call goes first.
-                let work = log.calls.first().map_or_else(
+                let slots = log.calls.first().map_or_else(
                     || log.effects.next_work(now, self.table.app()),
-                    |call| EffectWork::RunModule {
-                        key: call.asked.key.clone(),
-                        module: call.module.clone(),
-                        input: call.input.clone(),
+                    |call| {
+                        let work = EffectWork::RunModule {
+                            key: call.asked.key.clone(),
+                            module: call.module.clone(),
+                            input: call.input.clone(),
+                        };
+                        alloc::vec![(call.asked.record.clone(), work)]
                     },
                 );
                 Working {
                     epoch: txn.epoch(),
-                    work,
+                    slots,
                 }
                 .to_bytes()
             }
@@ -3182,7 +3185,7 @@ impl MoveMachine {
         if log.has_work_pending() {
             return self.run_work(log, txn);
         }
-        if log.effects.first().is_none() && log.calls.first().is_none() {
+        if !log.effects.waits() && log.calls.first().is_none() {
             return Ok(());
         }
         let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);

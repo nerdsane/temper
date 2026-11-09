@@ -13,6 +13,8 @@
 # bundle is no longer admitted or a row or a stated margin is gone, and exit 2 means this could not run.
 # covers = ["B-15"]
 # route = "qa"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/authoring-pilot", "checks/explorer/gate_apps", "crates/temper-quint", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-sim", "version:python3", "version:verus", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
 set -uo pipefail
 status=0
 bundles=0
