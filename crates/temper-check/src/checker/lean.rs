@@ -12,6 +12,9 @@
 
 /*@
 use alloc::boxed::Box;
+use alloc::string::String;
+use super::table::Computed;
+use super::text::Sexp;
 use super::{Arg, Why};
 use temper_step::terms::*;
 
@@ -1428,6 +1431,430 @@ pub open spec fn arith_poly_norm_rel(sig: Sig, ps: Seq<Tm>, args: Seq<Tm>) -> Op
         }
     } else {
         None
+    }
+}
+
+// ---- Checker/Rules/Schema.lean, and how `translate/rows_from_table.py` reads a row's text ----
+
+/// Lean's `Kind`, as `KINDS` in `rows_from_table.py` takes it from a row's word. `List` is what
+/// `Checker/Rules/Lists.lean` writes out by hand: a Boolean the row spreads into the list it is written in.
+pub ghost enum RowKind {
+    Bool,
+    Int,
+    Any,
+    Array,
+    Index,
+    List,
+}
+
+/// `KINDS` in `rows_from_table.py`.
+pub open spec fn kind_named(word: Seq<char>) -> Option<RowKind> {
+    if word == "Bool"@ {
+        Some(RowKind::Bool)
+    } else if word == "Int"@ {
+        Some(RowKind::Int)
+    } else if word == "Any"@ || word == "Element"@ {
+        Some(RowKind::Any)
+    } else if word == "Array"@ {
+        Some(RowKind::Array)
+    } else if word == "Index"@ {
+        Some(RowKind::Index)
+    } else if word == "List"@ {
+        Some(RowKind::List)
+    } else {
+        None
+    }
+}
+
+/// This word is a variable of the row.
+pub open spec fn is_row_var<'r>(vars: Seq<(&'r str, RowKind)>, word: &'r str) -> bool {
+    exists|i: int| 0 <= i < vars.len() && #[trigger] vars[i].0 == word
+}
+
+/// This word is a variable of the row that is a `List`.
+pub open spec fn is_list_var<'r>(vars: Seq<(&'r str, RowKind)>, word: &'r str) -> bool {
+    exists|i: int| 0 <= i < vars.len() && #[trigger] vars[i].0 == word && vars[i].1 == RowKind::List
+}
+
+/// A shape, which is Lean's `Term` holding `rowVar`s, no quantifier and no witness. `Singleton` is the
+/// `singleton_elim` the list rows write, which `andOfList` and `orOfList` are in Lean.
+pub ghost enum Shape<'r> {
+    Var(&'r str),
+    Bool(bool),
+    Int(int),
+    App(Op, Seq<Shape<'r>>),
+    Singleton(Box<Shape<'r>>),
+}
+
+/// `lean_term` in `rows_from_table.py`: what a row's text says, given which words are its variables.
+pub open spec fn shape_of<'r>(e: Sexp<'r>, vars: Seq<(&'r str, RowKind)>) -> Option<Shape<'r>>
+    decreases e,
+{
+    match e {
+        Sexp::Word(word) => {
+            if is_row_var(vars, word) {
+                Some(Shape::Var(word))
+            } else if word@ == "true"@ {
+                Some(Shape::Bool(true))
+            } else if word@ == "false"@ {
+                Some(Shape::Bool(false))
+            } else if word@ == "0"@ {
+                Some(Shape::Int(0))
+            } else if word@ == "1"@ {
+                Some(Shape::Int(1))
+            } else {
+                None
+            }
+        }
+        Sexp::Quoted(_) => None,
+        Sexp::List(items) => {
+            if items@.len() >= 1 && items@[0] is Word {
+                let head = items@[0]->Word_0;
+                if head@ == "singleton_elim"@ {
+                    if items@.len() == 2 {
+                        match shape_of(items@[1], vars) {
+                            Some(inner) => Some(Shape::Singleton(Box::new(inner))),
+                            None => None,
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    match (op_named(head@), shapes_of(items@.drop_first(), vars)) {
+                        (Some(op), Some(shapes)) => Some(Shape::App(op, shapes)),
+                        _ => None,
+                    }
+                }
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// Each of a row's shapes.
+pub open spec fn shapes_of<'r>(es: Seq<Sexp<'r>>, vars: Seq<(&'r str, RowKind)>) -> Option<Seq<Shape<'r>>>
+    decreases es,
+{
+    if es.len() == 0 {
+        Some(seq![])
+    } else {
+        match (shape_of(es[0], vars), shapes_of(es.drop_first(), vars)) {
+            (Some(s), Some(rest)) => Some(seq![s] + rest),
+            _ => None,
+        }
+    }
+}
+
+/// Lean's `Row`.
+pub ghost struct RowText<'r> {
+    pub vars: Seq<(&'r str, RowKind)>,
+    pub premises: Seq<Shape<'r>>,
+    pub args: Seq<Shape<'r>>,
+    pub conclusion: Shape<'r>,
+}
+
+/// A row's variables with their kinds, from its text.
+pub open spec fn vars_of_row<'r>(es: Seq<Sexp<'r>>) -> Option<Seq<(&'r str, RowKind)>>
+    decreases es.len(),
+{
+    if es.len() == 0 {
+        Some(seq![])
+    } else {
+        match (es[0], vars_of_row(es.drop_first())) {
+            (Sexp::List(items), Some(rest)) => {
+                if items@.len() == 2 && items@[0] is Word && items@[1] is Word {
+                    match kind_named(items@[1]->Word_0@) {
+                        Some(kind) => Some(seq![(items@[0]->Word_0, kind)] + rest),
+                        None => None,
+                    }
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Lean's `Row`, from a row's text.
+pub open spec fn row_of<'r>(vars: Seq<Sexp<'r>>, premises: Seq<Sexp<'r>>, args: Seq<Sexp<'r>>, conclusions: Seq<Sexp<'r>>) -> Option<RowText<'r>> {
+    match vars_of_row(vars) {
+        Some(vs) => {
+            match (shapes_of(premises, vs), shapes_of(args, vs)) {
+                (Some(ps), Some(rs)) => {
+                    if conclusions.len() == 1 {
+                        match shape_of(conclusions[0], vs) {
+                            Some(c) => Some(RowText { vars: vs, premises: ps, args: rs, conclusion: c }),
+                            None => None,
+                        }
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            }
+        }
+        None => None,
+    }
+}
+
+/// Lean's `matchShape`. Lean's `Matching` is a list that never holds a variable twice, so it is a map here.
+pub open spec fn match_shape<'r>(shape: Shape<'r>, t: Tm, sigma: Map<&'r str, Tm>) -> Option<Map<&'r str, Tm>>
+    decreases shape,
+{
+    match shape {
+        Shape::Var(x) => {
+            if sigma.contains_key(x) {
+                if sigma[x] == t { Some(sigma) } else { None }
+            } else {
+                Some(sigma.insert(x, t))
+            }
+        }
+        Shape::Bool(a) => if t == Tm::Bool(a) { Some(sigma) } else { None },
+        Shape::Int(a) => if t == Tm::Int(a) { Some(sigma) } else { None },
+        Shape::App(op, shapes) => {
+            if t is App && t->App_0 == Head::Op(op) { match_shapes(shapes, t->App_1, sigma) } else { None }
+        }
+        Shape::Singleton(_) => None,
+    }
+}
+
+/// Lean's `matchShapes`.
+pub open spec fn match_shapes<'r>(shapes: Seq<Shape<'r>>, ts: Seq<Tm>, sigma: Map<&'r str, Tm>) -> Option<Map<&'r str, Tm>>
+    decreases shapes,
+{
+    if shapes.len() == 0 && ts.len() == 0 {
+        Some(sigma)
+    } else if shapes.len() > 0 && ts.len() > 0 {
+        match match_shape(shapes[0], ts[0], sigma) {
+            Some(next) => match_shapes(shapes.drop_first(), ts.drop_first(), next),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// What a `List` under this operator holds: Lean's `listUnderOr` and `listUnderAnd`, which no other has.
+pub open spec fn list_items(op: Op, t: Tm) -> Option<Seq<Tm>> {
+    match op {
+        Op::And => match t {
+            Tm::App(Head::Op(Op::And), zs) => Some(zs),
+            Tm::Bool(true) => Some(seq![]),
+            _ => None,
+        },
+        Op::Or => match t {
+            Tm::App(Head::Op(Op::Or), zs) => Some(zs),
+            Tm::Bool(false) => Some(seq![]),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What a list of no items of this operator is, if it has one.
+pub open spec fn identity_of(op: Op) -> Option<Tm> {
+    match op {
+        Op::And => Some(Tm::Bool(true)),
+        Op::Or => Some(Tm::Bool(false)),
+        _ => None,
+    }
+}
+
+/// What `singleton_elim` makes of a term: Lean's `andOfList` and `orOfList`.
+pub open spec fn singleton_elim(t: Tm) -> Tm {
+    if (is_op(t, Op::And) || is_op(t, Op::Or)) && t->App_1.len() == 1 { t->App_1[0] } else { t }
+}
+
+/// Lean's `buildShape`. Past what Lean's says of a row of data: a `List` spreads and `singleton_elim` takes a list
+/// of one back, as `Lists.lean` says of the four rows that write them, and a list that ends with no item is its
+/// operator's identity, which only those rows can reach.
+pub open spec fn build_shape<'r>(sigma: Map<&'r str, Tm>, vars: Seq<(&'r str, RowKind)>, shape: Shape<'r>) -> Option<Tm>
+    decreases shape,
+{
+    match shape {
+        Shape::Var(x) => if sigma.contains_key(x) { Some(sigma[x]) } else { None },
+        Shape::Bool(b) => Some(Tm::Bool(b)),
+        Shape::Int(n) => Some(Tm::Int(n)),
+        Shape::App(op, shapes) => match build_shapes(sigma, vars, op, shapes) {
+            Some(ts) => if ts.len() == 0 { identity_of(op) } else { Some(Tm::App(Head::Op(op), ts)) },
+            None => None,
+        },
+        Shape::Singleton(inner) => match build_shape(sigma, vars, *inner) {
+            Some(t) => Some(singleton_elim(t)),
+            None => None,
+        },
+    }
+}
+
+/// Lean's `buildShapes`, with what a `List` spreads into.
+pub open spec fn build_shapes<'r>(sigma: Map<&'r str, Tm>, vars: Seq<(&'r str, RowKind)>, op: Op, shapes: Seq<Shape<'r>>) -> Option<Seq<Tm>>
+    decreases shapes,
+{
+    if shapes.len() == 0 {
+        Some(seq![])
+    } else {
+        match build_shapes(sigma, vars, op, shapes.drop_first()) {
+            Some(rest) => match shapes[0] {
+                Shape::Var(x) if is_list_var(vars, x) => {
+                    if sigma.contains_key(x) {
+                        match list_items(op, sigma[x]) {
+                            Some(items) => Some(items + rest),
+                            None => None,
+                        }
+                    } else {
+                        None
+                    }
+                }
+                _ => match build_shape(sigma, vars, shapes[0]) {
+                    Some(t) => Some(seq![t] + rest),
+                    None => None,
+                },
+            },
+            None => None,
+        }
+    }
+}
+
+/// Lean's `Kind.fits`. A list is a Boolean.
+pub open spec fn kind_fits(sig: Sig, t: Tm, kind: RowKind) -> bool {
+    match kind {
+        RowKind::Bool | RowKind::List => sort_of(sig, t) == Some(BOOL),
+        RowKind::Int => sort_of(sig, t) == Some(INT),
+        RowKind::Any => sort_of(sig, t) is Some,
+        RowKind::Array => sort_of(sig, t) is Some && sort_node_of(sig, sort_of(sig, t)->0) matches Some(SortNode::Array { .. }),
+        RowKind::Index => sort_of(sig, t) is Some && is_key(sig, sort_of(sig, t)->0),
+    }
+}
+
+/// Lean's `Row.kindsFit`.
+pub open spec fn kinds_fit<'r>(vars: Seq<(&'r str, RowKind)>, sig: Sig, sigma: Map<&'r str, Tm>) -> bool {
+    forall|i: int| 0 <= i < vars.len() ==> sigma.contains_key(#[trigger] vars[i].0) && kind_fits(sig, sigma[vars[i].0], vars[i].1)
+}
+
+/// Lean's `Row.apply`.
+pub open spec fn row_apply<'r>(row: RowText<'r>, sig: Sig, premises: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
+    match match_shapes(row.premises, premises, Map::empty()) {
+        Some(sigma) => match match_shapes(row.args, args, sigma) {
+            Some(sigma2) => {
+                if kinds_fit(row.vars, sig, sigma2) {
+                    build_shape(sigma2, row.vars, row.conclusion)
+                } else {
+                    None
+                }
+            }
+            None => None,
+        },
+        None => None,
+    }
+}
+
+/// `Row.apply` on what a row's text says.
+pub open spec fn row_text_apply<'r>(
+    vars: Seq<Sexp<'r>>,
+    premises: Seq<Sexp<'r>>,
+    args: Seq<Sexp<'r>>,
+    conclusions: Seq<Sexp<'r>>,
+    sig: Sig,
+    ps: Seq<Tm>,
+    given: Seq<Tm>,
+) -> Option<Tm> {
+    match row_of(vars, premises, args, conclusions) {
+        Some(row) => row_apply(row, sig, ps, given),
+        None => None,
+    }
+}
+
+// ---- Checker/RuleTable.lean, and `stepConclusion` in Checker/Proof.lean ----
+
+/// What `cong` concludes: `congUnderQuantifier` if its term is a quantifier, and else what its row says.
+pub open spec fn cong_step(opens: Seq<Tm>, ps: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && args[0] is Quant {
+        cong_under_quantifier(opens, args[0]->Quant_0, args[0]->Quant_1, *args[0]->Quant_2, ps)
+    } else {
+        cong(ps, args)
+    }
+}
+
+/// What a lemma this step cites refuted, by the text of its hash: Lean's `known[which]`.
+pub open spec fn lemma_step(lemmas: Map<String, Seq<Tm>>, args: Seq<Arg>) -> Option<Tm> {
+    if args.len() == 1 && args[0] is Named && lemmas.contains_key(args[0]->Named_0) {
+        Some(lemma_conclusion(lemmas[args[0]->Named_0]))
+    } else {
+        None
+    }
+}
+
+/// Lean's `Rule.conclude` for the rows written by hand, with `stepConclusion` for `cong` and `.lemma` for `lemma`.
+/// `arith_poly_norm` is not here: `README.md` says why.
+pub open spec fn computed_conclude(
+    rule: Computed,
+    sig: Sig,
+    opens: Seq<Tm>,
+    lemmas: Map<String, Seq<Tm>>,
+    ps: Seq<Tm>,
+    given: Seq<Arg>,
+    args: Seq<Tm>,
+) -> Option<Tm> {
+    match rule {
+        Computed::Resolution => resolution(sig, ps, args),
+        Computed::ChainMResolution => chain_m_resolution(sig, ps, args),
+        Computed::Factoring => factoring(ps),
+        Computed::Reordering => reordering(ps, args),
+        Computed::AndElim => and_elim(ps, args),
+        Computed::AndIntro => and_intro(ps),
+        Computed::NotOrElim => not_or_elim(ps, args),
+        Computed::NotAnd => not_and(ps),
+        Computed::CnfAndPos => cnf_and_pos(args),
+        Computed::CnfAndNeg => cnf_and_neg(args),
+        Computed::CnfOrPos => cnf_or_pos(args),
+        Computed::CnfOrNeg => cnf_or_neg(args),
+        Computed::Symm => symm(ps),
+        Computed::Trans => trans(ps),
+        Computed::Cong => cong_step(opens, ps, args),
+        Computed::NaryCong => nary_cong(ps, args),
+        Computed::ProcessScope => process_scope(ps, args),
+        Computed::DistinctElim => distinct_elim(args),
+        Computed::DistinctValues => distinct_values(sig, args),
+        Computed::AciNorm => aci_norm(sig, args),
+        Computed::Evaluate => evaluate(args),
+        Computed::ArithSumUb => arith_sum_ub(ps),
+        Computed::ArithMultPos => arith_mult(true, args),
+        Computed::ArithMultNeg => arith_mult(false, args),
+        Computed::ArithPolyNorm => None,
+        Computed::ArithPolyNormRel => arith_poly_norm_rel(sig, ps, args),
+        Computed::IntTightUb => int_tight(true, ps),
+        Computed::IntTightLb => int_tight(false, ps),
+        Computed::Instantiate => instantiate(sig, ps, args),
+        Computed::Skolemize => skolemize(ps),
+        Computed::SkolemIntro => skolem_intro(args),
+        Computed::AlphaEquiv => alpha_equiv(args),
+        Computed::ExistsElim => exists_elim(args),
+        Computed::QuantVarElimEq => quant_var_elim_eq(sig, args),
+        Computed::QuantMiniscopeAnd => quant_miniscope_and(args),
+        Computed::QuantUnusedVars => quant_unused_vars(args),
+        Computed::DtSplit => dt_split(sig, args),
+        Computed::DtInst => dt_inst(sig, args),
+        Computed::DtCollapseSelector => dt_collapse_selector(sig, args),
+        Computed::DtCollapseTester => dt_collapse_tester(sig, args),
+        Computed::DtConsEq => dt_cons_eq(sig, args),
+        Computed::DtConsEqClash => dt_cons_eq_clash(sig, args),
+        Computed::Lemma => lemma_step(lemmas, given),
+    }
+}
+
+/// Lean's `State.premisesOf`.
+pub open spec fn premises_of(s: State, numbers: Seq<nat>) -> Option<Seq<Tm>>
+    decreases numbers.len(),
+{
+    if numbers.len() == 0 {
+        Some(seq![])
+    } else {
+        match (visible(s, numbers[0]), premises_of(s, numbers.drop_first())) {
+            (Some(p), Some(ps)) => Some(seq![p] + ps),
+            _ => None,
+        }
     }
 }
 @*/
