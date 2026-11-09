@@ -226,3 +226,11 @@ scenario=a_row_reads_back_as_it_was_written seed=1 commit=620c0fb5527bfad552be65
 `answers_hold_under_heavy_load` runs with 4 times the bucket's ceiling, more steps and more last asks, since seeds 114 and 115 fell short of its floors by chance and a floor doesn't move for that. Its file changed, so it ran again at the commit below, with `Options::bucket_ceiling` doing nothing and the driver unfinished, and failed on its floor. The next commit but one puts them back.
 
 scenario=answers_hold_under_heavy_load seed=0 commit=141ddbbeba769fc61dab1fc3d7f7d98c7b72a3c2 assertion=over 3 seeds under faults callers were answered 158 times over 3 runs, under its floor of 190 a run: Shown { runs: 3, answered: 158, answered_on_a_repeat: 0, attempts_lost: 5679, receipts: 216, repeats_replayed: 8, restores_checked: 206, killed_in_recovery: 368, harm: 3720, harm_in_recovery: 2974, fires: 0, give_ups: 0, ended_with_nothing_asking: 0, chosen_deliveries: 0, real_rows: 274, longest_real_log: 15, stops: 579, lease_ms: 40000, transitions: 90516, elapsed_ms: 9246643 }
+
+## It sends traceparents of its own
+
+A trace context that is no traceparent is ignored now, as W3C says, so this sends real ones and is seen failing again on what it holds: e0409eaee has a commit hold a traceparent as nothing, and the next commit puts it back.
+
+scenario=commit_holds_the_whole_move seed=0 commit=e0409eaeefa6468a9f1d08ee05b559e85e93fab7 assertion=transition 74: whole on node 1, Open at position 0: its commit does not hold its trace context
+scenario=commit_holds_the_whole_move seed=1 commit=e0409eaeefa6468a9f1d08ee05b559e85e93fab7 assertion=transition 74: whole on node 1, Open at position 0: its commit does not hold its trace context
+scenario=commit_holds_the_whole_move seed=2 commit=e0409eaeefa6468a9f1d08ee05b559e85e93fab7 assertion=transition 76: whole on node 1, Open at position 0: its commit does not hold its trace context
