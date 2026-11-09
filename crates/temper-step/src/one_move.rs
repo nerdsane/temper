@@ -94,7 +94,7 @@ impl ActorRecords {
         let mut tables = self.tables.clone();
         for declared in app.records.iter() {
             if app.same_group(&declared.name, record) && !tables.contains_key(&declared.name) {
-                tables.insert(declared.name.clone(), Value::Map(BTreeMap::new()));
+                tables.insert(declared.name.clone(), Value::Map(SortedMap::new()));
             }
         }
         tables

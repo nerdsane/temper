@@ -495,7 +495,7 @@ fn binary<S: ValueSide>(side: &mut S, op: BinaryOp, first: &S::Term, second: &S:
 
 fn cron_next<S: ValueSide>(side: &mut S, timer: &Timer, after: &S::Term) -> Step<S::Term> {
     match &timer.when {
-        TimerWhen::Cron { schedule, zone } => side.cron_next(schedule.as_str(), zone.as_str(), after),
+        TimerWhen::Cron { schedule, zone } => side.cron_next(schedule, zone, after),
         TimerWhen::Wait { .. } => Err(StepError::NotDeclared(timer.name.clone())),
     }
 }
