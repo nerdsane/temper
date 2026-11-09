@@ -2,8 +2,8 @@
 
 One meaning (S-VERIFY-05). The real machine ran under the simulator at the commit below, where nothing yet ran the step over solver terms or the explorer's replay over a real app, and a machine told no watch what it decided. Each scenario failed on its own assertion. On `fixture_readings_match_the_key` the machine's own reading already matched the key on 30 seeds in a row, so what failed there is the replay.
 
-scenario=a_second_meaning_fails_the_run seed=1 commit=2875d687db632bd079bb1e6476d3ea07fbfe1449 assertion=a decrement that stops at 0 went uncaught over 8 seeds from 1, 0 moves compared
-scenario=fixture_readings_match_the_key seed=1 commit=2875d687db632bd079bb1e6476d3ea07fbfe1449 assertion=the explorer's replay read 0 of 23 listed moves
+scenario=a_second_meaning_fails_the_run seed=1 commit=019e43a4bc2a0032081ffe59eb5ca620e067c5d5 assertion=a decrement that stops at 0 went uncaught over 8 seeds from 1, 0 moves compared
+scenario=fixture_readings_match_the_key seed=1 commit=019e43a4bc2a0032081ffe59eb5ca620e067c5d5 assertion=the explorer's replay read 0 of 23 listed moves
 
 ## Left out until it can pass
 
