@@ -148,6 +148,15 @@ impl<A: Amount> Limit<A> {
     }
 }
 
+/// How much of a record's id an actor's name holds as it is. Past this, or where its text can't stay one segment of a key, the
+/// name holds its digest. A name is a directory's on a node, so it stays well inside a file system's 255 bytes with its tenant,
+/// its app and its set beside it.
+pub const ID_IN_AN_ACTORS_NAME: Limit<Bytes> = Limit::new(
+    "a record id's length in its actor's name",
+    Bytes(96),
+    Reason::Resource("a file name holds 255 bytes, and a name's tenant, app and set stand beside this"),
+);
+
 /// How long a record id may be (S-IR-05). A role record's id may be a subject, which OpenID Connect holds to 255 bytes,
 /// and a child's id is its parent's and a part, so a subject has room for a chain of parts under it.
 pub const RECORD_ID: Limit<Bytes> = Limit::new(
