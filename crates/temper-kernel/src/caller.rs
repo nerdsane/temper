@@ -667,9 +667,9 @@ impl CallerDoor {
         let held = bytes_of_hex(sealed)?;
         let (nonce, sealed) = held.split_first_chunk::<{ size_of::<NonceBytes>() }>()?;
         open(
-            &self.user_key_of(tenant, person),
+            &self.user_key_of(tenant, person)?,
             &Nonce(*nonce),
-            person.as_str().as_bytes(),
+            person.to_string().as_bytes(),
             sealed,
         )
     }

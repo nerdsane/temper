@@ -17,7 +17,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use temper_ir::encoding::Canonical;
+use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
@@ -73,19 +73,19 @@ impl ControlRequest {
                 key,
             } => {
                 out.push(b'p');
-                put_text(bundle, &mut out);
-                put_text(parent, &mut out);
+                put_text(bundle, &mut out)?;
+                put_text(parent, &mut out)?;
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
-                put_text(key, &mut out);
+                put_text(key, &mut out)?;
             }
             Self::EndAdmission { proposal, verdict } => {
                 out.push(b'e');
-                proposal.encode(&mut out);
-                put_text(verdict, &mut out);
+                write_u64(*proposal, &mut out);
+                put_text(verdict, &mut out)?;
             }
             Self::AdmissionOf { proposal } => {
                 out.push(b'a');
-                proposal.encode(&mut out);
+                write_u64(*proposal, &mut out);
             }
             Self::Deploy {
                 proposal,
@@ -93,13 +93,13 @@ impl ControlRequest {
                 key,
             } => {
                 out.push(b'd');
-                proposal.encode(&mut out);
+                write_u64(*proposal, &mut out);
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
-                put_text(key, &mut out);
+                put_text(key, &mut out)?;
             }
             Self::AnswerOf { deploy } => {
                 out.push(b'w');
-                deploy.encode(&mut out);
+                write_u64(*deploy, &mut out);
             }
             Self::Pointer => out.push(b'n'),
         }
@@ -198,7 +198,7 @@ pub enum ControlReply {
 }
 
 impl ControlRefusal {
-    fn write(&self, out: &mut Vec<u8>) {
+    fn write(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::Caller => out.push(b'c'),
             Self::NoSuchProposal => out.push(b'n'),
@@ -206,9 +206,10 @@ impl ControlRefusal {
             Self::NotCompiled => out.push(b'm'),
             Self::CouldNotRun { why } => {
                 out.push(b'x');
-                put_text(why, out);
+                put_text(why, out)?;
             }
         }
+        Ok(())
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
@@ -228,16 +229,17 @@ impl ControlRefusal {
 }
 
 impl AdmissionOutcome {
-    fn write(&self, out: &mut Vec<u8>) {
+    fn write(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::Running => out.push(b'r'),
             Self::Admitted => out.push(b'a'),
             Self::Refused { why } => {
                 out.push(b'x');
-                put_text(why, out);
+                put_text(why, out)?;
             }
             Self::Unknown => out.push(b'u'),
         }
+        Ok(())
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
@@ -256,46 +258,46 @@ impl AdmissionOutcome {
 }
 
 impl ControlReply {
-    pub fn to_bytes(&self) -> Vec<u8> {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
         match self {
             Self::Proposed { position } => {
                 out.push(b'p');
-                position.encode(&mut out);
+                write_u64(*position, &mut out);
             }
             Self::Admission { outcome } => {
                 out.push(b'a');
-                outcome.write(&mut out);
+                outcome.write(&mut out)?;
             }
             Self::Committed { position } => {
                 out.push(b'c');
-                position.encode(&mut out);
+                write_u64(*position, &mut out);
             }
             Self::Conflict { head, parent } => {
                 out.push(b'x');
-                put_text(head, &mut out);
-                put_text(parent, &mut out);
+                put_text(head, &mut out)?;
+                put_text(parent, &mut out)?;
             }
             Self::Answered { position, bundle } => {
                 out.push(b'd');
-                position.encode(&mut out);
-                put_text(bundle, &mut out);
+                write_u64(*position, &mut out);
+                put_text(bundle, &mut out)?;
             }
             Self::Waiting { position } => {
                 out.push(b'w');
-                position.encode(&mut out);
+                write_u64(*position, &mut out);
             }
             Self::Pointer { bundle, position } => {
                 out.push(b'n');
-                put_text(bundle, &mut out);
-                position.encode(&mut out);
+                put_text(bundle, &mut out)?;
+                write_u64(*position, &mut out);
             }
             Self::Refused { reason } => {
                 out.push(b'r');
-                reason.write(&mut out);
+                reason.write(&mut out)?;
             }
         }
-        out
+        Ok(out)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
@@ -369,7 +371,7 @@ fn name(text: &str) -> Result<Name, MachineError> {
 
 fn text_of(fields: &BTreeMap<Name, Value>, field: &str) -> Option<String> {
     match fields.get(&Name::parse(field).ok()?) {
-        Some(Value::Text(text)) => Some(text.clone()),
+        Some(Value::Text(text)) => Some(text.to_string()),
         _ => None,
     }
 }
@@ -430,7 +432,7 @@ impl ControlLog {
     /// that is gone if no row says so and this is another holder: a start with no end, which ends unknown.
     fn proposal(&self, at: u64, epoch: u64) -> Option<Proposal> {
         let id = at.to_string();
-        let of_it = |commit: &&CommitRecord| written_of(commit, PROPOSAL).is_some_and(|one| one.id.as_str() == id);
+        let of_it = |commit: &&CommitRecord| written_of(commit, PROPOSAL).is_some_and(|one| one.id.to_string() == id);
         let mut rows = self.commits.iter().filter(of_it);
         let fields = &written_of(rows.next()?, PROPOSAL)?.fields;
         let ended = rows.next().and_then(|commit| written_of(commit, PROPOSAL));
@@ -514,7 +516,7 @@ impl Control<'_> {
     fn caller_request(action: &str, principal: &Principal, key: &str) -> Result<MoveRequest, MachineError> {
         Ok(MoveRequest {
             action: name(action)?,
-            record: OpaqueId::new(String::from(CONTROL_ACTOR)),
+            record: OpaqueId::parse(CONTROL_ACTOR)?,
             input: Vec::new(),
             principal: principal.clone(),
             key: String::from(key),
@@ -542,13 +544,13 @@ impl Control<'_> {
             });
         }
         let fields = [
-            (name(BUNDLE)?, Value::Text(String::from(bundle))),
-            (name(PARENT)?, Value::Text(String::from(parent))),
+            (name(BUNDLE)?, Value::Text(String::from(bundle).into())),
+            (name(PARENT)?, Value::Text(String::from(parent).into())),
             (name(HOLDER_EPOCH)?, epoch_value(txn.epoch())),
         ];
         let written = WrittenRecord {
             record: name(PROPOSAL)?,
-            id: OpaqueId::new(self.log.next_position().to_string()),
+            id: OpaqueId::parse(&self.log.next_position().to_string())?,
             fields: fields.into_iter().collect(),
         };
         let request = Self::caller_request(PROPOSE, principal, key)?;
@@ -569,13 +571,13 @@ impl Control<'_> {
         let outcome = outcome_of_verdict(&asked.bundle, verdict);
         let mut fields = BTreeMap::new();
         if let AdmissionOutcome::Refused { why } = &outcome {
-            fields.insert(name(REFUSED_WHY)?, Value::Text(why.clone()));
+            fields.insert(name(REFUSED_WHY)?, Value::Text(why.clone().into()));
         } else {
             fields.insert(name(ADMITTED)?, Value::Bool(true));
         }
         let written = WrittenRecord {
             record: name(PROPOSAL)?,
-            id: OpaqueId::new(proposal.to_string()),
+            id: OpaqueId::parse(&proposal.to_string())?,
             fields,
         };
         let request = MoveRequest {
@@ -621,12 +623,12 @@ impl Control<'_> {
             });
         }
         let fields = [
-            (name(BUNDLE)?, Value::Text(asked.bundle)),
-            (name(PARENT)?, Value::Text(asked.parent)),
+            (name(BUNDLE)?, Value::Text(asked.bundle.into())),
+            (name(PARENT)?, Value::Text(asked.parent.into())),
         ];
         let written = WrittenRecord {
             record: name(POINTER)?,
-            id: OpaqueId::new(String::from(POINTER)),
+            id: OpaqueId::parse(POINTER)?,
             fields: fields.into_iter().collect(),
         };
         let request = Self::caller_request(DEPLOY, principal, key)?;
@@ -722,5 +724,5 @@ pub(crate) fn run_control(holds: &NodeHolds, request: &[u8], txn: &mut impl Txn)
     let log = ControlLog::read(txn)?;
     let head = log.head(&holds.first);
     let control = Control { log, head, holds };
-    Ok(control.run(&asked, txn)?.to_bytes())
+    control.run(&asked, txn)?.to_bytes()
 }
