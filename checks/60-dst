@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# Every scenario at the seed count in checks/dst-seeds and on each seed its RED.md names, each seed
-# run twice to one trace, and the scenarios listed and the covers lines declared must agree. Only a
-# scenario that never passed on main may fail, on the seed its RED.md names, and it counts for nothing.
+# Every scenario at the seed count in checks/dst-seeds and on each seed its RED.md names, and the
+# scenarios listed and the covers lines declared must agree. Only a scenario that never passed on main
+# may fail, on the seed its RED.md names, and it counts for nothing.
+# The command below says which seeds run a second time, to one trace. `--twice` is every seed.
+# `--twice-first N` is not: only the first N and each seed RED.md names repeat, and the rest run once,
+# so a seed out there that fails still fails, and a trace that differs from run to run there isn't seen.
+# Its result lines say twice=false and how many were repeated=, and count only while this script asks.
 # covers = ["C-17"]
 # route = "structure"
 set -euo pipefail
@@ -9,4 +13,7 @@ set -euo pipefail
 # at opt-level 1, since every plant rebuilds it. Debug assertions and overflow checks stay on, and a seed's
 # trace is the same at either.
 export CARGO_PROFILE_DEV_OPT_LEVEL=3 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}/dst"
-cargo run -q --locked -p temper-v2 -- dst all --seeds "$(cat checks/dst-seeds)" --twice
+# Sesh, decision 99, for today's gate only: asked "Run each seed once, with a sample twice, for today's
+# gate? It saves about 30 minutes", he answered "1 3 4 5 6 - yes". Once it has been green, this line goes
+# back to `--twice`, and all 200 seeds run twice again.
+cargo run -q --locked -p temper-v2 -- dst all --seeds "$(cat checks/dst-seeds)" --twice-first 20
