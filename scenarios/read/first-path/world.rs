@@ -784,8 +784,16 @@ impl World {
 
     /// The commits of a platform log, as its holder has them.
     pub fn commits(&mut self, log: &str) -> Result<Vec<CommitRecord>, Stop> {
-        self.ask_now(log, &Self::platform_touch()?)?;
-        let Some(holder) = self.holder(log)? else {
+        // An answer that took a lease's time to come can find its actor unloaded by then, with nothing to do.
+        let mut held = None;
+        for _ in 0..ATTEMPTS {
+            self.ask_now(log, &Self::platform_touch()?)?;
+            held = self.holder(log)?;
+            if held.is_some() {
+                break;
+            }
+        }
+        let Some(holder) = held else {
             return Err(format!("{log} answered and no node holds it").into());
         };
         let world = self.sim.world();
