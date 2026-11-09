@@ -7,7 +7,7 @@
 //! claim its actor has not abandoned, a registry actor's rows and every actor's name hold no personal value. After the
 //! faults end, at most one record holds each value, every record's claim is in its holder's log, every release has its
 //! abandon and no record carrying it, and two creates of a new value still make one record (U-1, U-3, U-4).
-use super::accounts::{Accounts, Checks, Going, PAST_ANY_LEASE_MS, Run, ended, name, register, rename};
+use super::accounts::{Accounts, Checks, Going, Run, ended, name, register, rename};
 use crate::Ending;
 use temper_kernel::claims::{ClaimedMove, TaskStep};
 use temper_kernel::commit::MoveReply;
@@ -174,8 +174,9 @@ fn read_of(run: &Run, id: &str) -> Result<Vec<u8>, Failure> {
 }
 
 /// A read brings an actor back to its holder, past the fence, so the logs read after it are the real ones, and an
-/// actor no node has loaded has no log to read. Any one node may be stopped, so each round asks from another, until
-/// every actor and the registry have answered in one round.
+/// actor no node has loaded has no log to read. A node may stop, and stays stopped through a mere passing of time, so
+/// each round asks from one node and the next from another, with what stopped replaced between them, until every actor
+/// and the registry have answered in one round.
 fn all_read(run: &mut Run, actors: &[String]) -> Result<bool, Failure> {
     let mut asks = vec![(super::accounts::the_registry(), read_of(run, "nobody")?)];
     for actor in actors {
@@ -184,13 +185,13 @@ fn all_read(run: &mut Run, actors: &[String]) -> Result<bool, Failure> {
     for round in 0..READ_ROUNDS {
         let up = run.up();
         let mut answered = true;
-        for (at, (actor, bytes)) in asks.iter().enumerate() {
-            answered &= run.call(up[(at + round) % up.len()], actor, bytes)?.is_some();
+        for (actor, bytes) in &asks {
+            answered &= run.call(up[round % up.len()], actor, bytes)?.is_some();
         }
         if answered {
             return Ok(true);
         }
-        run.pass(PAST_ANY_LEASE_MS)?;
+        run.sim.quiet(&mut run.checks)?;
     }
     Ok(false)
 }
