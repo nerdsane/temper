@@ -20,7 +20,7 @@ use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Reach, Route,
     SHIPPED_VERIFIERS,
 };
-use temper_ir::kinds::expr::{BinaryOp, Expr, ManyOp, UnaryOp};
+use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::message::AppMessage;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Decision, Grantable, ReadFields, Statement, What, Who};
@@ -33,6 +33,7 @@ use temper_ir::kinds::{App, BundleLimit, KINDS, Kind};
 use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputSchema, InputSource, ServerSource};
 use temper_ir::values::{Name, Type};
+use temper_step::interpret::connective_parts;
 
 use crate::obligation::{aggregate_form, counts_records};
 
@@ -1713,6 +1714,14 @@ impl Leaning {
 fn check_agent_kind_reads(expr: &Expr, leaning: Leaning, kind: Kind, within: &Name) -> Result<(), LoaderRefusal> {
     let mut pending = alloc::vec![(expr, leaning)];
     while let Some((one, leaning)) = pending.pop() {
+        if let Some(parts) = connective_parts(one) {
+            pending.extend(
+                parts
+                    .into_iter()
+                    .map(|(part, against)| (part, if against { leaning.denied() } else { leaning })),
+            );
+            continue;
+        }
         match one {
             Expr::AgentKindIs(read) => refuse_if(
                 leaning != Leaning::LetsThrough,
@@ -1720,12 +1729,6 @@ fn check_agent_kind_reads(expr: &Expr, leaning: Leaning, kind: Kind, within: &Na
                 within,
                 Problem::AgentKindReadStops(read.clone()),
             )?,
-            Expr::Unary(UnaryOp::Not, inner) => pending.push((inner, leaning.denied())),
-            Expr::Binary(BinaryOp::Implies, given, then) => {
-                pending.push((given, leaning.denied()));
-                pending.push((then, leaning));
-            }
-            Expr::Many(ManyOp::And | ManyOp::Or, items) => pending.extend(items.iter().map(|item| (item, leaning))),
             Expr::If {
                 condition,
                 then,
