@@ -27,8 +27,17 @@ mod snapshots_stay_among_their_epochs_files;
 mod start_hook_can_store_its_first_snapshot;
 mod timer_give_up_is_recorded;
 mod timer_is_delivered_on_one_node;
+mod timer_is_delivered_through_network_faults;
 mod timer_is_delivered_while_set;
 mod timer_runs_with_no_faults_at_all;
+mod wake_arrives_twice;
+mod wake_burst_leaves_a_caller_room;
+mod wake_follows_an_owner_change;
+mod wake_lost_on_its_way_leaves_the_entry;
+mod wake_past_a_peers_limit_goes_on_the_next_scan;
+mod wake_scripted;
+mod wake_to_a_node_that_just_died;
+mod wake_to_a_stopped_owner;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
@@ -64,6 +73,14 @@ pub const SCENARIOS: &[Entry] = &[
         run: restore_after_first_snapshot_excludes_replaced_work::run,
     },
     Entry {
+        name: "timer_runs_with_no_faults_at_all",
+        run: timer_runs_with_no_faults_at_all::run,
+    },
+    Entry {
+        name: "timer_is_delivered_while_set",
+        run: timer_is_delivered_while_set::run,
+    },
+    Entry {
         name: "snapshots_stay_among_their_epochs_files",
         run: snapshots_stay_among_their_epochs_files::run,
     },
@@ -72,12 +89,36 @@ pub const SCENARIOS: &[Entry] = &[
         run: timer_is_delivered_on_one_node::run,
     },
     Entry {
-        name: "timer_runs_with_no_faults_at_all",
-        run: timer_runs_with_no_faults_at_all::run,
+        name: "timer_is_delivered_through_network_faults",
+        run: timer_is_delivered_through_network_faults::run,
     },
     Entry {
-        name: "timer_is_delivered_while_set",
-        run: timer_is_delivered_while_set::run,
+        name: "wake_to_a_node_that_just_died",
+        run: wake_to_a_node_that_just_died::run,
+    },
+    Entry {
+        name: "wake_follows_an_owner_change",
+        run: wake_follows_an_owner_change::run,
+    },
+    Entry {
+        name: "wake_arrives_twice",
+        run: wake_arrives_twice::run,
+    },
+    Entry {
+        name: "wake_lost_on_its_way_leaves_the_entry",
+        run: wake_lost_on_its_way_leaves_the_entry::run,
+    },
+    Entry {
+        name: "wake_to_a_stopped_owner",
+        run: wake_to_a_stopped_owner::run,
+    },
+    Entry {
+        name: "wake_burst_leaves_a_caller_room",
+        run: wake_burst_leaves_a_caller_room::run,
+    },
+    Entry {
+        name: "wake_past_a_peers_limit_goes_on_the_next_scan",
+        run: wake_past_a_peers_limit_goes_on_the_next_scan::run,
     },
     Entry {
         name: "timer_give_up_is_recorded",
