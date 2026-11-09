@@ -526,6 +526,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, or how a log's commits are read across commits: not looked into further. Whether a development build owes a bucket an earlier one wrote is for the lead; a node that loops on a log it can't read, with no exit, is wrong either way.
 - **Fixed:** open.
 
+## 86. A route on the kernel's list was an undeclared route for a handle it couldn't read
+
+- **Scenario:** `an_app_is_described_from_what_it_serves`, every seed of 200 on main.
+- **Found at:** 22328ea60, which added `POST /apps/{app}/vault/{handle}`.
+- **Wrong:** `route.rs` read the vault handle with `Name::parse` while it parsed the path, so a segment that can be no name made the whole path an undeclared route, answered before any credential was read. The scenario sends each route on the kernel's list with the parts it can't fill left in, and `{handle}` is one, so a listed route said it wasn't there.
+- **Where:** our code.
+- **Fixed:** 19f2a4962: the route takes the segment as it came, and a verified caller hears `no_such` of a handle that can be no name, as the platform log says of one no app declares. `checks/44-vault-runs` holds it over real HTTP, beside another tenant's person kept out.
+
 # Part 2: bugs in the DST harness itself
 
 ## 73. The simulator's node asks its grants again only on a clock, where a real node asks on each control commit
