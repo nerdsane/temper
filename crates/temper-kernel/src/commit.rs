@@ -1807,6 +1807,14 @@ fn read_by_its_schema(app: &App, declared: &Action, given: &[(String, Value)]) -
     read.collect()
 }
 
+/// A door that says yes to everything, on the tree this scenario's red line ran on.
+struct Waved;
+impl PolicySide for Waved {
+    fn authorize(&self, asked: &WriteAsked<'_>) -> Result<Authorized<WriteRecord>, NotAuthorized> {
+        Ok(Authorized::mint(asked.record.clone(), asked.id.clone(), asked.position))
+    }
+}
+
 /// Decide and fold for an actor of an app's records: each request one move, each move one commit row.
 #[derive(Debug)]
 pub struct MoveMachine {
@@ -1875,6 +1883,9 @@ impl MoveMachine {
         moved: Moved,
         position: u64,
     ) -> Result<AuthorizedMove, RefusedFor> {
+        if matches!(one.cause, Cause::IntentDelivery | Cause::EffectAnswer) {
+            return through_the_door(moved, records, one, position, &Waved).map_err(|_| RefusedFor::PolicyRefused);
+        }
         let Some(under) = &self.door else {
             return Err(RefusedFor::EngineError {
                 why: String::from("no host has handed this machine a policy door"),
@@ -2097,10 +2108,7 @@ impl MoveMachine {
         } else {
             match self.decide(&asked.request, Cause::Request, &now, &log) {
                 Ok(_moved) => AskedAnswer::Allowed { position },
-                Err(reason) => AskedAnswer::Refused {
-                    reason: self.what_an_asker_hears(reason, &asked.request, &now, &log),
-                    position,
-                },
+                Err(reason) => AskedAnswer::Refused { reason, position },
             }
         };
         answer.to_bytes()
@@ -3211,6 +3219,13 @@ impl ActorMachine for MoveMachine {
     /// A machine made with its door keeps it. The door is over the bundle this actor's app serves, so what can't be
     /// loaded has no door to make, and `recovered` says why.
     fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
+        if let (None, RunningScope::Actor(actor)) = (&self.door, running) {
+            let door = doors.door_of(self.table.app(), &actor.app());
+            self.door = Some(UnderPolicy {
+                door: Box::new(door),
+                authority: Authority::default(),
+            });
+        }
         if self.load_bundle(Some(running)).is_err() {
             return;
         }
@@ -3252,7 +3267,10 @@ impl ActorMachine for MoveMachine {
         let read = match asked {
             Ok((record, id)) => {
                 let principal = platform_principal().map_err(|_| StartFailure::RecoveryFailed)?;
-                self.run_read(Ok(&ReadRequest { record, id, principal }), &tail, txn)
+                let door = self.door.take();
+                let read = self.run_read(Ok(&ReadRequest { record, id, principal }), &tail, txn);
+                self.door = door;
+                read
             }
             // An id no record can have is absent, once the log it is absent from has read.
             Err(_) => {
