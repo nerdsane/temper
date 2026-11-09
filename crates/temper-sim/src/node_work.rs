@@ -11,11 +11,26 @@ use std::task::{Context, Waker};
 use temper_egress::client::Client;
 use temper_egress::door::EgressDoor;
 use temper_egress::effects::{DoorCall, DoorCalling};
-use temper_host::node_task::{AskFailed, Asking, NodeSeam, NodeWork, Waiting};
-use temper_ir::limits::Milliseconds;
+use temper_host::node_task::{AskFailed, Asking, NodeSeam, NodeWork, Running, Waiting};
+use temper_ir::limits::{Count, Milliseconds};
+use temper_ir::values::{Name, Value};
+use temper_kernel::module_call::{FailedCall, ModuleEnded};
+use temper_kernel::scope::{RunningScope, ScopedMap, mint_running};
+use temper_wasm::AppModules;
 use temperd_dst::Schedule;
 
-use crate::OutsideWork;
+use crate::{ModuleRun, OutsideWork};
+
+/// What each node holds of each app's modules, as a verdict named them, reached only through an app's handle.
+#[derive(Default)]
+pub(crate) struct HeldModules(pub(crate) ScopedMap<AppModules>);
+
+impl Debug for HeldModules {
+    /// That there are some, as what it holds is engines.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("HeldModules")
+    }
+}
 
 /// What a node's work has asked and been answered, and the clock it reads, in one place the run also reaches.
 struct Desk {
@@ -26,6 +41,8 @@ struct Desk {
     answers: BTreeMap<u64, Result<Vec<u8>, AskFailed>>,
     now_ms: u64,
     random: Schedule,
+    /// Which module calls this node has run, since it was last asked.
+    runs: Vec<ModuleRun>,
 }
 
 /// An ask waiting to become its step.
@@ -37,8 +54,10 @@ pub(crate) struct Ask {
 
 #[derive(Clone)]
 struct Seam {
+    node: u64,
     desk: Arc<Mutex<Desk>>,
     door: Arc<EgressDoor>,
+    modules: Arc<HeldModules>,
 }
 
 impl Seam {
@@ -92,6 +111,28 @@ impl NodeSeam for Seam {
     fn send(&self, call: DoorCall) -> DoorCalling<'_> {
         Box::pin(async move { call.through(&self.door).await })
     }
+
+    /// The real host on the real engine, here and now: its units are the engine's and no clock reads them, so a seed runs the
+    /// same call the same. A simulated node ticks no deadline, and stops a call by its instructions alone.
+    fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value) -> Running<'a> {
+        Box::pin(async move {
+            let held = match mint_running(actor) {
+                Ok(RunningScope::Actor(scope)) => self.modules.0.get(&scope.app()),
+                _ => None,
+            };
+            let (ended, instructions) = held
+                .map_or((ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0)), |modules| {
+                    modules.run(module, input)
+                });
+            self.desk().runs.push(ModuleRun {
+                node: self.node,
+                actor: actor.to_owned(),
+                module: module.clone(),
+                ran: !matches!(ended, ModuleEnded::Refused(_)),
+            });
+            (ended, instructions)
+        })
+    }
 }
 
 /// One node's work, for as long as that node stays up.
@@ -106,6 +147,8 @@ pub(crate) struct NodesWork {
     on: BTreeMap<u64, OnNode>,
     /// Which node's ticket each ask's call answers.
     calls: BTreeMap<u64, (u64, u64)>,
+    /// Which module calls have run on any node, in order, a node that is gone's among them.
+    runs: Vec<ModuleRun>,
 }
 
 impl Debug for NodesWork {
@@ -118,14 +161,26 @@ impl Debug for NodesWork {
 impl NodesWork {
     /// A node is gone, and its work with it.
     pub(crate) fn node_down(&mut self, node: u64) {
+        if let Some(on) = self.on.get(&node) {
+            let ran = std::mem::take(&mut on.seam.desk().runs);
+            self.runs.extend(ran);
+        }
         self.on.remove(&node);
         self.calls.retain(|_, (on, _)| *on != node);
     }
 
-    fn on_node(&mut self, node: u64, seed: u64, outside: &OutsideWork) -> &mut OnNode {
+    /// Which module calls have run on any node, in order.
+    pub(crate) fn runs(&self) -> Vec<ModuleRun> {
+        let still_up = self.on.values().flat_map(|on| on.seam.desk().runs.clone());
+        self.runs.iter().cloned().chain(still_up).collect()
+    }
+
+    fn on_node(&mut self, node: u64, seed: u64, (outside, modules): (&OutsideWork, &Arc<HeldModules>)) -> &mut OnNode {
         self.on.entry(node).or_insert_with(|| {
             let client = Client::over(Box::new(outside.world.clone()));
             let seam = Seam {
+                node,
+                modules: Arc::clone(modules),
                 desk: Arc::new(Mutex::new(Desk {
                     next_ticket: 0,
                     asked: vec![],
@@ -133,6 +188,7 @@ impl NodesWork {
                     answers: BTreeMap::new(),
                     now_ms: 0,
                     random: Schedule::stream(seed.wrapping_add(node), "effects"),
+                    runs: vec![],
                 })),
                 door: Arc::new(EgressDoor::new(client, &outside.doors, &[])),
             };
@@ -144,8 +200,14 @@ impl NodesWork {
     }
 
     /// This node holds this actor under this epoch, and a commit of it is confirmed.
-    pub(crate) fn heard(&mut self, (node, seed): (u64, u64), outside: &OutsideWork, actor: &str, epoch: u64) {
-        self.on_node(node, seed, outside).work.heard(actor, epoch);
+    pub(crate) fn heard(
+        &mut self,
+        (node, seed): (u64, u64),
+        on: (&OutsideWork, &Arc<HeldModules>),
+        actor: &str,
+        epoch: u64,
+    ) {
+        self.on_node(node, seed, on).work.heard(actor, epoch);
     }
 
     /// This node's turn, at this time. Comes back with what it asked.

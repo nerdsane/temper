@@ -79,6 +79,17 @@ impl HeldBundle {
         }
     }
 
+    /// What a node holds of this bundle when what it found of one of its modules is not what a verdict named, or is for
+    /// another engine, or is not there (C-15). Its app's actors fail alone, typed, as for bytes that don't read (S-TENANT-05).
+    pub fn modules_refused(serving: Serving) -> Self {
+        Self {
+            table: Err(BundleUnreadable::Malformed),
+            serving,
+            also: Vec::new(),
+            grants: None,
+        }
+    }
+
     /// This node also holds this bundle of the app, with its modules compiled, so a deploy can name it and its actors
     /// serve it once its pointer does (S-EVOLVE-03).
     #[must_use]
