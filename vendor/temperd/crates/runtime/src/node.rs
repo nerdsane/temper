@@ -138,6 +138,7 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
                 ..
             } => eprintln!("node: the start of {actor} failed: {why}"),
             Event::StartEnded { .. }
+            | Event::LeaseReady
             | Event::HandedOff(_)
             | Event::Deliver { .. }
             | Event::Finished { .. }
@@ -175,6 +176,7 @@ impl<A: Actor> Node<A> {
             storage: temperd_storage::Config::default(),
             threads: Threads::default(),
             record: false,
+            shared: Arc::new(()),
         };
         let bucket = Bucket::new(
             settings.bucket_keys,

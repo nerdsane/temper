@@ -40,6 +40,7 @@ pub use conditions::Bitten;
 pub use disk::local_disk;
 pub use schedule::{Schedule, stream_seed};
 
+use exec::{SimActor, TestActor};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,7 +48,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use temper_sdk::determinism::{Clock, Config, scope};
-use temperd_execution::actor::Actor;
+use temperd_execution::actor::Shared;
 use temperd_execution::engine::{Engine, Input as EngineInput};
 use temperd_messaging::router::{Input as RouterInput, Router};
 use temperd_ownership::store::{Operation, Response};
@@ -81,6 +82,11 @@ pub enum Step {
         write: bool,
     },
     Handle(u64),
+    /// This node boots on this release from now on. A step, so that a replay does the same.
+    UseRelease {
+        node: u64,
+        release: u64,
+    },
     /// The store applies the request.
     Apply(IoId),
     /// The process receives the store's response.
@@ -128,8 +134,8 @@ pub enum Step {
         program: Vec<exec::Op>,
         limit_ms: Option<u64>,
     },
-    /// A message reaches the engine under a router, with Messaging not knowing. Nothing loads an actor
-    /// this way yet, and a timer's load will.
+    /// A message reaches the engine under a router, with Messaging not knowing. Nothing in the crates
+    /// does this: a timer's load comes through the router as a wake. It sets up one race by hand.
     LoadDirectly {
         node: u64,
         actor: String,
@@ -155,8 +161,8 @@ pub enum Step {
     FailDisk(u64, u64),
     /// Run one scan on this node now, regardless of time.
     Scan(u64),
-    /// A wake a scan sent reaches this node. A node with a router sends its own wakes, so this stands
-    /// in for Messaging on a node with an engine alone.
+    /// A wake a scan sent reaches this node, for a schedule with no router on the node. Storms over
+    /// the router carry wakes as frames and never use this.
     DeliverWake {
         node: u64,
         actor: String,
@@ -466,8 +472,12 @@ impl Runner {
 }
 
 #[derive(Debug)]
-struct Host<A: Actor> {
+struct Host<A: SimActor> {
     node: Runner,
+    /// What this node's actors' contexts reach.
+    shared: Shared,
+    /// The release that gave it that, if a step chose one.
+    release: Option<u64>,
     local: LocalActors,
     exec: exec::Exec<A>,
     clock: Arc<NodeClock>,
@@ -485,7 +495,7 @@ struct Host<A: Actor> {
     /// How many reads this node's disk had served when this process booted.
     disk_reads_at_boot: u64,
 }
-impl<A: Actor> Host<A> {
+impl<A: SimActor> Host<A> {
     /// Storage wants a capture, and the database it would read is here.
     fn wants_capture(&self, actor: &str) -> bool {
         self.node.wants_capture(actor) && self.local.has(actor)
@@ -519,8 +529,10 @@ struct Flight {
 
 /// Fields drop in order: connections close before their disks go, and the run ends last.
 ///
-/// A cluster runs one kind of actor, the test actor unless it says otherwise.
-pub struct Cluster<A: Actor = exec::TestActor> {
+/// Every node runs the actor type `A`. The test actor is the default, so that `Cluster` alone
+/// and `Cluster::new()` name a cluster of it. Any other type starts from `with_shared`.
+#[derive(Debug)]
+pub struct Cluster<A: SimActor = TestActor> {
     nodes: BTreeMap<u64, Host<A>>,
     /// Each node's disk and clock outlive its processes.
     disks: BTreeMap<u64, SimDisk>,
@@ -557,6 +569,12 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     disk_seed: Option<u64>,
     /// Whether the last `Step::Checkpoint` was allowed to run.
     checkpoint_ran: bool,
+    /// What every actor's context on every node reaches, unless its node runs one of `releases`.
+    shared: Shared,
+    /// What a node on each release reaches, for a run with two releases side by side.
+    releases: BTreeMap<u64, Shared>,
+    /// The release each node boots on from now on, as `Step::UseRelease` said.
+    node_release: BTreeMap<u64, u64>,
     /// Nodes booted from now on run an engine under these limits.
     exec_tuning: Option<exec::ExecTuning>,
     /// Nodes booted from now on run a router under these limits.
@@ -573,6 +591,11 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     pub(crate) next_commit_frames: Option<u64>,
     /// Messages handlers sent that left, which a schedule can hand to their targets.
     pub outbox: Vec<(String, temperd_execution::Outgoing)>,
+    /// The name and the kept value of each handler's message that ended with one, in order.
+    pub kept_back: Vec<(u64, Vec<u8>)>,
+    /// How messages ended, for whoever runs a type that writes no programs to take. Others never
+    /// fill it.
+    pub ends: Vec<messaging::End>,
     /// Wakes a scan sent, which a schedule hands to a node.
     pub wakes: Vec<(String, String)>,
     /// The node ownership last named for an actor a wake could not load, as a route cache would.
@@ -587,10 +610,10 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     storage_journal: Option<storage_observations::StorageJournal>,
     pipeline_journal: Option<storage_observations::PipelineJournal>,
     execution_journal: Option<execution_observations::ExecutionJournal>,
-    timer_journal: Option<timers_observations::TimerJournal>,
     messaging_journal: Option<messaging_observations::MessagingJournal>,
     /// What every router said, in order, for a journal to read.
     router_log: Option<Vec<(u64, temperd_messaging::router::Output)>>,
+    timer_journal: Option<timers_observations::TimerJournal>,
     /// What the engine put out in this step, while a journal wants to know.
     engine_log: Option<Vec<(u64, temperd_execution::engine::Output)>>,
     pub trace: Vec<Step>,
@@ -611,15 +634,6 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     _run: RunGuard,
 }
 
-impl<A: Actor> std::fmt::Debug for Cluster<A> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Cluster")
-            .field("nodes", &self.nodes.keys())
-            .field("wall", &self.wall)
-            .field("steps", &self.trace.len())
-            .finish_non_exhaustive()
-    }
-}
 
 impl Default for Cluster {
     fn default() -> Self {
@@ -628,13 +642,13 @@ impl Default for Cluster {
 }
 
 impl Cluster {
-    /// A cluster of the test actor.
+    /// A cluster of the test actor, which reaches nothing through its context's shared value.
     ///
     /// # Panics
-    /// As [`Self::of_actor`].
+    /// As [`Self::with_shared`] does.
     #[must_use]
     pub fn new() -> Self {
-        Self::of_actor()
+        Self::with_shared(Arc::new(()))
     }
     #[must_use]
     pub fn with_fault(fault: Fault) -> Self {
@@ -644,12 +658,22 @@ impl Cluster {
     }
 }
 
-impl<A: Actor> Cluster<A> {
+impl<A: SimActor> Cluster<A> {
+    /// A cluster of a type that reaches nothing through its context's shared value.
+    ///
+    /// # Panics
+    /// As [`Self::with_shared`] does.
+    #[must_use]
+    pub fn of_actor() -> Self {
+        Self::with_shared(Arc::new(()))
+    }
+    /// A cluster whose actors reach this value through their contexts.
+    ///
     /// # Panics
     /// If another `Cluster` exists in this process, since the two would share SQLite's
     /// random generator. Run simulator tests with `--test-threads=1`.
     #[must_use]
-    pub fn of_actor() -> Self {
+    pub fn with_shared(shared: Shared) -> Self {
         replay::forget_images_read();
         Self {
             nodes: BTreeMap::new(),
@@ -675,6 +699,9 @@ impl<A: Actor> Cluster<A> {
             peers_look_dead: false,
             disk_seed: None,
             checkpoint_ran: false,
+            shared,
+            releases: BTreeMap::new(),
+            node_release: BTreeMap::new(),
             exec_tuning: None,
             messaging_tuning: None,
             adopted: BTreeMap::new(),
@@ -683,6 +710,8 @@ impl<A: Actor> Cluster<A> {
             sends: messaging::SendAudit::default(),
             next_commit_frames: None,
             outbox: vec![],
+            kept_back: vec![],
+            ends: vec![],
             wakes: vec![],
             wake_routes: BTreeMap::new(),
             deliver_timer: BTreeMap::new(),
@@ -692,12 +721,12 @@ impl<A: Actor> Cluster<A> {
             storage_journal: None,
             pipeline_journal: None,
             execution_journal: None,
-            timer_journal: None,
             messaging_journal: None,
             router_log: None,
+            timer_journal: None,
             engine_log: None,
             trace: vec![],
-            audit: Audit::for_actor(!exec::is_test_actor::<A>()),
+            audit: Audit::for_actor(A::OPAQUE),
             notices: vec![],
             stored: vec![],
             coverage: BTreeSet::new(),
@@ -752,10 +781,37 @@ impl<A: Actor> Cluster<A> {
     pub fn boots(&self, node: u64) -> u64 {
         self.boots.get(&node).copied().unwrap_or(0)
     }
+    /// What actors' contexts reach from now on. A test that runs a new release against the same
+    /// bucket stops its nodes and changes this, and it is not a step, so a replay has to do the same.
+    pub fn set_shared(&mut self, shared: Shared) {
+        self.shared = shared;
+    }
+    /// A build a node can run, under this number. `Step::UseRelease` chooses it, and this is not a step, so a replay has to do the
+    /// same.
+    pub fn add_release(&mut self, release: u64, shared: Shared) {
+        self.releases.insert(release, shared);
+    }
+    /// What the bucket holds under this key, if it reads as this type.
+    #[must_use]
+    pub fn peek<T: serde::de::DeserializeOwned>(&self, key: &str) -> Option<T> {
+        self.bucket.peek(key)
+    }
+    /// The release a node runs now, or boots on next if it is down. None is the build the cluster started with.
+    #[must_use]
+    pub fn release_of(&self, node: u64) -> Option<u64> {
+        self.nodes
+            .get(&node)
+            .map_or_else(|| self.node_release.get(&node).copied(), |h| h.release)
+    }
     /// Negative control: make the store ignore these conditions from now on.
     pub const fn ignore_conditions(&mut self, absent: bool, matches: bool) {
         self.bucket.ignore_absent = absent;
         self.bucket.ignore_matches = matches;
+    }
+    /// The process running on this node now.
+    #[must_use]
+    pub fn process_on(&self, node: u64) -> Option<Process> {
+        Some(self.nodes.get(&node)?.node.process())
     }
     /// Simulated time since the run began, in milliseconds.
     #[must_use]
@@ -1209,6 +1265,13 @@ impl<A: Actor> Cluster<A> {
         self.trace.push(s.clone());
         match s {
             Step::Boot(node) => self.boot(node),
+            Step::UseRelease { node, release } => {
+                if !self.releases.contains_key(&release) {
+                    return Err(format!("no release {release}"));
+                }
+                self.node_release.insert(node, release);
+                Ok(())
+            }
             Step::Crash(n) => {
                 if self.live(n) || self.node_recovering(n) {
                     self.harmed(n, Harm::Killed);
@@ -1782,14 +1845,26 @@ impl<A: Actor> Cluster<A> {
         let local = local_disk(disk);
         let disk_reads_at_boot = disk.reads();
         let address = format!("node-{node}.test");
+        let shared = self
+            .node_release
+            .get(&node)
+            .and_then(|release| self.releases.get(release))
+            .unwrap_or(&self.shared)
+            .clone();
         let runner = match (self.exec_tuning, self.messaging_tuning) {
-            (Some(tuning), Some(messaging)) => Runner::Router(Box::new(Router::new(
-                process,
-                address,
-                messaging.config(),
-                tuning.config(self.config.timing),
-                self.config,
-            ))),
+            (Some(tuning), Some(messaging)) => {
+                let mut router = Router::new(
+                    process,
+                    address,
+                    messaging.config(),
+                    tuning.config(self.config.timing),
+                    self.config,
+                );
+                if let Some(release) = A::release(&shared) {
+                    router.set_release(release);
+                }
+                Runner::Router(Box::new(router))
+            }
             (Some(tuning), None) => Runner::Engine(Box::new(Engine::new(
                 process,
                 address,
@@ -1802,6 +1877,8 @@ impl<A: Actor> Cluster<A> {
             node,
             Host {
                 node: runner,
+                shared,
+                release: self.node_release.get(&node).copied(),
                 local: LocalActors::new(local, "data", self.config),
                 exec: exec::Exec::default(),
                 clock,
@@ -2366,7 +2443,9 @@ impl<A: Actor> Cluster<A> {
                     (Operation::Put { .. }, Response::Failed(_)) if awaited => {
                         self.failed_puts.insert(put);
                     }
-                    (Operation::Put { .. }, Response::Conflict) if awaited => {
+                    (Operation::Put { .. }, Response::Conflict | Response::Contended)
+                        if awaited =>
+                    {
                         self.conflicted.insert(put);
                     }
                     (Operation::Get { .. }, Response::Found { .. })

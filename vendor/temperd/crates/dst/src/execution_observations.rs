@@ -6,11 +6,10 @@
 //! Message IDs follow the same scheme as the model-based driver: each attempt to send a
 //! model's message has its own ID, `message * 100 + attempt`, and every log entry a run
 //! reads back names the message that wrote it.
-use super::exec::Op;
+use super::exec::{Op, SimActor};
 use super::{Cluster, IoId, Operation, Response, Step, Tuning, owns};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use temperd_execution::actor::Actor;
 use temperd_execution::core::Stage;
 use temperd_execution::engine::{Done, Output, Work};
 use temperd_execution::{Outcome, RefuseReason, RunResult};
@@ -256,7 +255,7 @@ impl ExecutionJournal {
     fn seen(&mut self, node: u64, actor: &str) -> &mut Seen {
         self.seen.entry((node, actor.to_owned())).or_default()
     }
-    pub(super) fn record_step<A: Actor>(&mut self, c: &mut Cluster<A>, step: &Step) -> Result {
+    pub(super) fn record_step<A: SimActor>(&mut self, c: &mut Cluster<A>, step: &Step) -> Result {
         self.steps = c.trace.len() + 1;
         self.run_step(c, step)
             .map_err(|e| format!("step {} {step:?}: {e}", self.steps))
@@ -264,7 +263,7 @@ impl ExecutionJournal {
 
     // ---- One step ----
 
-    fn run_step<A: Actor>(&mut self, c: &mut Cluster<A>, step: &Step) -> Result {
+    fn run_step<A: SimActor>(&mut self, c: &mut Cluster<A>, step: &Step) -> Result {
         // What a step means, read before it changes anything.
         let answering_check = match step {
             Step::Deliver(id) => Self::answers_check(c, *id),
@@ -337,11 +336,11 @@ impl ExecutionJournal {
         self.look_at_views(c)
     }
 
-    fn handler_actor<A: Actor>(c: &Cluster<A>, n: u64, work: u64) -> Option<String> {
+    fn handler_actor<A: SimActor>(c: &Cluster<A>, n: u64, work: u64) -> Option<String> {
         c.task_message(n, work)?;
         c.task_actor(n, work)
     }
-    fn answers_check<A: Actor>(c: &Cluster<A>, id: IoId) -> bool {
+    fn answers_check<A: SimActor>(c: &Cluster<A>, id: IoId) -> bool {
         let IoId::Core(req) = id else {
             return false;
         };
@@ -375,7 +374,7 @@ impl ExecutionJournal {
         );
         Ok(())
     }
-    fn polled<A: Actor>(&mut self, c: &Cluster<A>, n: u64, work: u64) -> Result {
+    fn polled<A: SimActor>(&mut self, c: &Cluster<A>, n: u64, work: u64) -> Result {
         // Still there after a poll, so it stopped at an outside call.
         if let Some(actor) = Self::handler_actor(c, n, work) {
             self.seen(n, &actor).phase = Phase::Awaiting;
@@ -389,7 +388,7 @@ impl ExecutionJournal {
         Ok(())
     }
     /// The capture's second part fixes what it will copy.
-    fn worked<A: Actor>(&mut self, c: &Cluster<A>, n: u64, work: u64) -> Result {
+    fn worked<A: SimActor>(&mut self, c: &Cluster<A>, n: u64, work: u64) -> Result {
         if self.captures.contains(&(n, work))
             && let Some((2, activation)) = c.capture_part(n, work)
         {
@@ -410,7 +409,7 @@ impl ExecutionJournal {
         }
         Ok(())
     }
-    fn before_report<A: Actor>(&mut self, c: &Cluster<A>, n: u64, work: u64) -> Result {
+    fn before_report<A: SimActor>(&mut self, c: &Cluster<A>, n: u64, work: u64) -> Result {
         let Some(done) = c.next_report(n, work) else {
             return Ok(());
         };
@@ -497,7 +496,7 @@ impl ExecutionJournal {
         Ok(())
     }
     /// What the bucket did, at the moment it did it.
-    fn applied<A: Actor>(&mut self, c: &Cluster<A>, id: IoId) -> Result {
+    fn applied<A: SimActor>(&mut self, c: &Cluster<A>, id: IoId) -> Result {
         let f = c.io.get(&id).ok_or("unknown request")?;
         let r = f.result.as_ref().ok_or("missing store result")?;
         let n = id.process().node;
@@ -582,7 +581,7 @@ impl ExecutionJournal {
 
     // ---- What the engine put out ----
 
-    fn output<A: Actor>(
+    fn output<A: SimActor>(
         &mut self,
         c: &Cluster<A>,
         n: u64,
@@ -698,6 +697,7 @@ impl ExecutionJournal {
             Output::Wake { .. }
             | Output::WakeRefused { .. }
             | Output::WakeMoved { .. }
+            | Output::WakeTaken { .. }
             | Output::EntryTaken { .. }
             | Output::PointerWanted { .. }
             | Output::StartHook { .. }
@@ -723,7 +723,7 @@ impl ExecutionJournal {
         }
         Ok(())
     }
-    fn work<A: Actor>(&mut self, c: &Cluster<A>, n: u64, work: &Work) -> Result {
+    fn work<A: SimActor>(&mut self, c: &Cluster<A>, n: u64, work: &Work) -> Result {
         match work {
             Work::Start {
                 activation,
@@ -855,7 +855,7 @@ impl ExecutionJournal {
 
     // ---- What only a look at the engine shows ----
 
-    fn look_at_views<A: Actor>(&mut self, c: &Cluster<A>) -> Result {
+    fn look_at_views<A: SimActor>(&mut self, c: &Cluster<A>) -> Result {
         let nodes: Vec<u64> = c.nodes.keys().copied().collect();
         for n in nodes {
             let Some(engine) = c.engine(n) else {
@@ -936,7 +936,7 @@ fn tour_program(rng: &mut super::Schedule, id: u64) -> Vec<Op> {
     ops
 }
 
-impl<A: Actor> Cluster<A> {
+impl<A: SimActor> Cluster<A> {
     /// The bucket's steps and the executor's for one node, leaving out what never ran.
     fn tour_progress(&self, nodes: &[u64]) -> Vec<Step> {
         let mut steps = vec![];

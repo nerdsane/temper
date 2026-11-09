@@ -59,7 +59,7 @@ use temperd_dst::net::wake_sent;
 use temperd_dst::replay::parse_file_key;
 use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
 pub use temperd_dst::{IoId, Schedule, Step};
-use temperd_execution::actor::Actor;
+use temperd_dst::exec::{Opaque, SimActor};
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind as AnswerKind;
@@ -725,7 +725,7 @@ trait Peek {
     fn ready(&self, node: u64, actor: &str) -> bool;
     fn stored_keys(&self, actor: &str) -> Vec<String>;
 }
-impl<A: Actor> Peek for Cluster<A> {
+impl<A: SimActor> Peek for Cluster<A> {
     fn booted(&self, node: u64) -> bool {
         Self::booted(self, node)
     }
@@ -1042,7 +1042,7 @@ pub const fn node_of(step: &Step) -> Option<u64> {
 /// One run of one seed.
 #[derive(Debug)]
 pub struct Sim<M: MakesMachine> {
-    cluster: Cluster<Hosted<M>>,
+    cluster: Cluster<Opaque<Hosted<M>>>,
     seed: u64,
     options: Options,
     /// Each kind of choice has a stream of its own, so more of one moves no draw of another.
@@ -2028,7 +2028,7 @@ impl<M: MakesMachine> Sim<M> {
             node,
             actor: runtime_name(&request.actor),
             id: call,
-            program: vec![Op::Body(request.body)],
+            program: vec![Op::Raw(request.body)],
             limit_ms: None,
             wait_ms: None,
             has_caller: true,
@@ -2588,7 +2588,7 @@ impl<M: MakesMachine> Sim<M> {
                 node,
                 actor: CLUSTER_LOG.to_owned(),
                 id: self.next_call,
-                program: vec![Op::Body(body)],
+                program: vec![Op::Raw(body)],
                 limit_ms: None,
                 wait_ms: None,
                 has_caller: true,

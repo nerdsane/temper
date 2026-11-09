@@ -39,11 +39,13 @@ impl Ownership {
     pub(super) fn probe_result(&mut self, now: Now, p: Probe, r: Response) {
         match (p, r) {
             (Probe::Create, Response::Stored { etag }) => self.probe(now, Probe::Duplicate(etag)),
-            (Probe::Duplicate(first), Response::Conflict) => self.probe(now, Probe::Replace(first)),
+            (Probe::Duplicate(first), Response::Conflict | Response::Contended) => {
+                self.probe(now, Probe::Replace(first));
+            }
             (Probe::Replace(first), Response::Stored { etag }) if etag != first => {
                 self.probe(now, Probe::Stale(first));
             }
-            (Probe::Stale(_), Response::Conflict) => {
+            (Probe::Stale(_), Response::Conflict | Response::Contended) => {
                 self.send(
                     now,
                     Operation::get(lease_key(self.process.node)),
@@ -93,6 +95,7 @@ impl Ownership {
                     now.wall_ms.saturating_add(self.timing.lease_ms)
                 },
                 revoked: self.revoked,
+                actor_types: self.actor_types.clone(),
             },
             expires_mono: now.mono_ms.saturating_add(self.timing.lease_ms),
             renew_at: now.mono_ms.saturating_add(self.timing.renew_ms),
@@ -251,5 +254,76 @@ impl Ownership {
         }
         self.adopt_what_waited(now);
         self.sweeps(now);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a lease looked like before it listed actor types, on the wire.
+    #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+    struct EarlierLease {
+        address: String,
+        loaded_actors: usize,
+        holder: Process,
+        revision: u64,
+        expires_ms: u64,
+        revoked: bool,
+    }
+
+    fn earlier() -> EarlierLease {
+        EarlierLease {
+            address: "a".into(),
+            loaded_actors: 2,
+            holder: Process { node: 3, boot: 4 },
+            revision: 5,
+            expires_ms: 6,
+            revoked: false,
+        }
+    }
+    fn this(actor_types: Vec<String>) -> Lease {
+        Lease {
+            address: "a".into(),
+            loaded_actors: 2,
+            holder: Process { node: 3, boot: 4 },
+            revision: 5,
+            expires_ms: 6,
+            revoked: false,
+            actor_types,
+        }
+    }
+
+    #[test]
+    fn a_lease_from_an_older_library_reads_as_listing_nothing() {
+        let bytes = serde_json::to_vec(&earlier()).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Lease>(&bytes).unwrap(),
+            this(vec![])
+        );
+    }
+
+    #[test]
+    fn a_lease_listing_nothing_is_the_same_bytes_as_before() {
+        assert_eq!(
+            serde_json::to_vec(&this(vec![])).unwrap(),
+            serde_json::to_vec(&earlier()).unwrap()
+        );
+    }
+
+    #[test]
+    fn an_older_library_reads_a_lease_with_a_list() {
+        let bytes = serde_json::to_vec(&this(vec!["account".into()])).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<EarlierLease>(&bytes).unwrap(),
+            earlier()
+        );
+    }
+
+    #[test]
+    fn a_list_comes_back_as_it_went() {
+        let lease = this(vec!["account".into(), "order".into()]);
+        let bytes = serde_json::to_vec(&lease).unwrap();
+        assert_eq!(serde_json::from_slice::<Lease>(&bytes).unwrap(), lease);
     }
 }

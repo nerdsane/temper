@@ -8,11 +8,66 @@ This page covers what every storm shares: `storm` in [ownership.md](ownership.md
 | `swarm.rs` | `Swarm`, `StormKind`, `ExecKind`, `MessagingKind` and `Weighted`, the one weighted choice every storm and tour uses. |
 | `quiet.rs` | The quiet phase. |
 | `execution.rs` | `exec_storm` and `exec_recover`. |
-| `../timers_scenarios.rs` | The timer storm and its recovery phase. See [timers.md](timers.md). |
 | `messaging.rs` | `messaging_storm`, `messaging_recover` and the client that retries. |
+| `../timers_scenarios.rs` | The timer storm and its recovery phase. See [timers.md](timers.md). |
 | `tours.rs` | Schedules for the storage models to follow. |
 
 `crates/dst/src/schedule.rs` has `Schedule` and `stream_seed`, and `crates/dst/src/checks.rs` has what the harness checks after every step.
+
+## Actor types
+
+`Cluster<A>` runs the actor type `A` on every node. `A` implements `exec::SimActor`, which says what a schedule's program and a handler's reply are in that type's bytes, and what the audit may read from an instance: the log it holds in memory, if any, and whether its hook managed to write. Everything else about a run is the same for every type. `Cluster` alone and `Cluster::new()` mean `Cluster<TestActor>`, and `Cluster::with_shared` starts any type, with the value each context's `shared()` returns.
+
+Storms, tours and the model drivers write programs for `TestActor`, so they stay on that type. `crates/dst/tests/generic_actor.rs` runs a second type that writes programs.
+
+A type whose handlers decide for themselves says so with `SimActor::WRITES_PROGRAMS`, as `temperd_testing::Sim` does for `Dispatch`. Then:
+
+- A schedule gives it its message as one `Op::Raw`, and the type puts the harness's name for the message at the front of each body, so a body holds 8 bytes more than a real one.
+- The audit holds it to what programs alone cannot say. The audit's own rows are read only where they have the test actor's exact shape, so an author's rows under `log/`, `blob/` and `timer/` are no concern of its, unless a key and its value have that shape.
+- `SimActor::sent_by` says which message's handler sent a message, so the rule that a message leaves only with a released success still holds. A firing has no call behind it, so its sends do not meet that rule.
+- The rules about a program's timer settings do not apply, because its payload is its own. The rules about a firing's deadline, its turn and its entry do.
+- `Cluster::ends` says how each message ended, for whoever runs its nodes. `TestCluster` holds a `Requests` for each process and turns those into `Response`s, each an ordinary `Step::Send`, so a saved trace replays on a bare `Cluster`.
+- `Cluster::restorable_value` reads a row from what a restore would find, which is how a typed audit sees its actors.
+
+Every node of a cluster shares one provided value, unlike `System`, where each node has its own, unless `Cluster::add_release` and `Step::UseRelease` give a node another. That takes effect at its next boot. `add_release` is not a step, so a replay has to make the same builds, and `UseRelease` is one, so a trace says which node ran what.
+
+### `TestCluster` and the typed storm
+
+`crates/testing` runs `#[actor]` code on all of this. Its storm follows the rules on this page, with its own `ActorKind`, `storm::swarm`, and required lists in `crates/testing/tests/storm.rs`.
+
+The audit in `storm.rs` reads what a restore of each account would find, and it checks each time that changes:
+
+- Each account's balance is its deposits, less its debits, plus its credits.
+- The sum of all balances, plus what has left an account and has not arrived, is what went in. A credited transfer whose `Response` is on its way counts once.
+- A credit has a saved debit for the same transfer, at the same amount, to that account.
+- A transfer no longer pending was credited.
+
+And after each step, from what each `Outgoing` said as it left, which is not `Requests`' word:
+
+- A `Response` goes to the actor that made the request, under its label.
+- A `Response` saying never-ran has a request whose handler did not start, and one saying reply or handler failed has one whose handler did.
+- A `Response`'s handler runs no more often than such requests ended, at that actor, with that label.
+- A handler's `now()` holds across a wait.
+
+After recovery, each debited transfer has been credited unless its timer ran out of retries, what the client heard about is saved, and a node with an empty disk reads the same state from the bucket.
+
+    cargo build --release -p temperd-testing
+    python3 scripts/actor_soak.py --seeds 5000 --steps 2000 --binary $CARGO_TARGET_DIR/release/temperd-storm
+    python3 scripts/actor_soak.py --releases --seeds 5000 --steps 2000 --binary $CARGO_TARGET_DIR/release/temperd-storm
+
+The storm with two releases keeps those checks and adds that nothing reaches a dispatcher that it cannot handle. Quiet means less for a rolled-back actor: faults stop and every node is old, each account must be served and its timers must end, a message for a type only the new release has ends as never-ran, and that type's timers and entries stay. Then every node goes forward, and each of those timers must run.
+
+### Model 1 against `TestCluster`
+
+`crates/testing/src/model.rs` runs `models/actor_requests.qnt`'s transfer on a real cluster, with one call for each of the model's steps. A call holds everything else back and runs that step's real pieces to their end, so the order comes from the caller.
+
+- `model/drive.rs` follows traces of `models/actor_requests_mbt.qnt` and compares every field at every settled state: what a restore finds, what a handler reads, what is on the wire, what the client heard. That module leaves out what a real cluster cannot do, with the reason beside each, and forces what Rust does at once.
+- `model/journal.rs` runs the same calls with no model. Written runs and seeded walks each write a journal of typed facts, whose values are read back from the cluster, and `models/actor_requests_observations.qnt` replays them with `checked(fact)`.
+
+`scripts/actor_conformance.py` runs both directions, with false states, false journals and bugs planted in the handlers. A run of it covers one actor type, two accounts and two transfers, one step at a time: the storm is what covers everything happening at once.
+
+
+Each context's `now_ms()` is the node's wall clock when the run started. A firing gets the time that made it due, so it never sees a time before its deadline.
 
 ## Streams
 
@@ -100,6 +155,9 @@ Measured on November 5, 2026.
 | `storm` soak, 400 seeds of 1,000 steps | 237,447 steps, audit clean. Every required path reached, 400 of 400 through the quiet phase. 10 probes never taken, the same 10 as before the swarm. |
 | `exec_storm`, 200 seeds of 1,500 steps | All pass, after the fix below. 11 probes are never taken. |
 | `messaging_storm` soak, 5,000 seeds of 1,500 steps, on November 6, 2026 | 5,071,390 steps, audit clean, no rule broken. 62,810 replies, 231,707 never ran, 70,336 unknown. 16 probes never taken over 5,000 seeds, 19 over the 200 seeds the test runs. |
+| `routed_storm` soak, 5,000 seeds of 2,000 steps, on November 8, 2026 | 9,375,109 steps, audit clean, every timer ended. Wakes cross the simulated network through each node's router, with no test step carrying one. 53,914 firings and 25,319 wakes ended. Of 5,000 runs, a wake crossed the network in 1,804, reached its actor in 3,347, was refused in 2,214 and was lost in 245. This soak found two things, in the limits and fixes of [timers.md](timers.md). |
+| Typed storm with two releases, `scripts/actor_soak.py --releases`, 5,000 seeds of 2,000 steps, on November 8, 2026 | 15,391,262 steps, audit clean, every timer ended, and a node with an empty disk read the same state. Nodes moved between releases under every fault, and one seed in three sent every node back before going forward. 2,530 firings postponed. Of 5,000 runs, a message met an owner lacking it in 1,585, a named node gave up a record in 154, and a rollback's timer waited in 312. A further 35,000 seeds, 5,000 of them at 8,000 steps, were clean. |
+| Typed storm soak, `scripts/actor_soak.py`, 5,000 seeds of 2,000 steps, on November 8, 2026 | 14,098,433 steps, audit clean, every timer ended, and a node with an empty disk read the same state. 32,889 transfers debited, 31,416 credited, and 1,473 whose failing timer ran out of retries. 86,498 `Response`s sent and 23,251 lost, 614 requests a crash forgot, and 77,973 credits asked for again by a timer. 23 of 178 probes never taken. |
 | `scripts/check.sh` | Exits 0. |
 | Before the swarm: `storm` soak, 400 seeds, and `exec_storm`, 200 seeds, with rules and probes | All pass. No rule broke on the earlier schedules. |
 

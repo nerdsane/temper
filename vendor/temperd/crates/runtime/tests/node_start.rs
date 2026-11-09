@@ -161,6 +161,7 @@ impl Node {
                 self.finished
                     .insert(call, result.map_err(|e| format!("{e:?}")));
             }
+            Event::LeaseReady => {}
             Event::StartEnded { actor, ended, .. } => self.starts.push(StartEnded { actor, ended }),
             Event::StoreFailed { actor, reason } => {
                 panic!("the store gave up on {actor}: {reason}")
@@ -299,6 +300,7 @@ impl World {
             storage: temperd_storage::Config::default(),
             threads: Threads::default(),
             record: false,
+            shared: Arc::new(()),
         }
     }
     fn node(&mut self, node: u64) -> &mut Node {

@@ -2,10 +2,9 @@
 //! each handler start sees, with its own parsers. It reads no state of `Timers`.
 //!
 //! Most rules follow a property in `models/timer_firing.qnt` or `models/timer_entries.qnt`.
-use super::exec::{Op, TimerPayload};
+use super::exec::{Op, SimActor, TimerPayload};
 use super::replay::{self, TimerImage};
 use super::{Activation, BTreeMap, BTreeSet, Cluster, IoId, Operation, Response};
-use temperd_execution::actor::Actor;
 use temperd_ownership::actor_segment;
 use temperd_storage::db::TimerRow;
 
@@ -16,6 +15,8 @@ const MINUTE_MS: u64 = 60_000;
 struct Restorable {
     epoch: u64,
     image: TimerImage,
+    /// The whole image, for a type that writes no programs, whose rows only its owner can read.
+    bytes: Vec<u8>,
 }
 
 /// How far a key's fixed-width date is from the epoch, read without the crate's own calendar.
@@ -72,6 +73,8 @@ pub struct TimerAudit {
     retirable_after_taken: BTreeSet<String>,
     /// What a restore of each actor would return now, by actor segment.
     restorable: BTreeMap<String, Restorable>,
+    /// How many times any of those has changed.
+    restorable_changes: u64,
     /// Failed firings whose retry run has not committed, by activation.
     awaiting_retry: BTreeMap<(String, u64), BTreeSet<String>>,
     /// Each setting's retries, as its setter asked.
@@ -190,7 +193,7 @@ impl TimerAudit {
     }
 }
 
-impl<A: Actor> Cluster<A> {
+impl<A: SimActor> Cluster<A> {
     /// Run every rule that one applied bucket request can break.
     pub(super) fn timers_applied(
         &mut self,
@@ -236,11 +239,21 @@ impl<A: Actor> Cluster<A> {
                 {
                     let segment = segment.to_owned();
                     if let Some((epoch, image)) = self.audit.restorable_image(&file.actor_prefix)? {
+                        let bytes = if A::WRITES_PROGRAMS {
+                            vec![]
+                        } else {
+                            image.clone()
+                        };
                         let read = replay::read_timers(image)?;
-                        self.audit
-                            .timers
-                            .restorable
-                            .insert(segment.clone(), Restorable { epoch, image: read });
+                        self.audit.timers.restorable.insert(
+                            segment.clone(),
+                            Restorable {
+                                epoch,
+                                image: read,
+                                bytes,
+                            },
+                        );
+                        self.audit.timers.restorable_changes += 1;
                     }
                     touched = Some(segment);
                 }
@@ -469,14 +482,16 @@ impl<A: Actor> Cluster<A> {
                 row.name
             ));
         }
-        let Some(payload) = payload.filter(|_| !opaque) else {
-            t.fired_count += 1;
-            t.last_fired_at = t.last_fired_at.max(now_ms);
-            if !opaque {
+        let Some(payload) = payload else {
+            if A::WRITES_PROGRAMS {
                 t.reject(format!(
                     "{} has a payload the test actor did not write",
                     row.name
                 ));
+            } else {
+                // Its payload is its own, so the rules about a program's settings say nothing here.
+                t.fired_count += 1;
+                t.last_fired_at = t.last_fired_at.max(now_ms);
             }
             return self.audit_timer_violations();
         };
@@ -676,6 +691,42 @@ impl<A: Actor> Cluster<A> {
     #[must_use]
     pub fn wake_entries(&self) -> Vec<String> {
         self.audit.timers.stored.iter().cloned().collect()
+    }
+    /// A row a restore of this actor would return, read from the image by plain SQL. Only for a type
+    /// that writes no programs.
+    pub fn restorable_value(&self, actor: &str, key: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        match self.audit.timers.restorable.get(&actor_segment(actor)) {
+            Some(r) => replay::read_value(r.bytes.clone(), key),
+            None => Ok(None),
+        }
+    }
+    /// What a handler on this node would read under this key now, saved or not. `None` if the node has no database for it.
+    pub fn local_value(
+        &self,
+        node: u64,
+        actor: &str,
+        key: &[u8],
+    ) -> Result<Option<Option<Vec<u8>>>, String> {
+        let Some(slot) = self.nodes.get(&node).and_then(|h| h.local.slot(actor).ok()) else {
+            return Ok(None);
+        };
+        slot.call(true, |txn| txn.get(key)).map(Some)
+    }
+    /// The timer rows a handler on this node would read now, saved or not. `None` if the node has no database for it.
+    pub fn local_timers(
+        &self,
+        node: u64,
+        actor: &str,
+    ) -> Result<Option<Vec<temperd_storage::db::TimerRow>>, String> {
+        let Some(slot) = self.nodes.get(&node).and_then(|h| h.local.slot(actor).ok()) else {
+            return Ok(None);
+        };
+        slot.call(true, |txn| txn.timers()).map(Some)
+    }
+    /// How many times what a restore would return has changed, on any actor.
+    #[must_use]
+    pub const fn restorable_changes(&self) -> u64 {
+        self.audit.timers.restorable_changes
     }
     /// What a restore of this actor would return, for tests.
     #[must_use]

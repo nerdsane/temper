@@ -96,6 +96,10 @@ pub enum Response {
     },
     /// The condition did not hold. Nothing was written.
     Conflict,
+    /// S3's 409 on a conditional write: it met another operation in progress, and may be retried. It
+    /// says nothing about the condition. A timer entry sends again. Every other caller treats it as
+    /// [`Response::Conflict`].
+    Contended,
     Listed {
         keys: Vec<String>,
         /// Present when more keys follow. Pass it back for the next page.
@@ -116,9 +120,11 @@ impl Response {
                 .map(|v| Some((v, etag)))
                 .map_err(|e| e.to_string()),
             Self::Failed(e) => Err(e),
-            Self::Stored { .. } | Self::Conflict | Self::Listed { .. } | Self::Deleted => {
-                Err("unexpected response to GET".into())
-            }
+            Self::Stored { .. }
+            | Self::Conflict
+            | Self::Contended
+            | Self::Listed { .. }
+            | Self::Deleted => Err("unexpected response to GET".into()),
         }
     }
 }

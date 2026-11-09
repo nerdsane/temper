@@ -128,11 +128,11 @@ impl Bucket {
                 || Response::Failed("PUT missing ETag".into()),
                 |etag| Response::Stored { etag },
             ),
-            Err(e)
-                if e.raw_response()
-                    .is_some_and(|r| matches!(r.status().as_u16(), 409 | 412)) =>
-            {
+            Err(e) if e.raw_response().is_some_and(|r| r.status().as_u16() == 412) => {
                 Response::Conflict
+            }
+            Err(e) if e.raw_response().is_some_and(|r| r.status().as_u16() == 409) => {
+                Response::Contended
             }
             Err(e) => Response::Failed(format!("{e}: {:?}", e.as_service_error())),
         }

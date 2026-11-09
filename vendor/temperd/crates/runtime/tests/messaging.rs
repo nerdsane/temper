@@ -6,8 +6,9 @@
 //! Each test owns the process, as `scripts/run_tests.py` runs them. Beside each other in one process
 //! they clear each other's counts of what started, and most fail with "the handler did not start".
 mod common;
+mod timer_workload;
 
-use common::{Authority, Proxy, proxies};
+use common::{Authority, Proxy, proxies, scratch_dir};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -18,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use temper_sdk::determinism::time;
@@ -166,7 +167,7 @@ impl Actor for Worker {
                 Ok(vec![])
             }
             Ask::SendOn { to, id } => {
-                ctx.send(to, id, serde_json::to_vec(&run(id)).unwrap());
+                ctx.send(to, id, serde_json::to_vec(&run(id)).unwrap())?;
                 Ok(vec![])
             }
             Ask::Table => {
@@ -266,7 +267,10 @@ impl Node {
             } => {
                 self.ended.insert(message, result);
             }
-            Event::Stopped(_) | Event::HandedOff(_) | Event::StartEnded { .. } => {}
+            Event::LeaseReady
+            | Event::Stopped(_)
+            | Event::HandedOff(_)
+            | Event::StartEnded { .. } => {}
             other => panic!("Messaging should have taken this: {other:?}"),
         }
     }
@@ -337,11 +341,7 @@ struct World {
 }
 impl World {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "temperd-net-{}-{name}",
-            time::monotonic().as_nanos()
-        ));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = scratch_dir("temperd-net", name);
         STARTS.lock().unwrap().clear();
         RETURNING.lock().unwrap().clear();
         FIRED.lock().unwrap().clear();
@@ -374,6 +374,7 @@ impl World {
             storage: temperd_storage::Config::default(),
             threads: Threads::default(),
             record: false,
+            shared: std::sync::Arc::new(()),
         };
         let mut runtime = Runtime::start_with_messaging(
             options,
@@ -427,6 +428,52 @@ impl Drop for World {
 }
 
 // ---- The checks ----
+
+/// The scanner's wake for an unloaded actor reaches the node its record names, over mutual TLS.
+/// Node 1 holds the scanner record and has no other reason to connect to node 2.
+#[test]
+fn a_wake_crosses_the_network_to_the_node_the_record_names() {
+    let mut w = World::new("wake");
+    w.execution.idle_ms = 200;
+    w.execution.timers.scan_ms = 200;
+    w.execution.timers.scanner_renew_ms = 200;
+    w.execution.timers.scanner_expiry_ms = 5_000;
+    // An entry names a minute, so a wake can come before the deadline, and this short idle time then
+    // unloads the actor again. Wake it again soon.
+    w.execution.timers.rewake_ms = 500;
+    w.execution.timers.rewake_cap_ms = 500;
+    let tls = w.authority.node();
+    w.start(1, tls, false);
+    w.node(1).must("here/1", &Ask::Table);
+    let scanner = w.bucket.store.clone();
+    until("node 1 takes the scanner record", || {
+        scanner
+            .writes()
+            .iter()
+            .any(|w| w.key == "wake/scanner.json")
+    });
+    let tls = w.authority.node();
+    w.start(2, tls, true);
+    w.node(2).must("here/2", &Ask::Table);
+
+    let timer = Ask::SetTimer {
+        after_ms: 3_000,
+        id: 9,
+    };
+    w.node(2).must("sleeper", &timer);
+    let proxy = w.proxy(2);
+    let set = time::monotonic();
+    assert_eq!(starts(9), 0);
+
+    until("the timer fires", || starts(9) == 1);
+    assert!(proxy.accepted() >= 1, "the wake came over the network");
+    println!(
+        "a wake crossed gRPC and the timer fired {} ms after it was set for 3,000 ms",
+        (time::monotonic() - set).as_millis()
+    );
+    spin(Duration::from_secs(1));
+    assert_eq!(starts(9), 1, "it fired once");
+}
 
 /// One round trip, a route that stays, the 4 MiB limit from both sides of it.
 #[test]
@@ -811,6 +858,15 @@ fn real_load_with_a_node_killed_starts_each_handler_at_most_once() {
         }
         w.pump_all(Duration::from_millis(80));
     }
+    // A node whose renewals stall stops, and its refusals would read as something else below.
+    let end = time::monotonic().as_millis();
+    for node in [1, 2] {
+        let gap = w.bucket.longest_renewal_gap(node, start.as_millis(), end);
+        assert!(
+            gap < u128::from(RENEW_MS) + 2_000,
+            "node {node}'s renewals fell behind: {gap} ms"
+        );
+    }
     // A handler's message spends up to its budget of 20 s, and one whose handler died has no end.
     let settled = time::monotonic() + Duration::from_secs(25);
     while time::monotonic() < settled {
@@ -941,6 +997,44 @@ fn ten_thousand_waiting_sends_all_get_a_stream() {
 }
 
 /// There is no limit on the bytes in a mailbox, so this records what one costs.
+/// h2 closes a connection when small frames sit unread past a budget set by its connection window.
+/// The stalled proxy holds a burst back, so it reaches the far node at once.
+#[test]
+fn a_burst_of_small_messages_arriving_at_once_keeps_its_connection() {
+    let mut w = World::new("burst");
+    w.execution.mailbox_limit = 20_000;
+    w.nodes(2, true);
+    w.node(2).must("a", &run(1));
+    w.node(1).send("a", 2, &run(2));
+    assert_eq!(w.node(1).end_of(2), Ok(vec![]));
+    let proxy = w.proxy(2);
+    w.node(1).send("a", 3, &run(3));
+    assert_eq!(w.node(1).end_of(3), Ok(vec![]));
+    let connections = proxy.accepted();
+    assert!(connections >= 1, "the sends do not go through the proxy");
+
+    proxy.stall_up(true);
+    let burst = 9_000_u64;
+    for i in 0..burst {
+        let id = 100 + i;
+        w.node(1).send("a", id, &Ask::Quick { id });
+        if i % 500 == 499 {
+            let up_to = i;
+            until("the sends fell behind", || {
+                let counts = w.node(1).runtime().messaging_counts().unwrap();
+                counts.highest_peer_waiting as u64 > up_to
+            });
+        }
+    }
+    spin(Duration::from_millis(500));
+    proxy.stall_up(false);
+    for i in 0..burst {
+        let id = 100 + i;
+        assert_eq!(w.node(1).end_of(id), Ok(vec![]), "message {id}");
+    }
+    assert_eq!(proxy.accepted(), connections, "the connection was closed");
+}
+
 #[test]
 fn what_large_messages_in_a_mailbox_cost() {
     let mut w = World::new("large");
@@ -1111,6 +1205,7 @@ fn run_as_a_node(node: u64, dir: &Path) {
         storage: temperd_storage::Config::default(),
         threads: Threads::default(),
         record: false,
+        shared: Arc::new(()),
     };
     let mut runtime = Runtime::<Worker>::start_with_messaging(
         options,
@@ -1225,6 +1320,7 @@ fn a_stopped_owner_still_up_refuses_a_wake_and_another_node_runs_its_timer() {
         storage: temperd_storage::Config::default(),
         threads: Threads::default(),
         record: false,
+        shared: Arc::new(()),
     };
     let mut runtime = Runtime::start_with_messaging(
         options,

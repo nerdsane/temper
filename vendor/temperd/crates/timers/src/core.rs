@@ -109,6 +109,10 @@ pub enum Effect {
     },
     /// Load this actor, because a wake came for it.
     Load(String),
+    /// A wake has reached this actor, loaded on this node. It ends here.
+    WakeTaken(String),
+    /// A wake came before this node had a lease, so nothing here can load the actor.
+    WakeDropped(String),
     /// A wake came from an entry the actor's memory does not name. A `Cleanup` run decides.
     Cleanup {
         activation: Activation,
@@ -249,9 +253,6 @@ impl Timers {
     }
     /// The wakes waiting for this actor to load, by entry.
     #[must_use]
-    pub fn waiting_wakes(&self, actor: &str) -> &[String] {
-        self.waiting_wakes.get(actor).map_or(&[], Vec::as_slice)
-    }
     /// The current entry this core knows for a loaded actor.
     #[must_use]
     pub fn current(&self, actor: &str) -> Option<&EntryName> {
@@ -302,6 +303,11 @@ impl Timers {
         match event {
             Event::Stopped => self.stop(),
             event if self.live || matches!(event, Event::LeaseReady) => self.live_step(now, event),
+            // A sender is waiting to hear how this ended.
+            Event::WakeArrived { actor, .. } => {
+                self.reached.hit(Probe::WakeBeforeLease);
+                self.out.push(Effect::WakeDropped(actor));
+            }
             _ => {}
         }
         std::mem::take(&mut self.out)
@@ -623,7 +629,8 @@ impl Timers {
         }
         match response {
             // Names do not repeat, so a conflict means an earlier send of this PUT reached the
-            // bucket.
+            // bucket. A `Contended` (S3's 409) does not say that, so it is sent again, as an unknown
+            // outcome is.
             Response::Stored { .. } | Response::Conflict => {
                 self.out.push(Effect::EntryStored { work: put.work });
             }
@@ -694,6 +701,7 @@ impl Timers {
                 entry,
             });
         }
+        self.out.push(Effect::WakeTaken(actor));
     }
 
     // ---- The scan ----

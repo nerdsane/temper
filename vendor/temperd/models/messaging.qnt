@@ -38,6 +38,7 @@ module messaging {
   // retries: waits this send's budget has paid for.
   // changes: how many times the record or a lease changed during this send, capped at the limit.
   // fullAt: the node that last refused this send for lack of room, until the world changes.
+  // roomRefused: every node that refused this send for lack of room. Nothing clears it, not even a wait.
   // failedAt: the node whose open just failed, until a lookup decides.
   // endedAt: the attempt count when a send with a caller had to end at once, or -1.
   // helper: a client asked for a budget through the retry helper, so this send has a caller and a budget.
@@ -45,7 +46,7 @@ module messaging {
   type Send = { st: str, hasCaller: bool, target: int, attempt: int, refusals: int, waits: int,
     retries: int, opens: int, failedAt: int, mayWait: bool, outcome: str,
     changes: int, capacity: int, fullAt: int, bounced: bool, endedAt: int,
-    helper: bool, heardFull: bool, heardHook: bool }
+    helper: bool, heardFull: bool, heardHook: bool, roomRefused: Set[int] }
   type State = { owner: int, epoch: int, leased: int -> bool, up: int -> bool, holds: int -> int,
     room: int -> bool, conn: int -> bool, route: int, attempts: (int, int) -> Attempt,
     sends: int -> Send, handled: int -> int, order: List[int], claims: Set[(int, int)], mut: str }
@@ -56,7 +57,7 @@ module messaging {
   pure val noSend: Send = { st: "idle", hasCaller: true, target: 0, attempt: 0, refusals: 0, waits: 0,
     retries: 0, opens: 0, failedAt: 0, mayWait: false, outcome: "none",
     changes: 0, capacity: 0, fullAt: 0, bounced: false, endedAt: -1,
-    helper: false, heardFull: false, heardHook: false }
+    helper: false, heardFull: false, heardHook: false, roomRefused: Set() }
   pure val initial: State = { owner: 0, epoch: 0, leased: NODES.mapBy(_ => true), up: NODES.mapBy(_ => true),
     holds: NODES.mapBy(_ => 0), room: NODES.mapBy(_ => true), conn: NODES.mapBy(_ => false), route: 0,
     attempts: tuples(MSGS, ATTEMPTS).mapBy(_ => noAttempt), sends: MSGS.mapBy(_ => noSend),
@@ -299,7 +300,8 @@ module messaging {
       val n = y.refusals + 1
       val cap = if (x.why == "capacity") y.capacity + 1 else y.capacity
       // Sent back to a node that just refused for lack of room, with nothing changed since.
-      val z = { ...y, bounced: y.bounced or (x.why == "moved" and y.fullAt != 0 and x.to == y.fullAt) }
+      val full = if (x.why == "capacity") y.roomRefused.union(Set(x.node)) else y.roomRefused
+      val z = { ...y, bounced: y.bounced or (x.why == "moved" and y.fullAt != 0 and x.to == y.fullAt), roomRefused: full }
       if (y.st != "wait" or y.attempt != a) s' = st1
       // A refusal that has to wait: the actor may be free moments later.
       else if (x.why == "fenced") {
@@ -327,16 +329,17 @@ module messaging {
         s' = { ...setSend(st1, m, { ...z, st: "open", target: x.to, refusals: n }), route: x.to }
       // The wait for room was the last resort.
       else if (x.mayWait) s' = setSend(st1, m, neverRan({ ...z, refusals: n, capacity: cap }))
-      // The sender picks a node whose lease shows room. The lease can be stale.
-      else if (NODES.exists(q => q != x.node and s.room.get(q)))
-        all { p != x.node, s.room.get(p),
+      // The sender picks a node whose lease shows room and that has not refused it for room. The lease can be stale.
+      else if (NODES.exists(q => not(full.contains(q)) and s.room.get(q)))
+        all { not(full.contains(p)), s.room.get(p),
           s' = { ...setSend(st1, m, { ...z, st: "open", target: p, refusals: n, capacity: cap }), route: 0 } }
-      // No node shows room, so the sender sends once more and lets the message wait.
-      else s' = { ...setSend(st1, m, { ...z, st: "open", target: p, refusals: n, capacity: cap, mayWait: true }), route: 0 } } }
-  // The pick written runs use: the lowest node showing room, or else the node that refused.
+      // No such node, so the sender sends once more to the node that refused last and lets the message wait.
+      else all { p == x.node,
+        s' = { ...setSend(st1, m, { ...z, st: "open", target: p, refusals: n, capacity: cap, mayWait: true }), route: 0 } } } }
+  // The pick written runs use: the lowest node showing room that has not refused for room, or else the node that refused last.
   def pick(a0: int, m: int): int = {
     val n = k(m, a0).node
-    val shown = NODES.filter(q => q != n and s.room.get(q))
+    val shown = NODES.filter(q => q != n and not(c(m).roomRefused.contains(q)) and s.room.get(q))
     if (shown.size() == 0) n else shown.fold(99, (b, q) => if (q < b) q else b)
   }
   action refusalArrive(m, a) = refusalArriveAt(m, a, pick(a, m))

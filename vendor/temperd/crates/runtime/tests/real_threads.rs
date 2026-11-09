@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use temper_sdk::determinism::time;
@@ -21,10 +21,13 @@ use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_execution::engine::{Done, Engine, Input};
 use temperd_execution::{Config, Message, Outcome, RefuseReason};
 use temperd_loopback::{Store, client};
-use temperd_ownership::{Now, Process, RENEW_MS};
+use temperd_messaging::router::Input as Routed;
+use temperd_ownership::store::Response;
+use temperd_ownership::{Now, Process, RENEW_MS, RequestId};
 use temperd_runtime::{Event, Options, Recorded, Runtime, Threads, spawn};
 use temperd_storage::db::{ActorDb, LocalDisk};
 use temperd_storage::ltx::ChangeFile;
+use temperd_storage::node::IoId;
 use tokio::sync::oneshot;
 
 /// Long enough for a node to answer through its threads on a shared machine.
@@ -72,6 +75,8 @@ enum Ask {
     TimeCalls {
         for_ms: u64,
     },
+    /// The time and the shared value this handler and its instance's hook saw.
+    Context,
     /// Set a timer this far ahead. When it fires, it sends message `id` to `to`.
     SetTimer {
         after_ms: u64,
@@ -123,6 +128,11 @@ static HOOKS_FAIL: AtomicBool = AtomicBool::new(false);
 #[derive(Debug)]
 struct Kv {
     build: u64,
+    /// The time and the shared value this instance's activation hook saw.
+    at_hook: (u64, Option<u64>),
+}
+fn shared_number(ctx: &Ctx) -> Option<u64> {
+    ctx.shared().downcast_ref::<u64>().copied()
 }
 impl Actor for Kv {
     type Given = ();
@@ -134,6 +144,7 @@ impl Actor for Kv {
         }
         Ok(Self {
             build: BUILDS.fetch_add(1, Ordering::SeqCst) + 1,
+            at_hook: (ctx.now_ms(), shared_number(ctx)),
         })
     }
     async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
@@ -156,9 +167,13 @@ impl Actor for Kv {
             Ask::HoldThread => GATE.hold(),
             Ask::PutAndSend { key, to, id } => {
                 ctx.put(key.as_bytes(), b"sent")?;
-                ctx.send(to, id, key.into_bytes());
+                ctx.send(to, id, key.into_bytes())?;
             }
             Ask::Builds => return Ok(self.build.to_be_bytes().to_vec()),
+            Ask::Context => {
+                let seen = ((ctx.now_ms(), shared_number(ctx)), self.at_hook);
+                return serde_json::to_vec(&seen).map_err(|e| e.to_string());
+            }
             Ask::PutLarge { key, bytes } => {
                 for (i, part) in vec![3; bytes].chunks(1 << 20).enumerate() {
                     ctx.put(format!("{key}-{i}").as_bytes(), part)?;
@@ -185,8 +200,14 @@ impl Actor for Kv {
     async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let (to, id): (String, u64) =
             serde_json::from_slice(&timer.payload).map_err(|e| e.to_string())?;
-        ctx.send(to, id, timer.name.into_bytes());
-        Ok(())
+        if ctx.now_ms() < timer.deadline_ms {
+            return Err(format!(
+                "a firing saw {} before its deadline {}",
+                ctx.now_ms(),
+                timer.deadline_ms
+            ));
+        }
+        ctx.send(to, id, timer.name.into_bytes())
     }
 }
 
@@ -242,16 +263,27 @@ impl Drop for Bucket {
     }
 }
 
+/// A new directory of its own. Copies of a test can run at once, and the clock here starts at zero
+/// in each process, so only creating the directory can show that its name is free.
+fn scratch_dir(prefix: &str, name: &str) -> PathBuf {
+    let parent = std::env::temp_dir();
+    fs::create_dir_all(&parent).unwrap();
+    let mut number = time::monotonic().as_nanos();
+    loop {
+        let dir = parent.join(format!("{prefix}-{number}-{name}"));
+        match fs::create_dir(&dir) {
+            Ok(()) => return dir,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => number += 1,
+            Err(e) => panic!("{}: {e}", dir.display()),
+        }
+    }
+}
+
 /// A scratch directory that goes away with the test.
 struct Dir(PathBuf);
 impl Dir {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "temperd-real-{}-{name}",
-            time::monotonic().as_nanos()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        Self(scratch_dir("temperd-real", name))
     }
     fn path(&self, name: &str) -> String {
         self.0.join(name).to_str().unwrap().to_owned()
@@ -286,6 +318,7 @@ fn options(node: u64, boot: u64, root: String) -> Options {
         storage: temperd_storage::Config::default(),
         threads: Threads::default(),
         record: false,
+        shared: std::sync::Arc::new(()),
     }
 }
 
@@ -331,6 +364,7 @@ impl Node {
             Event::Stopped(reason) => panic!("the node stopped: {reason}"),
             Event::HandedOff(actor) => self.handed_off.push(actor),
             Event::StartEnded { .. } => {}
+            Event::LeaseReady => {}
             other => panic!("this node has no Messaging: {other:?}"),
         }
     }
@@ -430,6 +464,25 @@ fn entry_requests(bucket: &Bucket) -> (usize, usize) {
             .count()
     };
     (count("PUT"), count("DELETE"))
+}
+
+#[test]
+fn each_context_has_the_time_and_the_shared_value() {
+    let bucket = Bucket::new();
+    let dir = Dir::new("context");
+    let mut options = options(1, 1, dir.path("root"));
+    options.shared = std::sync::Arc::new(41_u64);
+    let mut node = Node::start(options, &bucket);
+    node.wait_for_lease();
+    let before = Now::sample().wall_ms;
+    let reply = node.ok("a", &Ask::Context);
+    let after = Now::sample().wall_ms;
+    type Seen = (u64, Option<u64>);
+    let (handler, hook): (Seen, Seen) = serde_json::from_slice(&reply).unwrap();
+    assert_eq!((handler.1, hook.1), (Some(41), Some(41)));
+    assert!((before..=after).contains(&hook.0), "{hook:?}");
+    assert!((hook.0..=after).contains(&handler.0), "{handler:?}");
+    node.runtime.stop();
 }
 
 #[test]
@@ -618,6 +671,64 @@ fn held_handler_threads_leave_renewals_and_checks_on_time() {
     );
     node.ok("a", &put("third", b"3"));
     node.runtime.stop();
+}
+
+/// Timers still run when the core's queue keeps emptying. Results nobody waits for come from a few
+/// threads less than 1 ms apart, so a message ends every wait for a timer, and the queue is empty
+/// often enough that the fixed-rate look never comes due. Each result costs the core next to
+/// nothing, so this holds at any `opt-level`.
+#[test]
+fn a_stream_with_gaps_under_a_millisecond_leaves_renewals_on_time() {
+    let bucket = Bucket::new();
+    let dir = Dir::new("stream");
+    let process = Process { node: 1, boot: 1 };
+    let mut runtime =
+        Runtime::<Kv>::start(options(1, 1, dir.path("root")), client(&bucket.endpoint)).unwrap();
+    let events = runtime.take_events().unwrap();
+    assert_eq!(events.recv_timeout(ANSWER), Ok(Event::LeaseReady));
+    let runtime = Arc::new(Mutex::new(runtime));
+    let sent = Arc::new(AtomicU64::new(0));
+    let start = time::monotonic();
+    let until = start + Duration::from_millis(2 * RENEW_MS + 2_000);
+    let threads: Vec<_> = (0..4)
+        .map(|i| {
+            let runtime = runtime.clone();
+            let sent = sent.clone();
+            spawn::thread(format!("stream-{i}"), move || {
+                let (_keep, never) = mpsc::channel::<()>();
+                while time::monotonic() < until {
+                    let stray = RequestId {
+                        process,
+                        sequence: u64::MAX,
+                    };
+                    let result = Input::Completed(IoId::Core(stray), Response::Missing);
+                    runtime.lock().unwrap().call(Routed::Engine(result));
+                    sent.fetch_add(1, Ordering::Relaxed);
+                    let _ = never.recv_timeout(Duration::from_micros(200));
+                }
+            })
+            .unwrap()
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    let sent = sent.load(Ordering::Relaxed);
+    let end = time::monotonic().as_millis();
+    let gap = bucket.longest_renewal_gap(1, start.as_millis(), end);
+    let stopped: Vec<_> = events
+        .try_iter()
+        .filter(|e| matches!(e, Event::Stopped(_)))
+        .collect();
+    println!(
+        "{sent} results in {} ms, longest renewal gap {gap} ms, stopped {stopped:?}",
+        end - start.as_millis()
+    );
+    assert!(stopped.is_empty(), "{stopped:?}");
+    assert!(
+        gap < u128::from(RENEW_MS) + 2_000,
+        "renewals fell behind: {gap} ms"
+    );
 }
 
 /// Timers still run when the core's queue never empties. Every message here is refused by

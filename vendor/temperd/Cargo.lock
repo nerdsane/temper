@@ -2664,6 +2664,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "temperd"
+version = "0.1.0"
+dependencies = [
+ "prost",
+ "rcgen",
+ "serde",
+ "serde_json",
+ "temperd-execution",
+ "temperd-loopback",
+ "temperd-macros",
+ "temperd-messaging",
+ "temperd-ownership",
+ "temperd-probe",
+ "temperd-runtime",
+ "temperd-s3",
+ "temperd-storage",
+ "temperd-timers",
+ "tokio",
+]
+
+[[package]]
 name = "temperd-dst"
 version = "0.1.0"
 dependencies = [
@@ -2707,6 +2728,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "temperd-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "temperd-messaging"
 version = "0.1.0"
 dependencies = [
@@ -2736,6 +2766,7 @@ version = "0.1.0"
 name = "temperd-runtime"
 version = "0.1.0"
 dependencies = [
+ "aws-sdk-s3",
  "http 1.5.0",
  "prost",
  "rcgen",
@@ -2743,6 +2774,7 @@ dependencies = [
  "serde",
  "serde_json",
  "temper-sdk",
+ "temperd-dst",
  "temperd-execution",
  "temperd-loopback",
  "temperd-messaging",
@@ -2789,6 +2821,27 @@ dependencies = [
  "temper-sdk",
  "temperd-ownership",
  "temperd-probe",
+]
+
+[[package]]
+name = "temperd-testing"
+version = "0.1.0"
+dependencies = [
+ "http-body-util",
+ "hyper 1.12.0",
+ "hyper-util",
+ "itf",
+ "prost",
+ "serde",
+ "serde_json",
+ "temperd",
+ "temperd-dst",
+ "temperd-execution",
+ "temperd-messaging",
+ "temperd-ownership",
+ "temperd-storage",
+ "temperd-timers",
+ "tokio",
 ]
 
 [[package]]

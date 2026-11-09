@@ -218,11 +218,14 @@ pub enum Effect {
     },
     Retire(Vec<String>),
     WakeRefused(String),
+    /// This node has claimed the actor a wake came for. If the load fails from here on, the wake is
+    /// dropped and a later scan sends it again.
+    WakeClaimed(String),
     /// Ownership says this node owns the actor, so a wake belongs there.
     WakeMoved {
-        address: String,
         actor: String,
         node: u64,
+        address: String,
     },
 }
 
@@ -687,8 +690,10 @@ impl Execution {
                     && s.stage == Stage::Claiming
                 {
                     s.stage = Stage::Restoring;
-                    s.activation = Some(a);
-                    s.woken = false;
+                    s.activation = Some(a.clone());
+                    if std::mem::take(&mut s.woken) {
+                        self.out.push(Effect::WakeClaimed(a.actor));
+                    }
                 }
             }
             Event::Installed(a) => {
