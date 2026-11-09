@@ -388,7 +388,7 @@ impl FilterReader {
     }
 
     /// The next word, if it is this keyword.
-    fn takes(&mut self, keyword: &str) -> bool {
+    fn past_keyword(&mut self, keyword: &str) -> bool {
         let found = matches!(self.words.get(self.at), Some(FilterWord::Plain(word)) if word == keyword);
         if found {
             self.advance();
@@ -399,17 +399,17 @@ impl FilterReader {
     /// `term or term ...`, with `and` closer.
     fn either(&mut self, depth: DepthLeft) -> Option<()> {
         let below = depth.deeper().ok()?;
-        self.all(below.child())?;
-        while self.takes("or") {
-            self.all(below.child())?;
+        self.all_terms(below.child())?;
+        while self.past_keyword("or") {
+            self.all_terms(below.child())?;
         }
         Some(())
     }
 
-    fn all(&mut self, depth: DepthLeft) -> Option<()> {
+    fn all_terms(&mut self, depth: DepthLeft) -> Option<()> {
         let below = depth.deeper().ok()?;
         self.term(below.child())?;
-        while self.takes("and") {
+        while self.past_keyword("and") {
             self.term(below.child())?;
         }
         Some(())
