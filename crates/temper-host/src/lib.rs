@@ -28,8 +28,6 @@ pub mod pointers;
 /// A machine as the runtime sees it, made by what `M` says.
 pub struct Hosted<M: temper_kernel::MakesMachine> {
     machine: M::Machine,
-    /// What its start read through its transaction, which its node reports (S-CLUSTER-06).
-    start_read: StartRead,
     /// What its node can find of its app's bundles, which each of its moves may come to need.
     given: Given,
 }
@@ -231,17 +229,17 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         machine
             .recovered(running.as_ref(), &mut starting)
             .map_err(|why| why.word().to_owned())?;
-        let start_read = starting.read;
+        let read = starting.read;
+        machine.started_on(read);
         Ok(Self {
             machine,
-            start_read,
             given: given.clone(),
         })
     }
     /// What this start's read through the read door came to, which is what its node reports it by.
     fn said_at_start(&self) -> Vec<u8> {
         match self.machine.read_at_start() {
-            Ok(read) => said_at_start(read, self.start_read),
+            Ok(read) => said_at_start(read, self.machine.read_by_start()),
             Err(why) => why.word().as_bytes().to_vec(),
         }
     }

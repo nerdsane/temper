@@ -16,7 +16,7 @@ use super::bounds::{Renamings, renamings};
 use super::replay::{replay, replay_taking, run_that_breaks_the_rule};
 /*@ use super::replay::{is_a_bug, is_among, is_real_run}; @*/
 use super::report::{Bounds, BrokenRun, BudgetKind, Defect, Ending, RefusedSend, Report};
-use super::store::{Inserted, StateStore, filled, place_of, same_bytes};
+use super::store::{Inserted, StateStore, copied, filled, place_of, same_bytes};
 
 /// Whether two states that differ only by renaming records of one type count as one. Admission's search
 /// has it on. The gate turns it off to cross-check it (S-VERIFY-04), and so does a liveness search,
@@ -918,7 +918,8 @@ pub open spec fn never_taken_is_so<S: ExploreStep>(
 }
 
 /// A search's report says what its levels hold (C-12's "its coverage claim is exactly true"): how far it got, how it
-/// ended, what it never saw enabled or going down a branch and the bounds it held to.
+/// ended, what it never saw enabled or going down a branch among the states it went on from, and no others, and the
+/// bounds it held to.
 pub open spec fn report_is_so<S: ExploreStep>(
     step: S,
     instance: Instance<S::Value>,
@@ -932,11 +933,13 @@ pub open spec fn report_is_so<S: ExploreStep>(
     let report = searched.report;
     let store = searched.store;
     let states = report.states as u32;
+    let expanded = report.expanded as u32;
     &&& report.states <= u32::MAX
     &&& report.states <= store.held()
+    &&& report.expanded <= report.states
     &&& ending_is_so(step, instance, renamings, rule, report.ending, store, report.depth_reached, states)
-    &&& never_enabled_is_so(step, instance, actions, report.never_enabled@, store, states)
-    &&& never_taken_is_so(step, instance, branches, report.never_taken@, store, states)
+    &&& never_enabled_is_so(step, instance, actions, report.never_enabled@, store, expanded)
+    &&& never_taken_is_so(step, instance, branches, report.never_taken@, store, expanded)
     &&& forall|at: int| 0 <= at < report.refused_sends@.len() ==> is_a_run_from_a_start(step, instance, #[trigger] report.refused_sends@[at].run.moves@)
     &&& report.bounds.max_depth == limits.max_depth
     &&& report.bounds.max_states == limits.max_states
@@ -1015,9 +1018,10 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         }
     }
 
-    /// The report on the levels it finished. The last of them may not have been expanded, or only in
-    /// part, and what the report says it never reached must hold for every state it claims.
-    pub(super) fn into_searched(mut self, rule: Option<usize>, ending: Ending<S::Move>) -> Searched<S::Move> /*@ named searched @*/
+    /// The report on the levels it finished. It has gone on from all but the last of them, so what it says it never
+    /// reached holds for those states, which the report counts and each of those lines names. Reading the last level's
+    /// moves as well would be work its budget never counted.
+    pub(super) fn into_searched(self, rule: Option<usize>, ending: Ending<S::Move>) -> Searched<S::Move> /*@ named searched @*/
     /*@
         requires
             self.store.well(),
@@ -1094,7 +1098,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         {
             ending = Ending::SendRefused(run);
         }
-        self.note_the_last_level();
         let mut never_taken = Vec::new();
         for branch in 0..self.facts.branches.len()
         /*@
@@ -1140,13 +1143,14 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         let never_enabled = self.never_enabled();
         /*@
         proof {
-            assert(enabled_says_all_of(*self.step, *self.instance, self.enabled@, self.store, self.level_end as int));
+            assert(enabled_says_all_of(*self.step, *self.instance, self.enabled@, self.store, self.level_start as int));
         }
         @*/
         let report = Report {
             rule: named,
             depth_reached: self.depth,
             states: u64::from(self.level_end),
+            expanded: u64::from(self.level_start),
             generated: self.generated,
             tried: self.tried,
             stored_bytes,
@@ -1779,7 +1783,16 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             if self.depth >= self.limits.max_depth.0 {
                 return LevelsEnd::HitDepthBound;
             }
+            // What a level it doesn't finish notes, the report doesn't say: a line names how many states it reads, and
+            // those are the states of the levels it finished going on from.
+            let enabled_so_far = copied(self.enabled.as_slice());
+            let taken_so_far = self.taken.copied();
             /*@ let ghost before = self.store; @*/
+            /*@
+            proof {
+                marking_stays_of_all(*self.step, *self.instance, self.taken, taken_so_far, before, before, self.level_start as int);
+            }
+            @*/
             let stopped = self.next_level();
             /*@
             proof {
@@ -1789,13 +1802,19 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                     coverage_stays(*self.step, *self.instance, self.renamings.all@, before, self.store, self.depth, self.level_end);
                     claims_stay(*self.step, *self.instance, self.renamings.all@, before, self.store, self.depth as int, self.level_end as int);
                 }
+                saying_stays_of_all(*self.step, *self.instance, enabled_so_far@, enabled_so_far@, before, self.store, self.level_start as int);
+                marking_stays_of_all(*self.step, *self.instance, taken_so_far, taken_so_far, before, self.store, self.level_start as int);
             }
             @*/
             if let Some(end) = stopped {
+                self.enabled = enabled_so_far;
+                self.taken = taken_so_far;
                 return end;
             }
             // Before the level counts: no rule has read it yet, so the report must not claim it.
             if self.past_bytes_budget() {
+                self.enabled = enabled_so_far;
+                self.taken = taken_so_far;
                 return LevelsEnd::RanOutOfBudget(BudgetKind::BytesPerState);
             }
             /*@ let ghost was_depth = self.depth; let ghost was_start = self.level_start; let ghost was_end = self.level_end; @*/
@@ -1816,148 +1835,6 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 }
             }
             @*/
-        }
-    }
-
-    /// All that one state's moves do, kept out of the budget's reach: it stores nothing.
-    fn note_coverage(&mut self, state: &S::State)
-    /*@
-        ensures
-            Self::walks_the_same(*old(self), *final(self)),
-            final(self).store == old(self).store,
-            keeps_said(*final(self).step, old(self).enabled@, final(self).enabled@),
-            notes_each_way_on(*final(self).step, *final(self).instance, final(self).enabled@, *state),
-            keeps_marks(old(self).taken, final(self).taken),
-            marks_each_way_on(*final(self).step, *final(self).instance, final(self).taken, *state),
-    @*/
-    {
-        let mut offered = Vec::new();
-        offered_moves(self.step, self.instance, state, &mut offered);
-        for one_move in /*@ it: @*/ offered.iter()
-        /*@
-            invariant
-                Self::walks_the_same(*old(self), *self),
-                self.store == old(self).store,
-                keeps_said(*self.step, old(self).enabled@, self.enabled@),
-                forall|at: int| 0 <= at < it.index@
-                    ==> says_it_is_enabled(*self.step, self.enabled@, *state, #[trigger] offered@[at]),
-                keeps_marks(old(self).taken, self.taken),
-                forall|at: int| 0 <= at < it.index@
-                    ==> marks_this_move(*self.step, self.taken, *state, #[trigger] offered@[at]),
-        @*/
-        {
-            /*@ let ghost said_before = self.enabled@; @*/
-            /*@ let ghost marks_before = self.taken; @*/
-            // What an earlier move left is no refusal of this one.
-            self.taken.take_refused_action();
-            let went = self.step.step(state, one_move, &mut self.taken).is_some();
-            let refused = self.taken.take_refused_action();
-            if !refused && went {
-                let action = self.step.action_of(one_move);
-                if let Some(enabled) = self.enabled.get_mut(action) {
-                    *enabled = true;
-                }
-            }
-            /*@
-            proof {
-                assert(keeps_said(*self.step, said_before, self.enabled@));
-                assert forall|at: int| 0 <= at < it.index@ + 1
-                    implies says_it_is_enabled(*self.step, self.enabled@, *state, #[trigger] offered@[at]) by {
-                    if at < it.index@ {
-                        assert(says_it_is_enabled(*self.step, said_before, *state, offered@[at]));
-                    } else {
-                        assert(offered@[at] == *one_move);
-                    }
-                }
-                assert(keeps_marks(marks_before, self.taken));
-                assert forall|at: int| 0 <= at < it.index@ + 1
-                    implies marks_this_move(*self.step, self.taken, *state, #[trigger] offered@[at]) by {
-                    if at < it.index@ {
-                        assert(marks_this_move(*self.step, marks_before, *state, offered@[at]));
-                    } else {
-                        assert(offered@[at] == *one_move);
-                    }
-                }
-            }
-            @*/
-        }
-        /*@
-        proof {
-            saying_by_these_moves(*self.step, *self.instance, self.enabled@, *state, offered@);
-            marking_by_these_moves(*self.step, *self.instance, self.taken, *state, offered@);
-        }
-        @*/
-        self.offered = offered;
-    }
-
-    /// What the last level's moves do. It may not have been expanded, or only in part, and what the report says it
-    /// never reached must hold for every state it claims.
-    pub(super) fn note_the_last_level(&mut self)
-    /*@
-        requires
-            enabled_says_all_of(*old(self).step, *old(self).instance, old(self).enabled@, old(self).store, old(self).level_start as int),
-            marks_say_all_of(*old(self).step, *old(self).instance, old(self).taken, old(self).store, old(self).level_start as int),
-            old(self).level_start <= old(self).level_end,
-            old(self).level_end <= old(self).store.held(),
-            old(self).store.well(),
-        ensures
-            keeps_marks(old(self).taken, final(self).taken),
-            marks_say_all_of(*final(self).step, *final(self).instance, final(self).taken, final(self).store, final(self).level_end as int),
-            Self::over_the_same(*old(self), *final(self)),
-            final(self).level_start == old(self).level_start,
-            final(self).level_end == old(self).level_end,
-            final(self).depth == old(self).depth,
-            final(self).store == old(self).store,
-            final(self).enabled@.len() == old(self).enabled@.len(),
-            enabled_says_all_of(*final(self).step, *final(self).instance, final(self).enabled@, final(self).store, final(self).level_end as int),
-    @*/
-    {
-        for index in self.level_start..self.level_end
-        /*@
-            invariant
-                Self::walks_the_same(*old(self), *self),
-                self.store == old(self).store,
-                keeps_said(*self.step, old(self).enabled@, self.enabled@),
-                enabled_says_all_of(*self.step, *self.instance, self.enabled@, self.store, index as int),
-                keeps_marks(old(self).taken, self.taken),
-                marks_say_all_of(*self.step, *self.instance, self.taken, self.store, index as int),
-                self.level_end <= self.store.held(),
-                self.store.well(),
-        @*/
-        {
-            /*@ let ghost said_before = self.enabled@; @*/
-            /*@ let ghost marks_before = self.taken; @*/
-            if let Ok(state) = self.decode(index) {
-                self.note_coverage(&state);
-                /*@
-                proof {
-                    marking_stays_of_all(*self.step, *self.instance, marks_before, self.taken, self.store, self.store, index as int);
-                    assert forall|at: int| 0 <= at < index + 1 implies match self.step.decoded(#[trigger] self.store.state_at(at)) {
-                        Some(one) => marks_each_way_on(*self.step, *self.instance, self.taken, one),
-                        None => true,
-                    } by {
-                        if at < index {
-                            assert(match self.step.decoded(self.store.state_at(at)) {
-                                Some(one) => marks_each_way_on(*self.step, *self.instance, self.taken, one),
-                                None => true,
-                            });
-                        }
-                    }
-                    saying_stays_of_all(*self.step, *self.instance, said_before, self.enabled@, self.store, self.store, index as int);
-                    assert forall|at: int| 0 <= at < index + 1 implies match self.step.decoded(#[trigger] self.store.state_at(at)) {
-                        Some(one) => notes_each_way_on(*self.step, *self.instance, self.enabled@, one),
-                        None => true,
-                    } by {
-                        if at < index {
-                            assert(match self.step.decoded(self.store.state_at(at)) {
-                                Some(one) => notes_each_way_on(*self.step, *self.instance, self.enabled@, one),
-                                None => true,
-                            });
-                        }
-                    }
-                }
-                @*/
-            }
         }
     }
 

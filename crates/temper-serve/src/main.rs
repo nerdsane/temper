@@ -1,0 +1,545 @@
+//! `temper-serve`: one real node on a real bucket and real disk, answering the routes over plain HTTP.
+//!
+//! ```text
+//! temper-serve --node <number> --listen <address> --bucket-endpoint <url> --bucket <name> --bucket-keys <file> --data <directory>
+//!     --root-key <file> --platform-issuer <file> [--stores <directory>]
+//!     [--app <app's key prefix> <bundle's hash> <verdicts directory>]...
+//! ```
+//!
+//! It decides nothing: [`temper_api`] says what a request asks, the node's actors say what comes of it, and a verdict
+//! only admission wrote says what this node loads and holds it (C-15), as the IR's canonical bytes, so nothing here reads
+//! a skin (S-EVOLVE-08). A node learns an app while it runs: admission writes to the app's own store, under `--stores` by
+//! the app's key prefix (decision 82), a deploy names what is there, and this node takes up its app's pointer on a thread
+//! of its own (S-VERIFY-02, S-EVOLVE-03, [`temper_host::pointers`]). `--app` starts it holding one bundle already.
+//! What is thin here is in `docs/NOT-WIRED.md` and `docs/FIRST-RUN.md`.
+
+use core::sync::atomic::{AtomicU64, Ordering};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use temper_api::http::{Framing, frame, framed};
+use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, Turn};
+use temper_host::pointers::{Asked as AskedOfActor, NodeFacts, NodeWork, OpenWork, Pointers, Standing};
+use temper_host::{Given, Hosted};
+use temper_io::listen::{Reading, take_requests};
+use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
+use temper_ir::encoding::from_ir_bytes;
+use temper_ir::hash::{bundle_hash, sha256};
+use temper_ir::kinds::App;
+use temper_ir::limits::{BOOT_ASK_AGAIN, DepthLeft, RECURSION};
+use temper_ir::values::{Name, Value};
+use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
+use temper_kernel::admitted::{Load, decide_load, verdicts_among};
+use temper_kernel::commit::{MoveReply, Serving};
+use temper_kernel::control::{CONTROL_ACTOR, ControlRequest};
+use temper_kernel::outcome::ReadRequest;
+use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine, PlatformRequest};
+use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, mint_running};
+use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
+use temper_kernel::served::{BundleStore, NodeBundles};
+use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport};
+use temperd_runtime::node::{Asked, Node, NodeSettings, Standing as NodeStanding};
+use temperd_s3::PlainSettings;
+
+/// A region's name, which a bucket that is not a cloud's takes as given.
+const REGION: &str = "us-east-1";
+/// The curve an issuer's key is on.
+const CURVE: &str = "P-256";
+/// How long this node waits between its turns at its apps' pointers.
+const POINTERS_EVERY_MS: u64 = 50;
+
+/// Why this program did not serve.
+enum WillNotServe {
+    Usage(&'static str),
+    File(&'static str, IoFailure),
+    Malformed(&'static str),
+    Node,
+    Listener(IoFailure),
+}
+
+impl WillNotServe {
+    /// What it says of why. It holds nothing from a file it read.
+    fn said(&self) -> String {
+        match self {
+            Self::Usage(what) => format!("usage: {what}"),
+            Self::File(what, failure) => format!("{what}: {} ({})", failure.doing, failure.kind),
+            Self::Malformed(what) => String::from(*what),
+            Self::Node => String::from("the node did not start"),
+            Self::Listener(failure) => format!("the listener: {} ({})", failure.doing, failure.kind),
+        }
+    }
+}
+
+/// One app this node is told to serve.
+#[derive(Clone, Debug)]
+struct NamedApp {
+    /// What its handle says every name of it starts with.
+    prefix: String,
+    /// The hash of the bundle it serves, which every verdict on that bundle names.
+    bundle: String,
+    /// Where admission journaled its verdicts on this bundle.
+    verdicts: String,
+}
+
+/// What this program is told.
+#[derive(Debug, Default)]
+struct Settings {
+    node: String,
+    listen: String,
+    bucket_endpoint: String,
+    bucket: String,
+    bucket_keys: String,
+    data: String,
+    root_key: String,
+    platform_issuer: String,
+    /// Where admission keeps each app's store, by the app's key prefix.
+    stores: Option<String>,
+    apps: Vec<NamedApp>,
+}
+
+fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
+    let mut settings = Settings::default();
+    let mut words = args.iter();
+    while let Some(flag) = words.next() {
+        let mut next = |what| words.next().cloned().ok_or(WillNotServe::Usage(what));
+        match flag.as_str() {
+            "--node" => settings.node = next("--node takes a number")?,
+            "--listen" => settings.listen = next("--listen takes an address")?,
+            "--bucket-endpoint" => settings.bucket_endpoint = next("--bucket-endpoint takes a URL")?,
+            "--bucket" => settings.bucket = next("--bucket takes a name")?,
+            "--bucket-keys" => settings.bucket_keys = next("--bucket-keys takes a file")?,
+            "--data" => settings.data = next("--data takes a directory")?,
+            "--root-key" => settings.root_key = next("--root-key takes a file")?,
+            "--platform-issuer" => settings.platform_issuer = next("--platform-issuer takes a file")?,
+            "--stores" => settings.stores = Some(next("--stores takes a directory")?),
+            "--app" => settings.apps.push(NamedApp {
+                prefix: next("--app takes the app's key prefix")?,
+                bundle: next("--app takes a bundle's hash")?,
+                verdicts: next("--app takes a directory of verdicts")?,
+            }),
+            _ => return Err(WillNotServe::Usage("no such flag")),
+        }
+    }
+    let told = [
+        &settings.node,
+        &settings.listen,
+        &settings.bucket_endpoint,
+        &settings.bucket,
+        &settings.bucket_keys,
+        &settings.data,
+        &settings.root_key,
+        &settings.platform_issuer,
+    ];
+    if told.iter().any(|setting| setting.is_empty()) {
+        return Err(WillNotServe::Usage("every flag but --app and --stores is needed"));
+    }
+    Ok(settings)
+}
+
+/// The bucket's keys, as their file says them: the access key on one line and the secret on the next.
+fn bucket_keys_of(text: &str) -> Result<PlainSettings, WillNotServe> {
+    let mut lines = text.lines();
+    match (lines.next(), lines.next()) {
+        (Some(access_key), Some(secret_key)) => Ok(PlainSettings {
+            region: REGION.to_owned(),
+            access_key: access_key.trim().to_owned(),
+            secret_key: secret_key.trim().to_owned(),
+        }),
+        _ => Err(WillNotServe::Malformed("the bucket's keys are no two lines")),
+    }
+}
+
+/// The platform issuer the operator names, as its file says it: its name, its key's id, and its key's two coordinates
+/// in hex, a line each.
+fn configured_issuer_of(text: &str) -> Result<ConfiguredIssuer, WillNotServe> {
+    let malformed = || WillNotServe::Malformed("the platform issuer is no four lines");
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let [issuer, kid, x, y] = lines.as_slice() else {
+        return Err(malformed());
+    };
+    let of = |word: &str| Name::parse(word).map_err(|_| malformed());
+    let shown = |text: &str| Value::Text(text.into());
+    let key = BTreeMap::from([
+        (of("kid")?, shown(kid)),
+        (of("crv")?, shown(CURVE)),
+        (of("x")?, shown(x)),
+        (of("y")?, shown(y)),
+    ]);
+    Ok(ConfiguredIssuer {
+        issuer: (*issuer).into(),
+        keys: Value::List(vec![Value::Record(key.into())]),
+    })
+}
+
+/// The verdicts a directory holds on this bundle. A directory that is not there holds none.
+fn verdicts_on(bundle: &str, directory: &str) -> Result<Vec<VerdictRecord>, WillNotServe> {
+    let paths = match files_in(directory) {
+        Ok(paths) => paths,
+        Err(failure) if failure.is_not_found() => Vec::new(),
+        Err(failure) => return Err(WillNotServe::File("a directory of verdicts", failure)),
+    };
+    let mut files = Vec::new();
+    for path in paths {
+        let text = read_text(&path).map_err(|failure| WillNotServe::File("a verdict", failure))?;
+        // Under the name its text says, or it is no verdict.
+        if let Some(record) = VerdictRecord::read(&text) {
+            let named = record.key.file_name();
+            if path.ends_with(&named) {
+                files.push((named, text));
+            }
+        }
+    }
+    Ok(verdicts_among(bundle, &files))
+}
+
+/// The verdict that lets this node load an app and holds what it serves, if one does (C-15, S-EVOLVE-08).
+fn verdict_to_serve(app: &NamedApp) -> Result<Option<VerdictRecord>, WillNotServe> {
+    let records = verdicts_on(&app.bundle, &app.verdicts)?;
+    let Load::Serve { under, .. } = decide_load(&app.bundle, &THIS_RELEASE, &records) else {
+        say(&format!(
+            "serve: no verdict lets this node load {}, so it serves {} nothing",
+            app.bundle, app.prefix
+        ));
+        return Ok(None);
+    };
+    let verdict = records
+        .into_iter()
+        .find(|record| record.key == under && record.stored.is_some());
+    if verdict.is_none() {
+        say(&format!(
+            "serve: the verdict that lets this node load {} holds nothing to serve, so it serves {} nothing",
+            app.bundle, app.prefix
+        ));
+    }
+    Ok(verdict)
+}
+
+/// Where admission journals its verdicts on this bundle of this app, under the directory of the stores (decision 82).
+fn verdicts_of(stores: &str, prefix: &str, bundle: &str) -> String {
+    let directory = Path::new(stores).join(prefix).join(bundle);
+    directory.to_string_lossy().into_owned()
+}
+
+/// The verdict that lets this node load this bundle of this app and holds what it serves, if one does (C-15, S-EVOLVE-08).
+fn verdict_in(stores: &str, prefix: &str, bundle: &str) -> Option<VerdictRecord> {
+    let records = verdicts_on(bundle, &verdicts_of(stores, prefix, bundle)).ok()?;
+    let Load::Serve { under, .. } = decide_load(bundle, &THIS_RELEASE, &records) else {
+        return None;
+    };
+    records
+        .into_iter()
+        .find(|record| record.key == under && record.stored.is_some())
+}
+
+/// What a node's bundle store reads, for a bundle this node was not started with.
+fn stored_in(stores: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<u8>> {
+    verdict_in(stores, &app.app_key_prefix(), bundle)?.stored
+}
+
+/// Where the API finds the description of a bundle deployed since this program started.
+struct AdmissionStores(String);
+
+impl FindsBundles for AdmissionStores {
+    fn found(&self, actors: &str, bundle: &str) -> Option<(App, Option<VerdictRecord>)> {
+        let verdict = verdict_in(&self.0, actors, bundle)?;
+        let app = from_ir_bytes(verdict.stored.as_ref()?, DepthLeft::of(RECURSION)).ok()?;
+        Some((app, Some(verdict)))
+    }
+}
+
+/// The bundles this node starts with. An app is named by the operator's command line, and no request or record picks
+/// its scope: what the runtime would call its control actor is what the one door mints from.
+fn bundles_of(apps: &[NamedApp], api: &mut Api) -> Result<NodeBundles, WillNotServe> {
+    let mut bundles = NodeBundles::default();
+    for app in apps {
+        let RunningScope::Actor(control) = mint_running(&format!("{}{CONTROL_ACTOR}", app.prefix))
+            .map_err(|_| WillNotServe::Malformed("--app names no app's key prefix"))?
+        else {
+            return Err(WillNotServe::Malformed("--app names a platform log"));
+        };
+        let Some(verdict) = verdict_to_serve(app)? else {
+            continue;
+        };
+        let stored = verdict.stored.clone().unwrap_or_default();
+        let serving = Serving {
+            bundle: app.bundle.clone(),
+            control_position: 0,
+        };
+        bundles.hold_stored(&control.app(), &stored, serving);
+        // Its generated API comes from the same bytes through the same decoder. Bytes that don't read fail the app's
+        // actors alone, by the line above, and describe nothing.
+        if let Ok(decoded) = from_ir_bytes(&stored, DepthLeft::of(RECURSION)) {
+            api.hold(&app.bundle, decoded, Some(verdict));
+        }
+        say(&format!(
+            "serve: {} serves {}, as a verdict holds it",
+            app.prefix, app.bundle
+        ));
+    }
+    Ok(bundles)
+}
+
+/// The node, the API and what its answers are made with: everything a connection needs.
+struct Shell {
+    api: Api,
+    node: Node<Hosted<PlatformMachine>>,
+    apps: Vec<NamedApp>,
+    /// Where admission keeps each app's store, by the app's key prefix.
+    stores: Option<String>,
+    /// What makes each request's nonce its own: a digest of the root key's file, this boot, and how many came before it.
+    seed: KeyBytes,
+    boot: u64,
+    requests: AtomicU64,
+}
+
+impl Shell {
+    fn nonce(&self) -> Nonce {
+        let count = self.requests.fetch_add(1, Ordering::Relaxed);
+        let mut framed = self.seed.to_vec();
+        framed.extend_from_slice(&self.boot.to_be_bytes());
+        framed.extend_from_slice(&count.to_be_bytes());
+        let mut bytes = NonceBytes::default();
+        for (to, from) in bytes.iter_mut().zip(sha256(&framed).0) {
+            *to = from;
+        }
+        Nonce(bytes)
+    }
+
+    /// What this request comes to.
+    fn answer(&self, request: &ApiRequest) -> ApiAnswer {
+        let mut turn = self
+            .api
+            .begin(request, Node::<Hosted<PlatformMachine>>::now_ms(), &self.nonce());
+        loop {
+            match turn {
+                Turn::Done(answer) => return answer,
+                Turn::Ask(asking) => {
+                    if asking.wait_ms > 0 {
+                        Node::<Hosted<PlatformMachine>>::wait_ms(asking.wait_ms);
+                    }
+                    let reply = reply_of(self.node.ask(&asking.actor, &asking.body));
+                    if is_of_a_move(&asking.body) {
+                        tell_a_moves_end(&asking.actor, reply.as_deref());
+                    }
+                    turn = self
+                        .api
+                        .heard(asking, reply.as_deref(), Node::<Hosted<PlatformMachine>>::now_ms());
+                }
+                Turn::Admit(asked) => {
+                    let verdict = self.verdict_for(&asked);
+                    turn = self
+                        .api
+                        .admitted(asked, verdict.as_ref(), Node::<Hosted<PlatformMachine>>::now_ms());
+                }
+            }
+        }
+    }
+
+    /// What admission, a program of its own, wrote of this bundle in this app's store: the verdict that lets it load if
+    /// there is one, and else the last. This writes none, so no record means none has run.
+    fn verdict_for(&self, asked: &Admitting) -> Option<VerdictRecord> {
+        let hash = bundle_hash(&asked.bundle);
+        let named = self.apps.iter().find(|app| app.prefix == asked.store);
+        let verdicts = match (named, &self.stores) {
+            (Some(app), _) => app.verdicts.clone(),
+            (None, Some(stores)) => verdicts_of(stores, &asked.store, &hash),
+            (None, None) => return None,
+        };
+        let records = verdicts_on(&hash, &verdicts).ok()?;
+        if records.is_empty() {
+            say(&format!(
+                "serve: no verdict lets this node load {hash}, so it serves {} nothing",
+                asked.store
+            ));
+        }
+        match decide_load(&hash, &THIS_RELEASE, &records) {
+            Load::Serve { under, .. } => records.into_iter().find(|record| record.key == under),
+            Load::Refused => records.into_iter().last(),
+        }
+    }
+}
+
+/// Whether this ask is of a move's: none of what else an actor is asked, by the forms those are in.
+fn is_of_a_move(body: &[u8]) -> bool {
+    PlatformRequest::from_bytes(body).is_err()
+        && ControlRequest::from_bytes(body).is_err()
+        && ReadRequest::from_bytes(body).is_err()
+}
+
+/// What a move came to, in the kernel's own terms, for whoever runs this node: only that, as its reply holds no
+/// record's data.
+fn tell_a_moves_end(actor: &str, reply: Option<&[u8]>) {
+    if let Some(Ok(ended)) = reply.map(MoveReply::from_bytes) {
+        say(&format!("serve: {actor} said {ended:?}"));
+    }
+}
+
+/// What an actor's answer gives the API, which reads no reply as nothing having come.
+fn reply_of(asked: Asked) -> Option<Vec<u8>> {
+    match asked {
+        Asked::Replied(reply) => Some(reply),
+        Asked::HandlerFailed | Asked::NeverRan | Asked::MayHaveRun => None,
+    }
+}
+
+/// What a node's turn at its apps' pointers reads of this node and its bucket.
+struct OnThisNode<'a>(&'a Node<Hosted<PlatformMachine>>);
+
+impl NodeFacts for OnThisNode<'_> {
+    fn now_ms(&self) -> u64 {
+        Node::<Hosted<PlatformMachine>>::now_ms()
+    }
+    fn open_work(&self, actor: &str) -> OpenWork {
+        let open = self.0.open_work(actor);
+        OpenWork {
+            messages: open.messages.into_iter().collect(),
+            no_caller: open.no_caller,
+        }
+    }
+    fn held_under(&self, prefix: &str) -> Vec<String> {
+        self.0.held_under(prefix)
+    }
+    fn stored_under(&self, prefix: &str) -> Vec<String> {
+        self.0.stored_under(prefix)
+    }
+    fn standing(&self, actor: &str) -> Standing {
+        match self.0.standing(actor) {
+            NodeStanding::Clean => Standing::Clean,
+            NodeStanding::Stored => Standing::Stored,
+            NodeStanding::Claimed => Standing::Claimed,
+            NodeStanding::Older => Standing::Older,
+        }
+    }
+}
+
+/// This node's work for its apps' pointers: what a handler left on its board, a turn at a time, for as long as it runs. A
+/// deploy reaches this node here, with no restart.
+fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>) -> Result<(), WillNotServe> {
+    let mut pointers = Pointers::default();
+    let mut replies: Vec<(AskedOfActor, Option<Vec<u8>>)> = Vec::new();
+    node.keep_running(POINTERS_EVERY_MS, move |node| {
+        let board = node.board_rows();
+        if board.is_empty() && replies.is_empty() {
+            return;
+        }
+        let heard = core::mem::take(&mut replies);
+        let work = match pointers.turn(&board, heard, &OnThisNode(node)) {
+            Ok(work) => work,
+            Err(why) => {
+                say(&format!("serve: a turn at this node's pointers said {}", why.0));
+                return;
+            }
+        };
+        for one in work {
+            match one {
+                NodeWork::Put { key, value } => node.board_put(&key, &value),
+                NodeWork::Remove { key } => node.board_remove(&key),
+                NodeWork::Load { actor } => node.load(&actor),
+                NodeWork::Ask { asked, actor, body } => {
+                    replies.push((asked, reply_of(node.ask(&actor, &body))));
+                }
+            }
+        }
+    })
+    .map_err(|_| WillNotServe::Node)
+}
+
+/// A cluster's first start: what the node asks its log when it boots, which records the issuer the operator named if
+/// none is recorded (S-CLUSTER-02).
+fn first_start(shell: &Shell, config: &OperatorConfig) {
+    let mut starts = NodeStarts::booted_on(config);
+    // Nothing to ask now may be an ask's wait to go again, and nothing to ask past that wait is the end of it.
+    let mut waited = false;
+    loop {
+        let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
+        if let Some(ask) = starts.next_ask(now_ms) {
+            waited = false;
+            let reply = reply_of(shell.node.ask(CLUSTER_LOG, &ask));
+            starts.heard(reply.as_deref(), Node::<Hosted<PlatformMachine>>::now_ms());
+        } else if waited {
+            break;
+        } else {
+            waited = true;
+            Node::<Hosted<PlatformMachine>>::wait_ms(BOOT_ASK_AGAIN.value().0);
+        }
+    }
+    for report in starts.reports() {
+        match report {
+            StartReport::PlatformIssuerDiffers { stored, configured } => say(&format!(
+                "serve: the log's platform issuer is {}, and it stands over the configured {}",
+                stored.issuer, configured.issuer
+            )),
+        }
+    }
+}
+
+fn run(settings: Settings) -> Result<(), WillNotServe> {
+    let read = |what, path: &str| read_text(path).map_err(|failure| WillNotServe::File(what, failure));
+    let seed: KeyBytes = sha256(read("the root key", &settings.root_key)?.as_bytes()).0;
+    let node_number = settings
+        .node
+        .parse()
+        .map_err(|_| WillNotServe::Usage("--node takes a number"))?;
+    let bucket_keys = bucket_keys_of(&read("the bucket's keys", &settings.bucket_keys)?)?;
+    let issuer = configured_issuer_of(&read("the platform issuer", &settings.platform_issuer)?)?;
+    let mut api = Api::new(KeyMaterial::from_bytes(seed));
+    let mut bundles = bundles_of(&settings.apps, &mut api)?;
+    if let Some(stores) = &settings.stores {
+        bundles.find_others_in(BundleStore {
+            at: stores.clone(),
+            read: stored_in,
+        });
+        api.find_others_in(Box::new(AdmissionStores(stores.clone())));
+    }
+    let node = Node::start(
+        NodeSettings {
+            node: node_number,
+            root: settings.data.clone(),
+            bucket_endpoint: settings.bucket_endpoint.clone(),
+            bucket_name: settings.bucket.clone(),
+            bucket_keys,
+        },
+        Given::from(bundles),
+    )
+    .map_err(|_| WillNotServe::Node)?;
+    keep_the_pointers(&node)?;
+    let boot = Node::<Hosted<PlatformMachine>>::now_ms();
+    let shell = Shell {
+        api,
+        node,
+        apps: settings.apps,
+        stores: settings.stores,
+        seed,
+        boot,
+        requests: AtomicU64::new(0),
+    };
+    first_start(
+        &shell,
+        &OperatorConfig {
+            platform_issuer: Some(issuer),
+        },
+    );
+    say(&format!("serve: listening on {}", settings.listen));
+    let reading = |held: &[u8]| match frame(held) {
+        Framing::More => Reading::More,
+        Framing::Whole(request) => Reading::Whole(request),
+        Framing::Refused(answer) => Reading::Answer(framed(&answer)),
+    };
+    let answering = move |request: ApiRequest| {
+        let answer = shell.answer(&request);
+        say(&format!("serve: {} {} {}", request.method, request.path, answer.status));
+        framed(&answer)
+    };
+    take_requests(&settings.listen, reading, answering).map_err(WillNotServe::Listener)
+}
+
+fn main() -> ExitCode {
+    let went = settings_of(&arguments()).and_then(run);
+    match went {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            say(&format!("serve: will not serve: {}", why.said()));
+            ExitCode::FAILURE
+        }
+    }
+}

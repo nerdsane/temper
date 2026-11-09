@@ -288,7 +288,7 @@ pub const PAGE_ROWS: Limit<Count> = Limit::new(
 
 /// How many comparisons one `$filter` may hold (S-READ-03, S-READ-04).
 pub const FILTER_TERMS: Limit<Count> = Limit::new(
-    "comparisons in one $filter",
+    "comparisons in one filter of a list",
     Count(16),
     Reason::Attack("a filter written long so that its walk of an index never ends"),
 );
