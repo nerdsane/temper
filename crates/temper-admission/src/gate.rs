@@ -6,6 +6,7 @@ use temper_check::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
 use temper_check::checker::hash::sha256;
 use temper_check::loader::{BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::Ceilings;
+use temper_check::raising::no_move_raises;
 use temper_ir::encoding::to_ir_bytes;
 use temper_ir::kinds::App;
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
@@ -136,10 +137,15 @@ fn judge(bundle: &[u8], tools: Option<&Tools>) -> Judged {
     match core::str::from_utf8(bundle).map(load_bytes) {
         Err(_) => Judged::stopped_at(NOT_TEXT.to_string(), 0),
         Ok(Err(refusal)) => Judged::stopped_at(format!("{REFUSED_BY_THE_LOADER}: {refusal:?}"), 0),
-        Ok(Ok(app)) => match tools {
-            Some(tools) => judge_every_rule(&app, tools),
-            None => Judged::stopped_at(NO_SOLVER.to_string(), 1),
-        },
+        Ok(Ok(app)) => {
+            if let Err(raises) = no_move_raises(&app) {
+                return Judged::stopped_at(format!("{RULE_VERDICTS}: the raising proof: {raises:?}"), 1);
+            }
+            match tools {
+                Some(tools) => judge_every_rule(&app, tools),
+                None => Judged::stopped_at(NO_SOLVER.to_string(), 1),
+            }
+        }
     }
 }
 
