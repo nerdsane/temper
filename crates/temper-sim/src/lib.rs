@@ -1646,6 +1646,7 @@ impl<M: MakesMachine> Sim<M> {
     }
     fn send_step(&mut self, node: u64, call: u64, request: Request) -> Step {
         self.next_call = call;
+        if String::from_utf8_lossy(&request.body).contains("raced.example/3") { eprintln!("  SEND call={call} node={node} actor={} name={}", request.actor, runtime_name(&request.actor)); }
         let retry_ms = [None, Some(2_000), Some(20_000)][self.work.choose(3)];
         self.calls.insert(call, request.clone());
         Step::Send {
