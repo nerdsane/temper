@@ -341,7 +341,11 @@ impl Journal {
                     return Err(format!("unload outside projection: {reason}"));
                 }
                 Effect::Stopped(err) => return Err(format!("node stop outside projection: {err}")),
-                Effect::HandedOff(_) | Effect::Evicted(_) | Effect::GaveUp { .. } => {}
+                Effect::HandedOff(_)
+                | Effect::Evicted(_)
+                | Effect::GaveUp { .. }
+                | Effect::Rechecked { .. }
+                | Effect::Lost(_) => {}
                 Effect::Send(_) => return Err("I/O is recorded at submission".into()),
             }
         }
