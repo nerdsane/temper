@@ -106,6 +106,12 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-kernel`.
 - **Fixed:** open. No scenario on main holds it, since one would fail.
 
+## 21. A commit a full disk refuses is tried again at once, for as long as the disk stays full
+
+- **Scenario:** `every_asked_effect_reaches_the_door` seeds 34, 147 and 229, in this unit's first runs of it.
+- **Where:** the pinned runtime, `Execution`'s commit failure and `Timers`' reconcile. A due timer's run whose commit fails with "database or disk is full" rolls back and runs again with no wait, and so does the library run that moves its wake entry, each with its own PUT and DELETE of that entry in the bucket. On a real node that is a loop of bucket writes until the disk has room, and in a run a drive with no time passing never ends ("a drive was still going after 20000 steps").
+- **Fixed:** open in the runtime. The simulator's tick now holds a bounded number of steps while a disk is full, so time does pass and the disk's term ends (finding 22).
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1
@@ -182,6 +188,18 @@ This record starts from what was written down by 9 November, so some details are
 - **Not shown:** why the three seeds pass at main's tip. S-COMMIT-03's dedup, which landed after 5229417a, should stop a repeat from committing again, and a move's second run then writes nothing, but the schedules moved too. No one has run these three seeds at 5229417a with dedup alone added.
 - **Fixed:** open. `ended` and `let_go` still pool by request body at main's tip, so from reading the code, a request whose runs commit more than once can still be credited this way, such as a repeat that commits again after a restore has lost its first commit. That hasn't been run, and no scenario on main is known to reach it now.
 - **Reached again:** `a_commit_holds_each_follow_on_as_declared` seed 131, at f12e7d63 on branch `dev/dst-strength-seed-131`: `f1 restored at epoch 4 without write commit/00000000000000000001, answered in epoch 3`. The reply credited there said `Refused`, and the commit is the duplicate run's. So a first run that writes nothing reaches this too, with no restore involved in making it, as finding 20 shows. Scenarios that came of `docs/DST-STRENGTH.md` leave duplicated frames out until this is settled, unless they ask for one themselves.
+
+## 22. A drive could never end while a disk stayed full
+
+- **Scenario:** `every_asked_effect_reaches_the_door` seeds 34, 147 and 229, in this unit's first runs of it.
+- **Where:** `Sim::pass_where`. It drove every step of work between ticks of time, and finding 21's loop has no end with no time passing, so a run that had done nothing wrong failed as wedged.
+- **Fixed:** `Sim::work_of_a_tick`, in the push that adds this line.
+
+## 23. A wake delivered to its own node read as crossing a cut
+
+- **Scenario:** `every_asked_effect_reaches_the_door` seeds 436 and 752, in this unit's first runs of it.
+- **Where:** `watch.rs`, `crosses_the_line`. Scans on two sides of a cut can each hold a wake of one entry, and the check read the first it found, not the delivering node's own, so a run that had done nothing wrong failed with "DeliverWake crossed a partition".
+- **Fixed:** the check now holds it to all of that entry's wakes, in the push that adds this line.
 
 # Not sorted
 
