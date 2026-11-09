@@ -10,6 +10,7 @@ use super::parcels::{
     every_follow_on_ended_once, logs_when_asked, move_of, moved, no_faults, outcomes_are_true, scripted, stopped,
 };
 use crate::Ending;
+use temper_kernel::commit::MoveReply;
 use temper_sim::{Failure, Sim, Step};
 
 const ORDER: &str = "o-retried";
@@ -26,12 +27,12 @@ fn script(sim: &mut Sim<Parcels>, checks: &mut Watching, seed: u64) -> Result<()
 
     let retry = |sim: &mut Sim<Parcels>, checks: &mut Watching, from: u64, when: &str| {
         let reply = ask(sim, checks, seed, (from, ORDER), &body)?;
-        let again = committed_at(sim, seed, when, &reply)?;
-        if again != position {
+        let heard = MoveReply::from_bytes(&reply);
+        if !matches!(heard, Ok(MoveReply::Replayed { position: again }) if again == position) {
             return Err(stopped(
                 sim,
                 seed,
-                format!("{when}, a retry heard position {again}, and the first receipt was {position}"),
+                format!("{when}, a retry heard {heard:?}, and the first receipt was at {position}"),
             ));
         }
         Ok(())

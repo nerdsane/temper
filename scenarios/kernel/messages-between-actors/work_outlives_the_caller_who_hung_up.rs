@@ -25,7 +25,7 @@ const THE_MOVE: &str = "the-move-that-hung-up";
 fn script(sim: &mut Sim<Parcels>, checks: &mut Watching, seed: u64) -> Result<(), Failure> {
     moved(sim, checks, seed, (DEPOT_HOLDER, READY_DEPOT), "Stock")?;
     moved(sim, checks, seed, (HOLDER, ORDER), "Open")?;
-    let holder_dies = seed % 2 == 0;
+    let holder_dies = seed.is_multiple_of(2);
 
     let files = sim.world().stored_files(ORDER).len();
     let held = rows_on(&sim.world(), HOLDER, ORDER).unwrap_or(0);
