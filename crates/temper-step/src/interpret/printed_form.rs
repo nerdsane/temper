@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use temper_ir::kinds::expr::{BinaryOp, BindOp, Context, Expr, ManyOp, UnaryOp};
 use temper_ir::kinds::record::Stamp;
-use temper_ir::limits::{Below, DepthLeft, RECURSION};
+use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::Value;
 
 /// How the printed form shows what is nested past the deepest level it prints.
@@ -97,17 +97,12 @@ const fn context_word(which: Context) -> &'static str {
     }
 }
 
-/// Each of these, printed, between these words.
-fn joined<'a>(items: impl Iterator<Item = &'a Expr>, between: &str, below: &Below) -> String {
-    let printed: Vec<String> = items.map(|item| at_depth(item, below.child())).collect();
-    printed.join(between)
-}
-
 fn at_depth(expr: &Expr, depth: DepthLeft) -> String {
     let Ok(below) = depth.deeper() else {
         return PAST_THE_DEPTH.to_string();
     };
     let shown = |part: &Expr| at_depth(part, below.child());
+    let joined = |parts: &[Expr], between: &str| parts.iter().map(shown).collect::<Vec<String>>().join(between);
     match expr {
         Expr::Literal(value) => printed_value(value),
         Expr::Bound(name) => name.as_str().to_string(),
@@ -129,10 +124,10 @@ fn at_depth(expr: &Expr, depth: DepthLeft) -> String {
         }
         Expr::Unary(op, one) => format!("{} {}", unary_word(*op), shown(one)),
         Expr::Binary(op, one, two) => format!("({} {} {})", shown(one), binary_word(*op), shown(two)),
-        Expr::Many(ManyOp::And, items) => format!("({})", joined(items.iter(), " and ", &below)),
-        Expr::Many(ManyOp::Or, items) => format!("({})", joined(items.iter(), " or ", &below)),
-        Expr::Many(ManyOp::MakeSet, items) => format!("set [{}]", joined(items.iter(), ", ", &below)),
-        Expr::Many(ManyOp::MakeList, items) => format!("[{}]", joined(items.iter(), ", ", &below)),
+        Expr::Many(ManyOp::And, items) => format!("({})", joined(items, " and ")),
+        Expr::Many(ManyOp::Or, items) => format!("({})", joined(items, " or ")),
+        Expr::Many(ManyOp::MakeSet, items) => format!("set [{}]", joined(items, ", ")),
+        Expr::Many(ManyOp::MakeList, items) => format!("[{}]", joined(items, ", ")),
         Expr::If {
             condition,
             then,
@@ -190,7 +185,7 @@ fn at_depth(expr: &Expr, depth: DepthLeft) -> String {
             shown(body)
         ),
         Expr::Format { template, values } => {
-            format!("format {template:?} [{}]", joined(values.iter(), ", ", &below))
+            format!("format {template:?} [{}]", joined(values, ", "))
         }
         Expr::CronNext { timer, after } => format!("{} next after {}", timer.as_str(), shown(after)),
         Expr::Digest(of) => format!("the digest of {}", shown(of)),

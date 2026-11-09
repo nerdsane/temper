@@ -1410,8 +1410,6 @@ pub struct PlatformMachine {
     /// What this holder's start read through its door came to.
     read_at_start: Result<ReadAnswer, StartFailure>,
     apps: ServedMachine,
-    /// This actor is an app's, which is what a machine made beside what serves apps takes it for until it is told.
-    is_an_apps: bool,
 }
 
 impl Default for PlatformMachine {
@@ -1419,25 +1417,49 @@ impl Default for PlatformMachine {
         Self {
             running: None,
             read_at_start: Ok(ReadAnswer::Absent),
-            apps: ServedMachine::default(),
-            is_an_apps: false,
+            apps: ServedMachine::empty(),
         }
     }
 }
 
 impl PlatformMachine {
+    /// What this log says to a request that writes nothing, which a start asks with no bytes on the way. One that
+    /// would move says so as no read.
+    fn what_a_read_finds(
+        &self,
+        request: &PlatformRequest,
+        txn: &mut impl Txn,
+    ) -> Result<Result<Fields, PlatformRefusal>, MachineError> {
+        let log = self.log()?;
+        let facts = Facts::fold(txn)?;
+        let asked = Asked {
+            request,
+            log,
+            facts: &facts,
+            who: Standing::of(request, &facts),
+            epoch: txn.epoch(),
+        };
+        match asked.decide() {
+            Err(reason) => Ok(Err(reason)),
+            Ok(Decided::Found(fact)) => Ok(Ok(fact)),
+            Ok(Decided::Moved { .. }) => Err(MachineError(String::from("a read would move this log"))),
+        }
+    }
+
     /// A node's machine whose actors of apps are served by this, whatever its node was started with.
     pub(crate) fn beside(apps: ServedMachine) -> Self {
         Self {
             apps,
-            is_an_apps: true,
             ..Self::default()
         }
     }
 
     /// The machine this actor is an app's actor of, if it is one.
     fn of_an_app(&mut self) -> Option<&mut ServedMachine> {
-        self.is_an_apps.then_some(&mut self.apps)
+        match self.running {
+            Some(RunningScope::Actor(_)) => Some(&mut self.apps),
+            Some(RunningScope::PlatformLog(_)) | None => None,
+        }
     }
 
     /// Which log this is. A name in no scope is the cluster's, the one log that belongs to no tenant.
@@ -1464,7 +1486,6 @@ impl ActorMachine for PlatformMachine {
     /// The one machine that runs in no scope, since the cluster's log belongs to no tenant and no app.
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         self.running = running.ok();
-        self.is_an_apps = matches!(self.running, Some(RunningScope::Actor(_)));
         Ok(())
     }
 
@@ -1481,27 +1502,20 @@ impl ActorMachine for PlatformMachine {
             principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from("platform")), None),
             verified_under: None,
         };
-        let body = read.to_bytes().map_err(|_| StartFailure::RecoveryFailed)?;
-        self.read_at_start = match self.handle(&body, txn) {
+        self.read_at_start = match self.what_a_read_finds(&read, txn) {
             Err(why) => read_that_did_not_answer(&why, txn)?,
-            Ok(reply) => match PlatformReply::from_bytes(&reply) {
-                Ok(PlatformReply::Found { .. }) => Ok(ReadAnswer::Found),
-                Ok(PlatformReply::Refused {
-                    reason: PlatformRefusal::NoSuch,
-                    ..
-                }) => Ok(ReadAnswer::Absent),
-                Ok(PlatformReply::Refused { .. }) => Ok(ReadAnswer::Refused),
-                Ok(PlatformReply::Applied { .. }) | Err(_) => return Err(StartFailure::RecoveryFailed),
-            },
+            Ok(Ok(_)) => Ok(ReadAnswer::Found),
+            Ok(Err(PlatformRefusal::NoSuch)) => Ok(ReadAnswer::Absent),
+            Ok(Err(_)) => Ok(ReadAnswer::Refused),
         };
         Ok(())
     }
 
     fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
-        if self.is_an_apps {
-            return self.apps.read_at_start();
+        match &self.running {
+            Some(RunningScope::Actor(_)) => self.apps.read_at_start(),
+            Some(RunningScope::PlatformLog(_)) | None => self.read_at_start,
         }
-        self.read_at_start
     }
 
     /// A platform log's request goes to its log, which is the one place that can say. What the door knows here is the
