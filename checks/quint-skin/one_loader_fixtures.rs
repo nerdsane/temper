@@ -31,6 +31,7 @@ const A_SMALL_APP: &str = "module lamp_record {
   pure val moves: List[MoveDecl[Status]] = [{ name: \"flip\", from: Statuses([Lit]) }]
   pure def flip_guard(t: Row, i: NoInput, c: Ctx): bool = true
   pure def flip_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: t, follow: [] }
+  val lamps_stay_lamps: bool = rule(true, \"A lamp stays a lamp.\")
 }
 
 module lamps {
