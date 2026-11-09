@@ -63,7 +63,7 @@ use crate::effects::{
     WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text, effect_step_key,
     put_effects, read_effects,
 };
-use crate::history::{HistoryRequest, history_page};
+use crate::history::{HistoryReply, HistoryRequest, history_page};
 use crate::log::{
     Reader, commit_rows, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
     read_optional, read_position, read_value, write_follow_on, write_optional, write_value,
@@ -71,7 +71,7 @@ use crate::log::{
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::policy::{Authority, PolicyAnswer, PolicyDoor, PolicyRequest};
-use crate::read::{AuthorizedRead, GuardRead, ReadAt, StoredRecord, UnderPolicy, guard_may_read};
+use crate::read::{AuthorizedRead, GuardRead, Minted, ReadAt, StoredRecord, UnderPolicy, guard_may_read};
 use crate::read_models::store_rows_of;
 use crate::scope::{AppId, RunningScope};
 use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
@@ -1964,6 +1964,31 @@ impl MoveMachine {
         reply.to_bytes()
     }
 
+    /// One page of a record's history (S-READ-05), of the log as this transaction sees it, which it leaves as it found
+    /// it. Each page gets its own one decision at the door, for this caller on the record at the log's last position,
+    /// whatever cursor it comes with, so one who lost access is refused, and one who may read now reads every move.
+    fn run_history(&self, asked: &HistoryRequest, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let log = LogSoFar::read(self.table.app(), txn)?;
+        let now = log.commit_time(txn.now());
+        let reply = match log.stored(&asked.record, &asked.id) {
+            Some(stored) => {
+                let at = ReadAt {
+                    cause: Cause::Request,
+                    now: &now,
+                };
+                match AuthorizedRead::mint(stored, &asked.principal, at, self.door.as_ref()) {
+                    Minted::Read(read) => history_page(asked, &read, &now, txn)?,
+                    Minted::Refused => HistoryReply::Refused,
+                    Minted::Undecided { .. } => HistoryReply::Undecided,
+                }
+            }
+            None => HistoryReply::Absent {
+                position: log.last_position(),
+            },
+        };
+        reply.to_bytes()
+    }
+
     /// Appends one commit at the position after the log's last, every kind of commit by this one line, and
     /// says what its caller hears.
     fn append_commit(
@@ -2182,7 +2207,7 @@ impl ActorMachine for MoveMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
             Some(b'r') => self.run_read(&ReadRequest::from_bytes(request)?, txn),
-            Some(b'h') => history_page(&HistoryRequest::from_bytes(request)?, txn),
+            Some(b'h') => self.run_history(&HistoryRequest::from_bytes(request)?, txn),
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 Ok(reply.to_bytes(None))

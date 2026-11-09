@@ -6,8 +6,6 @@
 //! refused and sees none of the moves after it. A page never holds a move's inputs. A page the store can't serve is
 //! [`HistoryOutcome::Unavailable`], which a caller may retry, never an empty page. A page at the window's edge holds
 //! an [`EndOfWindow`], which retrying can't change, and the first page says how far back it reaches.
-//!
-//! Not built yet: [`history_page`] refuses every request, and [`history_outcome`] reads only that.
 
 use alloc::collections::BTreeMap;
 use alloc::string::ToString;
@@ -16,10 +14,16 @@ use alloc::vec::Vec;
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::Principal;
+use temper_ir::limits::HISTORY_PAGE_MOVES;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 
-use crate::log::{Reader, put_position, put_text, read_position, read_value, write_value};
+use crate::commit::CommitRecord;
+use crate::dedup::window_opens;
+use crate::log::{
+    LOG_PREFIX, Reader, log_key, put_count, put_position, put_text, read_position, read_value, write_value,
+};
 use crate::outcome::{CallEnded, FailureCode, Reflects};
+use crate::read::AuthorizedRead;
 use crate::{MachineError, Txn};
 
 /// Where a page left off: the next page starts after this position. It carries no decision, since each page is
@@ -91,7 +95,8 @@ pub struct HistoryMove {
 /// How far back a record's history reaches, as of a page's read decision.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryReach {
-    /// When the window opens: no move before this can be read.
+    /// No move before this time can be read: the oldest move's own time, which asking again doesn't change, or with
+    /// none left inside the window, when it opens.
     pub since: Time,
     /// The position of the record's oldest move inside the window, if one is.
     pub oldest: Option<u64>,
@@ -143,28 +148,219 @@ impl HistoryOutcome {
     }
 }
 
-/// What a machine replies to a request for a page, on the log as it stands in this transaction. Not built yet: it
-/// refuses every request.
-pub(crate) fn history_page(_asked: &HistoryRequest, _txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-    Ok(alloc::vec![b'x'])
+/// What a machine replies to a request for a page, on the log as it stood in that handler. A page holds record data
+/// only as what [`AuthorizedRead::as_left_by`] gave it. The caller's side names the actor it asked.
+#[derive(Debug)]
+pub(crate) enum HistoryReply {
+    Page {
+        moves: Vec<HistoryMove>,
+        decided: u64,
+        next: Option<HistoryCursor>,
+        reach: Option<HistoryReach>,
+        end_of_window: Option<EndOfWindow>,
+    },
+    /// The log holds no such record, and this is its last position, if it holds any.
+    Absent {
+        position: Option<u64>,
+    },
+    Refused,
+    /// Why goes only to telemetry.
+    Undecided,
 }
 
-/// What the caller of a page of this actor's record hears. Not built yet: a reply is only ever a refusal.
+impl HistoryReply {
+    pub(crate) fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
+        let mut out = Vec::new();
+        match self {
+            Self::Page {
+                moves,
+                decided,
+                next,
+                reach,
+                end_of_window,
+            } => {
+                out.push(b'p');
+                decided.encode(&mut out);
+                put_count(moves.len(), &mut out);
+                for one in moves {
+                    one.position.encode(&mut out);
+                    put_text(one.action.as_str(), &mut out);
+                    write_value(&Value::Time(one.time.clone()), &mut out)?;
+                    write_value(&Value::Record(one.fields.clone()), &mut out)?;
+                }
+                put_position(next.map(|cursor| cursor.after), &mut out);
+                match reach {
+                    Some(reach) => {
+                        out.push(1);
+                        write_value(&Value::Time(reach.since.clone()), &mut out)?;
+                        put_position(reach.oldest, &mut out);
+                    }
+                    None => out.push(0),
+                }
+                out.push(u8::from(end_of_window.is_some()));
+            }
+            Self::Absent { position } => {
+                out.push(b'n');
+                put_position(*position, &mut out);
+            }
+            Self::Refused => out.push(b'x'),
+            Self::Undecided => out.push(b'u'),
+        }
+        Ok(out)
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        let malformed = |reading| MachineError::from(InputError::Malformed { reading });
+        let mut reader = Reader::over(bytes);
+        let time = |reader: &mut Reader<'_>| match read_value(reader)? {
+            Value::Time(time) => Ok(time),
+            _ => Err(malformed("a page's time")),
+        };
+        let reply = match reader.byte()? {
+            b'p' => {
+                let decided = reader.number()?;
+                let mut moves = Vec::new();
+                for _ in 0..reader.number()? {
+                    let position = reader.number()?;
+                    let action = reader.name()?;
+                    let at = time(&mut reader)?;
+                    let Value::Record(fields) = read_value(&mut reader)? else {
+                        return Err(malformed("a move's fields"));
+                    };
+                    moves.push(HistoryMove {
+                        position,
+                        action,
+                        time: at,
+                        fields,
+                    });
+                }
+                let next = read_position(&mut reader)?.map(|after| HistoryCursor { after });
+                let reach = if reader.present()? {
+                    let since = time(&mut reader)?;
+                    let oldest = read_position(&mut reader)?;
+                    Some(HistoryReach { since, oldest })
+                } else {
+                    None
+                };
+                let end_of_window = reader.present()?.then_some(EndOfWindow);
+                Self::Page {
+                    moves,
+                    decided,
+                    next,
+                    reach,
+                    end_of_window,
+                }
+            }
+            b'n' => Self::Absent {
+                position: read_position(&mut reader)?,
+            },
+            b'x' => Self::Refused,
+            b'u' => Self::Undecided,
+            _ => return Err(malformed("a page's reply")),
+        };
+        reader.finished()?;
+        Ok(reply)
+    }
+}
+
+/// The page this read decision lets its caller read, from the rows of the log as this transaction sees them and nothing
+/// a machine holds, so it says the same on any holder. Oldest first, and each move is what [`AuthorizedRead`] lets
+/// through of what its commit left. Commit time never goes back, so moves past the window's edge come first, and a
+/// page says so if any lay between where it began and its first move. Nothing past the decision's position is on a
+/// page, so its cursor can't be past it either.
+pub(crate) fn history_page(
+    asked: &HistoryRequest,
+    read: &AuthorizedRead,
+    now: &Time,
+    txn: &mut impl Txn,
+) -> Result<HistoryReply, MachineError> {
+    let room = usize::try_from(asked.most.min(HISTORY_PAGE_MOVES.value().0)).unwrap_or(usize::MAX);
+    let opens = window_opens(now)?;
+    let start = asked
+        .after
+        .map_or_else(Vec::new, |cursor| log_key(cursor.after.saturating_add(1)));
+    let mut moves: Vec<HistoryMove> = Vec::new();
+    let mut oldest = None;
+    let mut past_the_edge = false;
+    let mut next = None;
+    for (_, row) in txn.list(LOG_PREFIX, &start, usize::MAX)? {
+        let commit = CommitRecord::from_row(&row)?;
+        let Some(fields) = read.as_left_by(&commit) else {
+            continue;
+        };
+        if commit.commit_time < opens {
+            past_the_edge = true;
+            continue;
+        }
+        oldest.get_or_insert_with(|| (commit.position, commit.commit_time.clone()));
+        if moves.len() == room {
+            let filled = moves.last().map(|one| HistoryCursor { after: one.position });
+            next = filled.or(asked.after);
+            break;
+        }
+        moves.push(HistoryMove {
+            position: commit.position,
+            action: commit.action,
+            time: commit.commit_time,
+            fields,
+        });
+    }
+    let reach = asked.after.is_none().then(|| match oldest {
+        Some((position, time)) => HistoryReach {
+            since: time,
+            oldest: Some(position),
+        },
+        None => HistoryReach {
+            since: opens,
+            oldest: None,
+        },
+    });
+    Ok(HistoryReply::Page {
+        moves,
+        decided: read.position(),
+        next,
+        reach,
+        end_of_window: past_the_edge.then_some(EndOfWindow),
+    })
+}
+
+/// What the caller of a page of this actor's record hears. Only a reply that says so is a page or absent, so no error
+/// is ever said as an empty page, and whatever else ended the call may be asked again.
 #[must_use]
 pub fn history_outcome(actor: &str, ended: CallEnded<'_>) -> HistoryOutcome {
-    let reflects = Reflects {
+    let reflects = |position| Reflects {
         actor: actor.to_string(),
-        position: None,
+        position,
+    };
+    let unavailable = |code| HistoryOutcome::Unavailable {
+        code,
+        reflects: reflects(None),
     };
     match ended {
-        CallEnded::Replied(_) => HistoryOutcome::Refused { reflects },
-        CallEnded::HandlerFailed => HistoryOutcome::Unavailable {
-            code: FailureCode::Store,
-            reflects,
+        CallEnded::Replied(reply) => match HistoryReply::from_bytes(reply) {
+            Ok(HistoryReply::Page {
+                moves,
+                decided,
+                next,
+                reach,
+                end_of_window,
+            }) => HistoryOutcome::Page(HistoryPage {
+                moves,
+                reflects: reflects(Some(decided)),
+                next,
+                reach,
+                end_of_window,
+            }),
+            Ok(HistoryReply::Absent { position }) => HistoryOutcome::Absent {
+                reflects: reflects(position),
+            },
+            Ok(HistoryReply::Refused) => HistoryOutcome::Refused {
+                reflects: reflects(None),
+            },
+            Ok(HistoryReply::Undecided) => unavailable(FailureCode::PolicyEngine),
+            Err(_) => unavailable(FailureCode::Runtime),
         },
-        CallEnded::NeverRan | CallEnded::MayHaveRun => HistoryOutcome::Unavailable {
-            code: FailureCode::Runtime,
-            reflects,
-        },
+        CallEnded::HandlerFailed => unavailable(FailureCode::Store),
+        CallEnded::NeverRan | CallEnded::MayHaveRun => unavailable(FailureCode::Runtime),
     }
 }
