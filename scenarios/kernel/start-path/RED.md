@@ -232,3 +232,56 @@ scenario=a_door_lists_its_own_actors_files_alone seed=0 commit=80db15dfca409b095
 Again with each neighbour made before the faults' stretches, at a commit that takes the fix out. The commit after next puts it back:
 
 scenario=a_door_lists_its_own_actors_files_alone seed=0 commit=334152254353594f7305beac7694e58c46ac2835 assertion=transition 110: a read on alone, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }, StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
+## Red of a door's listing having no request behind it (DST review R-7)
+
+`a_drawn_fault_reaches_a_doors_listing` ran on 4 seeds at the commit below through `ws-run`, on main's code with nothing taken out, and failed on an assertion on all 4: `Sim::call` reads the bucket's keys straight, so nothing asks the bucket for a listing, and no drawn fault can reach one.
+
+scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=7b3fd5eaefcacbdeeeb88b9908a718bcec623c4a assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=7b3fd5eaefcacbdeeeb88b9908a718bcec623c4a assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=7b3fd5eaefcacbdeeeb88b9908a718bcec623c4a assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=7b3fd5eaefcacbdeeeb88b9908a718bcec623c4a assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+
+The lines above can't count: `starting.rs` gained the caller's asking again after them, and the scenario was formatted. The same scenario ran again on the same 4 seeds at the commit below, through `ws-run`, on main's code with nothing taken out, and failed the same way.
+
+scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=4299ad596892080787d99ae18dbf2203f27ddb0b assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=4299ad596892080787d99ae18dbf2203f27ddb0b assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=4299ad596892080787d99ae18dbf2203f27ddb0b assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=4299ad596892080787d99ae18dbf2203f27ddb0b assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+
+Again beside main as it stood before this landed, since `starting.rs` moved under the lines above: at the commit below, on main's code with nothing taken out, on the same 4 seeds, the same way.
+
+scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=173a2e2e7a1f1aa4ce3032b575215273675ec25c assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=173a2e2e7a1f1aa4ce3032b575215273675ec25c assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=173a2e2e7a1f1aa4ce3032b575215273675ec25c assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=173a2e2e7a1f1aa4ce3032b575215273675ec25c assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+
+Main took `a_read_of_no_control_actor_claims_nothing` out of this folder's `mod.rs` after the lines above, so they stop counting. The commit below is main's tree with `Sim::call`'s listing back to reading the bucket's keys for one commit, and the scenario failed on the same 4 seeds the same way, through `ws-run`. The next commit puts the listing's request back.
+
+scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+
+## Red of a door that reads the cluster's clock and not its node's
+
+`a_door_judges_by_its_nodes_own_clock` ran on 4 seeds at the commit below through `ws-run`, on main's code with R-7 in and nothing taken out, and failed on an assertion on all 4. The door let through a first move that every node's clock had put past its deadline, and the actor it started refused the move on its node's clock, but only once it had been claimed and had written files: `Sim::call` reads `elapsed_ms`, while a real node's door reads `Node::now_ms`, as a handler in the simulator reads its own node's clock.
+
+scenario=a_door_judges_by_its_nodes_own_clock seed=0 commit=fb328320f4a7ffcb5df2a8fac6a0f4c4dc4cca8d assertion=transition 570: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=1 commit=fb328320f4a7ffcb5df2a8fac6a0f4c4dc4cca8d assertion=transition 563: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=2 commit=fb328320f4a7ffcb5df2a8fac6a0f4c4dc4cca8d assertion=transition 740: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=3 commit=fb328320f4a7ffcb5df2a8fac6a0f4c4dc4cca8d assertion=transition 562: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
+The lines above can't count: seed 0 still failed once the door read its node's clock, as its door had not yet read its app's pointer and sent the move on to the actor, which a real node's door does too. So the scenario now asks only once its door answers a read of nothing itself, and ran again at the commit below, with the door's clock as before for that one commit, and failed on all 4 seeds the same way.
+
+scenario=a_door_judges_by_its_nodes_own_clock seed=0 commit=167d6efeb3f06e5de51fe39da71cef9e01af6a92 assertion=transition 573: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=1 commit=167d6efeb3f06e5de51fe39da71cef9e01af6a92 assertion=transition 567: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=2 commit=167d6efeb3f06e5de51fe39da71cef9e01af6a92 assertion=transition 743: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=3 commit=167d6efeb3f06e5de51fe39da71cef9e01af6a92 assertion=transition 565: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
+Those can't count either: seed 0 still failed with the door on its node's clock, since that node's clock was behind the cluster's before the scenario skewed it, and it ended short of the deadline. The scenario now asks for a skew twice as far, which the harness holds to its bound. It ran again at the commit below, with the door's clock as before for that one commit, and failed on all 4 seeds the same way.
+
+scenario=a_door_judges_by_its_nodes_own_clock seed=0 commit=663fe99c17a129fd4b18178a04add9f4b708013b assertion=transition 566: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=1 commit=663fe99c17a129fd4b18178a04add9f4b708013b assertion=transition 566: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=2 commit=663fe99c17a129fd4b18178a04add9f4b708013b assertion=transition 742: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_door_judges_by_its_nodes_own_clock seed=3 commit=663fe99c17a129fd4b18178a04add9f4b708013b assertion=transition 564: a first move past its deadline on its node's clock on early-0, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true

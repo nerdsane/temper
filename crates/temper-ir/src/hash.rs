@@ -59,7 +59,7 @@ pub(crate) fn hex_of(bytes: &[u8]) -> String {
 }
 
 /// The bytes this lower-case hex is, and nothing for anything else.
-pub(crate) fn bytes_of_hex(text: &str) -> Option<Vec<u8>> {
+pub fn bytes_of_hex(text: &str) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut high = None;
     for letter in text.chars() {
