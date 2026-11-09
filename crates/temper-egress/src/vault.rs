@@ -18,7 +18,6 @@ use temper_kernel::outside::{Journaled, OutsideChange};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes, open};
 
 use crate::client::{Addresses, Bounds, Client, ClientError, Method, ParseRefused, Request, Target};
-use crate::door::written;
 use crate::secret::Secret;
 use crate::secret::inbound::presented;
 use crate::secret::vault::{send_sealed, unsealed};
@@ -51,7 +50,10 @@ pub enum VaultFailed {
 /// any node with the cluster's root key reads what any other sealed.
 pub struct Vault<W: KeyWrapper> {
     client: Client,
-    store: Target,
+    /// Where the store is, as the operator wrote it with no slash at its end, through the one parse.
+    store: String,
+    /// What every object's path starts with.
+    under: String,
     table: KeyTable<W>,
     /// The shell's randomness, for the keys and nonces it draws (section 0).
     draw: Mutex<Box<dyn FnMut() -> u64 + Send>>,
@@ -65,9 +67,12 @@ impl<W: KeyWrapper> Vault<W> {
         table: KeyTable<W>,
         draw: Box<dyn FnMut() -> u64 + Send>,
     ) -> Result<Self, ParseRefused> {
+        let store = store.trim_end_matches('/').to_owned();
+        let under = Target::parse(&store)?.path_and_query().trim_end_matches('/').to_owned();
         Ok(Self {
             client,
-            store: Target::parse(store)?,
+            store,
+            under,
             table,
             draw: Mutex::new(draw),
         })
@@ -76,7 +81,7 @@ impl<W: KeyWrapper> Vault<W> {
     /// The target on the store that holds this key's sealed value at this version, which is the position of the
     /// commit that sealed it.
     pub fn object_of(&self, key: &VaultKey, version: u64) -> String {
-        self.path_of(&format!("vault/{}/{version}", key.text()))
+        format!("{}/{}", self.under, vault_object(key, version))
     }
 
     /// Carries out what one commit changed outside every actor, in the key table or the vault, before its move is
@@ -102,7 +107,7 @@ impl<W: KeyWrapper> Vault<W> {
         let OutsideChange::KeyMade { key } = made.change() else {
             return Err(VaultFailed::NotWhatWasJournaled);
         };
-        if self.get(&self.path_of(&self.table.object_of(key))).await?.is_some() {
+        if self.get(&self.table.object_of(key)).await?.is_some() {
             return Ok(());
         }
         let plain = KeyMaterial::from_bytes(self.drawn_key());
@@ -127,7 +132,7 @@ impl<W: KeyWrapper> Vault<W> {
         };
         let version = sealed.position();
         let data_key = self.data_key(&key.data_key()).await?;
-        let target = self.target(&self.object_of(key, version))?;
+        let target = self.target(&vault_object(key, version))?;
         let request = Request {
             method: Method::Put,
             target: &target,
@@ -144,7 +149,7 @@ impl<W: KeyWrapper> Vault<W> {
     /// The value sealed under exactly this key at this version, with no fallback to any other (S-DOOR-03), under its
     /// handle, which is the key's name.
     pub async fn read(&self, key: &VaultKey, version: u64) -> Result<Secret, VaultFailed> {
-        let Some(object) = self.get(&self.object_of(key, version)).await? else {
+        let Some(object) = self.get(&vault_object(key, version)).await? else {
             return Err(VaultFailed::NoSuchValue);
         };
         let data_key = self.data_key(&key.data_key()).await?;
@@ -158,25 +163,19 @@ impl<W: KeyWrapper> Vault<W> {
     /// The key this id names, as what the store holds of it opens under this cluster's wrapper. A key that is gone
     /// opens nothing.
     async fn data_key(&self, key: &KeyId) -> Result<KeyMaterial, VaultFailed> {
-        let object = self.get(&self.path_of(&self.table.object_of(key))).await?;
+        let object = self.get(&self.table.object_of(key)).await?;
         let object = object.ok_or(VaultFailed::DoesNotOpen)?;
         self.table.open(key, &object).map_err(from_table)
     }
 
-    /// This object's path on the store, under the store's own.
-    fn path_of(&self, object: &str) -> String {
-        format!("{}/{object}", self.store.path_and_query().trim_end_matches('/'))
+    /// This object on the store, through the one parse.
+    fn target(&self, object: &str) -> Result<Target, VaultFailed> {
+        Target::parse(&format!("{}/{object}", self.store)).map_err(|_| misread("the name of an object on a store"))
     }
 
-    /// This path on the store, through the one parse.
-    fn target(&self, path: &str) -> Result<Target, VaultFailed> {
-        let whole = written(self.store.scheme(), self.store.host(), self.store.port(), path);
-        Target::parse(&whole).map_err(|_| misread("the name of an object on a store"))
-    }
-
-    /// What the store holds at this path, if anything.
-    async fn get(&self, path: &str) -> Result<Option<Vec<u8>>, VaultFailed> {
-        let target = self.target(path)?;
+    /// What the store holds under this name, if anything.
+    async fn get(&self, object: &str) -> Result<Option<Vec<u8>>, VaultFailed> {
+        let target = self.target(object)?;
         let reply = self.send(Method::Get, &target, &[], &[]).await?;
         if reply.status == NOT_FOUND {
             return Ok(None);
@@ -191,7 +190,7 @@ impl<W: KeyWrapper> Vault<W> {
             ObjectStep::Write { object, bytes } => (Method::Put, object, bytes.as_slice()),
             ObjectStep::Delete { object } => (Method::Delete, object, [].as_slice()),
         };
-        let target = self.target(&self.path_of(object))?;
+        let target = self.target(object)?;
         let reply = self.send(method, &target, headers, body).await?;
         match reply.status {
             NOT_FOUND if method == Method::Delete => Ok(()),
@@ -241,6 +240,11 @@ impl<W: KeyWrapper> Vault<W> {
         self.drawn_into(&mut bytes);
         Nonce(bytes)
     }
+}
+
+/// The name this key's sealed value has on the store at this version.
+fn vault_object(key: &VaultKey, version: u64) -> String {
+    format!("vault/{}/{version}", key.text())
 }
 
 /// What a value is sealed to: its tenant, app, scope and name, which are its key's text, and its version, so a value

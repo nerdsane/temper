@@ -346,7 +346,7 @@ fn against(from: &str, location: &str) -> String {
     format!("{directory}{location}")
 }
 
-pub(crate) fn written(scheme: Scheme, host: &str, port: u16, path_and_query: &str) -> String {
+fn written(scheme: Scheme, host: &str, port: u16, path_and_query: &str) -> String {
     let scheme = scheme_word(scheme);
     if host.contains(':') {
         format!("{scheme}://[{host}]:{port}{path_and_query}")

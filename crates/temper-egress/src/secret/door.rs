@@ -76,13 +76,13 @@ fn attached<'a>(request: &Request<'_>, place: &'a KeyPlace, plain: &str) -> Resu
             body: None,
         }),
         KeyPlace::BasicPasswordOf { user, .. } => {
-            let mut token = base64(format!("{user}:{plain}").as_bytes(), BASE64);
-            while token.len() % 4 != 0 {
-                token.push(b'=');
+            let mut pair = base64(format!("{user}:{plain}").as_bytes(), BASE64);
+            while pair.len() % 4 != 0 {
+                pair.push(b'=');
             }
-            let token = String::from_utf8_lossy(&token);
+            let pair = String::from_utf8_lossy(&pair);
             Ok(Attached {
-                headers: vec![("authorization", format!("Basic {token}"))],
+                headers: vec![("authorization", format!("Basic {pair}"))],
                 overrides: vec!["authorization"],
                 body: None,
             })

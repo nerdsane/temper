@@ -1116,6 +1116,7 @@ impl Api {
         let numbered = platform_key(&[key.as_bytes(), request.path.as_bytes(), keyed_body]);
         Some(match route {
             Route::WriteVaultKey { app, handle } => {
+                (!body.is_empty()).then_some(())?;
                 let expected = one_header(request, VAULT_EXPECTED_HEADER).ok()??.parse().ok()?;
                 let user = one_header(request, VAULT_USER_HEADER).ok()?;
                 let user = match user {
