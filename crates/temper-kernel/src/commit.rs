@@ -1475,7 +1475,7 @@ impl LogSoFar {
     /// is said from the rows before it.
     fn read(app: &App, txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut log = Self::default();
-        for (_, row) in txn.list(crate::log::LOG_PREFIX, b"", 2)? {
+        for (_, row) in commit_rows(txn)? {
             let commit = CommitRecord::from_row(&row)?;
             log.next_position = commit
                 .position
@@ -2664,7 +2664,24 @@ impl MoveMachine {
         stored.module_journal = calls_ended;
         stored.fired = fired.cloned();
         stored.caused_by = caused_by;
-        match self.decide(request, cause, &stored.commit_time, &log) {
+        let at_the_tip = if fired.is_none() && cause == Cause::Request {
+            let mut one_row_back = ActorRecords::default();
+            let rows = commit_rows(txn)?;
+            for (_, row) in rows.iter().take(rows.len().saturating_sub(1)) {
+                for written in &CommitRecord::from_row(row)?.written {
+                    let fields = under_this_bundle(self.table.app(), written);
+                    one_row_back = one_row_back.with_stored(&written.record, &written.id, fields);
+                }
+            }
+            Some(core::mem::replace(&mut log.records, one_row_back))
+        } else {
+            None
+        };
+        let decided = self.decide(request, cause, &stored.commit_time, &log);
+        if let Some(records) = at_the_tip {
+            log.records = records;
+        }
+        match decided {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => {
                 let told = decided_on.filter(|_| self.may_hear_how_far(&reason, request, &stored.commit_time, &log));
