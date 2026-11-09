@@ -104,7 +104,6 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | `destination_naming_own_api` | A deploy refuses a destination naming this API (S-DOOR-07) | the deploy move | deploy-one-node | yes |
 | `CommitRecord::caused_by`, `CommitCause::of_move` | A log row's cause. Only scenarios read it: a page of history holds no cause | none yet | none names it | no |
 | `offered_moves` | Which moves a record offers | the list and read answers | lists-and-offered-moves | no |
-| `Limit::resource`, `Limit::reason` | A limit's own words. Only checks read them | a typed refusal that names its limit | typed-refusals | no |
 | A policy refusal over HTTP | `temper_api`'s `of_move` writes who would pass, a forbid's name and a decision's body, and answers `not_allowed` to a caller the policy stops. A node's machine has no policy door yet, so no route says any of those, and only the machine's own scenarios read them | a door on what a node serves | authorized-door | yes |
 | What a refusal says beyond a move and a read | A refused page of history, and a refusal by `ControlRefusal`, `PlatformRefusal` or `CallerRefusal`, has a typed code and none of these fields | those replies | none names it | no |
 | The approval that names a pending decision by its id | No move answers one, so every decision filed waits for good, and an ask only ever finds it. S-POLICY-05 says who may answer, and it reads owner grants the control actor's log doesn't hold yet | the approval move | approvals | no |
