@@ -25,8 +25,7 @@ dir=checks/vacuity-and-seeds
 target="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/85-vacuity-and-seeds}"
 built="$target/vacuity-and-seeds"
 mkdir -p "$built" || exit 2
-CARGO_TARGET_DIR="$target" cargo build -q --locked -p temper-admission -p temper-check -p temper-ir || exit 2
-CARGO_TARGET_DIR="$target" cargo build -q --locked -p temper-sim --bin temper-seeds || exit 2
+CARGO_TARGET_DIR="$target" cargo build -q --locked -p temper-admission -p temper-check -p temper-ir -p temper-sim || exit 2
 if [ ! -x "$built/fill" ] || [ "$target/debug/libtemper_check.rlib" -nt "$built/fill" ] || [ checks/authoring-pilot/fill.rs -nt "$built/fill" ]; then
     rustc --edition 2024 -o "$built/fill" -L "dependency=$target/debug/deps" \
         --extern "temper_check=$target/debug/libtemper_check.rlib" \
