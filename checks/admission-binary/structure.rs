@@ -64,6 +64,9 @@ const LIBRARY_READS_IN: &str = "tool_lock::compare";
 /// the search path finds or a path from elsewhere, is a tool nothing compared, and a verdict would rest on it.
 const RUNS_A_PROGRAM: &str = "temper_io::run_with_input";
 const THE_LOCK: &str = "tool_lock::LOCK";
+/// What else runs a program, which admission's code may not name: of this, a program takes only its exit code.
+const STD_PROCESS: &str = "std::process";
+const EXIT_CODE: &str = "std::process::ExitCode";
 /// How a solver is told to stop by the clock, in lower case: cvc5's `--tlimit` and `--tlimit-per`, as flags or
 /// options; z3's `-T:`, `-t:`, `timeout=` and `(set-option :timeout`; and its `try-for` tactic. A verdict
 /// that rests on one of these depends on the machine's speed and load.
@@ -335,7 +338,11 @@ fn reads_elsewhere(who: &str, dump: &Dump, only_in: &str) -> Vec<String> {
 
 /// What in this code runs a program that is no tool of the lock. `locked` is the lock's literals, as printed.
 fn tools_outside_the_lock(who: &str, dump: &Dump, locked: &BTreeSet<String>) -> Vec<String> {
-    let mut broken = Vec::new();
+    let is_within = |name: &str, path: &str| name == path || name.strip_prefix(path).is_some_and(|rest| rest.starts_with("::"));
+    let other_ways = dump.all_names().filter(|name| is_within(name, STD_PROCESS) && !is_within(name, EXIT_CODE));
+    let mut broken: Vec<String> = other_ways
+        .map(|name| format!("{who} names {name}, a way to run a program that nothing holds to the lock"))
+        .collect();
     for (owner, programs) in &dump.tool_runs {
         for program in programs {
             match program {
