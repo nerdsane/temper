@@ -455,6 +455,22 @@ This record starts from what was written down by 9 November, so some details are
 
 # Part 2: bugs in the DST harness itself
 
+## 76. A scenario of the API's routes fills no `{handle}`, so it has failed since the vault's route was listed
+
+- **Scenario:** `an_app_is_described_from_what_it_serves` seeds 0 and 1, at c1a212c1, 4ead8576 and 2b2acc31, with `POST /apps/{app}/vault/{handle} is on the list and undeclared: 404 {"code":"undeclared_route","names":"POST /apps/1/vault/{handle}"}`.
+- **Found at:** 22328ea6, which lists `POST /apps/{app}/vault/{handle}` in `KERNEL_ROUTES`, read from the code; seen failing at the three commits above.
+- **Wrong:** the scenario asks each listed route with its placeholders filled, and fills `{tenant}`, `{app}`, `{proposal}`, `{owner}` and `{readable}`, not `{handle}`. So it asks for a vault key named `{handle}`, which `Name::parse` in `post_route` refuses, and reads the route as undeclared though it is declared. The route is not wrong. Whether this scenario fails in the gate's dst part was not looked up.
+- **Where:** the scenario, `scenarios/read/api-and-install/an_app_is_described_from_what_it_serves.rs`, which only its writer may edit.
+- **Fixed:** open.
+
+## 77. A scenario wrote a number with a leading zero and expected it taken
+
+- **Scenario:** `a_read_gives_what_a_move_takes` seeds 0 to 2, at c1a212c1, before it reached main: `a write again, once the faults are over should have gone through, and got 400 ... WrongType`.
+- **Found at:** c1a212c1, its first run past its first assertion.
+- **Wrong:** under faults it wrote `0` and then thirty digits as its first record's kept `total`. No number is written that way, and `Int::from_decimal` rightly refuses it, so the scenario's own expectation was wrong.
+- **Where:** the scenario.
+- **Fixed:** 599358fd, before it reached main: each record's digits start at 1, and its red was taken again, at 599358fd and then at d45e66b8.
+
 ## 73. The simulator's node asks its grants again only on a clock, where a real node asks on each control commit
 
 - **Scenario:** `a_role_given_lets_its_first_move_through` seeds 0 to 4, red on main: "Zoe holds the filer role, and her File on filed-814 at the door was told Refused { reason: PolicyRefused }" at b5e932b4. The trace has moved since its red at a8f6680d, since the door now reads the node's own life (`Cluster::given_of`).
