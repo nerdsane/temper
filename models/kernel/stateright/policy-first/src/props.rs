@@ -99,7 +99,8 @@ fn who_may_move_hears_why(m: &PolicyFirst, s: &State) -> bool {
     let at = s.log.len() as u8;
     requests().iter().filter(|r| r.key.is_some() && policy_says(s, r) == Some(true) && input_is_good(r) && repeats(s, r).is_none()).all(|r| {
         let used = s.log.iter().any(|row| Some(row.key) == r.key);
-        let pinned_stale = r.if_match.is_some_and(|pinned| pinned != at.wrapping_sub(1));
+        // Its record's last commit is past the pin: a record no commit wrote has moved past nothing (S-READ-03).
+        let pinned_stale = r.if_match.is_some_and(|pinned| at.checked_sub(1).is_some_and(|last| last > pinned));
         let wanted = if used {
             Answer::KeyConflict { at }
         } else if pinned_stale {
@@ -179,6 +180,13 @@ pub fn all() -> Vec<Property<PolicyFirst>> {
         Property::sometimes("a_member_hears_the_key_is_taken", |m: &PolicyFirst, s: &State| {
             s.log.iter().any(|row| row.key == 2 && row.act != Act::Close)
                 && matches!(m.door(s, &request(Caller::Member, Act::Close, Input::Plain)), Answer::KeyConflict { .. })
+        }),
+        Property::sometimes("a_member_is_told_its_pin_is_stale", |m: &PolicyFirst, s: &State| {
+            !s.log.iter().any(|row| row.key == 3)
+                && matches!(
+                    m.door(s, &Request { caller: Caller::Member, act: Act::Close, input: Input::Plain, key: Some(3), if_match: Some(0) }),
+                    Answer::IfMatch { .. }
+                )
         }),
         Property::sometimes("a_repeat_is_answered_after_its_callers_grant_went", |m: &PolicyFirst, s: &State| {
             !s.member_holds

@@ -16,6 +16,7 @@ mod determinism;
 mod dst;
 mod gate;
 mod json;
+mod kept;
 mod ledger;
 mod plant;
 mod push;
@@ -516,11 +517,22 @@ fn run_part(tree: &Path, stop_at_red: bool, part: &Part) -> Result<Vec<CheckRun>
     Ok(runs)
 }
 
-/// The build comes first, alone, since the rest build on what it leaves. From 60 up each wants every core
-/// there is. Those between take a few cores each, for a compile or a read of what one dumps, so they share.
+/// The build comes first, alone, since the rest build on what it leaves. The coverage, the plants and the trace
+/// canaries, 61 to 71, each want every core there is, and build the tree anew besides. The others take a core or a
+/// few each, for a compile, a read of what one dumps, a model on four threads or one simulated measurement, so they
+/// share: none measures wall-clock time, and each search's limit is many times what it takes. The checks from 72 up
+/// ran one at a time on 16 cores in 2,702 s at 1f1a329f, mostly on one core each. The simulator, 60, shares too: it
+/// runs a copy of the program the build left, one seed a process, and a seed's trace is of simulated time alone.
 fn runs_beside_others(script: &Path) -> bool {
     let name = script.file_name().unwrap_or_default().to_string_lossy();
-    *name >= *"20" && *name < *"60"
+    (*name >= *"20" && *name < *"61") || *name >= *"72"
+}
+
+/// The simulator takes every core it is given for as long as the others together, so it starts first, on a worker of
+/// its own, and the others share what is left: 797 s of seeds at 6f208e2f7 on 16 cores, and 50 checks in 350 s.
+fn starts_first(script: &Path) -> bool {
+    let name = script.file_name().unwrap_or_default().to_string_lossy();
+    *name >= *"60" && *name < *"61"
 }
 
 /// Runs these checks, side by side if there are many, and returns them in this order. The tree is hashed
@@ -535,7 +547,13 @@ fn run_batch(
     stop_at_red: bool,
 ) -> Result<Vec<CheckRun>> {
     let cores = thread::available_parallelism().map_or(1, |n| n.get());
-    let workers = (cores / 3).clamp(1, batch.len());
+    let first = batch.iter().filter(|script| starts_first(script)).count();
+    let workers = (cores / 3 + first).clamp(1, batch.len());
+    // Where each worker takes its next check from: those that start first, then the rest in their order.
+    let order: Vec<usize> = (0..batch.len())
+        .filter(|&at| starts_first(&batch[at]))
+        .chain((0..batch.len()).filter(|&at| !starts_first(&batch[at])))
+        .collect();
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let done = Mutex::new(Vec::new());
@@ -543,11 +561,13 @@ fn run_batch(
         for _ in 0..workers {
             scope.spawn(|| {
                 loop {
-                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&at) = order.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                        return;
+                    };
                     let Some(script) = batch.get(at).filter(|_| !stop.load(Ordering::Relaxed)) else {
                         return;
                     };
-                    let run = run_one_check(tree, script, boxed, workers == 1);
+                    let run = run_one_check(tree, script, boxed, workers == 1, commit);
                     stop.fetch_or(
                         run.as_ref().map_or(true, |run| !run.ok && stop_at_red),
                         Ordering::Relaxed,
@@ -593,8 +613,24 @@ fn passed_at(state: &Path, commit: &str) -> Vec<String> {
     text.lines().map(str::to_string).collect()
 }
 
+/// What a check's last lines don't have to be: the lines `dst` says a seed failed by, each with its scenario, its seed
+/// and why, which a run of many passing seeds after it would otherwise push out of a gate's log.
+const A_SEED_FAILED: [&str; 3] = [" FAILED: ", " CRASHED, which is not red: ", " NOT DETERMINISTIC: "];
+/// How many of a failed check's last lines a log keeps.
+const LAST_LINES: usize = 40;
+
+/// What a failed check says in a log: each line above its last ones that says a seed failed, and then its last ones.
+fn what_a_failure_keeps(lines: &[&str]) -> String {
+    let last = lines.len().saturating_sub(LAST_LINES);
+    let (above, kept) = lines.split_at(last);
+    let failed = above
+        .iter()
+        .filter(|line| A_SEED_FAILED.iter().any(|said| line.contains(said)));
+    failed.chain(kept).copied().collect::<Vec<_>>().join("\n")
+}
+
 /// One check, in a scope of its own if `boxed`. Alone it says its name as it starts, and side by side, as it ends.
-fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool) -> Result<CheckRun> {
+fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool, commit: Option<&str>) -> Result<CheckRun> {
     let file_name = script.file_name().unwrap_or_default().to_string_lossy().to_string();
     // A name is a word in the results, so anything else in it could write a result of its own.
     let name: String = file_name
@@ -616,6 +652,24 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool) -> Result
     if !is_executable(script) {
         return Ok(refused("it is not executable, so it cannot run"));
     }
+    // A check that passed on inputs the same as these, byte for byte, gives that answer: decision 116.
+    let kept = commit.and_then(|commit| kept::lookup(tree, commit, &name, script));
+    if let Some(kept::Kept {
+        passed_at: Some(at), ..
+    }) = &kept
+    {
+        let said = format!(
+            "kept: it passed at {} on inputs the same as these",
+            &at[..at.len().min(12)]
+        );
+        println!("  {name} ... ok (0.0s, {said})");
+        return Ok(CheckRun {
+            name,
+            ok: true,
+            secs: 0.0,
+            said,
+        });
+    }
     if alone {
         print!("  {name} ... ");
         io::stdout().flush().ok();
@@ -630,10 +684,16 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool) -> Result
         String::from_utf8_lossy(&out.stderr)
     );
     let lines: Vec<&str> = text.lines().collect();
-    let tail = lines[lines.len().saturating_sub(40)..].join("\n");
     let mut shown = format!("{} ({secs:.1}s)", if ok { "ok" } else { "FAIL" });
     if !ok {
-        shown = format!("{shown}\n{tail}");
+        shown = format!("{shown}\n{}", what_a_failure_keeps(&lines));
+        if let Some(file) = keep_whole_output(tree, &name, &text) {
+            shown = format!(
+                "{shown}\n  (its whole output, {} lines: {})",
+                lines.len(),
+                file.display()
+            );
+        }
     } else {
         // A check that passes says nothing here, but for what it left another machine to judge.
         for line in lines.iter().filter(|line| line.starts_with("judged elsewhere: ")) {
@@ -645,12 +705,45 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool) -> Result
     } else {
         println!("  {name} ... {shown}");
     }
+    if let (true, Some(kept), Some(commit)) = (ok, &kept, commit) {
+        kept.record(commit);
+    }
     Ok(CheckRun {
         name,
         ok,
         secs,
         said: text,
     })
+}
+
+/// A failing check's whole output, in a file of its own: the log keeps its last 40 lines, and a count read from those is
+/// wrong. In `TEMPER_V2_OUTPUTS` if that names a directory, which the gate's loops set beside each run's log, and else
+/// under `outputs/<commit>` in the state directory, where only the newest 30 commits' stay.
+fn keep_whole_output(tree: &Path, name: &str, text: &str) -> Option<PathBuf> {
+    let dir = match env::var_os("TEMPER_V2_OUTPUTS") {
+        Some(dir) => PathBuf::from(dir),
+        None => {
+            let outputs = state_dir(tree).ok()?.join("outputs");
+            let commit = git(tree, &["rev-parse", "--short=12", "HEAD"]).ok()?;
+            let mut kept: Vec<(SystemTime, PathBuf)> = fs::read_dir(&outputs)
+                .map(|dir| {
+                    dir.filter_map(|entry| entry.ok())
+                        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+                        .collect()
+                })
+                .unwrap_or_default();
+            kept.sort();
+            let old = kept.len().saturating_sub(30);
+            for (_, path) in kept.into_iter().take(old) {
+                fs::remove_dir_all(path).ok();
+            }
+            outputs.join(commit)
+        }
+    };
+    fs::create_dir_all(&dir).ok()?;
+    let file = dir.join(format!("{name}.out"));
+    fs::write(&file, text).ok()?;
+    Some(file)
 }
 
 // ---- results ----
