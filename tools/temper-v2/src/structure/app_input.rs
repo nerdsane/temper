@@ -16,18 +16,21 @@
 //! package in the manifest turns them off, so it and the simulator's agree.
 //!
 //! A failure dropped on its way back from the store is read from the MIR too, whatever it was written as:
-//! `.ok()`, `drop(..)`, `let _unused = ..` or `.unwrap_or_default()`. What counts is that it was never read,
-//! or was read by a call that puts a value in its place. Any other failure is clippy's, as above.
+//! `.ok()`, `.is_err()`, `drop(..)`, `let _unused = ..`, `.unwrap_or_default()`, `if let Ok(v) = txn.get(k)` or
+//! `Err(_) => {}`. What counts is that its `Err` was never read, or was read by a call that puts a value in its
+//! place. A match that asks only which side it holds reads nothing, whatever its arms then do, and this can't
+//! tell an arm that acts from one that doesn't, so `Err(_) => return Err(Fixed)` goes too: `Err(why) =>` hands
+//! on why. It comes from the store's transaction or a function that returns what that returned, of this crate
+//! or of a crate this one stands on, a method of a trait on a type parameter included. A failure read and then
+//! thrown away by a call of ours is for a reader to see. Any other failure is clippy's, as above.
 //!
 //! What this can't see: a call through a function pointer kept in data, recursion through another
 //! crate, recursion in code the compiler writes, such as `drop` and derived traits, or through a blanket
 //! impl of `core` past the ones read here, such as `to_owned` to `Clone`, `<` to `partial_cmp` or the `From`
-//! that `?` calls, a depth kept in a struct's field and read back through another function, a store failure
-//! handed back by a function of another crate, a store failure a match looks at and then ignores, as
-//! `if let Ok(v) = txn.get(k)` does with no `else`, and a panic inside a call to `std` that has no checked
-//! form, such as `Vec::remove`, `Vec::resize`, `str::repeat` or `chunks(0)`. C-03's simulator run with bad
-//! bundles, corrupt rows and deep inputs is what catches those. That run needs a kernel that reads them, so
-//! `promises/held.txt` holds C-03 until it lands.
+//! that `?` calls, a depth kept in a struct's field and read back through another function, and a panic inside
+//! a call to `std` that has no checked form, such as `Vec::remove`, `Vec::resize`, `str::repeat` or `chunks(0)`.
+//! C-03's simulator run with bad bundles, corrupt rows and deep inputs is what catches those. That run needs a
+//! kernel that reads them, so `promises/held.txt` holds C-03 until it lands.
 //!
 //! What this can't see of text on its way to the store, which no run catches either, since a key two records
 //! share crashes nothing, so it is for a reader to see: bytes made from text, kept in a struct's field and read
@@ -138,9 +141,12 @@ const STORE_TRAIT: &str = "Txn";
 const RUNTIME_STORE_TYPES: [&str; 2] = ["Ctx", "Txn"];
 const STORE_DOORS: [&str; 7] = ["get", "put", "delete", "list", "list_page", "set_timer", "cancel_timer"];
 const JOURNAL_DOOR: [&str; 2] = ["JournalWriter", "at"];
-/// What `Result` does to put a value in a failure's place, so that no one hears of it.
-const DROPS_A_FAILURE: [&str; 10] = [
+/// What `Result` does to put a value in a failure's place, so that no one hears of it. Which side it holds says
+/// nothing of what failed.
+const DROPS_A_FAILURE: [&str; 12] = [
+    "is_err",
     "is_err_and",
+    "is_ok",
     "is_ok_and",
     "iter",
     "map_or",
@@ -152,15 +158,13 @@ const DROPS_A_FAILURE: [&str; 10] = [
     "unwrap_or_else",
 ];
 /// What `Result` does that leaves the failure in what it returns.
-const KEEPS_A_FAILURE: [&str; 11] = [
+const KEEPS_A_FAILURE: [&str; 9] = [
     "and_then",
     "as_mut",
     "as_ref",
     "err",
     "inspect",
     "inspect_err",
-    "is_err",
-    "is_ok",
     "map",
     "map_err",
     "or_else",
@@ -286,6 +290,7 @@ fn check() -> Result<Vec<String>> {
         let functions = read_functions(root, &text)?;
         functions_read += functions.len();
         let mut found = judge_functions(&functions);
+        found.extend(dropped_store_failures(&name, &functions, &mut crossing.store_failures));
         found.extend(text_to_the_store(&name, &functions, &mut crossing));
         broken.extend(found.into_iter().map(|line| format!("{name}: {line}")));
     }
@@ -1480,7 +1485,6 @@ fn judge_functions(functions: &[Function]) -> Vec<String> {
         found.extend(depth_handed_on(functions, &edges, index));
     }
     found.extend(policy_text_parsed(functions));
-    found.extend(dropped_store_failures(functions));
     found
 }
 
@@ -1635,14 +1639,20 @@ fn door_called<'a>(functions: &[Function], statement: &'a Statement) -> Option<&
 }
 
 /// A failure of the store that nobody hears of. It comes from a call to the store's transaction, or to a
-/// function here that returns what such a call returned.
-fn dropped_store_failures(functions: &[Function]) -> Vec<String> {
+/// function, here or in a crate this one stands on, that returns what such a call returned. What this crate's
+/// functions return goes on to the crates built on it.
+fn dropped_store_failures(name: &str, functions: &[Function], below: &mut Vec<Exported>) -> Vec<String> {
     let is_result = |body: &Body, local: usize| {
         body.types.get(&local).is_some_and(|kind| last_segment(kind) == "Result")
     };
+    let from_below = |call: &Callee| {
+        let handed = handed_on(call);
+        let mut calls = std::iter::once(call).chain(&handed);
+        calls.any(|call| below.iter().any(|exported| exported.is_called_by(call) || exported.may_be_called_by(call)))
+    };
     let fails = |body: &Body, statement: &Statement, returns_failure: &[bool]| {
         let from_here = statement.call.as_ref().is_some_and(|call| {
-            targets(functions, call).into_iter().any(|target| returns_failure[target])
+            from_below(call) || targets(functions, call).into_iter().any(|target| returns_failure[target])
         });
         is_result(body, statement.target) && (from_here || store_method(functions, statement).is_some())
     };
@@ -1669,19 +1679,41 @@ fn dropped_store_failures(functions: &[Function]) -> Vec<String> {
             for statement in body.statements.iter().filter(|s| fails(body, s, &returns_failure)) {
                 if let Some(how) = how_it_is_dropped(body, statement.target) {
                     found.insert(format!(
-                        "{} drops a store failure {how}: hand it on, or match it and act on it",
+                        "{} drops a store failure {how}: hand it on, or match it and read what it says",
                         function.name
                     ));
                 }
             }
         }
     }
+    let krate = name.replace('-', "_");
+    let exported: Vec<Exported> = functions
+        .iter()
+        .zip(&returns_failure)
+        .filter(|(_, returns)| **returns)
+        .map(|(function, _)| Exported {
+            krate: krate.clone(),
+            path: function.identity.path.clone(),
+            implements: function.identity.implements.clone(),
+            ..Exported::default()
+        })
+        .collect();
+    below.extend(exported);
     found.into_iter().collect()
+}
+
+/// The variant of this local a place in this value reads, as `((_3 as Err).0: E)` and `(((*_7) as Err).0: E)` do.
+fn variant_read(value: &str, local: usize) -> Option<&str> {
+    [format!("(_{local} as "), format!("((*_{local}) as ")].iter().find_map(|opens| {
+        let at = value.find(opens.as_str())? + opens.len();
+        value[at..].split(')').next()
+    })
 }
 
 /// How the failure in this local goes unheard: it goes to a call that puts a value in its place or throws
 /// it away, or nothing ever reads it. Whatever else reads it is someone hearing of it. A `Result` of its
-/// own methods that keeps the failure is followed, as is a plain move or borrow.
+/// own methods that keeps the failure is followed, as is a plain move or borrow, and the `Err` taken out of it.
+/// Which side it holds and what its working side holds say nothing of the failure.
 fn how_it_is_dropped(body: &Body, start: usize) -> Option<String> {
     let mut held = BTreeSet::from([start]);
     let mut pending = vec![start];
@@ -1711,10 +1743,14 @@ fn how_it_is_dropped(body: &Body, start: usize) -> Option<String> {
                 Some(Callee::Through { .. }) => false,
                 None => {
                     let value = statement.value.trim_end_matches(';');
+                    let variant = variant_read(value, local);
+                    if value.starts_with("discriminant(") || variant == Some("Ok") {
+                        continue;
+                    }
                     let place = ["move ", "copy ", "&mut ", "&"]
                         .iter()
                         .find_map(|form| value.strip_prefix(form));
-                    place.is_some_and(|place| local_number(place).is_some())
+                    place.is_some_and(|place| local_number(place).is_some() || variant.is_some())
                 }
             };
             if !follows {
@@ -1727,14 +1763,17 @@ fn how_it_is_dropped(body: &Body, start: usize) -> Option<String> {
     (!heard && !held.contains(&0)).then(|| "by never reading it".to_string())
 }
 
-/// What a crate's functions do with text, for the calls into them from the crates built on it.
+/// What a crate's functions do with text and the store's failures, for the calls into them from the crates
+/// built on it.
 #[derive(Default)]
 struct Crossing {
     key: Vec<Exported>,
     value: Vec<Exported>,
+    store_failures: Vec<Exported>,
 }
 
 /// One function of a crate already read: which of its parameters reach a door, and what text it lets out.
+#[derive(Default)]
 struct Exported {
     krate: String,
     path: Vec<String>,
@@ -1784,6 +1823,24 @@ impl Exported {
                 self.path.last() == Some(method) && (is_impl || is_default)
             }
         }
+    }
+
+    /// Can this call, through a trait on a type parameter or a type its crate didn't name, reach this impl?
+    /// On a type that holds nothing of ours it can't, as in `named_targets`.
+    fn may_be_called_by(&self, call: &Callee) -> bool {
+        let Callee::Through {
+            type_text,
+            trait_name,
+            method,
+            ..
+        } = call
+        else {
+            return false;
+        };
+        let of_this_trait = self.implements.as_ref().is_some_and(|(name, _)| name == trait_name);
+        of_this_trait
+            && self.path.last() == Some(method)
+            && !type_words(type_text).all(|word| OUTSIDE_TYPES.contains(&word))
     }
 }
 

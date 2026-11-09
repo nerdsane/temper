@@ -195,14 +195,14 @@ impl EgressDoor {
                 Ok(reply) => reply,
                 Err(error) => return ended_by(hop, error),
             };
-            let Some(location) = location_to_follow(&reply) else {
+            let Some((redirect, location)) = location_to_follow(&reply) else {
                 return Outcome::Answered(reply);
             };
             hop = hop.saturating_add(1);
             if REDIRECTS_A_CALL_FOLLOWS.within(Count(u64::from(hop))).is_err() {
                 return refused(hop, RefusedFor::TooManyRedirects);
             }
-            (method, body) = after_redirect(reply.status, method, body);
+            (method, body) = after_redirect(redirect, method, body);
             target = match next_target(&target, location) {
                 Ok(next) => next,
                 Err(parse) => return refused(hop, RefusedFor::NoParse(parse)),
@@ -389,24 +389,36 @@ fn without_host<'a>(headers: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
     kept.copied().collect()
 }
 
-/// A redirect's `Location`, if this reply is one to follow.
-fn location_to_follow(reply: &Reply) -> Option<&str> {
-    match reply.status {
-        301 | 302 | 303 | 307 | 308 => {
-            let location = reply.headers.iter().find(|(name, _)| name == "location");
-            location.map(|(_, value)| value.as_str())
-        }
-        _ => None,
-    }
+/// What a redirect's status asks of the next hop.
+#[derive(Clone, Copy)]
+enum Redirect {
+    /// 301 and 302, which read as a 303 after a POST.
+    Moved,
+    /// 303: the answer is elsewhere.
+    SeeOther,
+    /// 307 and 308: the same again, there.
+    SameAgain,
+}
+
+/// A redirect and its `Location`, if this reply is one to follow.
+fn location_to_follow(reply: &Reply) -> Option<(Redirect, &str)> {
+    let redirect = match reply.status {
+        301 | 302 => Redirect::Moved,
+        303 => Redirect::SeeOther,
+        307 | 308 => Redirect::SameAgain,
+        _ => return None,
+    };
+    let location = reply.headers.iter().find(|(name, _)| name == "location")?;
+    Some((redirect, location.1.as_str()))
 }
 
 /// What the next hop asks. A 303 asks for the answer elsewhere, and a 301 or a 302 reads that way after a POST,
 /// so those go on as a GET with no body.
-fn after_redirect(status: u16, method: Method, body: &[u8]) -> (Method, &[u8]) {
-    let becomes_get = match status {
-        303 => method != Method::Head,
-        301 | 302 => method == Method::Post,
-        _ => false,
+fn after_redirect(redirect: Redirect, method: Method, body: &[u8]) -> (Method, &[u8]) {
+    let becomes_get = match redirect {
+        Redirect::SeeOther => method != Method::Head,
+        Redirect::Moved => method == Method::Post,
+        Redirect::SameAgain => false,
     };
     if becomes_get {
         (Method::Get, &[])

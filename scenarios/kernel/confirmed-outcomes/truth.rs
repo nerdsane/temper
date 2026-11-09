@@ -11,7 +11,7 @@ use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{ReadOutcome, ReadRequest, Receipt, Reflects, WriteOutcome};
 use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 
-use super::shipping::{Shipping, name_of};
+use super::shipping::{Shipping, name_of, start_on_the_first_bundle};
 use crate::Ending;
 use crate::workload::folded;
 
@@ -177,6 +177,9 @@ impl Scenario for Caller {
     }
 }
 
+/// What a script does to a run.
+pub type Script<S> = fn(&mut Run<S>) -> Result<(), Failure>;
+
 /// One run of the app, as a script drives it.
 #[derive(Debug)]
 pub struct Run<S> {
@@ -187,6 +190,7 @@ pub struct Run<S> {
 
 impl<S: Hears> Run<S> {
     pub fn start(seed: u64, options: Options, mut checks: S) -> Result<Self, Failure> {
+        start_on_the_first_bundle();
         let sim = Sim::<Shipping>::start(seed, options, &mut checks)?;
         Ok(Self { sim, checks, seed })
     }
@@ -323,12 +327,7 @@ pub fn until_it_fires<S: Hears>(run: &mut Run<S>, node: u64, actor: &str) -> Res
 }
 
 /// A script on one run. A failure names the transition it came on.
-pub fn scripted<S: Hears>(
-    seed: u64,
-    options: Options,
-    checks: S,
-    script: fn(&mut Run<S>) -> Result<(), Failure>,
-) -> Ending {
+pub fn scripted<S: Hears>(seed: u64, options: Options, checks: S, script: Script<S>) -> Ending {
     let mut run = match Run::start(seed, options, checks) {
         Ok(run) => run,
         Err(failure) => return Ending::failed(failure.trace, failure.message),
@@ -381,11 +380,7 @@ pub fn script_then_faults(seed: u64, script: fn(&mut Run<Truth>) -> Result<(), F
 }
 
 /// Each of these scripts on a run of its own, under one trace.
-pub fn each_path<S: Hears + Default>(
-    seed: u64,
-    options: &Options,
-    paths: &[(&str, fn(&mut Run<S>) -> Result<(), Failure>)],
-) -> Ending {
+pub fn each_path<S: Hears + Default>(seed: u64, options: &Options, paths: &[(&str, Script<S>)]) -> Ending {
     let mut hashes = vec![];
     for (path, script) in paths {
         let ending = scripted(seed, options.clone(), S::default(), *script);
@@ -441,8 +436,8 @@ struct AnsweredRead {
 fn last_on(commits: &[CommitRecord], order: &str, position: u64) -> Option<i128> {
     let up_to = commits.iter().filter(|commit| commit.position <= position);
     let written = up_to.flat_map(|commit| &commit.written);
-    let of_it = written.filter(|one| one.record == name_of("Order") && one.id.as_str() == order);
-    of_it.last().and_then(|one| number_of(&one.fields, "last"))
+    let mut of_it = written.filter(|one| one.record == name_of("Order") && one.id.as_str() == order);
+    of_it.next_back().and_then(|one| number_of(&one.fields, "last"))
 }
 
 /// A read's id, if it reads an order.
