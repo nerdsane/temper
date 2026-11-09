@@ -21,6 +21,7 @@ mod kernel_confirmed_outcomes;
 mod kernel_idempotent_retries;
 #[path = "../../../scenarios/kernel/timers/mod.rs"]
 mod kernel_timers;
+mod heavy;
 mod sample;
 #[path = "../../../scenarios/sim/foundation/mod.rs"]
 mod sim_foundation;
