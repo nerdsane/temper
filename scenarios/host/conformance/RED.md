@@ -84,3 +84,8 @@ scenario=timer_is_delivered_while_set seed=154 commit=a2201cf974ee6360c80dc7f697
 scenario=timer_give_up_is_recorded seed=373 commit=3ad38a68cb6bf509585b7526f8d2dc5b1162c808 assertion=the timer never gave up: nothing tested
 scenario=timer_give_up_is_recorded seed=0 commit=14b9a71569c6bad90315d4a5b220888cc5f0ba6b assertion=a timer gave up and its actor holds no record of it
 scenario=timer_give_up_is_recorded seed=373 commit=14b9a71569c6bad90315d4a5b220888cc5f0ba6b assertion=a timer gave up and its actor holds no record of it
+
+The same again at the commit below, once a file the timer scenarios share took rustfmt's form, with the same record held back.
+
+scenario=timer_give_up_is_recorded seed=0 commit=6fce4e936fbb32c9c2a8adcc6490c97341977a2a assertion=a timer gave up and its actor holds no record of it
+scenario=timer_give_up_is_recorded seed=373 commit=6fce4e936fbb32c9c2a8adcc6490c97341977a2a assertion=a timer gave up and its actor holds no record of it
