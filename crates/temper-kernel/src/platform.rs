@@ -1201,8 +1201,10 @@ impl PlatformMachine {
 }
 
 impl ActorMachine for PlatformMachine {
-    fn runs_in(&mut self, running: Result<RunningScope, InputError>) {
+    /// The one machine that runs in no scope, since the cluster's log belongs to no tenant and no app.
+    fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         self.running = running.ok();
+        Ok(())
     }
 
     /// One delivery of a request: what its first delivery committed, if one did, or else one decision, on this

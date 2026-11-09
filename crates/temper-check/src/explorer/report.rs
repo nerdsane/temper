@@ -10,6 +10,8 @@ use core::fmt::{self, Debug, Display, Formatter};
 use temper_ir::limits::{Bytes, Count, Levels};
 use temper_ir::values::Name;
 
+/*@ data { @*/
+
 /// A real run that breaks a safety rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BrokenRun<M> {
@@ -17,6 +19,8 @@ pub struct BrokenRun<M> {
     pub start: Vec<u8>,
     pub moves: Vec<M>,
 }
+
+/*@ } @*/
 
 /// A real, fair run on which what a liveness rule asks for never comes: `to_cycle`, and then `cycle`
 /// for ever. An empty cycle means the run stops there, with nothing the kernel owes.
@@ -27,6 +31,8 @@ pub struct NeverAnsweredRun<M> {
     pub to_cycle: Vec<M>,
     pub cycle: Vec<M>,
 }
+
+/*@ data { @*/
 
 /// A run that ends in a send its receiver refuses. A journal-only send makes no claim, and its run is shown
 /// on the policy sheet. Any other send claims it is never refused, so its run is false.
@@ -44,8 +50,6 @@ pub enum BudgetKind {
     StatesPerApp,
     BytesPerState,
 }
-
-/*@ data { @*/
 
 /// Why a reported run or state can't stand, which refuses the bundle as a defect in the checker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
