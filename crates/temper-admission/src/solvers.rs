@@ -446,20 +446,23 @@ struct HeldBack<'a> {
     args: Vec<Sexp<'a>>,
 }
 
-/// A fraction as cvc5 writes one, `-7/2`, over a positive denominator.
-fn fraction(word: &str) -> Option<(i128, i128)> {
+/// A fraction, over a positive number.
+type Fraction = (i128, i128);
+
+/// A fraction as cvc5 writes one, `-7/2`.
+fn fraction(word: &str) -> Option<Fraction> {
     let (top, under) = word.split_once('/')?;
     let (top, under) = (top.parse::<i128>().ok()?, under.parse::<i128>().ok()?);
     (under > 0).then_some((top, under))
 }
 
 /// This fraction times this one, over a positive number.
-fn times((a, b): (i128, i128), (c, d): (i128, i128)) -> Option<(i128, i128)> {
+fn times((a, b): Fraction, (c, d): Fraction) -> Option<Fraction> {
     Some((a.checked_mul(c)?, b.checked_mul(d)?))
 }
 
 /// What this fraction is upside down, over a positive number.
-fn upside_down((top, under): (i128, i128)) -> Option<(i128, i128)> {
+fn upside_down((top, under): Fraction) -> Option<Fraction> {
     match top {
         0 => None,
         ..0 => Some((under.checked_neg()?, top.checked_neg()?)),
@@ -468,7 +471,7 @@ fn upside_down((top, under): (i128, i128)) -> Option<(i128, i128)> {
 }
 
 /// The whole number this fraction times this one is, if it is one.
-fn whole_product((a, b): (i128, i128), (c, d): (i128, i128)) -> Option<i128> {
+fn whole_product((a, b): Fraction, (c, d): Fraction) -> Option<i128> {
     let (top, under) = (a.checked_mul(c)?, b.checked_mul(d)?);
     (top.checked_rem(under)? == 0).then(|| top.checked_div(under)).flatten()
 }
@@ -929,7 +932,7 @@ impl<'a> Translation<'a> {
     }
 
     /// `(= (* a one) (* b other))`, as the `arith_poly_norm` of this name says it, with the fractions read.
-    fn scaled_pair(&self, name: &str) -> Option<((i128, i128), Sexp<'a>, (i128, i128), Sexp<'a>)> {
+    fn scaled_pair(&self, name: &str) -> Option<(Fraction, Sexp<'a>, Fraction, Sexp<'a>)> {
         let step = self.held_back.get(name)?;
         let ("arith_poly_norm", [], [scales]) = (step.rule, step.premises.as_slice(), step.args.as_slice()) else {
             return None;
@@ -1107,10 +1110,10 @@ impl<'a> Translation<'a> {
 
     /// What this is, one name in, if it is a name the proof defined.
     fn written_out(&self, sexp: &Sexp<'a>) -> Sexp<'a> {
-        match sexp {
-            Sexp::Word(name) => self.defined.get(name).unwrap_or(sexp).clone(),
-            _ => sexp.clone(),
-        }
+        sexp.word()
+            .and_then(|name| self.defined.get(name))
+            .unwrap_or(sexp)
+            .clone()
     }
 
     fn define(&mut self, name: &'a str, body: &Sexp<'a>) -> Result<(), Why> {
