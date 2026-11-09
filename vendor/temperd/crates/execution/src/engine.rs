@@ -46,6 +46,10 @@ pub enum Input {
         actor: String,
         entry: String,
     },
+    /// A wake this node's scan found never left this node. See [`Output::Wake`].
+    WakeNotSent {
+        entry: String,
+    },
     /// Load this actor with no message and no entry to do it.
     Load {
         actor: String,
@@ -271,8 +275,9 @@ pub enum Output {
         retire: Vec<String>,
     },
     /// A scan found this entry due, for an actor not loaded here. The node that should load it is
-    /// Messaging's to choose, once it exists. Whoever gets this hands it to one engine as
-    /// [`Input::Wake`], and losing it does no harm: the entry stays and a later scan sends it again.
+    /// Messaging's to choose, and on a node with a router this never leaves it. Anyone else who gets
+    /// this hands it to one engine as [`Input::Wake`], and losing it does no harm: the entry stays and
+    /// a later scan sends it again.
     Wake {
         actor: String,
         entry: String,
@@ -282,6 +287,8 @@ pub enum Output {
         actor: String,
     },
     /// Ownership names this node for an actor a wake could not load, and these wakes belong there.
+    /// Messaging has by then found the owner by its own lookup, so only a race between that lookup
+    /// and this load comes here.
     WakeMoved {
         actor: String,
         node: u64,
@@ -466,6 +473,7 @@ impl Engine {
             Input::Wake { actor, entry } => {
                 self.tell_timers(TimerEvent::WakeArrived { actor, entry })
             }
+            Input::WakeNotSent { entry } => self.tell_timers(TimerEvent::WakeNotSent { entry }),
             Input::Load { actor } => self.tell_core(Event::WakeLoad(actor)),
             Input::Scan => self.tell_timers(TimerEvent::ScanNow),
             Input::Owner(event) => self.tell_node(NodeInput::Owner(event)),

@@ -548,6 +548,18 @@ impl Execution {
     pub fn holds(&self, actor: &str) -> bool {
         self.actors.contains_key(actor)
     }
+    /// Why this node takes no new work, if it takes none. `receive` tells a message this, and a wake's
+    /// sender has to hear it from whoever hands the wake over, because a wake's load answers nobody.
+    #[must_use]
+    pub fn refusal(&self) -> Option<RefuseReason> {
+        if self.admitting || self.booting {
+            None
+        } else if self.shutting_down {
+            Some(RefuseReason::ShuttingDown)
+        } else {
+            Some(RefuseReason::Fenced)
+        }
+    }
     /// A message for one more actor would load with no wait for room, at the cost of unloading an
     /// idle actor if it has to. A node that admits nothing says so too, because `receive` refuses
     /// with the reason that is true, and that reason is not lack of room.
@@ -834,13 +846,8 @@ impl Execution {
     // ---- Receiving ----
 
     fn receive(&mut self, now_ms: u64, m: Message) {
-        if !self.admitting && !self.booting {
+        if let Some(reason) = self.refusal() {
             self.reached.hit(Probe::RefusedNotAdmitting);
-            let reason = if self.shutting_down {
-                RefuseReason::ShuttingDown
-            } else {
-                RefuseReason::Fenced
-            };
             self.refuse(m.id, reason);
             return;
         }
@@ -1544,7 +1551,7 @@ impl Execution {
         let mut retire = vec![];
         for id in tickets {
             if let Some(t) = s.tickets.remove(&id) {
-                if self.config.seam {
+                if self.config.seam || self.config.tell_commits {
                     out.push(Effect::Confirmed {
                         activation: a.clone(),
                         seq: t.seq,
