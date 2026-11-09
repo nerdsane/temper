@@ -5,16 +5,18 @@ diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
 index 807372b..7f40e6f 100644
 --- a/crates/temper-host/src/lib.rs
 +++ b/crates/temper-host/src/lib.rs
-@@ -64,7 +64,11 @@ impl<M: ActorMachine + Default + Send + 'static> Actor for Hosted<M> {
+@@ -108,9 +108,11 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
          Ok(Self(machine))
      }
      async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
--        self.0.handle(&message, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
+-        self.0
+-            .handle_on_node(&message, &mut HandlerTxn::new(ctx))
+-            .map_err(|e| e.0)
 +        let mut held = [0u8; 32 * 1024];
 +        let len = message.len().min(held.len());
 +        held[..len].copy_from_slice(&message[..len]);
 +        std::future::ready(()).await;
-+        self.0.handle(&held[..len], &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
++        self.0.handle_on_node(&held[..len], &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
      }
      async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
          let timer = DueTimer {

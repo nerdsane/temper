@@ -185631,8 +185631,8 @@ index 807372b..c569555 100644
 @@ -3,6 +3,7 @@
  #![forbid(unsafe_code)]
  
+ pub mod pointers;
  pub mod scope;
 +mod bloat;
  
- use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
- use temperd_execution::actor::{Actor, Ctx, Timer};
+ use core::future::poll_fn;
