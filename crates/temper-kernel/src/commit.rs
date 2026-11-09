@@ -214,11 +214,11 @@ impl Conditional {
         match &self.pinned {
             Some(bundle) => {
                 out.push(1);
-                put_text(bundle, &mut out);
+                put_text(bundle, &mut out)?;
             }
             None => out.push(0),
         }
-        put_bytes(&self.request.to_bytes()?, &mut out);
+        put_bytes(&self.request.to_bytes()?, &mut out)?;
         Ok(out)
     }
 
