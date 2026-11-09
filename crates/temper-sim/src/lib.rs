@@ -1470,18 +1470,20 @@ impl<M: MakesMachine> Sim<M> {
         engine.is_some_and(|engine| engine.execution().view(actor).is_some())
     }
 
-    /// The node whose listing ends now: this one, once the cut in force no longer keeps it from the bucket. A node that
-    /// dies has no callers left, so they ask from the first node up.
+    /// The node whose listing ends now: this one, once it is up and no cut keeps it from the bucket. A node that dies
+    /// with its listing out asks again when it is back. One that won't be back has no callers left, so once no cut names
+    /// it they ask from the first node up.
     fn where_a_listing_can_end(&mut self, from: u64, scenario: &mut impl Scenario) -> Result<u64, Failure> {
-        let mut from = from;
         for _ in 0..DRIVE_STEPS {
-            if !self.cluster.booted(from)
-                && let Some(up) = self.up().first()
-            {
-                from = *up;
-            }
             if !self.cut_off_from_the_bucket().contains(&from) {
-                return Ok(from);
+                if self.cluster.booted(from) {
+                    return Ok(from);
+                }
+                if (self.gone.contains(&from) || self.options.stay_dead.contains(&from))
+                    && let Some(up) = self.up().first().copied()
+                {
+                    return Ok(up);
+                }
             }
             self.scheduled_step(scenario)?;
         }
