@@ -41,3 +41,9 @@ Each waits on something not on the machine's path, and goes in `docs/NOT-WIRED.m
 - Each attempt of a re-run move is authorized afresh, by the one `decide`, and this app runs under no policy door.
 - The typed conflict for an id stays `RecordExists` and `ChildExists`, as the scenarios of other units already match them. `RecordExists` names no record, since the caller gave the id, and `ChildExists` names the type.
 - The logs after the faults, on a seed where no round of eight has every actor answer. On the machine that is 18 of seeds 0 to 999: 41, 95, 187, 240, 274, 336, 594, 631, 639, 668, 717, 735, 824, 832, 870, 927, 928 and 996. There an actor with a log, the registry or an account, goes on answering `NeverRan(BudgetUsed)` or `NeverRan(Refused(ShuttingDown))` with every fault over, and why is not known yet. Those seeds judge the logs only at the look that did read them, if any.
+
+## A value given up, by the kernel's own follow-on
+
+The kernel gave up a value by a message of its own, with the slot under an input key it made and matched by name. `Planned::GiveUp` is at the commit below with nothing making it yet, so a commit that gives up a value still holds that message. This ran on a build workspace, through `ws-run`.
+
+scenario=a_value_given_up_goes_by_the_kernels_own_follow_on seed=0 commit=98a2ae7195a727d52ce58695182eae2e085d9272 assertion=transition 199: the commit at 1 gave up one value and holds [Message { action: Name("kernel_commit"), to: Id { record: Name("Account"), id: OpaqueId(registry-Account-email) }, input: {Name("slot"): Text(8a1b078c061dc4d9acf67a6c42938524f6770e25208ccf1b7e0a3f76e6bb07cf)}, paths: OutcomePaths { applied: None, failed: None, unknown: None, refused: None } }]
