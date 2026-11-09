@@ -357,7 +357,8 @@ pub struct Options {
     pub work_between_faults: usize,
     /// The outside world this run's nodes reach. With it, every node up runs its outside work as a node does
     /// (S-WORK-07), and that work takes a turn on every transition, unless its node is stalled. Its node's death
-    /// takes it, and a node that boots starts it again.
+    /// takes it, and a node that boots starts it again. Such work outlasts any lease, so while no faults are on, a
+    /// node that stops is replaced at once, as a supervisor would, and a roll stops where it stands.
     pub outside: Option<OutsideWork>,
 }
 
@@ -1984,6 +1985,17 @@ impl<M: MakesMachine> Sim<M> {
     }
     fn outside_turns_of(&mut self, outside: &OutsideWork, scenario: &mut impl Scenario) -> Result<(), Failure> {
         loop {
+            if self.options.faults.is_empty() {
+                for step in self.roll_ends() {
+                    self.take_alone(step, scenario)?;
+                }
+                for node in self.options.nodes.clone() {
+                    if self.cluster.booted(node) && !self.cluster.paused(node) && self.cluster.stopped(node) {
+                        self.take_alone(Step::Crash(node), scenario)?;
+                        self.take_alone(Step::Boot(node), scenario)?;
+                    }
+                }
+            }
             for node in self.options.nodes.clone() {
                 if !self.cluster.booted(node) {
                     self.outside_work.node_down(node);
