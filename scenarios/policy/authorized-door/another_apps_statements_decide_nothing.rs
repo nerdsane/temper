@@ -20,8 +20,8 @@ use temper_kernel::served::{HeldBundle, ServedMachine};
 use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 
 const TENANT: u128 = 9;
-const ONE: u128 = 1;
-const OTHER: u128 = 2;
+const APP: u128 = 1;
+const OTHER_APP: u128 = 2;
 /// The node a script asks from.
 const ASKS_FROM: u64 = 1;
 const ACTIONS: [&str; 4] = ["NoteOpen", "NoteTouch", "NotePin", "NoteSeal"];
@@ -73,9 +73,9 @@ fn other_app() -> App {
 
 /// What the statements of the app this actor is in let this caller do, and nothing else's.
 fn its_own_statements_say(actor: &str, action: &str, kind: CallerKind) -> bool {
-    let permitted: &[&str] = if actor.starts_with(&actor_of(ONE, "")) {
+    let permitted: &[&str] = if actor.starts_with(&actor_of(APP, "")) {
         &["NoteOpen", "NoteTouch"]
-    } else if actor.starts_with(&actor_of(OTHER, "")) {
+    } else if actor.starts_with(&actor_of(OTHER_APP, "")) {
         &["NoteOpen", "NotePin", "NoteSeal"]
     } else {
         &[]
@@ -127,7 +127,7 @@ impl Scenario for OwnStatements {
         if !self.working {
             return None;
         }
-        let of = if rng.choose(2) == 0 { ONE } else { OTHER };
+        let of = if rng.choose(2) == 0 { APP } else { OTHER_APP };
         let actor = actor_of(of, NOTES[rng.choose(NOTES.len())]);
         let called = ACTIONS[rng.choose(ACTIONS.len())];
         let kind = KINDS[rng.choose(KINDS.len())];
@@ -226,9 +226,9 @@ fn refused(
 
 fn script(sim: &mut Sim<ServedMachine>, checks: &mut OwnStatements, seed: u64) -> Result<(), Failure> {
     let (one, other, sealed) = (
-        actor_of(ONE, "note-script"),
-        actor_of(OTHER, "note-script"),
-        actor_of(OTHER, "note-sealed"),
+        actor_of(APP, "note-script"),
+        actor_of(OTHER_APP, "note-script"),
+        actor_of(OTHER_APP, "note-sealed"),
     );
     applies(sim, checks, seed, ("NoteOpen", &one))?;
     // The other app forbids this and permits that. Neither reaches here.
@@ -254,8 +254,8 @@ fn held(app: App, bundle: &str) -> HeldBundle {
 pub fn run(seed: u64) -> Ending {
     let options = Options {
         apps: vec![
-            (actor_of(ONE, "note"), held(one_app(), "bundle-of-one")),
-            (actor_of(OTHER, "note"), held(other_app(), "bundle-of-the-other")),
+            (actor_of(APP, "note"), held(one_app(), "bundle-of-one")),
+            (actor_of(OTHER_APP, "note"), held(other_app(), "bundle-of-the-other")),
         ],
         ..under_faults()
     };
