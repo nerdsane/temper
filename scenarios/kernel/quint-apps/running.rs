@@ -150,7 +150,18 @@ pub fn stored_under_faults(
         let said = "what the one loader made did not read back from its stored form as itself";
         return Err(Ending::failed(String::new(), said));
     }
-    let bundle = HeldBundle::of_stored(stored.as_slice(), sample.serving());
+    holding_stored_under_faults(seed, sample, steps, stored.as_slice())
+}
+
+/// The seed's run of this app under the seed's faults, its nodes holding these bytes of it as a store does.
+pub fn holding_stored_under_faults(
+    seed: u64,
+    sample: Sample,
+    steps: usize,
+    stored: &[u8],
+) -> Result<(Sim<ServedMachine>, Run, Option<Failure>), Ending> {
+    let app = sample.loaded().map_err(|why| Ending::failed(String::new(), why))?;
+    let bundle = HeldBundle::of_stored(stored, sample.serving());
     let (mut sim, mut run) = holding(seed, app, bundle, steps)?;
     let failure = sim.run(&mut run).err();
     Ok((sim, run, failure))
