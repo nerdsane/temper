@@ -56,3 +56,7 @@ scenario=a_kernel_commit_holds_its_time_due_and_bundle seed=1 commit=f89bb92c635
 A kernel commit names no next due time:
 
 scenario=a_kernel_commit_holds_its_time_due_and_bundle seed=1 commit=94d7c9baf6865e2800212b2b3e54f4e83f94d439 assertion=transition 102: ledgered on node 1, kernel_commit at position 1: its commit says the actor is next due at None, and its log holds {"deadline", "expiry"} armed, the soonest at Some(7000)
+
+A kernel commit blanks its bundle and control position:
+
+scenario=a_kernel_commit_holds_its_time_due_and_bundle seed=1 commit=62ab77521d3345730884e1b88e93e290de22f7aa assertion=transition 102: ledgered on node 1, kernel_commit at position 1: its commit says it ran under ""
