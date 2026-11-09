@@ -218,6 +218,7 @@ pub enum Effect {
     WakeRefused(String),
     /// Ownership says this node owns the actor, so a wake belongs there.
     WakeMoved {
+        address: String,
         actor: String,
         node: u64,
     },
@@ -1015,6 +1016,7 @@ impl Execution {
                 self.out.push(Effect::WakeMoved {
                     actor: actor.to_owned(),
                     node,
+                    address: address.clone(),
                 });
             }
             self.refuse_mailbox(actor, &RefuseReason::Moved { node, address });

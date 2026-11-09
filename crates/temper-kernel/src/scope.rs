@@ -120,7 +120,7 @@ pub fn mint_running(runtime_name: &str) -> Result<RunningScope, InputError> {
 
 /// The handle of a tenant the kernel is creating, which has no running actor to mint from yet. Only the
 /// two create moves may call this or [`mint_drawn_app`], with an id that same move drew, so no request or
-/// record picks a scope. It stays private to this crate, and `checks/48-scope` lists it whole.
+/// record picks a scope. It stays private to this crate, and `checks/48-scope` lists it whole and holds that one call.
 pub(crate) fn mint_drawn_tenant(tenant: TenantId) -> ScopeHandle<TenantScope> {
     ScopeHandle {
         scope: TenantScope::new(tenant),
@@ -129,7 +129,7 @@ pub(crate) fn mint_drawn_tenant(tenant: TenantId) -> ScopeHandle<TenantScope> {
 
 /// The handle of an app the kernel is creating under a tenant it already holds the handle of. Only the two
 /// create moves may call this or [`mint_drawn_tenant`], with an id that same move drew, so no request or
-/// record picks a scope. It stays private to this crate, and `checks/48-scope` lists it whole.
+/// record picks a scope. It stays private to this crate, and `checks/48-scope` lists it whole and holds that one call.
 pub(crate) fn mint_drawn_app(tenant: &ScopeHandle<TenantScope>, app: AppId) -> ScopeHandle<AppScope> {
     ScopeHandle {
         scope: AppScope::new(tenant.scope, app),

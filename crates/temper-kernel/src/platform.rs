@@ -529,8 +529,8 @@ struct Facts {
     vault: BTreeSet<Name>,
     /// The keys each app's create move made, by the app's id.
     app_keys: BTreeMap<OpaqueId, Vec<KeyId>>,
-    /// The commit an earlier delivery of this request made, if one did.
-    receipt: Option<CommitRecord>,
+    /// The commit each key made, which is what an earlier delivery of a request finds.
+    receipts: BTreeMap<CommitKey, CommitRecord>,
     /// A delete-tenant committed here.
     gone: bool,
 }
@@ -538,7 +538,7 @@ struct Facts {
 impl Facts {
     /// Every row, in order, in this transaction. A row that does not read stops it, and nothing is said from the
     /// rows before it.
-    fn fold(key: &CommitKey, txn: &mut impl Txn) -> Result<Self, MachineError> {
+    fn fold(txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut facts = Self::default();
         for (_, row) in txn.list(LOG_PREFIX, b"", usize::MAX)? {
             let commit = CommitRecord::from_row(&row)?;
@@ -569,9 +569,7 @@ impl Facts {
                 facts.app_keys.insert(app.id.clone(), made);
             }
             facts.last_time = Some(commit.commit_time.clone());
-            if commit.key == *key {
-                facts.receipt = Some(commit);
-            }
+            facts.receipts.insert(commit.key.clone(), commit);
         }
         Ok(facts)
     }
@@ -1018,13 +1016,13 @@ impl Asked<'_> {
         let tenant = self.tenant_handle()?;
         let drawn = drawn_bits(fact::APP, &self.log.name(), self.facts.next_position, self.epoch);
         let app = AppId::new(drawn);
+        let key = KeyId::of_app(&mint_drawn_app(tenant, app));
         let fields = fields_of([
             (field::APP, app_value(app)),
             (field::READABLE_NAME, readable.clone()),
             (field::INSTALLING_OWNER, owner),
             (field::IMPORTED_BY, Value::List(Vec::new())),
         ])?;
-        let key = KeyId::of_app(&mint_drawn_app(tenant, app));
         let writes = vec![
             written(fact::APP, OpaqueId::new(app.as_value_text()), fields)?,
             journaled(&OutsideChange::KeyMade { key })?,
@@ -1203,8 +1201,10 @@ impl PlatformMachine {
 }
 
 impl ActorMachine for PlatformMachine {
-    fn runs_in(&mut self, running: Result<RunningScope, InputError>) {
+    /// The one machine that runs in no scope, since the cluster's log belongs to no tenant and no app.
+    fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         self.running = running.ok();
+        Ok(())
     }
 
     /// One delivery of a request: what its first delivery committed, if one did, or else one decision, on this
@@ -1213,9 +1213,9 @@ impl ActorMachine for PlatformMachine {
         let request = PlatformRequest::from_bytes(request)?;
         let log = self.log()?;
         let key = format!("{}", request.key);
-        let facts = Facts::fold(&CommitKey::Caller(key.clone()), txn)?;
+        let facts = Facts::fold(txn)?;
         let word = Name::parse(request.action.word())?;
-        if let Some(first) = &facts.receipt
+        if let Some(first) = facts.receipts.get(&CommitKey::Caller(key.clone()))
             && first.action == word
             && first.principal == request.principal
         {

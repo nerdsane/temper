@@ -1,7 +1,7 @@
 //! What the explorer asks of a step function, and the two delivery rules it shares with the kernel.
 //!
 //! `ExploreStep` is all the search in `temper-check` knows about an app. The one step over values
-//! implements it, and until that lands any small step function can, so the search and its renaming
+//! implements it (`temper_admission::explore_app`), and so can any small step function, so the search and its renaming
 //! shortcut are written and checked for every step function at once (S-VERIFY-04, C-12).
 //!
 //! Two functions here are promises in their own right, defined once for everything that reads them:
@@ -134,13 +134,6 @@ pub struct Instance<V> {
 /*@ } @*/
 
 impl<V> Instance<V> {
-    /// How many record slots there are, of every type.
-    pub fn slot_count(&self) -> usize {
-        self.records
-            .iter()
-            .fold(0, |total, records| total.saturating_add(records.count))
-    }
-
     /// The slots of one type, none if this instance has no record of it.
     pub fn slots_of(&self, record_type: usize) -> core::ops::Range<usize> {
         let found = self.records.iter().find(|records| records.record_type == record_type);
@@ -148,7 +141,35 @@ impl<V> Instance<V> {
             records.first_slot..records.first_slot.saturating_add(records.count)
         })
     }
+}
 
+/*@ verus! { @*/
+
+impl<V> Instance<V> {
+    /// How many record slots there are, of every type.
+    pub fn slot_count(&self) -> usize {
+        let mut total = 0_usize;
+        for records in self.records.iter() {
+            total = total.saturating_add(records.count);
+        }
+        total
+    }
+
+    /// How many values to try for one input, none if this instance has none.
+    pub fn how_many_values_of(&self, input: usize) -> usize {
+        let mut found = None;
+        for values in self.inputs.iter() {
+            if found.is_none() && values.input == input {
+                found = Some(values.values.len());
+            }
+        }
+        found.unwrap_or(0)
+    }
+}
+
+/*@ } @*/
+
+impl<V> Instance<V> {
     /// The values to try for one input, none if this instance has none.
     pub fn values_of(&self, input: usize) -> &[V] {
         let found = self.inputs.iter().find(|values| values.input == input);
@@ -169,16 +190,24 @@ pub struct Renaming {
 
 /*@ } @*/
 
+/*@ verus! { @*/
+
 impl Renaming {
     /// Leaves every slot where it is.
     pub fn identity(slots: usize) -> Self {
-        let forward: Vec<usize> = (0..slots).collect();
-        Self {
-            back: forward.clone(),
-            forward,
+        let mut forward = Vec::new();
+        let mut back = Vec::new();
+        for slot in 0..slots {
+            forward.push(slot);
+            back.push(slot);
         }
+        Self { forward, back }
     }
+}
 
+/*@ } @*/
+
+impl Renaming {
     /// The renaming that sends each slot `i` to `forward[i]`, if that is one.
     pub fn sending(forward: Vec<usize>) -> Option<Self> {
         let mut back: Vec<Option<usize>> = forward.iter().map(|_| None).collect();
@@ -221,11 +250,13 @@ impl Renaming {
 /*@ data { @*/
 
 /// What a move did besides giving a next state: the branches of the step it went down, by index into
-/// `AppFacts::branches`, and whether a send's receiver refused it.
+/// `AppFacts::branches`, whether a send's receiver refused it, and whether its next state only journals
+/// that its action was refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Taken {
     marks: Vec<bool>,
     refused_send: bool,
+    refused_action: bool,
 }
 
 /*@ } @*/
@@ -241,6 +272,7 @@ impl Taken {
         Self {
             marks,
             refused_send: false,
+            refused_action: false,
         }
     }
 
@@ -259,12 +291,33 @@ impl Taken {
     pub fn refuse_send(&mut self) {
         self.refused_send = true;
     }
+}
 
+/*@ verus! { @*/
+
+impl Taken {
     /// Whether a send was refused since this was last asked.
     pub fn take_refused_send(&mut self) -> bool {
-        core::mem::take(&mut self.refused_send)
+        let refused = self.refused_send;
+        self.refused_send = false;
+        refused
+    }
+
+    /// Whether an action was refused since this was last asked.
+    pub fn take_refused_action(&mut self) -> bool {
+        let refused = self.refused_action;
+        self.refused_action = false;
+        refused
+    }
+
+    /// Notes that this move's action was refused, though its row goes and the next state is a state: a
+    /// follow-on that commits its refusal. So this move does not show its action enabled (S-VERIFY-04).
+    pub fn refuse_action(&mut self) {
+        self.refused_action = true;
     }
 }
+
+/*@ } @*/
 
 /*@ data { @*/
 
@@ -479,6 +532,12 @@ pub trait ExploreStep: Sized {
 
     /// `rule_at`, as a proof reads it.
     spec fn says_of(&self, rule: usize, state: Self::State) -> RuleAt;
+
+    /// `encode`, as a proof reads it.
+    spec fn encoded(&self, state: Self::State, renaming: Renaming) -> Seq<u8>;
+
+    /// `decode`, as a proof reads it.
+    spec fn decoded(&self, bytes: Seq<u8>) -> Option<Self::State>;
     @*/
 
     /// The rules, actions, branches, inputs and record types of the app.
@@ -504,7 +563,12 @@ pub trait ExploreStep: Sized {
     /// still commits: this gives the state with the refusal journaled and the row gone, and calls
     /// `Taken::refuse_send`.
     fn step(&self, state: &Self::State, one_move: &Self::Move, taken: &mut Taken) -> Option<Self::State> /*@ named next @*/
-    /*@ ensures next matches Some(next) ==> self.gives(*state, *one_move, next), @*/;
+    /*@
+        ensures
+            next matches Some(next) ==> self.gives(*state, *one_move, next),
+            next matches Some(next) ==> forall|other: Self::State| self.gives(*state, *one_move, other) ==> other == next,
+            next is None ==> forall|other: Self::State| !self.gives(*state, *one_move, other),
+    @*/;
 
     /// Which of `AppFacts::actions` this move belongs to.
     fn action_of(&self, one_move: &Self::Move) -> usize;
@@ -514,10 +578,12 @@ pub trait ExploreStep: Sized {
     /*@ ensures says == self.says_of(rule, *state), @*/;
 
     /// Appends the state's full canonical bytes, as they would be with its record slots renamed.
-    fn encode(&self, state: &Self::State, renaming: &Renaming, bytes: &mut Vec<u8>);
+    fn encode(&self, state: &Self::State, renaming: &Renaming, bytes: &mut Vec<u8>)
+    /*@ ensures final(bytes)@ == old(bytes)@ + self.encoded(*state, *renaming), @*/;
 
     /// The state whose bytes `encode` gave, or `None` if these are not such bytes.
-    fn decode(&self, bytes: &[u8]) -> Option<Self::State>;
+    fn decode(&self, bytes: &[u8]) -> Option<Self::State> /*@ named state @*/
+    /*@ ensures state == self.decoded(bytes@), @*/;
 
     /// The same move on the renamed records.
     fn rename_move(&self, one_move: &Self::Move, renaming: &Renaming) -> Self::Move;
@@ -541,6 +607,24 @@ pub open spec fn offers<S: ExploreStep>(
 }
 @*/
 
+/*@
+/// These moves leave out no way on from this state: every move of the app's, and a copy of what every row
+/// S-WORK-12 lets go delivers.
+pub open spec fn offers_all<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    state: S::State,
+    moves: Seq<S::Move>,
+) -> bool {
+    &&& forall|one_move: S::Move| #[trigger] step.app_moves_at(instance, state).contains(one_move)
+        ==> moves.contains(one_move)
+    &&& forall|row: PendingRow<S::Move>|
+        #[trigger] step.pending_at(state).contains(row) && may_go(step.pending_at(state), row)
+        ==> exists|at: int| 0 <= at < moves.len()
+            && #[trigger] call_ensures(S::Move::clone, (&row.delivers,), moves[at])
+}
+@*/
+
 /// Every move a state offers: the app's, then the follow-ons that `may_go_next` allows. Search and
 /// replay both read the moves from here, and so does anything else that drives the step.
 ///
@@ -558,6 +642,8 @@ pub fn offered_moves<S: ExploreStep>(
     ensures
         forall|at: int| 0 <= at < final(moves)@.len()
             ==> offers(*step, *instance, *state, #[trigger] final(moves)@[at]),
+        // And no way on is left out: every move of the app's, and a copy of what every row that may go delivers.
+        offers_all(*step, *instance, *state, final(moves)@),
 @*/
 {
     moves.clear();
@@ -574,6 +660,7 @@ pub fn offered_moves<S: ExploreStep>(
     step.pending(state, &mut rows);
     /*@ proof { assert(rows@ =~= step.pending_at(*state)); } @*/
     let allowed = may_go_next(rows.as_slice());
+    /*@ let ghost from_the_app = moves@; @*/
     for row in /*@ it: @*/ allowed.iter()
     /*@
         invariant
@@ -584,6 +671,12 @@ pub fn offered_moves<S: ExploreStep>(
             },
             forall|at: int| 0 <= at < moves@.len()
                 ==> offers(*step, *instance, *state, #[trigger] moves@[at]),
+            from_the_app == step.app_moves_at(*instance, *state),
+            moves@.len() == from_the_app.len() + it.index@,
+            forall|at: int| 0 <= at < from_the_app.len() ==> moves@[at] == from_the_app[at],
+            forall|at: int| 0 <= at < it.index@ ==> call_ensures(
+                S::Move::clone, (&allowed@[at].delivers,), #[trigger] moves@[from_the_app.len() + at],
+            ),
     @*/
     {
         let delivers = row.delivers.clone();
@@ -597,6 +690,26 @@ pub fn offered_moves<S: ExploreStep>(
         @*/
         moves.push(delivers);
     }
+    /*@
+    proof {
+        assert forall|one_move: S::Move| #[trigger] step.app_moves_at(*instance, *state).contains(one_move)
+            implies moves@.contains(one_move) by {
+            let at = choose|at: int| 0 <= at < from_the_app.len() && from_the_app[at] == one_move;
+            assert(moves@[at] == one_move);
+        }
+        assert forall|row: PendingRow<S::Move>|
+            #[trigger] step.pending_at(*state).contains(row) && may_go(step.pending_at(*state), row)
+            implies exists|at: int| 0 <= at < moves@.len()
+                && #[trigger] call_ensures(S::Move::clone, (&row.delivers,), moves@[at]) by {
+            let in_rows = choose|at: int| 0 <= at < rows@.len() && rows@[at] == row;
+            assert(allowed@.contains(&rows@[in_rows]));
+            let in_allowed = choose|at: int| 0 <= at < allowed@.len() && allowed@[at] == &rows@[in_rows];
+            let place = from_the_app.len() + in_allowed;
+            assert(call_ensures(S::Move::clone, (&allowed@[in_allowed].delivers,), moves@[place]));
+            assert(call_ensures(S::Move::clone, (&row.delivers,), moves@[place]));
+        }
+    }
+    @*/
 }
 
 /*@ } @*/

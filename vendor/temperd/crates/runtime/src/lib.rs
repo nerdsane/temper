@@ -821,9 +821,8 @@ impl<A: Actor> Executor<A> {
                 };
                 self.finishing.insert(work, slot.clone());
                 let to_core = self.to_core.clone();
-                let seam = self.seam;
                 self.commit.run(move || {
-                    let (result, change) = match run::library(&slot, &run, Now::sample(), seam) {
+                    let (result, change) = match run::library(&slot, &run, Now::sample()) {
                         Ok((result, change)) => (result, Some(change)),
                         Err(error) => (RunResult::Err(error), None),
                     };

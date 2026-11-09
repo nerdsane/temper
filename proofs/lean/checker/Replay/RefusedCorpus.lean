@@ -33,6 +33,45 @@ example : firstRefused signature [] facts {} commands = none := by decide +kerne
 
 end SupposesAllItNeeds
 
+namespace ABindersNameTakenForItsVariable
+
+def signature : Signature where
+  sorts := []
+  symbols := [("x", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.var ⟨"x", .int⟩)
+def t1 : Term := (.quant .forall_ [⟨"x", .int⟩] .true_)
+def t2 : Term := (.app (.symbol "x") [])
+def t3 : Term := (.app .eq [t2, (.int (0))])
+def t4 : Term := (.app .and [t1, t3])
+def t5 : Term := (.app .eq [t0, (.int (0))])
+def t6 : Term := (.quant .forall_ [⟨"x", .int⟩] t5)
+def t7 : Term := (.app .eq [(.int (1)), (.int (0))])
+def facts : List Term := [t4]
+def commands : List Command := [
+  .assume t4,
+  .step .andElim [0] [(.int (1))] none,
+  .step .trueIntro [1] [] none,
+  .read t6,
+  .step .cong [2] [t6] none,
+  .step .andElim [0] [(.int (0))] none,
+  .step .symm [4] [] none,
+  .step .eqResolve [5, 6] [] none,
+  .step .instantiate [7] [(.list [(.int (1))])] none,
+  .step .evaluate [] [t7] none,
+  .step .eqResolve [8, 9] [] none]
+
+/-- Rust: refused at command 5, SideConditionFails. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 4 := by
+  decide +kernel
+
+end ABindersNameTakenForItsVariable
+
 namespace NamesAClosedScopesStep
 
 def signature : Signature where
@@ -2348,6 +2387,10 @@ end AFactThatIsNoFormulaAnyway
 
 -- a_sort_a_solver_holds_for_itself_anyway: the question itself is refused (ReservedName), by the reader here.
 
+-- a_constructor_named_as_a_solvers_function_anyway: the question itself is refused (ReservedName), by the reader here.
+
+-- a_selector_named_as_a_solvers_tester_anyway: the question itself is refused (ReservedName), by the reader here.
+
 namespace ASumPastWhatANumberHolds
 
 def signature : Signature where
@@ -2700,6 +2743,33 @@ example : firstRefused signature [] facts {} commands = some 9 := by
   decide +kernel
 
 end ARuleProvenThroughThatHelper
+
+namespace ARuleProvenThroughASolversFunction
+
+def signature : Signature where
+  sorts := []
+  symbols := [("balance", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "balance") [])
+def t1 : Term := (.app .eq [t0, (.int (5))])
+def t2 : Term := (.app .lt [t0, (.int (0))])
+def t3 : Term := (.app .not [t2])
+def facts : List Term := [t1, t3]
+def commands : List Command := [
+  .assume t1,
+  .lemma [] 1000000000 none,
+  .step .contra [0, 1] [] none]
+
+/-- Rust: refused at command 2, LemmaNotHeld. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 1 := by
+  decide +kernel
+
+end ARuleProvenThroughASolversFunction
 
 namespace ARuleProvenThroughAQuotedBinder
 

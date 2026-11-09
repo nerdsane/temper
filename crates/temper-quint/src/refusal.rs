@@ -2,7 +2,7 @@
 //! file but a parsed name (S-IR-02, C-03). The first such error ends the reading: no warning admits
 //! anything, and there is no lenient mode.
 
-use temper_ir::errors::{InputError, LimitReached};
+use temper_ir::errors::LimitReached;
 use temper_ir::values::Name;
 use temper_quint_parser::{Location, ParseError, ParseErrorKind, Span};
 
@@ -18,7 +18,7 @@ impl Refusal {
     /// A refusal at this stretch of this file, about this name, if it is one a name can hold.
     pub fn at(text: &str, span: Span, reason: Reason, named: &str) -> Self {
         Self {
-            location: Location::of(text, span.start),
+            location: span.location(text),
             reason,
             naming: Name::parse(named).ok(),
         }
@@ -27,7 +27,7 @@ impl Refusal {
     /// A refusal at this stretch of this file, about no name.
     pub fn plain(text: &str, span: Span, reason: Reason) -> Self {
         Self {
-            location: Location::of(text, span.start),
+            location: span.location(text),
             reason,
             naming: None,
         }
@@ -214,14 +214,5 @@ pub enum Reason {
 impl From<LimitReached> for Reason {
     fn from(reached: LimitReached) -> Self {
         Self::Limit(reached)
-    }
-}
-
-impl From<InputError> for Reason {
-    fn from(error: InputError) -> Self {
-        match error {
-            InputError::Limit(reached) => Self::Limit(reached),
-            InputError::Malformed { .. } => Self::NotAName,
-        }
     }
 }

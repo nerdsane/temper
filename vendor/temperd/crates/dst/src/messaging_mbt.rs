@@ -194,7 +194,7 @@ impl World {
                 Effect::AskLocal { .. } => {
                     self.asks.insert(node);
                 }
-                Effect::Open { .. } => {}
+                Effect::Open { .. } | Effect::WakeArrived { .. } => {}
                 Effect::Transmit { envelope, .. } => {
                     self.transmits
                         .entry(envelope.sequence)

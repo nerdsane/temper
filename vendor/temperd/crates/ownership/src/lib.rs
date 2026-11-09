@@ -11,7 +11,7 @@ pub mod probe;
 mod seam;
 pub mod store;
 
-pub use seam::{LeaseState, STATED_SKEW_MS, adoption_key, control_of};
+pub use seam::{APP_MARK, LeaseState, STATED_SKEW_MS, adoption_key, control_of};
 
 use probe::Probe;
 use serde::{Deserialize, Serialize};

@@ -36,7 +36,7 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   refused (`datatype_with_no_finite_value_has_no_model`, `datatype_with_no_finite_value_is_refused`). None of
   this is about the Rust checker: the next point is.
 - **The Rust reader takes no signature Lean can't say, as far as the cases reach.** This is shown and not
-  proven, by `both/signatures.txt`, where 186 sets of declarations go through both, and by the corpus. It
+  proven, by `both/signatures.txt`, where 293 sets of declarations go through both, and by the corpus. It
   refuses what cvc5 and Z3 refuse of a datatype: a constructor or selector said twice, and no finite value.
   It refuses a map keyed by a map or by a datatype holding one, which Lean's `Value` can't hold and no rule
   of an app needs, though Z3 reads most of them. `Signature` holds a field by its position, so it can't say
@@ -61,14 +61,14 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   gate's translator wrote cvc5's proofs into the one proof language, kept in `stored/`, and Lean's kernel
   runs Lean's checker on them, on the very text the Rust checker reads:
   - 17 solver proofs and 5 agent's proofs, all the manifest accepts, are accepted by both (`Replay/`).
-  - 127 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
+  - 132 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
     command, but for what "Where the two differ" lists. Of a question it can't read, Lean's side is the
     reader's refusal.
   - 3 proofs citing a real lemma the Rust checker must not hold, under declarations they can't share or as
     another checker's, are refused by it. Lean's reader refuses the first kind too and doesn't model the second.
   - 342 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
     differently, and shapes that a plant in the Rust would otherwise slip past. Each is marked and goes through
-    both. They hold no row's whole behaviour: `plants/rust.py` plants 127 bugs in the Rust, each caught by
+    both. They hold no row's whole behaviour: `plants/rust.py` plants 132 bugs in the Rust, each caught by
     a case or a stored proof, and a bug it doesn't list may still go unseen.
   - 8 whole proofs on a question with no model (`both/whole.txt`), so that a proof reaching `false` is
     seen with a scope open and cut short.
@@ -119,13 +119,20 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   proof asks no solver, so a text a solver read otherwise would be an answer the store changed. To SMT-LIB
   `|true|` is `true`. A reader that took the bar for a letter accepted proofs of questions with a model
   (`a_binder_quoted_true`, and with no reserved word, `a_binder_quoted_as_the_constant`) and of a fact inside
-  what a solver reads as one name (`a_fact_inside_a_quoted_name`). So a question holds only printable ASCII, a
-  line's end and a tab; only numerals and simple symbols, so no bar; no word SMT-LIB reserves and no sort's name
-  a solver keeps; no name said twice; no `(x)`; and no call of what a binder hides. That is shown and not proven,
-  by the same cases and corpus, and nothing says the list is whole. What differs that we know of is what's refused,
-  and not what it means. cvc5 refuses `(declare-fun abs (Int) Int)`, as a theory's name, and `(+ 1)`. Z3 and the
-  reader read both, the first as any function at all. A proof over any function holds of the theory's too, so
-  neither reaches a false claim.
+  what a solver reads as one name (`a_fact_inside_a_quoted_name`). A solver also keeps names of its own whatever a
+  question declares: cvc5 reads `abs` under a constructor of that name as the theory's, and Z3 reads `is-c` as its
+  tester of `c`. A constructor is injective and a selector reads its field, so a proof over one holds of neither, and
+  both checkers accepted proofs of what each solver finds a model of (`a_constructor_named_as_a_solvers_function`,
+  `a_selector_named_as_a_solvers_tester`). So a question holds only printable ASCII, a line's end and a tab; only
+  numerals and simple symbols, so no bar; no word SMT-LIB reserves and no sort's name a solver keeps; no constructor
+  or selector named as a solver's own function (`is_solvers_function` in `text.rs`, asked of cvc5 1.4.2 and Z3 4.15.4
+  over the names their programs hold, so a new version wants asking again); no name said twice; no `(x)`; and no call
+  of what a binder hides. That is shown and not proven, by the same cases and corpus, and nothing says the list is
+  whole. A reading it misses would be a proof accepted about another question. The difference we know of and take is
+  in what's refused. cvc5 refuses `(declare-fun abs (Int) Int)`,
+  as a theory's name, and `(+ 1)`. Z3 and the reader read both, the first as any function at all. A proof over a
+  function a question declares holds of any function, the theory's too, so neither reaches a false claim. That goes
+  for `declare-fun` and `declare-const` alone.
 - **The question is the right question.** `../link/` proves it for the translation's small model of the
   IR, which is the translation's proof to widen. Nothing yet builds an app's questions in Rust.
 
@@ -140,8 +147,8 @@ Verus can say there are no others.
   these, though the reader stops at the two term limits, as a kernel can't walk those terms. So past a
   limit a proof could pass Lean and fail the Rust.
 - **What only the reader does.** A proof's hash, `RepeatedName`, a name that isn't declared, a selector or a
-  name said twice, a reserved word declared, a word or character a solver could read otherwise, and the two
-  term limits are the reader's work: Lean's checker has numbers and terms, and no text. A question's hash isn't
+  name said twice, a reserved word declared, a constructor or selector named as a solver's own function, a word or
+  character a solver could read otherwise, and the two term limits are the reader's work: Lean's checker has numbers and terms, and no text. A question's hash isn't
   modelled. The reader's refusals follow `text.rs` and `declare_datatype` as read, so `both/signatures.txt`
   compares them with the Rust's.
 - **A checker's identity.** Lean doesn't model it. `proof-gate judge-as-another-checker` holds the Rust to it:

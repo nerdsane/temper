@@ -95,13 +95,19 @@ pub fn fire<A: Actor>(
             name: row.name.clone(),
             generation: row.generation,
         };
+        let gave_up = row.gave_up;
         let timer = Timer {
             name: row.name,
             deadline_ms: row.deadline_ms,
             attempt: row.attempt,
             payload: row.payload,
         };
-        let done = match instance.on_timer(&mut ctx, timer).await {
+        let ran = if gave_up {
+            instance.on_give_up(&mut ctx, timer).await
+        } else {
+            instance.on_timer(&mut ctx, timer).await
+        };
+        let done = match ran {
             Ok(()) => ctx.fired(&firing).and_then(|()| ctx.note_change()),
             Err(error) => Err(error),
         };
@@ -128,13 +134,11 @@ pub fn begin_firing(slot: &Slot, now_ms: u64) -> Result<Option<TimerRow>, String
     slot.call(false, |txn| txn.next_due_timer(now_ms))
 }
 
-/// One library run's work, with its transaction left open for the commit. Run on disk work. With the
-/// seam on, a timer out of retries leaves a record of its give-up.
+/// One library run's work, with its transaction left open for the commit. Run on disk work.
 pub fn library(
     slot: &Slot,
     run: &LibraryRun,
     now: Now,
-    seam: bool,
 ) -> Result<(RunResult, TimerChange), String> {
     slot.begin()?;
     let result = match run {
@@ -144,13 +148,15 @@ pub fn library(
                     .timer(&firing.name)?
                     .filter(|row| row.generation == firing.generation)
                 {
-                    if row.retries_left == 0 && seam {
-                        txn.timer_gave_up(&row)?;
+                    let wait = names::backoff_ms(u64::from(row.attempt));
+                    let deadline = now.wall_ms.saturating_add(wait);
+                    let attempts = row.attempt.saturating_add(1);
+                    if row.gave_up {
+                        txn.timer_give_up(&firing.name, firing.generation, attempts, deadline)?;
                     } else if row.retries_left == 0 {
-                        txn.timer_fired(&firing.name, firing.generation)?;
+                        // The actor hears of it next, so it comes due now.
+                        txn.timer_give_up(&firing.name, firing.generation, attempts, now.wall_ms)?;
                     } else {
-                        let wait = names::backoff_ms(u64::from(row.attempt));
-                        let deadline = now.wall_ms.saturating_add(wait);
                         txn.timer_retry(&firing.name, firing.generation, deadline)?;
                     }
                 }

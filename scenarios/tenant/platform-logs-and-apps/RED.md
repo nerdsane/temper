@@ -28,6 +28,28 @@ scenario=only_a_person_makes_an_app seed=1 commit=53158ebfdc442d0982f7672beb5334
 scenario=readable_names_are_per_owner seed=1 commit=53158ebfdc442d0982f7672beb53340a9443ec6e assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
 scenario=caller_text_moves_no_key seed=1 commit=53158ebfdc442d0982f7672beb53340a9443ec6e assertion=create_tenant by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None } on cluster-platform should have committed, and got Refused { reason: NotAllowed, read: [] }
 
+## One scenario again, after its own file changed
+
+`platform_facts_live_in_their_logs.rs` gained a type alias for lint, so it needs a red of its own. The machine is built now, so the commit below removes what the scenario is about: `record_identity` commits with no identity record in it, and the next commits put that back exactly.
+
+scenario=platform_facts_live_in_their_logs seed=1 commit=df87e96f42cbed8677b9d05f2ad88ea97eff513a assertion=an identity record is not in the tenant's log
+
+Main then changed `crates/temper-scenarios/src/main.rs`, which the line above can't outlast, so this is the same red again with main merged in.
+
+scenario=platform_facts_live_in_their_logs seed=1 commit=c93f4408c4d1f1d491c5fe6b1051bc37223f5a6b assertion=an identity record is not in the tenant's log
+
+## Two scenarios again, after the workload changed
+
+`load.rs`, which all ten share, now goes on asking for a delete until one is answered, so every red above is out of date. The machine is built, so the commit below removes what two of these scenarios are about: a node's join commits with no record in it, and a tenant's delete commits with no key destroyed. The commits after it put that back exactly. The other eight still owe a red for this change.
+
+scenario=a_deleted_tenant_is_gone_for_good seed=1 commit=b70ccd0e7b3233c81a6f2faaf1afeaebfd0f44d0 assertion=a tenant's delete left its key tdc88c0cdb296e7d50b720b13e951a41c-/data whole
+scenario=platform_facts_live_in_their_logs seed=1 commit=b70ccd0e7b3233c81a6f2faaf1afeaebfd0f44d0 assertion=a node's join is not in the cluster's log
+
+`load.rs` changed once more after those two, by one line clippy asked for, so these are the same two reds again, and the ones that count.
+
+scenario=a_deleted_tenant_is_gone_for_good seed=1 commit=ee82e74f69ae9e91e51d0e2ebe71ddab8237dcc2 assertion=a tenant's delete left its key tdc88c0cdb296e7d50b720b13e951a41c-/data whole
+scenario=platform_facts_live_in_their_logs seed=1 commit=ee82e74f69ae9e91e51d0e2ebe71ddab8237dcc2 assertion=a node's join is not in the cluster's log
+
 ## What these do not reach yet
 
 Each waits on a machine that is not there, so no scenario here can run it. Whoever counts these rows should know they rest on it.

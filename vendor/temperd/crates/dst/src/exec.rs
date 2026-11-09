@@ -1143,7 +1143,7 @@ impl<A: Actor> Cluster<A> {
                 let outcome = slot
                     .as_ref()
                     .ok_or_else(|| "no database".to_owned())
-                    .and_then(|s| run::library(s, &library, now, seam));
+                    .and_then(|s| run::library(s, &library, now));
                 if let Some(slot) = slot {
                     h.exec.finishing.insert(
                         work,
@@ -1523,7 +1523,9 @@ impl<A: Actor> Cluster<A> {
                 Output::WakeRefused { .. } => {
                     self.coverage.insert("a wake was refused");
                 }
-                Output::WakeMoved { actor, node: to } => {
+                Output::WakeMoved {
+                    actor, node: to, ..
+                } => {
                     self.coverage
                         .insert("a wake was routed to the actor's owner");
                     self.wake_routes.insert(actor, to);
@@ -1849,10 +1851,31 @@ impl<A: Actor> Cluster<A> {
         now_ms: u64,
     ) -> Result<(), String> {
         let actor = activation.actor.clone();
+        let wanted = self.deliver_timer.remove(&actor);
+        let run_before = wanted
+            .as_ref()
+            .and_then(|(timer, _)| self.timer_rows_run.get(&(actor.clone(), timer.clone())))
+            .cloned();
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
         let slot = h.local.slot(&actor)?;
         // What the audit needs before the run can change anything.
         let saved = slot.call(true, |txn| txn.timers())?;
+        // A delivery the host chose to make, of a row that need not be due or still be there.
+        let delivered = match &wanted {
+            // A lost branch can have handed its generation to another setting since, and a repeat of one
+            // setting is no firing of another.
+            Some((_, true)) => run_before.map(|row| {
+                let same = saved.iter().any(|one| {
+                    one.name == row.name
+                        && one.generation == row.generation
+                        && one.payload == row.payload
+                });
+                let generation = if same { row.generation } else { 0 };
+                temperd_storage::db::TimerRow { generation, ..row }
+            }),
+            Some((timer, false)) => saved.iter().find(|row| row.name == *timer).cloned(),
+            None => None,
+        };
         let instance = h
             .exec
             .instances
@@ -1867,7 +1890,7 @@ impl<A: Actor> Cluster<A> {
                 slot: slot.clone(),
             },
         );
-        match run::begin_firing(&slot, now_ms) {
+        match run::begin_firing(&slot, now_ms).map(|chosen| delivered.clone().or(chosen)) {
             Err(error) => {
                 h.exec.report(
                     work,
@@ -1925,7 +1948,8 @@ impl<A: Actor> Cluster<A> {
                         slot,
                         body: TaskBody::Handler {
                             message: None,
-                            firing: Some(firing),
+                            // A repeat is no firing of the row set now, so nothing retries it.
+                            firing: delivered.is_none().then_some(firing),
                             future,
                         },
                         runnable: true,
@@ -1934,8 +1958,16 @@ impl<A: Actor> Cluster<A> {
                         polls: 0,
                     },
                 );
-                self.timer_started(node, &activation, &row, &saved, now_ms)?;
-                self.journal_start_timer(node, &activation.actor, &row);
+                if delivered.is_none() {
+                    self.timer_rows_run
+                        .insert((actor.clone(), row.name.clone()), row.clone());
+                    self.timer_started(node, &activation, &row, &saved, now_ms)?;
+                    self.journal_start_timer(node, &activation.actor, &row);
+                } else {
+                    self.coverage
+                        .insert("a host delivered a timer of its own choosing");
+                    self.timer_turn(node, &activation);
+                }
             }
         }
         Ok(())

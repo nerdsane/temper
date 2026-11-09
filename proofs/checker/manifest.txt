@@ -45,6 +45,7 @@ agent every_row_no_solver_reaches
 agent each_operator_evaluated
 agent three_truths_cannot_differ
 refused supposes_all_it_needs                         two_choices         NoRefutation
+refused a_binders_name_taken_for_its_variable         a_binders_name_after_its_body SideConditionFails
 refused names_a_closed_scopes_step                    two_choices         UnknownStep
 refused assumes_what_is_no_fact                       two_choices         AssumptionNotInQuestion
 refused states_what_the_rule_does_not_give            two_choices         ConclusionDiffers
@@ -162,6 +163,9 @@ refused a_function_hidden_by_a_binder_anyway          a_function_hidden_by_a_bin
 refused a_tester_of_what_a_binder_hides_anyway        a_tester_of_what_a_binder_hides Unsupported
 refused a_tester_only_the_proof_language_writes_anyway a_tester_only_the_proof_language_writes Unsupported
 refused a_sort_a_solver_holds_for_itself_anyway       a_sort_a_solver_holds_for_itself ReservedName
+refused a_constructor_named_as_a_solvers_function_anyway a_constructor_named_as_a_solvers_function ReservedName
+refused a_selector_named_as_a_solvers_tester_anyway   a_selector_named_as_a_solvers_tester ReservedName
+lemma-refused a_rule_proven_through_a_solvers_function a_rule_with_a_model a_constructor_named_as_a_solvers_function_anyway a_constructor_named_as_a_solvers_function ReservedName
 lemma-refused a_rule_proven_through_a_quoted_binder a_rule_with_a_model a_binder_quoted_true_anyway a_binder_quoted_true Unsupported
 refused a_sum_past_what_a_number_holds                a_sum_past_what_a_number_holds NumberTooLarge
 refused a_product_past_what_a_number_holds            a_product_past_what_a_number_holds NumberTooLarge

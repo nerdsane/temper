@@ -56,6 +56,8 @@ cat >"$work/bin/rustc" <<SHIM
 export LLVM_PROFILE_FILE="$work/profiles/%p-%m.profraw"
 case " \$* " in
 *unknown-none*) exec "$real_rustc" "\$@" ;;
+# Only v2's own functions are counted below. What they stand on needs no counters, and costs less without.
+*/registry/src/*|*" vendor/temperd/"*|*/vendor/temperd/*) exec "$real_rustc" "\$@" ;;
 esac
 "$real_rustc" "\$@" -Cinstrument-coverage || exit
 out=
@@ -69,6 +71,8 @@ fi
 SHIM
 chmod +x "$work/bin/rustc" || cannot_tell "no place to build"
 export PATH="$work/bin:$PATH" RUSTC="$work/bin/rustc" CARGO_TARGET_DIR="$work/target"
+# The scripts below link what this build holds, with coverage on, and don't build it again.
+export TEMPER_V2_CHECK_LIBS="$work/target"
 export LLVM_PROFILE_FILE="$work/profiles/%p-%m.profraw"
 
 cargo build -q --locked --workspace || cannot_tell "the tree did not build with coverage on"
@@ -87,14 +91,28 @@ done <"$work/scenarios" >"$work/runs"
 
 # Whether each passes is its own result, and what it ran before it failed still ran. But what looks unrun
 # below may be what a failed one would have run.
-did_not_pass=()
+run_script() {
+    local script="$(basename "$1")"
+    "$1" >"$work/said-$script" 2>&1 || echo "checks/$script: $(tail -n 1 "$work/said-$script")" >>"$work/did-not-pass"
+}
+export -f run_script
+export work
 for path in checks/*; do
     script="$(basename "$path")"
     if [ ! -f "$path" ] || [ ! -x "$path" ] || [[ " ${run_no_kernel_code[*]} " == *" $script "* ]]; then
         continue
     fi
-    "$path" >"$work/said" 2>&1 || did_not_pass+=("checks/$script: $(tail -n 1 "$work/said")")
-done
+    printf '%s\0' "$path"
+done | xargs -0 -n 1 -P "$(($(nproc) / 3 + 1))" bash -c 'run_script "$1"' _
+did_not_pass=()
+if [ -f "$work/did-not-pass" ]; then
+    mapfile -t did_not_pass <"$work/did-not-pass"
+fi
+
+# A program a script runs with no environment writes its profile where it stands, which may be this tree.
+# What it ran still ran, and the tree must end as it began, or no check after this one runs.
+find . -path ./target -prune -o -path ./.git -prune -o -type f -name 'default_*.profraw' \
+    -exec mv -t "$work/profiles" {} +
 
 # Only now, so nothing above runs what only this build turns on. Its code is counted and never run.
 cargo build -q --locked --workspace --all-features || cannot_tell "the tree did not build with every feature on"

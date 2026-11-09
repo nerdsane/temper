@@ -74,7 +74,6 @@ crates/temper-egress/src/secret/vault.rs: fn unsealed
 crates/temper-egress/src/telemetry.rs: fn to
 crates/temper-egress/src/telemetry.rs: fn write
 crates/temper-host/src/scope.rs: fn app_bucket_prefix
-crates/temper-host/src/scope.rs: fn running_scope
 crates/temper-host/src/scope.rs: fn tenant_bucket_prefix
 crates/temper-io/src/lib.rs: fn find_on_path
 crates/temper-io/src/log.rs: fn write
@@ -99,12 +98,6 @@ crates/temper-ir/src/scope.rs: fn app_scope
 crates/temper-ir/src/scope.rs: fn as_str
 crates/temper-ir/src/scope.rs: fn bits
 crates/temper-ir/src/scope.rs: fn bits
-crates/temper-ir/src/scope.rs: fn new
-crates/temper-ir/src/scope.rs: fn new
-crates/temper-ir/src/scope.rs: fn new
-crates/temper-ir/src/scope.rs: fn new
-crates/temper-ir/src/scope.rs: fn new
-crates/temper-ir/src/scope.rs: fn new
 crates/temper-ir/src/scope.rs: fn tenant
 crates/temper-ir/src/scope.rs: fn tenant_scope
 crates/temper-ir/src/values.rs: fn eq
@@ -153,9 +146,7 @@ crates/temper-kernel/src/scope.rs: fn app_key_prefix
 crates/temper-kernel/src/scope.rs: fn default
 crates/temper-kernel/src/scope.rs: fn get
 crates/temper-kernel/src/scope.rs: fn get_mut
-crates/temper-kernel/src/scope.rs: fn id_bits
 crates/temper-kernel/src/scope.rs: fn insert
-crates/temper-kernel/src/scope.rs: fn mint_running
 crates/temper-kernel/src/scope.rs: fn new
 crates/temper-kernel/src/scope.rs: fn platform_log_name
 crates/temper-kernel/src/scope.rs: fn remove
@@ -166,8 +157,6 @@ crates/temper-kernel/src/scope.rs: fn tenant_key_prefix
 crates/temper-quint-parser/src/error.rs: fn fmt
 crates/temper-quint-parser/src/error.rs: fn fmt
 crates/temper-quint-parser/src/error.rs: fn fmt
-crates/temper-quint-parser/src/syntax.rs: fn location
-crates/temper-quint-parser/src/syntax.rs: fn span
 crates/temper-step/src/explore.rs: fn first
 crates/temper-step/src/explore.rs: fn id
 crates/temper-step/src/explore.rs: fn minus_one

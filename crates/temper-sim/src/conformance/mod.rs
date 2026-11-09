@@ -6,7 +6,10 @@
 //! each step below goes through the real engine, and each condition lands at the I/O boundary, from the
 //! seed, while the seed's schedule runs. What a scenario needs to hold one request of a node back while
 //! the rest go on, and to read which files the bucket holds, is the simulator's own.
-use crate::{DRIVE_STEPS, Event, Failure, FaultKind, IoId, NodeView, Scenario, Schedule, Sim, Step, World};
+use crate::{
+    DRIVE_STEPS, Event, Failure, FaultKind, IoId, NodeView, Scenario, Schedule, Sim, Step, World, runtime_name,
+    scenario_name,
+};
 use std::collections::BTreeSet;
 use temper_kernel::MakesMachine;
 use temperd_dst::stream_seed;
@@ -132,7 +135,7 @@ impl Kit {
             EngineOutput::Owner(Effect::Lost(Activation { actor, epoch, .. })) => {
                 self.tell(NodeEvent::OwnershipLost {
                     node,
-                    actor: actor.clone(),
+                    actor: scenario_name(actor),
                     epoch: *epoch,
                 });
             }
@@ -143,7 +146,7 @@ impl Kit {
                 pointer,
             } => self.tell(NodeEvent::StartHook {
                 node,
-                actor: activation.actor.clone(),
+                actor: scenario_name(&activation.actor),
                 epoch: activation.epoch,
                 snapshot_stored: *snapshot_stored,
                 still_owner: *still_owner,
@@ -153,7 +156,7 @@ impl Kit {
                 for task in self.listeners.of(activation).to_vec() {
                     self.tell(NodeEvent::CommitHeard {
                         node,
-                        actor: activation.actor.clone(),
+                        actor: scenario_name(&activation.actor),
                         task,
                         sequence: *seq,
                     });
@@ -206,6 +209,7 @@ impl<M: MakesMachine> Sim<M> {
     /// The files of this actor the bucket holds now, in key order.
     #[must_use]
     pub fn stored_files(&self, actor: &str) -> Vec<StoredFile> {
+        let actor = &runtime_name(actor);
         let prefix = list_prefix(actor);
         self.cluster
             .stored_objects(&prefix)
@@ -347,7 +351,7 @@ impl<M: MakesMachine> Sim<M> {
         task: u64,
         _scenario: &mut impl Scenario,
     ) -> Result<(), Failure> {
-        if let Some(holder) = self.cluster.activation(node, actor).cloned() {
+        if let Some(holder) = self.cluster.activation(node, &runtime_name(actor)).cloned() {
             self.kit.listeners.listen(holder, task);
         }
         Ok(())
@@ -363,7 +367,7 @@ impl<M: MakesMachine> Sim<M> {
         let app = app.to_owned();
         self.take(Step::Adopt { node, app, change }, scenario)
     }
-    /// What the barrier's signal says now. An app's actors are the ones named `<app>/...`.
+    /// What the barrier's signal says now.
     #[must_use]
     pub fn barrier(&self, app: &str, change: u64) -> Barrier {
         temper_host::node::barrier(&self.cluster.leases(), |node| {
@@ -394,21 +398,21 @@ impl<M: MakesMachine> Sim<M> {
     /// Where this node says this actor is placed, which any node reads from the owner record.
     #[must_use]
     pub fn placement(&self, _node: u64, actor: &str) -> Option<u64> {
-        self.cluster.owner_of(actor)?.holder.map(|holder| holder.node)
+        self.cluster.owner_of(&runtime_name(actor))?.holder.map(|holder| holder.node)
     }
     /// This node lets this actor go now, whatever its idle time.
     pub fn unload(&mut self, node: u64, actor: &str, scenario: &mut impl Scenario) -> Result<(), Failure> {
         if !self.reachable(node) {
             return Ok(());
         }
-        self.take(Step::LetGo(node, actor.to_owned()), scenario)
+        self.take(Step::LetGo(node, runtime_name(actor)), scenario)
     }
     /// This node keeps this actor loaded, however long it is idle, until it is unloaded.
     pub fn pin(&mut self, node: u64, actor: &str, scenario: &mut impl Scenario) -> Result<(), Failure> {
         if !self.reachable(node) {
             return Ok(());
         }
-        self.take(Step::Pin(node, actor.to_owned()), scenario)
+        self.take(Step::Pin(node, runtime_name(actor)), scenario)
     }
     /// One page of this prefix, from this key, of at most so many rows, read on this node through the
     /// seam's list. `None` while the node cannot read that actor.
@@ -420,10 +424,11 @@ impl<M: MakesMachine> Sim<M> {
         start: &[u8],
         limit: usize,
     ) -> Result<Option<Page>, String> {
-        self.cluster.read_page(node, actor, prefix, start, limit)
+        self.cluster.read_page(node, &runtime_name(actor), prefix, start, limit)
     }
     /// The actor's database as the files the bucket held at this time on the run's clock had it, if they do.
     pub fn read_stored_files_at(&mut self, actor: &str, at_ms: u64) -> Result<Option<DatabaseImage>, String> {
+        let actor = &runtime_name(actor);
         let prefix = list_prefix(actor);
         let image = image_of(actor, self.cluster.stored_by(&prefix, at_ms))?;
         Ok(image.map(DatabaseImage))
@@ -437,10 +442,11 @@ impl<M: MakesMachine> Sim<M> {
         image: &DatabaseImage,
         scenario: &mut impl Scenario,
     ) -> Result<(), Failure> {
-        let seed: Vec<Operation> = seed_actor(actor, &image.0, self.cluster.elapsed_ms());
+        let actor = runtime_name(actor);
+        let seed: Vec<Operation> = seed_actor(&actor, &image.0, self.cluster.elapsed_ms());
         self.take(Step::Outside(seed), scenario)?;
         if self.reachable(node) {
-            self.take(Step::Load(node, actor.to_owned()), scenario)?;
+            self.take(Step::Load(node, actor), scenario)?;
         }
         Ok(())
     }
@@ -450,7 +456,7 @@ impl NodeView<'_> {
     /// Each give-up recorded for this actor that this holder can read and rely on: one its restore
     /// brought, or one in a commit that is durable while it still holds the actor.
     pub fn timer_give_ups(&self, actor: &str) -> Result<Vec<GiveUp>, String> {
-        let rows = self.rows(actor, temperd_execution::GIVE_UP_PREFIX)?.unwrap_or_default();
+        let rows = self.rows(actor, temperd_execution::GAVE_UP_PREFIX)?.unwrap_or_default();
         let Some(node) = self
             .cluster
             .engine(self.id)
@@ -458,8 +464,9 @@ impl NodeView<'_> {
         else {
             return Ok(vec![]);
         };
-        let status = node.status(actor);
-        let holds = node.activation(actor).map(|holder| holder.epoch);
+        let name = runtime_name(actor);
+        let status = node.status(&name);
+        let holds = node.activation(&name).map(|holder| holder.epoch);
         let still_holder = holds.is_some() && holds == self.cluster.owner_epoch(actor);
         let relied_on = |seq: u64| seq <= status.restored_seq || (still_holder && seq <= status.durable_seq);
         let records = rows.iter().filter_map(|(key, value)| GiveUpRecord::parse(key, value));

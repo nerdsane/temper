@@ -11,12 +11,12 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
-use temper_ir::kinds::expr::CalendarPart;
+use temper_ir::kinds::expr::{CalendarPart, Expr};
 use temper_ir::kinds::principal::{Cause, Principal};
-use temper_ir::schema::CheckedInput;
+use temper_ir::schema::{CheckedInput, InputSchema, ServerValues};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 
-use crate::interpret::{Decided, Planned, Refusal, Tables, transition};
+use crate::interpret::{Decided, Frame, Planned, Refusal, Tables, evaluate, transition};
 use crate::on_values::{MoveFacts, OnValues};
 use crate::rule_checks::{GeneratedCheck, generate_checks};
 use crate::value_side::{StepError, ValueSide};
@@ -88,7 +88,7 @@ fn id_value(record: &Name, id: &OpaqueId) -> Value {
 
 impl ActorRecords {
     /// These tables with an empty one for each type of this entity group that has no record yet.
-    fn tables_for_group(&self, app: &App, record: &Name) -> Tables<Value>
+    pub fn tables_for_group(&self, app: &App, record: &Name) -> Tables<Value>
 /*@ requires names_are_ordered(), @*/ {
         let mut tables = self.tables.clone();
         for declared in app.records.iter() {
@@ -342,3 +342,39 @@ pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOu
 }
 
 /*@ } @*/
+
+/// Is this expression of a rule true on these tables, for a search over values? `this` is the record and the id
+/// a rule about one record reads. It reads as the rule's own check does, and what can't be read is not true.
+pub fn rule_reads_true(
+    table: &TransitionTable,
+    expr: &Expr,
+    tables: &Tables<Value>,
+    this: Option<(&Value, &Value)>,
+    now: &Time,
+    principal: &Principal,
+) -> bool {
+    let server = ServerValues {
+        principal: principal.clone(),
+        commit_time: now.clone(),
+        stored_bytes: None,
+    };
+    let no_keys = InputSchema { keys: Vec::new() };
+    let Ok(input) = no_keys.check_request(&[], &server) else {
+        return false;
+    };
+    let mut side = OnValues::new(MoveFacts {
+        input: &input,
+        now,
+        principal,
+        cause: Cause::Request,
+    });
+    let frame = Frame::over(table.app(), tables);
+    let frame = match this {
+        Some((this, id)) => frame.reading_this(this, id),
+        None => frame,
+    };
+    let Ok(value) = evaluate(&mut side, expr, &frame) else {
+        return false;
+    };
+    side.may_go_on(&value).unwrap_or(false)
+}

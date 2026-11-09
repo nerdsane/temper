@@ -18,12 +18,14 @@ pub(super) const TRIES: u8 = 3;
 pub fn adoption_key(app: &str, change: u64, node: u64) -> String {
     format!("adopted/{}/{change}/{node}.json", actor_segment(app))
 }
+/// What sets an app's name apart in the name of one of its actors, from what stays one segment in a key.
+pub const APP_MARK: &str = "__";
 /// The control actor of the app this actor belongs to, unless it is that actor. An app's actors are
-/// the ones named `<app>/...`.
+/// the ones named `<app>__...`.
 #[must_use]
 pub fn control_of(actor: &str) -> Option<String> {
-    let (app, rest) = actor.split_once('/')?;
-    (rest != CONTROL_ACTOR).then(|| format!("{app}/{CONTROL_ACTOR}"))
+    let (app, rest) = actor.split_once(APP_MARK)?;
+    (rest != CONTROL_ACTOR).then(|| format!("{app}{APP_MARK}{CONTROL_ACTOR}"))
 }
 const CONTROL_ACTOR: &str = "control";
 /// Where every node's lease lives.

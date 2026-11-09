@@ -38,16 +38,14 @@ use std::{
 
 type Result<T = ()> = std::result::Result<T, String>;
 const RESERVED: &str = "_temperd_";
-/// Where the runtime keeps each timer's give-up, among the actor's own rows, so that the machine
-/// can read one with its ordinary `list` and delete it in the commit that journals its outcome.
-pub const GIVE_UP_PREFIX: &[u8] = b"_temperd/give-up/";
 const SCHEMA: &str = "BEGIN;
     CREATE TABLE IF NOT EXISTS _temperd_kv(key BLOB PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS _temperd_meta(id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL);
     INSERT OR IGNORE INTO _temperd_meta VALUES (1, 0);
     CREATE TABLE IF NOT EXISTS _temperd_timers(
       name TEXT PRIMARY KEY, deadline_ms INTEGER NOT NULL, payload BLOB NOT NULL,
-      retries_left INTEGER NOT NULL, attempt INTEGER NOT NULL, generation INTEGER NOT NULL
+      retries_left INTEGER NOT NULL, attempt INTEGER NOT NULL, generation INTEGER NOT NULL,
+      gave_up INTEGER NOT NULL DEFAULT 0
     ) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS _temperd_timers_due ON _temperd_timers(deadline_ms, name);
     CREATE TABLE IF NOT EXISTS _temperd_wake(
@@ -378,9 +376,7 @@ impl Writer {
         if self.open {
             return Err("a handler is already running".into());
         }
-        self.connection
-            .execute_batch("BEGIN IMMEDIATE")
-            .map_err(text)?;
+        run(&self.connection, "BEGIN IMMEDIATE", []).map_err(text)?;
         self.open = true;
         self.wrote = false;
         Ok(())
@@ -417,11 +413,14 @@ impl Writer {
         let result = (|| {
             self.still_open()?;
             if self.wrote {
-                self.connection
-                    .execute("UPDATE _temperd_meta SET seq = seq + 1", [])
-                    .map_err(text)?;
+                run(
+                    &self.connection,
+                    "UPDATE _temperd_meta SET seq = seq + 1",
+                    [],
+                )
+                .map_err(text)?;
             }
-            self.connection.execute_batch("COMMIT").map_err(text)
+            run(&self.connection, "COMMIT", []).map(drop).map_err(text)
         })();
         match result {
             Ok(()) => {
@@ -442,7 +441,7 @@ impl Writer {
         if self.open {
             self.open = false;
             if !self.connection.is_autocommit() {
-                self.connection.execute_batch("ROLLBACK").map_err(text)?;
+                run(&self.connection, "ROLLBACK", []).map_err(text)?;
             }
         }
         Ok(())
@@ -464,7 +463,7 @@ impl Capturer {
     pub fn release(&mut self) -> Result {
         if self.reading {
             self.reading = false;
-            self.reader.execute_batch("COMMIT").map_err(text)?;
+            run(&self.reader, "COMMIT", []).map_err(text)?;
         }
         Ok(())
     }
@@ -482,10 +481,11 @@ impl Capturer {
         if self.reading {
             return Err("the capturer is already reading".into());
         }
-        self.reader.execute_batch("BEGIN").map_err(text)?;
+        run(&self.reader, "BEGIN", []).map_err(text)?;
         self.mark_seq = self
             .reader
-            .query_row("SELECT seq FROM _temperd_meta", [], |r| r.get::<_, i64>(0))
+            .prepare_cached("SELECT seq FROM _temperd_meta")
+            .and_then(|mut query| query.query_row([], |r| r.get::<_, i64>(0)))
             .map_err(text)? as u64;
         self.reading = true;
         Ok(self.disk.files.read(&self.wal_path()))
@@ -671,7 +671,7 @@ pub fn open_image(mut image: Vec<u8>) -> Result<Connection> {
     Ok(c)
 }
 
-/// A timer that ran out of retries, as the runtime recorded it in the commit that deleted its row.
+/// A timer that ran out of retries, as the runtime recorded it under [`GAVE_UP_PREFIX`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GiveUp {
     pub timer: String,
@@ -682,10 +682,10 @@ pub struct GiveUp {
 }
 
 impl GiveUp {
-    /// Read one row under [`GIVE_UP_PREFIX`].
+    /// Read one row under [`GAVE_UP_PREFIX`].
     #[must_use]
     pub fn parse(key: &[u8], value: &[u8]) -> Option<Self> {
-        let timer = std::str::from_utf8(key.strip_prefix(GIVE_UP_PREFIX)?).ok()?;
+        let timer = std::str::from_utf8(key.strip_prefix(GAVE_UP_PREFIX)?).ok()?;
         let (attempts, seq) = std::str::from_utf8(value).ok()?.split_once(' ')?;
         Some(Self {
             timer: timer.to_owned(),
@@ -713,9 +713,19 @@ pub struct TimerRow {
     pub attempt: u32,
     /// Numbers one setting of this name, so a handler that sets its own name keeps the new row.
     pub generation: u64,
+    /// It has spent its retries, and the actor has not yet been told.
+    pub gave_up: bool,
 }
 
-const TIMER_COLUMNS: &str = "name, deadline_ms, payload, retries_left, attempt, generation";
+const TIMER_COLUMNS: &str =
+    "name, deadline_ms, payload, retries_left, attempt, generation, gave_up";
+/// What a give-up's record is kept under, in the actor's own rows: this, and the timer's name. Its value
+/// is how many runs failed and the commit that recorded it, which [`GiveUp::parse`] reads.
+pub const GAVE_UP_PREFIX: &[u8] = b"gave-up/";
+
+fn gave_up_key(name: &str) -> Vec<u8> {
+    [GAVE_UP_PREFIX, name.as_bytes()].concat()
+}
 
 fn timer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TimerRow> {
     Ok(TimerRow {
@@ -725,12 +735,13 @@ fn timer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TimerRow> {
         retries_left: r.get::<_, i64>(3)? as u32,
         attempt: r.get::<_, i64>(4)? as u32,
         generation: r.get::<_, i64>(5)? as u64,
+        gave_up: r.get::<_, i64>(6)? != 0,
     })
 }
 
 fn timer_rows(c: &Connection) -> Result<Vec<TimerRow>> {
     let mut query = c
-        .prepare(&format!(
+        .prepare_cached(&format!(
             "SELECT {TIMER_COLUMNS} FROM _temperd_timers ORDER BY deadline_ms, name"
         ))
         .map_err(text)?;
@@ -753,7 +764,7 @@ pub fn image_kv(c: &Connection, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>
 
 fn kv_list(c: &Connection, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
     let mut query = c
-        .prepare("SELECT key, value FROM _temperd_kv WHERE key >= ?1 ORDER BY key")
+        .prepare_cached("SELECT key, value FROM _temperd_kv WHERE key >= ?1 ORDER BY key")
         .map_err(text)?;
     let rows = query
         .query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -767,6 +778,38 @@ fn kv_list(c: &Connection, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         out.push((key, value));
     }
     Ok(out)
+}
+
+fn kv_page(
+    c: &Connection,
+    prefix: &[u8],
+    start: &[u8],
+    most: usize,
+) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+    let mut query = c
+        .prepare_cached("SELECT key, value FROM _temperd_kv WHERE key >= ?1 ORDER BY key LIMIT ?2")
+        .map_err(text)?;
+    let most = i64::try_from(most).unwrap_or(i64::MAX);
+    let rows = query
+        .query_map(params![prefix.max(start), most], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .map_err(text)?;
+    let mut out = vec![];
+    for row in rows {
+        let (key, value): (Vec<u8>, Vec<u8>) = row.map_err(text)?;
+        if !key.starts_with(prefix) {
+            break;
+        }
+        out.push((key, value));
+    }
+    Ok(out)
+}
+
+/// One statement from this connection's cache of them: the same few run all day, and parsing each
+/// again took a tenth of what a handler cost.
+fn run(c: &Connection, sql: &str, values: impl rusqlite::Params) -> rusqlite::Result<usize> {
+    c.prepare_cached(sql)?.execute(values)
 }
 
 fn connect(disk: &LocalDisk, path: &str, config: &Config) -> Result<Connection> {
@@ -849,33 +892,32 @@ impl Txn<'_> {
         self.usable()?;
         self.db
             .connection
-            .query_row("SELECT value FROM _temperd_kv WHERE key = ?1", [key], |r| {
-                r.get(0)
-            })
-            .optional()
+            .prepare_cached("SELECT value FROM _temperd_kv WHERE key = ?1")
+            .and_then(|mut query| query.query_row([key], |r| r.get(0)).optional())
             .map_err(text)
     }
     pub fn put(&mut self, key: &[u8], value: &[u8]) -> Result {
         self.writable()?;
         self.db.wrote = true;
-        self.db
-            .connection
-            .execute(
-                "INSERT INTO _temperd_kv(key, value) VALUES (?1, ?2)
+        run(
+            &self.db.connection,
+            "INSERT INTO _temperd_kv(key, value) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                params![key, value],
-            )
-            .map(drop)
-            .map_err(text)
+            params![key, value],
+        )
+        .map(drop)
+        .map_err(text)
     }
     pub fn delete(&mut self, key: &[u8]) -> Result {
         self.writable()?;
         self.db.wrote = true;
-        self.db
-            .connection
-            .execute("DELETE FROM _temperd_kv WHERE key = ?1", [key])
-            .map(drop)
-            .map_err(text)
+        run(
+            &self.db.connection,
+            "DELETE FROM _temperd_kv WHERE key = ?1",
+            params![key],
+        )
+        .map(drop)
+        .map_err(text)
     }
     pub fn list(&mut self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         self.usable()?;
@@ -939,11 +981,12 @@ impl Txn<'_> {
              VALUES (?1, ?2, ?3, ?4, 0, ?5)
              ON CONFLICT(name) DO UPDATE SET deadline_ms = excluded.deadline_ms,
                payload = excluded.payload, retries_left = excluded.retries_left, attempt = 0,
-               generation = excluded.generation",
+               generation = excluded.generation, gave_up = 0",
             params![name, deadline_ms as i64, payload, i64::from(retries), generation],
         )
         .map(drop)
-        .map_err(text)
+        .map_err(text)?;
+        self.forget_give_up(name)
     }
     /// Cancel a timer. Nothing happens if no row has this name.
     pub fn cancel_timer(&mut self, name: &str) -> Result {
@@ -953,7 +996,41 @@ impl Txn<'_> {
             .connection
             .execute("DELETE FROM _temperd_timers WHERE name = ?1", [name])
             .map(drop)
-            .map_err(text)
+            .map_err(text)?;
+        self.forget_give_up(name)
+    }
+    /// This setting has spent its retries. Its row stays, so that its actor still gets to run, and
+    /// says so, and from here on a run of it is a run of `on_give_up`. A row the actor can read names
+    /// the timer, and it stays until the actor has journaled it or set the name again. Returns whether
+    /// a row changed.
+    pub fn timer_give_up(
+        &mut self,
+        name: &str,
+        generation: u64,
+        attempts: u32,
+        deadline_ms: u64,
+    ) -> Result<bool> {
+        self.writable()?;
+        self.db.wrote = true;
+        let changed = self
+            .db
+            .connection
+            .execute(
+                "UPDATE _temperd_timers SET gave_up = 1, deadline_ms = ?3
+                 WHERE name = ?1 AND generation = ?2",
+                params![name, generation as i64, deadline_ms as i64],
+            )
+            .map(|changed| changed > 0)
+            .map_err(text)?;
+        if changed {
+            let seq = self.db.seq() + 1;
+            self.put(&gave_up_key(name), format!("{attempts} {seq}").as_bytes())?;
+        }
+        Ok(changed)
+    }
+    /// The record of a give-up goes, since the actor's own commit holds it now.
+    pub fn forget_give_up(&mut self, name: &str) -> Result {
+        self.delete(&gave_up_key(name))
     }
     /// The timer to fire next: the earliest deadline at or before `now_ms`, then the first name.
     pub fn next_due_timer(&mut self, now_ms: u64) -> Result<Option<TimerRow>> {
@@ -1001,15 +1078,6 @@ impl Txn<'_> {
             )
             .map(drop)
             .map_err(text)
-    }
-    /// A timer ran out of retries. Its row goes, and in the same commit a row under
-    /// [`GIVE_UP_PREFIX`] says so, where the machine can read it and commit its outcome.
-    pub fn timer_gave_up(&mut self, row: &TimerRow) -> Result {
-        self.timer_fired(&row.name, row.generation)?;
-        let key = [GIVE_UP_PREFIX, row.name.as_bytes()].concat();
-        let attempts = u64::from(row.attempt) + 1;
-        let seq = self.db.seq() + 1;
-        self.put(&key, format!("{attempts} {seq}").as_bytes())
     }
     /// Spend one retry and move the deadline, for this setting. Returns whether a row changed.
     pub fn timer_retry(&mut self, name: &str, generation: u64, deadline_ms: u64) -> Result<bool> {

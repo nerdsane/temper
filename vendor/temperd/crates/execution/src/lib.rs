@@ -24,7 +24,7 @@ pub const READ_POINTER: &[u8] = b"temperd:read-pointer";
 /// The row of an app's control actor that holds the app's pointer.
 pub const POINTER_KEY: &[u8] = b"pointer";
 
-pub use temperd_storage::db::{GIVE_UP_PREFIX, GiveUp as GiveUpRecord};
+pub use temperd_storage::db::{GAVE_UP_PREFIX, GiveUp as GiveUpRecord};
 pub use temperd_timers::TimerChange;
 
 /// One setting of one timer, which a failed firing's retry run has to find again.
@@ -37,7 +37,7 @@ pub struct Firing {
 /// A run on the handler slot with no author code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LibraryRun {
-    /// Spend a retry and move the deadline, or delete the row and give up.
+    /// Spend a retry and move the deadline, or record a give-up.
     Retry(Firing),
     /// The current entry woke the actor early, so store a new one and make it current.
     Reconcile,

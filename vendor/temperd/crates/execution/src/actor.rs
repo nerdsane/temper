@@ -30,6 +30,15 @@ pub trait Actor: Send + Sized + 'static {
             Err("this actor has no timer handler".to_owned())
         }
     }
+    /// A timer has spent its retries, and this is the actor's word of it, at least once. A row under
+    /// `GAVE_UP_PREFIX` names the timer until the actor calls [`Ctx::forget_give_up`]. An error rolls
+    /// its changes back, and this runs again after the backoff, since nothing has ended the timer yet.
+    fn on_give_up(&mut self, ctx: &mut Ctx, timer: Timer) -> impl Future<Output = Result> + Send {
+        async move {
+            let _ = (ctx, timer);
+            Ok(())
+        }
+    }
 }
 
 /// A timer that has come due.
@@ -138,6 +147,10 @@ impl Ctx {
     /// Cancel a timer. It takes effect only if this handler's other changes do.
     pub fn cancel_timer(&mut self, name: &str) -> Result {
         self.with(|txn| txn.cancel_timer(name))
+    }
+    /// This actor has journaled this timer's give-up, so the record of it goes.
+    pub fn forget_give_up(&mut self, name: &str) -> Result {
+        self.with(|txn| txn.forget_give_up(name))
     }
     /// A timer's handler succeeded, so its row goes in the same transaction.
     pub(crate) fn fired(&mut self, firing: &Firing) -> Result {
