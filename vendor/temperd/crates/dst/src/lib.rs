@@ -770,6 +770,14 @@ impl<A: Actor> Cluster<A> {
     pub fn start_node_with(&mut self, node: u64, given: Arc<A::Given>) {
         self.given_to.insert(node, given);
     }
+    /// What this node's life, once booted, starts its actors' code with, which its door reads too.
+    #[must_use]
+    pub fn given_of(&self, node: u64) -> Arc<A::Given> {
+        self.given_to
+            .get(&node)
+            .cloned()
+            .unwrap_or_else(|| self.given.clone())
+    }
     /// How many processes this node has had.
     #[must_use]
     pub fn boots(&self, node: u64) -> u64 {
