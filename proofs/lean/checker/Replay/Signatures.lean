@@ -1466,7 +1466,7 @@ end Line345
 
 -- line 350, refused by the reader here (Unsupported): (assert (and (exists ((x Int)) true) (= x 0)))
 
--- line 351, refused by the reader here (Unsupported): (assert (and (forall ((x Int) (y Int)) true) (= x y)))
+-- line 351, refused by the reader here (Unsupported): (assert (and (forall ((x Int) (y Int)) true) (= x 0)))
 
 -- line 352, refused by the reader here (Unsupported): (assert (and (forall ((x Int)) (forall ((y Int)) true)) (= y 0)))
 
