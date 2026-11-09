@@ -52,3 +52,7 @@ scenario=a_quint_registry_runs_under_faults seed=1 commit=33062c555bedbaba1c33aa
 scenario=a_quint_guard_finds_a_child_by_its_id seed=1 commit=33062c555bedbaba1c33aa5f6c8352d3d6161019 assertion=transition 144: labelled-parcel on node 1, at 3: scan committed None and the step refuses it for PolicyRefused
 scenario=a_quint_rule_compares_rows_by_their_fields seed=1 commit=33062c555bedbaba1c33aa5f6c8352d3d6161019 assertion=transition 204: shelf-1 on node 3, at 1: retire committed None and the step refuses it for PolicyRefused
 scenario=a_quint_shop_runs_under_faults seed=1 commit=33062c555bedbaba1c33aa5f6c8352d3d6161019 assertion=transition 194: customer-1 on node 1, at 4: greet committed None and the step refuses it for PolicyRefused
+
+A Quint app holds to what its text says, at a commit that takes its behaviour out: a Quint `<` reads as at most. The next commit but one puts it back.
+
+scenario=a_quint_app_does_what_its_text_says seed=1 commit=08f982056db071831b3539ad5ffbecb70b5f2720 assertion=transition 364: is_less on guards answered Applied { position: 13 }

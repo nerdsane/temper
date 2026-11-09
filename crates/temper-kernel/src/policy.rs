@@ -11,11 +11,13 @@ use alloc::vec::Vec;
 use core::fmt::Debug;
 
 use temper_ir::kinds::App;
+use temper_ir::kinds::action::Action;
 use temper_ir::kinds::policy::{ActionRef, AppPart, Grantable};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_ir::verdict_record::VerdictRecord;
 use temper_step::authorized::{Authorized, NotAuthorized, WriteAsked, WriteRecord};
+use temper_step::{ActorRecords, Move, Moved};
 
 use crate::scope::{AppScope, ScopeHandle};
 
@@ -131,7 +133,38 @@ pub struct PolicyRequest {
 impl PolicyRequest {
     /// The request for one write the step has computed. A first move's resource is the record it would make.
     pub fn for_write(asked: &WriteAsked<'_>, authority: &Authority) -> Self {
-        let one = asked.one;
+        Self::on_record(asked.one, (asked.record, asked.id), Some(asked.fields), authority)
+    }
+
+    /// The request for one move the step has computed. A first move's resource is the record it would make.
+    pub fn for_move(one: &Move, action: &Action, before: &ActorRecords, moved: &Moved, authority: &Authority) -> Self {
+        let fields = before
+            .record(&action.record, &one.record)
+            .or_else(|| moved.next_records().record(&action.record, &one.record));
+        Self::on_fields(one, action, fields, authority)
+    }
+
+    /// The request for one move the step refused, on the fields its record stands at, if it is there, which is all
+    /// there is to ask about: what it says decides what that refusal may tell its caller (S-POLICY-06).
+    pub fn for_refused_move(
+        one: &Move,
+        action: &Action,
+        fields: Option<&BTreeMap<Name, Value>>,
+        authority: &Authority,
+    ) -> Self {
+        Self::on_fields(one, action, fields, authority)
+    }
+
+    fn on_fields(one: &Move, action: &Action, fields: Option<&BTreeMap<Name, Value>>, authority: &Authority) -> Self {
+        Self::on_record(one, (&action.record, &one.record), fields, authority)
+    }
+
+    fn on_record(
+        one: &Move,
+        (record, id): (&Name, &OpaqueId),
+        fields: Option<&BTreeMap<Name, Value>>,
+        authority: &Authority,
+    ) -> Self {
         let input = one.input.keys().filter_map(|key| {
             let value = one.input.get(key)?;
             Some((key.clone(), value.clone()))
@@ -143,9 +176,9 @@ impl PolicyRequest {
             now: one.now.clone(),
             action: ActionRef(one.action.clone()),
             resource: RequestResource {
-                record: asked.record.clone(),
-                id: asked.id.clone(),
-                fields: asked.fields.clone(),
+                record: record.clone(),
+                id: id.clone(),
+                fields: fields.cloned().unwrap_or_default(),
             },
             input: input.collect(),
         }
@@ -228,13 +261,32 @@ pub enum PolicyAnswer {
     },
 }
 
+/// What decided one request, which is what its refusal names (S-POLICY-06).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DecidedBy {
+    Permit,
+    /// A forbid refused it, by its stable name (S-POLICY-01). Where it has a condition, that can stop holding.
+    Forbid {
+        statement: String,
+        on_condition: bool,
+    },
+    /// No statement permits it, so there is none to name.
+    NoStatement,
+    /// The policy could not decide.
+    Undecided,
+}
+
 /// What answers the kernel's policy requests.
 pub trait PolicyDoor: Debug + Send {
     fn decide(&self, request: &PolicyRequest) -> PolicyAnswer;
     /// The decision on one write, as the one value a commit at this position can write it with (S-AUTH-04). Only
     /// the policy engine has such a value to give.
     fn authorize(&self, request: &PolicyRequest, position: u64) -> Result<Authorized<WriteRecord>, NotAuthorized>;
+    /// What decided this move.
+    fn decided_by(&self, request: &PolicyRequest) -> DecidedBy;
     fn readable(&self, request: &ReadRequest) -> ReadAnswer;
+    /// What decided this read, of the record as a whole: a forbid only if forbids stopped every field.
+    fn read_decided_by(&self, request: &ReadRequest) -> DecidedBy;
     fn part_readable(&self, request: &PartRequest) -> PolicyAnswer;
 }
 

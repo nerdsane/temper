@@ -22,8 +22,8 @@ use temper_ir::limits::{Count, DepthLeft, POLICY_REQUEST_DEPTH, POLICY_REQUEST_V
 use temper_ir::values::{Name, Time, Value};
 use temper_kernel::commit::{MoveMachine, Serving};
 use temper_kernel::policy::{
-    ActingFor, Authority, MakesDoors, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
-    RequestPrincipal, RequestResource,
+    ActingFor, Authority, DecidedBy, MakesDoors, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer,
+    ReadRequest, RequestPrincipal, RequestResource,
 };
 use temper_kernel::scope::{AppScope, ScopeHandle};
 use temper_step::TransitionTable;
@@ -81,6 +81,8 @@ struct Compiled {
     types: Types,
     set: cedar::PolicySet,
     weights: Vec<Weight>,
+    /// The name of each statement with a condition.
+    on_condition: BTreeSet<String>,
 }
 
 impl Compiled {
@@ -92,6 +94,7 @@ impl Compiled {
         let mut set = cedar::PolicySet::new();
         let mut weights = Vec::new();
         let mut named = BTreeSet::new();
+        let mut on_condition = BTreeSet::new();
         for statement in &app.policy.statements {
             let name = statement_name(serving_in, statement);
             let unbuilt = |_| Undecided::StatementUnbuilt { name: name.clone() };
@@ -101,8 +104,31 @@ impl Compiled {
                 set.add_static(policy)
                     .map_err(|_| Undecided::StatementUnbuilt { name: name.clone() })?;
             }
+            if statement.condition.is_some() {
+                on_condition.insert(name);
+            }
         }
-        Ok(Self { types, set, weights })
+        Ok(Self {
+            types,
+            set,
+            weights,
+            on_condition,
+        })
+    }
+
+    /// What Cedar's decision comes to: a forbid if one made it, named as the first by its name, so that which one
+    /// never turns on the order Cedar's own sets give them.
+    fn decided_by(&self, reached: &Reached) -> DecidedBy {
+        if reached.allowed {
+            return DecidedBy::Permit;
+        }
+        reached
+            .forbids
+            .first()
+            .map_or(DecidedBy::NoStatement, |statement| DecidedBy::Forbid {
+                statement: statement.clone(),
+                on_condition: self.on_condition.contains(statement),
+            })
     }
 
     /// What evaluating this action on this many values may spend. One for each value and each statement, and
@@ -266,6 +292,10 @@ impl CedarDoor {
     }
 
     fn decide_move(&self, request: &PolicyRequest) -> Result<bool, Undecided> {
+        Ok(self.reach_move(request)?.allowed)
+    }
+
+    fn reach_move(&self, request: &PolicyRequest) -> Result<Reached, Undecided> {
         let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
         let asked = Asked {
             principal: &request.principal,
@@ -280,7 +310,7 @@ impl CedarDoor {
         self.afford(compiled.work(&action, values))?;
         let (principal, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
         let resource = compiled.types.record(&request.resource.record, &request.resource.id);
-        permitted(compiled, (principal, action, resource), context, &entities)
+        reached(compiled, (principal, action, resource), context, &entities)
     }
 
     fn part_permitted(&self, request: &PartRequest) -> Result<bool, Undecided> {
@@ -302,6 +332,16 @@ impl CedarDoor {
     }
 
     fn fields_readable(&self, request: &ReadRequest) -> Result<Vec<Name>, Undecided> {
+        let each = self.reach_each_field(request)?;
+        Ok(each
+            .into_iter()
+            .filter(|(_, reached)| reached.allowed)
+            .map(|(field, _)| field)
+            .collect())
+    }
+
+    /// What Cedar decides of each field of a record this read is of.
+    fn reach_each_field(&self, request: &ReadRequest) -> Result<Vec<(Name, Reached)>, Undecided> {
         let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
         let asked = Asked {
             principal: &request.principal,
@@ -323,15 +363,33 @@ impl CedarDoor {
         self.afford(work)?;
         let (principal, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
         let resource = compiled.types.record(&request.resource.record, &request.resource.id);
-        let mut readable = Vec::new();
+        let mut each = Vec::new();
         for (field, read) in reads {
             let parts = (principal.clone(), read, resource.clone());
-            if permitted(compiled, parts, context.clone(), &entities)? {
-                readable.push(field.clone());
-            }
+            each.push((field.clone(), reached(compiled, parts, context.clone(), &entities)?));
         }
-        Ok(readable)
+        Ok(each)
     }
+
+    /// What decided a read, of the record as a whole.
+    fn read_decision(&self, request: &ReadRequest) -> Result<DecidedBy, Undecided> {
+        let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
+        let each = self.reach_each_field(request)?;
+        if each.iter().any(|(_, reached)| reached.allowed) {
+            return Ok(DecidedBy::Permit);
+        }
+        if each.is_empty() || each.iter().any(|(_, reached)| reached.forbids.is_empty()) {
+            return Ok(DecidedBy::NoStatement);
+        }
+        let first = each.iter().min_by_key(|(_, reached)| reached.forbids.first());
+        Ok(first.map_or(DecidedBy::NoStatement, |(_, reached)| compiled.decided_by(reached)))
+    }
+}
+
+/// What Cedar decided, when it reached a decision, with the forbids that made it, by name.
+struct Reached {
+    allowed: bool,
+    forbids: Vec<String>,
 }
 
 /// Cedar's decision, when it reached one with nothing going wrong. Cedar skips a policy that errors and decides
@@ -339,20 +397,39 @@ impl CedarDoor {
 /// value, since a value is what Cedar's own message may hold (C-03).
 fn permitted(
     compiled: &Compiled,
-    (principal, action, resource): (cedar::EntityUID, cedar::EntityUID, cedar::EntityUID),
+    parts: (cedar::EntityUID, cedar::EntityUID, cedar::EntityUID),
     context: cedar::Context,
     entities: &Entities,
 ) -> Result<bool, Undecided> {
+    Ok(reached(compiled, parts, context, entities)?.allowed)
+}
+
+/// The same, with the statements that decided it. A deny that names none is one no statement permits.
+fn reached(
+    compiled: &Compiled,
+    (principal, action, resource): (cedar::EntityUID, cedar::EntityUID, cedar::EntityUID),
+    context: cedar::Context,
+    entities: &Entities,
+) -> Result<Reached, Undecided> {
     let known = |uid| cedar::EntityUIDEntry::known(uid, None);
     let request = cedar::Request::new_unchecked(known(principal), known(action), known(resource), Some(context));
     let response = Authorizer::new().is_authorized(request, &compiled.set, entities);
     if let Some(AuthorizationError::PolicyEvaluationError { id, .. }) = response.diagnostics.errors.first() {
         return Err(Undecided::Evaluation(id.clone()));
     }
-    match response.decision {
-        Decision::Allow => Ok(true),
-        Decision::Deny => Ok(false),
-    }
+    Ok(match response.decision {
+        Decision::Allow => Reached {
+            allowed: true,
+            forbids: Vec::new(),
+        },
+        Decision::Deny => {
+            let by_name: BTreeSet<String> = response.diagnostics.reason.iter().map(ToString::to_string).collect();
+            Reached {
+                allowed: false,
+                forbids: by_name.into_iter().collect(),
+            }
+        }
+    })
 }
 
 impl PolicyDoor for CedarDoor {
@@ -375,6 +452,17 @@ impl PolicyDoor for CedarDoor {
             Ok(false) => Err(NotAuthorized::Refused),
             Err(undecided) => Err(NotAuthorized::Undecided { why: undecided.why() }),
         }
+    }
+
+    fn decided_by(&self, request: &PolicyRequest) -> DecidedBy {
+        let (Ok(compiled), Ok(reached)) = (&self.compiled, self.reach_move(request)) else {
+            return DecidedBy::Undecided;
+        };
+        compiled.decided_by(&reached)
+    }
+
+    fn read_decided_by(&self, request: &ReadRequest) -> DecidedBy {
+        self.read_decision(request).unwrap_or(DecidedBy::Undecided)
     }
 
     fn readable(&self, request: &ReadRequest) -> ReadAnswer {

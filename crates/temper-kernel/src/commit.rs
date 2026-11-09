@@ -29,6 +29,10 @@
 //! A caller's write is answered from the dedup index the same fold gives, before anything reads the move, so a
 //! repeat of a committed write gets its first receipt (S-COMMIT-03, see [`dedup`](crate::dedup)).
 //!
+//! A refused caller's reply also holds what that caller reads of it (S-POLICY-06, see [`refusal`](crate::refusal)):
+//! the same request is put to the step and the door once more on the same log, which names what decided it and says
+//! whether this caller may make the move at all, and so may hear what the record's state had to do with it.
+//!
 //! A commit that leaves an intent or a message also sets the actor's one wake-up behind pending work in its transaction,
 //! and whatever holds the actor then carries that work out from the log and from nothing else ([`delivery`]).
 //!
@@ -60,7 +64,7 @@ use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::{CLAIM_CHECK_AFTER, EFFECT_WAKE_AFTER, IDEMPOTENCY_KEY, TIMER_DELIVERY_RETRIES};
-use temper_ir::schema::ServerValues;
+use temper_ir::schema::{InputRefusal, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::authorized::{
     Authorized, AuthorizedMove, NotAuthorized, PolicySide, WriteAsked, WriteRecord, through_the_door,
@@ -86,9 +90,10 @@ use crate::log::{
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::platform::PlatformMachine;
-use crate::policy::{Authority, MakesDoors, PolicyDoor, PolicyRequest};
-use crate::read::{AuthorizedRead, GuardRead, Minted, ReadAt, StoredRecord, UnderPolicy, guard_may_read};
+use crate::policy::{Authority, DecidedBy, MakesDoors, PolicyDoor, PolicyRequest};
+use crate::read::{AuthorizedRead, GuardRead, Minted, ReadAt, StoredRecord, UnderPolicy, decided_read, guard_may_read};
 use crate::read_models::store_rows_of;
+use crate::refusal::{self, TypedRefusal, put_told, read_told};
 use crate::scope::{AppId, RunningScope};
 use crate::served::ServedMachine;
 use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
@@ -647,12 +652,18 @@ impl MoveReply {
     /// Its form. A refusal says after its reason the last position of the log it was decided on, if the log
     /// holds any, since it filled none of its own.
     pub fn to_bytes(&self, decided_on: Option<u64>) -> Vec<u8> {
+        self.telling(decided_on, None)
+    }
+
+    /// Its form, with what a refused caller reads (S-POLICY-06).
+    pub(crate) fn telling(&self, decided_on: Option<u64>, told: Option<&TypedRefusal>) -> Vec<u8> {
         let mut out = Vec::new();
         match self {
             Self::Refused { reason } => {
                 out.push(b'r');
                 reason.write(&mut out);
                 put_position(decided_on, &mut out);
+                put_told(told, &mut out);
             }
             Self::Applied { position } => {
                 out.push(b'a');
@@ -672,19 +683,30 @@ impl MoveReply {
 
     /// A reply, with the last position of the log it reflects: the one it filled, or the one it was decided on.
     pub fn reflecting(bytes: &[u8]) -> Result<(Self, Option<u64>), MachineError> {
+        let (reply, position, _) = Self::heard(bytes)?;
+        Ok((reply, position))
+    }
+
+    /// What a refused caller reads in this reply, if it says.
+    pub(crate) fn told_in(bytes: &[u8]) -> Result<Option<TypedRefusal>, MachineError> {
+        Ok(Self::heard(bytes)?.2)
+    }
+
+    fn heard(bytes: &[u8]) -> Result<(Self, Option<u64>, Option<TypedRefusal>), MachineError> {
         let mut reader = Reader::over(bytes);
         let reply = match reader.byte()? {
             b'r' => {
                 let reason = RefusedFor::read(&mut reader)?;
-                (Self::Refused { reason }, read_position(&mut reader)?)
+                let position = read_position(&mut reader)?;
+                (Self::Refused { reason }, position, read_told(&mut reader)?)
             }
             b'a' => {
                 let position = reader.number()?;
-                (Self::Applied { position }, Some(position))
+                (Self::Applied { position }, Some(position), None)
             }
             b'p' => {
                 let position = reader.number()?;
-                (Self::Replayed { position }, Some(position))
+                (Self::Replayed { position }, Some(position), None)
             }
             _ => {
                 return Err(InputError::Malformed {
@@ -1710,6 +1732,24 @@ impl<T: MoveTable> MakesMachine for MachineFrom<T> {
     }
 }
 
+/// The move this request asks of this action, if its action's closed schema takes its input.
+fn move_of(request: &MoveRequest, declared: &Action, cause: Cause, now: &Time) -> Result<Move, InputRefusal> {
+    let server = ServerValues {
+        principal: request.principal.clone(),
+        commit_time: now.clone(),
+        stored_bytes: None,
+    };
+    let input = declared.input.check_request(&request.input, &server)?;
+    Ok(Move {
+        action: request.action.clone(),
+        record: request.record.clone(),
+        input,
+        now: now.clone(),
+        principal: request.principal.clone(),
+        cause,
+    })
+}
+
 impl MoveMachine {
     /// What this machine runs under.
     pub(crate) const fn serving(&self) -> &Serving {
@@ -1742,25 +1782,9 @@ impl MoveMachine {
         let Some(declared) = self.table.app().action(&request.action) else {
             return Err(RefusedFor::UndeclaredAction);
         };
-        let server = ServerValues {
-            principal: request.principal.clone(),
-            commit_time: now.clone(),
-            stored_bytes: None,
-        };
-        let input = declared
-            .input
-            .check_request(&request.input, &server)
-            .map_err(|why| RefusedFor::BadInput {
-                why: format!("{why:?}"),
-            })?;
-        let one = Move {
-            action: request.action.clone(),
-            record: request.record.clone(),
-            input,
-            now: now.clone(),
-            principal: request.principal.clone(),
-            cause,
-        };
+        let one = move_of(request, declared, cause, now).map_err(|why| RefusedFor::BadInput {
+            why: format!("{why:?}"),
+        })?;
         self.guard_reads(declared, &one, log)?;
         let outcome = step(&self.table, records, &one);
         if let Some(watch) = &mut self.watch {
@@ -2382,23 +2406,78 @@ impl MoveMachine {
 
     /// One read, of the log as this transaction sees it, which it leaves as it found it. Absent comes only from
     /// a fold that read every row, so no error is ever said as absent (S-COMMIT-02). A record leaves only through the
-    /// one door, decided for this caller on the value this fold holds (S-READ-01).
+    /// one door, decided for this caller on the value this fold holds (S-READ-01), and what a caller it refused reads
+    /// comes from what decided that and what the app declares (S-POLICY-06).
     fn run_read(&self, request: &ReadRequest, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
+        let now = log.commit_time(txn.now());
+        let at = ReadAt {
+            cause: Cause::Request,
+            now: &now,
+        };
         let reply = match log.stored(&request.record, &request.id) {
-            Some(stored) => {
-                let now = log.commit_time(txn.now());
-                let at = ReadAt {
-                    cause: Cause::Request,
-                    now: &now,
-                };
-                ReadReply::of(AuthorizedRead::mint(stored, &request.principal, at, self.door.as_ref()))
-            }
+            Some(stored) => ReadReply::of(AuthorizedRead::mint(stored, &request.principal, at, self.door.as_ref())),
             None => ReadReply::Absent {
                 position: log.last_position(),
             },
         };
-        reply.to_bytes()
+        let told = matches!(reply, ReadReply::Refused).then(|| {
+            let stored = log.stored(&request.record, &request.id);
+            let said = stored.zip(self.door.as_ref());
+            let said = said.map(|(stored, under)| decided_read(stored, &request.principal, at, under));
+            refusal::of_read(
+                self.table.app(),
+                &request.record,
+                &request.id,
+                &request.principal,
+                said.as_ref(),
+            )
+        });
+        reply.to_bytes(told.as_ref())
+    }
+
+    /// What the app's policy says of this move, by name, on the log it was refused on. A move the step refused has
+    /// only its record as it stands to be asked about.
+    fn decided_of(&self, one: &Move, declared: &Action, log: &LogSoFar) -> Option<DecidedBy> {
+        let under = self.door.as_ref()?;
+        let request = match step(&self.table, &log.records, one) {
+            StepOutcome::Applied(moved) => {
+                PolicyRequest::for_move(one, declared, &log.records, &moved, &under.authority)
+            }
+            StepOutcome::Refused(_) => {
+                let stands = log.stored(&declared.record, &one.record);
+                let fields = stands.as_ref().map(|stored| &stored.fields);
+                PolicyRequest::for_refused_move(one, declared, fields, &under.authority)
+            }
+        };
+        Some(under.door.decided_by(&request))
+    }
+
+    /// A write's reply. A refusal writes nothing, so the log it is told on is the log it was decided on.
+    fn replying(
+        &self,
+        asked: &MoveRequest,
+        (reply, decided_on): (MoveReply, Option<u64>),
+        txn: &mut impl Txn,
+    ) -> Result<Vec<u8>, MachineError> {
+        let reason = match &reply {
+            MoveReply::Refused { reason } if !matches!(reason, RefusedFor::NeedsClaims { .. }) => reason,
+            MoveReply::Refused { .. } | MoveReply::Applied { .. } | MoveReply::Replayed { .. } => {
+                return Ok(reply.to_bytes(decided_on));
+            }
+        };
+        let app = self.table.app();
+        let log = LogSoFar::read(app, txn)?;
+        let now = log.commit_time(txn.now());
+        let declared = app.action(&asked.action);
+        let one = declared.map(|declared| (declared, move_of(asked, declared, Cause::Request, &now)));
+        let (said, input) = match &one {
+            Some((declared, Ok(one))) => (self.decided_of(one, declared, &log), None),
+            Some((_, Err(input))) => (None, Some(input)),
+            None => (None, None),
+        };
+        let told = refusal::of_move(app, asked, reason, said.as_ref(), input);
+        Ok(reply.telling(decided_on, told.as_ref()))
     }
 
     /// One page of a record's history (S-READ-05), of the log as this transaction sees it, which it leaves as it found
@@ -2784,15 +2863,14 @@ impl ActorMachine for MoveMachine {
             Some(b'c') => {
                 let asked = Conditional::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
-                let (reply, decided_on) =
-                    self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
-                Ok(reply.to_bytes(decided_on))
+                let reply = self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
+                self.replying(&asked.request, reply, txn)
             }
             _ => {
                 let asked = MoveRequest::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
-                let (reply, decided_on) = self.run_write(log.next_position, log, &asked, None, txn)?;
-                Ok(reply.to_bytes(decided_on))
+                let reply = self.run_write(log.next_position, log, &asked, None, txn)?;
+                self.replying(&asked, reply, txn)
             }
         }
     }
