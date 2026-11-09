@@ -51,7 +51,7 @@ use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::status::NodeReport;
 
 use crate::json::{as_value, parse, quoted, written};
-use crate::refusal::{Status, answer, of_caller, of_move, of_platform, of_read, refused, refused_for, unavailable};
+use crate::refusal::{Status, answer, of_caller, of_move, of_platform, refused, refused_for, telling, unavailable};
 use crate::route::{Route, route_of};
 pub use crate::status::{NodeAsk, NodeHeard};
 use crate::status::{StatusAsked, StatusAt};
@@ -1283,7 +1283,11 @@ impl Api {
             ReadOutcome::Failed {
                 code: FailureCode::ReadRefused,
                 ..
-            } => of_read(heard_refusal(ended).as_ref()),
+            } => telling(
+                Status::NotAllowed,
+                vec![("code", quoted("not_allowed"))],
+                heard_refusal(ended).as_ref(),
+            ),
             ReadOutcome::Failed { .. } => unavailable(),
         })
     }
