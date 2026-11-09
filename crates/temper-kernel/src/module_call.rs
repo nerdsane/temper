@@ -463,14 +463,33 @@ impl DeclaredInputs {
     /// has each field given as it stands, so one the commit does not hold has no value and is refused by name.
     pub fn of_stored(contract: &ModuleContract, stored: &Value) -> Result<Self, InputRefused> {
         let mut given = BTreeMap::new();
-        if !matches!(contract.input, Type::Record(_)) {
-            given.insert(contract.name.clone(), Given::Built(stored.clone()));
-        } else if let Value::Record(fields) = stored {
-            for (input, value) in fields {
-                given.insert(input.clone(), Given::Built(value.clone()));
+        match &contract.input {
+            // Each field is one declared input. What is not its record stands for nothing of it, so then the first declared
+            // field has no value.
+            Type::Record(_) => {
+                if let Value::Record(fields) = stored {
+                    for (input, value) in fields {
+                        given.insert(input.clone(), Given::Built(value.clone()));
+                    }
+                }
+            }
+            Type::Bool
+            | Type::Int
+            | Type::Text
+            | Type::Time
+            | Type::Milliseconds
+            | Type::Blob
+            | Type::List(..)
+            | Type::Set(..)
+            | Type::Map(..)
+            | Type::Sum(..)
+            | Type::Id(..)
+            | Type::ForeignId(..)
+            | Type::User
+            | Type::Principal => {
+                given.insert(contract.name.clone(), Given::Built(stored.clone()));
             }
         }
-        // What is not its record stands for nothing of it, so with none of these its first declared field has no value.
         Self::gather(contract, &given)
     }
 

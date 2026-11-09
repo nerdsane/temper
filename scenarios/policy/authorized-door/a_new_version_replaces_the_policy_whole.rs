@@ -82,10 +82,10 @@ fn held() -> HeldBundle {
 /// What this bundle's statements let a caller of this kind do, and nothing else's.
 fn its_bundle_says(bundle: &str, action: &str, kind: CallerKind) -> bool {
     kind == Person
-        && match (bundle, action) {
-            (FIRST | SECOND, "NoteOpen") | (FIRST, "NoteTouch") | (SECOND, "NotePin") => true,
-            _ => false,
-        }
+        && matches!(
+            (bundle, action),
+            (FIRST | SECOND, "NoteOpen") | (FIRST, "NoteTouch") | (SECOND, "NotePin")
+        )
 }
 
 /// The rule of the run, on every view of every log: what wrote is what the bundle it names permits.
