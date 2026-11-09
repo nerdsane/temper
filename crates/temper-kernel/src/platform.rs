@@ -714,8 +714,8 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::ReadApp
         | PlatformAction::RecordImport
         | PlatformAction::DeleteTenant
-        | PlatformAction::ResolveIssuer
         | PlatformAction::ReadStanding => platform,
+        PlatformAction::ResolveIssuer => true,
         PlatformAction::CreateApp | PlatformAction::RenameApp => person || agent,
         PlatformAction::DeleteApp => platform || person || agent,
         PlatformAction::EraseUser => platform || person,
@@ -1325,7 +1325,7 @@ impl Asked<'_> {
     fn decide(&self) -> Result<Decided, PlatformRefusal> {
         let action = self.request.action;
         if self.facts.gone {
-            return Err(PlatformRefusal::Gone);
+            return Err(PlatformRefusal::NoSuch);
         }
         if !self.log.takes(action) || !may_ask(action, self.who) {
             return Err(PlatformRefusal::NotAllowed);
