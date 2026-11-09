@@ -41,7 +41,7 @@ fn value_within(json: Json, depth: DepthLeft) -> Option<Value> {
 /// The one JSON value these bytes are, if they are one.
 pub fn parse(bytes: &[u8]) -> Option<Json> {
     let mut reader = Reader { bytes, at: 0 };
-    let value = reader.value(DepthLeft::of(RECURSION))?;
+    let value = reader.next_value(DepthLeft::of(RECURSION))?;
     reader.skip_space();
     reader.peek().is_none().then_some(value)
 }
@@ -76,21 +76,21 @@ impl Reader<'_> {
         (self.next_byte()? == wanted).then_some(())
     }
 
-    fn word(&mut self, word: &[u8]) -> Option<()> {
+    fn past_word(&mut self, word: &[u8]) -> Option<()> {
         let to = self.at.saturating_add(word.len());
         (self.bytes.get(self.at..to)? == word).then(|| self.at = to)
     }
 
-    fn value(&mut self, depth: DepthLeft) -> Option<Json> {
+    fn next_value(&mut self, depth: DepthLeft) -> Option<Json> {
         let below = depth.deeper().ok()?;
         self.skip_space();
         match self.peek()? {
             b'{' => self.object(below.child()),
             b'[' => self.list(below.child()),
             b'"' => self.text().map(Json::Text),
-            b't' => self.word(b"true").map(|()| Json::Bool(true)),
-            b'f' => self.word(b"false").map(|()| Json::Bool(false)),
-            b'n' => self.word(b"null").map(|()| Json::Null),
+            b't' => self.past_word(b"true").map(|()| Json::Bool(true)),
+            b'f' => self.past_word(b"false").map(|()| Json::Bool(false)),
+            b'n' => self.past_word(b"null").map(|()| Json::Null),
             b'-' | b'0'..=b'9' => self.number(),
             _ => None,
         }
@@ -110,7 +110,7 @@ impl Reader<'_> {
             let key = self.text()?;
             self.skip_space();
             self.take(b':')?;
-            let value = self.value(below.child())?;
+            let value = self.next_value(below.child())?;
             if fields.iter().any(|(held, _)| *held == key) {
                 return None;
             }
@@ -134,7 +134,7 @@ impl Reader<'_> {
             return Some(Json::Array(values));
         }
         loop {
-            values.push(self.value(below.child())?);
+            values.push(self.next_value(below.child())?);
             self.skip_space();
             match self.next_byte()? {
                 b',' => {}
@@ -193,6 +193,28 @@ impl Reader<'_> {
         self.at = to;
         char::from_u32(u32::from(u16::from_str_radix(digits, 16).ok()?))
     }
+}
+
+/// One value's JSON form as text, unless it goes deeper than a value may.
+pub fn written(json: &Json, depth: DepthLeft) -> Option<String> {
+    let below = depth.deeper().ok()?;
+    Some(match json {
+        Json::Null => "null".to_owned(),
+        Json::Bool(value) => value.to_string(),
+        Json::Number(value) => value.to_decimal(),
+        Json::Text(value) => quoted(value),
+        Json::Array(values) => {
+            let parts: Option<Vec<String>> = values.iter().map(|value| written(value, below.child())).collect();
+            format!("[{}]", parts?.join(","))
+        }
+        Json::Object(fields) => {
+            let parts: Option<Vec<String>> = fields
+                .iter()
+                .map(|(key, value)| Some(format!("{}:{}", quoted(key), written(value, below.child())?)))
+                .collect();
+            format!("{{{}}}", parts?.join(","))
+        }
+    })
 }
 
 /// One text as JSON writes it.
