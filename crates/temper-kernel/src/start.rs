@@ -320,7 +320,7 @@ impl FirstStart {
             key: key_named(FIRST_START),
             action,
             input,
-            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+            principal: Principal::verified(CallerKind::Platform, OpaqueId::parse(PLATFORM).ok()?, None),
             verified_under: None,
         };
         let body = ask.to_bytes().ok()?;

@@ -19,7 +19,7 @@ use temper_step::integers::add;
 use crate::MachineError;
 use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply, RefusedFor};
 pub use crate::log::DEDUP_PREFIX;
-use crate::log::{put_bytes, put_count, put_text, write, write_value};
+use crate::log::{put_bytes, put_count, put_text, write};
 
 /// What a record settled, which an entry keeps so a holder whose view starts past the record can answer.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -19,7 +19,7 @@
 //! destruction does not yet put a value out of root's reach.
 
 use alloc::boxed::Box;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::encoding::write_u64;

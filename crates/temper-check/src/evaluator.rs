@@ -6,7 +6,7 @@
 //! `ite` only down the branch it takes, and a stop wherever the value side would have stopped, which refuses the move.
 //! Its integers are `i128`, as a term's are, and a number past that is no answer, which never counts as agreeing.
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;

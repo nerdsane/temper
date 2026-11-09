@@ -21,7 +21,7 @@ use temper_ir::values::{Name, OpaqueId, Value};
 
 use crate::MachineError;
 use crate::commit::{MoveReply, RefusedFor};
-use crate::log::{Reader, put_position, put_text, read_position, read_value, write, write_value};
+use crate::log::{Reader, put_position, read_position, read_value, write, write_value};
 use crate::read::{AuthorizedRead, Minted};
 
 /// What failed, and all an answer says of it. What else is known of it goes only to telemetry.
