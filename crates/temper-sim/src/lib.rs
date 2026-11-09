@@ -389,6 +389,9 @@ pub struct Options {
     /// The runtime runs with what the actor machine's seam asks of a node turned on, and the run goes as
     /// S-LOG-06's kit needs. Off, a run is the pinned runtime's as it stands, lapsed leases ending it.
     pub seam: bool,
+    /// A node with no lease yet holds what comes in until it has one, as a node's program is configured. The seam does
+    /// this as well.
+    pub waits_for_its_lease: bool,
     /// Keep count of what the bucket is asked, by the key it is asked of ([`Sim::bucket_work`]), for a run that measures
     /// a budget.
     pub count_bucket: bool,
@@ -438,6 +441,7 @@ impl Default for Options {
             operator: OperatorConfig::default(),
             listings_fail: false,
             seam: false,
+            waits_for_its_lease: false,
             count_bucket: false,
             work_between_faults: 0,
         }
@@ -448,8 +452,10 @@ impl Options {
     /// A run as a node's program is configured, whatever that is now: DST holds what a node runs.
     #[must_use]
     pub fn as_a_node_runs() -> Self {
+        let node = temperd_execution::Config::of_a_node();
         Self {
-            seam: temperd_execution::Config::of_a_node().seam,
+            seam: node.seam,
+            waits_for_its_lease: node.waits_for_its_lease,
             ..Self::default()
         }
     }
@@ -950,7 +956,10 @@ impl World<'_> {
     pub fn app_status(&self, app: &str) -> AppStatus {
         let control = format!("{app}{CONTROL_ACTOR}");
         let nodes = self.nodes();
-        app_status_of(nodes.iter().map(|node| node.start_status(&control)))
+        app_status_of(nodes.iter().map(|node| {
+            let ended = node.starts.and_then(|starts| starts.ended_under(&runtime_name(&control)));
+            (node.start_status(&control), ended)
+        }))
     }
     /// The change files the bucket holds for this actor, in key order.
     #[must_use]
@@ -1304,6 +1313,7 @@ impl<M: MakesMachine> Sim<M> {
             // A real node's machine starts on its first snapshot. S-LOG-06's kit holds the host with a sample machine
             // that doesn't, and stages a holder with its first snapshot on its way and a handler's file behind it.
             start_after_snapshot: !sim.options.seam || <M::Machine as ActorMachine>::STARTS_ON_ITS_FIRST_SNAPSHOT,
+            waits_for_its_lease: sim.options.waits_for_its_lease,
             idle_ms: sim.options.idle_ms,
             log_limit_frames: sim.options.log_limit_frames,
             ..ExecTuning::default()
@@ -1407,7 +1417,8 @@ impl<M: MakesMachine> Sim<M> {
     }
 
     /// A caller's request as a node's door takes it, which lists an unloaded actor's files first, and with none
-    /// answers absent and claims nothing (S-CLUSTER-02). The listing reads the bucket at this moment.
+    /// answers absent and claims nothing (S-CLUSTER-02). The listing reads the bucket at this moment, so a node the
+    /// partition in force keeps from the bucket hears no listing, as a real one would not, and that is a typed failure.
     pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
         let name = runtime_name(actor);
         let held_here = self
@@ -1418,7 +1429,8 @@ impl<M: MakesMachine> Sim<M> {
             return self.send(from, actor, body, scenario);
         }
         let keys = self.cluster.stored_keys(&name);
-        let has_files = (!self.options.listings_fail).then(|| keys.iter().any(|key| parse_file_key(key).is_some()));
+        let listed = !self.options.listings_fail && !self.cut_off_from_the_bucket().contains(&from);
+        let has_files = listed.then(|| keys.iter().any(|key| parse_file_key(key).is_some()));
         let now_ms = self.cluster.elapsed_ms();
         let told = match at_the_door::<M>(&self.bundles, mint_running(&name), has_files, body, now_ms) {
             AtTheDoor::ToTheActor => return self.send(from, actor, body, scenario),

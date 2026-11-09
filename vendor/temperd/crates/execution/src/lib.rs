@@ -151,6 +151,9 @@ pub struct Config {
     pub start_after_snapshot: bool,
     /// Each confirmed commit told as it happens, on a node with no seam, for what runs off any handler there.
     pub tell_commits: bool,
+    /// A node that has not had its lease yet holds what comes in until it has. The seam does this as well. Off, a node
+    /// with no seam refuses it, for its sender to try again.
+    pub waits_for_its_lease: bool,
 }
 
 impl Config {
@@ -161,6 +164,7 @@ impl Config {
         Self {
             start_after_snapshot: true,
             tell_commits: true,
+            waits_for_its_lease: true,
             ..Self::default()
         }
     }
@@ -185,6 +189,7 @@ impl Default for Config {
             seam: false,
             start_after_snapshot: false,
             tell_commits: false,
+            waits_for_its_lease: false,
         }
     }
 }

@@ -1579,6 +1579,11 @@ impl ActorMachine for PlatformMachine {
     /// The one machine that runs in no scope, since the cluster's log belongs to no tenant and no app.
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         self.running = running.ok();
+        if let Some(running) = self.running.clone()
+            && let Some(app) = self.of_an_app()
+        {
+            app.runs_in(Ok(running))?;
+        }
         Ok(())
     }
 
