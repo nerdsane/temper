@@ -164,6 +164,8 @@ pub enum Done {
         work: u64,
         activation: Activation,
         change: TimerChange,
+        /// What the instance says of how its start went.
+        said: Vec<u8>,
     },
     BuildFailed {
         work: u64,
@@ -290,6 +292,12 @@ pub enum Output {
     EntryTaken {
         work: u64,
         key: String,
+    },
+    /// For observers: an activation's hook ended, with what its instance says of how its start
+    /// went, or why there is no instance.
+    StartEnded {
+        activation: Activation,
+        ended: Result<Vec<u8>, String>,
     },
     /// A start hook wants the app's pointer from its control actor's holder. Messaging asks, and
     /// [`Input::PointerRead`] brings the answer.
@@ -637,7 +645,6 @@ impl Engine {
                 change,
                 moving,
             }),
-            Effect::TimerWaitEnded(activation) => self.tell_core(Event::TimerDue(activation)),
             Effect::TimersCommitted { activation, change } => {
                 self.tell_timers(TimerEvent::Committed { activation, change });
             }
@@ -756,7 +763,22 @@ impl Engine {
                     Notice::Installed { activation, .. } => {
                         let restored_at = self.node.status(&activation.actor).committed_seq;
                         self.confirmed.insert(activation.actor.clone(), restored_at);
-                        self.tell_core(Event::Installed(activation.clone()));
+                        if !self.core.start_after_snapshot() {
+                            self.tell_core(Event::Installed(activation.clone()));
+                        }
+                    }
+                    // Its first file is in the bucket, which is what its start was waiting for. Without the seam
+                    // nothing else rechecks the owner, so the hook waits for that here.
+                    Notice::Durable { activation, .. }
+                        if self.core.start_after_snapshot() && self.core.restoring(activation) =>
+                    {
+                        if self.core.seam() {
+                            self.tell_core(Event::Installed(activation.clone()));
+                        } else {
+                            self.tell_node(NodeInput::Owner(OwnerEvent::Recheck(
+                                activation.clone(),
+                            )));
+                        }
                     }
                     Notice::FinalStored(activation) => {
                         self.tell_core(Event::FinalStored(activation.clone()));
@@ -869,6 +891,12 @@ impl Engine {
             self.tell_core(event);
         }
         match rechecked {
+            // With no seam there is no pointer to read: its first snapshot is stored and it is still the owner.
+            Some((activation, still_owner, _)) if !self.core.seam() => {
+                if still_owner {
+                    self.tell_core(Event::Installed(activation));
+                }
+            }
             Some((activation, true, Some(control))) => {
                 self.out.push(Output::PointerWanted {
                     activation,
@@ -933,20 +961,33 @@ impl Engine {
                 work,
                 activation,
                 change,
-            } => self.tell_core(Event::Built {
-                work,
-                activation,
-                change,
-            }),
+                said,
+            } => {
+                self.out.push(Output::StartEnded {
+                    activation: activation.clone(),
+                    ended: Ok(said),
+                });
+                self.tell_core(Event::Built {
+                    work,
+                    activation,
+                    change,
+                });
+            }
             Done::BuildFailed {
                 work,
                 activation,
                 error,
-            } => self.tell_core(Event::BuildFailed {
-                work,
-                activation,
-                error,
-            }),
+            } => {
+                self.out.push(Output::StartEnded {
+                    activation: activation.clone(),
+                    ended: Err(error.clone()),
+                });
+                self.tell_core(Event::BuildFailed {
+                    work,
+                    activation,
+                    error,
+                });
+            }
             Done::Returned {
                 work,
                 result,

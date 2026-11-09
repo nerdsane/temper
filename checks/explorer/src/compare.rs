@@ -551,7 +551,7 @@ fn compare_liveness<F: Twin + Drivable>(fixture: F, tlc: &Tlc, log: &mut Log) ->
                     KnownLiveness::FalseCycling
                 };
                 log.check(
-                    lasso_stands(&fixture, index, &run.start, &run.to_cycle, &run.cycle),
+                    lasso_stands(&fixture, &instance, index, &run.start, &run.to_cycle, &run.cycle),
                     format!("{at}: the run replays, asks, is never answered and owes nothing"),
                 );
                 Some(shape)
@@ -576,6 +576,7 @@ fn compare_liveness<F: Twin + Drivable>(fixture: F, tlc: &Tlc, log: &mut Log) ->
 /// Holds a reported liveness run to what it claims, with none of the search's code.
 fn lasso_stands<F: ExploreStep>(
     fixture: &F,
+    instance: &Instance<F::Value>,
     rule: usize,
     start: &[u8],
     to_cycle: &[F::Move],
@@ -610,7 +611,7 @@ fn lasso_stands<F: ExploreStep>(
         .all(|state| fixture.rule_at(rule, state) != RuleAt::Answered);
     let rows_of = |state: &F::State| {
         let mut rows: Vec<PendingRow<F::Move>> = Vec::new();
-        fixture.pending(state, &mut rows);
+        fixture.pending(instance, state, &mut rows);
         rows
     };
     // The predicate, stated again here: a row is owed if it can go in every state the run keeps coming

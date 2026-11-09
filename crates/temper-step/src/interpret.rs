@@ -16,13 +16,17 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::Sentence;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, BindOp, Context, Expr, ManyOp, UnaryOp};
+/*@ use temper_ir::kinds::expr::MatchArm; @*/
+/*@ use temper_ir::kinds::first_timer; @*/
 use temper_ir::kinds::policy::Grantable;
 use temper_ir::kinds::record::{Record, Stamp};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
-use temper_ir::limits::{DepthLeft, RECURSION};
+use temper_ir::limits::{Below, DepthLeft, RECURSION};
 use temper_ir::values::{Name, Value};
 
 use crate::value_side::{Step, StepError, ValueSide};
+/*@ use crate::value_side::{Asked, copies_are_the_term}; @*/
+/*@ use vstd::std_specs::iter::IteratorSpec; @*/
 
 pub mod cedar_form;
 
@@ -156,10 +160,455 @@ pub fn evaluate<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Te
 
 /*@ verus! { @*/
 
+/*@
+/// What the binders around an expression hold for this name: the innermost that holds it.
+spec fn bound_in<'a, T>(bound: Option<&'a Binding<'a, T>>, name: Name) -> Option<T>
+    decreases bound,
+{
+    match bound {
+        Some(binding) => if binding.name@ == name@ { Some(binding.value) } else { bound_in(binding.outer, name) },
+        None => None,
+    }
+}
+
+/// This frame with one more binder around what it reads.
+spec fn holding_one<'a, T>(frame: Frame<'a, T>, name: Name, value: T) -> Frame<'a, T> {
+    Frame {
+        app: frame.app,
+        tables: frame.tables,
+        next_tables: frame.next_tables,
+        this: frame.this,
+        this_id: frame.this_id,
+        bound: Some(&Binding { name: &name, value, outer: frame.bound }),
+    }
+}
+
+/// The table of this record type among these, if it has one.
+pub open spec fn table_in<T>(tables: Tables<T>, record: Name) -> Option<T> {
+    if tables@.contains_key(record) { Some(tables@[record]) } else { None }
+}
+
+/// What an operator on one side means.
+spec fn unary_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    op: UnaryOp,
+    one: S::Term,
+) -> Option<S::Term> {
+    match op {
+        UnaryOp::Not => answers(Asked::Not(one)),
+        UnaryOp::Negate => answers(Asked::Negate(one)),
+        UnaryOp::Size => answers(Asked::Size(one)),
+        UnaryOp::Length => answers(Asked::Length(one)),
+        UnaryOp::Head => answers(Asked::Head(one)),
+        UnaryOp::Tail => answers(Asked::Tail(one)),
+        UnaryOp::Keys => answers(Asked::Keys(one)),
+        UnaryOp::PersonOf => answers(Asked::PersonOf(one)),
+    }
+}
+
+/// What an operator on both its sides means. `second` is, for `implies`, the choice its first side made, and
+/// "greater" is "less" with its sides turned round.
+spec fn binary_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    op: BinaryOp,
+    first: S::Term,
+    second: S::Term,
+) -> Option<S::Term> {
+    match op {
+        BinaryOp::Implies => Some(second),
+        BinaryOp::Iff | BinaryOp::Equal => answers(Asked::Equal(first, second)),
+        BinaryOp::NotEqual => match answers(Asked::Equal(first, second)) {
+            Some(equal) => answers(Asked::Not(equal)),
+            None => None,
+        },
+        BinaryOp::Add => answers(Asked::Add(first, second)),
+        BinaryOp::Subtract => answers(Asked::Subtract(first, second)),
+        BinaryOp::Multiply => answers(Asked::Multiply(first, second)),
+        BinaryOp::Divide => answers(Asked::Divide(first, second)),
+        BinaryOp::Remainder => answers(Asked::Remainder(first, second)),
+        BinaryOp::Less => answers(Asked::Less(first, second)),
+        BinaryOp::LessOrEqual => answers(Asked::LessOrEqual(first, second)),
+        BinaryOp::Greater => answers(Asked::Less(second, first)),
+        BinaryOp::GreaterOrEqual => answers(Asked::LessOrEqual(second, first)),
+        BinaryOp::TimePlus => answers(Asked::TimePlus(first, second)),
+        BinaryOp::TimeBetween => answers(Asked::TimeBetween(first, second)),
+        BinaryOp::Contains => answers(Asked::Contains(first, second)),
+        BinaryOp::Union => answers(Asked::Union(first, second)),
+        BinaryOp::Intersection => answers(Asked::Intersection(first, second)),
+        BinaryOp::Difference => answers(Asked::Difference(first, second)),
+        BinaryOp::IsSubset => answers(Asked::IsSubset(first, second)),
+        BinaryOp::Append => answers(Asked::Append(first, second)),
+        BinaryOp::Concat => answers(Asked::Concat(first, second)),
+        BinaryOp::At => answers(Asked::At(first, second)),
+        BinaryOp::Get => answers(Asked::Get(first, second)),
+        BinaryOp::ChildId => answers(Asked::ChildId(first, second)),
+    }
+}
+
+/// `and` over the first `count` items: each goes on only from what the ones before it left.
+spec fn and_upto<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    items: Seq<Expr>,
+    frame: Frame<'_, S::Term>,
+    below: nat,
+    count: nat,
+) -> Option<S::Term>
+    decreases below, count,
+{
+    if count == 0 || count > items.len() {
+        answers(Asked::Literal(Value::Bool(true)))
+    } else {
+        match and_upto::<S>(answers, items, frame, below, (count - 1) as nat) {
+            Some(all) => answers(Asked::Choice(
+                all,
+                means::<S>(answers, items[count - 1], frame, below),
+                answers(Asked::Literal(Value::Bool(false))),
+            )),
+            None => None,
+        }
+    }
+}
+
+/// `or` over the first `count` items: each goes on only from what the ones before it left.
+spec fn or_upto<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    items: Seq<Expr>,
+    frame: Frame<'_, S::Term>,
+    below: nat,
+    count: nat,
+) -> Option<S::Term>
+    decreases below, count,
+{
+    if count == 0 || count > items.len() {
+        answers(Asked::Literal(Value::Bool(false)))
+    } else {
+        match or_upto::<S>(answers, items, frame, below, (count - 1) as nat) {
+            Some(any) => answers(Asked::Choice(
+                any,
+                answers(Asked::Literal(Value::Bool(true))),
+                means::<S>(answers, items[count - 1], frame, below),
+            )),
+            None => None,
+        }
+    }
+}
+
+/// What each of the first `count` items means, if each means something.
+spec fn values_upto<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    items: Seq<Expr>,
+    frame: Frame<'_, S::Term>,
+    below: nat,
+    count: nat,
+) -> Option<Seq<S::Term>>
+    decreases below, count,
+{
+    if count == 0 || count > items.len() {
+        Some(Seq::empty())
+    } else {
+        match (values_upto::<S>(answers, items, frame, below, (count - 1) as nat), means::<S>(answers, items[count - 1], frame, below)) {
+            (Some(before), Some(value)) => Some(before.push(value)),
+            _ => None,
+        }
+    }
+}
+
+/// What each key and value of the first `count` entries means, if each means something.
+spec fn entries_upto<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    entries: Seq<(Expr, Expr)>,
+    frame: Frame<'_, S::Term>,
+    below: nat,
+    count: nat,
+) -> Option<Seq<(S::Term, S::Term)>>
+    decreases below, count,
+{
+    if count == 0 || count > entries.len() {
+        Some(Seq::empty())
+    } else {
+        let entry = entries[count - 1];
+        match (
+            entries_upto::<S>(answers, entries, frame, below, (count - 1) as nat),
+            means::<S>(answers, entry.0, frame, below),
+            means::<S>(answers, entry.1, frame, below),
+        ) {
+            (Some(before), Some(key), Some(value)) => Some(before.push((key, value))),
+            _ => None,
+        }
+    }
+}
+
+/// What each field of a record means, if each means something.
+spec fn fields_mean<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    fields: Map<Name, Expr>,
+    frame: Frame<'_, S::Term>,
+    below: nat,
+) -> Option<Map<Name, S::Term>>
+    decreases below, 1nat,
+{
+    if forall|name: Name| #[trigger] fields.contains_key(name) ==> means::<S>(answers, fields[name], frame, below) is Some {
+        Some(Map::new(fields.dom(), |name: Name| means::<S>(answers, fields[name], frame, below).unwrap()))
+    } else {
+        None
+    }
+}
+
+/// What this arm's body means for a value it takes, holding that value's payload if the arm binds one.
+spec fn arm_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    on: S::Term,
+    arm: MatchArm,
+    frame: Frame<'_, S::Term>,
+    below: nat,
+) -> Option<S::Term>
+    decreases below, 1nat,
+{
+    match arm.bound {
+        Some(name) => match answers(Asked::Payload(on, arm.variant)) {
+            Some(payload) => means::<S>(answers, arm.body, holding_one(frame, name, payload), below),
+            None => None,
+        },
+        None => means::<S>(answers, arm.body, frame, below),
+    }
+}
+
+/// What the last `count` arms of a match give, from the last arm back: an arm's own variant runs its body, and any
+/// other leaves what the arms after it gave.
+spec fn arms_after<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    on: S::Term,
+    arms: Seq<MatchArm>,
+    frame: Frame<'_, S::Term>,
+    below: nat,
+    count: nat,
+) -> Option<S::Term>
+    decreases below, count + 1,
+{
+    if count == 0 || count > arms.len() {
+        answers(Asked::NoMatchingArm)
+    } else {
+        let arm = arms[arms.len() - count];
+        match answers(Asked::IsVariant(on, arm.variant)) {
+            Some(takes_it) => answers(Asked::Choice(
+                takes_it,
+                arm_means::<S>(answers, on, arm, frame, below),
+                arms_after::<S>(answers, on, arms, frame, below, (count - 1) as nat),
+            )),
+            None => None,
+        }
+    }
+}
+
+/// What an expression means on this move, reading what this frame reads, with this many levels left: what the
+/// one step gives for it, over whatever it runs over (S-VERIFY-05). Past those levels it means nothing, and
+/// the step stops. `and`, `or`, `implies`, `if` and a match are the side's choice of what their branches mean, so
+/// that a branch not taken over values can stop and the rest still means something.
+pub closed spec fn means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    expr: Expr,
+    frame: Frame<'_, S::Term>,
+    levels: nat,
+) -> Option<S::Term>
+    decreases levels, 0nat,
+{
+    if levels == 0 {
+        None
+    } else {
+        let below = (levels - 1) as nat;
+        match expr {
+            Expr::Literal(value) => answers(Asked::Literal(value)),
+            Expr::Bound(name) => bound_in(frame.bound, name),
+            Expr::This => match frame.this {
+                Some(this) => Some(*this),
+                None => None,
+            },
+            Expr::Table(record) => table_in(*frame.tables, record),
+            Expr::NextTable(record) => match frame.next_tables {
+                Some(tables) => table_in(*tables, record),
+                None => None,
+            },
+            Expr::Input(key) => answers(Asked::Input(key)),
+            Expr::Context(Context::Now) => answers(Asked::Now),
+            Expr::Context(Context::Principal) => answers(Asked::Principal),
+            Expr::Context(Context::ActingFor) => answers(Asked::ActingFor),
+            Expr::CausedBy(cause) => answers(Asked::CausedBy(cause)),
+            Expr::CallerIs(kind) => answers(Asked::CallerIs(kind)),
+            Expr::AgentKindIs(kind) => answers(Asked::AgentKindIs(kind)),
+            Expr::Field { of, record, field } => match means::<S>(answers, *of, frame, below) {
+                Some(of) => answers(Asked::Field(of, record, field)),
+                None => None,
+            },
+            Expr::Stamp { of, which } => match means::<S>(answers, *of, frame, below) {
+                Some(of) => answers(Asked::Stamp(of, which)),
+                None => None,
+            },
+            Expr::Unary(op, one) => match means::<S>(answers, *one, frame, below) {
+                Some(one) => unary_means::<S>(answers, op, one),
+                None => None,
+            },
+            Expr::Binary(op, one, two) => {
+                // A child's parent, said as the move's own record, is that record's id.
+                let first = if op is ChildId && *one is This {
+                    match frame.this_id {
+                        Some(id) => Some(*id),
+                        None => None,
+                    }
+                } else {
+                    means::<S>(answers, *one, frame, below)
+                };
+                match first {
+                    Some(first) => {
+                        let second = if op is Implies {
+                            answers(Asked::Choice(
+                                first,
+                                means::<S>(answers, *two, frame, below),
+                                answers(Asked::Literal(Value::Bool(true))),
+                            ))
+                        } else {
+                            means::<S>(answers, *two, frame, below)
+                        };
+                        match second {
+                            Some(second) => binary_means::<S>(answers, op, first, second),
+                            None => None,
+                        }
+                    },
+                    None => None,
+                }
+            },
+            Expr::Many(ManyOp::And, items) => and_upto::<S>(answers, items@, frame, below, items@.len()),
+            Expr::Many(ManyOp::Or, items) => or_upto::<S>(answers, items@, frame, below, items@.len()),
+            Expr::Many(ManyOp::MakeSet, items) => match values_upto::<S>(answers, items@, frame, below, items@.len()) {
+                Some(values) => answers(Asked::MakeSet(values)),
+                None => None,
+            },
+            Expr::Many(ManyOp::MakeList, items) => match values_upto::<S>(answers, items@, frame, below, items@.len()) {
+                Some(values) => answers(Asked::MakeList(values)),
+                None => None,
+            },
+            Expr::If { condition, then, otherwise } => match means::<S>(answers, *condition, frame, below) {
+                Some(condition) => answers(Asked::Choice(
+                    condition,
+                    means::<S>(answers, *then, frame, below),
+                    means::<S>(answers, *otherwise, frame, below),
+                )),
+                None => None,
+            },
+            Expr::MakeRecord(fields) => match fields_mean::<S>(answers, fields@, frame, below) {
+                Some(made) => answers(Asked::MakeRecord(made)),
+                None => None,
+            },
+            Expr::With { of, field, value } => {
+                match (means::<S>(answers, *of, frame, below), means::<S>(answers, *value, frame, below)) {
+                    (Some(of), Some(value)) => answers(Asked::With(of, field, value)),
+                    _ => None,
+                }
+            },
+            Expr::MakeMap(entries) => match entries_upto::<S>(answers, entries@, frame, below, entries@.len()) {
+                Some(made) => answers(Asked::MakeMap(made)),
+                None => None,
+            },
+            Expr::Put { map, key, value } => {
+                match (
+                    means::<S>(answers, *map, frame, below),
+                    means::<S>(answers, *key, frame, below),
+                    means::<S>(answers, *value, frame, below),
+                ) {
+                    (Some(map), Some(key), Some(value)) => answers(Asked::Put(map, key, value)),
+                    _ => None,
+                }
+            },
+            Expr::Variant { name, payload } => match payload {
+                Some(payload) => match means::<S>(answers, *payload, frame, below) {
+                    Some(payload) => answers(Asked::Variant(name, Some(payload))),
+                    None => None,
+                },
+                None => answers(Asked::Variant(name, None)),
+            },
+            Expr::Match { on, arms } => match means::<S>(answers, *on, frame, below) {
+                Some(on) => arms_after::<S>(answers, on, arms@, frame, below, arms@.len()),
+                None => None,
+            },
+            Expr::Bind { op, over, bound, body } => match means::<S>(answers, *over, frame, below) {
+                Some(over) => {
+                    let each = |item: S::Term| means::<S>(answers, *body, holding_one(frame, bound, item), below);
+                    match op {
+                        BindOp::ForAll => S::for_all_gives(over, each),
+                        BindOp::Exists => S::exists_gives(over, each),
+                        BindOp::Filter => S::filter_gives(over, each),
+                        BindOp::Transform => S::transform_gives(over, each),
+                    }
+                },
+                None => None,
+            },
+            Expr::Fold { over, start, total, bound, body } => {
+                match (means::<S>(answers, *over, frame, below), means::<S>(answers, *start, frame, below)) {
+                    (Some(over), Some(start)) => S::fold_gives(
+                        over,
+                        start,
+                        |so_far: S::Term, item: S::Term| means::<S>(
+                            answers,
+                            *body,
+                            holding_one(holding_one(frame, total, so_far), bound, item),
+                            below,
+                        ),
+                    ),
+                    _ => None,
+                }
+            },
+            Expr::Format { template, values } => match values_upto::<S>(answers, values@, frame, below, values@.len()) {
+                Some(values) => answers(Asked::Format(template@, values)),
+                None => None,
+            },
+            Expr::CronNext { timer, after } => match (means::<S>(answers, *after, frame, below), first_timer(frame.app.timers@, timer)) {
+                (Some(after), Some(Timer { when: TimerWhen::Cron { schedule, zone }, .. })) => {
+                    answers(Asked::CronNext(schedule@, zone@, after))
+                },
+                _ => None,
+            },
+            Expr::Digest(text) => match means::<S>(answers, *text, frame, below) {
+                Some(text) => answers(Asked::Digest(text)),
+                None => None,
+            },
+            Expr::Calendar { part, of } => match means::<S>(answers, *of, frame, below) {
+                Some(time) => answers(Asked::Calendar(part, time)),
+                None => None,
+            },
+        }
+    }
+}
+@*/
+
+/// A copy of a term, which is that term.
+fn copy_of<S: ValueSide>(one: &S::Term) -> S::Term /*@ named copy @*/
+/*@
+    requires
+        copies_are_the_term::<S::Term>(),
+    ensures
+        copy == *one,
+@*/
+{
+    let copy = one.clone();
+    /*@ proof { assert(vstd::pervasive::cloned(*one, copy)); } @*/
+    copy
+}
+
 impl<'a, T> Frame<'a, T> {
     fn holding<'b>(&'b self, binding: &'b Binding<'b, T>) -> Frame<'b, T>
+    /*@ named held @*/
     where
         'a: 'b,
+        /*@
+            ensures
+                held == (Frame {
+                    app: self.app,
+                    tables: self.tables,
+                    next_tables: self.next_tables,
+                    this: self.this,
+                    this_id: self.this_id,
+                    bound: Some(binding),
+                }),
+        @*/
     {
         Frame {
             app: self.app,
@@ -172,28 +621,33 @@ impl<'a, T> Frame<'a, T> {
     }
 }
 
-fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, depth: DepthLeft) -> Step<S::Term>
+fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, depth: DepthLeft) -> Step<S::Term> /*@ named made @*/
 /*@
     requires
         names_are_ordered(),
+        copies_are_the_term::<S::Term>(),
+    ensures
+        final(side).answers() == old(side).answers(),
+        made matches Ok(value) ==> means::<S>(old(side).answers(), *expr, *frame, depth.levels()) == Some(value),
     decreases
         depth.levels(),
 @*/
 {
     /*@ let ghost levels = depth.levels(); @*/
+    /*@ let ghost answers = side.answers(); @*/
     let below = match depth.deeper() {
         Ok(below) => below,
         Err(reached) => return Err(StepError::Limit(reached)),
     };
     match expr {
         Expr::Literal(value) => side.literal(value),
-        Expr::Bound(name) => bound_value(frame, name),
+        Expr::Bound(name) => bound_value::<S>(frame, name),
         Expr::This => match frame.this {
-            Some(this) => Ok(this.clone()),
+            Some(this) => Ok(copy_of::<S>(this)),
             None => Err(StepError::NoRecordHere),
         },
         Expr::Table(record) => match table_of(frame.tables, record) {
-            Ok(table) => Ok(table.clone()),
+            Ok(table) => Ok(copy_of::<S>(table)),
             Err(why) => Err(why),
         },
         Expr::NextTable(record) => {
@@ -201,7 +655,7 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
                 return Err(StepError::NoSuchTable(record.clone()));
             };
             match table_of(tables, record) {
-                Ok(table) => Ok(table.clone()),
+                Ok(table) => Ok(copy_of::<S>(table)),
                 Err(why) => Err(why),
             }
         }
@@ -228,7 +682,7 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             // A child's parent, said as the move's own record, is that record's id.
             let first = match &**one {
                 Expr::This => match frame.this_id {
-                    Some(id) => id.clone(),
+                    Some(id) => copy_of::<S>(id),
                     None => return Err(StepError::NoRecordHere),
                 },
                 Expr::Literal(_)
@@ -267,8 +721,26 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             // What `implies` has settled by its first side, its second never runs for.
             let second = side.choose(
                 &first,
-                |side: &mut S| eval(side, two, frame, below.child()),
-                |side: &mut S| side.literal(&Value::Bool(true)),
+                |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                /*@
+                    requires
+                        names_are_ordered(),
+                        copies_are_the_term::<S::Term>(),
+                        (*side).answers() == answers,
+                    ensures
+                        final(side).answers() == answers,
+                        chosen matches Ok(value) ==> means::<S>(answers, **two, *frame, below.levels()) == Some(value),
+                @*/
+                { eval(side, two, frame, below.child()) },
+                |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                /*@
+                    requires
+                        (*side).answers() == answers,
+                    ensures
+                        final(side).answers() == answers,
+                        chosen matches Ok(value) ==> answers(Asked::Literal(Value::Bool(true))) == Some(value),
+                @*/
+                { side.literal(&Value::Bool(true)) },
             )?;
             binary(side, BinaryOp::Implies, &first, &second)
         }
@@ -307,46 +779,93 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
         // run does not run for a value an earlier one ruled out.
         Expr::Many(ManyOp::And, items) => {
             let mut all = side.literal(&Value::Bool(true))?;
-            for item in items.iter()
-            /*@ invariant names_are_ordered(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+            for item in /*@ it: @*/ items.iter()
+            /*@
+                invariant
+                    names_are_ordered(),
+                    copies_are_the_term::<S::Term>(),
+                    below.levels() + 1 == levels,
+                    levels == depth.levels(),
+                    (*side).answers() == answers,
+                    answers == old(side).answers(),
+                    and_upto::<S>(answers, items@, *frame, below.levels(), it.index@ as nat) == Some(all),
+            @*/
             {
+                /*@ let ghost before = all; @*/
                 all = side.choose(
                     &all,
-                    |side: &mut S| eval(side, item, frame, below.child()),
-                    |side: &mut S| side.literal(&Value::Bool(false)),
+                    |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                    /*@
+                        requires
+                            names_are_ordered(),
+                            copies_are_the_term::<S::Term>(),
+                            (*side).answers() == answers,
+                        ensures
+                            final(side).answers() == answers,
+                            chosen matches Ok(value) ==> means::<S>(answers, *item, *frame, below.levels()) == Some(value),
+                    @*/
+                    { eval(side, item, frame, below.child()) },
+                    |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                    /*@
+                        requires
+                            (*side).answers() == answers,
+                        ensures
+                            final(side).answers() == answers,
+                            chosen matches Ok(value) ==> answers(Asked::Literal(Value::Bool(false))) == Some(value),
+                    @*/
+                    { side.literal(&Value::Bool(false)) },
                 )?;
+                /*@ proof { assert(items@[it.index@ as int] == *item); } @*/
             }
             Ok(all)
         }
         Expr::Many(ManyOp::Or, items) => {
             let mut any = side.literal(&Value::Bool(false))?;
-            for item in items.iter()
-            /*@ invariant names_are_ordered(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+            for item in /*@ it: @*/ items.iter()
+            /*@
+                invariant
+                    names_are_ordered(),
+                    copies_are_the_term::<S::Term>(),
+                    below.levels() + 1 == levels,
+                    levels == depth.levels(),
+                    (*side).answers() == answers,
+                    answers == old(side).answers(),
+                    or_upto::<S>(answers, items@, *frame, below.levels(), it.index@ as nat) == Some(any),
+            @*/
             {
                 any = side.choose(
                     &any,
-                    |side: &mut S| side.literal(&Value::Bool(true)),
-                    |side: &mut S| eval(side, item, frame, below.child()),
+                    |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                    /*@
+                        requires
+                            (*side).answers() == answers,
+                        ensures
+                            final(side).answers() == answers,
+                            chosen matches Ok(value) ==> answers(Asked::Literal(Value::Bool(true))) == Some(value),
+                    @*/
+                    { side.literal(&Value::Bool(true)) },
+                    |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                    /*@
+                        requires
+                            names_are_ordered(),
+                            copies_are_the_term::<S::Term>(),
+                            (*side).answers() == answers,
+                        ensures
+                            final(side).answers() == answers,
+                            chosen matches Ok(value) ==> means::<S>(answers, *item, *frame, below.levels()) == Some(value),
+                    @*/
+                    { eval(side, item, frame, below.child()) },
                 )?;
+                /*@ proof { assert(items@[it.index@ as int] == *item); } @*/
             }
             Ok(any)
         }
         Expr::Many(ManyOp::MakeSet, items) => {
-            let mut made = Vec::new();
-            for item in items.iter()
-            /*@ invariant names_are_ordered(), below.levels() + 1 == levels, levels == depth.levels(), @*/
-            {
-                made.push(eval(side, item, frame, below.child())?);
-            }
+            let made = values_of(side, items.as_slice(), frame, &below)?;
             side.make_set(made)
         }
         Expr::Many(ManyOp::MakeList, items) => {
-            let mut made = Vec::new();
-            for item in items.iter()
-            /*@ invariant names_are_ordered(), below.levels() + 1 == levels, levels == depth.levels(), @*/
-            {
-                made.push(eval(side, item, frame, below.child())?);
-            }
+            let made = values_of(side, items.as_slice(), frame, &below)?;
             side.make_list(made)
         }
         Expr::If {
@@ -357,17 +876,32 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             let condition = eval(side, condition, frame, below.child())?;
             side.choose(
                 &condition,
-                |side: &mut S| eval(side, then, frame, below.child()),
-                |side: &mut S| eval(side, otherwise, frame, below.child()),
+                |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                /*@
+                    requires
+                        names_are_ordered(),
+                        copies_are_the_term::<S::Term>(),
+                        (*side).answers() == answers,
+                    ensures
+                        final(side).answers() == answers,
+                        chosen matches Ok(value) ==> means::<S>(answers, **then, *frame, below.levels()) == Some(value),
+                @*/
+                { eval(side, then, frame, below.child()) },
+                |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                /*@
+                    requires
+                        names_are_ordered(),
+                        copies_are_the_term::<S::Term>(),
+                        (*side).answers() == answers,
+                    ensures
+                        final(side).answers() == answers,
+                        chosen matches Ok(value) ==> means::<S>(answers, **otherwise, *frame, below.levels()) == Some(value),
+                @*/
+                { eval(side, otherwise, frame, below.child()) },
             )
         }
         Expr::MakeRecord(fields) => {
-            let mut made = BTreeMap::new();
-            for (name, value) in fields.iter()
-            /*@ invariant names_are_ordered(), below.levels() + 1 == levels, levels == depth.levels(), @*/
-            {
-                made.insert(name.clone(), eval(side, value, frame, below.child())?);
-            }
+            let made = fields_of(side, fields, frame, &below)?;
             side.make_record(made)
         }
         Expr::With { of, field, value } => {
@@ -377,11 +911,21 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
         }
         Expr::MakeMap(entries) => {
             let mut made = Vec::new();
-            for entry in entries.iter()
-            /*@ invariant names_are_ordered(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+            for entry in /*@ it: @*/ entries.iter()
+            /*@
+                invariant
+                    names_are_ordered(),
+                    copies_are_the_term::<S::Term>(),
+                    below.levels() + 1 == levels,
+                    levels == depth.levels(),
+                    (*side).answers() == answers,
+                    answers == old(side).answers(),
+                    entries_upto::<S>(answers, entries@, *frame, below.levels(), it.index@ as nat) == Some(made@),
+            @*/
             {
                 let key = eval(side, &entry.0, frame, below.child())?;
                 made.push((key, eval(side, &entry.1, frame, below.child())?));
+                /*@ proof { assert(entries@[it.index@ as int] == *entry); } @*/
             }
             side.make_map(made)
         }
@@ -403,34 +947,71 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             // From the last arm back: an arm's own variant runs its body, and any other leaves what the
             // arms after it gave. So only the arm a value takes runs over values.
             let mut later: Step<S::Term> = side.no_matching_arm();
-            for arm in arms.iter().rev()
-            /*@ invariant names_are_ordered(), below.levels() + 1 == levels, levels == depth.levels(), @*/
+            for arm in /*@ it: @*/ arms.iter().rev()
+            /*@
+                invariant
+                    names_are_ordered(),
+                    copies_are_the_term::<S::Term>(),
+                    below.levels() + 1 == levels,
+                    levels == depth.levels(),
+                    (*side).answers() == answers,
+                    answers == old(side).answers(),
+                    later matches Ok(value) ==> arms_after::<S>(answers, on, arms@, *frame, below.levels(), it.index@ as nat) == Some(value),
+            @*/
             {
                 let takes_it = side.is_variant(&on, &arm.variant)?;
+                /*@ let ghost held = later; @*/
                 later = side.choose(
                     &takes_it,
-                    |side: &mut S| match &arm.bound {
-                        Some(name) => {
-                            let binding = Binding {
-                                name,
-                                value: side.payload(&on, &arm.variant)?,
-                                outer: frame.bound,
-                            };
-                            eval(side, &arm.body, &frame.holding(&binding), below.child())
+                    |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                    /*@
+                        requires
+                            names_are_ordered(),
+                            copies_are_the_term::<S::Term>(),
+                            (*side).answers() == answers,
+                        ensures
+                            final(side).answers() == answers,
+                            chosen matches Ok(value) ==> arm_means::<S>(answers, on, *arm, *frame, below.levels()) == Some(value),
+                    @*/
+                    {
+                        match &arm.bound {
+                            Some(name) => {
+                                let binding = Binding {
+                                    name,
+                                    value: side.payload(&on, &arm.variant)?,
+                                    outer: frame.bound,
+                                };
+                                eval(side, &arm.body, &frame.holding(&binding), below.child())
+                            }
+                            None => eval(side, &arm.body, frame, below.child()),
                         }
-                        None => eval(side, &arm.body, frame, below.child()),
                     },
-                    |_side: &mut S| later,
+                    |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                    /*@
+                        ensures
+                            final(_side).answers() == old(_side).answers(),
+                            chosen == held,
+                    @*/
+                    { later },
                 );
             }
             later
         }
         Expr::Bind { op, over, bound, body } => {
             let over = eval(side, over, frame, below.child())?;
-            let run = |side: &mut S, item: &S::Term| {
+            let run = |side: &mut S, item: &S::Term| -> Step<S::Term> /*@ named ran @*/
+            /*@
+                requires
+                    names_are_ordered(),
+                    copies_are_the_term::<S::Term>(),
+                ensures
+                    final(side).answers() == old(side).answers(),
+                    ran matches Ok(value) ==> means::<S>(old(side).answers(), **body, holding_one(*frame, *bound, *item), below.levels()) == Some(value),
+            @*/
+            {
                 let binding = Binding {
                     name: bound,
-                    value: item.clone(),
+                    value: copy_of::<S>(item),
                     outer: frame.bound,
                 };
                 eval(side, body, &frame.holding(&binding), below.child())
@@ -451,28 +1032,41 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
         } => {
             let over = eval(side, over, frame, below.child())?;
             let start = eval(side, start, frame, below.child())?;
-            side.fold(&over, start, |side: &mut S, so_far: &S::Term, item: &S::Term| {
-                let holding_total = Binding {
-                    name: total,
-                    value: so_far.clone(),
-                    outer: frame.bound,
-                };
-                let holding_item = Binding {
-                    name: bound,
-                    value: item.clone(),
-                    outer: Some(&holding_total),
-                };
-                eval(side, body, &frame.holding(&holding_item), below.child())
-            })
+            side.fold(
+                &over,
+                start,
+                |side: &mut S, so_far: &S::Term, item: &S::Term| -> Step<S::Term> /*@ named ran @*/
+                /*@
+                    requires
+                        names_are_ordered(),
+                        copies_are_the_term::<S::Term>(),
+                    ensures
+                        final(side).answers() == old(side).answers(),
+                        ran matches Ok(value) ==> means::<S>(
+                            old(side).answers(),
+                            **body,
+                            holding_one(holding_one(*frame, *total, *so_far), *bound, *item),
+                            below.levels(),
+                        ) == Some(value),
+                @*/
+                {
+                    let holding_total = Binding {
+                        name: total,
+                        value: copy_of::<S>(so_far),
+                        outer: frame.bound,
+                    };
+                    let holding_item = Binding {
+                        name: bound,
+                        value: copy_of::<S>(item),
+                        outer: Some(&holding_total),
+                    };
+                    eval(side, body, &frame.holding(&holding_item), below.child())
+                },
+            )
         }
         Expr::Format { template, values } => {
-            let mut made = Vec::new();
-            for value in values.iter()
-            /*@ invariant names_are_ordered(), below.levels() + 1 == levels, levels == depth.levels(), @*/
-            {
-                made.push(eval(side, value, frame, below.child())?);
-            }
-            side.format(template, made)
+            let made = values_of(side, values.as_slice(), frame, &below)?;
+            side.format(template.as_str(), made)
         }
         Expr::CronNext { timer, after } => {
             let after = eval(side, after, frame, below.child())?;
@@ -492,27 +1086,150 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
     }
 }
 
-fn bound_value<T: Clone>(frame: &Frame<'_, T>, name: &Name) -> Step<T> {
+/// What each of these expressions means, in order.
+fn values_of<S: ValueSide>(
+    side: &mut S,
+    items: &[Expr],
+    frame: &Frame<'_, S::Term>,
+    below: &Below,
+) -> Step<Vec<S::Term>> /*@ named made @*/
+/*@
+    requires
+        names_are_ordered(),
+        copies_are_the_term::<S::Term>(),
+    ensures
+        final(side).answers() == old(side).answers(),
+        made matches Ok(values) ==> values_upto::<S>(old(side).answers(), items@, *frame, below.levels(), items@.len()) == Some(values@),
+    decreases
+        below.levels() + 1, 0nat,
+@*/
+{
+    /*@ let ghost answers = side.answers(); @*/
+    let mut made = Vec::new();
+    for item in /*@ it: @*/ items.iter()
+    /*@
+        invariant
+            names_are_ordered(),
+            copies_are_the_term::<S::Term>(),
+            (*side).answers() == answers,
+            answers == old(side).answers(),
+            values_upto::<S>(answers, items@, *frame, below.levels(), it.index@ as nat) == Some(made@),
+    @*/
+    {
+        made.push(eval(side, item, frame, below.child())?);
+        /*@ proof { assert(items@[it.index@ as int] == *item); } @*/
+    }
+    Ok(made)
+}
+
+/// What each field of a record means, under its name.
+fn fields_of<S: ValueSide>(
+    side: &mut S,
+    fields: &BTreeMap<Name, Expr>,
+    frame: &Frame<'_, S::Term>,
+    below: &Below,
+) -> Step<BTreeMap<Name, S::Term>> /*@ named made @*/
+/*@
+    requires
+        names_are_ordered(),
+        copies_are_the_term::<S::Term>(),
+    ensures
+        final(side).answers() == old(side).answers(),
+        made matches Ok(values) ==> fields_mean::<S>(old(side).answers(), fields@, *frame, below.levels()) == Some(values@),
+    decreases
+        below.levels() + 1, 0nat,
+@*/
+{
+    /*@ let ghost answers = side.answers(); @*/
+    let mut made = BTreeMap::new();
+    let walk = fields.iter();
+    /*@ let ghost all = walk.remaining(); @*/
+    for (name, value) in /*@ it: @*/ walk
+    /*@
+        invariant
+            names_are_ordered(),
+            copies_are_the_term::<S::Term>(),
+            (*side).answers() == answers,
+            answers == old(side).answers(),
+            it.seq() == all,
+            all.len() == fields@.dom().len(),
+            forall|at: int| 0 <= at < all.len()
+                ==> fields@.contains_key(*all[at].0) && fields@[*all[at].0] == *all[at].1,
+            forall|name: Name| #[trigger] fields@.contains_key(name) ==> all.contains((&name, &fields@[name])),
+            forall|name: Name| #[trigger] made@.contains_key(name)
+                <==> exists|at: int| 0 <= at < it.index@ && *all[at].0 == name,
+            forall|at: int| 0 <= at < it.index@
+                ==> means::<S>(answers, *all[at].1, *frame, below.levels()) == Some(made@[*all[at].0]),
+    @*/
+    {
+        /*@ let ghost before = made@; @*/
+        let meant = eval(side, value, frame, below.child())?;
+        made.insert(name.clone(), meant);
+        /*@
+        proof {
+            let at = it.index@ as int;
+            assert(*all[at].0 == *name);
+            assert(*all[at].1 == *value);
+        }
+        @*/
+    }
+    /*@
+    proof {
+        let meant = Map::new(fields@.dom(), |name: Name| means::<S>(answers, fields@[name], *frame, below.levels()).unwrap());
+        assert forall|name: Name| #[trigger] fields@.contains_key(name)
+            implies means::<S>(answers, fields@[name], *frame, below.levels()) is Some
+                && means::<S>(answers, fields@[name], *frame, below.levels()) == Some(made@[name])
+                && made@.contains_key(name) by {
+            let at = choose|at: int| 0 <= at < all.len() && all[at] == (&name, &fields@[name]);
+            assert(*all[at].0 == name);
+        }
+        assert(made@ =~= meant);
+    }
+    @*/
+    Ok(made)
+}
+
+fn bound_value<S: ValueSide>(frame: &Frame<'_, S::Term>, name: &Name) -> Step<S::Term> /*@ named found @*/
+/*@
+    requires
+        copies_are_the_term::<S::Term>(),
+    ensures
+        found matches Ok(value) ==> bound_in(frame.bound, *name) == Some(value),
+@*/
+{
     let mut current = frame.bound;
     while let Some(binding) = current
-    /*@ decreases current, @*/
+    /*@
+        invariant
+            copies_are_the_term::<S::Term>(),
+            bound_in(frame.bound, *name) == bound_in(current, *name),
+        decreases current,
+    @*/
     {
         if binding.name.same(name) {
-            return Ok(binding.value.clone());
+            return Ok(copy_of::<S>(&binding.value));
         }
         current = binding.outer;
     }
     Err(StepError::Unbound(name.clone()))
 }
 
-pub(crate) fn table_of<'t, T>(tables: &'t Tables<T>, record: &Name) -> Step<&'t T> {
+pub(crate) fn table_of<'t, T>(tables: &'t Tables<T>, record: &Name) -> Step<&'t T> /*@ named found @*/
+/*@ ensures names_are_ordered() ==> (found matches Ok(table) ==> table_in(*tables, *record) == Some(*table)), @*/
+{
     match tables.get(record) {
         Some(table) => Ok(table),
         None => Err(StepError::NoSuchTable(record.clone())),
     }
 }
 
-fn unary<S: ValueSide>(side: &mut S, op: UnaryOp, one: &S::Term) -> Step<S::Term> {
+fn unary<S: ValueSide>(side: &mut S, op: UnaryOp, one: &S::Term) -> Step<S::Term> /*@ named made @*/
+/*@
+    ensures
+        final(side).answers() == old(side).answers(),
+        made matches Ok(value) ==> unary_means::<S>(old(side).answers(), op, *one) == Some(value),
+@*/
+{
     match op {
         UnaryOp::Not => side.not(one),
         UnaryOp::Negate => side.negate(one),
@@ -526,9 +1243,17 @@ fn unary<S: ValueSide>(side: &mut S, op: UnaryOp, one: &S::Term) -> Step<S::Term
 }
 
 /// An operator on both its sides. `second` is, for `implies`, the choice its first side made.
-fn binary<S: ValueSide>(side: &mut S, op: BinaryOp, first: &S::Term, second: &S::Term) -> Step<S::Term> {
+fn binary<S: ValueSide>(side: &mut S, op: BinaryOp, first: &S::Term, second: &S::Term) -> Step<S::Term> /*@ named made @*/
+/*@
+    requires
+        copies_are_the_term::<S::Term>(),
+    ensures
+        final(side).answers() == old(side).answers(),
+        made matches Ok(value) ==> binary_means::<S>(old(side).answers(), op, *first, *second) == Some(value),
+@*/
+{
     match op {
-        BinaryOp::Implies => Ok(second.clone()),
+        BinaryOp::Implies => Ok(copy_of::<S>(second)),
         BinaryOp::Iff | BinaryOp::Equal => side.equal(first, second),
         BinaryOp::NotEqual => {
             let equal = side.equal(first, second)?;
@@ -558,7 +1283,16 @@ fn binary<S: ValueSide>(side: &mut S, op: BinaryOp, first: &S::Term, second: &S:
     }
 }
 
-fn cron_next<S: ValueSide>(side: &mut S, timer: &Timer, after: &S::Term) -> Step<S::Term> {
+fn cron_next<S: ValueSide>(side: &mut S, timer: &Timer, after: &S::Term) -> Step<S::Term> /*@ named made @*/
+/*@
+    ensures
+        final(side).answers() == old(side).answers(),
+        made matches Ok(value) ==> match timer.when {
+            TimerWhen::Cron { schedule, zone } => old(side).answers()(Asked::CronNext(schedule@, zone@, *after)) == Some(value),
+            TimerWhen::Wait { .. } => false,
+        },
+@*/
+{
     match &timer.when {
         TimerWhen::Cron { schedule, zone } => side.cron_next(schedule.as_str(), zone.as_str(), after),
         TimerWhen::Wait { .. } => Err(StepError::NotDeclared(timer.name.clone())),
@@ -1179,7 +1913,38 @@ fn timer_due<S: Evaluates>(
 
 /*@ } @*/
 
+// ---- what the loader reads of a condition ----
+
+/// The parts a condition is made of by a connective, each with whether its being true counts against the whole:
+/// what `not` holds and what `implies` is given do, and the rest stand as they are. Nothing for any other
+/// condition. What the connectives mean is the step's, so the loader's checks ask here (S-AUTH-08).
+pub fn connective_parts(expr: &Expr) -> Option<Vec<(&Expr, bool)>> {
+    if let Expr::Unary(UnaryOp::Not, inner) = expr {
+        return Some(alloc::vec![(inner.as_ref(), true)]);
+    }
+    if let Expr::Binary(BinaryOp::Implies, given, then) = expr {
+        return Some(alloc::vec![(given.as_ref(), true), (then.as_ref(), false)]);
+    }
+    if let Expr::Many(ManyOp::And | ManyOp::Or, items) = expr {
+        return Some(items.iter().map(|item| (item, false)).collect());
+    }
+    None
+}
+
 // ---- what the explorer reads of an app ----
+
+/// Does this read the commit's time anywhere?
+#[must_use]
+pub fn reads_commit_time(expr: &Expr) -> bool {
+    let mut pending = alloc::vec![expr];
+    while let Some(current) = pending.pop() {
+        if matches!(current, Expr::Context(Context::Now)) {
+            return true;
+        }
+        pending.extend(current.parts());
+    }
+    false
+}
 
 /// Each literal this expression compares something with, for what a search tries as an input (S-VERIFY-04).
 pub fn compared_literals(expr: &Expr) -> Vec<&Value> {

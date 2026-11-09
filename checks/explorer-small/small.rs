@@ -68,7 +68,7 @@ impl ExploreStep for Asking {
         }
     }
 
-    fn pending(&self, state: &u32, rows: &mut Vec<PendingRow<Move>>) {
+    fn pending(&self, _: &Instance<Self::Value>, state: &u32, rows: &mut Vec<PendingRow<Move>>) {
         let row = |delivers: Move, journal_only: Option<String>| PendingRow {
             follow_on: FollowOn::Timer,
             position: 0,
