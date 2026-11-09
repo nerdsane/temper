@@ -251,8 +251,19 @@ fn outcome_moves(on: &str, word: &str) -> Vec<Action> {
     vec![done, refused, failed, unknown]
 }
 
-/// An order that opens with its shipment, and asks this of the partner.
+/// An order that opens and asks this of the partner.
 fn opening(called: &str, path: &str) -> Action {
+    action(
+        called,
+        ORDER,
+        Sources::Absent,
+        vec![set("status", status("Open"))],
+        vec![call(path, "charge")],
+    )
+}
+
+/// An order's move that makes its shipment, a child in its own actor.
+fn shipping() -> Action {
     let shipment = Effect::Spawn {
         record: name(SHIPMENT),
         id: Expr::Binary(
@@ -262,13 +273,7 @@ fn opening(called: &str, path: &str) -> Action {
         ),
         fields: [(name("status"), status("Open"))].into(),
     };
-    action(
-        called,
-        ORDER,
-        Sources::Absent,
-        vec![set("status", status("Open")), shipment],
-        vec![call(path, "charge")],
-    )
+    action("ship", ORDER, any_status(), vec![shipment], vec![])
 }
 
 fn moves() -> Vec<Action> {
@@ -276,6 +281,7 @@ fn moves() -> Vec<Action> {
     all.extend(outcome_moves(SHIPMENT, "booking"));
     all.push(opening("open", CHARGE));
     all.push(opening("open_quick", QUICK));
+    all.push(shipping());
     all.push(action(
         "again",
         ORDER,
@@ -529,21 +535,21 @@ impl Ledger {
 }
 
 impl Scenario for Ledger {
-    /// A new order with its shipment, or the booking of the last one's shipment.
+    /// A new order, the last one's shipment, or the booking of that shipment.
     fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
         if self.left == 0 || rng.choose(4) != 0 {
             return None;
         }
         self.left -= 1;
-        let opens = self.next == 0 || rng.choose(2) == 0;
-        if opens {
+        let which = if self.next == 0 { 0 } else { rng.choose(3) };
+        if which == 0 {
             self.next += 1;
         }
         let actor = format!("w{}", self.next);
-        let (called, record) = if opens {
-            ("open_quick", OpaqueId::new(actor.clone()))
-        } else {
-            ("book", child_of(&actor))
+        let (called, record) = match which {
+            0 => ("open_quick", OpaqueId::new(actor.clone())),
+            1 => ("ship", OpaqueId::new(actor.clone())),
+            _ => ("book", child_of(&actor)),
         };
         let key = format!("work-{}-{}", self.left, called);
         let body = move_of(called, record, &key).to_bytes().ok()?;
@@ -788,8 +794,10 @@ impl Run {
 }
 
 fn script(run: &mut Run) -> Going<()> {
-    run.ask("open", STUCK, OpaqueId::new(STUCK.to_owned()))?;
-    run.ask("again", STUCK, OpaqueId::new(STUCK.to_owned()))?;
+    let stuck = || OpaqueId::new(STUCK.to_owned());
+    run.ask("open", STUCK, stuck())?;
+    run.ask("ship", STUCK, stuck())?;
+    run.ask("again", STUCK, stuck())?;
     run.pass_until(REACHES_WITHIN_MS, "the parent's first call never went out", |run| {
         run.heard_at(CHARGE) > 0
     })?;
