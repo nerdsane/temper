@@ -37,6 +37,7 @@ use temper_kernel::{MakesMachine, Row};
 pub use temperd_dst::exec::JobKind;
 use temperd_dst::exec::{ExecTuning, Op};
 use temperd_dst::messaging::MessagingTuning;
+use temperd_dst::net::wake_sent;
 use temperd_dst::replay::parse_file_key;
 use temperd_dst::{Cluster, Harm, Tuning, stream_seed};
 pub use temperd_dst::{IoId, Schedule, Step};
@@ -44,7 +45,6 @@ use temperd_execution::actor::Actor;
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::SendError;
 use temperd_messaging::router::Output;
-use temperd_messaging::wire::envelope::Kind;
 use temperd_ownership::store::Operation;
 use temperd_ownership::{Effect, Process, Timing};
 use temperd_storage::node::Notice;
@@ -1198,7 +1198,7 @@ impl<M: MakesMachine> Sim<M> {
     #[must_use]
     pub fn wake_frames(&self) -> Vec<u64> {
         let frames = self.cluster.net.frames.iter();
-        let wakes = frames.filter(|(_, frame)| matches!(frame.envelope.kind, Some(Kind::Wake(_))));
+        let wakes = frames.filter(|(_, frame)| frame.wake_entry().is_some());
         wakes.map(|(id, _)| *id).collect()
     }
     /// The nodes that ran a handler.
@@ -1983,6 +1983,7 @@ impl<M: MakesMachine> Sim<M> {
             .collect()
     }
     fn event(&mut self, node: u64, output: Output) -> Option<Event> {
+        let wake = wake_sent(&output);
         match output {
             Output::Finish { call, result } => {
                 let Request { actor, body } = self.calls.remove(&call)?;
@@ -2072,14 +2073,14 @@ impl<M: MakesMachine> Sim<M> {
                 to: message.to,
                 id: message.id,
             }),
-            Output::Transmit { peer, envelope } => Some(match envelope.kind {
-                Some(Kind::Wake(entry)) => Event::WakeSent {
+            Output::Transmit { peer, .. } => Some(match wake {
+                Some((actor, entry)) => Event::WakeSent {
                     from: node,
                     to: peer,
-                    actor: envelope.actor,
-                    entry: String::from_utf8_lossy(&entry).into_owned(),
+                    actor,
+                    entry,
                 },
-                _ => Event::Transmitted { from: node, to: peer },
+                None => Event::Transmitted { from: node, to: peer },
             }),
             Output::Open { peer, .. } => Some(Event::ConnectionAsked { from: node, to: peer }),
             Output::Engine(EngineOutput::Owner(Effect::HandedOff(activation))) => {

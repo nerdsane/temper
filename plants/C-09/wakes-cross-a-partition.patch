@@ -10,10 +10,9 @@ index bc17bf9..98d9ac4 100644
              Step::NetOpen(from, to) | Step::NetRefuseOpen(from, to) => cut.cuts(*from, *to),
              Step::NetCarry(frame) | Step::NetPass(frame) | Step::NetCopy(frame) => {
 -                net.frames.get(frame).is_some_and(|f| cut.cuts(f.from.node, f.to.node))
-+                net.frames.get(frame).is_some_and(|f| {
-+                    let wake = matches!(f.envelope.kind, Some(temperd_messaging::wire::envelope::Kind::Wake(_)));
-+                    !wake && cut.cuts(f.from.node, f.to.node)
-+                })
++                net.frames
++                    .get(frame)
++                    .is_some_and(|f| f.wake_entry().is_none() && cut.cuts(f.from.node, f.to.node))
              }
              Step::NetAnswer(stream) => net.answers.get(stream).is_some_and(|a| cut.cuts(a.by, a.to.node)),
              // Across a cut, a sender hears nothing of a death until keepalive has run out.

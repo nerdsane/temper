@@ -6,7 +6,7 @@
 //! because the receiving node may have read it first.
 use std::collections::{BTreeMap, BTreeSet};
 use temperd_messaging::router::Output;
-use temperd_messaging::wire::{envelope, Answer, Envelope};
+use temperd_messaging::wire::{Answer, Envelope, envelope};
 use temperd_ownership::Process;
 
 /// One direction of connection: who opened it, to whom.

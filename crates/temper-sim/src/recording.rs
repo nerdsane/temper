@@ -15,7 +15,6 @@ use temperd_execution::{Outcome, Outgoing};
 use temperd_messaging::SendError;
 use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind;
-use temperd_messaging::wire::envelope;
 use temperd_ownership::store::Operation;
 use temperd_ownership::{Activation, Effect, Owner, Process, RequestId};
 
@@ -168,9 +167,11 @@ pub fn before_step<A: Actor>(step: &Step, cluster: &Cluster<A>) -> Before {
             });
         }
         Step::NetCarry(frame) | Step::NetPass(frame) => {
-            let frames = &cluster.net.frames;
-            let wake = frames.get(frame).map(|frame| &frame.envelope.kind);
-            let is_wake = matches!(wake, Some(Some(envelope::Kind::Wake(_))));
+            let is_wake = cluster
+                .net
+                .frames
+                .get(frame)
+                .is_some_and(|frame| frame.wake_entry().is_some());
             before.wake_stream = is_wake.then(|| cluster.net.next_stream_id());
         }
         _ => {}
