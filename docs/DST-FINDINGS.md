@@ -106,11 +106,11 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-kernel`.
 - **Fixed:** open. No scenario on main holds it, since one would fail.
 
-## 21. A claim or a granted move that reached another actor ran there
+## 21. A claim that reached another actor ran there
 
-- **Scenario:** `each_value_stays_with_one_record_under_faults`, seeds 782, 787, 799, 813, 839 and 848 among 23 of 1000.
+- **Scenario:** `each_value_stays_with_one_record_under_faults`, seeds 782, 799, 813, 839 and 848, among 14 of 1000.
 - **Found at:** 3f671143.
-- **Wrong:** a claim that reached a record's actor took the slot in that record's log, and a granted move committed its record in the log of an actor its id does not name, against S-COMMIT-04's "committed in the actor its id names". The Takeover fault's re-aiming (finding 15) is what sent them there, and a real caller's routing would not.
+- **Wrong:** a claim that reached a record's actor took the slot in that record's log, so a value's hold sat where its registry could not see it. A granted move had the same way in, against S-COMMIT-04's "committed in the actor its id names". That one was read from the code, and no run was seen failing on it. The Takeover fault's re-aiming (finding 15) is what sent them there, and a real caller's routing would not.
 - **Where:** our code: `MoveMachine::handle`.
 - **Fixed:** 80be6785, where each runs only on the actor it names.
 
