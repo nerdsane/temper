@@ -58,7 +58,8 @@ use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, PlatformPositio
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::history::{HistoryCursor, HistoryOutcome, HistoryPage, HistoryRequest, history_outcome};
 use temper_kernel::outcome::{
-    CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, heard_refusal, read_outcome, write_outcome,
+    CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, chain_head_named, heard_refusal, read_outcome,
+    write_outcome,
 };
 use temper_kernel::platform::{
     CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, app_in, app_value, field, is_a_key_set,
@@ -84,6 +85,12 @@ use crate::refusal::{
 use crate::route::{Describing, Route, actor_of, route_of};
 pub use crate::status::{NodeAsk, NodeHeard};
 use crate::status::{StatusAsked, StatusAt};
+
+/// The chain head an answer names, as text a client keeps (S-LOG-07).
+fn head_text(ended: CallEnded<'_>) -> String {
+    let head = chain_head_named(ended).unwrap_or_default();
+    head.iter().map(|byte| format!("{byte:02x}")).collect()
+}
 
 /// What a body of each kind is, as its answer's header says it.
 const XML_TYPE: &str = "application/xml";
@@ -1603,7 +1610,7 @@ impl Api {
         }
         proposing.parent = bundle;
         if proposing.check_only {
-            return Self::admit(proposing);
+            return Self::to_the_gate(proposing);
         }
         Self::propose(proposing)
     }
@@ -1621,7 +1628,7 @@ impl Api {
 
     /// The bundle goes to the gate. Its store is the app's own place, since a bundle names no app and two apps must not
     /// share one.
-    fn admit(proposing: Box<Proposing>) -> Turn {
+    fn to_the_gate(proposing: Box<Proposing>) -> Turn {
         let store = proposing
             .control
             .strip_suffix(CONTROL_ACTOR)
@@ -1640,7 +1647,7 @@ impl Api {
         match reply {
             Some(ControlReply::Proposed { position }) => {
                 proposing.position = position;
-                Self::admit(proposing)
+                Self::to_the_gate(proposing)
             }
             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
             Some(_) | None => done(unavailable()),
@@ -2045,6 +2052,7 @@ impl Api {
                         &[
                             ("actor", quoted(&reflects.actor)),
                             ("position", position.to_string()),
+                            ("chain_head", quoted(&head_text(ended))),
                             ("bundle", quoted(bundle)),
                             ("fields", form),
                         ],
@@ -2374,6 +2382,7 @@ impl Api {
                         &[
                             ("actor", quoted(&receipt.actor)),
                             ("position", receipt.position.to_string()),
+                            ("chain_head", quoted(&head_text(ended))),
                             ("bundle", quoted(bundle)),
                             ("mark", quoted(mark)),
                         ],
