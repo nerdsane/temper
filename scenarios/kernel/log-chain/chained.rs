@@ -37,6 +37,8 @@ const SOMEONE: &str = "someone";
 const PAST_ANY_LEASE_MS: u64 = 25_000;
 /// How many pages a last look reads of one log.
 const MOST_PAGES: usize = 64;
+/// How many times a last look asks.
+const LAST_LOOK_ASKS: usize = 6;
 
 fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in this app is a name")
@@ -443,22 +445,26 @@ fn stopped(sim: &Sim<Items>, seed: u64, message: String) -> Failure {
 }
 
 impl Chained {
-    /// With the faults over: what this asks of this actor, from a node that is up. A last look goes this way.
+    /// With the faults over: what this read asks of this actor, from a node that is up. A last look goes this way, and asks
+    /// again what a node that has just come back did not answer, as a read may.
     fn asked(&mut self, sim: &mut Sim<Items>, seed: u64, request: &Request) -> Result<Vec<u8>, Failure> {
-        let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
-        let Some(from) = up.first().copied() else {
-            return Err(stopped(sim, seed, "no node is up for a last look".to_owned()));
-        };
-        self.told.remove(&request.body);
-        sim.send(from, &request.actor, &request.body, self)?;
-        sim.drive(self, |_| true, |_| false)?;
-        if !self.told.contains_key(&request.body) {
-            sim.pass(PAST_ANY_LEASE_MS, &up, self)?;
+        for _ in 0..LAST_LOOK_ASKS {
+            let up: Vec<u64> = sim.world().nodes().iter().map(NodeView::id).collect();
+            let Some(from) = up.first().copied() else {
+                return Err(stopped(sim, seed, "no node is up for a last look".to_owned()));
+            };
+            self.told.remove(&request.body);
+            sim.send(from, &request.actor, &request.body, self)?;
+            sim.drive(self, |_| true, |_| false)?;
+            if !self.told.contains_key(&request.body) {
+                sim.pass(PAST_ANY_LEASE_MS, &up, self)?;
+            }
+            if let Some(reply) = self.told.remove(&request.body) {
+                return Ok(reply);
+            }
         }
-        self.told.remove(&request.body).ok_or_else(|| {
-            let says = format!("{} was asked from node {from} and said nothing", request.actor);
-            stopped(sim, seed, says)
-        })
+        let says = format!("{} was asked {LAST_LOOK_ASKS} times with the faults over and said nothing", request.actor);
+        Err(stopped(sim, seed, says))
     }
 
     /// What an owner's tool does at the end of a run: read each log whole, page by page, and walk it against every head
