@@ -380,6 +380,13 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** each read or move of one record answered 503, which is right, but each logged `node: the start of <actor> failed: recovery-failed` about 500 times, so a node told of one wrong directory spends its time starting what it can't start.
 - **Where:** our code or the pinned runtime: not looked into.
 - **Fixed:** open.
+## 62. A real node stopped at start: a listing left the bucket client a connection nobody drove
+
+- **Scenario:** none: the fault is below the I/O seam, in a tokio pool and the bucket client's connection pool, which the simulator's bucket doesn't have. `checks/44-serve-runs` found it, and `vendor/temperd/crates/runtime/tests/node_listing.rs` holds it, on real threads and loopback HTTP: not DST.
+- **Found at:** 30bd3500d, which brought in `Node::has_files`. `checks/44-serve-runs` failed on main from then on, on most runs: 6 of 7 on a laptop at load 16 to 25. 26e1ae07, before it, never did.
+- **Wrong:** `has_files` ran on a current-thread runtime of its own over the node's one bucket client. `temper-serve`'s first asks list the cluster log's files while the node's start probes are out, so a listing opened a connection whose driver ran only while a listing ran. The node's next call took that connection from the shared pool and never heard back: the start probe's conditional PUT ran out its 2 s deadline, and the node stopped with "S3 startup conditional-write probe failed: ... was told Failed(\"deadline elapsed\")". The bucket answered curl in milliseconds throughout, so it read as load and was not.
+- **Where:** the pinned runtime, `vendor/temperd/crates/runtime/src/node.rs`.
+- **Fixed:** this push. A listing waits on the node's own control pool, `Runtime::control_handle`, so the client has one runtime for every call. No deadline moved.
 
 # Part 2: bugs in the DST harness itself
 
