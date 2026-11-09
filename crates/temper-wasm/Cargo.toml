@@ -1,0 +1,15 @@
+[package]
+name = "temper-wasm"
+version = "0.1.0"
+description = "The module host: one fresh instance of a compiled component per call, inside its limits"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+temper-ir = { path = "../temper-ir" }
+temper-kernel = { path = "../temper-kernel" }
+wasmtime = { version = "=36.0.20", default-features = false, features = ["component-model", "cranelift", "runtime", "std", "wat"] }

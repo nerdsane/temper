@@ -55,11 +55,11 @@ fn with_route_at(path: &str) -> App {
     app.doors = vec![
         Door::KeyHandle(KeyHandle {
             name: name("hook_key"),
-            place: KeyPlace::Header("X-Key".to_owned()),
+            place: KeyPlace::Header("X-Key".into()),
         }),
         Door::Route(Route {
             name: name("hook"),
-            path: path.to_owned(),
+            path: path.into(),
             verifier: Verifier {
                 name: name("hmac"),
                 key: name("hook_key"),

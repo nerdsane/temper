@@ -197,14 +197,14 @@ pub fn doors() -> Vec<Door> {
             may_carry_personal_data: false,
             keeps_keys_for: one.keeps_keys_ms.map(Milliseconds),
             status_query: one.query.then(|| StatusQuery {
-                path: format!("/{STATUS_PATH}"),
+                path: format!("/{STATUS_PATH}").into(),
             }),
             at_most_once: one.at_most_once,
             reach: Reach::Endpoint(Endpoint {
                 scheme: Scheme::Http,
-                host: host_of(one.name),
+                host: host_of(one.name).into(),
                 port: 80,
-                path_prefix: PREFIX.to_owned(),
+                path_prefix: PREFIX.into(),
                 streamed: None,
             }),
         })
@@ -247,12 +247,15 @@ fn set(called: &str, value: Expr) -> Effect {
 }
 
 fn request_to(path: &str) -> Expr {
-    let text = |value: &str| Value::Text(value.to_owned());
-    Expr::Literal(Value::Record(BTreeMap::from([
-        (name("method"), text("POST")),
-        (name("path"), text(path)),
-        (name("body"), text("{}")),
-    ])))
+    let text = |value: &str| Value::Text(value.into());
+    Expr::Literal(Value::Record(
+        BTreeMap::from([
+            (name("method"), text("POST")),
+            (name("path"), text(path)),
+            (name("body"), text("{}")),
+        ])
+        .into(),
+    ))
 }
 
 fn paths() -> OutcomePaths {
@@ -411,11 +414,11 @@ pub fn app() -> App {
             name: name("Payment"),
             fields: vec![
                 field("status", Type::Sum(statuses), None),
-                field("receipt", Type::Text, Some(Value::Text(String::new()))),
-                field("cause", Type::Text, Some(Value::Text(String::new()))),
+                field("receipt", Type::Text, Some(Value::Text(String::new().into()))),
+                field("cause", Type::Text, Some(Value::Text(String::new().into()))),
             ],
             status: name("status"),
-            status_sentences: BTreeMap::new(),
+            status_sentences: Default::default(),
             superstates: vec![],
             alternate_ids: vec![],
             parent: None,

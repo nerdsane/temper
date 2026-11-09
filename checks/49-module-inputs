@@ -3,8 +3,7 @@
 # real read door on a real machine: a record with a 4 MiB field the contract does not declare gives a call that holds
 # none of it. Each way the kernel can't give an input is a typed refusal that names that input: no value, a record that
 # is not there, a read the door refused or let through without the field, an effect response that does not decode, a
-# value not of its type, and inputs past the size limit. No module runs here, since the engine is not on main: see
-# docs/NOT-WIRED.md.
+# value not of its type, and inputs past the size limit. No module runs here: checks/49-module-host runs them.
 # covers = ["S-MODULE-04"]
 # route = "runtime"
 set -euo pipefail

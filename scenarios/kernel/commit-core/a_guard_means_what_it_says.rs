@@ -63,7 +63,7 @@ fn at(moment: i128) -> Expr {
 }
 
 fn text(value: &str) -> Expr {
-    Expr::Literal(Value::Text(value.to_owned()))
+    Expr::Literal(Value::Text(value.into()))
 }
 
 fn two(op: BinaryOp, one: Expr, other: Expr) -> Expr {
@@ -317,7 +317,7 @@ fn on_binders() -> Vec<(&'static str, Expr, Ends)> {
         total: name("total"),
         bound: name("each"),
         body: Box::new(Expr::Format {
-            template: "{}{}".to_owned(),
+            template: "{}{}".into(),
             values: vec![Expr::Bound(name("total")), Expr::Bound(name("total"))],
         }),
     };
@@ -397,7 +397,7 @@ fn on_values() -> Vec<(&'static str, Expr, Ends)> {
             "FormatFillsInOrder",
             is(
                 Expr::Format {
-                    template: "a{}b{}".to_owned(),
+                    template: "a{}b{}".into(),
                     values: vec![int(1), int(2)],
                 },
                 text("a1b2"),
@@ -408,7 +408,7 @@ fn on_values() -> Vec<(&'static str, Expr, Ends)> {
             "FormatOfTooMany",
             is(
                 Expr::Format {
-                    template: "a{}".to_owned(),
+                    template: "a{}".into(),
                     values: vec![int(1), int(2)],
                 },
                 text("a1"),
@@ -534,7 +534,7 @@ fn app() -> App {
     let guarded = |tag: &str, condition: Expr| {
         let guard = vec![Require {
             condition,
-            sentence: Sentence(SAYS.to_owned()),
+            sentence: Sentence(SAYS.into()),
         }];
         action(tag, guard, Sources::Statuses(vec![name(LIVE)]), vec![])
     };
@@ -577,7 +577,7 @@ fn app() -> App {
             name: name(CHECK),
             fields: vec![status, written],
             status: name(STATUS),
-            status_sentences: std::collections::BTreeMap::new(),
+            status_sentences: Default::default(),
             superstates: vec![],
             alternate_ids: vec![],
             parent: None,
@@ -678,7 +678,7 @@ impl Scenario for Judge {
         let fine = match (&heard, ends) {
             (MoveReply::Applied { .. } | MoveReply::Replayed { .. }, Ends::Holds) => true,
             (MoveReply::Refused { reason }, Ends::Fails) => {
-                matches!(reason, RefusedFor::Guard { sentence } if sentence.0 == SAYS)
+                matches!(reason, RefusedFor::Guard { sentence } if sentence.0 == SAYS.into())
             }
             (MoveReply::Refused { reason }, Ends::NoMeaning) => matches!(reason, RefusedFor::CouldNotRun { .. }),
             (MoveReply::Refused { reason }, Ends::EffectStops) => {

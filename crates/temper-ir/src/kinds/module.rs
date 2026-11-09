@@ -5,6 +5,9 @@ use alloc::vec::Vec;
 
 use crate::kinds::expr::Expr;
 use crate::values::{Name, Type};
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 /*~ data { ~*/
 
@@ -39,3 +42,4 @@ pub struct Constraint {
 }
 
 /*~ } ~*/
+//@ } // verus!

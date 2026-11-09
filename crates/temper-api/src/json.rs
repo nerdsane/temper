@@ -20,7 +20,7 @@ fn value_within(json: Json, depth: DepthLeft) -> Option<Value> {
         Json::Null => return None,
         Json::Bool(value) => Value::Bool(value),
         Json::Number(value) => Value::Int(value),
-        Json::Text(value) => Value::Text(value),
+        Json::Text(value) => Value::Text(value.into()),
         Json::Array(values) => {
             let mut list = Vec::new();
             for value in values {
@@ -33,7 +33,7 @@ fn value_within(json: Json, depth: DepthLeft) -> Option<Value> {
             for (key, value) in fields {
                 record.insert(Name::parse(&key).ok()?, value_within(value, below.child())?);
             }
-            Value::Record(record)
+            Value::Record(record.into())
         }
     })
 }

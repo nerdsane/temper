@@ -27,6 +27,7 @@ crate temper-host kernel runtime
 crate temper-api kernel
 crate temper-egress kernel http
 crate temper-wasm kernel
+uses temper-wasm wasmtime
 crate temper-policy kernel
 uses temper-policy cedar-policy-core
 crate temper-io kernel os

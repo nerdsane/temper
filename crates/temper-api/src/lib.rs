@@ -24,7 +24,7 @@ mod refusal;
 mod route;
 mod status;
 
-use temper_ir::encoding::Canonical;
+use temper_ir::encoding::write_u64;
 use temper_ir::hash::{bundle_hash, sha256};
 use temper_ir::json::{Json, to_json};
 use temper_ir::kinds::principal::Principal;
@@ -343,12 +343,18 @@ fn not_allowed() -> Turn {
     done(refused(Status::NotAllowed, "not_allowed"))
 }
 
+/// What goes into a digest, framed by its count so that two parts can't read as one.
+fn frame(part: &[u8], framed: &mut Vec<u8>) {
+    write_u64(u64::try_from(part.len()).unwrap_or(u64::MAX), framed);
+    framed.extend_from_slice(part);
+}
+
 /// A key for a platform log: a digest of what a request asks, so a repeat of it is the same move. A platform log's
 /// keys are numbers.
 fn platform_key(what: &[&[u8]]) -> u64 {
     let mut framed = Vec::new();
     for part in what {
-        part.to_vec().encode(&mut framed);
+        frame(part, &mut framed);
     }
     let digest = sha256(&framed).0;
     let mut bytes = [0; size_of::<u64>()];
@@ -406,7 +412,7 @@ fn binding_of(body: &[u8]) -> Option<Binding> {
         }
     }
     let keys = keys.filter(is_a_key_set)?;
-    let (issuer, audience) = (Value::Text(issuer?), Value::Text(audience?));
+    let (issuer, audience) = (Value::Text(issuer?.into()), Value::Text(audience?.into()));
     let mut input = vec![
         (field::ISSUER.to_owned(), issuer.clone()),
         (field::AUDIENCE.to_owned(), audience.clone()),
@@ -461,7 +467,7 @@ fn ask_of(body: &[u8]) -> Option<(Asked, OpaqueId)> {
 
 fn text_of(fact: &std::collections::BTreeMap<Name, Value>, word: &str) -> Option<String> {
     if let Value::Text(text) = fact.get(&Name::parse(word).ok()?)? {
-        Some(text.clone())
+        Some(text.to_string())
     } else {
         None
     }
@@ -493,9 +499,9 @@ fn of_control(reason: &ControlRefusal) -> ApiAnswer {
 /// caller's key that names a proposal names no deploy, and a retry of either finds it.
 fn control_key(key: &str, what: &str, attempt: u64) -> String {
     let mut framed = Vec::new();
-    key.as_bytes().to_vec().encode(&mut framed);
-    what.as_bytes().to_vec().encode(&mut framed);
-    attempt.encode(&mut framed);
+    frame(key.as_bytes(), &mut framed);
+    frame(what.as_bytes(), &mut framed);
+    write_u64(attempt, &mut framed);
     sha256(&framed).hex()
 }
 
@@ -682,7 +688,7 @@ impl Api {
                 let asked = PlatformRequest {
                     key,
                     action: PlatformAction::CreateApp,
-                    input: vec![(field::READABLE_NAME.to_owned(), Value::Text(readable))],
+                    input: vec![(field::READABLE_NAME.to_owned(), Value::Text(readable.into()))],
                     principal: caller.principal.clone(),
                     verified_under: caller.verified_under.clone(),
                 };
@@ -1206,7 +1212,9 @@ impl Api {
                 wait_ms: after_ms,
                 at: Box::new(At::Moving(Box::new(moving))),
             }),
-            TaskStep::Answer(reply) => Self::heard_move(Some(&reply.to_bytes(None)), &moving.actor, &moving.bundle),
+            TaskStep::Answer(reply) => {
+                Self::heard_move(reply.to_bytes(None).ok().as_deref(), &moving.actor, &moving.bundle)
+            }
             TaskStep::NoAnswer => Self::heard_move(None, &moving.actor, &moving.bundle),
         }
     }
@@ -1256,7 +1264,7 @@ impl Api {
         let ended = reply.map_or(CallEnded::MayHaveRun, CallEnded::Replied);
         done(match read_outcome(actor, ended) {
             ReadOutcome::Found { fields, reflects } => {
-                let form = to_json(&Value::Record(fields), DepthLeft::of(RECURSION)).ok();
+                let form = to_json(&Value::Record(fields.into()), DepthLeft::of(RECURSION)).ok();
                 let form = form.and_then(|form| written(&form, DepthLeft::of(RECURSION)));
                 match (form, reflects.position) {
                     (Some(form), Some(position)) => answer(

@@ -2,7 +2,7 @@ check: 49-one-log-schema
 why: S-LOG-04: the schema goes to version 2 and its reader still takes version 1, so two formats are live under one schema.
 
 diff --git a/crates/temper-kernel/src/log.rs b/crates/temper-kernel/src/log.rs
-index c833aefa..52b7c2f7 100644
+index 155eba79..8e806b73 100644
 --- a/crates/temper-kernel/src/log.rs
 +++ b/crates/temper-kernel/src/log.rs
 @@ -21,7 +21,7 @@ use crate::{MachineError, Row, Txn};
@@ -14,13 +14,13 @@ index c833aefa..52b7c2f7 100644
  
  /// Every commit row's key starts with this, and sorts by position after it. It is not `log/`, since
  /// the pinned runtime's replay, which the simulator reads a stored file with, takes a row under `log/`
-@@ -230,7 +230,9 @@ impl<'a> Reader<'a> {
+@@ -125,7 +125,9 @@ impl<'a> Reader<'a> {
      pub(crate) fn schema_version(&mut self) -> Result<(), InputError> {
          let mut ours = Vec::new();
-         put_schema_version(&mut ours);
+         put_schema_version(&mut ours)?;
 -        if self.bytes.get(self.at..).is_some_and(|rest| rest.starts_with(&ours)) {
 +        let mut last = Vec::new();
-+        put_bytes(b"1", &mut last);
++        put_bytes(b"1", &mut last)?;
 +        if self.bytes.get(self.at..).is_some_and(|rest| rest.starts_with(&ours) || rest.starts_with(&last)) {
              self.at = self.at.saturating_add(ours.len());
              Ok(())

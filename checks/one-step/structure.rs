@@ -383,7 +383,7 @@ fn in_module(place: &Place<'_>, module: &str) -> bool {
 }
 
 /// Does the IR name this kind only to say what it is: in its definition, in what a derive wrote for it,
-/// or in `Expr::parts`, which walks an expression's children and gives them no meaning?
+/// in `Expr::parts`, which walks an expression's children and gives them no meaning, or in the encoder?
 fn only_defines(place: &Place<'_>, path: &str) -> bool {
     let in_a_definition = OPERATORS.iter().chain(&MEANINGS).any(|kind| {
         place.owner.starts_with(kind) || kind.strip_suffix("::") == Some(place.owner)
@@ -394,7 +394,10 @@ fn only_defines(place: &Place<'_>, path: &str) -> bool {
     let walks = place.owner.starts_with("kinds::expr::{impl#")
         && place.owner.ends_with("}::parts")
         && path.starts_with("kinds::expr::Expr::");
-    in_a_definition || derived || walks
+    // The encoder writes each kind's bytes and reads them back, and gives them no meaning: C-01 lists it among
+    // what only reads the IR's typed lists.
+    let encodes = place.owner.starts_with("encoding::");
+    in_a_definition || derived || walks || encodes
 }
 
 /// Why a crate may not name this part of the step, if it may not: taking next records from `transition`,
