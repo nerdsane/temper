@@ -822,6 +822,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the harness, the assertion library's report.
 - **Fixed:** 7e08b0e21. Each move names the note of the actor it goes to, and the one action opens it, so the first move there makes it and each later one writes it again. At 0b2a32f4e, the same code, the kernel's machine gave 174 replies on its 16 seeds, each held as owed, and the property heard it 55 times.
 
+## 103. The simulator ran a caller's task and a node's own work on the real clock
+
+- **Scenario:** `a_stranger_hears_one_answer_to_a_move` seeds 0 and 1, each run ten times as separate processes on the same binary. The read-door scenarios and the grants slice's checks gave other answers in other processes on one seed (dst-fix-prod): NoSuchRecord on a peek, and an owner's own read refused.
+- **Found at:** the lead's reading of the per-process difference, at 489cd1b1a.
+- **Wrong:** `Sim::run_task` polled a caller's task, and the outside-work turn ran `NodesWork::turn`, under no node's clock, while dst's executor polls a handler under its node's. Under no scope the SDK's clock is the machine's, so a `Now::sample` they reached, such as `HandlerTxn::new`'s, read real time, which no seed drives. A seed's run depended on when and where it ran.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs`, and dst's cluster, `vendor/temperd/crates/dst/src/lib.rs`.
+- **Fixed:** this push. Both run under their node's clock (`Cluster::on_its_clock`, the scope the executor uses), and `Sim::start` installs a default clock that panics, so anything that reads a clock outside every node's scope ends the run and reads no real time.
+
 # Not sorted
 
 ## 42. The simulator's node under the seam served before its first snapshot
