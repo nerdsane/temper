@@ -19,9 +19,7 @@ use temper_ir::values::{Name, OpaqueId, Time, Value};
 
 use crate::commit::CommitRecord;
 use crate::dedup::window_opens;
-use crate::log::{
-    LOG_PREFIX, Reader, log_key, put_count, put_position, put_text, read_position, read_value, write_value,
-};
+use crate::log::{Reader, commit_rows, put_count, put_position, put_text, read_position, read_value, write_value};
 use crate::outcome::{CallEnded, FailureCode, Reflects};
 use crate::read::AuthorizedRead;
 use crate::{MachineError, Txn};
@@ -278,15 +276,15 @@ pub(crate) fn history_page(
 ) -> Result<HistoryReply, MachineError> {
     let room = usize::try_from(asked.most.min(HISTORY_PAGE_MOVES.value().0)).unwrap_or(usize::MAX);
     let opens = window_opens(now)?;
-    let start = asked
-        .after
-        .map_or_else(Vec::new, |cursor| log_key(cursor.after.saturating_add(1)));
     let mut moves: Vec<HistoryMove> = Vec::new();
     let mut oldest = None;
     let mut past_the_edge = false;
     let mut next = None;
-    for (_, row) in txn.list(LOG_PREFIX, &start, usize::MAX)? {
+    for (_, row) in commit_rows(txn)? {
         let commit = CommitRecord::from_row(&row)?;
+        if asked.after.is_some_and(|cursor| commit.position <= cursor.after) {
+            continue;
+        }
         let Some(fields) = read.as_left_by(&commit) else {
             continue;
         };

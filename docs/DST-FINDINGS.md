@@ -167,6 +167,23 @@ This record starts from what was written down by 9 November, so some details are
 - **Why nothing caught it:** `checks/49-policy-typed`'s one case of it compares two equal times, so the answer is zero either way.
 - **Where:** our code.
 - **Fixed:** in the commit that adds this entry. Cedar reads the later less the earlier.
+
+## 40. A claim that reached another actor ran there
+
+- **Scenario:** `each_value_stays_with_one_record_under_faults`, seeds 782, 799, 813, 839 and 848, among 14 of 1000.
+- **Found at:** 3f671143.
+- **Wrong:** a claim that reached a record's actor took the slot in that record's log, so a value's hold sat where its registry could not see it. A granted move had the same way in, against S-COMMIT-04's "committed in the actor its id names". That one was read from the code, and no run was seen failing on it. The Takeover fault's re-aiming (finding 15) is what sent them there, and a real caller's routing would not.
+- **Where:** our code: `MoveMachine::handle`.
+- **Fixed:** 80be6785, where each runs only on the actor it names.
+
+## 41. After the faults, some actors stay unreachable with a node lost for good
+
+- **Scenario:** `each_value_stays_with_one_record_under_faults` with its reads retried across nodes, as written in that unit's issue to its scenario writer, seeds 94 and 119 of 300.
+- **Found at:** bca5a991, on a scratch copy of the scenario.
+- **Wrong:** with one node lost for good, some actors answer every read with `NeverRan(BudgetUsed)` or `NeverRan(Refused(ShuttingDown))` for over 3,000 simulated seconds, through repeated `Sim::quiet`, with no new claim of the actor, while other actors on the same nodes answer. It may be a node stuck shutting down with work outstanding, which `Cluster::stopped` does not count, so nothing revives it. That is not confirmed.
+- **Where:** not settled: the pinned runtime or the simulator.
+- **Fixed:** open.
+
 ## 32. A copy that outlasted the boots a node keeps ran as a frame never read
 
 - **Scenario:** `a_copy_outlasts_the_boots_a_node_remembers`, every seed tried, at 46c4f525.

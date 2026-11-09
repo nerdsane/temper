@@ -7,6 +7,11 @@
 //! still out, until an answer comes back. Only then does it ask something new. So what a seed's faults take
 //! is only time, and what a run asks of its nodes keeps coming through them.
 //!
+//! A move that gives a value of a declared unique key is told what it has to claim first, which is the node-local
+//! task's to hear and no caller's (S-COMMIT-04). A client carries that task as a node's shell would, as the action
+//! route does, and its checks hear of the task only what it asks: a client that loses an ask of its task begins the
+//! ask again under its key, with a new task.
+//!
 //! [`Asks`] is all a client knows of an app, so scenarios for any app bring their own moves. [`Clients`] is a
 //! [`Scenario`] around a scenario's own checks, which hear everything they always did. A workload that wants
 //! more done between faults says so in [`crate::Options::work_between_faults`].
@@ -14,6 +19,8 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 
 use crate::{Event, NodeView, Request, Scenario, Schedule, World};
+use temper_kernel::claims::{ClaimedMove, TaskStep};
+use temper_kernel::commit::{MoveReply, MoveRequest, RefusedFor};
 use temperd_messaging::SendError;
 
 /// What an app's clients ask.
@@ -72,6 +79,48 @@ struct Asking {
     again_ms: u64,
     /// What it was last told of an attempt.
     last_told: Option<String>,
+    /// The task of a move that has to claim first, and what that task asks now.
+    task: Option<(ClaimedMove, Request)>,
+}
+
+impl Asking {
+    /// What an attempt asks now.
+    fn now(&self) -> &Request {
+        self.task.as_ref().map_or(&self.request, |(_, step)| step)
+    }
+
+    /// What comes of this reply: nothing if it answers the ask with no task in the way, or else the task's next step.
+    fn step_on(&mut self, attempt: u64, reply: &[u8]) -> Option<TaskStep> {
+        if let Some((task, _)) = &mut self.task {
+            return Some(task_goes_on(task, reply));
+        }
+        if !names_claims(reply) {
+            return None;
+        }
+        let asked = MoveRequest::from_bytes(&self.request.body).ok()?;
+        let (mut task, _) = ClaimedMove::start(&self.request.actor, asked, attempt).ok()?;
+        let went_on = task_goes_on(&mut task, reply);
+        self.task = Some((task, self.request.clone()));
+        Some(went_on)
+    }
+}
+
+/// A task's next step on this reply. One it can't read leaves it no way on, so its caller hears nothing of it.
+fn task_goes_on(task: &mut ClaimedMove, reply: &[u8]) -> TaskStep {
+    task.heard(reply).unwrap_or(TaskStep::NoAnswer)
+}
+
+/// Is this reply an actor naming what a move has to claim, which no caller hears?
+fn names_claims(reply: &[u8]) -> bool {
+    matches!(
+        MoveReply::reflecting(reply),
+        Ok((
+            MoveReply::Refused {
+                reason: RefusedFor::NeedsClaims { .. }
+            },
+            _
+        ))
+    )
 }
 
 /// Many clients over an app's moves, around a scenario's checks.
@@ -184,7 +233,7 @@ impl<A: Asks, S> Clients<A, S> {
                 asking.attempts += 1;
                 asking.out += 1;
                 asking.sent_ms = self.now_ms;
-                return Some(asking.request.clone());
+                return Some(asking.now().clone());
             }
         }
         None
@@ -201,6 +250,7 @@ impl<A: Asks, S> Clients<A, S> {
             sent_ms: self.now_ms,
             again_ms: 0,
             last_told: None,
+            task: None,
         });
         request
     }
@@ -234,6 +284,7 @@ impl<A: Asks, S> Clients<A, S> {
             self.tally.late_answers += u64::from(reply.is_some());
             return;
         };
+        let attempt = self.tally.attempts;
         let Some(asking) = &mut self.clients[at] else {
             return;
         };
@@ -241,20 +292,63 @@ impl<A: Asks, S> Clients<A, S> {
         asking.last_told = told.map(str::to_owned);
         match reply {
             // A takeover may have aimed it at another actor, which says nothing of the one it asked.
-            Some(reply) if actor == asking.request.actor => {
-                self.tally.answered += 1;
-                self.tally.answered_on_a_repeat += u64::from(asking.attempts > 1);
-                let asked = asking.request.clone();
-                self.asked_by.remove(body);
-                self.clients[at] = None;
-                self.asks.settled(at, &asked, reply);
-            }
-            _ => {
-                let doublings = asking.attempts.saturating_sub(1).min(16);
-                let wait_ms = self.shape.first_wait_ms.saturating_mul(1 << doublings);
-                asking.again_ms = self.now_ms + wait_ms.min(self.shape.most_wait_ms);
-            }
+            Some(reply) if actor == asking.now().actor => match asking.step_on(attempt, reply) {
+                None => self.answered(at, body, reply),
+                Some(TaskStep::Answer(answer)) => self.answered(at, body, &answer.to_bytes(None)),
+                Some(TaskStep::Ask {
+                    actor,
+                    body: next,
+                    after_ms,
+                }) => self.task_asks(at, body, Request { actor, body: next }, after_ms),
+                Some(TaskStep::NoAnswer) => self.lost_its_task(at, body),
+            },
+            _ => self.lost_its_task(at, body),
         }
+    }
+
+    /// The ask has its answer, and its client is at rest.
+    fn answered(&mut self, at: usize, body: &[u8], reply: &[u8]) {
+        let Some(asking) = self.clients[at].take() else {
+            return;
+        };
+        self.tally.answered += 1;
+        self.tally.answered_on_a_repeat += u64::from(asking.attempts > 1);
+        self.asked_by.remove(body);
+        self.asks.settled(at, &asking.request, reply);
+    }
+
+    /// The client's task asks this next, once this long has passed.
+    fn task_asks(&mut self, at: usize, body: &[u8], next: Request, after_ms: u64) {
+        self.asked_by.remove(body);
+        self.asked_by.insert(next.body.clone(), at);
+        let now_ms = self.now_ms;
+        let Some(asking) = &mut self.clients[at] else {
+            return;
+        };
+        asking.out = 0;
+        asking.again_ms = now_ms + after_ms;
+        if let Some((_, step)) = &mut asking.task {
+            *step = next;
+        }
+    }
+
+    /// An attempt ended with nothing to go on, so the client waits, and asks again from the start: a task it had is
+    /// lost with its ask, and the next attempt's is a new one.
+    fn lost_its_task(&mut self, at: usize, body: &[u8]) {
+        let (first_wait_ms, most_wait_ms) = (self.shape.first_wait_ms, self.shape.most_wait_ms);
+        let now_ms = self.now_ms;
+        let Some(asking) = &mut self.clients[at] else {
+            return;
+        };
+        if asking.task.take().is_some() {
+            let first = asking.request.body.clone();
+            self.asked_by.remove(body);
+            self.asked_by.insert(first, at);
+            asking.out = 0;
+        }
+        let doublings = asking.attempts.saturating_sub(1).min(16);
+        let wait_ms = first_wait_ms.saturating_mul(1 << doublings);
+        asking.again_ms = now_ms + wait_ms.min(most_wait_ms);
     }
 }
 
@@ -281,6 +375,12 @@ impl<A: Asks + Debug, S: Scenario> Scenario for Clients<A, S> {
                 self.heard_of(actor, body, None, Some(error));
             }
             _ => {}
+        }
+        // What names a move's claims is its task's to hear, and tells a caller nothing of how it went.
+        if let Event::Answered { reply, .. } = event
+            && names_claims(reply)
+        {
+            return Ok(());
         }
         self.checks.heard(event, world)
     }

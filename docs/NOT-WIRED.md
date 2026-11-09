@@ -51,10 +51,12 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | A journal-only send's run on the policy sheet | `RefusedSend::journal_only` says what the sheet should show of a refused send, and only the explorer's own fixtures set it: the IR has no such mark, and an app's search sets none. The sheet gains it with the mark | the mark and the app's search | none names it; the nearest is messages-between-actors | yes |
 | `OffPathFindings`, with anything in it | What a guided search and mutation testing off the admission path found (S-VERIFY-04, S-VERIFY-10). Neither exists, so every sheet says each has not run, and nothing renders a sheet again after admission | those two checks | none names them | no |
 | Grants' generated set | S-POLICY-02's default: grants get a generated set with the same reads and paging as any other. Not built: the door decides a statement on grants, and `crates/temper-api`, which would generate the set, is only a line in `checks/crates.txt` | the API generator | none names it; the nearest is authorized-door | no |
+| `created_id` | The id a create with none gets. Only scenarios call it, since the action route takes every id from its path | a route that takes a create with no id | first-path | yes |
+| `Asking::wait_ms` | How long the action route's claims task waits before an ask. No program runs `Api` yet, and `scenarios/read/first-path/world.rs` asks at once, which only spends the task's attempts sooner. No scenario runs a move that claims through `Api` | what joins `Api` to the listener, and a scenario of a unique key behind the door | deploy-one-node, first-path | yes |
 | `to_json`, `from_json`, `field_to_json`, `field_from_json`, `Int::from_decimal`, `App::keeps_text_form`, `Conditional::to_bytes` | A value's JSON form both ways (S-IR-06), and a conditional request. Only checks and scenarios use them | the action and read routes | first-path, read-door | yes |
 | `DeclaredInputs`, `Given`, `InputRefused`, `CallLimits` | What a module call starts from and the limits it runs under (S-MODULE-04, S-MODULE-09). Only `checks/49-module-inputs` asks. No module runs on main: the engine, `temper-wasm` over wasmtime, waits on `checks/crates.txt`, B-13's package list and the linter's row, each of which needs Sesh's words, and on six plants of C-02 that make a crate of that name | what delivers `Planned::ModuleCall`, then a calling module's runner | module-host, then S-MODULE-06's and S-MODULE-11's units | no |
 | `DedupEntry::from_row` | A log row's dedup entry, as scenarios read it | the receipts' reader, which reads the fold today | none names it | no |
-| `ScopeHandle::runtime_name`, `actor_key_prefix`, `ActorScope::app_scope`, `actor`, `ActorId::as_str` | The name a door addresses an actor by | the action and read routes | first-path | yes |
+| `ScopeHandle::runtime_name`, `actor_key_prefix`, `ActorScope::app_scope` | The name a door addresses an actor by | the action and read routes | first-path | yes |
 | `temperd_ownership::APP_MARK`, `control_of`, `READ_POINTER`, the router's `Todo::AskPointer` | A start hook's read of its app's pointer (S-LOG-06's kit holds it). It reads only for a name that holds the mark, and no name the kernel writes does, so only the kit's actors read a pointer | the start of an actor on a kernel-named app, once a node adopts what the pointer names | deploy-one-node | yes |
 | `HandlerTxn::get`, `HandlerTxn::delete` | The seam's one-row read and delete. Machines fold by `list` and delete nothing | the first rows kept by key, then compaction's | none names `get`; compaction | no |
 | `MoveMachine::journal_outside`, `CommitRecord::outside_changes`, `Journaled` | A move that names a change to a store outside every actor (S-LOG-04, held) | what writes the key table, the vault and blob bytes | log-schema-and-key-table; vault, files | yes; no |
@@ -142,7 +144,7 @@ Every read of a machine goes through `AuthorizedRead::mint`, and a move's answer
 | Row or line | What it waits for | Unit | Route |
 |---|---|---|---|
 | C-03 | a simulator run with bad bundles and corrupt rows | construction-rules | no |
-| C-14, `checks/no-unrun-code/not-yet-run.txt` (206 functions, 44 of them the door's) | a check that runs each | no-unrun-code | no |
+| C-14, `checks/no-unrun-code/not-yet-run.txt` | a check that runs each line's function, or deleting it | no-unrun-code | no |
 | C-15, `checks/44-admission-out-of-serve` | the serving binary | start-path, admission-binary | yes |
 | S-TENANT-01 | a run with two tenants | two-app-isolation | no |
 | S-LOG-04 | the key store's shell and the control actor | log-schema-and-key-table, deploy-one-node | yes |
@@ -172,13 +174,26 @@ Delivery is on the real path: a commit's intents and messages go from the log, t
 | An outcome's path takes no input, since `OutcomePaths` names only an action. Its values come to the record through a later read | a path's form with the message's result | none names it; the nearest is S-MODULE-06's handlers | no |
 | No row is ever held: a quarantined record's work goes like any other (S-EVOLVE-15) | quarantine | quarantine | no |
 
+## Thin on the way to a unique value
+
+A registry actor holds each value, a move commits only while holding its claim, and a claim that waits is settled by its claiming actor's own log, on the real machine (S-COMMIT-04). What it does not do yet:
+
+| What is thin | What it waits for | Unit | Route |
+|---|---|---|---|
+| A conflict names the holder's actor, under the caller's own read door, so a value a child of a group holds is named by no one, since its id is not its actor's | child ids at the door, with S-IR-02's form | first-path | yes |
+| A slot is a plain digest of the value, not a keyed digest under the app's data key, so whoever reads a registry row can test a guess. A value sealed under an erased user's key still counts as held (S-LOG-08) | the app's data key reaching the machine, then erasure | log-schema-and-key-table, erasure | yes; no |
+| A move the kernel makes on its own that would give a value has no task to claim for it, so it commits its refusal, `NeedsClaims`. Nothing at admission refuses such an action | a rule at admission, or a task for kernel moves | none names it; the nearest is S-WORK-09's | no |
+| An If-Match or a pin is read at a write's first ask only, since `GrantedMove` holds a plain `MoveRequest` | conditional writes at the door | read-door | no |
+| `actor_of_record` reads the door's `<parent>.<own>`, and `BinaryOp::ChildId` still makes `<length>:<parent><part>`, so it does not read a spawned child's id. A root's id with a dot names no actor, since `ActorId::new` refuses a dot. A child of exactly one per parent has no mark in the IR, so it is read as any other | child ids at the door, with S-IR-02's form | first-path | yes |
+| A value given up stays held for good if its release message ends unknown unapplied, as SPEC says, and no scenario takes a message's whole bound to show it | a scenario over the bound | unique-key-claims | no |
+
 ## Wired
 
 | Piece | Now called by | Held by |
 |---|---|---|
 | `HandlerTxn::send`, `name_under` | `MoveMachine`'s delivery, for a message and for its answer | `messages_land_in_their_senders_log_order`, `refusal_behind_a_success_is_journaled` |
 | `may_go_next` | `MoveMachine`'s delivery, which reads what goes next from it as the explorer does | `messages_land_in_their_senders_log_order`, `checks/49-messages-between-actors` |
-| `ActorScope::actor`, `ActorId::as_str` | `HandlerTxn::bare_name`, for the name a message's answer comes back to | `refusal_behind_a_success_is_journaled` |
+| `ActorScope::actor`, `ActorId::as_str` | `MoveMachine::recovered`, for the name a message's answer comes back to | `refusal_behind_a_success_is_journaled` |
 | `Span::location` | `temper_quint::refusal`, for every refusal's line and column | `checks/49-quint-skin`, which holds each refused file to the line it marks |
 | `read_models::rows_of`, by `store_rows_of` | `MoveMachine::append_commit`, for every commit, a platform log's too | `checks/49-one-log-schema`: its structure holds the call right after the commit line, and its fixture holds that a machine's store has what folding the log gives |
 
