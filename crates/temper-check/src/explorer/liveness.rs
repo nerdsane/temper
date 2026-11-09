@@ -15,8 +15,8 @@ use temper_step::explore::{
 
 use super::replay::replay_taking;
 /*@ use super::replay::is_real_run; @*/
-use super::report::{Defect, Ending, NeverAnsweredRun};
-use super::search::{Edge, Graph, LevelsEnd, SearchLimits, Searched, Shortcut, Walk};
+use super::report::{Defect, NeverAnsweredRun};
+use super::search::{Edge, Graph, LevelsEnd, SearchLimits, Searched, Setting, Shortcut, Walk};
 use super::store::{filled, place_of, same_bytes};
 
 /// S-VERIFY-04's search for one liveness rule, whose path has been replayed through the step.
@@ -26,20 +26,15 @@ pub fn search_liveness<S: ExploreStep>(
     rule: usize,
     limits: &SearchLimits,
 ) -> Searched<S::Move> {
-    let mut walk = Walk::new(step, instance, Shortcut::None, limits, Some(Graph::default()), true);
-    let ending = match walk.run_levels(None) {
-        LevelsEnd::Exhausted => match never_answered(&walk, rule) {
-            Ok(Some(run)) => Ending::NeverAnswered(run),
-            Ok(None) => Ending::Exhausted,
-            Err(defect) => Ending::CheckerDefect(defect),
-        },
-        end @ (LevelsEnd::Broken(_)
-        | LevelsEnd::HitDepthBound
-        | LevelsEnd::RanOutOfBudget(_)
-        | LevelsEnd::AssignmentsPastBudget { .. }
-        | LevelsEnd::Defect(_)) => walk.ending_of(end),
+    let setting = Setting::of(step, instance, Shortcut::None);
+    let mut walk = Walk::new(step, instance, setting, limits, Some(Graph::default()), true);
+    let end = walk.run_levels(None);
+    let found = if matches!(end, LevelsEnd::Exhausted) {
+        never_answered(&walk, rule)
+    } else {
+        Ok(None)
     };
-    walk.into_searched(Some(rule), ending)
+    walk.into_liveness_searched(rule, end, found)
 }
 
 /// The rows of a stored state.

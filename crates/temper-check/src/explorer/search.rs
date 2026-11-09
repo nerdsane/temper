@@ -4,7 +4,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt::Write;
+use core::fmt::{Debug, Write};
 
 use temper_ir::limits::{Bytes, Count, Levels};
 use temper_ir::values::Name;
@@ -13,9 +13,10 @@ use temper_step::explore::{AppFacts, ExploreStep, Instance, Renaming, RuleAt, Ta
 /*@ use super::coverage::*; @*/
 
 use super::bounds::{Renamings, renamings};
-use super::replay::{replay, run_that_breaks_the_rule};
-use super::report::{Bounds, BrokenRun, BudgetKind, Defect, Ending, RefusedSend, Report};
-use super::store::{Inserted, StateStore, filled, place_of};
+use super::replay::{replay, replay_taking, run_that_breaks_the_rule};
+/*@ use super::replay::is_a_bug; @*/
+use super::report::{Bounds, BrokenRun, BudgetKind, Defect, Ending, NeverAnsweredRun, RefusedSend, Report};
+use super::store::{Inserted, StateStore, filled, place_of, same_bytes};
 
 /// Whether two states that differ only by renaming records of one type count as one. Admission's search
 /// has it on. The gate turns it off to cross-check it (S-VERIFY-04), and so does a liveness search,
@@ -43,6 +44,8 @@ pub struct SearchLimits {
 
 /*@ } @*/
 
+/*@ data { @*/
+
 /// A report, and the states behind it. Only the first `report.states` of them are what it claims: the
 /// rest come from a level it did not finish.
 #[derive(Clone, Debug)]
@@ -50,6 +53,25 @@ pub struct Searched<M> {
     pub report: Report<M>,
     pub store: StateStore,
 }
+
+/// What a search's report calls its bounds, printed before it starts.
+pub(super) struct BoundNames {
+    pub(super) records: Vec<(String, usize)>,
+    pub(super) inputs: Vec<(String, String)>,
+    pub(super) renamed: Vec<String>,
+    pub(super) not_renamed: Vec<String>,
+}
+
+/// What a search is given before it starts: the app, the renamings it tries, and what its report calls things.
+pub(super) struct Setting<V> {
+    pub(super) facts: AppFacts<V>,
+    pub(super) renamings: Renamings,
+    pub(super) bound_names: BoundNames,
+    /// What each action is called, as a report names it. None if the step lists it under what no action can be called.
+    pub(super) action_names: Vec<Option<Name>>,
+}
+
+/*@ } @*/
 
 /*@ verus! { @*/
 
@@ -133,6 +155,8 @@ pub(super) struct Walk<'a, S: ExploreStep> {
     pub(super) facts: AppFacts<S::Value>,
     pub(super) renamings: Renamings,
     pub(super) limits: SearchLimits,
+    pub(super) bound_names: BoundNames,
+    pub(super) action_names: Vec<Option<Name>>,
     pub(super) store: StateStore,
     pub(super) graph: Option<Graph>,
     pub(super) enabled: Vec<bool>,
@@ -164,15 +188,10 @@ pub(super) struct Walk<'a, S: ExploreStep> {
 
 /*@ } @*/
 
-impl<'a, S: ExploreStep> Walk<'a, S> {
-    pub(super) fn new(
-        step: &'a S,
-        instance: &'a Instance<S::Value>,
-        shortcut: Shortcut,
-        limits: &SearchLimits,
-        graph: Option<Graph>,
-        reads_claims: bool,
-    ) -> Self {
+impl<V: Debug> Setting<V> {
+    /// What a search of this instance goes by, which only a person's reading says is so: what is printed of its
+    /// bounds, and the names of its actions.
+    pub(super) fn of<S: ExploreStep<Value = V>>(step: &S, instance: &Instance<V>, shortcut: Shortcut) -> Self {
         let facts = step.facts();
         let all = match shortcut {
             Shortcut::Renaming => renamings(instance),
@@ -181,17 +200,238 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 not_renamed: instance.records.iter().map(|records| records.record_type).collect(),
             },
         };
+        let type_name = |record_type: usize| facts.record_types.get(record_type).cloned().unwrap_or_default();
+        let is_left = |record_type: &usize| all.not_renamed.contains(record_type);
+        let types = instance.records.iter().map(|records| records.record_type);
+        let bound_names = BoundNames {
+            records: instance
+                .records
+                .iter()
+                .map(|records| (type_name(records.record_type), records.count))
+                .collect(),
+            inputs: instance
+                .inputs
+                .iter()
+                .map(|values| {
+                    let input = facts.inputs.get(values.input);
+                    let mut printed = String::new();
+                    // Writing to a String can't fail, and a value that printed in part is still a bound.
+                    write!(printed, "{:?}", values.values).ok();
+                    (input.map(|input| input.name.clone()).unwrap_or_default(), printed)
+                })
+                .collect(),
+            renamed: types.clone().filter(|t| !is_left(t)).map(type_name).collect(),
+            not_renamed: types.filter(|t| is_left(t)).map(type_name).collect(),
+        };
+        let action_names = facts.actions.iter().map(|text| Name::parse(text).ok()).collect();
+        Self {
+            facts,
+            renamings: all,
+            bound_names,
+            action_names,
+        }
+    }
+}
+
+/// S-VERIFY-04's search for one rule, or with no rule for the whole state set. Every path it reports has
+/// been replayed through the step.
+pub fn search<S: ExploreStep>(
+    step: &S,
+    instance: &Instance<S::Value>,
+    rule: Option<usize>,
+    shortcut: Shortcut,
+    limits: &SearchLimits,
+) -> Searched<S::Move> {
+    search_with(step, instance, rule, Setting::of(step, instance, shortcut), limits)
+}
+
+/// The search for sends no rule's search holds: the whole state set, read only for their claims
+/// (S-WORK-12). Every run it reports has been replayed through the step.
+pub fn search_sends<S: ExploreStep>(
+    step: &S,
+    instance: &Instance<S::Value>,
+    limits: &SearchLimits,
+) -> Searched<S::Move> {
+    sends_with(step, instance, Setting::of(step, instance, Shortcut::Renaming), limits)
+}
+
+/*@ verus! { @*/
+
+/*@
+/// What the end of a search's levels says of them.
+pub(super) open spec fn ends_as_it_says<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    renamings: Seq<Renaming>,
+    end: LevelsEnd,
+    store: StateStore,
+    level_start: u32,
+    depth: u64,
+    level_end: u32,
+) -> bool {
+    match end {
+        LevelsEnd::Exhausted => {
+            &&& levels_hold(step, instance, renamings, store, level_start, level_end)
+            &&& level_start == level_end
+            &&& level_end == store.held()
+            &&& renamings_are_lawful(step, instance, renamings) ==> covers_all(step, instance, renamings, store)
+            &&& renamings_are_lawful(step, instance, renamings) ==> claims_only_runs(step, instance, renamings, store, depth as int, level_end as int)
+        },
+        LevelsEnd::Broken(_) | LevelsEnd::HitDepthBound | LevelsEnd::RanOutOfBudget(_) => {
+            &&& levels_hold(step, instance, renamings, store, level_start, level_end)
+            &&& renamings_are_lawful(step, instance, renamings) ==> covers_to_depth(step, instance, renamings, store, depth, level_end)
+            &&& renamings_are_lawful(step, instance, renamings) ==> claims_only_runs(step, instance, renamings, store, depth as int, level_end as int)
+        },
+        _ => true,
+    }
+}
+
+/// These moves are a bug from some start state.
+pub open spec fn breaks_it_from_some_start<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    rule: usize,
+    moves: Seq<S::Move>,
+) -> bool {
+    exists|start: S::State| is_a_bug(step, instance, rule, start, moves)
+}
+
+/// What a report's ending says of the states behind it is so. A search that stopped early says how far it had got,
+/// and a run it calls a bug is one.
+pub open spec fn ending_is_so<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    renamings: Seq<Renaming>,
+    rule: Option<usize>,
+    ending: Ending<S::Move>,
+    store: StateStore,
+    depth: u64,
+    states: u32,
+) -> bool {
+    match ending {
+        Ending::Exhausted => {
+            &&& states == store.held()
+            &&& renamings_are_lawful(step, instance, renamings) ==> covers_all(step, instance, renamings, store)
+            &&& renamings_are_lawful(step, instance, renamings) ==> claims_only_runs(step, instance, renamings, store, depth as int, states as int)
+        },
+        Ending::HitDepthBound | Ending::RanOutOfBudget(_) => {
+            &&& renamings_are_lawful(step, instance, renamings) ==> covers_to_depth(step, instance, renamings, store, depth, states)
+            &&& renamings_are_lawful(step, instance, renamings) ==> claims_only_runs(step, instance, renamings, store, depth as int, states as int)
+        },
+        Ending::Broken(run) => match rule {
+            Some(rule) => breaks_it_from_some_start(step, instance, rule, run.moves@),
+            None => false,
+        },
+        _ => true,
+    }
+}
+
+/// This is the name of an action that was never said to be enabled.
+pub open spec fn names_one_unsaid(said: Seq<bool>, actions: Seq<String>, name: String) -> bool {
+    exists|action: int| {
+        &&& 0 <= action < said.len()
+        &&& !said[action]
+        &&& #[trigger] actions[action] == name
+    }
+}
+
+/// The actions a report says are never enabled are exactly those a search that said all it saw of the states it
+/// claims never said were.
+pub open spec fn never_enabled_is_so<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    actions: Seq<String>,
+    never: Seq<String>,
+    store: StateStore,
+    states: u32,
+) -> bool {
+    exists|said: Seq<bool>| {
+        &&& #[trigger] enabled_says_all_of(step, instance, said, store, states as int)
+        &&& forall|place: int| 0 <= place < never.len() ==> names_one_unsaid(said, actions, #[trigger] never[place])
+        &&& forall|action: int| 0 <= action < said.len() && action < actions.len() && !#[trigger] said[action]
+            ==> never.contains(actions[action])
+    }
+}
+
+/// A search's report says what its levels hold (C-12's "its coverage claim is exactly true"): how far it got, how it
+/// ended, what it never saw enabled and the bounds it held to.
+pub open spec fn report_is_so<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    renamings: Seq<Renaming>,
+    actions: Seq<String>,
+    limits: SearchLimits,
+    rule: Option<usize>,
+    searched: Searched<S::Move>,
+) -> bool {
+    let report = searched.report;
+    let store = searched.store;
+    let states = report.states as u32;
+    &&& report.states <= u32::MAX
+    &&& report.states <= store.held()
+    &&& ending_is_so(step, instance, renamings, rule, report.ending, store, report.depth_reached, states)
+    &&& never_enabled_is_so(step, instance, actions, report.never_enabled@, store, states)
+    &&& report.bounds.max_depth == limits.max_depth
+    &&& report.bounds.max_states == limits.max_states
+    &&& report.bounds.bytes_per_state == limits.bytes_per_state
+}
+@*/
+
+/// These, last first.
+fn reversed(these: &[u32]) -> Vec<u32> {
+    let mut made = Vec::new();
+    let mut left = these.len();
+    while left > 0
+    /*@
+        invariant
+            left <= these@.len(),
+        decreases left,
+    @*/
+    {
+        left = left.wrapping_sub(1);
+        if let Some(one) = these.get(left) {
+            made.push(*one);
+        }
+    }
+    made
+}
+
+impl<'a, S: ExploreStep> Walk<'a, S> {
+    pub(super) fn new(
+        step: &'a S,
+        instance: &'a Instance<S::Value>,
+        setting: Setting<S::Value>,
+        limits: &SearchLimits,
+        graph: Option<Graph>,
+        reads_claims: bool,
+    ) -> Self /*@ named walk @*/
+    /*@
+        ensures
+            walk.step == step,
+            walk.instance == instance,
+            walk.renamings == setting.renamings,
+            walk.facts == setting.facts,
+            walk.limits == *limits,
+            walk.store.well(),
+            walk.store.held() == 0,
+            walk.level_start == 0,
+            walk.level_end == 0,
+            walk.depth == 0,
+    @*/ {
+        let taken = Taken::none_of(setting.facts.branches.len());
         Self {
             step,
             instance,
-            renamings: all,
+            renamings: setting.renamings,
             limits: *limits,
-            store: StateStore::default(),
+            bound_names: setting.bound_names,
+            action_names: setting.action_names,
+            store: StateStore::empty(),
             graph,
             enabled: Vec::new(),
             claim_refused: Vec::new(),
-            taken: Taken::none_of(facts.branches.len()),
-            facts,
+            taken,
+            facts: setting.facts,
             generated: 0,
             tried: 0,
             reads_claims,
@@ -209,18 +449,35 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
 
     /// The report on the levels it finished. The last of them may not have been expanded, or only in
     /// part, and what the report says it never reached must hold for every state it claims.
-    pub(super) fn into_searched(mut self, rule: Option<usize>, ending: Ending<S::Move>) -> Searched<S::Move> {
+    pub(super) fn into_searched(mut self, rule: Option<usize>, ending: Ending<S::Move>) -> Searched<S::Move> /*@ named searched @*/
+    /*@
+        requires
+            self.store.well(),
+            enabled_says_all_of(*self.step, *self.instance, self.enabled@, self.store, self.level_start as int),
+            self.level_start <= self.level_end <= self.store.held(),
+            ending_is_so(*self.step, *self.instance, self.renamings.all@, rule, ending, self.store, self.depth, self.level_end),
+        ensures
+            report_is_so(*self.step, *self.instance, self.renamings.all@, self.facts.actions@, self.limits, rule, searched),
+    @*/ {
         let mut ending = ending;
         let mut refused_sends = Vec::new();
         let mut claim_false = None;
-        for (index, ordinal, journal_only) in &self.refused_sends {
-            match self.refused_run(*index, *ordinal) {
+        for refused in /*@ it: @*/ self.refused_sends.iter()
+        /*@
+            invariant
+                ending_is_so(*self.step, *self.instance, self.renamings.all@, rule, ending, self.store, self.depth, self.level_end),
+        @*/
+        {
+            match self.refused_run(refused.0, refused.1) {
                 Ok(run) => {
-                    if journal_only.is_none() && claim_false.is_none() {
-                        claim_false = Some(run.clone());
+                    if refused.2.is_none() && claim_false.is_none() {
+                        claim_false = Some(BrokenRun {
+                            start: run.start.clone(),
+                            moves: run.moves.clone(),
+                        });
                     }
                     refused_sends.push(RefusedSend {
-                        journal_only: journal_only.clone(),
+                        journal_only: refused.2.clone(),
                         run,
                     });
                 }
@@ -234,19 +491,41 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             ending = Ending::SendRefused(run);
         }
         self.note_the_last_level();
-        let name = |index: usize, names: &[String]| names.get(index).cloned();
-        let never_taken = (0..self.facts.branches.len()).filter(|branch| !self.taken.was_taken(*branch));
-        let never_taken = never_taken.filter_map(|branch| name(branch, &self.facts.branches));
+        let mut never_taken = Vec::new();
+        for branch in 0..self.facts.branches.len() {
+            if let (false, Some(name)) = (self.taken.was_taken(branch), self.facts.branches.get(branch)) {
+                never_taken.push(name.clone());
+            }
+        }
+        let named = match rule {
+            Some(rule) => self.name_of_rule(rule),
+            None => None,
+        };
+        let stored_bytes = self.stored_bytes();
+        let never_enabled = self.never_enabled();
+        /*@
+        proof {
+            assert(enabled_says_all_of(*self.step, *self.instance, self.enabled@, self.store, self.level_end as int));
+        }
+        @*/
         let report = Report {
-            rule: rule.and_then(|rule| Some(self.facts.rules.get(rule)?.name.clone())),
+            rule: named,
             depth_reached: self.depth,
             states: u64::from(self.level_end),
             generated: self.generated,
             tried: self.tried,
-            stored_bytes: self.stored_bytes(),
-            bounds: self.bounds(),
-            never_enabled: self.never_enabled(),
-            never_taken: never_taken.collect(),
+            stored_bytes,
+            bounds: Bounds {
+                records: self.bound_names.records,
+                inputs: self.bound_names.inputs,
+                renamed: self.bound_names.renamed,
+                not_renamed: self.bound_names.not_renamed,
+                max_depth: self.limits.max_depth,
+                max_states: self.limits.max_states,
+                bytes_per_state: self.limits.bytes_per_state,
+            },
+            never_enabled,
+            never_taken,
             refused_sends,
             ending,
         };
@@ -256,79 +535,110 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         }
     }
 
-    /// Every bound of this search, as the report prints them.
-    fn bounds(&self) -> Bounds {
-        let type_name = |record_type: usize| self.facts.record_types.get(record_type).cloned().unwrap_or_default();
-        let is_left = |record_type: &usize| self.renamings.not_renamed.contains(record_type);
-        let types = self.instance.records.iter().map(|records| records.record_type);
-        Bounds {
-            records: self
-                .instance
-                .records
-                .iter()
-                .map(|records| (type_name(records.record_type), records.count))
-                .collect(),
-            inputs: self
-                .instance
-                .inputs
-                .iter()
-                .map(|values| {
-                    let input = self.facts.inputs.get(values.input);
-                    let mut printed = String::new();
-                    // Writing to a String can't fail, and a value that printed in part is still a bound.
-                    write!(printed, "{:?}", values.values).ok();
-                    (input.map(|input| input.name.clone()).unwrap_or_default(), printed)
-                })
-                .collect(),
-            renamed: types.clone().filter(|t| !is_left(t)).map(type_name).collect(),
-            not_renamed: types.filter(|t| is_left(t)).map(type_name).collect(),
-            max_depth: self.limits.max_depth,
-            max_states: self.limits.max_states,
-            bytes_per_state: self.limits.bytes_per_state,
+    fn name_of_rule(&self, rule: usize) -> Option<String> {
+        let facts = self.facts.rules.get(rule)?;
+        Some(facts.name.clone())
+    }
+
+    /// The report of a liveness search, from where its levels ended and what it found of a run that never answers.
+    pub(super) fn into_liveness_searched(
+        self,
+        rule: usize,
+        end: LevelsEnd,
+        found: Result<Option<NeverAnsweredRun<S::Move>>, Defect>,
+    ) -> Searched<S::Move> /*@ named searched @*/
+    /*@
+        requires
+            self.store.well(),
+            enabled_says_all_of(*self.step, *self.instance, self.enabled@, self.store, self.level_start as int),
+            self.level_start <= self.level_end <= self.store.held(),
+            ends_as_it_says(*self.step, *self.instance, self.renamings.all@, end, self.store, self.level_start, self.depth, self.level_end),
+        ensures
+            report_is_so(*self.step, *self.instance, self.renamings.all@, self.facts.actions@, self.limits, Some(rule), searched),
+    @*/ {
+        let ending = match end {
+            LevelsEnd::Exhausted => match found {
+                Ok(Some(run)) => Ending::NeverAnswered(run),
+                Ok(None) => Ending::Exhausted,
+                Err(defect) => Ending::CheckerDefect(defect),
+            },
+            end => self.ending_of(end),
+        };
+        self.into_searched(Some(rule), ending)
+    }
+
+    /// The stored states from a start state to this one, in the order a run goes through them. Each came from the
+    /// state before it, and no search stores more than it can go through.
+    fn chain_to(&self, index: u32) -> Result<Vec<u32>, Defect> {
+        let mut back = Vec::new();
+        let mut at = index;
+        for _ in 0..self.store.len() {
+            back.push(at);
+            let (parent, _) = match self.store.came_from(at) {
+                Some(came) => came,
+                None => return Err(Defect::StateNotStored),
+            };
+            if parent == at {
+                return Ok(reversed(back.as_slice()));
+            }
+            at = parent;
         }
+        Err(Defect::StateNotStored)
     }
 
     /// The real run to a stored state. The search stepped through canonical states, each renamed from
     /// what the step gave. So this works back to the moves that run without any renaming, from a start
     /// state as `start` gives it, and past the stored state to the move offered there as `then`, if any.
     fn real_run(&self, index: u32, then: Option<u32>) -> Result<(usize, Vec<S::Move>), Defect> {
-        let mut chain = alloc::vec![index];
-        let mut at = index;
-        loop {
-            let (parent, _) = self.store.came_from(at).ok_or(Defect::StateNotStored)?;
-            if parent == at {
-                break;
-            }
-            chain.push(parent);
-            at = parent;
-        }
-        chain.reverse();
-        let (root, rest) = chain.split_first().ok_or(Defect::StateNotStored)?;
-        let (_, start_ordinal) = self.store.came_from(*root).ok_or(Defect::StateNotStored)?;
-        let start = self.step.start(self.instance);
+        let chain = self.chain_to(index)?;
+        let Some(root) = chain.first() else {
+            return Err(Defect::StateNotStored);
+        };
+        let Some((_, start_ordinal)) = self.store.came_from(*root) else {
+            return Err(Defect::StateNotStored);
+        };
+        let starts = self.step.start(self.instance);
         let start_place = place_of(start_ordinal);
-        let start = start.get(start_place).ok_or(Defect::StateNotStored)?;
+        let Some(start) = starts.get(start_place) else {
+            return Err(Defect::StateNotStored);
+        };
         let mut to_canonical = self.renaming_to(start, *root)?.clone();
         let mut state = self.decode(*root)?;
         let mut moves = Vec::new();
         let mut offered = Vec::new();
         let mut taken = Taken::none_of(self.facts.branches.len());
-        for next in rest {
-            let (_, ordinal) = self.store.came_from(*next).ok_or(Defect::StateNotStored)?;
+        let mut place = 1_usize;
+        while place < chain.len()
+        /*@ decreases chain@.len() - place, @*/
+        {
+            let Some(next) = chain.get(place) else {
+                return Err(Defect::StateNotStored);
+            };
+            let Some((_, ordinal)) = self.store.came_from(*next) else {
+                return Err(Defect::StateNotStored);
+            };
             offered_moves(self.step, self.instance, &state, &mut offered);
-            let move_number = u64::try_from(moves.len()).unwrap_or(u64::MAX);
-            let does_not_replay = Defect::DoesNotReplay { move_number };
-            let one_move = offered.get(place_of(ordinal)).ok_or(does_not_replay)?;
+            let does_not_replay = Defect::DoesNotReplay {
+                move_number: count_of(moves.len()),
+            };
+            let Some(one_move) = offered.get(place_of(ordinal)) else {
+                return Err(does_not_replay);
+            };
             moves.push(self.step.rename_move(one_move, &to_canonical.inverse()));
-            let after = self.step.step(&state, one_move, &mut taken).ok_or(does_not_replay)?;
+            let Some(after) = self.step.step(&state, one_move, &mut taken) else {
+                return Err(does_not_replay);
+            };
             to_canonical = to_canonical.then(self.renaming_to(&after, *next)?);
             state = self.decode(*next)?;
+            place = place.wrapping_add(1);
         }
         if let Some(ordinal) = then {
             offered_moves(self.step, self.instance, &state, &mut offered);
-            let move_number = u64::try_from(moves.len()).unwrap_or(u64::MAX);
-            let one_move = offered.get(place_of(ordinal));
-            let one_move = one_move.ok_or(Defect::DoesNotReplay { move_number })?;
+            let Some(one_move) = offered.get(place_of(ordinal)) else {
+                return Err(Defect::DoesNotReplay {
+                    move_number: count_of(moves.len()),
+                });
+            };
             moves.push(self.step.rename_move(one_move, &to_canonical.inverse()));
         }
         Ok((start_place, moves))
@@ -336,12 +646,14 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
 
     /// The renaming that gives the bytes stored at `index`.
     fn renaming_to(&self, state: &S::State, index: u32) -> Result<&Renaming, Defect> {
-        let stored = self.store.state(index).ok_or(Defect::StateNotStored)?;
+        let Some(stored) = self.store.state(index) else {
+            return Err(Defect::StateNotStored);
+        };
         let mut bytes = Vec::new();
-        for renaming in &self.renamings.all {
+        for renaming in /*@ it: @*/ self.renamings.all.iter() {
             bytes.clear();
             self.step.encode(state, renaming, &mut bytes);
-            if bytes == stored {
+            if same_bytes(bytes.as_slice(), stored) {
                 return Ok(renaming);
             }
         }
@@ -349,30 +661,49 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     }
 
     /// The real run to a state that breaks the rule, once it has replayed and shown that.
-    fn broken_run(&self, rule: usize, index: u32) -> Result<BrokenRun<S::Move>, Defect> {
+    fn broken_run(&self, rule: usize, index: u32) -> Result<BrokenRun<S::Move>, Defect> /*@ named run @*/
+    /*@
+        ensures
+            run matches Ok(run) ==> breaks_it_from_some_start(*self.step, *self.instance, rule, run.moves@),
+    @*/ {
         let (start, moves) = self.real_run(index, None)?;
         let mut taken = Taken::none_of(self.facts.branches.len());
-        let start = run_that_breaks_the_rule(self.step, self.instance, rule, start, &moves, &mut taken)?;
-        Ok(BrokenRun {
+        let start = run_that_breaks_the_rule(self.step, self.instance, rule, start, moves.as_slice(), &mut taken)?;
+        let run = BrokenRun {
             start: self.plain_bytes(&start),
             moves,
-        })
+        };
+        /*@
+        proof {
+            assert(is_a_bug(*self.step, *self.instance, rule, start, run.moves@));
+            assert(breaks_it_from_some_start(*self.step, *self.instance, rule, run.moves@));
+        }
+        @*/
+        Ok(run)
     }
 
     /// The real run that ends in a refused send, once it has replayed and shown that.
     fn refused_run(&self, index: u32, ordinal: u32) -> Result<BrokenRun<S::Move>, Defect> {
-        let (start, moves) = self.real_run(index, Some(ordinal))?;
+        let (start, mut moves) = self.real_run(index, Some(ordinal))?;
         let starts = self.step.start(self.instance);
-        let start = starts.get(start).ok_or(Defect::StateNotStored)?;
-        let (last_move, before) = moves.split_last().ok_or(Defect::SendNotRefused)?;
-        let states = replay(self.step, self.instance, start, before)?;
-        let state = states.last().unwrap_or(start);
-        replay(self.step, self.instance, state, core::slice::from_ref(last_move))?;
+        let Some(start) = starts.get(start) else {
+            return Err(Defect::StateNotStored);
+        };
+        let Some(last_place) = moves.len().checked_sub(1) else {
+            return Err(Defect::SendNotRefused);
+        };
+        let mut last = moves.split_off(last_place);
+        let states = replay(self.step, self.instance, start, moves.as_slice())?;
+        let state = match states.last() {
+            Some(state) => state,
+            None => start,
+        };
         let mut taken = Taken::none_of(self.facts.branches.len());
-        self.step.step(state, last_move, &mut taken);
+        replay_taking(self.step, self.instance, state, last.as_slice(), &mut taken)?;
         if !taken.take_refused_send() {
             return Err(Defect::SendNotRefused);
         }
+        moves.append(&mut last);
         Ok(BrokenRun {
             start: self.plain_bytes(start),
             moves,
@@ -380,60 +711,105 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     }
 
     /// The ending for what is said the same way of every rule.
-    pub(super) fn ending_of(&self, end: LevelsEnd) -> Ending<S::Move> {
+    pub(super) fn ending_of(&self, end: LevelsEnd) -> Ending<S::Move> /*@ named ending @*/
+    /*@
+        ensures
+            ending is Exhausted ==> end is Exhausted,
+            ending is HitDepthBound ==> end is HitDepthBound,
+            ending matches Ending::RanOutOfBudget(kind) ==> end == LevelsEnd::RanOutOfBudget(kind),
+            !(ending is Broken),
+    @*/ {
         match end {
             LevelsEnd::Broken(_) => Ending::CheckerDefect(Defect::RuleNotBroken),
             LevelsEnd::Exhausted => Ending::Exhausted,
             LevelsEnd::HitDepthBound => Ending::HitDepthBound,
             LevelsEnd::RanOutOfBudget(kind) => Ending::RanOutOfBudget(kind),
-            LevelsEnd::AssignmentsPastBudget { action, product } => {
-                let named = self.facts.actions.get(action).map(|text| Name::parse(text));
-                let Some(Ok(action)) = named else {
-                    return Ending::CheckerDefect(Defect::ActionNotNamed);
-                };
-                Ending::AssignmentsPastBudget {
-                    action,
+            LevelsEnd::AssignmentsPastBudget { action, product } => match self.action_names.get(action) {
+                Some(Some(name)) => Ending::AssignmentsPastBudget {
+                    action: name.clone(),
                     product,
                     budget: self.limits.states_budget,
-                }
-            }
+                },
+                _ => Ending::CheckerDefect(Defect::ActionNotNamed),
+            },
             LevelsEnd::Defect(defect) => Ending::CheckerDefect(defect),
         }
     }
 }
 
-/// S-VERIFY-04's search for one rule, or with no rule for the whole state set. Every path it reports has
-/// been replayed through the step.
-pub fn search<S: ExploreStep>(
+/// S-VERIFY-04's search for one rule, or with no rule for the whole state set, from what it is given.
+pub(super) fn search_with<S: ExploreStep>(
     step: &S,
     instance: &Instance<S::Value>,
     rule: Option<usize>,
-    shortcut: Shortcut,
+    setting: Setting<S::Value>,
     limits: &SearchLimits,
-) -> Searched<S::Move> {
-    let mut walk = Walk::new(step, instance, shortcut, limits, None, rule.is_some());
-    let ending = match (walk.run_levels(rule), rule) {
+) -> Searched<S::Move> /*@ named searched @*/
+/*@
+    ensures
+        report_is_so(*step, *instance, setting.renamings.all@, setting.facts.actions@, *limits, rule, searched),
+@*/
+{
+    let reads_claims = rule.is_some();
+    let mut walk = Walk::new(step, instance, setting, limits, None, reads_claims);
+    let end = walk.run_levels(rule);
+    let ending = match (end, rule) {
         (LevelsEnd::Broken(index), Some(rule)) => match walk.broken_run(rule, index) {
             Ok(run) => Ending::Broken(run),
             Err(defect) => Ending::CheckerDefect(defect),
         },
         (end, _) => walk.ending_of(end),
     };
+    /*@
+    proof {
+        walk_ending_is_so(walk, rule, end, ending);
+    }
+    @*/
     walk.into_searched(rule, ending)
 }
 
-/// The search for sends no rule's search holds: the whole state set, read only for their claims
-/// (S-WORK-12). Every run it reports has been replayed through the step.
-pub fn search_sends<S: ExploreStep>(
+/*@
+/// However a search says it ended, what its levels' end says of them holds.
+proof fn walk_ending_is_so<S: ExploreStep>(walk: Walk<'_, S>, rule: Option<usize>, end: LevelsEnd, ending: Ending<S::Move>)
+    requires
+        ends_as_it_says(*walk.step, *walk.instance, walk.renamings.all@, end, walk.store, walk.level_start, walk.depth, walk.level_end),
+        ending is Exhausted ==> end is Exhausted,
+        ending is HitDepthBound ==> end is HitDepthBound,
+        ending matches Ending::RanOutOfBudget(kind) ==> end == LevelsEnd::RanOutOfBudget(kind),
+        ending matches Ending::Broken(run) ==> match rule {
+            Some(rule) => breaks_it_from_some_start(*walk.step, *walk.instance, rule, run.moves@),
+            None => false,
+        },
+    ensures
+        ending_is_so(*walk.step, *walk.instance, walk.renamings.all@, rule, ending, walk.store, walk.depth, walk.level_end),
+{
+}
+@*/
+
+/// The search for sends no rule's search holds, from what it is given.
+pub(super) fn sends_with<S: ExploreStep>(
     step: &S,
     instance: &Instance<S::Value>,
+    setting: Setting<S::Value>,
     limits: &SearchLimits,
-) -> Searched<S::Move> {
-    let mut walk = Walk::new(step, instance, Shortcut::Renaming, limits, None, true);
+) -> Searched<S::Move> /*@ named searched @*/
+/*@
+    ensures
+        report_is_so(*step, *instance, setting.renamings.all@, setting.facts.actions@, *limits, None, searched),
+@*/
+{
+    let mut walk = Walk::new(step, instance, setting, limits, None, true);
     let end = walk.run_levels(None);
     let ending = walk.ending_of(end);
+    /*@
+    proof {
+        walk_ending_is_so(walk, None, end, ending);
+    }
+    @*/
     walk.into_searched(None, ending)
 }
+
+/*@ } @*/
 
 /*@ verus! { @*/
 
@@ -476,12 +852,18 @@ fn bytes_come_before(one: &[u8], other: &[u8]) -> bool /*@ named before @*/
 
 impl<'a, S: ExploreStep> Walk<'a, S> {
     /*@
-    /// What every way of walking on keeps as it was: what it walks over, how far it has come and what it holds.
-    spec fn walks_the_same(before: Self, after: Self) -> bool {
+    /// Both go over the same thing, under the same limits.
+    pub(super) open spec fn over_the_same(before: Self, after: Self) -> bool {
         &&& after.step == before.step
         &&& after.instance == before.instance
         &&& after.renamings == before.renamings
+        &&& after.facts == before.facts
         &&& after.limits == before.limits
+    }
+
+    /// What every way of walking on keeps as it was: what it walks over, how far it has come and what it holds.
+    spec fn walks_the_same(before: Self, after: Self) -> bool {
+        &&& Self::over_the_same(before, after)
         &&& after.level_start == before.level_start
         &&& after.level_end == before.level_end
         &&& after.depth == before.depth
@@ -599,28 +981,11 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             old(self).level_end == 0,
             old(self).depth == 0,
         ensures
+            Self::over_the_same(*old(self), *final(self)),
             final(self).store.well(),
             enabled_says_all_of(*final(self).step, *final(self).instance, final(self).enabled@, final(self).store, final(self).level_start as int),
             final(self).level_start <= final(self).level_end <= final(self).store.held(),
-            match end {
-                LevelsEnd::Exhausted => {
-                    &&& levels_hold(*final(self).step, *final(self).instance, final(self).renamings.all@, final(self).store, final(self).level_start, final(self).level_end)
-                    &&& final(self).level_start == final(self).level_end
-                    &&& final(self).level_end == final(self).store.held()
-                    &&& renamings_are_lawful(*final(self).step, *final(self).instance, final(self).renamings.all@)
-                        ==> covers_all(*final(self).step, *final(self).instance, final(self).renamings.all@, final(self).store)
-                    &&& renamings_are_lawful(*final(self).step, *final(self).instance, final(self).renamings.all@)
-                        ==> claims_only_runs(*final(self).step, *final(self).instance, final(self).renamings.all@, final(self).store, final(self).depth as int, final(self).level_end as int)
-                },
-                LevelsEnd::Broken(_) | LevelsEnd::HitDepthBound | LevelsEnd::RanOutOfBudget(_) => {
-                    &&& levels_hold(*final(self).step, *final(self).instance, final(self).renamings.all@, final(self).store, final(self).level_start, final(self).level_end)
-                    &&& renamings_are_lawful(*final(self).step, *final(self).instance, final(self).renamings.all@)
-                        ==> covers_to_depth(*final(self).step, *final(self).instance, final(self).renamings.all@, final(self).store, final(self).depth, final(self).level_end)
-                    &&& renamings_are_lawful(*final(self).step, *final(self).instance, final(self).renamings.all@)
-                        ==> claims_only_runs(*final(self).step, *final(self).instance, final(self).renamings.all@, final(self).store, final(self).depth as int, final(self).level_end as int)
-                },
-                _ => true,
-            },
+            ends_as_it_says(*final(self).step, *final(self).instance, final(self).renamings.all@, end, final(self).store, final(self).level_start, final(self).depth, final(self).level_end),
     @*/ {
         let enabled = match filled(false, self.facts.actions.len()) {
             Ok(enabled) => enabled,
@@ -641,6 +1006,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         for state in /*@ it: @*/ starts.iter()
         /*@
             invariant
+                Self::over_the_same(*old(self), *self),
                 self.store.well(),
                 self.store.held() <= u32::MAX,
                 self.level_start == 0,
@@ -692,6 +1058,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         loop
         /*@
             invariant
+                Self::over_the_same(*old(self), *self),
                 self.store.well(),
                 self.step == old(self).step,
                 self.instance == old(self).instance,
@@ -714,6 +1081,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 for index in self.level_start..self.level_end
                 /*@
                     invariant
+                        Self::over_the_same(*old(self), *self),
                         self.store.well(),
                         levels_hold(*self.step, *self.instance, self.renamings.all@, self.store, self.level_start, self.level_end),
                         enabled_says_all_of(*self.step, *self.instance, self.enabled@, self.store, self.level_start as int),
@@ -847,8 +1215,11 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             old(self).level_end <= old(self).store.held(),
             old(self).store.well(),
         ensures
-            final(self).store == old(self).store,
+            Self::over_the_same(*old(self), *final(self)),
+            final(self).level_start == old(self).level_start,
             final(self).level_end == old(self).level_end,
+            final(self).depth == old(self).depth,
+            final(self).store == old(self).store,
             final(self).enabled@.len() == old(self).enabled@.len(),
             enabled_says_all_of(*final(self).step, *final(self).instance, final(self).enabled@, final(self).store, final(self).level_end as int),
     @*/

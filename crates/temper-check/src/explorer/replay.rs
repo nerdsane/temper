@@ -184,8 +184,6 @@ pub(super) fn replay_taking<S: ExploreStep>(
     Ok(states)
 }
 
-/*@ } @*/
-
 /// The state after each move in order, or why the moves don't run. A move must be one the state offers,
 /// as well as one the step takes.
 pub fn replay<S: ExploreStep>(
@@ -197,3 +195,5 @@ pub fn replay<S: ExploreStep>(
     let mut taken = Taken::none_of(step.facts().branches.len());
     replay_taking(step, instance, start, moves, &mut taken)
 }
+
+/*@ } @*/

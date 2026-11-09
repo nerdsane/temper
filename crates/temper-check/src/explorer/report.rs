@@ -22,6 +22,8 @@ pub struct BrokenRun<M> {
 
 /*@ } @*/
 
+/*@ data { @*/
+
 /// A real, fair run on which what a liveness rule asks for never comes: `to_cycle`, and then `cycle`
 /// for ever. An empty cycle means the run stops there, with nothing the kernel owes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,8 +33,6 @@ pub struct NeverAnsweredRun<M> {
     pub to_cycle: Vec<M>,
     pub cycle: Vec<M>,
 }
-
-/*@ data { @*/
 
 /// A run that ends in a send its receiver refuses. A journal-only send makes no claim, and its run is shown
 /// on the policy sheet. Any other send claims it is never refused, so its run is false.
@@ -77,8 +77,6 @@ pub enum Defect {
     /// The step lists an action under what no action can be called.
     ActionNotNamed,
 }
-
-/*@ } @*/
 
 /// Why a search stopped.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,6 +150,8 @@ pub struct Report<M> {
     /// never is, the first run where it is.
     pub refused_sends: Vec<RefusedSend<M>>,
 }
+
+/*@ } @*/
 
 impl<M> Report<M> {
     /// The budget it ran out of, if it did.
