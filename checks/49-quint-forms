@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# What the Temper library lets an action write comes to what it says: through the real loader and the real step, a
+# block of `and` and `or` in a guard, a definition in front of a value, a map's `put` and `setBy`, a view's `field`
+# and an `if` over two next records each give the record worked out by hand. A spec nested past a limit, in a sum, a
+# call, definitions, record types or the helpers a value inlines, is refused for that limit, however deep it goes, and
+# so are a type built up by helpers and a helper that copies its argument past the budget. What must be a literal or
+# a hash is refused for that when it isn't.
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["S-IR-02"]
+# route = "structure"
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-check -p temper-quint -p temper-quint-parser -p temper-ir -p temper-step || exit 2
+rustc --edition 2024 -o "$built/forms" -L "dependency=$built/target/debug/deps" \
+    --extern "temper_check=$built/target/debug/libtemper_check.rlib" \
+    --extern "temper_quint=$built/target/debug/libtemper_quint.rlib" \
+    --extern "temper_quint_parser=$built/target/debug/libtemper_quint_parser.rlib" \
+    --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
+    --extern "temper_step=$built/target/debug/libtemper_step.rlib" \
+    checks/quint-skin/forms.rs || exit 2
+"$built/forms" "$PWD/checks/quint-skin"
