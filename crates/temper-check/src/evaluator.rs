@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 use temper_ir::hash::sha256;
 use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::limits::{Below, Count, DepthLeft, MOVE_WORK, RECURSION};
+use temper_ir::limits::{Count, DepthLeft, MOVE_WORK, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::calendar::part_of;
 use temper_step::terms::{NameId, Node, Op, Quantifier, TermId, Terms};
@@ -342,7 +342,7 @@ pub struct Evaluator<'a> {
     /// The variables a body is being read under, whose values change as it goes.
     bound: Vec<TermId>,
     /// What each term that reads none of those came to, since terms share their parts.
-    known: BTreeMap<TermId, Result<Value, NotRead>>,
+    known: BTreeMap<TermId, Value>,
     work: u64,
 }
 
@@ -404,22 +404,14 @@ impl<'a> Evaluator<'a> {
         let below = depth.deeper().map_err(|_| NotRead::NoAnswer)?;
         let keep = !self.reads_something_bound(term)?;
         if keep && let Some(known) = self.known.get(&term) {
-            return known.clone();
+            return Ok(known.clone());
         }
-        let read = self.read_anew(term, &below);
-        if keep {
-            self.known.insert(term, read.clone());
-        }
-        read
-    }
-
-    fn read_anew(&mut self, term: TermId, below: &Below) -> Result<Value, NotRead> {
         self.charge(0)?;
         let terms = self.terms;
-        match terms.node(term).map_err(|_| NotRead::NoAnswer)? {
-            Node::Bool(holds) => Ok(truth(*holds)),
-            Node::Int(value) => Ok(number(*value)),
-            Node::Var { .. } => self.assigned.get(&term).cloned().ok_or(NotRead::Stopped),
+        let read = match terms.node(term).map_err(|_| NotRead::NoAnswer)? {
+            Node::Bool(holds) => truth(*holds),
+            Node::Int(value) => number(*value),
+            Node::Var { .. } => self.assigned.get(&term).cloned().ok_or(NotRead::Stopped)?,
             Node::Op { op: Op::Ite, args } => {
                 let [condition, then, otherwise] = args.as_slice() else {
                     return Err(NotRead::NoAnswer);
@@ -427,14 +419,14 @@ impl<'a> Evaluator<'a> {
                 let Value::Bool(holds) = self.read_at(*condition, below.child())? else {
                     return Err(NotRead::Stopped);
                 };
-                self.read_at(if holds { *then } else { *otherwise }, below.child())
+                self.read_at(if holds { *then } else { *otherwise }, below.child())?
             }
             Node::Op { op, args } => {
                 let mut values = Vec::new();
                 for arg in args {
                     values.push(self.read_at(*arg, below.child())?);
                 }
-                operator(*op, &values)
+                operator(*op, &values)?
             }
             Node::Call { symbol, args } => {
                 let name = terms.name_text(*symbol).ok_or(NotRead::NoAnswer)?;
@@ -442,27 +434,31 @@ impl<'a> Evaluator<'a> {
                     .strip_prefix(TEXT_PREFIX)
                     .or_else(|| name.strip_prefix(WORD_PREFIX))
                 {
-                    return Ok(Value::Text(literal.to_string()));
+                    Value::Text(literal.to_string())
+                } else if let Some(definition) = self.definitions.get(symbol).copied() {
+                    self.run_over(&definition, args, below.child())?
+                } else {
+                    let mut values = Vec::new();
+                    for arg in args {
+                        values.push(self.read_at(*arg, below.child())?);
+                    }
+                    let touched = values.iter().map(|value| value.parts().len());
+                    self.charge(touched.fold(0, usize::saturating_add))?;
+                    meaning(name, &values)?
                 }
-                if let Some(definition) = self.definitions.get(symbol).copied() {
-                    return self.run_over(&definition, args, below);
-                }
-                let mut values = Vec::new();
-                for arg in args {
-                    values.push(self.read_at(*arg, below.child())?);
-                }
-                let touched = values.iter().map(|value| value.parts().len());
-                self.charge(touched.fold(0, usize::saturating_add))?;
-                meaning(name, &values)
             }
             Node::Quantified { quantifier, vars, body } => {
                 let [item] = vars.as_slice() else {
                     return Err(NotRead::NoAnswer);
                 };
-                self.quantified(*quantifier, *item, *body, below)
+                self.quantified(*quantifier, *item, *body, below.child())?
             }
-            Node::Is { .. } | Node::Purified { .. } | Node::Witness { .. } => Err(NotRead::NoAnswer),
+            Node::Is { .. } | Node::Purified { .. } | Node::Witness { .. } => return Err(NotRead::NoAnswer),
+        };
+        if keep {
+            self.known.insert(term, read.clone());
         }
+        Ok(read)
     }
 
     /// `forall x. x in over => body`, or `exists x. x in over and body`, over the items in the value side's order,
@@ -472,8 +468,9 @@ impl<'a> Evaluator<'a> {
         quantifier: Quantifier,
         item: TermId,
         body: TermId,
-        below: &Below,
+        depth: DepthLeft,
     ) -> Result<Value, NotRead> {
+        let below = depth.deeper().map_err(|_| NotRead::NoAnswer)?;
         let (guard, inner) = match (quantifier, self.terms.node(body)) {
             (Quantifier::Forall, Ok(Node::Op { op: Op::Implies, args }))
             | (Quantifier::Exists, Ok(Node::Op { op: Op::And, args })) => match args.as_slice() {
@@ -516,7 +513,8 @@ impl<'a> Evaluator<'a> {
     }
 
     /// A `filter`, `transform` or `fold` function: its body read for each item, in the value side's order.
-    fn run_over(&mut self, definition: &Definition, args: &[TermId], below: &Below) -> Result<Value, NotRead> {
+    fn run_over(&mut self, definition: &Definition, args: &[TermId], depth: DepthLeft) -> Result<Value, NotRead> {
+        let below = depth.deeper().map_err(|_| NotRead::NoAnswer)?;
         let over = args.first().ok_or(NotRead::NoAnswer)?;
         let over = self.read_at(*over, below.child())?;
         let items = items_of(&over)?;
