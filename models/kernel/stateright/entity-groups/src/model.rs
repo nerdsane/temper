@@ -323,7 +323,7 @@ impl Small for EntityGroups {
         };
         let mut chosen = match size {
             "default" => base,
-            "small" => Size { turns: 3, roots: &["a", "a.b"], ..base },
+            "small" => Size { turns: 3, roots: &["a", "a.b"], values: 1, ..base },
             "long" => Size { turns: 5, ..base },
             _ => return None,
         };
