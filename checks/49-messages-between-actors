@@ -5,23 +5,21 @@
 # decides it once at the position it fills, a refusal committing too; and how it ended is in the sender's log.
 #
 # The proof, for any size: Verus with no trust escape on the proof over the host's facts, as it stands in
-# models/kernel/verus/, and what S-WORK-05 asks of it, stated at the end of this file where no plant can touch it. That
-# gives M-1, M-3, M-4, M-5 and that no decision follows an unknown, each in every state of every run. That proof leaves
-# M-2 out, so
+# models/kernel/verus/on-host/, and what S-WORK-05 asks of it, stated at the end of this file where no plant can touch
+# it. That gives M-1, M-3, M-4, M-5 and that no decision follows an unknown, each in every state of every run. That proof
+# leaves M-2 out, so
 #
-# the model, checked to the size it names: the messages model holds M-1, M-2, M-3 and M-5 there, and fails none, with M-4
-# vacuous at that size since no resend after a loss happens in it, which the proof holds for any size. Each second value
-# of its design fails what the row in protocol 2.2 says it fails: delivery in any order fails M-2, a refusal with no
-# commit fails M-3, and a send with no redelivery from the commit fails M-2 too.
+# the model, checked to the size it names: the messages model with the fence at the reply, as it stands in
+# models/kernel/stateright/on-host/, holds M-1, M-2, M-3 and M-5 there and fails none. M-4 fails nowhere too, and may be
+# vacuous on a given search, since whether that search takes a resend after a loss depends on how its threads meet, which
+# the proof holds for any size. Each second value of its design fails what the row in protocol 2.2 says it fails: delivery
+# in any order fails M-2, a refusal with no commit fails M-3, and a send with no redelivery from the commit fails M-2 too.
 #
 # The program, since a proof of the design says nothing of the code: SPEC has these defects planted in production caught
 # by the trace check or a scenario naming this ID. messages_land_in_their_senders_log_order holds the order on the real
 # machine, by a receiver that can't take the first of two messages yet and then under the seed's faults, and the rest
 # hold what the receiver and the sender each commit, from the logs, with nothing asking: a refusal is a commit holding
 # its key, a resend meets the dedup index, and a holder that restores a commit delivers what that commit holds.
-#
-# Not yet: the messages model stands for a fence at the store until `kernel-models-on-host` reruns it with the fence at
-# the reply (C-11), as this entry's Status says. M-1, M-3, M-4 and M-5 have that fence here, in the proof.
 #
 # Exit 1 means the proof or the model failed or a scenario found a broken promise. Anything else that stops this is no
 # finding, and exits 2.
@@ -32,7 +30,7 @@ set -uo pipefail
 root="$(git rev-parse --show-toplevel)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-cat "$root/models/kernel/verus/kernel_on_host_proof.rs" >"$work/proof.rs" || exit 2
+cat "$root/models/kernel/verus/on-host/kernel_on_host_proof.rs" >"$work/proof.rs" || exit 2
 sed -e '1,/^# ---- what S-WORK-05 asks of the proof ----$/d' "$0" >>"$work/proof.rs" || exit 2
 
 code=0
@@ -59,34 +57,34 @@ esac
 
 # The model's binary prints a line for each property, and exits 2 on a bad argument.
 model_target="$work/target"
-cd "$root/models/kernel/stateright/messages" || exit 2
-CARGO_TARGET_DIR="$model_target" cargo build --release --offline -q || exit 2
+cd "$root/models/kernel/stateright/on-host/messages" || exit 2
+CARGO_TARGET_DIR="$model_target" cargo build --release --offline --locked -q || exit 2
 model="$model_target/release/messages-model"
 
 # Each property's line, at this size, with these settings.
 said_of() {
-    timeout 600 "$model" check --threads=2 "$@" 2>&1
+    timeout 1200 "$model" check --threads=2 "$@" 2>&1
 }
 
 code=0
-said="$(said_of --size=slice --mode=dfs --sym)" || code=$?
+said="$(said_of --size=reply-slice --mode=dfs --sym)" || code=$?
 if [ "$code" -ne 0 ]; then
     tail -n 5 <<<"$said" | cut -c1-300
     exit 2
 fi
 if grep -qE '^ *(M-[1-5]|S-2m)[^ ]* .*FAILS' <<<"$said"; then
     grep -E 'FAILS' <<<"$said" | cut -c1-300
-    echo "the messages model does not hold at the slice"
+    echo "the messages model does not hold at the reply's slice"
     exit 1
 fi
 for property in M-1 M-2 M-3 M-5; do
-    if ! grep -qE "^ *$property .*checked to messages slice" <<<"$said"; then
+    if ! grep -qE "^ *$property .*checked to messages reply-slice" <<<"$said"; then
         tail -n 30 <<<"$said" | cut -c1-300
         echo "the messages model said nothing it checked of $property"
         exit 2
     fi
 done
-echo "the model: M-1, M-2, M-3 and M-5 are checked to the slice, and M-4 fails nowhere there"
+echo "the model: M-1, M-2, M-3 and M-5 are checked to the slice with the fence at the reply, and M-4 fails nowhere there"
 
 # A second value that does not fail what it should means the model has stopped reading that rule.
 must_fail() {
@@ -104,9 +102,9 @@ must_fail() {
     fi
     echo "the model: $property fails with $setting"
 }
-must_fail M-2 slice MSG_ORDER=Unordered
-must_fail M-3 s1 MSG_REFUSAL=AppliedIdsOnly
-must_fail M-2 slice MSG_SEND=AtMostOnce
+must_fail M-2 reply-slice MSG_ORDER=Unordered
+must_fail M-3 reply-s1 MSG_REFUSAL=AppliedIdsOnly
+must_fail M-2 reply-slice MSG_SEND=AtMostOnce
 
 # Only a scenario's own word counts: any other failure is a crash of this check.
 cd "$root" || exit 2
@@ -125,7 +123,6 @@ for scenario in \
     fi
     echo "the program: $scenario on 16 seeds"
 done
-echo "not yet: the messages model with the fence at the reply, which is kernel-models-on-host's (C-11)"
 exit 0
 
 # ---- what S-WORK-05 asks of the proof ----
