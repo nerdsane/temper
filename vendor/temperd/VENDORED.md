@@ -144,6 +144,8 @@ Five more commits touch this tree and are not for offering, because they cancel 
 
 With these patches, on November 8, before the merges with main: `scripts/run_tests.py --lane free`, 511 tests, 0 failed, 1 ignored. `--lane timed`, 33 tests, 0 failed, 7 ignored. `scripts/timers_models.py` finishes with every race and removal as expected. `cargo clippy` with every warning an error is clean on `temperd-messaging`, `temperd-execution`, `temperd-timers`, `temperd-dst` and `temperd-runtime`, and `scripts/check_opt_outs.sh` passes. `cargo determinism check` was clean on the crates the first patches touch, and it is not installed here now, so it has not run on the later ones. The rest of `scripts/check.sh` has not been run.
 
+On the tree merged with main, on November 9: `--lane free`, 511 tests, 8 failed, 1 ignored. The 8 are the storms' `a_seed_reproduces_...` and `..._replays_exactly_after_a_json_round_trip` tests, and the same 8 fail on main without these patches. `--lane timed`, 33 tests, 1 failed, 7 ignored: `a_thousand_loaded_actors_all_answer`, which fails the same way on main without them. `scripts/timers_models.py` finishes as above, and `cargo clippy` and `cargo fmt` are clean as above. The rest of `scripts/check.sh` has not been run there either.
+
 `docs/messaging.md`, which `crates/messaging` and `models/messaging.qnt` cite, is not in this tree, and the wire's tags it would list are not checked against anything here.
 
 ## For temperd's author
