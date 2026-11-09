@@ -208,7 +208,12 @@ fn read_request(stream: &mut impl Read, deadline: Option<Instant>) -> Result<Inc
     if !within(REQUEST_HEAD, Bytes(u64::try_from(head.len()).unwrap_or(u64::MAX))) {
         return Err(NoRequest::HeadTooLong);
     }
-    let (method, path, headers, length) = read_head(head)?;
+    let Head {
+        method,
+        path,
+        headers,
+        length,
+    } = read_head(head)?;
     if !within(REQUEST_BODY, Bytes(length)) {
         return Err(NoRequest::BodyTooLong);
     }
@@ -228,9 +233,18 @@ fn read_request(stream: &mut impl Read, deadline: Option<Instant>) -> Result<Inc
     })
 }
 
-/// A request's method, path and headers, and how long its body says it is. A body has one length, or it is no request
-/// this reads, since a request two readers would frame two ways is how one smuggles another.
-fn read_head(head: &[u8]) -> Result<(String, String, Vec<(String, String)>, u64), NoRequest> {
+/// What a request's head says.
+struct Head {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    /// How long its body says it is.
+    length: u64,
+}
+
+/// A request's head. A body has one length, or it is no request this reads, since a request two readers would frame two
+/// ways is how one smuggles another.
+fn read_head(head: &[u8]) -> Result<Head, NoRequest> {
     let text = std::str::from_utf8(head).map_err(|_| NoRequest::Malformed)?;
     let mut lines = text.split("\r\n").filter(|line| !line.is_empty());
     let first = lines.next().ok_or(NoRequest::Malformed)?;
@@ -253,7 +267,12 @@ fn read_head(head: &[u8]) -> Result<(String, String, Vec<(String, String)>, u64)
         }
         headers.push((name.to_owned(), value.to_owned()));
     }
-    Ok((method.to_owned(), path.to_owned(), headers, length.unwrap_or(0)))
+    Ok(Head {
+        method: method.to_owned(),
+        path: path.to_owned(),
+        headers,
+        length: length.unwrap_or(0),
+    })
 }
 
 fn write_answer(stream: &mut (impl Read + Write), outgoing: &Outgoing) -> io::Result<()> {

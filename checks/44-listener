@@ -67,8 +67,8 @@ head -c 4194304 /dev/zero >"$built/whole-body"
 
 # A request that stops sending holds its connection no longer than its deadline.
 started=$SECONDS
-(printf 'POST /apps HTTP/1.1\r\nhost: localhost\r\ncontent-length: 10\r\n\r\nabc'; sleep 40) |
-    timeout 45 openssl s_client -quiet -connect "localhost:$port" >/dev/null 2>&1
+timeout 45 openssl s_client -quiet -connect "localhost:$port" \
+    < <(printf 'POST /apps HTTP/1.1\r\nhost: localhost\r\ncontent-length: 10\r\n\r\nabc'; sleep 40) >/dev/null 2>&1
 if [ $((SECONDS - started)) -ge 40 ]; then
     wrong "a request that stopped sending was not let go at its deadline"
 fi
