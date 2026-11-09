@@ -1509,6 +1509,7 @@ impl Default for PlatformMachine {
         Self {
             running: None,
             read_at_start: Ok(ReadAnswer::Absent),
+            read_by_start: StartRead::default(),
             apps: ServedMachine::empty(),
         }
     }
