@@ -56,10 +56,8 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
     let ann = world.verified(door, &presenting(&good), "ann")?;
 
     // A signature that does not verify, whatever says it does.
-    let stranger = Issuer {
-        name: site.name.clone(),
-        ..Issuer::drawn(seed, "https://stranger.example/", 1)
-    };
+    let mut stranger = Issuer::drawn(seed, "https://stranger.example/", 1);
+    stranger.name.clone_from(&site.name);
     let forged = [
         (
             "signed by another key under this issuer's name",
