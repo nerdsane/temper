@@ -6,16 +6,19 @@
 //! and the claims on issuer and audience pairs. A tenant's holds its issuer bindings, identity records
 //! (not an index in memory, L2-093), vault metadata and app registry: each app's id, readable name,
 //! installing owner, which never changes, and the imports that name it. Each is a commit of the one
-//! schema, at the next position, and each is still there after every kind of holder change. Under faults,
-//! every answered move is in every later restore, and no two answered moves share a position.
+//! schema, at the next position, and each is still there after every kind of holder change. A vault key is
+//! named per app and scoped to the app or to one user, and finds only what was sealed in that very scope, with
+//! no fallback to another app's or between a user's and the app's (S-DOOR-03, the vault's metadata being a fact of
+//! this log). Under faults, every answered move is in every later restore, and no two answered moves share a
+//! position.
 use super::load::{LOOK_STEPS, Shown};
 use super::script::{
     Script, Stop, TenantMade, claim_input, get, holds, input, keys, keys_made, pair_input, person,
-    scripted_then_under_faults, text, the_platform, user,
+    scripted_then_under_faults, text, the_platform, user, users_vault_input, vault_input, vault_keys_sealed,
 };
 use crate::Ending;
 use std::collections::BTreeMap;
-use temper_kernel::outside::OutsideChange;
+use temper_kernel::keys::VaultKey;
 use temper_kernel::platform::{
     AppId, CLUSTER_LOG, IssuerAudience, Name, PlatformAction, PlatformRefusal, TenantId, Value, app_value, field,
     tenant_value,
@@ -25,6 +28,11 @@ use temper_sim::{FaultKind, Options};
 const NODE: &str = "node-4";
 const FIRST_ISSUER: &str = "https://operator.example/first";
 const AN_IDENTITY: &str = "ann-principal";
+const ANOTHER_IDENTITY: &str = "bob-principal";
+/// A handle sealed in two apps and for one user.
+const SECRET: &str = "db_password";
+/// A handle sealed for one user alone.
+const ONE_USERS_SECRET: &str = "api_token";
 
 /// What happens to a log's holder before a look at what the log still holds.
 type Look = fn(&mut Script, &str) -> Result<(), Stop>;
@@ -138,6 +146,67 @@ fn claims(script: &mut Script, one: &TenantMade, other: &TenantMade) -> Result<(
     Ok(())
 }
 
+/// Seals this vault key, and gives the one key its commit journals.
+fn seal(script: &mut Script, tenant: &TenantMade, key: Vec<(String, Value)>) -> Result<VaultKey, Stop> {
+    let sealed = script.applied(&tenant.log, &the_platform(), PlatformAction::RecordVaultEntry, key)?;
+    match vault_keys_sealed(&script.commit_at(&tenant.log, sealed.position)?)?.as_slice() {
+        [key] => Ok(key.clone()),
+        keys => Err(format!("a vault entry's commit journals the keys {keys:?}").into()),
+    }
+}
+
+fn vault_finds(script: &mut Script, tenant: &TenantMade, key: Vec<(String, Value)>) -> Result<(), Stop> {
+    script.found(&tenant.log, &the_platform(), PlatformAction::ReadVaultEntry, key)?;
+    Ok(())
+}
+
+/// Nothing is sealed in this very scope, whatever is sealed in another, so this log says there is no such key.
+fn vault_lacks(script: &mut Script, log: &str, key: Vec<(String, Value)>) -> Result<(), Stop> {
+    let reason = script.refused(log, &the_platform(), PlatformAction::ReadVaultEntry, key.clone())?;
+    if reason == PlatformRefusal::NoSuch {
+        Ok(())
+    } else {
+        Err(format!("a read of the vault key {key:?} on {log} was refused as {reason:?}").into())
+    }
+}
+
+/// One tenant's one vault: a key resolves only in its own app and scope, with no fallback.
+fn vault_facts(script: &mut Script, tenant: &TenantMade, first: AppId, second: AppId) -> Result<(), Stop> {
+    let in_first = seal(script, tenant, vault_input(first, SECRET))?;
+    if !in_first.text().contains(&first.as_value_text()) || !in_first.text().ends_with(&format!("/app/{SECRET}")) {
+        return Err(format!("the key sealed for {SECRET} in {first:?} reads {}", in_first.text()).into());
+    }
+    vault_finds(script, tenant, vault_input(first, SECRET))?;
+    // Not from another app, nor from a user to the app.
+    vault_lacks(script, &tenant.log, vault_input(second, SECRET))?;
+    vault_lacks(script, &tenant.log, users_vault_input(first, AN_IDENTITY, SECRET))?;
+
+    // Two apps that seal one handle hold two keys.
+    let in_second = seal(script, tenant, vault_input(second, SECRET))?;
+    if in_second == in_first {
+        return Err(format!("two apps sealed one handle under one key, {}", in_first.text()).into());
+    }
+    vault_finds(script, tenant, vault_input(second, SECRET))?;
+
+    // So does a user beside the app, and that user's key is theirs in that app alone.
+    let for_a_user = seal(script, tenant, users_vault_input(first, AN_IDENTITY, SECRET))?;
+    if for_a_user == in_first {
+        return Err(format!("a user's key and the app's are one, {}", in_first.text()).into());
+    }
+    vault_finds(script, tenant, users_vault_input(first, AN_IDENTITY, SECRET))?;
+    vault_lacks(script, &tenant.log, users_vault_input(second, AN_IDENTITY, SECRET))?;
+    vault_lacks(script, &tenant.log, users_vault_input(first, ANOTHER_IDENTITY, SECRET))?;
+
+    // Nor from the app to a user.
+    seal(script, tenant, users_vault_input(first, AN_IDENTITY, ONE_USERS_SECRET))?;
+    vault_lacks(script, &tenant.log, vault_input(first, ONE_USERS_SECRET))?;
+    vault_lacks(
+        script,
+        &tenant.log,
+        users_vault_input(first, ANOTHER_IDENTITY, ONE_USERS_SECRET),
+    )
+}
+
 fn read_app_named(script: &mut Script, log: &str, app: AppId) -> Result<BTreeMap<Name, Value>, Stop> {
     script.found(
         log,
@@ -147,8 +216,8 @@ fn read_app_named(script: &mut Script, log: &str, app: AppId) -> Result<BTreeMap
     )
 }
 
-/// A tenant's log: identity records, vault metadata and the app registry.
-fn tenant_facts(script: &mut Script, tenant: &TenantMade) -> Result<(), Stop> {
+/// A tenant's log: identity records, vault metadata and the app registry. It gives an app there, with a key sealed.
+fn tenant_facts(script: &mut Script, tenant: &TenantMade) -> Result<AppId, Stop> {
     let identity = script.applied(
         &tenant.log,
         &the_platform(),
@@ -165,19 +234,6 @@ fn tenant_facts(script: &mut Script, tenant: &TenantMade) -> Result<(), Stop> {
     ) {
         return Err("an identity record is not in the tenant's log".into());
     }
-    let vault = script.applied(
-        &tenant.log,
-        &the_platform(),
-        PlatformAction::RecordVaultEntry,
-        input([(field::HANDLE, text("db_password"))]),
-    )?;
-    let sealed = script.commit_at(&tenant.log, vault.position)?.outside_changes()?;
-    if !sealed
-        .iter()
-        .any(|journaled| matches!(journaled.change(), OutsideChange::VaultSealed { handle } if handle.as_str() == "db_password"))
-    {
-        return Err("a vault entry's commit names no sealed handle".into());
-    }
     // Two apps have their ids before either has a bundle, so each can import the other.
     let (first, made) = script.app(tenant, &person("ann", &tenant.people), "tracker")?;
     if keys_made(&script.commit_at(&tenant.log, made.position)?)?.is_empty() {
@@ -191,6 +247,7 @@ fn tenant_facts(script: &mut Script, tenant: &TenantMade) -> Result<(), Stop> {
         return Err("a new app's commit does not hold its id".into());
     }
     let (second, _) = script.app(tenant, &person("bob", &tenant.people), "ledger")?;
+    vault_facts(script, tenant, first, second)?;
     for (imported, importer) in [(first, second), (second, first)] {
         script.applied(
             &tenant.log,
@@ -240,12 +297,12 @@ fn tenant_facts(script: &mut Script, tenant: &TenantMade) -> Result<(), Stop> {
         if *get(&who, field::ISSUER)? != text(&tenant.people.issuer) {
             return Err(format!("an identity reads {who:?}").into());
         }
-        script.found(
-            &tenant.log,
-            &the_platform(),
-            PlatformAction::ReadVaultEntry,
-            input([(field::HANDLE, text("db_password"))]),
-        )?;
+        // What the vault holds comes back in its scopes, and no restore makes a fallback of them.
+        vault_finds(script, tenant, vault_input(first, SECRET))?;
+        vault_finds(script, tenant, vault_input(second, SECRET))?;
+        vault_finds(script, tenant, users_vault_input(first, AN_IDENTITY, SECRET))?;
+        vault_lacks(script, &tenant.log, users_vault_input(second, AN_IDENTITY, SECRET))?;
+        vault_lacks(script, &tenant.log, vault_input(first, ONE_USERS_SECRET))?;
         script.found(
             &tenant.log,
             &the_platform(),
@@ -253,7 +310,7 @@ fn tenant_facts(script: &mut Script, tenant: &TenantMade) -> Result<(), Stop> {
             pair_input(&tenant.people),
         )?;
     }
-    Ok(())
+    Ok(first)
 }
 
 fn script(script: &mut Script) -> Result<(), Stop> {
@@ -261,7 +318,7 @@ fn script(script: &mut Script) -> Result<(), Stop> {
     let one = script.tenant("one")?;
     let other = script.tenant("other")?;
     claims(script, &one, &other)?;
-    tenant_facts(script, &one)?;
+    let app = tenant_facts(script, &one)?;
     // What one tenant's log holds is not in another's.
     script.refused(
         &other.log,
@@ -269,12 +326,7 @@ fn script(script: &mut Script) -> Result<(), Stop> {
         PlatformAction::ReadIdentity,
         input([(field::USER, user(AN_IDENTITY))]),
     )?;
-    script.refused(
-        &other.log,
-        &the_platform(),
-        PlatformAction::ReadVaultEntry,
-        input([(field::HANDLE, text("db_password"))]),
-    )?;
+    vault_lacks(script, &other.log, vault_input(app, SECRET))?;
     if script.heard.watch.restores_checked == 0 {
         return Err("no restore looked for an answered move: nothing tested".into());
     }

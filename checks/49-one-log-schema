@@ -8,8 +8,8 @@
 # a move that changes the key table, the vault or the blob bytes is one commit that names the key or the hash.
 # From the real key table: one object per key under the cluster's prefix, wrapped by the root key or a plugin,
 # and destroying a key lists its id and then deletes its object, each only for a commit that names it. And by
-# the compiler's refusals: a key can't be printed, copied, encoded or put in a commit, and no change holds
-# anything but what names it.
+# the compiler's refusals: a key can't be printed, copied, encoded or put in a commit, a key's id or a vault key
+# can't be made by hand or from text, and no change holds anything but what names it.
 # covers = ["S-LOG-04"]
 # route = "structure"
 set -uo pipefail
@@ -61,6 +61,8 @@ root_key_prints E0277
 key_in_a_change E0308
 key_id_by_hand E0451
 key_id_from_text E0624
+vault_key_by_hand E0451
+vault_key_from_text E0624
 journaled_by_hand E0451
 destroy_with_no_commit E0308
 make_with_no_commit E0308
