@@ -1534,8 +1534,10 @@ impl MoveMachine {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let key = request.commit_key(CommitCause::Move(cause));
         let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
-        let written: Result<Vec<_>, InputError> = changes.iter().map(OutsideChange::to_written).collect();
-        stored.written = written?;
+        stored.written = changes
+            .iter()
+            .map(OutsideChange::to_written)
+            .collect::<Result<Vec<_>, InputError>>()?;
         let journaled = journaled_in(log.next_position, &stored.written)?;
         Self::append_commit(
             &self.serving,

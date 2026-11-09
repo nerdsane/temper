@@ -187,7 +187,9 @@ impl VerdictRecord {
     }
 
     /// The record this text is, or nothing if it is any less: a record cut short, one that names less than its
-    /// whole key, or one whose basis names no pinned tool, since each verdict carries the solver set it rests on.
+    /// whole key, or one whose basis leaves out what each verdict carries (S-VERIFY-03): the solver set it rests
+    /// on, what of C-12's trusted base it rests on and what C-12 has not yet proven. Serve links neither list, so
+    /// it can only hold that each is there. While C-12 has anything left to prove, a record with none has lost it.
     pub fn read(text: &str) -> Option<VerdictRecord> {
         let mut lines = text.lines();
         if lines.next()? != "temper-verdict" {
@@ -245,6 +247,9 @@ impl VerdictRecord {
                 _ => return None,
             }
         }
-        (whole && !record.basis.pinned_tools.is_empty()).then_some(record)
+        let basis = &record.basis;
+        let has_basis =
+            !basis.pinned_tools.is_empty() && !basis.trusted_base.is_empty() && !basis.not_yet_proven.is_empty();
+        (whole && has_basis).then_some(record)
     }
 }
