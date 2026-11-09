@@ -448,13 +448,10 @@ pub struct PendingDecision {
 pub fn pending_decisions(log: &[CommitRecord]) -> Vec<PendingDecision> {
     let filed = log.iter().filter_map(|commit| {
         let fields = &written_of(commit, PENDING_DECISION)?.fields;
-        let asked = match (text_of(fields, ASKED_MOVE), text_of(fields, ASKED_READ)) {
-            (Some(action), None) => Asked::Move {
-                action: name(&action).ok()?,
-            },
-            (None, Some(record)) => Asked::Read {
-                record: name(&record).ok()?,
-            },
+        let named = |field| name(&text_of(fields, field)?).ok();
+        let asked = match (named(ASKED_MOVE), named(ASKED_READ)) {
+            (Some(action), None) => Asked::Move { action },
+            (None, Some(record)) => Asked::Read { record },
             _ => return None,
         };
         Some(PendingDecision {

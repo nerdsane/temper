@@ -22,7 +22,16 @@ fn literal(value: &Value) -> String {
         Value::Bool(truth) => truth.to_string(),
         Value::Int(number) | Value::Milliseconds(number) | Value::Time(Time(number)) => number.to_decimal(),
         Value::Text(text) => format!("{text:?}"),
-        other => format!("{other:?}"),
+        Value::Blob(_)
+        | Value::Record(_)
+        | Value::List(_)
+        | Value::Set(_)
+        | Value::Map(_)
+        | Value::Sum { .. }
+        | Value::Id { .. }
+        | Value::ForeignId { .. }
+        | Value::User(_)
+        | Value::Principal(_) => format!("{value:?}"),
     }
 }
 
@@ -37,13 +46,13 @@ fn printed_within(expr: &Expr, depth: DepthLeft) -> String {
         Expr::Bound(name) | Expr::Table(name) => String::from(name.as_str()),
         Expr::This => String::from("this"),
         Expr::NextTable(name) => format!("next({})", name.as_str()),
-        Expr::Input(key) => format!("input.{}", key.as_str()),
+        Expr::Input(key) => format!("input({})", key.as_str()),
         Expr::Context(which) => format!("{which:?}"),
         Expr::CausedBy(cause) => format!("caused_by({cause:?})"),
         Expr::CallerIs(kind) => format!("caller_is({kind:?})"),
         Expr::AgentKindIs(kind) => format!("agent_kind_is({})", kind.as_str()),
-        Expr::Field { of, field, .. } => format!("{}.{}", part(of), field.as_str()),
-        Expr::Stamp { of, which } => format!("{}.{which:?}", part(of)),
+        Expr::Field { of, field, .. } => format!("field({}, {})", part(of), field.as_str()),
+        Expr::Stamp { of, which } => format!("stamp({}, {which:?})", part(of)),
         Expr::Unary(op, one) => format!("{op:?}({})", part(one)),
         Expr::Binary(op, one, other) => format!("{op:?}({}, {})", part(one), part(other)),
         Expr::Many(op, items) => format!("{op:?}({})", parts(items)),
