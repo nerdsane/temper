@@ -362,10 +362,15 @@ fn request_of(actor: &str, request: &MoveRequest) -> Request {
 
 /// A move a script makes, on this actor, as one person, under its own key.
 pub fn scripted(actor: &str, action: &str, input: Vec<(String, Value)>, key: &str) -> Request {
+    scripted_on(actor, actor, action, input, key)
+}
+
+/// The same, on this record of this actor, as the door names them.
+pub fn scripted_on(actor: &str, record: &str, action: &str, input: Vec<(String, Value)>, key: &str) -> Request {
     let person = || OpaqueId::new("person-1".to_owned());
     let request = MoveRequest {
         action: Name::parse(action).expect("a script names an action"),
-        record: OpaqueId::new(actor.to_owned()),
+        record: OpaqueId::new(record.to_owned()),
         input,
         principal: Principal::verified(CallerKind::Person, person(), Some(person())),
         key: key.to_owned(),
