@@ -2,8 +2,7 @@
 //! explorer goes first over the one step, for a concrete run if a rule is false. Then a solver writes a proof and
 //! the one small checker judges it. A rule's verdict is `verdict_of`'s, on what those really gave, and it says
 //! proven, runtime-enforced or rejected and never more. A rule that runs out of a budget says which, and a proof
-//! is reused only for the same obligation hash, under the same checker (`proof_budget`). A search that stopped on a
-//! budget found no run and says nothing of its rule, so the proof goes on after it, and the verdict prints that budget.
+//! is reused only for the same obligation hash, under the same checker (`proof_budget`).
 //!
 //! The first path calls [`judge_rules`] with an app the loader took.
 
@@ -87,10 +86,10 @@ fn outcome_of(verdict: Verdict) -> RuleOutcome {
 
 /// What a search says, for a verdict. A search gives no verdict, and the only way it is reported is how far it got.
 /// A rule about the policy reads no record, so no search says anything of it, and it is run-time-enforced by nothing:
-/// it counts as a search that did not run, so it can't read as held by a check it has none of.
+/// it counts as a search that did not finish, so it can't read as held by a check it has none of.
 fn exploration_of_rule<M>(rule: &Rule, ending: &Ending<M>) -> Exploration {
     if matches!(rule.form, RuleForm::Policy { .. }) {
-        return Exploration::DidNotRun;
+        return Exploration::DidNotFinish;
     }
     exploration_of(ending)
 }
@@ -100,7 +99,7 @@ fn exploration_of<M>(ending: &Ending<M>) -> Exploration {
         Ending::Broken(_) | Ending::NeverAnswered(_) | Ending::SendRefused(_) => Exploration::FoundARun,
         Ending::Exhausted | Ending::HitDepthBound => Exploration::NoRunWithinItsBounds,
         Ending::RanOutOfBudget(_) | Ending::AssignmentsPastBudget { .. } => Exploration::StoppedOnABudget,
-        Ending::CheckerDefect(_) => Exploration::DidNotRun,
+        Ending::CheckerDefect(_) => Exploration::DidNotFinish,
     }
 }
 
@@ -181,8 +180,8 @@ pub fn judge_rules_under(
         }
     }
 
-    // Only what the search left open goes to a solver: a run settles a rule, and a search that stopped on a budget
-    // found none and says nothing of it, so its proof goes on after it.
+    // A run settles a rule, and goes to no solver. All else goes to one, a search that stopped on a budget too: it says
+    // nothing of the rule, and the checker's acceptance stands for any number of records, however far it got.
     let questions = questions_of(app, Asking::OnePerRule);
     let mut asked_of: Vec<RuleQuestions> = Vec::new();
     for ((question, why), searched) in questions.iter().zip(&report.rules) {
@@ -212,8 +211,10 @@ pub fn judge_rules_under(
         };
         let not_asked = match (why, &exploration) {
             (_, Exploration::FoundARun) => Some("the search found a run".to_string()),
-            (Some(why), _) => Some(no_question_text(*why).to_string()),
-            (None, Exploration::DidNotRun) => Some("its search gave nothing to go on".to_string()),
+            (_, Exploration::DidNotFinish) => Some("no search says anything of it".to_string()),
+            (Some(why), Exploration::NoRunWithinItsBounds | Exploration::StoppedOnABudget) => {
+                Some(no_question_text(*why).to_string())
+            }
             (None, Exploration::NoRunWithinItsBounds | Exploration::StoppedOnABudget) => None,
         };
         let (outcome, spent, proof_ran_out, refused) = match proof_of_this {
@@ -243,11 +244,9 @@ pub fn judge_rules_under(
         let run = matches!(facts.exploration, Exploration::FoundARun).then(|| said_by(searched));
         let refusal = refused.as_ref().map(|refused| refused.refusal);
         let issued = issue(facts, basis, run, refusal).map_err(|_| StepFailed::EvidenceDoesNotFit)?;
-        // What stopped the search is a bound of the verdict, and so is what its proof, which goes on after, ran out of.
-        let ran_out = match (searched.out_of_budget(), proof_ran_out) {
-            (Some(search), Some(proof)) => Some(format!("{search}, and its proof {proof}")),
-            (Some(search), None) => Some(search.to_string()),
-            (None, proof) => proof,
+        let ran_out = match searched.out_of_budget() {
+            Some(kind) => Some(kind.to_string()),
+            None => proof_ran_out,
         };
         rules.push(RuleJudgement {
             verdict: RuleVerdict {

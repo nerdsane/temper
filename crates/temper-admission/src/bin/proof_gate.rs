@@ -624,13 +624,12 @@ fn run_question(
         (None, Answer::BudgetExhausted, _) => ProofOutcome::BudgetExhausted,
         _ => ProofOutcome::NotTried,
     };
-    // These questions come from no app, so no search runs on them, and a verdict is read three times: with no
-    // search, where no proof can be enough, once a search has found no run, and once one stopped on a budget,
-    // which says nothing of the rule and so gives what one that finished does.
+    // The explorer has not landed, so a verdict is read twice: as it stands today, where no proof can be
+    // enough, and as it will be once a search has found no run.
     let mut facts = Facts {
         kind: row.kind,
         reach: row.reach,
-        exploration: Exploration::DidNotRun,
+        exploration: Exploration::DidNotFinish,
         proof: proof_outcome,
         assumes: row.assumes,
     };
@@ -647,8 +646,6 @@ fn run_question(
             verdict_word(expected_today)
         ));
     }
-    facts.exploration = Exploration::StoppedOnABudget;
-    let after_a_budget_stop = verdict_of(&facts);
     facts.exploration = Exploration::NoRunWithinItsBounds;
     let bounds = vec![Bound::Printed("the explorer has not run: not yet".to_string())];
     // A liveness proof may assume what the one fairness predicate states, and its basis says so.
@@ -675,12 +672,6 @@ fn run_question(
         report.fail(format!(
             "{name}: the verdict is {verdict}, and the manifest says {}",
             row.verdict
-        ));
-    }
-    if after_a_budget_stop != issued.verdict() {
-        report.fail(format!(
-            "{name}: after a search stopped on a budget the verdict is {}, and after one that finished it is {verdict}",
-            verdict_word(after_a_budget_stop)
         ));
     }
     read_what_it_rests_on(report, settings, name, &issued, &kernel_facts, &bounds);
@@ -1061,17 +1052,15 @@ fn run_every_verdict_with_no_run(report: &mut Report) {
             for exploration in [
                 Exploration::NoRunWithinItsBounds,
                 Exploration::StoppedOnABudget,
-                Exploration::DidNotRun,
+                Exploration::DidNotFinish,
             ] {
-                // A search that stopped on a budget found no run and says nothing of the rule, so a one-actor safety
-                // rule is checked on every move after it, and a proof goes on after it, as after one that finished.
-                let explored = matches!(
+                let no_run_yet = matches!(
                     exploration,
                     Exploration::NoRunWithinItsBounds | Exploration::StoppedOnABudget
                 );
                 let no_proof_gives = match (kind, reach) {
                     (_, Reach::AcrossActorsUncovered) => Verdict::Rejected(RefusedAs::NeedsCoordination),
-                    (RuleKind::Safety, Reach::OneActor) if explored => Verdict::RuntimeEnforced,
+                    (RuleKind::Safety, Reach::OneActor) if no_run_yet => Verdict::RuntimeEnforced,
                     (RuleKind::Safety | RuleKind::Liveness, Reach::OneActor | Reach::AcrossActorsUnderAClaim) => {
                         Verdict::Rejected(RefusedAs::NotYetProven)
                     }
@@ -1079,7 +1068,7 @@ fn run_every_verdict_with_no_run(report: &mut Report) {
                 for assumes in [Assumes::OnlyWhatTheKernelDoes, Assumes::SomeoneActs] {
                     let may_assume =
                         matches!(kind, RuleKind::Safety) || matches!(assumes, Assumes::OnlyWhatTheKernelDoes);
-                    let accepted_gives = if explored && may_assume {
+                    let accepted_gives = if no_run_yet && may_assume {
                         Verdict::Proven
                     } else {
                         Verdict::Rejected(RefusedAs::NotYetProven)
@@ -1126,7 +1115,7 @@ fn run_refusal_evidence(report: &mut Report, settings: &Settings) {
     let facts = |proof| Facts {
         kind: RuleKind::Safety,
         reach: Reach::OneActor,
-        exploration: Exploration::DidNotRun,
+        exploration: Exploration::DidNotFinish,
         proof,
         assumes: Assumes::OnlyWhatTheKernelDoes,
     };

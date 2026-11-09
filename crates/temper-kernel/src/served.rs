@@ -2,17 +2,18 @@
 //! and run through the one step by the one [`MoveMachine`]. Nothing here is made per app, reads a skin or interprets
 //! anything.
 //!
-//! The node's program makes a [`HeldBundle`] of each app it serves and starts its host with their [`NodeBundles`]. For each
-//! actor the host makes a [`ServedMachine`] and tells it what the node holds of that actor's app, by the handle it minted
-//! from the name the runtime holds the actor under (S-TENANT-01), so no request picks what serves it. A node that holds
-//! no bundle for an app serves that app's actors nothing, but for its control actor, which is how a bundle gets deployed
-//! ([`control`](crate::control)) and holds no record of the app's. What a node hosts is a
-//! [`PlatformMachine`](crate::platform::PlatformMachine), which hands this every actor of an app.
+//! The node's program makes a [`HeldBundle`] of each app it starts with, and gives its host [`NodeBundles`], and those may
+//! say where a bundle it was not started with is found ([`BundleStore`]). For each actor the host makes a [`ServedMachine`]
+//! and tells it what the node holds of that actor's app, by the handle it minted from the name the runtime holds the actor
+//! under (S-TENANT-01), so no request picks what serves it. An app with more than one bundle it can serve follows its
+//! pointer: every move runs under what this node has adopted of it, and each actor's start waits for the node's first read
+//! (S-VERIFY-02, S-EVOLVE-03, `temper_host::pointers`). A node that can find no bundle for an app serves that app's actors
+//! nothing, but for its control actor, which is how a bundle gets deployed ([`control`](crate::control)) and holds no
+//! record of the app's. What a node hosts is a [`PlatformMachine`](crate::platform::PlatformMachine), which hands this
+//! every actor of an app.
 //!
-//! This is thin, and `docs/NOT-WIRED.md` says how: a node serves what it was started with, one bundle per app, with no
-//! swap, and takes up no move of its app's pointer (S-VERIFY-02), `HeldBundle::of` takes the `App` itself, and `HeldBundle::of_stored` the bytes a verdict
-//! holds of it, read through the IR's one decoder (S-EVOLVE-08), and a door has no bundle to answer from, so a request for an actor with no
-//! files goes to the actor, which claims it (S-CLUSTER-02).
+//! This is thin, and `docs/NOT-WIRED.md` says how: `HeldBundle::of` takes the `App` itself, and `HeldBundle::of_stored` the
+//! bytes a verdict holds of it, read through the IR's one decoder (S-EVOLVE-08).
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -26,23 +27,30 @@ use temper_ir::values::{Int, Time};
 use temper_step::TransitionTable;
 
 use crate::commit::{MoveMachine, Serving};
-use crate::control::{NodeHolds, is_control_actor, read_of_its_log, run_control};
+use crate::control::{NodeHolds, is_control_actor, read_of_its_log, run_control, serving_of_row};
 use crate::grants::{HeldGrants, reads_grants};
 use crate::overdue::{OverduePace, StatedOverdue};
 use crate::policy::MakesDoors;
-use crate::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
+use crate::scope::{ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
-use crate::{ActorMachine, DueTimer, MachineError, Txn};
+use crate::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Txn};
 
 /// One app's bundle as a node holds it: its table, or why what its store holds is none, and what its moves run under.
 #[derive(Clone, Debug)]
 pub struct HeldBundle {
     table: Result<TransitionTable, BundleUnreadable>,
     serving: Serving,
-    /// The hashes of other bundles of this app whose modules are compiled on this node.
-    also_compiled: Vec<String>,
+    /// The other bundles of this app this node holds, with their modules compiled.
+    also: Vec<AlsoHeld>,
     /// What this life of the node has adopted of the app's grants, if its program follows them.
     grants: Option<Box<dyn HeldGrants>>,
+}
+
+/// Another bundle of an app a node holds, under its hash.
+#[derive(Clone, Debug)]
+struct AlsoHeld {
+    bundle: String,
+    table: TransitionTable,
 }
 
 impl Scoped for HeldBundle {
@@ -55,7 +63,7 @@ impl HeldBundle {
         Self {
             table: Ok(TransitionTable::new(app)),
             serving,
-            also_compiled: Vec::new(),
+            also: Vec::new(),
             grants: None,
         }
     }
@@ -66,16 +74,30 @@ impl HeldBundle {
         Self {
             table: read_stored(stored).map(TransitionTable::new),
             serving,
-            also_compiled: Vec::new(),
+            also: Vec::new(),
             grants: None,
         }
     }
 
-    /// This node also has this bundle's modules compiled, so a deploy can name it (S-EVOLVE-03). It goes on serving what
-    /// it was started with.
+    /// What a node holds of this bundle when what it found of one of its modules is not what a verdict named, or is for
+    /// another engine, or is not there (C-15). Its app's actors fail alone, typed, as for bytes that don't read (S-TENANT-05).
+    pub fn modules_refused(serving: Serving) -> Self {
+        Self {
+            table: Err(BundleUnreadable::Malformed),
+            serving,
+            also: Vec::new(),
+            grants: None,
+        }
+    }
+
+    /// This node also holds this bundle of the app, with its modules compiled, so a deploy can name it and its actors
+    /// serve it once its pointer does (S-EVOLVE-03).
     #[must_use]
-    pub fn also_compiled(mut self, bundle: &str) -> Self {
-        self.also_compiled.push(String::from(bundle));
+    pub fn also_holds(mut self, bundle: &str, app: App) -> Self {
+        self.also.push(AlsoHeld {
+            bundle: String::from(bundle),
+            table: TransitionTable::new(app),
+        });
         self
     }
 
@@ -93,7 +115,7 @@ impl HeldBundle {
     }
 
     fn holds(&self) -> NodeHolds {
-        let mut compiled = self.also_compiled.clone();
+        let mut compiled: Vec<String> = self.also.iter().map(|one| one.bundle.clone()).collect();
         compiled.push(self.serving.bundle.clone());
         let policy = self.table.as_ref().ok().map(|table| &table.app().policy);
         NodeHolds {
@@ -115,7 +137,25 @@ fn read_stored(stored: &[u8]) -> Result<App, BundleUnreadable> {
     from_ir_bytes(stored, DepthLeft::of(RECURSION)).map_err(|_| BundleUnreadable::Malformed)
 }
 
-/// The bundles one node holds, one for each app it serves, each reached only through the handle of its app.
+/// What a node can find of the bundles it can serve, as a machine asks. A node's program answers beyond what it was started
+/// with, from a store only admission writes to (C-15). A machine asks only for its own app, by the handle minted for it.
+pub trait FindsTables {
+    /// What this node was started with for this app, if anything.
+    fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle>;
+    /// Does this app have more than one bundle it can serve here, so its actors follow its pointer? One bundle for good has
+    /// nothing to follow.
+    fn follows(&self, app: &ScopeHandle<AppScope>) -> bool;
+    /// The table of this bundle of this app, if this node can find it, or why what it found is none.
+    fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>>;
+}
+
+/// The table these bytes are, as a node's store holds a bundle, through the IR's one decoder (S-EVOLVE-08).
+pub fn table_of_stored(stored: &[u8]) -> Result<TransitionTable, BundleUnreadable> {
+    read_stored(stored).map(TransitionTable::new)
+}
+
+/// What one node is started with: the bundles it holds, one for each app it serves, each reached only through the handle
+/// of its app.
 #[derive(Default)]
 pub struct NodeBundles {
     held: ScopedMap<HeldBundle>,
@@ -140,8 +180,11 @@ impl NodeBundles {
     pub fn hold_stored(&mut self, app: &ScopeHandle<AppScope>, stored: &[u8], serving: Serving) {
         self.held.insert(app, HeldBundle::of_stored(stored, serving));
     }
+}
 
-    pub fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
+impl NodeBundles {
+    /// What it holds of this app.
+    pub fn of_app(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
         self.held.get(app)
     }
 
@@ -154,6 +197,41 @@ impl NodeBundles {
     /// one does.
     pub fn overdue_of(&self, app: &ScopeHandle<AppScope>) -> StatedOverdue {
         self.overdue.get(app).cloned().unwrap_or_default()
+    }
+
+    /// It holds more than one bundle of this app, so this app's actors follow its pointer.
+    #[must_use]
+    pub fn holds_others(&self, app: &ScopeHandle<AppScope>) -> bool {
+        self.of_app(app).is_some_and(|bundle| !bundle.also.is_empty())
+    }
+
+    /// The table of this bundle of this app, if it holds one, or why what it holds is none.
+    #[must_use]
+    pub fn table_held(
+        &self,
+        app: &ScopeHandle<AppScope>,
+        bundle: &str,
+    ) -> Option<Result<TransitionTable, BundleUnreadable>> {
+        let held = self.of_app(app)?;
+        if held.serving.bundle == bundle {
+            return Some(held.table.clone());
+        }
+        let also = held.also.iter().find(|one| one.bundle == bundle)?;
+        Some(Ok(also.table.clone()))
+    }
+}
+
+impl FindsTables for NodeBundles {
+    fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
+        self.of_app(app)
+    }
+
+    fn follows(&self, app: &ScopeHandle<AppScope>) -> bool {
+        self.holds_others(app)
+    }
+
+    fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
+        self.table_held(app, bundle)
     }
 }
 
@@ -168,6 +246,8 @@ pub struct ServedMachine {
     unreadable: Option<BundleUnreadable>,
     /// What this actor's start read of its log came to, if it is its app's control actor.
     control_read: Option<Result<ReadAnswer, StartFailure>>,
+    /// Its app has more than one bundle it can serve on this node, so it runs under what its node adopts of the pointer.
+    follows: bool,
     /// What its node has adopted of its app's grants, if its program follows them.
     grants: Option<Box<dyn HeldGrants>>,
     /// How its node keeps this actor's overdue timers to a pace.
@@ -182,6 +262,7 @@ impl ServedMachine {
             holds: None,
             unreadable: None,
             control_read: None,
+            follows: false,
             grants: None,
             overdue: None,
         }
@@ -203,6 +284,7 @@ impl ServedMachine {
             holds: Some(holds),
             unreadable: None,
             control_read: None,
+            follows: false,
             grants: None,
             overdue: None,
         }
@@ -246,14 +328,89 @@ impl ActorMachine for ServedMachine {
     const STARTS_ON_ITS_FIRST_SNAPSHOT: bool = true;
 
     /// What its node was started with for this actor's app, over anything it was made knowing.
-    fn serves(&mut self, bundle: Option<&HeldBundle>) {
-        if let Some(bundle) = bundle {
+    fn serves(&mut self, given: &impl FindsTables, actor: &ScopeHandle<ActorScope>) {
+        let app = actor.app();
+        self.follows = given.follows(&app);
+        if let Some(bundle) = given.held(&app) {
             self.holds = Some(bundle.holds());
             let loaded = bundle.clone().machine();
             self.unreadable = loaded.as_ref().err().copied();
             self.moves = loaded.ok();
             self.grants.clone_from(&bundle.grants);
         }
+    }
+
+    /// S-EVOLVE-03's read: once it holds this actor, a holder reads the pointer from the control actor's holder and serves
+    /// nothing before it has. The node asks once for every actor of the app that waits.
+    fn can_serve(&mut self, txn: &mut impl OnNode) -> bool {
+        if !self.follows || !matches!(txn.running(), Some(RunningScope::Actor(_))) || is_control_actor(txn.running()) {
+            return true;
+        }
+        if txn.on_node(NodeRow::Pointer).is_some() {
+            return true;
+        }
+        txn.tell_node(NodeRow::Waiting, &[]);
+        txn.tell_node(NodeRow::Wants, &0_u64.to_be_bytes());
+        false
+    }
+
+    /// From here on this runs under what its node has adopted, before it decides anything. A bundle its node can't find,
+    /// or that reads as no bundle, fails this app's actors alone, typed (S-TENANT-05), and never goes on under the last.
+    fn follow_the_pointer(
+        &mut self,
+        row: Option<&[u8]>,
+        given: &impl FindsTables,
+        doors: &impl MakesDoors,
+        running: Option<&RunningScope>,
+    ) -> Result<(), MachineError> {
+        let (Some(running), true) = (running, self.follows && !is_control_actor(running)) else {
+            return Ok(());
+        };
+        let RunningScope::Actor(actor) = running else {
+            return Ok(());
+        };
+        let row = row.ok_or_else(|| MachineError(String::from("this node has not read its app's pointer")))?;
+        let serving = serving_of_row(row)?;
+        if let Some(moves) = &mut self.moves
+            && moves.serving().bundle == serving.bundle
+        {
+            moves.serve_under(serving, None, (doors, running));
+            return Ok(());
+        }
+        match (given.table_of(&actor.app(), &serving.bundle), &mut self.moves) {
+            (Some(Ok(table)), Some(moves)) => moves.serve_under(serving, Some(table), (doors, running)),
+            (Some(Ok(table)), None) => {
+                self.unreadable = None;
+                self.moves = Some(MoveMachine::new(table, serving));
+            }
+            (Some(Err(why)), _) => {
+                self.unreadable = Some(why);
+                self.moves = None;
+            }
+            (None, _) => {
+                self.unreadable = None;
+                self.moves = None;
+            }
+        }
+        Ok(())
+    }
+
+    /// A control actor's request reads and tells its node, and every other goes to its moves.
+    fn handle_on_node(
+        &mut self,
+        request: &[u8],
+        given: &impl FindsTables,
+        txn: &mut impl OnNode,
+    ) -> Option<Result<Vec<u8>, MachineError>> {
+        // An owner's read of a range is any actor's.
+        if request.first() == Some(&b'G') {
+            return None;
+        }
+        let nothing = NodeHolds::nothing();
+        let holds = self.holds.as_ref().unwrap_or(&nothing);
+        let follows = self.follows;
+        self.control_read
+            .map(|_| run_control(holds, (given, follows), request, txn))
     }
 
     fn keeps_overdue_to(&mut self, pace: OverduePace) {
@@ -299,9 +456,10 @@ impl ActorMachine for ServedMachine {
 
     /// What a door says on an actor with no files is its own to say, on no rows, as this actor's app's bundle has it. A
     /// control actor answers what leaves nothing, a read of its pointer among it, and what tried to leave something goes
-    /// to the actor, which claims as ever. Any other actor is the moves', and what its moves can't read is no reason to
-    /// claim it. Neither is anything asked of an app with no bundle here, but for its control actor, which is how a
-    /// bundle gets deployed.
+    /// to the actor, which claims as ever. Any other actor is the moves', under what its node has adopted of its app's
+    /// grants, as the actor's own would be, since the policy decides first (Sesh, decision 99). Until the node has adopted
+    /// any, it goes to the actor, which says so. What its moves can't read is no reason to claim it. Neither is anything
+    /// asked of an app with no bundle here, but for its control actor, which is how a bundle gets deployed.
     fn told_on_nothing(
         &mut self,
         running: Option<&RunningScope>,
@@ -311,18 +469,19 @@ impl ActorMachine for ServedMachine {
         if is_control_actor(running) {
             let nothing = NodeHolds::nothing();
             let mut stored = NothingStored { now_ms, wrote: false };
-            let reply = run_control(self.holds.as_ref().unwrap_or(&nothing), request, &mut stored)?;
+            let holds = self.holds.as_ref().unwrap_or(&nothing);
+            let reply = run_control(holds, (&NodeBundles::default(), false), request, &mut stored)?;
             return Ok((!stored.wrote).then_some(reply));
         }
-        self.moves()?.told_on_nothing(running, request, now_ms)
+        if let Some(grants) = self.grants.as_ref().filter(|grants| grants.adopted().is_none()) {
+            grants.need();
+            return Ok(None);
+        }
+        self.moves_under_the_grants(now_ms)?
+            .told_on_nothing(running, request, now_ms)
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        // An owner's read of a range is any actor's.
-        if self.control_read.is_some() && request.first() != Some(&b'G') {
-            let nothing = NodeHolds::nothing();
-            return run_control(self.holds.as_ref().unwrap_or(&nothing), request, txn);
-        }
         self.moves_under_the_grants(txn.now())?.handle(request, txn)
     }
 

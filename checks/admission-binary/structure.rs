@@ -13,8 +13,9 @@
 //! The verifier's and the kernel's versions in `THIS_RELEASE` are tied to no hash, unlike the proof checker's, the
 //! budget's and the library's, and a checker whose code moved with its table unchanged is not seen either: a
 //! change to any of these with no new version leaves old verdicts counting as this version's.
-//! And today admission gives a bundle the loader takes a verdict for each rule and stops at the step after, which has
-//! not landed, so its runs here compare that record, of `app.qnt`, and hold that it came past the first step. And the
+//! And today admission gives a bundle the loader takes a verdict for each rule, runs the evolution check for a first
+//! version and admits it with the vacuity and seed checks named as not run (decision 115), so its runs here compare that
+//! record, of `app.qnt`, and hold that it came past the first step. And the
 //! serving binary has no crate yet, so what
 //! binds it here binds the crates it will be built from, and binds it the moment it joins the workspace; then
 //! its code must name the load decision, though this can't see what it does with the answer.
@@ -117,8 +118,8 @@ const FORCED: &str = r#"build.rustflags=["--force-warn=determinism"]"#;
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
-    let [_, mode, built] = args.as_slice() else {
-        eprintln!("usage: structure no-modes|out-of-serve <a directory to build in>");
+    let [_, mode, built, _kept] = args.as_slice() else {
+        eprintln!("usage: structure no-modes|out-of-serve <a directory to work in> <a directory builds stay in>");
         return ExitCode::from(2);
     };
     let built = Path::new(built);
@@ -221,8 +222,14 @@ fn tools_field(after: &[&str]) -> Option<String> {
     Some(field.to_string())
 }
 
+/// Where builds stay between runs, so that only what changed builds again.
+fn kept() -> PathBuf {
+    PathBuf::from(env::args().nth(3).unwrap_or_default())
+}
+
 /// The compiler's dump of one target of one crate. In a directory of its own, or cargo would find it built
-/// and say nothing, and a dump holding no function is an error.
+/// and say nothing, and a dump holding no function is an error. A dump leaves no output, so cargo never finds
+/// it built in its own directory, and it runs again on every run.
 fn dump(root: &Path, built: &Path, package: &str, target: &[&str]) -> Result<Dump> {
     let name = format!("{package}{}", target.join("-"));
     let file = built.join(format!("{name}.hir"));
@@ -233,7 +240,7 @@ fn dump(root: &Path, built: &Path, package: &str, target: &[&str]) -> Result<Dum
         .args(["--", "-Zunpretty=hir-tree"])
         .current_dir(root)
         .env("RUSTC_BOOTSTRAP", "1")
-        .env("CARGO_TARGET_DIR", built.join("dump").join(&name))
+        .env("CARGO_TARGET_DIR", kept().join("dump").join(&name))
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))
         .output()
@@ -683,7 +690,7 @@ fn succeed(command: &mut Command, doing: &str) -> Result<Output> {
 
 /// The two programs, and the fixtures that link the real crates. Returns where the programs are.
 fn build_programs(root: &Path, built: &Path) -> Result<PathBuf> {
-    let target = built.join("target");
+    let target = kept().join("target");
     let debug = target.join("debug");
     succeed(
         Command::new("cargo")
@@ -1019,12 +1026,22 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
         broken.push("another bundle's bytes did not give another key".to_string());
     }
 
-    // A step that can't run counts as failed, so a run that admits a bundle has run every step.
-    if run.succeeded && record.lines().any(|line| line.starts_with("step-not-run ")) {
-        broken.push(format!(
-            "admission admitted a bundle whose record names a step not run: {}",
-            run.said.trim()
-        ));
+    // A step that can't run counts as failed, so a run that admits a bundle has run every step but the vacuity and seed
+    // checks, and its record names that step as not run. Sesh, decision 115: "the questions one, two, four, yes", 2
+    // being to admit a first version with rules and no modules while the vacuity and seed checks haven't landed, its
+    // verdict naming that step as not run. This holds itself to both halves first, on two records that must fail it.
+    for (wrong, why) in [
+        (STEP_NOT_RUN_BUT_VACUITY, "a record naming another step as not run"),
+        (NO_STEP_NAMED_NOT_RUN, "a record naming no step as not run"),
+    ] {
+        if admitting_record_is_right(wrong).is_none() {
+            return Err(format!("this check passes {why}, so it reads nothing"));
+        }
+    }
+    if run.succeeded
+        && let Some(why) = admitting_record_is_right(&record)
+    {
+        broken.push(format!("admission admitted a bundle whose record {why}: {}", run.said.trim()));
     }
 
     // What it journaled is what a serving node decides on.
@@ -1037,6 +1054,25 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
         broken.push(format!("admission said {:?} and the load decision says {loads}", run.said.trim()));
     }
     Ok(broken)
+}
+
+/// The one step a run may admit a bundle without, while it has not landed (decision 115).
+const VACUITY_NOT_RUN: &str = "step-not-run the vacuity and seed checks";
+/// Two records an admitting run must not write, for this check to try itself on.
+const STEP_NOT_RUN_BUT_VACUITY: &str = "step-not-run the evolution check against stored records\nstep-not-run the vacuity and seed checks\n";
+const NO_STEP_NAMED_NOT_RUN: &str = "tool cvc5 1.3.1 0000\n";
+
+/// What is wrong with the record of a run that admitted a bundle, if anything: it names a step not run other than the
+/// vacuity and seed checks, or it does not name that one, which has not landed.
+fn admitting_record_is_right(record: &str) -> Option<String> {
+    let not_run: Vec<&str> = record.lines().filter(|line| line.starts_with("step-not-run ")).collect();
+    if let Some(other) = not_run.iter().find(|line| **line != VACUITY_NOT_RUN) {
+        return Some(format!("names a step not run that is not the vacuity and seed checks ({other})"));
+    }
+    if not_run.is_empty() {
+        return Some("does not name the vacuity and seed checks as not run, and they have not landed".to_string());
+    }
+    None
 }
 
 /// Every file under a directory, by its path under it, with its bytes.
