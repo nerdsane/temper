@@ -413,17 +413,20 @@ fn reached(
 ) -> Result<Reached, Undecided> {
     let known = |uid| cedar::EntityUIDEntry::known(uid, None);
     let request = cedar::Request::new_unchecked(known(principal), known(action), known(resource), Some(context));
-    let response = Authorizer::new().is_authorized(request, &compiled.set, entities);
-    if let Some(AuthorizationError::PolicyEvaluationError { id, .. }) = response.diagnostics.errors.first() {
+    // Cedar's `is_authorized` is this, with the statements that decided put in a set in hash order. Nothing here is
+    // unknown, so nothing is left to decide, and what could be left is never a permit (S-AUTH-11).
+    let response = Authorizer::new().is_authorized_core(request, &compiled.set, entities);
+    if let Some(AuthorizationError::PolicyEvaluationError { id, .. }) = response.errors.first() {
         return Err(Undecided::Evaluation(id.clone()));
     }
-    Ok(match response.decision {
-        Decision::Allow => Reached {
+    Ok(match response.decision() {
+        Some(Decision::Allow) => Reached {
             allowed: true,
             forbids: Vec::new(),
         },
-        Decision::Deny => {
-            let by_name: BTreeSet<String> = response.diagnostics.reason.iter().map(ToString::to_string).collect();
+        Some(Decision::Deny) | None => {
+            let by_name: BTreeSet<String> =
+                response.must_be_determining().map(|statement| statement.id().to_string()).collect();
             Reached {
                 allowed: false,
                 forbids: by_name.into_iter().collect(),
