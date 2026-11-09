@@ -61,7 +61,10 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
         return Err(stopped(
             sim,
             seed,
-            format!("{ERRANDS_SENT} errands were sent and {} follow-ons committed", seen.delivered),
+            format!(
+                "{ERRANDS_SENT} errands were sent and {} follow-ons committed",
+                seen.delivered
+            ),
         ));
     }
     Ok(())
