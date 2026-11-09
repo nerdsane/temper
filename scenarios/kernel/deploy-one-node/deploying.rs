@@ -6,13 +6,13 @@
 //! is deployed, and two apps of one tenant run here, each with its own control actor.
 use std::collections::{BTreeMap, BTreeSet};
 
+use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, Sources, Target};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, Record};
-use temper_ir::kinds::App;
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Name, OpaqueId, Type, Value};
 use temper_ir::verdict_record::THIS_RELEASE;
@@ -220,7 +220,11 @@ pub fn anonymous() -> Principal {
 /// admitting it, or one refusing it at a gate step.
 pub fn verdict(bundle: &str, admits: bool) -> String {
     let versions = THIS_RELEASE;
-    let refused = if admits { "" } else { "refused-at rules a rule is false\n" };
+    let refused = if admits {
+        ""
+    } else {
+        "refused-at rules a rule is false\n"
+    };
     format!(
         "temper-verdict\nbundle {bundle}\nkernel {}\nverifier {}\nproof-checker {}\nreviewer {}\nbudget {}\n{refused}\
          tool z3 4.13.0 0000000000000000000000000000000000000000000000000000000000000000\nend\n",
@@ -423,16 +427,12 @@ impl<R: Rule> Scenario for Watch<R> {
             Event::Started { actor, .. } => *self.tally.started.entry(actor.clone()).or_default() += 1,
             Event::RestoreBegan { actor, .. } => self.tally.restores.push(actor.clone()),
             Event::Unloaded { actor, .. } => self.tally.unloads.push(actor.clone()),
-            Event::Answered {
-                actor, body, reply, ..
-            } => self.tally.ended.push(Ended {
+            Event::Answered { actor, body, reply, .. } => self.tally.ended.push(Ended {
                 actor: actor.clone(),
                 body: body.clone(),
                 reply: Ok(reply.clone()),
             }),
-            Event::NotAnswered {
-                actor, body, error, ..
-            } => self.tally.ended.push(Ended {
+            Event::NotAnswered { actor, body, error, .. } => self.tally.ended.push(Ended {
                 actor: actor.clone(),
                 body: body.clone(),
                 reply: Err(error.clone()),
@@ -587,7 +587,9 @@ impl<R: Rule> Run<R> {
         let log = self.log(actor)?;
         match log.into_iter().find(|commit| commit.position == position) {
             Some(commit) => Ok(commit),
-            None => self.fail(format!("{action} on {actor} answered position {position}, and no such row")),
+            None => self.fail(format!(
+                "{action} on {actor} answered position {position}, and no such row"
+            )),
         }
     }
 
@@ -604,7 +606,10 @@ impl<R: Rule> Run<R> {
     pub fn log(&self, actor: &str) -> Result<Vec<CommitRecord>, Failure> {
         let world = self.sim.world();
         let nodes = world.nodes();
-        let rows = nodes.iter().find(|view| view.id() == NODE).map(|view| view.rows(actor, LOG_PREFIX));
+        let rows = nodes
+            .iter()
+            .find(|view| view.id() == NODE)
+            .map(|view| view.rows(actor, LOG_PREFIX));
         let Some(Ok(Some(rows))) = rows else {
             return self.fail(format!("the node has no log of {actor} to read: {rows:?}"));
         };
@@ -633,14 +638,18 @@ impl<R: Rule> Run<R> {
         };
         match self.control(app, &request)? {
             ControlReply::Proposed { position } => Ok(position),
-            other => self.fail(format!("a proposal of {bundle} was not journaled: it answered {other:?}")),
+            other => self.fail(format!(
+                "a proposal of {bundle} was not journaled: it answered {other:?}"
+            )),
         }
     }
 
     pub fn admission_of(&mut self, app: u128, proposal: u64) -> Result<AdmissionOutcome, Failure> {
         match self.control(app, &ControlRequest::AdmissionOf { proposal })? {
             ControlReply::Admission { outcome } => Ok(outcome),
-            other => self.fail(format!("an admission's outcome was asked for, and it answered {other:?}")),
+            other => self.fail(format!(
+                "an admission's outcome was asked for, and it answered {other:?}"
+            )),
         }
     }
 
@@ -657,7 +666,9 @@ impl<R: Rule> Run<R> {
         let proposal = self.propose(app, bundle, parent)?;
         match self.end_admission(app, proposal, verdict(bundle, true))? {
             AdmissionOutcome::Admitted => Ok(proposal),
-            other => self.fail(format!("{bundle}'s verdict admits it, and its admission ended {other:?}")),
+            other => self.fail(format!(
+                "{bundle}'s verdict admits it, and its admission ended {other:?}"
+            )),
         }
     }
 
@@ -675,7 +686,9 @@ impl<R: Rule> Run<R> {
         let request = self.deploy_request(proposal);
         match self.control(app, &request)? {
             ControlReply::Committed { position } => Ok(position),
-            other => self.fail(format!("a deploy of an admitted bundle did not commit: it answered {other:?}")),
+            other => self.fail(format!(
+                "a deploy of an admitted bundle did not commit: it answered {other:?}"
+            )),
         }
     }
 

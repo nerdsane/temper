@@ -19,7 +19,9 @@ const HALF_A_MINUTE_MS: u64 = 30_000;
 fn reads_label(run: &mut Run<NoMore>, actor: &str, label: &str) -> Result<(), Failure> {
     let fields = run.read(actor)?;
     if fields.get(&name("label")) != Some(&Value::Text(label.to_owned())) {
-        return run.fail(format!("a read of {actor} must see its label as {label}, and it reads {fields:?}"));
+        return run.fail(format!(
+            "a read of {actor} must see its label as {label}, and it reads {fields:?}"
+        ));
     }
     Ok(())
 }
@@ -71,7 +73,10 @@ fn script(run: &mut Run<NoMore>) -> Result<(), Failure> {
         ));
     }
     if conversion.bundle != CONVERTING || conversion.position >= touched.position {
-        return run.fail(format!("a conversion ran under {} at {}", conversion.bundle, conversion.position));
+        return run.fail(format!(
+            "a conversion ran under {} at {}",
+            conversion.bundle, conversion.position
+        ));
     }
     if label_of(&touched) != Some(CONVERTED) || served_by(&touched) != Some(CONVERTING) {
         return run.fail(format!("the move after a conversion left {:?}", label_of(&touched)));
@@ -99,7 +104,10 @@ fn script(run: &mut Run<NoMore>) -> Result<(), Failure> {
         ));
     }
     if label_of(&log[rows_quiet]) != Some(CONVERTED) {
-        return run.fail(format!("a background pass left the label {:?}", label_of(&log[rows_quiet])));
+        return run.fail(format!(
+            "a background pass left the label {:?}",
+            label_of(&log[rows_quiet])
+        ));
     }
     Ok(())
 }

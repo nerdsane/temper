@@ -20,7 +20,10 @@ fn deploy_row_size(run: &mut Run<NoMore>, records: usize) -> Result<usize, Failu
     for one in &orders {
         run.commits("Open", one)?;
     }
-    let before: Vec<usize> = orders.iter().map(|one| run.log(one).map(|log| log.len())).collect::<Result<_, _>>()?;
+    let before: Vec<usize> = orders
+        .iter()
+        .map(|one| run.log(one).map(|log| log.len()))
+        .collect::<Result<_, _>>()?;
     let proposal = run.admitted(APP, SECOND, FIRST)?;
     let control_rows = run.log(&control_of(APP))?.len();
     run.checks.tally = Tally::default();
@@ -39,7 +42,10 @@ fn deploy_row_size(run: &mut Run<NoMore>, records: usize) -> Result<usize, Failu
         return run.fail(format!("a deploy answered position {position}, and no such row"));
     };
     if row.written.iter().any(|one| one.record == name("Order")) {
-        return run.fail(format!("a deploy's own row wrote {} records of the app's", row.written.len()));
+        return run.fail(format!(
+            "a deploy's own row wrote {} records of the app's",
+            row.written.len()
+        ));
     }
     let size = match row.to_row() {
         Ok(bytes) => bytes.len(),
@@ -63,8 +69,8 @@ fn deploy_row_size(run: &mut Run<NoMore>, records: usize) -> Result<usize, Failu
 }
 
 fn measured(seed: u64, records: usize) -> Result<(usize, String), Ending> {
-    let mut run = Run::start(seed, on_one_node(0), NoMore)
-        .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
+    let mut run =
+        Run::start(seed, on_one_node(0), NoMore).map_err(|failure| Ending::failed(failure.trace, failure.message))?;
     match deploy_row_size(&mut run, records) {
         Ok(size) => Ok((size, run.sim.trace_hash())),
         Err(failure) => Err(ended(&run, Some(failure))),

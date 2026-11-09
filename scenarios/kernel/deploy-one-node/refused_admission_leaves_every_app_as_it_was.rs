@@ -35,12 +35,18 @@ fn ends_refused(run: &mut Run<NoMore>, verdict: String) -> Result<(), Failure> {
     run.runs_under(&other, FIRST)?;
     let during = run.read(&actor)?;
     if during != fields_before {
-        return run.fail(format!("a record reads {during:?} while admission runs, and read {fields_before:?}"));
+        return run.fail(format!(
+            "a record reads {during:?} while admission runs, and read {fields_before:?}"
+        ));
     }
 
     match run.end_admission(APP, proposal, verdict)? {
         AdmissionOutcome::Refused { .. } => {}
-        other => return run.fail(format!("a verdict that does not admit {NEVER} ended its admission {other:?}")),
+        other => {
+            return run.fail(format!(
+                "a verdict that does not admit {NEVER} ended its admission {other:?}"
+            ));
+        }
     }
     let request = run.deploy_request(proposal);
     match run.control(APP, &request)? {
@@ -60,7 +66,9 @@ fn ends_refused(run: &mut Run<NoMore>, verdict: String) -> Result<(), Failure> {
     }
     let fields_after = run.read(&actor)?;
     if fields_after != fields_before {
-        return run.fail(format!("a record read {fields_before:?}, and {fields_after:?} after a refusal"));
+        return run.fail(format!(
+            "a record read {fields_before:?}, and {fields_after:?} after a refusal"
+        ));
     }
     if run.log(&control_of(APP))?.len() <= control_rows {
         return run.fail("a proposal and its end left no row in the control actor's log");

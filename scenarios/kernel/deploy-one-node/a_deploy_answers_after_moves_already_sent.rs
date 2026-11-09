@@ -58,7 +58,11 @@ impl Rule for Barrier {
     fn view(&mut self, actor: &str, commits: &[CommitRecord]) -> Result<(), String> {
         if let Some(deploy) = self.answered_at {
             let before = self.rows_at_answer.get(actor).copied().unwrap_or_default();
-            if let Some(late) = commits.iter().skip(before).find(|commit| commit.control_position < deploy) {
+            if let Some(late) = commits
+                .iter()
+                .skip(before)
+                .find(|commit| commit.control_position < deploy)
+            {
                 return Err(format!(
                     "{actor} at position {}: it landed after the deploy at {deploy} was answered, under position {}",
                     late.position, late.control_position
@@ -90,7 +94,8 @@ impl Rule for Barrier {
 /// Moves work along for one small piece.
 fn piece(run: &mut Run<Barrier>) -> Result<(), Failure> {
     let until = run.sim.world().transition() + PIECE;
-    run.sim.drive(&mut run.checks, |_| true, |world| world.transition() >= until)?;
+    run.sim
+        .drive(&mut run.checks, |_| true, |world| world.transition() >= until)?;
     Ok(())
 }
 
@@ -124,7 +129,13 @@ fn script(run: &mut Run<Barrier>) -> Result<(), Failure> {
         round(run)?;
         if position.is_none() {
             let control = control_of(APP);
-            let mine = run.checks.tally.ended.iter().skip(since).find(|one| one.actor == control);
+            let mine = run
+                .checks
+                .tally
+                .ended
+                .iter()
+                .skip(since)
+                .find(|one| one.actor == control);
             if let Some(Ok(reply)) = mine.map(|one| one.reply.clone()) {
                 match ControlReply::from_bytes(&reply) {
                     Ok(ControlReply::Committed { position: at }) => position = Some(at),
@@ -142,7 +153,10 @@ fn script(run: &mut Run<Barrier>) -> Result<(), Failure> {
     }
     run.settle()?;
     let ended = run.checks.tally.ended.iter();
-    let failed: Vec<&str> = ended.filter_map(|one| one.reply.as_ref().err()).map(String::as_str).collect();
+    let failed: Vec<&str> = ended
+        .filter_map(|one| one.reply.as_ref().err())
+        .map(String::as_str)
+        .collect();
     if !failed.is_empty() {
         return run.fail(format!("moves sent around a deploy failed: {failed:?}"));
     }

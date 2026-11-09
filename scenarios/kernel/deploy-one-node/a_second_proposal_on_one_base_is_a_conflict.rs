@@ -20,11 +20,15 @@ fn refused(run: &mut Run<NoMore>, request: &ControlRequest, reason: &ControlRefu
     let rows = run.log(&control_of(APP))?.len();
     let answer = run.control(APP, request)?;
     if !matches!(&answer, ControlReply::Refused { reason: said } if said == reason) {
-        return run.fail(format!("{request:?} answered {answer:?}, and must be refused: {reason:?}"));
+        return run.fail(format!(
+            "{request:?} answered {answer:?}, and must be refused: {reason:?}"
+        ));
     }
     let now = run.log(&control_of(APP))?.len();
     if now != rows {
-        return run.fail(format!("{request:?} was refused and took the control log from {rows} rows to {now}"));
+        return run.fail(format!(
+            "{request:?} was refused and took the control log from {rows} rows to {now}"
+        ));
     }
     run.pointer_names(APP, &head)
 }

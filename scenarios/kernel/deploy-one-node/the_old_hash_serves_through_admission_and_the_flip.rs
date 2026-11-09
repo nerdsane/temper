@@ -85,7 +85,10 @@ fn script(run: &mut Run<NoMore>) -> Result<(), Failure> {
                 let read = read_outcome(&ended.actor, CallEnded::Replied(reply));
                 let found = matches!(read, ReadOutcome::Found { .. });
                 if !moved && !found {
-                    failed.push(format!("a call on {} across the flip was answered {reply:?}", ended.actor));
+                    failed.push(format!(
+                        "a call on {} across the flip was answered {reply:?}",
+                        ended.actor
+                    ));
                 }
             }
         }

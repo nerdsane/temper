@@ -7,8 +7,8 @@
 //! its deploy committed, and nothing else; a move on either app commits under what its pointer names; and the app
 //! is not stuck, since a new proposal can go all the way (L2-194, L2-069).
 use super::deploying::{
-    APP, FIRST, NODE, NoMore, OTHER_APP, PAST_ANY_LEASE_MS, Run, SECOND, THIRD, a_person, control_body, control_of,
-    ended, move_body, on_one_node, order, other_order, verdict,
+    APP, FIRST, NODE, NoMore, PAST_ANY_LEASE_MS, Run, SECOND, THIRD, a_person, control_body, control_of, ended,
+    move_body, on_one_node, order, other_order, verdict,
 };
 use crate::Ending;
 use crate::workload::folded;
@@ -40,11 +40,8 @@ fn reply_of(run: &Run<NoMore>, since: usize) -> Option<ControlReply> {
 fn step(run: &mut Run<NoMore>, request: &ControlRequest, crash_at: usize) -> Result<Option<ControlReply>, Failure> {
     let since = run.checks.tally.ended.len();
     run.send(&control_of(APP), &control_body(request))?;
-    run.sim.drive(
-        &mut run.checks,
-        |_| true,
-        |world| world.transition() >= crash_at,
-    )?;
+    run.sim
+        .drive(&mut run.checks, |_| true, |world| world.transition() >= crash_at)?;
     Ok(reply_of(run, since))
 }
 
@@ -57,7 +54,10 @@ fn flow(run: &mut Run<NoMore>, crash_at: usize) -> Result<Got, Failure> {
         principal: a_person(),
         key: "crashed".to_owned(),
     };
-    run.send(&other_order("beside"), &move_body("Touch", &other_order("beside"), "beside-1"))?;
+    run.send(
+        &other_order("beside"),
+        &move_body("Touch", &other_order("beside"), "beside-1"),
+    )?;
     let Some(ControlReply::Proposed { position }) = step(run, &propose, crash_at)? else {
         return Ok(got);
     };
@@ -66,7 +66,10 @@ fn flow(run: &mut Run<NoMore>, crash_at: usize) -> Result<Got, Failure> {
         proposal: position,
         verdict: verdict(SECOND, true),
     };
-    run.send(&other_order("beside"), &move_body("Touch", &other_order("beside"), "beside-2"))?;
+    run.send(
+        &other_order("beside"),
+        &move_body("Touch", &other_order("beside"), "beside-2"),
+    )?;
     got.end_sent = true;
     let Some(ControlReply::Admission { .. }) = step(run, &end, crash_at)? else {
         return Ok(got);
@@ -98,7 +101,11 @@ fn dies_at(run: &mut Run<NoMore>, after: usize) -> Result<bool, Failure> {
     let moves = pointer_moves(&run.log(&control_of(APP))?);
     match (head.as_str(), moves.len()) {
         (FIRST, 0) | (SECOND, 1) => {}
-        _ => return run.fail(format!("after a crash the pointer names {head}, with these moves: {moves:?}")),
+        _ => {
+            return run.fail(format!(
+                "after a crash the pointer names {head}, with these moves: {moves:?}"
+            ));
+        }
     }
     run.runs_under(&order("kept"), &head)?;
     run.runs_under(&other_order("beside"), FIRST)?;
@@ -161,5 +168,8 @@ pub fn run(seed: u64) -> Ending {
             Err(failure) => return ended(&one, Some(failure)),
         }
     }
-    Ending::failed(folded(&traces), format!("the flow still had not ended after {MOST_RUNS} runs"))
+    Ending::failed(
+        folded(&traces),
+        format!("the flow still had not ended after {MOST_RUNS} runs"),
+    )
 }
