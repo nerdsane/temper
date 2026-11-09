@@ -363,7 +363,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** 16987a98.
 - **Wrong:** a machine with no door refuses every move, and `AuthorizedRead::mint` with no door let every field through to any caller. So a node whose machine lost its door, as finding 49's did, would have moved nothing and read everything. No scenario read through it, and nothing reached it on the paths that run today.
 - **Where:** our code.
-- **Fixed:** aaf74011f, on policy first: no door to ask ends a read as an engine error, as it ends a move. Policy first's `read_of_nothing` already said nothing to a caller where no door can be asked; this is the read of a record that is there.
+- **Fixed:** d5ca7360a, on policy first: no door to ask ends a read as an engine error, as it ends a move. Policy first's `read_of_nothing` already said nothing to a caller where no door can be asked; this is the read of a record that is there.
 
 ## 56. A create-app's first answer and its repeat differed
 
