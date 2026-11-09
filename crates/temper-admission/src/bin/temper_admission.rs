@@ -111,7 +111,8 @@ fn run(args: &[String]) -> Result<bool, WillNotRun> {
     let seeds = SeedTools {
         seeds: path_of("seeds"),
     };
-    let judges = (&mut module_tools as &mut dyn ModuleTools, reviewer, Some(&seeds));
+    let modules: &mut dyn ModuleTools = &mut module_tools;
+    let judges = (modules, reviewer, Some(&seeds));
     let record = verdict_under_the_stand_in(&bundle, (pinned, &solvers), judges);
     let path = journal(inputs.store, &record).map_err(WillNotRun::Store)?;
     match &record.refused_at {
