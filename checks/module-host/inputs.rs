@@ -15,8 +15,8 @@ use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::{App, BundleLimit};
 use temper_ir::limits::{
-    Bytes, Count, MODULE_CALLS_CEILING, MODULE_INPUT_CEILING, MODULE_INSTRUCTIONS_CEILING, MODULE_MEMORY_CEILING,
-    POLICY_WORK,
+    Bytes, Count, MODULE_CALL_INPUT_CEILING, MODULE_CALL_INSTRUCTIONS_CEILING, MODULE_CALL_MEMORY_CEILING,
+    MODULE_RUN_CALLS_CEILING, POLICY_WORK,
 };
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Name, OpaqueId, Type, Value};
@@ -399,7 +399,7 @@ fn text_of(bytes: u64) -> Value {
 
 /// Encoded inputs past the limit stop the call, and the refusal names the input that went past it. Inputs under it go.
 fn past_the_size_limit_does_not_start(broken: &mut Vec<String>) {
-    let Bytes(ceiling) = MODULE_INPUT_CEILING.value();
+    let Bytes(ceiling) = MODULE_CALL_INPUT_CEILING.value();
     let two = contract(Type::Record([(name(NOTE), Type::Text), (name(WHO), Type::Text)].into()));
     let half = ceiling / 2;
     let given: BTreeMap<Name, Given<'_>> = [
@@ -460,9 +460,9 @@ fn one_input_goes_by_the_modules_name(broken: &mut Vec<String>) {
 fn a_bundle_never_goes_past_a_ceiling(broken: &mut Vec<String>) {
     let module = name(THE_MODULE);
     let ceilings = CallLimits {
-        memory: MODULE_MEMORY_CEILING.value(),
-        instructions: MODULE_INSTRUCTIONS_CEILING.value(),
-        calls: MODULE_CALLS_CEILING.value(),
+        memory: MODULE_CALL_MEMORY_CEILING.value(),
+        instructions: MODULE_CALL_INSTRUCTIONS_CEILING.value(),
+        calls: MODULE_RUN_CALLS_CEILING.value(),
     };
     let with = |limits: Vec<BundleLimit>| {
         let mut app = app();

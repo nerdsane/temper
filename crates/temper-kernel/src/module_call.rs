@@ -11,8 +11,8 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::BundleLimit;
 use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{
-    Bytes, Count, DepthLeft, MODULE_CALLS_CEILING, MODULE_INPUT_CEILING, MODULE_INSTRUCTIONS_CEILING,
-    MODULE_MEMORY_CEILING, RECURSION,
+    Bytes, Count, DepthLeft, MODULE_CALL_INPUT_CEILING, MODULE_CALL_INSTRUCTIONS_CEILING, MODULE_CALL_MEMORY_CEILING,
+    MODULE_RUN_CALLS_CEILING, RECURSION,
 };
 use temper_ir::values::{Name, Type, Value};
 
@@ -33,9 +33,9 @@ impl CallLimits {
     /// What this app's bundle gives this module, under the ceilings.
     pub fn for_module(app: &App, module: &Name) -> Self {
         let mut limits = Self {
-            memory: MODULE_MEMORY_CEILING.value(),
-            instructions: MODULE_INSTRUCTIONS_CEILING.value(),
-            calls: MODULE_CALLS_CEILING.value(),
+            memory: MODULE_CALL_MEMORY_CEILING.value(),
+            instructions: MODULE_CALL_INSTRUCTIONS_CEILING.value(),
+            calls: MODULE_RUN_CALLS_CEILING.value(),
         };
         for limit in &app.limits {
             match limit {
@@ -115,7 +115,7 @@ impl DeclaredInputs {
             let value = one_input(given.get(input), expected).map_err(|why| refused(input, why))?;
             write_value(&value, &mut encoded).map_err(|_| refused(input, InputRefusedFor::NotItsType))?;
             let size = u64::try_from(encoded.len()).unwrap_or(u64::MAX);
-            MODULE_INPUT_CEILING
+            MODULE_CALL_INPUT_CEILING
                 .within(Bytes(size))
                 .map_err(|reached| refused(input, InputRefusedFor::OverInputLimit(reached)))?;
             Ok(value)
@@ -148,7 +148,8 @@ fn one_input(given: Option<&Given<'_>>, expected: &Type) -> Result<Value, InputR
             ReadOutcome::Failed { .. } => return Err(InputRefusedFor::ReadRefused),
         },
         Given::Response(bytes) => {
-            let json = json_from_text(bytes, DepthLeft::of(RECURSION)).map_err(|_| InputRefusedFor::ResponseDidNotDecode)?;
+            let json =
+                json_from_text(bytes, DepthLeft::of(RECURSION)).map_err(|_| InputRefusedFor::ResponseDidNotDecode)?;
             from_json(&json, expected, DepthLeft::of(RECURSION)).map_err(|_| InputRefusedFor::ResponseDidNotDecode)?
         }
     };
