@@ -218,7 +218,8 @@ if [ -z "$named_by_c12" ]; then
 fi
 trusted_base="$(sed -n 's/^trusted base: //p' "$output")"
 while IFS= read -r part; do
-    if ! printf '%s\n' "$trusted_base" | grep -qF -- "$part"; then
+    # No pipe here: under pipefail, grep -q leaving at the first match kills a printf still writing, as a failure.
+    if ! grep -qF -- "$part" <<<"$trusted_base"; then
         echo "small-checker: a verdict's trusted base does not name $part, which C-12 lists" >&2
         exit 1
     fi
