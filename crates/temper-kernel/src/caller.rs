@@ -21,7 +21,6 @@
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt;
 
 use temper_ir::encoding::Canonical;
 use temper_ir::kinds::policy::{Decision, Policy, What, Who};
@@ -31,7 +30,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Value};
 
 use crate::commit::{MoveRequest, PlatformPosition, platform_principal};
 use crate::keys::hex_of;
-use crate::log::put_text;
+use crate::log::{put_bytes, put_text};
 use crate::platform::{
     CLUSTER_LOG, IssuerAudience, PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, a_position, app_in,
     field, field_in, is_set, tenant_in,
@@ -96,8 +95,8 @@ pub struct VerifiedCaller {
     identity: Option<PersonBehind>,
 }
 
-/// What an identity record is made from, which leaves this file only sealed.
-#[derive(Clone, PartialEq, Eq)]
+/// What an identity record is made from, whose subject leaves this file only sealed.
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct PersonBehind {
     tenant: TenantId,
     log: String,
@@ -105,15 +104,7 @@ struct PersonBehind {
     first: OpaqueId,
     generation: u64,
     issuer: String,
-    subject: String,
-}
-
-impl fmt::Debug for PersonBehind {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.debug_struct("PersonBehind")
-            .field("id", &self.id)
-            .finish_non_exhaustive()
-    }
+    subject: Vec<u8>,
 }
 
 /// Why a request's caller is refused.
@@ -197,7 +188,7 @@ impl TenantsNamed {
     }
 
     fn headers_disagree(&self) -> bool {
-        self.headers.windows(2).any(|pair| pair.first() != pair.last())
+        self.headers.iter().any(|header| Some(header) != self.headers.first())
     }
 
     /// Whether anything here names another tenant than the one this caller acts in. The platform acts in none,
@@ -585,7 +576,7 @@ impl CallerDoor {
         let mut framed = Vec::new();
         put_text(PERSON_DIGEST, &mut framed);
         put_text(&presented.issuer, &mut framed);
-        put_text(&presented.subject, &mut framed);
+        put_bytes(&presented.subject, &mut framed);
         generation.encode(&mut framed);
         OpaqueId::new(keyed_digest(&self.identity_key_of(tenant), &framed).hex())
     }
@@ -626,7 +617,7 @@ impl CallerDoor {
             &self.user_key_of(person.tenant, &person.id),
             nonce,
             person.id.as_str().as_bytes(),
-            person.subject.as_bytes(),
+            &person.subject,
         );
         let mut held = nonce.0.to_vec();
         held.extend(sealed);
