@@ -78,9 +78,11 @@ umask 022
 # ---- a node is a process; a life is one start of it ----
 start_node() { # <tag> <port> <data> [more args]
     local tag=$1 port=$2 data=$3; shift 3
+    [ -s "$keys/node.pem" ] || "$root/tools/first-run/node-keys.sh" "$keys"
     "$built/temper-serve" --listen ":$port" --bucket-endpoint "$endpoint" --bucket "$bucket" \
         --bucket-keys "$base/secrets/keys" --node 1 --data "$data" --root-key "$keys/root" \
-        --platform-issuer "$keys/operator-issuer" --stores "$base/stores" "$@" >>"$base/out/node-$tag.log" 2>&1 &
+        --platform-issuer "$keys/operator-issuer" --messaging :0 --node-authority "$keys/node-authority.pem" --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" \
+        --stores "$base/stores" "$@" >>"$base/out/node-$tag.log" 2>&1 &
     last_pid=$!
     echo "$last_pid" >>"$base/pids"
     echo "\$ temper-serve --listen :$port --node 1 --data ${data#$base/} --stores stores ${*:+--app <the jars app>}   # life $tag, pid $last_pid"

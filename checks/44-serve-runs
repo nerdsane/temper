@@ -72,12 +72,19 @@ grep -q '"says":"amended by a later life"' "$work/printed" || wrong "a later lif
 # A role's first move, given by the owner, goes through the node's door (DST finding 70).
 grep -A1 -F "Note('fifth')/App.write  # as cara" "$work/printed" | grep -q '^200 ' ||
     wrong "a person given a role was refused that role's first move"
-# A caller with no permit hears one answer, whatever the record has come to (Sesh, decision 99): the same bytes but the
-# id it sent, which its refusal names back to it, in how to ask and in the words.
+# A caller with no permit hears one answer, whatever the record has come to. Sesh, decision 99: "policy decides first,
+# so a refused caller hears only what the policy says." A refusal names back the id its caller sent in two places, the
+# body of how to ask and the end of its words, and only those two are blanked: every other byte is compared, and an id
+# anywhere else in a refusal is wrong by itself.
+ids='first|second|third|fourth|fifth|sixth|never-written'
 answers_to() {
     grep -A1 -F "$1" "$work/printed" | grep -E '^[0-9]{3} ' |
-        sed -E "s/\b(first|second|third|fourth|never-written)\b/ID/g" | sort -u
+        sed -E "s/\"body\":\{(\"(action|read)\":\"[a-z_]+\"),\"record\":\"($ids)\"\}/\"body\":{\1,\"record\":\"ID\"}/; s/ on ($ids)\.\"/ on ID.\"/" |
+        sort -u
 }
+for of in "/App.write  # as agent" "/App.close  # as cara"; do
+    answers_to "$of" | grep '^403 ' | grep -qE "\b($ids)\b" && wrong "with no permit, $of heard its record's id where no refusal names it: $(answers_to "$of" | grep '^403 ')"
+done
 for of in "/App.write  # as agent" "/App.close  # as cara"; do
     [ "$(answers_to "$of" | grep -c '^403 ')" = 1 ] || wrong "with no permit, $of heard more than one refusal: $(answers_to "$of")"
 done
