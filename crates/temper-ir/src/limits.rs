@@ -9,7 +9,8 @@
 //! is none of these. An invented limit is removed, never turned into a setting.
 //!
 //! A number SPEC calls stated is added here, with its reason, by the unit that builds its promise. A
-//! relation SPEC states between two of them is a `const _: () = assert!(...)` here, so it fails the build.
+//! relation SPEC states between two of them is a `const _: [(); 1]` here, an array of one only if it holds, so it fails
+//! the build and reaches no panic.
 
 use crate::errors::LimitReached;
 
@@ -497,8 +498,16 @@ pub const MESSAGE_RESEND_BOUND: Limit<Milliseconds> = Limit::new(
     Milliseconds(604_800_000),
     Reason::Spec("S-WORK-05: a week outlasts an outage of its receiver, and ends well inside the 30-day dedup window"),
 );
-const _: () = assert!(MESSAGE_RESEND_BOUND.value().0 > 2 * ALLOWED_CLOCK_SKEW.value().0);
-const _: () = assert!(MESSAGE_RESEND_BOUND.value().0 + 2 * ALLOWED_CLOCK_SKEW.value().0 < HISTORY_WINDOW.value().0);
+const _: [(); 1] = [(); if MESSAGE_RESEND_BOUND.value().0 > 2 * ALLOWED_CLOCK_SKEW.value().0 {
+    1
+} else {
+    0
+}];
+const _: [(); 1] = [(); if message_ends_unknown_after().0 < HISTORY_WINDOW.value().0 {
+    1
+} else {
+    0
+}];
 
 /// How long after its commit a pending message's sender journals unknown: past the bound and twice the skew, when no
 /// receiver can still decide a copy (S-WORK-05).
@@ -506,21 +515,14 @@ pub const fn message_ends_unknown_after() -> Milliseconds {
     Milliseconds(MESSAGE_RESEND_BOUND.value().0 + 2 * ALLOWED_CLOCK_SKEW.value().0)
 }
 
-/// The shortest wait between two copies of a message. A copy's answer takes a commit on each side, so a shorter wait
-/// mostly sends copies the first answer is about to end.
-pub const MESSAGE_RESEND_FIRST: Limit<Milliseconds> = Limit::new(
-    "shortest wait between two copies of a message",
-    Milliseconds(2_000),
+/// How long a sender waits for an answer before it sends a message again. A copy's answer takes a commit on each side,
+/// and a message's first copy is one the host keeps trying for 20 s, so a shorter wait mostly sends copies the first
+/// answer is about to end, and a week of a receiver's outage costs a send per wait.
+pub const MESSAGE_RESEND_WAIT: Limit<Milliseconds> = Limit::new(
+    "wait between two copies of a message",
+    Milliseconds(30_000),
     Reason::Resource("a commit on each side of a message, each with its bucket write and ownership check"),
 );
-
-/// The longest wait between two copies of a message: the wait grows with the youngest pending message's age up to this.
-pub const MESSAGE_RESEND_MOST: Limit<Milliseconds> = Limit::new(
-    "longest wait between two copies of a message",
-    Milliseconds(120_000),
-    Reason::Spec("S-WORK-09: a message whose receiver is mended ends soon after, as a timer's retry does"),
-);
-const _: () = assert!(MESSAGE_RESEND_FIRST.value().0 < MESSAGE_RESEND_MOST.value().0);
 
 /// How long a caller's idempotency key may be. A longer one is refused like a missing one (S-COMMIT-03).
 pub const IDEMPOTENCY_KEY: Limit<Bytes> = Limit::new(

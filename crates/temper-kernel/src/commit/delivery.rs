@@ -3,7 +3,7 @@
 //!
 //! What is pending is what folding the log gives, as the protocol has it (`out` in 3.2), so no row of its own holds it
 //! and a holder that restores a commit has that commit's work: a send a replaced holder's fence dropped included. The
-//! actor's one work timer wakes whoever holds it. A run of that timer does one thing: it ends one message past its
+//! actor's one wake timer wakes whoever holds it. A run of that timer does one thing: it ends one message past its
 //! bound, or it runs one intent, as one commit, or with neither to do it sends each receiver its next message and comes
 //! back later, so a message goes at least once. `may_go_next` says which go next, so a receiver gets its next message
 //! only once the earlier one's outcome is in this log. All of it reads the log in its own transaction and nothing of
@@ -26,24 +26,19 @@ use alloc::vec::Vec;
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::{Cause, Principal};
-use temper_ir::limits::{MESSAGE_RESEND_BOUND, MESSAGE_RESEND_FIRST, MESSAGE_RESEND_MOST, message_ends_unknown_after};
+use temper_ir::limits::{MESSAGE_RESEND_BOUND, MESSAGE_RESEND_WAIT, message_ends_unknown_after};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_step::Planned;
 use temper_step::explore::{FollowOn, PendingRow, may_go_next};
 
 use super::{
-    CommitCause, CommitKey, CommitRecord, LogSoFar, MessageEnded, MessageOutcome, MoveMachine, MoveReply, MoveRequest,
-    Origin, Stored, kernel_request, seam_ms, wake_for_work,
+    CommitCause, CommitKey, CommitRecord, KernelCause, LogSoFar, MessageEnded, MessageOutcome, MoveMachine, MoveReply,
+    MoveRequest, Origin, Stored, kernel_request, seam_ms, wake_for_work,
 };
 use crate::claims::{ClaimFact, given_up};
 use crate::dedup::{Settled, outcome_key};
 use crate::log::{Reader, put_bytes, put_text, read_value, write_value};
 use crate::{MachineError, Txn};
-
-/// The first byte of a copy of a message, as [`Copy::to_bytes`] writes it.
-pub(super) const COPY: u8 = b'd';
-/// The first byte of a receiver's answer, as [`Answer::to_bytes`] writes it.
-pub(super) const ANSWER: u8 = b'o';
 
 /// A time as the seam's milliseconds. A commit's time comes from the seam's clock, so it can say one.
 pub(super) fn ms_of(time: &Time) -> Result<u64, MachineError> {
@@ -148,7 +143,7 @@ struct Copy {
 
 impl Copy {
     fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
-        let mut out = alloc::vec![COPY];
+        let mut out = alloc::vec![b'd'];
         put_text(&self.from, &mut out);
         self.sent_at.encode(&mut out);
         self.step.encode(&mut out);
@@ -161,12 +156,12 @@ impl Copy {
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        if reader.byte()? != COPY {
+        let b'd' = reader.byte()? else {
             return Err(InputError::Malformed {
                 reading: "a copy of a message's kind",
             }
             .into());
-        }
+        };
         let from = reader.text()?;
         let sent_at = reader.number()?;
         let step = reader.number()?;
@@ -200,7 +195,7 @@ struct Answer {
 
 impl Answer {
     fn to_bytes(&self) -> Vec<u8> {
-        let mut out = alloc::vec![ANSWER];
+        let mut out = alloc::vec![b'o'];
         self.key.put(&mut out);
         self.outcome.put(&mut out);
         out
@@ -208,12 +203,12 @@ impl Answer {
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        if reader.byte()? != ANSWER {
+        let b'o' = reader.byte()? else {
             return Err(InputError::Malformed {
                 reading: "a message's answer's kind",
             }
             .into());
-        }
+        };
         let key = CommitKey::read(&mut reader)?;
         let outcome = MessageOutcome::read(&mut reader)?;
         reader.finished()?;
@@ -262,16 +257,19 @@ impl LogSoFar {
 
     /// The pending work as `may_go_next` reads it: in log order, each actor it goes to a lane of its own, and an intent
     /// a message from this actor to itself. A message that names no actor is in no lane, and waits to end unknown.
-    fn rows(&self, me: &str) -> Vec<PendingRow<&Pending>> {
-        let mut lanes = BTreeMap::from([(me, 0_u64)]);
+    fn rows(&self, me: Option<&str>) -> Vec<PendingRow<&Pending>> {
+        let mut lanes: BTreeMap<&str, u64> = me.map(|me| (me, 0)).into_iter().collect();
         let mut rows = Vec::new();
         for (place, one) in (0_u64..).zip(self.pending.values()) {
-            let to = if one.is_message() { one.receiver() } else { Some(me) };
-            let Some(to) = to else {
-                continue;
+            let lane = if one.is_message() {
+                let Some(to) = one.receiver() else {
+                    continue;
+                };
+                let next = u64::try_from(lanes.len()).unwrap_or(u64::MAX).saturating_add(1);
+                *lanes.entry(to).or_insert(next)
+            } else {
+                0
             };
-            let next = u64::try_from(lanes.len()).unwrap_or(u64::MAX);
-            let lane = *lanes.entry(to).or_insert(next);
             rows.push(PendingRow {
                 follow_on: FollowOn::Queued { from: 0, to: lane },
                 position: place,
@@ -283,38 +281,30 @@ impl LogSoFar {
         rows
     }
 
-    /// When a run that sent what it could comes back: after as long as the youngest message has waited, within the
-    /// limits, and no later than when the first of them ends. So a message nobody answers costs a send per wait.
+    /// When a run that sent what it could comes back: after the wait between two copies, and no later than when the
+    /// first of them ends. So a message nobody answers costs one send per wait.
     fn next_wake_ms(&self, now_ms: u64) -> Result<u64, MachineError> {
-        let mut youngest = 0_u64;
-        let mut first_end = u64::MAX;
+        let mut next = now_ms.saturating_add(MESSAGE_RESEND_WAIT.value().0);
         for one in self.pending.values() {
-            let at = ms_of(&one.at)?;
-            youngest = youngest.max(at);
-            first_end = first_end.min(at.saturating_add(message_ends_unknown_after().0));
+            next = next.min(ms_of(&one.at)?.saturating_add(message_ends_unknown_after().0));
         }
-        let wait = now_ms
-            .saturating_sub(youngest)
-            .clamp(MESSAGE_RESEND_FIRST.value().0, MESSAGE_RESEND_MOST.value().0);
-        Ok(now_ms.saturating_add(wait).min(first_end))
+        Ok(next)
     }
 }
 
-impl MoveMachine {
-    /// This actor's bare name. A machine in no actor's scope carries out no work.
-    fn named(&self) -> Result<String, MachineError> {
-        self.actor
-            .clone()
-            .ok_or_else(|| MachineError(String::from("a machine in no actor's scope has no one to send as")))
-    }
+/// This actor's bare name. An actor in no app has no one to send as.
+fn named(txn: &impl Txn) -> Result<String, MachineError> {
+    txn.bare_name()
+        .ok_or_else(|| MachineError(String::from("an actor in no app's scope has no one to send as")))
+}
 
-    /// One run of the work timer, as this file's head says.
+impl MoveMachine {
+    /// One run of the wake timer, as this file's head says.
     pub(super) fn run_work(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         if log.pending.is_empty() {
             return Ok(());
         }
-        let me = self.named()?;
         let now_ms = ms_of(&log.commit_time(txn.now()))?;
         let unknown_after = message_ends_unknown_after().0;
         let mut past_its_bound = None;
@@ -330,11 +320,13 @@ impl MoveMachine {
             return if left { wake_for_work(now_ms, txn) } else { Ok(()) };
         }
         let intent = {
-            let rows = log.rows(&me);
+            let name = txn.bare_name();
+            let rows = log.rows(name.as_deref());
             let allowed = may_go_next(&rows);
             let intent = allowed.iter().find(|row| !row.delivers.is_message());
             let intent = intent.map(|row| row.delivers.clone());
-            if intent.is_none() {
+            if intent.is_none() && !allowed.is_empty() {
+                let me = named(txn)?;
                 for row in &allowed {
                     if let Some((to, body)) = row.delivers.copy_from(&me, now_ms)? {
                         txn.send(&to, row.delivers.position, body);
@@ -357,7 +349,7 @@ impl MoveMachine {
             return Ok(());
         }
         let now_ms = ms_of(&log.commit_time(txn.now()))?;
-        wake_for_work(now_ms.saturating_add(MESSAGE_RESEND_MOST.value().0), txn)
+        wake_for_work(now_ms.saturating_add(MESSAGE_RESEND_WAIT.value().0), txn)
     }
 
     /// One intent, as a move of this actor under the key its commit stored. A refused one commits its cause and why.
@@ -383,7 +375,7 @@ impl MoveMachine {
     }
 
     /// How a message ended, in the one commit that journals it with its cause and takes the path its sender declared
-    /// for that end. With no such path it is a row that says so and writes nothing.
+    /// for that end. With no such path it is a bookkeeping commit about the move that sent it, and writes nothing.
     fn end_message(
         &mut self,
         log: LogSoFar,
@@ -420,10 +412,11 @@ impl MoveMachine {
             return Ok(());
         }
         let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
-        stored.caused_by = Some(message.position);
         stored.message_outcome = Some(outcome);
         let request = kernel_request(message.trace_context.clone())?;
-        let cause = CommitCause::Move(Cause::Message);
+        let cause = CommitCause::Kernel(KernelCause::Move {
+            position: message.position,
+        });
         Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
         Ok(())
     }
@@ -496,10 +489,10 @@ impl MoveMachine {
         let Some(message) = log.pending.remove(&place) else {
             return Ok(Vec::new());
         };
-        let me = self.named()?;
+        let me = named(txn)?;
         let now_ms = ms_of(&log.commit_time(txn.now()))?;
         let next = {
-            let rows = log.rows(&me);
+            let rows = log.rows(Some(&me));
             let allowed = may_go_next(&rows);
             let next = allowed
                 .iter()

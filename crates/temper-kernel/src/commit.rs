@@ -28,7 +28,7 @@
 //! A caller's write is answered from the dedup index the same fold gives, before anything reads the move, so a
 //! repeat of a committed write gets its first receipt (S-COMMIT-03, see [`dedup`](crate::dedup)).
 //!
-//! A commit that leaves an intent or a message also sets the actor's one work timer in its transaction, and
+//! A commit that leaves an intent or a message also sets the actor's one wake timer in its transaction, and
 //! whatever holds the actor then carries that work out from the log and from nothing else ([`delivery`]).
 //!
 //! A move that gives a value of a declared unique key commits only while holding its claim (S-COMMIT-04, see
@@ -69,7 +69,6 @@ use crate::log::{
 use crate::outcome::{ReadReply, ReadRequest};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::read_models::store_rows_of;
-use crate::scope::RunningScope;
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 use delivery::Pending;
 
@@ -1493,9 +1492,6 @@ pub struct MoveMachine {
     table: TransitionTable,
     serving: Serving,
     watch: Option<Box<dyn MoveWatch>>,
-    /// This actor's bare name, which the host's name for it says as it starts, and what a message's answer comes back
-    /// to. A machine in no actor's scope sends nothing.
-    actor: Option<String>,
 }
 
 impl MoveMachine {
@@ -1504,7 +1500,6 @@ impl MoveMachine {
             table,
             serving,
             watch: None,
-            actor: None,
         }
     }
 }
@@ -1524,12 +1519,12 @@ struct Origin<'a> {
 
 /// The seam's one timer behind an actor's pending work (S-WORK-01), which no timer of the IR can share, since a
 /// declared name has no `.` in it.
-const WORK_TIMER: &str = ".work";
+const WAKE_TIMER: &str = ".work";
 
 /// Wakes this actor at this time for the work its log holds pending. A commit that leaves work calls this in the
 /// transaction of that commit, so that work never waits on anything but the log and this timer.
 fn wake_for_work(deadline_ms: u64, txn: &mut impl Txn) -> Result<(), MachineError> {
-    txn.set_timer(WORK_TIMER, deadline_ms, &[], fire_retries())
+    txn.set_timer(WAKE_TIMER, deadline_ms, &[], fire_retries())
 }
 
 /// Which app a machine serves: its table and what it runs under. That is all it can say, so whoever writes one
@@ -1717,11 +1712,10 @@ impl MoveMachine {
         )
     }
 
-    /// What reaches this actor by a name that is not its own could not have been meant for it: a caller's routing
-    /// never sends it, and the seam's messages name their actor. It runs nothing, and its caller hears that. A machine
-    /// that was told no scope has no name to compare.
-    fn is_for_me(&self, named: &str, what: &str) -> Result<(), MachineError> {
-        match &self.actor {
+    /// What names another actor could not have been meant for this one: a caller's routing never sends it here. It
+    /// runs nothing, and its caller hears that. A transaction with no host behind it has no name to compare.
+    fn is_for_me(named: &str, what: &str, txn: &impl Txn) -> Result<(), MachineError> {
+        match txn.bare_name() {
             Some(me) if me != named => Err(MachineError(format!("{what} for {named} reached {me}"))),
             Some(_) | None => Ok(()),
         }
@@ -1946,7 +1940,7 @@ impl MoveMachine {
     /// `GrantClaim`: a holder actor decides a claim on a slot. One that takes its slot commits, and sets the
     /// wake-up that puts it to its claiming actor if it waits.
     fn decide_claim(&self, asked: &ClaimRequest, txn: &mut impl Txn) -> Result<ClaimAnswer, MachineError> {
-        self.is_for_me(&asked.holder, "a claim")?;
+        Self::is_for_me(&asked.holder, "a claim", txn)?;
         let log = LogSoFar::read(self.table.app(), txn)?;
         match log.claims.decide(asked) {
             ClaimDecision::Answer(answer) => Ok(answer),
@@ -2090,19 +2084,11 @@ fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
 }
 
 impl ActorMachine for MoveMachine {
-    /// The bare name a message's answer comes back to. A platform log's name is in no app, so it names no actor.
-    fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
-        if let RunningScope::Actor(actor) = running? {
-            self.actor = Some(String::from(actor.scope().actor().as_str()));
-        }
-        Ok(())
-    }
-
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
             Some(b'r') => self.run_read(&ReadRequest::from_bytes(request)?, txn),
-            Some(&delivery::COPY) => self.receive(request, txn),
-            Some(&delivery::ANSWER) => self.hear(request, txn),
+            Some(b'd') => self.receive(request, txn),
+            Some(b'o') => self.hear(request, txn),
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 Ok(reply.to_bytes(None))
@@ -2110,7 +2096,7 @@ impl ActorMachine for MoveMachine {
             Some(b'h') => Ok(self.decide_claim(&ClaimRequest::from_bytes(request)?, txn)?.to_bytes()),
             Some(b'g') => {
                 let asked = GrantedMove::from_bytes(request)?;
-                self.is_for_me(self.actor_of_move(&asked.request).as_str(), "a granted move")?;
+                Self::is_for_me(self.actor_of_move(&asked.request).as_str(), "a granted move", txn)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
                 let (reply, decided_on) =
                     self.run_write(log.next_position, log, &asked.request, (None, &asked.grants), txn)?;
@@ -2148,7 +2134,7 @@ impl ActorMachine for MoveMachine {
         if let Some(wake) = ClaimWake::from_payload(&timer.payload)? {
             return self.wake_for_claim(&wake, txn);
         }
-        if timer.name == WORK_TIMER {
+        if timer.name == WAKE_TIMER {
             return self.run_work(txn);
         }
         let request = MoveRequest::from_bytes(&timer.payload)?;
@@ -2182,7 +2168,7 @@ impl ActorMachine for MoveMachine {
             self.wake_for_claim(&wake, txn)?;
             return Ok(true);
         }
-        if timer.name == WORK_TIMER {
+        if timer.name == WAKE_TIMER {
             self.work_gave_up(txn)?;
             return Ok(true);
         }

@@ -46,6 +46,11 @@ pub trait Txn {
     fn now(&self) -> u64;
     /// The epoch this holder holds the actor under.
     fn epoch(&self) -> u64;
+    /// This actor's bare name, which another actor's `send` reaches it by, from the handle this transaction holds. An
+    /// actor in no app's scope has none, and neither has a transaction with no host behind it.
+    fn bare_name(&self) -> Option<String> {
+        None
+    }
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError>;
     fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError>;
     fn delete(&mut self, key: &[u8]) -> Result<(), MachineError>;
