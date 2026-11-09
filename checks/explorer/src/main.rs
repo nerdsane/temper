@@ -59,6 +59,10 @@ fn main() -> ExitCode {
             .and_then(|threads| bar::run(shape, rule, tool, threads)),
         ["bar-cfg", shape, rule] => bar::run(shape, rule, "cfg", 1),
         ["bar-phases", shape, rule, how] => bar::phases(shape, rule, how == "renaming"),
+        ["bar-app", path, most] => most
+            .parse()
+            .map_err(|_| "a number of moves".to_string())
+            .and_then(|most| bar::app_rules(path, most)),
         ["proof-bar", solvers, scratch, out, ref paths @ ..] => proof_bar::run(solvers, scratch, out, paths),
         _ => Err(
             "usage: explorer-check <search|follow-ons|instructions|lean-agreement> <scratch> | \

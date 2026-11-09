@@ -456,3 +456,150 @@ pub fn phases(shape: &str, rule: &str, renaming: bool) -> Result<(), String> {
         other => Err(format!("no shape {other}")),
     }
 }
+
+// ---- real rules across records, on what apps hold ----
+
+use std::path::Path;
+
+use temper_admission::explore_app::{AppMove, AppOnTheStep, AppState, Pick};
+use temper_check::explorer::bounds::instance_for;
+use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader_checks::Ceilings;
+use temper_ir::kinds::rule::RuleForm;
+use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
+
+#[derive(Clone, Copy)]
+struct Whole(&'static AppOnTheStep);
+
+impl ExploreStep for Whole {
+    type State = AppState;
+    type Move = AppMove;
+    type Value = Pick;
+
+    fn facts(&self) -> AppFacts<Pick> {
+        self.0.facts()
+    }
+    fn start(&self, instance: &Instance<Pick>) -> Vec<AppState> {
+        self.0.start(instance)
+    }
+    fn app_moves(&self, instance: &Instance<Pick>, state: &AppState, moves: &mut Vec<AppMove>) {
+        self.0.app_moves(instance, state, moves);
+    }
+    fn pending(&self, instance: &Instance<Pick>, state: &AppState, rows: &mut Vec<PendingRow<AppMove>>) {
+        self.0.pending(instance, state, rows);
+    }
+    fn step(&self, state: &AppState, one_move: &AppMove, taken: &mut Taken) -> Option<AppState> {
+        self.0.step(state, one_move, taken)
+    }
+    fn action_of(&self, one_move: &AppMove) -> usize {
+        self.0.action_of(one_move)
+    }
+    fn rule_at(&self, rule: usize, state: &AppState) -> RuleAt {
+        self.0.rule_at(rule, state)
+    }
+    fn encode(&self, state: &AppState, renaming: &Renaming, bytes: &mut Vec<u8>) {
+        self.0.encode(state, renaming, bytes);
+    }
+    fn decode(&self, bytes: &[u8]) -> Option<AppState> {
+        self.0.decode(bytes)
+    }
+    fn rename_move(&self, one_move: &AppMove, renaming: &Renaming) -> AppMove {
+        self.0.rename_move(one_move, renaming)
+    }
+}
+
+/// How one rule's search ended, as a word with no text of the app's.
+fn ending_word(ending: &Ending<AppMove>) -> &'static str {
+    match ending {
+        Ending::Broken(_) => "false",
+        Ending::NeverAnswered(_) => "never_answered",
+        Ending::SendRefused(_) => "send_refused",
+        Ending::Exhausted => "exhausted",
+        Ending::HitDepthBound => "depth_bound",
+        Ending::RanOutOfBudget(_) => "ran_out",
+        Ending::AssignmentsPastBudget { .. } => "assignments_past",
+        Ending::CheckerDefect(_) => "defect",
+    }
+}
+
+/// `explorer-check bar-app <app> <most moves tried>`: every rule across records of one app, with what the explorer says
+/// with the renaming shortcut and without it, and what Stateright says driving the same step. It prints numbers and no
+/// text of the app's, so it can run on a private app.
+pub fn app_rules(path: &str, most: u64) -> Result<(), String> {
+    let at = Path::new(path);
+    let text = std::fs::read_to_string(at).map_err(|e| format!("{path}: {e}"))?;
+    let text = generate_marked_part(&text).unwrap_or(text);
+    let files = [BundleFile {
+        path: at.display().to_string(),
+        text,
+    }];
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    let app_id = at.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+    let Ok(admitted) = load(&files, &ceilings) else {
+        println!("{{\"app\":\"{app_id}\",\"load_refused\":true}}");
+        return Ok(());
+    };
+    let cross: Vec<(usize, bool)> = admitted
+        .ir
+        .rules
+        .iter()
+        .enumerate()
+        .map(|(place, rule)| (place, matches!(rule.form, RuleForm::CrossRecord { .. })))
+        .collect();
+    let step: &'static AppOnTheStep = Box::leak(Box::new(AppOnTheStep::new(admitted.ir.clone())));
+    let whole = Whole(step);
+    let facts = whole.facts();
+    let limits = SearchLimits {
+        max_states: Count(most),
+        ..wide_limits()
+    };
+    for (place, is_cross) in cross {
+        let Some(rule) = facts.rules.get(place) else { continue };
+        if rule.kind != temper_step::explore::RuleKind::Safety {
+            continue;
+        }
+        let instance = instance_for(&facts, rule);
+        let plain = search(&whole, &instance, Some(place), Shortcut::None, &limits).report;
+        let renamed = search(&whole, &instance, Some(place), Shortcut::Renaming, &limits).report;
+        let bad_of = |ending: &Ending<AppMove>| match ending {
+            Ending::Broken(run) => Some(run.moves.len()),
+            _ => None,
+        };
+        let (mut their_states, mut their_bad, mut compared) = (0, None, false);
+        // Stateright has no budget of a kind to stop it, so it runs only where the explorer finished, and on one thread.
+        if matches!(plain.ending, Ending::Exhausted | Ending::Broken(_)) {
+            let driver = Driver {
+                fixture: whole,
+                instance: instance.clone(),
+                rule: Some(place),
+                branches: facts.branches.len(),
+            };
+            let checker = driver.checker().threads(1).finish_when(HasDiscoveries::All).spawn_bfs().join();
+            their_states = checker.unique_state_count() as u64;
+            their_bad = checker.discovery("the rule").map(|path| path.into_actions().len());
+            compared = true;
+        }
+        let same_states = !compared || !matches!(plain.ending, Ending::Exhausted) || their_states == plain.states;
+        let same_answer = !compared || their_bad == bad_of(&plain.ending);
+        let renaming_agrees = !matches!(plain.ending, Ending::Exhausted | Ending::Broken(_))
+            || !matches!(renamed.ending, Ending::Exhausted | Ending::Broken(_))
+            || bad_of(&plain.ending) == bad_of(&renamed.ending);
+        println!(
+            "{{\"app\":\"{app_id}\",\"rule\":{place},\"cross\":{is_cross},\"types\":{},\"slots\":{},\"plain\":\"{}\",\"renamed\":\"{}\",\
+             \"plain_states\":{},\"renamed_states\":{},\"plain_tried\":{},\"bad\":{},\"compared\":{compared},\"their_states\":{their_states},\
+             \"their_bad\":{},\"same_states\":{same_states},\"same_answer\":{same_answer},\"renaming_agrees\":{renaming_agrees}}}",
+            rule.mentions.len(),
+            instance.slot_count(),
+            ending_word(&plain.ending),
+            ending_word(&renamed.ending),
+            plain.states,
+            renamed.states,
+            plain.tried,
+            bad_of(&plain.ending).map_or("null".to_string(), |bad| bad.to_string()),
+            their_bad.map_or("null".to_string(), |bad| bad.to_string()),
+        );
+    }
+    Ok(())
+}
