@@ -82,17 +82,7 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, String> {
 /// told nothing but the bundle, and a run that ends any way but passing or failing a seed is one that could not run.
 pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools) -> Result<Vec<String>, String> {
     let calls_out = |follow_on: &FollowOn| matches!(follow_on, FollowOn::OutsideCall { .. });
-    if let Some(action) = app
-        .actions
-        .iter()
-        .find(|action| action.follow_ons.iter().any(calls_out))
-    {
-        return Err(format!(
-            "the seed checks can't run it: action {} makes an outside call, and the seed set does not yet give its runs an \
-             outside world, so no seed could show that call failing, timing out or coming back unknown",
-            action.name.as_str()
-        ));
-    }
+    let any_call = app.actions.iter().any(|action| action.follow_ons.iter().any(calls_out));
     let Ok(text) = core::str::from_utf8(bundle) else {
         return Err("the bundle is not text, so no seed could run it".to_string());
     };
@@ -111,7 +101,7 @@ pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools) -> Result<Vec<Strin
         ));
     }
     let answer = SeedAnswer::read(&finished.output).map_err(|why| format!("the seed program gave no answer: {why}"))?;
-    if let Some(why) = answer.refusal(&bundle_hash(bundle)) {
+    if let Some(why) = answer.refusal(&bundle_hash(bundle), any_call) {
         return Err(why);
     }
     if finished.code != Some(0) {

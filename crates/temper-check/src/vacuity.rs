@@ -394,6 +394,11 @@ pub const FAULTS_TO_REACH: [(&str, &str); 4] = [
     ("a message arriving twice", "MessageDuplicated"),
 ];
 
+/// The fault the seed set must also reach when the app makes an outside call, as the seed program counts it: a step of
+/// such a call failing by the outside world's seed, so that the call fails, times out or comes back unknown.
+pub const FAULTS_TO_REACH_CALLING_OUT: [(&str, &str); 1] =
+    [("an outside call failing, timing out or coming back unknown", "OutsideStepFailed")];
+
 /// The faults SPEC lists that no seed's run draws yet, which every verdict's basis names as not run, so it claims no
 /// more than the seeds checked.
 pub const FAULTS_NOT_RUN: [&str; 1] =
@@ -504,8 +509,9 @@ impl SeedAnswer {
     }
 
     /// Why this answer refuses the bundle with this hash, or `None` if it admits it: it must be of this bundle and of
-    /// every seed of the set, in order, with each passing, and its runs must have reached each kind of fault listed.
-    pub fn refusal(&self, bundle: &str) -> Option<String> {
+    /// every seed of the set, in order, with each passing, and its runs must have reached each kind of fault listed, and
+    /// for an app that makes an outside call, an outside call failing too.
+    pub fn refusal(&self, bundle: &str, calls_out: bool) -> Option<String> {
         if self.bundle != bundle {
             return Some(format!(
                 "the seed program answered of bundle {}, not this one",
@@ -525,11 +531,12 @@ impl SeedAnswer {
                 run.seed, run.trace, run.seed
             ));
         }
-        for (fault, kind) in FAULTS_TO_REACH {
+        let calling_out = FAULTS_TO_REACH_CALLING_OUT.iter().filter(|_| calls_out);
+        for (fault, kind) in FAULTS_TO_REACH.iter().chain(calling_out) {
             let reached = self
                 .landed
                 .iter()
-                .any(|(name, times)| name.as_str() == kind && *times > 0);
+                .any(|(name, times)| name.as_str() == *kind && *times > 0);
             if !reached {
                 return Some(format!(
                     "the seed set's runs reached no {kind}, {fault}, so they say nothing of that fault"

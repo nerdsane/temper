@@ -24,7 +24,8 @@ use temper_check::gate::{bundle_hash, load_bytes};
 use temper_check::vacuity::{SEED_SET, SeedAnswer};
 use temper_io::{ExitCode, arguments, read_text, say};
 use temper_ir::built_from;
-use temper_sim::admission_seeds::{CLIENTS, every_move_permitted, held, landed_over, run_seed};
+use temper_ir::kinds::action::FollowOn;
+use temper_sim::admission_seeds::{CLIENTS, every_move_permitted, held, landed_over, outside_of, run_seed};
 use temper_sim::clients::Clients;
 
 use table_workload::{Seen, TableAsks};
@@ -61,15 +62,21 @@ fn main() -> ExitCode {
         ..SeedAnswer::default()
     };
     let mut landed = Vec::new();
+    let mut outside_faults = 0_u64;
     for seed in seeds {
         let seen = Seen::default();
         let asks = TableAsks::over(app.clone(), seen.clone());
         let mut run = Clients::new(CLIENTS, asks, Watching::over(app.clone(), seen));
-        let (ran, faults) = run_seed(seed, held(app.clone(), &hash), &mut run, |checks| checks.seen.commits);
+        let outside = outside_of(&app, seed);
+        let (ran, faults, failed_outside) =
+            run_seed(seed, held(app.clone(), &hash), outside, &mut run, |checks| checks.seen.commits);
         answer.runs.push(ran);
         landed.push(faults);
+        outside_faults = outside_faults.saturating_add(failed_outside);
     }
-    answer.landed = landed_over(&landed);
+    let calls_out = |follow_on: &FollowOn| matches!(follow_on, FollowOn::OutsideCall { .. });
+    let any_call = app.actions.iter().any(|action| action.follow_ons.iter().any(calls_out));
+    answer.landed = landed_over(&landed, any_call.then_some(outside_faults));
     for line in answer.lines() {
         say(&line);
     }
