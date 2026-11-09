@@ -19,6 +19,7 @@
 //!
 //! See `docs/execution.md`, and `docs/messaging.md` for the transport.
 pub mod net;
+pub mod node;
 pub mod spawn;
 
 use std::collections::BTreeMap;

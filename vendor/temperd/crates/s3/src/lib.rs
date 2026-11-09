@@ -2,11 +2,45 @@
 //!
 //! The client never retries. A retry of a conditional write that already landed
 //! comes back rejected, and the node would wrongly conclude that it lost a race.
-use aws_sdk_s3::config::{Builder, RequestChecksumCalculation, retry::RetryConfig};
+use aws_sdk_s3::config::{
+    Builder, Credentials, Region, RequestChecksumCalculation, retry::RetryConfig,
+};
 use aws_sdk_s3::primitives::ByteStream;
 use temperd_ownership::store::{Condition, Operation, Response};
 
-/// Supply the deployment's SDK configuration: region and credential provider.
+/// What a bucket's client is given, in plain words: a program with no business naming this SDK's own
+/// configuration can name this. It says nothing of how it prints, so its keys don't.
+#[derive(Clone)]
+pub struct PlainSettings {
+    pub region: String,
+    pub access_key: String,
+    pub secret_key: String,
+}
+
+impl std::fmt::Debug for PlainSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PlainSettings")
+            .field("region", &self.region)
+            .finish_non_exhaustive()
+    }
+}
+
+impl From<PlainSettings> for Builder {
+    fn from(settings: PlainSettings) -> Self {
+        let keys = Credentials::new(
+            settings.access_key,
+            settings.secret_key,
+            None,
+            None,
+            "plain-settings",
+        );
+        Self::new()
+            .region(Region::new(settings.region))
+            .credentials_provider(keys)
+    }
+}
+
+/// Supply the deployment's SDK configuration, or its [`PlainSettings`]: region and credentials.
 #[derive(Clone, Debug)]
 pub struct Bucket {
     client: aws_sdk_s3::Client,
@@ -14,8 +48,13 @@ pub struct Bucket {
 }
 
 impl Bucket {
-    pub fn new(config: Builder, bucket: impl Into<String>, endpoint: Option<&str>) -> Self {
+    pub fn new(
+        config: impl Into<Builder>,
+        bucket: impl Into<String>,
+        endpoint: Option<&str>,
+    ) -> Self {
         let mut config = config
+            .into()
             .behavior_version_latest()
             .force_path_style(true)
             .retry_config(RetryConfig::disabled())
