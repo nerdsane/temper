@@ -247,11 +247,6 @@ impl Timers {
         let loaded = self.actors.get(actor)?;
         loaded.planned_ms.or(loaded.earliest_ms)
     }
-    /// The wakes waiting for this actor to load, by entry.
-    #[must_use]
-    pub fn waiting_wakes(&self, actor: &str) -> &[String] {
-        self.waiting_wakes.get(actor).map_or(&[], Vec::as_slice)
-    }
     /// The current entry this core knows for a loaded actor.
     #[must_use]
     pub fn current(&self, actor: &str) -> Option<&EntryName> {

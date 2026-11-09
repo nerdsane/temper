@@ -7,7 +7,12 @@
 //! is one term per field, as `termsAfter` in `proofs/lean/translation/Translation/Questions.lean` has it. A
 //! record type's stored rows are functions of an id: `f_<type>_<field>` for a field and `p_<type>` for being
 //! there. So one question covers any number of records. Every name comes from the app with a prefix on it,
-//! which keeps it from what a solver holds as its own: a field called `mod` is `f_<type>_mod` here.
+//! which keeps it from what a solver holds as its own: a field called `mod` is `f_<type>.mod` here.
+//!
+//! One word means one thing, or a proof could confuse two. An app's names hold letters, digits and underscores, so a
+//! `.` is what stands between two of them: `f_a_b.c` and `f_a.b_c` are two fields' functions, and `f_t.a.b` is field `b`
+//! of field `a` where `f_t.a_b` is field `a_b`. What goes by a hash, a literal's text and a type, is held beside its
+//! word, and a second thing under a word already taken is not written: it is left unknown, or the step stops.
 //!
 //! What the language has no form for is [`Term::Unknown`], which stands for some value of the right type and
 //! says nothing of which. A condition that is unknown is left out of what a question may assume, and that can
@@ -34,6 +39,8 @@ use temper_ir::values::{Name, Text, Type, Value};
 use temper_step::integers::decimal;
 use temper_step::interpret::Tables;
 use temper_step::value_side::{Step, StepError, ValueSide};
+
+use super::truth_text::{all_of, any_of, as_texts, choose_truth, implies_text, not_text};
 
 /// What a word of the proof language says of a term's values.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,82 +136,6 @@ fn truth(value: bool) -> Term {
     boolean(if value { TRUE } else { FALSE })
 }
 
-/// Not this.
-pub fn not_text(one: &str) -> String {
-    if is_true(one) {
-        return FALSE.to_string();
-    }
-    if is_false(one) {
-        return TRUE.to_string();
-    }
-    // What is under one `not` is one term, since `one` is.
-    if let Some(under) = one.strip_prefix("(not ").and_then(|rest| rest.strip_suffix(')')) {
-        return under.to_string();
-    }
-    format!("(not {one})")
-}
-
-/// A list of truth values under one operator, with its identity left out, and what settles it standing for the whole.
-fn under_one_operator<'t>(
-    items: impl IntoIterator<Item = &'t str>,
-    word: &str,
-    identity: &str,
-    settles: &str,
-) -> String {
-    let mut kept: Vec<&str> = Vec::new();
-    for item in items {
-        if item == settles {
-            return settles.to_string();
-        }
-        if item != identity && !kept.contains(&item) {
-            kept.push(item);
-        }
-    }
-    match kept.as_slice() {
-        [] => identity.to_string(),
-        [one] => (*one).to_string(),
-        many => format!("({word} {})", many.join(" ")),
-    }
-}
-
-/// All of these.
-pub fn all_of<'t>(items: impl IntoIterator<Item = &'t str>) -> String {
-    under_one_operator(items, "and", TRUE, FALSE)
-}
-
-/// One of these.
-pub fn any_of<'t>(items: impl IntoIterator<Item = &'t str>) -> String {
-    under_one_operator(items, "or", FALSE, TRUE)
-}
-
-/// If the first, the second.
-pub fn implies_text(when: &str, then: &str) -> String {
-    any_of([not_text(when).as_str(), then])
-}
-
-/// `(ite c a b)` for truth values, in the fewest words.
-fn choose_truth(condition: &str, then: &str, otherwise: &str) -> String {
-    if is_true(condition) || then == otherwise {
-        return then.to_string();
-    }
-    if is_false(condition) {
-        return otherwise.to_string();
-    }
-    if is_true(then) {
-        return any_of([condition, otherwise]);
-    }
-    if is_false(then) {
-        return all_of([not_text(condition).as_str(), otherwise]);
-    }
-    if is_true(otherwise) {
-        return implies_text(condition, then);
-    }
-    if is_false(otherwise) {
-        return all_of([condition, then]);
-    }
-    format!("(ite {condition} {then} {otherwise})")
-}
-
 /// The first of a hash's hex, which keeps two types' names apart and says nothing of an app.
 fn short_hash(text: &str) -> String {
     let hex = sha256(text.as_bytes()).hex();
@@ -275,8 +206,10 @@ pub struct Declarations {
     all: BTreeMap<String, Declared>,
     /// What a word needs declared: a datatype for its constructors and selectors, or itself.
     word_of: BTreeMap<String, String>,
-    /// Every text literal, whose values differ.
-    texts: BTreeMap<String, ()>,
+    /// Every text literal's word, with the text it stands for. The values of different words differ.
+    texts: BTreeMap<String, String>,
+    /// Each word a type goes by, with what that type is.
+    types: BTreeMap<String, String>,
 }
 
 impl Declarations {
@@ -303,7 +236,7 @@ impl Declarations {
                 let owner = self.word_of.get(owner).unwrap_or(owner);
                 wanted.insert(owner.clone(), ());
             }
-            if let Some((literal, ())) = self.texts.get_key_value(word)
+            if let Some((literal, _)) = self.texts.get_key_value(word)
                 && !literals.contains(literal)
             {
                 literals.push(literal.clone());
@@ -517,11 +450,11 @@ impl<'a> OnSortedTerms<'a> {
             Type::ForeignId(_) => self.sort_named("s_foreign"),
             // A collection's operations have no meaning to a solver here, so only equal ones can be seen equal.
             Type::List(_) | Type::Set(_) | Type::Map(..) => {
-                let hash = short_hash(&type_text(ty, below.child())?);
+                let hash = self.word_of_type("s_o", ty, below.child())?;
                 self.sort_named(&format!("s_o{hash}"))
             }
             Type::Record(fields) => {
-                let hash = short_hash(&type_text(ty, below.child())?);
+                let hash = self.word_of_type("s_r", ty, below.child())?;
                 let name = format!("s_r{hash}");
                 if let Some(known) = self.declared.all.get_key_value(name.as_str()) {
                     return Ok(Sort::Named(known.0.clone()));
@@ -547,7 +480,7 @@ impl<'a> OnSortedTerms<'a> {
                 Sort::Named(declared)
             }
             Type::Sum(variants) => {
-                let hash = short_hash(&type_text(ty, below.child())?);
+                let hash = self.word_of_type("s_u", ty, below.child())?;
                 let name = format!("s_u{hash}");
                 if let Some(known) = self.declared.all.get_key_value(name.as_str()) {
                     return Ok(Sort::Named(known.0.clone()));
@@ -578,6 +511,21 @@ impl<'a> OnSortedTerms<'a> {
                 Sort::Named(declared)
             }
         })
+    }
+
+    /// The hash a type's words go by. Two types under one hash would be one sort to a solver, so the second stops the
+    /// step, and the rule has no question.
+    fn word_of_type(&mut self, kind: &str, ty: &Type, depth: DepthLeft) -> Step<String> {
+        let text = type_text(ty, depth)?;
+        let hash = short_hash(&text);
+        let word = format!("{kind}{hash}");
+        if self.declared.types.get(&word).is_some_and(|held| *held != text) {
+            return Err(StepError::WrongType {
+                operation: "two types under one word",
+            });
+        }
+        self.declared.types.insert(word, text);
+        Ok(hash)
     }
 
     fn own_words(&mut self, owner: &str, words: Vec<String>) {
@@ -624,7 +572,7 @@ impl<'a> OnSortedTerms<'a> {
         if let Type::Record(fields) = ty {
             let mut made = BTreeMap::new();
             for (field, field_type) in fields {
-                let part = format!("{name}_{}", field.as_str());
+                let part = format!("{name}.{}", field.as_str());
                 made.insert(field.clone(), self.given(&part, args, field_type, below.child())?);
             }
             return Ok(Term::Record(made));
@@ -642,8 +590,12 @@ impl<'a> OnSortedTerms<'a> {
     fn text_literal(&mut self, text: &str) -> Term {
         let sort = self.sort_named("s_text");
         let name = format!("t_{}", short_hash(text));
+        // Two texts under one word would be one value to a solver and two to a move.
+        if self.declared.texts.get(&name).is_some_and(|held| held != text) {
+            return Term::Unknown;
+        }
         let declared = self.constant(&name, &sort);
-        self.declared.texts.insert(declared.clone(), ());
+        self.declared.texts.insert(declared.clone(), String::from(text));
         Term::Written(Written { text: declared, sort })
     }
 
@@ -661,7 +613,7 @@ impl<'a> OnSortedTerms<'a> {
             };
             whens.push(when.clone());
         }
-        let when = all_of(whens.iter().map(|when| &**when));
+        let when = all_of(&as_texts(&whens));
         let said: String = implies_text(&when, text);
         if !self.conditions.contains(&said) {
             self.conditions.push(said);
@@ -673,14 +625,14 @@ impl<'a> OnSortedTerms<'a> {
     fn base_row(&mut self, record: &Record, id: &Written) -> Step<Term> {
         let mut made = BTreeMap::new();
         for field in &record.fields {
-            let name = format!("f_{}_{}", record.name.as_str(), field.name.as_str());
+            let name = format!("f_{}.{}", record.name.as_str(), field.name.as_str());
             made.insert(
                 field.name.clone(),
                 self.given(&name, &[id], &field.ty, DepthLeft::of(RECURSION))?,
             );
         }
         for stamp in STAMP_NAMES {
-            let name = format!("f_{}_{stamp}", record.name.as_str());
+            let name = format!("f_{}.{stamp}", record.name.as_str());
             let stamp_name = Name::parse(stamp).map_err(|_| StepError::WrongType { operation: "a stamp" })?;
             made.insert(
                 stamp_name,
@@ -701,7 +653,7 @@ impl<'a> OnSortedTerms<'a> {
             self.applied(&name, &[key], &Sort::Bool).text.to_string()
         };
         for (id, _) in &table.writes {
-            there = any_of([equal_texts(key, id).as_str(), there.as_str()]);
+            there = any_of(&[equal_texts(key, id).as_str(), there.as_str()]);
         }
         boolean(&there)
     }
@@ -970,7 +922,7 @@ impl<'a> OnSortedTerms<'a> {
                     };
                     all.push(text);
                 }
-                boolean(&all_of(all.iter().map(|text| &**text)))
+                boolean(&all_of(&as_texts(&all)))
             }
             (
                 Term::Variant { name, payload },
@@ -1093,7 +1045,7 @@ impl<'a> OnSortedTerms<'a> {
                 Ok(boolean(&if every {
                     format!("(forall {binder} {})", implies_text(&there, &held))
                 } else {
-                    format!("(exists {binder} {})", all_of([&*there, &*held]))
+                    format!("(exists {binder} {})", all_of(&[&*there, &*held]))
                 }))
             }
             Term::Items(items) => {
@@ -1107,8 +1059,8 @@ impl<'a> OnSortedTerms<'a> {
                     };
                     said.push(held);
                 }
-                let texts = said.iter().map(|text| &**text);
-                Ok(boolean(&if every { all_of(texts) } else { any_of(texts) }))
+                let said = as_texts(&said);
+                Ok(boolean(&if every { all_of(&said) } else { any_of(&said) }))
             }
             Term::Written(_)
             | Term::Record(_)
@@ -1203,7 +1155,7 @@ impl ValueSide for OnSortedTerms<'_> {
             InputSource::Server(ServerSource::Principal) => self.principal(),
             InputSource::Server(ServerSource::ActingFor) => self.acting_for(),
             InputSource::Caller | InputSource::Server(ServerSource::StoredBytes) => {
-                let name = format!("i_{}_{}", action.name.as_str(), key.as_str());
+                let name = format!("i_{}.{}", action.name.as_str(), key.as_str());
                 self.given(&name, &[], &declared.ty, DepthLeft::of(RECURSION))
             }
         }
@@ -1234,7 +1186,7 @@ impl ValueSide for OnSortedTerms<'_> {
     }
 
     fn agent_kind_is(&mut self, kind: &Name) -> Step<Term> {
-        let text = format!("k_agent_kind_is_{}", short_hash(kind.as_str()));
+        let text = format!("k_agent_kind_is.{}", kind.as_str());
         Ok(Term::Written(self.applied(&text, &[], &Sort::Bool)))
     }
 
@@ -1421,7 +1373,7 @@ impl ValueSide for OnSortedTerms<'_> {
                     };
                     said.push(text);
                 }
-                Ok(boolean(&any_of(said.iter().map(|text| &**text))))
+                Ok(boolean(&any_of(&as_texts(&said))))
             }
             Term::Written(_)
             | Term::Record(_)
