@@ -62,3 +62,9 @@ scenario=door_says_why_the_one_parse_refused seed=0 commit=c4b9f331f8f84508da023
 These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
 
 scenario=door_reads_a_path_as_its_far_side_would seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=asking for a call was refused: NoKey
+
+## door_refusal_goes_to_the_next_move, again
+
+Its line above at 7d675fe3 stopped counting when the file changed at adea63354 (`promises/held.txt`). This edit makes it ask more: two refusals on a redirect hop go to the next move too, one to this cluster's own API and one redirect past the door's limit, so eight causes in all, and each refusal must be on the hop its cause is reached at, where before the hop was read back from the refusal itself. The scenario ran at the commit below with `Refused::next_move` in `crates/temper-egress/src/door.rs` not yet giving a move, and failed on its own assertion on five seeds of five, through `ws-run` on a build workspace. The builder puts that body back.
+
+scenario=door_refusal_goes_to_the_next_move seed=1 commit=278d2102f308a41fe5c6899f9bd25109fd4fda82 assertion=Refused { hop: 1, cause: LeavesDestination } went to no next move, though its effect declares a refused path
