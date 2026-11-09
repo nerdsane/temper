@@ -2212,11 +2212,11 @@ const SEVEN_BITS: u32 = 7;
 fn put_count(count: usize, out: &mut Vec<u8>) {
     let count = place_number(count);
     let mut shift = 0;
-    while let Some(higher) = shift_up(shift).filter(|higher| count >> higher != 0) {
+    while let Some(higher) = shift_up(shift).filter(|higher| count.checked_shr(*higher).unwrap_or(0) != 0) {
         shift = higher;
     }
     while shift != 0 {
-        out.push(u8::try_from((count >> shift) & 0x7f).unwrap_or(0) | 0x80);
+        out.push(u8::try_from(count.checked_shr(shift).unwrap_or(0) & 0x7f).unwrap_or(0) | 0x80);
         shift = shift.saturating_sub(SEVEN_BITS);
     }
     out.push(u8::try_from(count & 0x7f).unwrap_or(0));
