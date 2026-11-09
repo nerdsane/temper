@@ -36,3 +36,11 @@ scenario=a_quint_shop_runs_under_faults seed=1 commit=e7f770671bcf8b43fb0fea7d2f
 scenario=a_quint_fuse_past_any_deadline_gives_up seed=1 commit=e7f770671bcf8b43fb0fea7d2f207c6f0317d69f assertion=transition 76: scripted-fuse: light was refused for CouldNotRun { why: "a node does not serve what it holds yet" } on the log at None, and the step says otherwise
 scenario=a_quint_guard_finds_a_child_by_its_id seed=1 commit=e7f770671bcf8b43fb0fea7d2f207c6f0317d69f assertion=transition 76: book did not commit: it answered Refused { reason: CouldNotRun { why: "a node does not serve what it holds yet" } }
 scenario=a_quint_rule_compares_rows_by_their_fields seed=1 commit=e7f770671bcf8b43fb0fea7d2f207c6f0317d69f assertion=transition 76: scripted-shelf: put_up was refused for CouldNotRun { why: "a node does not serve what it holds yet" } on the log at None, and the step says otherwise
+
+These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
+
+scenario=a_quint_apps_rules_hold_on_every_commit seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: scripted-parcel: book was refused for NoKey on the log at None, and the step says otherwise
+scenario=a_quint_guard_finds_a_child_by_its_id seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: labelled-parcel: book was refused for NoKey on the log at None, and the step says otherwise
+scenario=a_quint_repeat_gets_its_first_receipt seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: repeated-parcel: book was refused for NoKey on the log at None, and the step says otherwise
+scenario=a_quint_rule_compares_rows_by_their_fields seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: scripted-shelf: put_up was refused for NoKey on the log at None, and the step says otherwise
+scenario=a_quint_timer_fires_on_its_own seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: timed-parcel: book was refused for NoKey on the log at None, and the step says otherwise
