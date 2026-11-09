@@ -54,3 +54,7 @@ Again beside main as it stood before this landed, since the Rust these scenarios
 
 scenario=a_permit_moves_only_a_record_of_its_actor seed=1 commit=2de9acf12874aa3942c7bab2c97298db3fc38865 assertion=transition 154: alice moving NoteOpen on Note-there must end as NoSuchRecord, and it answered Applied { position: 1 }
 scenario=cause_is_in_every_request seed=1 commit=2de9acf12874aa3942c7bab2c97298db3fc38865 assertion=transition 184: Note-stamped on node 1: NoteStamp by alice is in its log at 2, and nothing that policy lets through asked it
+
+A fire under the faults, renamed to say it leaves out a bad disk and with a full disk taken in, at a commit that takes its behaviour out: a fire's cause reads as a request. The commit after next puts it back.
+
+scenario=a_fire_is_decided_under_every_fault_but_a_bad_disk seed=1 commit=77da65ae61567417b62aa33a8d1baefa9d99f295 assertion=transition 256: Note-stamped on node 2: NoteStamp by alice is in its log at 2, and nothing that policy lets through asked it
