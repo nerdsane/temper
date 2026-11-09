@@ -577,8 +577,29 @@ pub fn hash_rows<'a>(rows: impl Iterator<Item = &'a (Vec<u8>, Vec<u8>)>) -> u64 
 pub fn read_image(image: Vec<u8>) -> Result<ActorState> {
     Ok(read_image_at(image)?.0)
 }
+thread_local! {
+    /// A file landing has the audit and the trace check each rebuild the same image and read it through
+    /// a new database. Reading is a pure function of the bytes, so this only ever repeats an answer. A
+    /// failure is not kept. The size limit keeps long soaks small.
+    static READ: RefCell<BTreeMap<Vec<u8>, (ActorState, u64)>> = const { RefCell::new(BTreeMap::new()) };
+}
+const READ_IMAGES: usize = 64;
+
 /// The image's state, and the commit number stored with it in `_temperd_meta`.
-fn read_image_at(mut image: Vec<u8>) -> Result<(ActorState, u64)> {
+fn read_image_at(image: Vec<u8>) -> Result<(ActorState, u64)> {
+    if let Some(found) = READ.with_borrow(|read| read.get(&image).cloned()) {
+        return Ok(found);
+    }
+    let found = read_new_image(image.clone())?;
+    READ.with_borrow_mut(|read| {
+        if read.len() >= READ_IMAGES {
+            read.clear();
+        }
+        read.insert(image, found.clone());
+    });
+    Ok(found)
+}
+fn read_new_image(mut image: Vec<u8>) -> Result<(ActorState, u64)> {
     let text = |e: rusqlite::Error| e.to_string();
     if image.len() < 100 {
         return Err("a database image is too short".into());
