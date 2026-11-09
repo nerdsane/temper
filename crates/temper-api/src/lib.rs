@@ -54,7 +54,7 @@ use temper_kernel::asked::{AskedAnswer, AskedMove};
 use temper_kernel::caller::{
     ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_read,
 };
-use temper_kernel::chain::{CommitRange, Link, links_from_reply};
+use temper_kernel::chain::{CommitRange, HeadNamed, Link, links_from_reply};
 use temper_kernel::claims::{ClaimedMove, TaskStep, actor_at_the_door};
 use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, PlatformPosition, RefusedFor};
 use temper_kernel::control::{
@@ -942,6 +942,36 @@ fn control_reply(reply: Option<&[u8]>) -> Option<ControlReply> {
     ControlReply::from_bytes(reply?).ok()
 }
 
+/// Where a platform log stands in its reply, if it says.
+fn platform_head(reply: Option<&[u8]>) -> Option<HeadNamed> {
+    PlatformReply::head_named(reply?).ok().flatten()
+}
+
+/// Where a control actor's log stands in its reply, if it says.
+fn control_head(reply: Option<&[u8]>) -> Option<HeadNamed> {
+    ControlReply::head_named(reply?).ok().flatten()
+}
+
+/// A receipt's position, and the chain head there if its log said it (S-LOG-07).
+fn at_position(position: u64, head: Option<&HeadNamed>) -> Vec<(&'static str, String)> {
+    let mut fields = vec![("position", position.to_string())];
+    fields.extend(head.map(chain_head_field));
+    fields
+}
+
+/// The chain head a log's answer names, in an answer's words.
+fn chain_head_field(named: &HeadNamed) -> (&'static str, String) {
+    let head: String = named.head.iter().map(|byte| format!("{byte:02x}")).collect();
+    ("chain_head", quoted(&head))
+}
+
+/// What a caller keeps of where a log stands: the position and the chain head there (S-LOG-07).
+fn head_fields(named: Option<&HeadNamed>) -> Vec<(&'static str, String)> {
+    named.map_or_else(Vec::new, |named| {
+        vec![("position", named.position.to_string()), chain_head_field(named)]
+    })
+}
+
 /// A key for the control log, which holds it whole: a digest of the caller's key and what this is the key of, so a
 /// caller's key that names a proposal names no deploy, and a retry of either finds it.
 fn control_key(key: &str, what: &str, attempt: u64) -> String {
@@ -1711,15 +1741,17 @@ impl Api {
         let reply = ended.reply();
         match *asked.at {
             At::Verifying { door, job } => self.go_on_from(self.door.heard(door, reply), job, now_ms),
-            At::MakingTenant => Self::heard_tenant(platform_reply(reply)),
+            At::MakingTenant => Self::heard_tenant(platform_reply(reply), platform_head(reply).as_ref()),
             At::Claiming {
                 key,
                 principal,
                 binding,
             } => Self::heard_claim(platform_reply(reply), key, principal, binding),
-            At::Binding => Self::heard_binding(platform_reply(reply)),
+            At::Binding => Self::heard_binding(platform_reply(reply), platform_head(reply).as_ref()),
             At::WritingVaultKey => Self::heard_vault_write(platform_reply(reply)),
-            At::MakingApp { caller, key, nonce } => Self::heard_app(platform_reply(reply), caller, key, nonce),
+            At::MakingApp { caller, key, nonce } => {
+                Self::heard_app(platform_reply(reply), platform_head(reply).as_ref(), caller, key, nonce)
+            }
             At::RecordingOwner {
                 first,
                 caller,
@@ -1738,7 +1770,9 @@ impl Api {
             At::Proposed { proposing } => Self::heard_proposed(control_reply(reply), proposing),
             At::EndingAdmission { proposing } => Self::heard_admission(control_reply(reply), proposing),
             At::Deploying { proposing } => Self::heard_deploy(control_reply(reply), proposing),
-            At::DeployAnswer { proposing } => Self::heard_deploy_answer(control_reply(reply), proposing),
+            At::DeployAnswer { proposing } => {
+                Self::heard_deploy_answer(control_reply(reply), control_head(reply).as_ref(), proposing)
+            }
             At::AppToMove { moving } => Self::heard_app_to_move(platform_reply(reply), moving),
             At::PointerOfMove { moving, actors } => {
                 self.heard_pointer_of_move(control_reply(reply), moving, &actors, now_ms)
@@ -1768,7 +1802,7 @@ impl Api {
                 Self::heard_app_to_change_grant(platform_reply(reply), change, &log)
             }
             At::HolderOfOwnership { change, control } => Self::heard_holder(platform_reply(reply), *change, &control),
-            At::GrantChanged => Self::heard_grant_change(control_reply(reply)),
+            At::GrantChanged => Self::heard_grant_change(control_reply(reply), control_head(reply).as_ref()),
             At::UnlessARepeat { actor, served, code } => Self::heard_if_repeat(ended, &actor, &served, code),
             At::AppToRead { reading } => Self::heard_app_to_read(platform_reply(reply), reading),
             At::PointerOfRead { reading, actors } => {
@@ -1795,7 +1829,7 @@ impl Api {
             }
             At::Authorizing { authorizing, actors } => self.heard_authorizing(reply, authorizing, actors),
             At::ProposalToRead { proposal } => Self::heard_proposal_to_read(platform_reply(reply), proposal),
-            At::Proposal => Self::heard_proposal(control_reply(reply)),
+            At::Proposal => Self::heard_proposal(control_reply(reply), control_head(reply).as_ref()),
             At::AppNamed { rest } => Self::heard_app_named(platform_reply(reply), &rest),
             At::Status(at) => status::heard(at, reply),
         }
@@ -1820,13 +1854,14 @@ impl Api {
         }
     }
 
-    fn heard_tenant(reply: Option<PlatformReply>) -> Turn {
+    fn heard_tenant(reply: Option<PlatformReply>, head: Option<&HeadNamed>) -> Turn {
         match reply {
             Some(PlatformReply::Applied { made, .. }) => {
                 let (Some(tenant), Some(log)) = (text_of(&made, field::TENANT), text_of(&made, field::LOG)) else {
                     return done(unavailable());
                 };
-                let fields = [("tenant", quoted(&tenant)), ("log", quoted(&log))];
+                let mut fields = vec![("tenant", quoted(&tenant)), ("log", quoted(&log))];
+                fields.extend(head_fields(head));
                 done(answer(Status::Done, &fields))
             }
             Some(PlatformReply::Refused { reason, .. }) => done(of_platform(&reason)),
@@ -1857,11 +1892,9 @@ impl Api {
         Self::ask_log(&log, &asked, At::Binding)
     }
 
-    fn heard_binding(reply: Option<PlatformReply>) -> Turn {
+    fn heard_binding(reply: Option<PlatformReply>, head: Option<&HeadNamed>) -> Turn {
         match reply {
-            Some(PlatformReply::Applied { position, .. }) => {
-                done(answer(Status::Done, &[("position", position.to_string())]))
-            }
+            Some(PlatformReply::Applied { position, .. }) => done(answer(Status::Done, &at_position(position, head))),
             Some(PlatformReply::Refused { reason, .. }) => done(of_platform(&reason)),
             Some(PlatformReply::Found { .. }) | None => done(unavailable()),
         }
@@ -1881,7 +1914,13 @@ impl Api {
 
     /// The app is made. Its maker's identity record goes with their first write, and once they have one this is
     /// refused and costs nothing (S-AUTH-01). Whether that lands or not, the app is made.
-    fn heard_app(reply: Option<PlatformReply>, caller: Box<VerifiedCaller>, key: u64, nonce: NonceBytes) -> Turn {
+    fn heard_app(
+        reply: Option<PlatformReply>,
+        head: Option<&HeadNamed>,
+        caller: Box<VerifiedCaller>,
+        key: u64,
+        nonce: NonceBytes,
+    ) -> Turn {
         let (position, made) = match reply {
             Some(PlatformReply::Applied { position, made, .. }) => (position, made),
             Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
@@ -1894,10 +1933,9 @@ impl Api {
         ) else {
             return done(unavailable());
         };
-        let first = answer(
-            Status::Done,
-            &[("app", quoted(&app)), ("position", position.to_string())],
-        );
+        let mut fields = vec![("app", quoted(&app))];
+        fields.extend(at_position(position, head));
+        let first = answer(Status::Done, &fields);
         let at = At::RecordingOwner {
             first,
             caller,
@@ -2148,35 +2186,35 @@ impl Api {
     /// The pointer has moved. A deploy is answered once its barrier has answered it, which on a node that follows the
     /// pointer takes moments, so `Waiting` asks again. A caller who has waited the longest it may hears that the deploy
     /// stands and no node has confirmed it yet.
-    fn heard_deploy_answer(reply: Option<ControlReply>, mut proposing: Box<Proposing>) -> Turn {
+    fn heard_deploy_answer(
+        reply: Option<ControlReply>,
+        head: Option<&HeadNamed>,
+        mut proposing: Box<Proposing>,
+    ) -> Turn {
         match reply {
             Some(ControlReply::Answered { position, bundle }) => {
-                done(Self::bundle_answer(&bundle, position, CONFIRMED))
+                done(Self::bundle_answer(&bundle, position, CONFIRMED, head))
             }
             Some(ControlReply::Waiting { position }) => match proposing.answer_asks.spend() {
                 Some(left) => {
                     proposing.answer_asks = left;
                     Self::ask_the_answer(position, proposing, DEPLOY_ANSWER_ASK_AGAIN.value().0)
                 }
-                None => done(Self::bundle_answer(&proposing.hash, position, NOT_YET_CONFIRMED)),
+                None => done(Self::bundle_answer(&proposing.hash, position, NOT_YET_CONFIRMED, head)),
             },
             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
             Some(_) | None => done(unavailable()),
         }
     }
 
-    fn bundle_answer(bundle: &str, position: u64, nodes_confirmed: &str) -> ApiAnswer {
-        under_bundle(
-            answer(
-                Status::Done,
-                &[
-                    ("bundle", quoted(bundle)),
-                    ("position", position.to_string()),
-                    ("nodes_confirmed", nodes_confirmed.to_owned()),
-                ],
-            ),
-            bundle,
-        )
+    fn bundle_answer(bundle: &str, position: u64, nodes_confirmed: &str, head: Option<&HeadNamed>) -> ApiAnswer {
+        let mut fields = vec![
+            ("bundle", quoted(bundle)),
+            ("position", position.to_string()),
+            ("nodes_confirmed", nodes_confirmed.to_owned()),
+        ];
+        fields.extend(head.map(chain_head_field));
+        under_bundle(answer(Status::Done, &fields), bundle)
     }
 
     /// The caller's tenant holds this app, and its log says what its actors are called.
@@ -2288,11 +2326,9 @@ impl Api {
         Self::ask_control(control, &asked, At::GrantChanged)
     }
 
-    fn heard_grant_change(reply: Option<ControlReply>) -> Turn {
+    fn heard_grant_change(reply: Option<ControlReply>, head: Option<&HeadNamed>) -> Turn {
         match reply {
-            Some(ControlReply::Committed { position }) => {
-                done(answer(Status::Done, &[("position", position.to_string())]))
-            }
+            Some(ControlReply::Committed { position }) => done(answer(Status::Done, &at_position(position, head))),
             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
             Some(_) | None => done(unavailable()),
         }
@@ -2875,7 +2911,7 @@ impl Api {
         Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &asked, At::Proposal)
     }
 
-    fn heard_proposal(reply: Option<ControlReply>) -> Turn {
+    fn heard_proposal(reply: Option<ControlReply>, head: Option<&HeadNamed>) -> Turn {
         done(match reply {
             Some(ControlReply::Admission { outcome }) => {
                 let (word, why) = match &outcome {
@@ -2888,6 +2924,7 @@ impl Api {
                 if let Some(why) = why {
                     fields.push(("why", quoted(why)));
                 }
+                fields.extend(head_fields(head));
                 answer(Status::Done, &fields)
             }
             Some(ControlReply::Refused { reason }) => of_control(&reason),
