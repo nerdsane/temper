@@ -7,7 +7,7 @@ The first runs were on a workspace at commit `e8618871a`, 9 November 2026, with 
 | Arguments | States | Generated | Depth | Seconds | Properties | Witnesses not reached |
 |---|---:|---:|---:|---:|---|---|
 | `--size=default`, at `e8618871a` | 13,209 | 71,911 | 8 | 2.4 | 11 hold | none |
-| `--size=default`, three keys and the pin as S-READ-03 reads it, at `cb5d2c1c2` | 147,630 | | | 19.2, 4 threads on a machine at load 100 | 11 hold | none of 9 |
+| `--size=default`, three keys and the pin as S-READ-03 reads it, at `238b56bc9` | 147,630 | | | 19.2, 4 threads on a machine at load 100 | 11 hold | none of 9 |
 
 ## Each rule taken out
 
@@ -35,7 +35,7 @@ Each is the shortest run, one thread, at the size named. The README says what ea
 
 `models/policy-first-tie` walks this model against the real machine a node makes for an app's actor under its real Cedar door (its README says how). Run on workspace-temper-v2-7, at load about 100 on 16 cores, on 9 November 2026.
 
-**Finding, in the model: a pin on a log with no commit.** The first walk that ran, at `ee0b4dfb9`, stopped on seed 2 at the first step:
+**Finding, in the model: a pin on a log with no commit.** The first walk that ran, at `5e07478e3`, stopped on seed 2 at the first step:
 
 ```
 policy-first-tie: default seed 2: Request { caller: Member, act: Open, input: ForMember, key: Some(1), if_match: Some(0) }: the model says IfMatch { at: 0 } and the machine (Applied { position: 0 }, Some(0))
@@ -43,7 +43,7 @@ policy-first-tie: default seed 2: Request { caller: Member, act: Open, input: Fo
 
 The model called a pin stale whenever it wasn't the log's last position, so a pin of 0 on an empty log was stale. S-READ-03 says a write is a conflict when "its record has moved past that position", and a record no commit wrote has moved past nothing, which is what `run_write` does. So the model was wrong, and `moved_past` now says a pin is stale only once its record's last commit is past it, in `door` and in `props.rs`'s reading. With that, a fresh write could no longer meet a stale pin at these sizes: two keys, each committing once, are both used by the time the record has moved twice, and the walk reached 0 stale pins in 12,000 steps. So the model has a third key, and a witness, `a_member_is_told_its_pin_is_stale`, that it's reached. The default size went from 13,209 states to 147,630, and every property still holds and every rule is still needed (13 races, 0 not as required). `checks/models-of-the-rest/results.txt` says the same.
 
-**The walk at `cb5d2c1c2`:**
+**The walk at `238b56bc9`:**
 
 ```
 policy-first-tie: 40 walks at each of 2 sizes, 2400 steps, 240 commits (17 asked first), and on the states reached 695 receipts, 2962 key conflicts, 66 stale pins, 8695 policy refusals, 6541 engine errors, 163 records not there and 9600 reads, the model and the machine at one on each
