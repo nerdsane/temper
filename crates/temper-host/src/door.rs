@@ -38,8 +38,10 @@ pub fn at_the_door<M: MakesMachine>(
         Some(true) => AtTheDoor::ToTheActor,
         Some(false) => {
             let mut machine = M::machine();
-            let told = told_what_it_serves(&mut machine, given, running)
-                .and_then(|()| machine.told_on_nothing(request, now_ms));
+            let told = machine.runs_in(running.clone()).and_then(|()| {
+                told_what_it_serves(&mut machine, given, &running);
+                machine.told_on_nothing(request, now_ms)
+            });
             match told {
                 Ok(Some(reply)) => AtTheDoor::Answered(reply),
                 Ok(None) => AtTheDoor::ToTheActor,
