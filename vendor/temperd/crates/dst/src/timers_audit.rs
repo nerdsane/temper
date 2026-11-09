@@ -376,10 +376,21 @@ impl<A: SimActor> Cluster<A> {
             ));
         }
         if last == Some(LastTurn::Message) && turn == LastTurn::Message && due {
-            self.audit.timers.reject(format!(
-                "two messages ran in a row on {} while a timer was due",
-                activation.actor
-            ));
+            // The core says for itself when an overdue timer's pace turned it away and let this message by.
+            let let_by_pace = self
+                .nodes
+                .get(&node)
+                .and_then(|h| h.node.engine())
+                .and_then(|e| e.execution().view(&activation.actor))
+                .is_some_and(|v| v.let_by_pace);
+            if let_by_pace {
+                self.coverage.insert("a timer's pace let a message by");
+            } else {
+                self.audit.timers.reject(format!(
+                    "two messages ran in a row on {} while a timer was due",
+                    activation.actor
+                ));
+            }
         }
         if (turn == LastTurn::Timer && mail) || (turn == LastTurn::Message && due) {
             self.coverage.insert("a message and a timer took turns");
