@@ -12,6 +12,12 @@ scenario=no_statement_permits_no_move seed=1 commit=84b7499b24782437bbb8b021009b
 scenario=an_app_with_no_statements_moves_nothing seed=1 commit=84b7499b24782437bbb8b021009b428d580bcf83 assertion=transition 72: note-script on node 1 at position 0: Person moving NoteOpen wrote a record, and no statement permits it
 scenario=a_fire_no_statement_permits_changes_nothing seed=1 commit=84b7499b24782437bbb8b021009b428d580bcf83 assertion=transition 107: note-fired on node 1 at position 2: Person moving NoteRemind wrote a record, and no statement permits it
 
+Those lines stopped counting too, since the policy engine's work changed `crates/temper-scenarios/src/workload.rs`. Here is what `MachineFrom<T>` does with that work merged in and main with it, where its machine still has no door, one seed each through `ws-run`, each failing on the same assertion as before.
+
+scenario=no_statement_permits_no_move seed=1 commit=42c05925d2e640180a56e10c44d65ecfdb45e6ca assertion=transition 128: note-script on node 1 at position 2: Person moving NotePin wrote a record, and no statement permits it
+scenario=an_app_with_no_statements_moves_nothing seed=1 commit=42c05925d2e640180a56e10c44d65ecfdb45e6ca assertion=transition 72: note-script on node 1 at position 0: Person moving NoteOpen wrote a record, and no statement permits it
+scenario=a_fire_no_statement_permits_changes_nothing seed=1 commit=42c05925d2e640180a56e10c44d65ecfdb45e6ca assertion=transition 107: note-fired on node 1 at position 2: Person moving NoteRemind wrote a record, and no statement permits it
+
 These lines hold only while nothing shared changes between them and the first green commit: under `scenarios/` and `crates/temper-scenarios/`, a new file, a `RED.md`, another scenario's own file or a line added to a `main.rs`, a `mod.rs` or a `Cargo.toml` is fine, and anything else, such as `workload.rs` or `orders.rs`, needs a new red.
 
 These say less than each scenario holds. Each stopped at the first move it must refuse, so no later line of a script has run, and no seed reached its faults or its workload. A builder may find a script wrong and can say so.
