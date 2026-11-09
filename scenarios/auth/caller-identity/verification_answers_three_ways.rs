@@ -197,8 +197,8 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
     world.sim.drive(&mut world.checks, |_| true, |_| false)?;
 
     // When it is back, the same credential is good, and no one remembers the outage.
-    world.verified(door, &presenting(&bob), "a credential once the store was back")?;
-    world.under_faults()?;
+    let back = world.verified(door, &presenting(&bob), "a credential once the store was back")?;
+    world.under_faults_with(&tenant, &back)?;
     Ok(())
 }
 

@@ -78,19 +78,6 @@ fn refused_as_platform_name(what: &str, app: &App) -> Result<(), Stop> {
 }
 
 fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> Result<(), Stop> {
-    let [ours, theirs] = [world.tenant()?, world.tenant()?];
-    let site = Issuer::drawn(seed, "https://ours.example/site", 1);
-    let other = Issuer::drawn(seed, "https://theirs.example/site", 1);
-    world.bind(&ours, &site, "records", Marks::PEOPLE)?;
-    world.bind(&theirs, &other, "records", Marks::PEOPLE)?;
-    let now = world.now_ms();
-    let ann = world.verified(
-        door,
-        &presenting(&site.signed(&Claims::of("records", "subject-ann-1234", now))),
-        "ann",
-    )?;
-    let theirs_before = world.log_of(&theirs.log)?;
-
     // Admission.
     admission("a bundle with no platform name", &notes())?;
     admission("a bundle with a route of its own", &with_route_at("/tracker/hook"))?;
@@ -114,6 +101,19 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
             other => return Err(format!("a route under {prefix} should have been refused, and got {other:?}").into()),
         }
     }
+
+    let [ours, theirs] = [world.tenant()?, world.tenant()?];
+    let site = Issuer::drawn(seed, "https://ours.example/site", 1);
+    let other = Issuer::drawn(seed, "https://theirs.example/site", 1);
+    world.bind(&ours, &site, "records", Marks::PEOPLE)?;
+    world.bind(&theirs, &other, "records", Marks::PEOPLE)?;
+    let now = world.now_ms();
+    let ann = world.verified(
+        door,
+        &presenting(&site.signed(&Claims::of("records", "subject-ann-1234", now))),
+        "ann",
+    )?;
+    let theirs_before = world.log_of(&theirs.log)?;
 
     // A tenant's own credential writes none of what is the platform's, in its own tenant's log.
     let stored = [
@@ -152,7 +152,7 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
     if world.log_of(&theirs.log)? != theirs_before {
         return Err("the other tenant's log moved".into());
     }
-    world.under_faults()?;
+    world.under_faults_with(&ours, &ann)?;
     Ok(())
 }
 

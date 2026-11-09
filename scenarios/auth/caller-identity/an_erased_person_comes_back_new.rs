@@ -99,7 +99,7 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
     if *third.principal.id() == first || *third.principal.id() == second {
         return Err(format!("ann was erased twice and has an old id, {:?}", third.principal.id()).into());
     }
-    world.under_faults()?;
+    world.under_faults_with(&tenant, &bob)?;
     Ok(())
 }
 

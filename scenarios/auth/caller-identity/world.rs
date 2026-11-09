@@ -40,10 +40,12 @@ use temper_step::TransitionTable;
 pub const LEASE_PASSED_MS: u64 = 25_000;
 /// How many times one ask is sent, with time passing, before it counts as never answered.
 const ATTEMPTS: usize = 4;
-/// One ask in this many finds its log's holder has just been replaced.
+/// One ask in this many finds its log's holder has just died. The seed's faults stall holders too.
 const REPLACED_ONE_IN: usize = 8;
 /// More asks than any one verification takes.
 const MOST_ASKS: usize = 16;
+/// How many different moves a seed's workload draws from.
+const WORK: u64 = 16;
 /// How long a credential here stays good, in seconds.
 const GOOD_FOR_S: u64 = 3_600;
 /// How long after the move that arms it the notes' one timer comes due.
@@ -306,30 +308,6 @@ impl<M: MakesMachine> World<M> {
         Ok(())
     }
 
-    /// The holder stalls past its lease and its peers give up on it. Another takes the actor over once the
-    /// next ask loads it, and the old holder wakes, finds its lease gone and stops.
-    pub fn holder_stalls(&mut self, actor: &str, touch: &[u8]) -> Result<(), Stop> {
-        let Some(holder) = self.holder(actor)? else {
-            return Ok(());
-        };
-        let others: Vec<u64> = self.up().into_iter().filter(|node| *node != holder).collect();
-        self.sim.apply(Step::Pause(holder), &mut self.checks)?;
-        self.paused.insert(holder);
-        for peer in &others {
-            if self.sim.linked(*peer, holder) {
-                self.sim.apply(Step::NetStall(*peer, holder), &mut self.checks)?;
-            }
-        }
-        self.sim.pass(LEASE_PASSED_MS, &others, &mut self.checks)?;
-        self.ask_now(actor, touch)?;
-        self.sim.apply(Step::Resume(holder), &mut self.checks)?;
-        self.paused.remove(&holder);
-        self.sim.drive(&mut self.checks, |_| true, |_| false)?;
-        self.sim.quiet(&mut self.checks)?;
-        self.sim.quiet(&mut self.checks)?;
-        Ok(())
-    }
-
     /// Asks one actor one thing, sent again as it was if time has to pass, and `None` if nothing ever answered.
     pub fn ask_now(&mut self, actor: &str, body: &[u8]) -> Result<Option<Vec<u8>>, Stop> {
         self.checks.answers.remove(body);
@@ -350,14 +328,10 @@ impl<M: MakesMachine> World<M> {
         Ok(None)
     }
 
-    /// As [`Self::ask_now`], and the seed says if the actor's holder was just replaced.
-    pub fn ask(&mut self, actor: &str, body: &[u8], touch: &[u8]) -> Result<Option<Vec<u8>>, Stop> {
+    /// As [`Self::ask_now`], and the seed says if the actor's holder just died.
+    pub fn ask(&mut self, actor: &str, body: &[u8]) -> Result<Option<Vec<u8>>, Stop> {
         if self.turns.choose(REPLACED_ONE_IN) == 0 {
-            if self.turns.choose(2) == 0 {
-                self.holder_dies(actor)?;
-            } else {
-                self.holder_stalls(actor, touch)?;
-            }
+            self.holder_dies(actor)?;
         }
         self.ask_now(actor, body)
     }
@@ -702,7 +676,7 @@ impl World<PlatformMachine> {
     /// One ask of this log, and what it answered. A log that never answers stops the script.
     pub fn answer(&mut self, log: &str, asked: &PlatformRequest) -> Result<PlatformReply, Stop> {
         let body = asked.to_bytes()?;
-        let Some(reply) = self.ask(log, &body, &platform_touch())? else {
+        let Some(reply) = self.ask(log, &body)? else {
             return Err(format!("{} on {log} was never answered", asked.action.word()).into());
         };
         Ok(PlatformReply::from_bytes(&reply)?)
@@ -814,6 +788,22 @@ impl World<PlatformMachine> {
         self.commits(log, &platform_touch())
     }
 
+    /// The rest of the run under the seed's faults, with this caller's moves on this tenant's log going on through
+    /// it, each under a key of its own, sent again as the seed likes, and each held to who the door verified.
+    pub fn under_faults_with(&mut self, tenant: &Tenant, caller: &VerifiedCaller) -> Result<(), Stop> {
+        for at in 0..WORK {
+            let key = self.key();
+            let made = input([(field::READABLE_NAME, text(&format!("work_{at}")))]);
+            self.checks.asked_as.insert(key.to_string(), caller.principal.clone());
+            let body = asking(key, caller, PlatformAction::CreateApp, made).to_bytes()?;
+            self.checks.work.push(Request {
+                actor: tenant.log.clone(),
+                body,
+            });
+        }
+        self.under_faults()
+    }
+
     /// Runs the door's identity ask for a caller, which must commit.
     pub fn first_write(&mut self, door: &CallerDoor, caller: &VerifiedCaller) -> Result<(), Stop> {
         let key = self.key();
@@ -825,7 +815,7 @@ impl World<PlatformMachine> {
             )
             .into());
         };
-        let Some(reply) = self.ask(&log, &body, &platform_touch())? else {
+        let Some(reply) = self.ask(&log, &body)? else {
             return Err("an identity ask was never answered".into());
         };
         match PlatformReply::from_bytes(&reply)? {
@@ -1064,7 +1054,7 @@ impl World<Notes> {
         })?;
         self.checks.asked_as.insert(key, caller.principal.clone());
         let body = request.to_bytes()?;
-        let Some(reply) = self.ask(&note, &body, &note_touch(&note))? else {
+        let Some(reply) = self.ask(&note, &body)? else {
             return Err(format!("{note} never answered a move").into());
         };
         Ok(MoveReply::from_bytes(&reply)?)

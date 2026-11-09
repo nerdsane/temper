@@ -7,7 +7,7 @@
 //! nothing already stored, so a replay reads each as it was.
 use super::world::{
     Claims, Issuer, LEASE_PASSED_MS, Marks, NUDGE_MS, Notes, Stop, World, asked_move, door_of, ended, in_a_world,
-    input, note_touch, presenting, text, with_faults,
+    input, presenting, text, with_faults,
 };
 use crate::Ending;
 use temper_ir::kinds::principal::{CallerKind, Cause};
@@ -58,8 +58,6 @@ fn act(
     let moved_at = world.committed(door, bob, &as_bob, asked_move("Edit", NOTE, "later", some()))?;
     if Schedule::stream(seed, "who-holds-the-fire").choose(2) == 0 {
         world.holder_dies(NOTE)?;
-    } else {
-        world.holder_stalls(NOTE, &note_touch(NOTE))?;
     }
     let due = u64::try_from(NUDGE_MS).unwrap_or(0) + LEASE_PASSED_MS;
     let up: Vec<u64> = world.sim.world().nodes().iter().map(temper_sim::NodeView::id).collect();

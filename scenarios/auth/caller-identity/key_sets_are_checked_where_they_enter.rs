@@ -10,6 +10,7 @@ use super::world::{
 };
 use crate::Ending;
 use std::collections::BTreeMap;
+use temper_ir::kinds::principal::CallerKind;
 use temper_ir::values::Value;
 use temper_kernel::caller::CallerDoor;
 use temper_kernel::platform::{
@@ -112,7 +113,7 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
     // A rotation.
     let now = world.now_ms();
     let credential = site.signed(&Claims::of("records", "subject-ann-ee66", now));
-    world.verified(door, &presenting(&credential), "ann")?;
+    let ann = world.verified(door, &presenting(&credential), "ann")?;
     for (what, keys) in &bad_sets {
         let asked = input([
             (field::ISSUER, text(&site.name)),
@@ -153,7 +154,17 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
         )?;
     }
     world.platform_issuer(&operator)?;
-    world.under_faults()?;
+    let person = Issuer::drawn(seed, "https://acme.example/people", 1);
+    world.bind(&tenant, &person, "records", Marks::PEOPLE)?;
+    let bob = world.verified(
+        door,
+        &presenting(&person.signed(&Claims::of("records", "subject-bob-ee67", now))),
+        "bob",
+    )?;
+    if ann.principal.kind() != CallerKind::AgentForPerson {
+        return Err(format!("a binding with no mark set verified ann as {:?}", ann.principal).into());
+    }
+    world.under_faults_with(&tenant, &bob)?;
     Ok(())
 }
 

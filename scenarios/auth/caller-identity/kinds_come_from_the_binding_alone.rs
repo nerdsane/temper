@@ -131,10 +131,12 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
         ..Arrival::default()
     };
     let caller = world.verified(door, &anonymous, "a caller with no credential")?;
+    let person = site.signed(&Claims::of("records", "subject-cat-9", now));
+    let person = world.verified(door, &presenting(&person), "a person")?;
     if caller.principal.kind() != CallerKind::Anonymous || caller.principal.acting_for().is_some() {
         return Err(format!("a caller with no credential verified as {caller:?}").into());
     }
-    world.under_faults()?;
+    world.under_faults_with(&tenant, &person)?;
     Ok(())
 }
 

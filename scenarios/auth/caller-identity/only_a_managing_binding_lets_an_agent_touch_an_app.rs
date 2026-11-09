@@ -179,7 +179,7 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
     else {
         return Err("delete-app by a verified platform credential was refused".into());
     };
-    world.under_faults()?;
+    world.under_faults_with(&tenant, &ann)?;
     Ok(())
 }
 

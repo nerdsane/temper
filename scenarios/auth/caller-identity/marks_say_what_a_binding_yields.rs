@@ -118,7 +118,7 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
     if after.principal.kind() != CallerKind::Person {
         return Err(format!("a rotation took the mark away: ann verified as {:?}", after.principal).into());
     }
-    world.under_faults()?;
+    world.under_faults_with(&tenant, &after)?;
     Ok(())
 }
 

@@ -151,7 +151,7 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
         "one app's caller at another",
         CallerRefusal::BoundToAnotherApp,
     )?;
-    world.under_faults()?;
+    world.under_faults_with(&a, &plain)?;
     Ok(())
 }
 

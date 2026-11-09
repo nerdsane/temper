@@ -65,7 +65,7 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
         &world.verified(door, &presenting(&there), "ann, on the other audience")?,
         &second,
     )?;
-    world.under_faults()?;
+    world.under_faults_with(&first, &ann)?;
     Ok(())
 }
 

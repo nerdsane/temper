@@ -111,7 +111,7 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
     if !matches!(&verifying, Verification::Verified(found) if *found.principal.id() == ann_id) {
         return Err(format!("a first write changed who ann is: {verifying:?}").into());
     }
-    world.under_faults()?;
+    world.under_faults_with(&tenant, &ann)?;
     Ok(())
 }
 
