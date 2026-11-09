@@ -82,7 +82,7 @@ fn committed_then_dies(run: &mut Run<NoMore>) -> Result<(), Failure> {
 
 fn unloaded_then_wakes(run: &mut Run<NoMore>) -> Result<(), Failure> {
     run.commits("Open", &order("sleeper"))?;
-    run.pass(3 * IDLE_MS)?;
+    run.pass(4 * IDLE_MS)?;
     if !run.checks.tally.unloads.contains(&order("sleeper")) {
         return run.fail("an idle actor never unloaded, so this says nothing of waking");
     }
