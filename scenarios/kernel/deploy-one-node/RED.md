@@ -175,3 +175,8 @@ scenario=a_control_key_stops_at_its_type seed=2 commit=777874d0e8ef58bd124680b29
 scenario=a_proposal_holds_only_bundle_hashes seed=0 commit=777874d0e8ef58bd124680b29651cad77e07139b assertion=transition 68: a proposal of "sk-live-mark" on "e38146216231136647cbf1da85df830a3d89a8af4165054ff5b6e82e0826404f" answered Proposed { position: 0 }
 scenario=a_proposal_holds_only_bundle_hashes seed=1 commit=777874d0e8ef58bd124680b29651cad77e07139b assertion=transition 68: a proposal of "sk-live-mark" on "e38146216231136647cbf1da85df830a3d89a8af4165054ff5b6e82e0826404f" answered Proposed { position: 0 }
 scenario=a_proposal_holds_only_bundle_hashes seed=2 commit=777874d0e8ef58bd124680b29651cad77e07139b assertion=transition 68: a proposal of "sk-live-mark" on "e38146216231136647cbf1da85df830a3d89a8af4165054ff5b6e82e0826404f" answered Proposed { position: 0 }
+
+`one_apps_move_cant_reach_anothers_pointer` runs on the real machine now, with no machine of its own, since 47-determinism lets only production code and its sample folders implement `ActorMachine`. Its red on its new text: at the commit below a pointer row is keyed by the app's id without its tenant, so two tenants' apps with one id share it, and the next commit undoes that.
+
+scenario=one_apps_move_cant_reach_anothers_pointer seed=0 commit=40b452eb071a64a89f2afab5f50c8bd9404165dd assertion=transition 246: the board has a pointer row "pointer:a00000000000000000000000000000001-", which is no app's key
+scenario=one_apps_move_cant_reach_anothers_pointer seed=1 commit=40b452eb071a64a89f2afab5f50c8bd9404165dd assertion=transition 246: the board has a pointer row "pointer:a00000000000000000000000000000001-", which is no app's key
