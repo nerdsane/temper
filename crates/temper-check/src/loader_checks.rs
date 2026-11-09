@@ -1897,9 +1897,12 @@ fn names_in_type(ty: &Type) -> Vec<&Name> {
 
 /// The shape of the library's `Personal[a]`: a value that holds something, or the erased value, which holds nothing.
 fn is_personal(ty: &Type) -> bool {
-    ty.includes_erased_value()
-        && matches!(ty, Type::Sum(variants)
-            if variants.len() == 2 && variants.iter().any(|(_, payload)| payload.is_some()))
+    let Type::Sum(variants) = ty else {
+        return false;
+    };
+    let mut others = variants.iter().filter(|(name, _)| name.as_str() != ERASED_VALUE);
+    let holds_something = others.next().is_some_and(|(_, payload)| payload.is_some());
+    ty.includes_erased_value() && holds_something && others.next().is_none()
 }
 
 /// Every name this app declares, with the kind that declares it, and none it only refers to.
