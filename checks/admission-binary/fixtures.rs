@@ -36,9 +36,10 @@ use temper_quint::library::TEXT as LIBRARY;
 /// new values take a new version, in `THIS_RELEASE` or `IR_VERSION`, which re-admits every app (S-EVOLVE-12),
 /// and a new row here, so a new hash under an old version fails. A checker whose code moved with its table
 /// unchanged takes a new version too, under the same hash.
-const CHECKER_RELEASES: [(u64, &str); 2] = [
+const CHECKER_RELEASES: [(u64, &str); 3] = [
     (1, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
     (2, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
+    (3, "d241312109af6927144d04ce74703f8dd99f6ca224911b85915eddf12cb70674"),
 ];
 const BUDGET_RELEASES: [(u64, &str); 2] = [
     (1, "4fa25804a24e8ffe9e6c878d0a36ff51401a07d0f9eefd8d63c5417f2ce98da5"),
