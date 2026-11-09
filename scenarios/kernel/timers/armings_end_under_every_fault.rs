@@ -7,9 +7,9 @@
 //! Each log is the real one, since a view can hold a tail lost with its node, and an arming in that tail was never
 //! armed. A request asks to see it, and what it finds is all from before the asking, since one that woke a ticket
 //! would fire what was still due.
+use super::real_log::log_from_before_asking;
 use super::tickets::{
-    IDLE_MS, Tickets, WATCHED_MS, Watching, Work, faults_here, live_armings, log_from_before_asking, moved, scripted,
-    settle, stopped, watch,
+    IDLE_MS, Tickets, WATCHED_MS, Watching, Work, faults_here, live_armings, moved, scripted, settle, stopped, watch,
 };
 use crate::Ending;
 use temper_sim::{Failure, FaultKind, Options, Sim};

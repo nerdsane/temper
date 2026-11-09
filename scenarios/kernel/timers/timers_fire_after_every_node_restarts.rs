@@ -6,9 +6,9 @@
 //! and every node dies at once. Some seeds bring them back before the timers are due and others after. Then the
 //! nodes run under the seed's faults with no request at all, and every timer must fire. The fire is read from the
 //! log, since the node that holds it can be lost before any view of it is read, and from before anyone asked.
+use super::real_log::log_from_before_asking;
 use super::tickets::{
-    IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, faults_here, fired_once, log_from_before_asking, moved, scripted,
-    settle, stopped, watch,
+    IDLE_MS, NODES, Tickets, WATCHED_MS, Watching, faults_here, fired_once, moved, scripted, settle, stopped, watch,
 };
 use crate::Ending;
 use temper_sim::{Failure, Options, Schedule, Sim, Step};
