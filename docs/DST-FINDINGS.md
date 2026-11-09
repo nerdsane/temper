@@ -117,6 +117,22 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the promise, not the code. The code does what the model's `Request` and S-1(c) say.
 - **Fixed:** not fixed. A default on S-COMMIT-03 reads a refusal as answering only its own attempt, as of the position it names, and that waits on Sesh. So a receipt settles a key and a refusal does not, while a caller has another attempt out. Nothing holds a client to any way of retrying.
 
+## 23. A message's end with no declared path was a commit nothing could read
+
+- **Scenario:** `a_fire_is_checked_at_the_position_it_fills` seed 0, then `a_kernel_commit_holds_its_time_due_and_bundle` seed 0.
+- **Found at:** fad2c9b5, on the way to main, and then ff398ef2.
+- **Wrong:** a message whose sender declares no path for how it ended was journaled under the message's cause and the kernel's action, which no app declares, so a commit under a move's cause named no move. Made a bookkeeping commit, it then named its cause twice, in `caused_by` as well as its kernel cause.
+- **Where:** our code, `crates/temper-kernel/src/commit/delivery.rs`.
+- **Fixed:** 625316a3, as a bookkeeping commit about the move that sent the message, with the message's place in its `message_outcome`.
+
+## 34. A commit's row read its message outcome and its outside effects in the other order from how it wrote them
+
+- **Scenario:** `effect_key_is_stored_and_kept_on_every_attempt` seed 0, with 12 others of `every_asked_effect_reaches_the_door`'s unit and every scenario here, on the way to main.
+- **Found at:** 45f65740, a merge of main's outside effects into delivery that was never pushed.
+- **Wrong:** `CommitRecord::to_row` wrote the effects and then the outcome, and `from_row` read the outcome first, so a row with either read as "Malformed { reading: \"a byte\" }" and the log stopped there.
+- **Where:** our code, `crates/temper-kernel/src/commit.rs`.
+- **Fixed:** a167780b, reading them in the order they are written.
+
 ## 22. A rule that compared two rows whole refused every move once the clock had moved
 
 - **Scenario:** `a_quint_rule_compares_rows_by_their_fields` seed 1. First seen in 6 of 280 runs of private ports through the same path, on 3 apps, whose ids are in `work/`.
