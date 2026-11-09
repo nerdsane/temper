@@ -201,6 +201,22 @@ pub const REQUEST_BODY: Limit<Bytes> = Limit::new(
     Reason::Attack("a body sent long so that reading it holds a node's memory"),
 );
 
+/// How many proposals one request makes of a bundle whose admission ended unknown, its control actor's holder having
+/// gone before its end came (S-VERIFY-01).
+pub const PROPOSALS_OF_ONE_REQUEST: Limit<Count> = Limit::new(
+    "proposals one request makes of its bundle",
+    Count(4),
+    Reason::Resource("each runs a whole admission and adds two commits to the control log"),
+);
+
+/// How many times one request asks whether the barrier has answered its deploy, before its caller hears that it can't
+/// say yet, and a repeat of the request gets the answer (S-VERIFY-02).
+pub const ASKS_FOR_A_DEPLOYS_ANSWER: Limit<Count> = Limit::new(
+    "asks of one request for its deploy's answer",
+    Count(64),
+    Reason::Resource("each is one read of the control actor, and a node adopts a deploy within its next few turns"),
+);
+
 /// How many keys one issuer's set may hold: its current key and those on their way in or out (S-AUTH-02). Every
 /// verification looks in the set, and every fold of its log reads it.
 pub const ISSUER_KEYS: Limit<Count> = Limit::new(

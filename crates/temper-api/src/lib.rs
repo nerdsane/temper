@@ -21,7 +21,9 @@ mod route;
 use temper_ir::encoding::Canonical;
 use temper_ir::hash::{bundle_hash, sha256};
 use temper_ir::kinds::principal::Principal;
-use temper_ir::limits::{Bytes, IDEMPOTENCY_KEY, REQUEST_BODY};
+use temper_ir::limits::{
+    ASKS_FOR_A_DEPLOYS_ANSWER, Bytes, Count, IDEMPOTENCY_KEY, Limit, PROPOSALS_OF_ONE_REQUEST, REQUEST_BODY,
+};
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_ir::verdict_record::VerdictRecord;
@@ -41,12 +43,6 @@ use crate::route::{Route, route_of};
 
 /// The header a write's key comes in (S-COMMIT-03).
 const IDEMPOTENCY_HEADER: &str = "idempotency-key";
-/// How many times an admission that ended unknown, its holder having gone, is proposed again before its caller hears
-/// so: one holder's death is ordinary, and a retry costs one more proposal in the log.
-const PROPOSALS_OF_ONE_REQUEST: Attempts = Attempts { left: 4 };
-/// How many times a deploy's answer is asked for before its caller hears that it can't say yet.
-const ASKS_FOR_A_DEPLOYS_ANSWER: Attempts = Attempts { left: 64 };
-
 /// What is left of a bounded retry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Attempts {
@@ -54,6 +50,10 @@ struct Attempts {
 }
 
 impl Attempts {
+    const fn of(limit: Limit<Count>) -> Self {
+        Self { left: limit.value().0 }
+    }
+
     fn spend(self) -> Option<Self> {
         self.left.checked_sub(1).map(|left| Self { left })
     }
@@ -683,7 +683,7 @@ impl Api {
             bundle,
             parent: String::new(),
             position: 0,
-            tries: PROPOSALS_OF_ONE_REQUEST,
+            tries: Attempts::of(PROPOSALS_OF_ONE_REQUEST),
             ended_unknown: 0,
         };
         let control = proposing.control.clone();
@@ -793,7 +793,7 @@ impl Api {
     fn heard_deploy(reply: Option<ControlReply>, proposing: Box<Proposing>) -> Turn {
         match reply {
             Some(ControlReply::Committed { position }) => {
-                Self::ask_deploy_answer(proposing, position, ASKS_FOR_A_DEPLOYS_ANSWER)
+                Self::ask_deploy_answer(proposing, position, Attempts::of(ASKS_FOR_A_DEPLOYS_ANSWER))
             }
             Some(ControlReply::Conflict { .. }) => done(refused(Status::Conflict, "conflict")),
             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
