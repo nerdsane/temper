@@ -6,6 +6,8 @@
 pub mod on_terms;
 mod questions;
 mod sorted_terms;
+mod text_means;
+mod truth_text;
 
 pub use questions::{Asking, NoQuestion, RuleObligation, obligations_of, reach_of};
 

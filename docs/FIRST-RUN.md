@@ -1,0 +1,204 @@
+# The first real run
+
+A real Quint app answering over real HTTP from a real `temper-serve` process, on the real temperd runtime, with a real S3-compatible bucket and real disk. Bucket, admission and node are separate processes. What follows is what ran, on what, and what did not.
+
+## What ran
+
+| | |
+|---|---|
+| Commit | `9f228485` on `work/serve`, the tree that landed on main with the four lines below |
+| Where | `workspace-temper-v2-3`, a workspace, on 9 November 2026, about 13:30 UTC |
+| The node | `target/debug/temper-serve`, one process, `Hosted<PlatformMachine>`, with a `ServedMachine` for an app's actors and the Cedar door on each move and read, on `temperd_runtime::Runtime`: real threads, real SQLite files under `--data`, one node with no Messaging. It links no loader, no skin and no `temper-check`, and holds what the verdict holds, through the IR's one decoder |
+| The bucket | SeaweedFS 4.53 `4ab66fb76`, `chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0`, in docker on loopback: a tool outside the repo, not linked and no dependency. It is not AWS S3 |
+| Admission | `target/debug/temper-admission`, its own process, with its pinned tools on `PATH`, writing to the app's own store, named by the app's handle's `app_key_prefix()` (decision 82). The verdict it writes holds the IR's canonical bytes of what the one loader made, and `decide_load` picks that verdict, so a node decodes and serves only what a verdict named |
+| The app | `docs/first-run/spec.qnt`: the notes app of `scenarios/read/first-path/world.rs`, with its marked part written by the real generator and two more statements, so a person may read a note and only a role closes one. It has no rules and no modules, which is what the gate admits today: its verdict's basis names the steps that have not run. A second app has no verdict at all |
+| The caller | `curl`, from `tools/first-run/run.sh`, under ES256 credentials from keys that script makes for that run. No real credential, and no credential or key printed |
+
+The bucket answers what the runtime asks of one, and the node's start probes the same: a write if absent, again, is 412; a write if it matches, under the wrong tag, is 412, and under the right one 200; a missing read is 404.
+
+## What is thin
+
+Each of these is real as far as it goes, and none is a stand-in. `docs/NOT-WIRED.md` says who thickens each.
+
+- **The bundle is given at start.** A node serves what its program was started with (`Actor::Given`), one bundle per app, with no swap. So the node starts once to make the app, and again told of it. A deploy moves the app's pointer in the control log and no node follows it, so `POST /apps/<id>/bundles` answers `"nodes_confirmed":false`: `AnswerOf` says `Waiting` of every deploy. The node's pointer waits on Sesh's ruling on `ctx.board()`.
+- **A bundle's hash is over its spec's text.** The node links no loader and no skin, and decodes the verdict's bytes through the IR's one decoder. But S-EVOLVE-08 wants the lowered IR inside the hash, and what binds the IR here is that it sits inside the verdict that names the hash. Moving it into the hash needs what proposes a bundle to send canonical bytes, since a route can't lower a spec, and `checks/49-bundle-hash` and `checks/44-admission-out-of-serve` hold today's hash.
+- **Plain HTTP on loopback.** No TLS: that needs a `uses` line and a linter row only Sesh can approve.
+- **One node, and nothing between actors.** No Messaging, so what a handler sends leaves no node, and no follow-on or outside effect runs. So this says nothing of temperd's transport: the failing real-gRPC tests of `temperd-runtime --test messaging` run a code path this node does not, and no handler here failed to start.
+- **One door per cold ask.** A request for an actor with no files lists the bucket through `Node::has_files` and is answered at `at_the_door` with no claim. A listing has the bucket client's own timeouts, and a node forgets past 65,536 actors it has seen files of, which costs each one listing more.
+- **Open files.** A node holds files open for each actor: under a shell's default of 1,024, `temper-v2-wt/temperd-tests`' run saw a real node's store fail at about 75 actors, and at the pin a message then went unanswered for 60 s, undiagnosed. No program of v2's may raise the limit, so `temper-serve` says at start what it has (`node: Max open files ...`), and `tools/first-run/run.sh` asks for all the shell allows. Nothing here ran near it: this run holds five actors.
+- **What an operator names.** Each app by its key prefix, bundle's hash and verdicts directory on the command line; the root key and the bucket's keys as files, with nothing rotating them. A request's nonce is a digest of the root key, the boot's clock and a count, not a random draw.
+- **The app.** No rule was proven. A bundle with a rule stops at the gate's rules step today.
+
+## A role on a real node
+
+Run by `checks/44-serve-runs` on `workspace-temper-v2-5`, 9 November 2026, about 15:35 UTC, at `9e60c686`. A person with no grant is refused `close`, which only the role `closer` permits. The app's owner gives that role by `POST /apps/<id>/grants`, naming the person's subject, and the node's door, which reads the control actor's log, lets the same person's move through. After `kill -9` a new life reads the same log and lets a second one through. The owner takes the role by `POST /apps/<id>/grants/take`, and the next one is refused. That one node asks the log at boot and on each commit of it that it confirms, with a second's wait in the script between an owner's answer and the next move, and no barrier.
+
+## What the refusals came from
+
+`serve:` lines are the node's own log, in the kernel's words. The agent's move ran on the note's own actor, and that actor said `Refused { reason: PolicyRefused }`: the policy door (`answers_through(CedarDoors, ...)`, on main), since the app permits `CallerPerson` alone. A read by that agent is refused by the same door's read statements, and no `said` line shows for it since a read's reply is no move's. Another tenant's person is refused by her own tenant's log, which holds no such app, and the platform's credential and no credential by `temper_kernel::caller`, none of which reached the actor or the policy door.
+
+## What did not run
+
+- The whole of `checks/61-no-unrun-code`. `checks/44-serve-runs` runs the real program, and by that check's own method, on this one script alone, 15 functions of `crates/temper-serve/` ran and none did not, and 9 of `crates/temper-io/src/listen.rs` and none. A function counts only if its process ends as a program does, not by `kill -9`, so its last life ends when its bucket goes away and the node stops itself.
+- `temper-v2 check` and `plant all` were not run: one full gate runs on main.
+- Nothing here ran under a fault: it is one run on one healthy machine, and a `kill -9`. The simulator is where the faults are.
+- A real gRPC run: this is one node. temperd's own real-gRPC tests (`temperd-runtime --test messaging`) are another agent's, and this says nothing of them.
+
+## The check lines, which Sesh allowed
+
+`temper-serve` could not be written within the rows as they stood. Asked "Allow the 4 check lines that put `temper-serve` on main?", Sesh answered "1 3 4 5 6 - yes" (decision 99).
+
+| File | The line | Why |
+|---|---|---|
+| `checks/crates.txt` | `crate temper-serve kernel` becomes `crate temper-serve kernel runtime` | What runs a node depends on the pinned runtime |
+| `vendor/temperd/determinism/linter/src/structure.rs` | `("temper-serve", KERNEL)` becomes `("temper-serve", SERVE)`, a new row: `NoWorld(&[IO_FAILURE_KIND])`, `ListedReach(&[IO_CRATE, "temperd_runtime::node", "temperd_s3::PlainSettings"])` | `KERNEL` reaches neither the I/O crate, whose `arguments` `SERVE_MAY_NAME` already lets it name, nor the runtime. The row's world stays closed: threads, channels and the clock are in `temperd_runtime::node` |
+| `checks/admission-binary/structure.rs` | `SERVE_MAY_NAME` gains `"listen"` | Nothing it names takes a connection |
+| `checks/48-scope` | `door_uses` gains an arm for `crates/temper-serve/src/main.rs`: its import of `mint_running`, and a call of it | `NodeBundles::hold` takes a handle, the door is the only way to one, and a node's program has to hold a bundle before any actor runs. The name comes from the operator's command line, and no request or record picks it |
+
+And one that is no line: `checks/44-serve-runs` runs the real program on a real bucket, and needs docker and the bucket's image, pinned by its digest, on whichever machine runs it. On the gate's `workspace-temper-v2`, docker 29.9.2-2 is there and that digest pulls, and `checks/61-no-unrun-code` runs it side by side with the rest. It exits 2 where it can't run.
+
+## What the checks said
+
+By name, with the lines above in. Findings that name no file of this work are listed as what they are, and were not looked into.
+
+| Check | Result |
+|---|---|
+| `41-crate-graph`, `44-admission-out-of-serve`, `44-listener`, `44-serve-runs`, `48-scope`, `50-ledger` | pass on the tree that landed, `44-serve-runs` and this run at `9f228485` |
+| `47-determinism` | `temper-serve` holds no finding under its row, and `determinism: ok`. Its structure lints find `temper-kernel`'s P-256 calls past `KERNEL_THAT_SEALS`, in `presentation.rs` and `lib.rs`, until the keeper's change lands |
+| `81-lines-and-packages` | fails on its total alone, as main did before this: past its budget of 185617, and `temper-serve` adds to that. No outside package is unapproved |
+| `42-no-escapes`, `43-one-way-out`, `45-app-input`, `46-limits`, `48-typed-ids`, `49-kernel-generic`, `49-one-loader`, `49-one-owner`, `49-policy-sheet`, `49-read-door` | not run at this commit. At earlier merges their findings named no file of this work |
+| `a_quint_app_answers_its_own_tenant`, `a_stored_bundle_runs_what_the_loader_made`, `an_admitting_verdict_holds_what_a_node_serves` | pass seeds 0, 1 and 2 at `e5fefa62`, under the policy door. Each of the last two was red first, in `scenarios/kernel/quint-apps/RED.md` |
+
+## Again, by hand
+
+```bash
+cargo build -p temper-serve -p temper-admission
+docker run -d --name temper-first-run-s3 --user "$(id -u):$(id -g)" -p 127.0.0.1:18333:8333 \
+  -v "$data:/data" -v "$secrets/s3.json:/s3.json:ro" docker.io/chrislusf/seaweedfs:latest \
+  server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 -volume.max=200 -master.volumeSizeLimitMB=128
+```
+
+`s3.json` holds a throwaway access key and secret made for the run, as SeaweedFS's identities file has them, and the file passed as `--bucket-keys` the same two on two lines. Then a bucket no earlier run used, since a cluster's log keeps its first platform issuer and each run makes a new one: a later run in the same bucket answers `401 bad_signature`, as it should. Then, on a machine that keeps admission's pinned tools where a workspace does:
+
+```bash
+tools/first-run/run.sh <run directory> http://127.0.0.1:18333 <bucket> <file of the bucket's keys>
+```
+
+## The run, as it printed
+
+```text
+9f228485 Merge branch 'work/serve-land' into work/serve
+run directory /home/user/first-run/run-130725, bucket first-run-130725
+make bucket 200
+$ temper-serve --listen :18080 --bucket-endpoint http://127.0.0.1:18333 --bucket first-run-130725 --data /home/user/first-run/run-130725/data   # pid 3866541
+$ curl -X POST http://127.0.0.1:18080/tenants  # as platform
+200 {"tenant":"eaca29d548843eae4646f3be4859ff31","log":"teaca29d548843eae4646f3be4859ff31-platform"}
+$ curl -X POST http://127.0.0.1:18080/tenants/eaca29d548843eae4646f3be4859ff31/issuers  # as platform
+200 {"position":0}
+$ curl -X POST http://127.0.0.1:18080/tenants  # as platform
+200 {"tenant":"6f575988fc751ff919085bfa62d6c733","log":"t6f575988fc751ff919085bfa62d6c733-platform"}
+$ curl -X POST http://127.0.0.1:18080/tenants/6f575988fc751ff919085bfa62d6c733/issuers  # as platform
+200 {"position":0}
+$ curl -X POST http://127.0.0.1:18080/apps  # as ann
+200 {"app":"6f975a03c365100fee98037f396bc42","position":1}
+$ curl -X POST http://127.0.0.1:18080/apps  # as ann
+200 {"app":"ede208a4adf2cf6fe88350b08f783444","position":3}
+$ temper-admission --bundle docs/first-run/spec.qnt --store /home/user/first-run/run-130725/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-
+admission: admitted b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be: /home/user/first-run/run-130725/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be/1-1-3-0-2.verdict
+exit 0
+$ kill -9 3866541
+$ temper-serve --listen :18080 --bucket-endpoint http://127.0.0.1:18333 --bucket first-run-130725 --data /home/user/first-run/run-130725/data --app teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42- b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be /home/user/first-run/run-130725/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be --app teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444- b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be /home/user/first-run/run-130725/stores/no-verdict-was-written  # pid 3867659
+$ curl -X POST http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.write  # as ann
+422 {"code":"no_bundle"}
+$ curl -X POST http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/bundles  # as ann
+200 {"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","position":2,"nodes_confirmed":false}
+$ curl -X POST http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.write  # as ann
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":0,"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","mark":"recorded"}
+$ curl -X GET http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')  # as ann
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":0,"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","fields":{"says":"written over real http","phase":"Open","created":1794229652024,"updated":1794229652024}}
+$ curl -X GET http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/$metadata  # as ann
+200 <?xml version="1.0" encoding="utf-8"?><edmx:Edmx Version="4.01" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx"><edmx:DataServices><Schema Namespace="6f975a03c365100fee98037f396bc42" Alias="App" xmlns="http://docs.oasis-open.org/odata/ns/edm"><EntityType Name="Note"><Key><PropertyRef Name="id"/></Key><Property Name="id" Type="Edm.String" Nullable="false"/><Property Name="phase" Type="Edm.String"/><Property Name="says" Type="Edm.String"/></EntityType><Action Name="write" IsBound="true"><Parameter Name="bindingParameter" Type="App.Note"/><Parameter Name="says" Type="Edm.String"/></Action><Action Name="amend" IsBound="true"><Parameter Name="bindingParameter" Type="App.Note"/><Parameter Name="says" Type="Edm.String"/></Action><Action Name="close" IsBound="true"><Parameter Name="bindingParameter" Type="App.Note"/></Action><EntityContainer Name="Container"><EntitySet Name="Note" EntityType="App.Note"/></EntityContainer></Schema></edmx:DataServices></edmx:Edmx>
+$ curl -X POST http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend  # as agent
+403 {"code":"not_allowed","refused_by":{"kind":"no_statement"},"would_pass":{"kind":"callers","who":[{"kind":"caller","name":"person","on_condition":false}]},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the app's policy, where no statement permits it; a person would pass. No decision would change this."}
+$ curl -X GET http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')  # as agent
+403 {"code":"not_allowed","refused_by":{"kind":"no_statement"},"would_pass":{"kind":"callers","who":[{"kind":"caller","name":"person","on_condition":false}]},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the app's policy, where no statement permits it; a person would pass. No decision would change this."}
+$ curl -X POST http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend  # as bea
+404 {"code":"no_such"}
+$ curl -X POST http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend  # as platform
+403 {"code":"not_allowed"}
+$ curl -X POST http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend  # as none
+401 {"code":"no_credential"}
+$ curl -X GET http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')  # as ann
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":0,"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","fields":{"says":"written over real http","phase":"Open","created":1794229652024,"updated":1794229652024}}
+$ kill -9 3867659
+$ temper-serve --listen :18080 --bucket-endpoint http://127.0.0.1:18333 --bucket first-run-130725 --data /home/user/first-run/run-130725/data --app teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42- b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be /home/user/first-run/run-130725/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be --app teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444- b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be /home/user/first-run/run-130725/stores/no-verdict-was-written  # pid 3868415
+$ curl -X GET http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')  # as ann
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":0,"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","fields":{"says":"written over real http","phase":"Open","created":1794229652024,"updated":1794229652024}}
+$ curl -X POST http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend  # as ann
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":1,"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","mark":"recorded"}
+$ curl -X GET http://127.0.0.1:18080/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')  # as ann
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":1,"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","fields":{"says":"amended by a later life","phase":"Open","created":1794229652024,"updated":1794229654101}}
+$ curl -X POST http://127.0.0.1:18080/apps/ede208a4adf2cf6fe88350b08f783444/bundles  # as ann
+503 {"code":"admission_unknown"}
+$ curl -X POST http://127.0.0.1:18080/apps/ede208a4adf2cf6fe88350b08f783444/tdata/Note('first')/App.write  # as ann
+422 {"code":"no_bundle"}
+$ kill -9 3868415
+script exit 0
+---- node log
+node: Max open files 524288 524288 files
+serve: listening on :18080
+serve: POST /tenants 200
+serve: POST /tenants/eaca29d548843eae4646f3be4859ff31/issuers 200
+serve: POST /tenants 200
+serve: POST /tenants/6f575988fc751ff919085bfa62d6c733/issuers 200
+serve: POST /apps 200
+serve: POST /apps 200
+serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42- serves b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be, as a verdict holds it
+serve: no verdict lets this node load b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be, so it serves teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444- nothing
+node: Max open files 524288 524288 files
+serve: listening on :18080
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.write 422
+serve: POST /apps/6f975a03c365100fee98037f396bc42/bundles 200
+serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first said Applied { position: 0 }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.write 200
+serve: GET /apps/6f975a03c365100fee98037f396bc42/tdata/Note('first') 200
+serve: GET /apps/6f975a03c365100fee98037f396bc42/$metadata 200
+serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first said Refused { reason: PolicyRefused }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend 403
+serve: GET /apps/6f975a03c365100fee98037f396bc42/tdata/Note('first') 403
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend 404
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend 403
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend 401
+serve: GET /apps/6f975a03c365100fee98037f396bc42/tdata/Note('first') 200
+serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42- serves b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be, as a verdict holds it
+serve: no verdict lets this node load b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be, so it serves teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444- nothing
+node: Max open files 524288 524288 files
+serve: listening on :18080
+serve: GET /apps/6f975a03c365100fee98037f396bc42/tdata/Note('first') 200
+serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first said Applied { position: 1 }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend 200
+serve: GET /apps/6f975a03c365100fee98037f396bc42/tdata/Note('first') 200
+serve: POST /apps/ede208a4adf2cf6fe88350b08f783444/bundles 503
+serve: POST /apps/ede208a4adf2cf6fe88350b08f783444/tdata/Note('first')/App.write 422
+---- the bucket
+      1 actors/cluster-platform
+      6 actors/cluster-platform/e1
+      1 actors/cluster-platform/e2
+      1 actors/cluster-platform/e3
+      2 actors/t…-platform
+      7 actors/t…-platform/e1
+      2 actors/t…-platform/e2
+      1 actors/t…-platform/e3
+      1 actors/t…-…-Note-first
+      2 actors/t…-…-Note-first/e1
+      2 actors/t…-…-Note-first/e2
+      2 actors/t…-…-control
+      6 actors/t…-…-control/e1
+      1 actors/t…-…-control/e2
+      1 nodes
+      3 probes/1
+      1 wake
+---- the disk
+400K	/home/user/first-run/run-130725/data
+actors
+```

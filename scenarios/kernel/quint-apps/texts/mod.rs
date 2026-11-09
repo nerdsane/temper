@@ -6,6 +6,7 @@ mod counter;
 mod fuses;
 mod parcels;
 mod registry;
+mod shelves;
 mod shop;
 mod shop_charge;
 mod shop_score;
@@ -17,6 +18,7 @@ pub const PARCELS: Sample = Sample {
     text: parcels::TEXT,
     modules: &[],
     leaves_its_marked_part: false,
+    permits_every_move: false,
 };
 
 /// The counter `checks/44-admission-no-modes` runs through admission.
@@ -25,6 +27,7 @@ pub const COUNTER: Sample = Sample {
     text: counter::TEXT,
     modules: &[],
     leaves_its_marked_part: true,
+    permits_every_move: false,
 };
 
 /// The app `checks/49-kernel-generic` keeps in the shape a corpus app takes.
@@ -33,6 +36,7 @@ pub const REGISTRY: Sample = Sample {
     text: registry::TEXT,
     modules: &[],
     leaves_its_marked_part: true,
+    permits_every_move: false,
 };
 
 /// The app that uses every form the Temper library lists, with the two modules it names.
@@ -41,6 +45,7 @@ pub const SHOP: Sample = Sample {
     text: shop::TEXT,
     modules: &[("score.rs", shop_score::TEXT), ("charge.rs", shop_charge::TEXT)],
     leaves_its_marked_part: false,
+    permits_every_move: true,
 };
 
 /// Fuses whose first timer's every delivery fails when the second is too far off for a host to set.
@@ -49,4 +54,14 @@ pub const FUSES: Sample = Sample {
     text: fuses::TEXT,
     modules: &[],
     leaves_its_marked_part: false,
+    permits_every_move: false,
+};
+
+/// Shelves whose guard and rule across moves compare a row whole.
+pub const SHELVES: Sample = Sample {
+    path: "shelves.qnt",
+    text: shelves::TEXT,
+    modules: &[],
+    leaves_its_marked_part: false,
+    permits_every_move: false,
 };

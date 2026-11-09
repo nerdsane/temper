@@ -23,11 +23,10 @@ pub mod record;
 pub mod rule;
 pub mod timer;
 
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::limits::{Bytes, Count};
-use crate::values::Name;
+use crate::values::{Name, Text};
 use action::{Action, Sources};
 use converter::Converter;
 use door::{Door, DoorMark};
@@ -37,6 +36,7 @@ use policy::Policy;
 use record::{Record, ShortLived};
 use rule::Rule;
 use timer::Timer;
+//@ use vstd::prelude::*;
 
 /*~ data { ~*/
 
@@ -127,11 +127,22 @@ impl Kind {
     }
 }
 
+//@ verus! {
+
 /*~ verus! { ~*/
 
 /// The sentence a guard or a rule is written with, which the policy sheet shows (S-POLICY-08).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Sentence(pub String);
+#[derive(Debug, PartialEq, Eq)]
+pub struct Sentence(pub Text);
+
+impl Clone for Sentence {
+    fn clone(&self) -> Self /*~ named copy ~*/
+    /*~ ensures copy.0@ == self.0@, ~*/ {
+        Self(self.0.clone())
+    }
+}
+
+//@ } // verus!
 
 /*~ } ~*/
 
@@ -140,6 +151,8 @@ impl Sentence {
         self.0.trim().is_empty()
     }
 }
+
+//@ verus! {
 
 /*~ data { ~*/
 
@@ -171,6 +184,7 @@ pub enum BundleLimit {
 }
 
 /*~ } ~*/
+//@ } // verus!
 
 /*~ verus! { ~*/
 

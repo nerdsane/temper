@@ -9,7 +9,6 @@ use super::world::{
     the_platform, with_faults,
 };
 use crate::Ending;
-use std::collections::BTreeMap;
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::values::Value;
 use temper_kernel::caller::CallerDoor;
@@ -34,7 +33,7 @@ fn off_the_curve(key: &Value) -> Value {
     let Value::Record(parts) = key else {
         return key.clone();
     };
-    let mut parts: BTreeMap<_, _> = parts.clone();
+    let mut parts = parts.clone();
     parts.insert(name("y"), text(&"1".repeat(64)));
     Value::Record(parts)
 }
@@ -151,6 +150,21 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
         refused_as_bad_input(
             world.answer(CLUSTER_LOG, &request)?,
             &format!("a first-start record with {what}"),
+        )?;
+    }
+    for blank in [" ", ""] {
+        let asked = input([(field::ISSUER, text(blank)), (field::KEYS, operator.keys())]);
+        let key = world.key();
+        let request = PlatformRequest {
+            key,
+            action: PlatformAction::RecordPlatformIssuer,
+            input: asked,
+            principal: the_platform(),
+            verified_under: None,
+        };
+        refused_as_bad_input(
+            world.answer(CLUSTER_LOG, &request)?,
+            &format!("a first-start record with the issuer {blank:?}"),
         )?;
     }
     world.platform_issuer(&operator)?;

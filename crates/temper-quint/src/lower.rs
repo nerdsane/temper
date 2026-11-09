@@ -9,6 +9,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, ManyOp, MatchArm as IrArm, UnaryOp};
@@ -90,10 +91,14 @@ pub struct Lowering<'p, 'a> {
     pub program: &'p Program<'a>,
     /// Per module, its wire table.
     pub wires: BTreeMap<usize, Wires>,
+    /// The wire names something asked for, by module: one nothing asked for names nothing.
+    pub wires_read: Cell<BTreeSet<(usize, String)>>,
     /// Per record module, its record's wire name.
     pub records: BTreeMap<usize, Name>,
     /// Per module and table variable, the record whose table it is.
     pub tables: BTreeMap<String, Name>,
+    /// Per record, the fields its `Row` declares, by their wire names. A stored row also holds the kernel's two times.
+    pub row_fields: BTreeMap<Name, Vec<Name>>,
     /// How many nodes this file has spent.
     spent: u64,
     fresh: u64,
@@ -108,8 +113,10 @@ impl<'p, 'a> Lowering<'p, 'a> {
         Self {
             program,
             wires: BTreeMap::new(),
+            wires_read: Cell::new(BTreeSet::new()),
             records: BTreeMap::new(),
             tables: BTreeMap::new(),
+            row_fields: BTreeMap::new(),
             spent: 0,
             fresh: 0,
             tables_read: 0,
@@ -136,6 +143,9 @@ impl<'p, 'a> Lowering<'p, 'a> {
     /// A declared name, by the wire name its module gives it.
     pub fn wire(&self, module: usize, quint: &str, span: Span) -> Result<Name, Refusal> {
         if let Some(wire) = self.wires.get(&module).and_then(|wires| wires.get(quint)) {
+            let mut read = self.wires_read.take();
+            read.insert((module, quint.to_string()));
+            self.wires_read.set(read);
             return Ok(wire.clone());
         }
         match Name::parse(quint) {
@@ -243,7 +253,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 plain(self.node(module, span, Ir::Literal(Value::Bool(*value)), Shape::Plain, &[])?)
             }
             ExprKind::Text(text) => {
-                let made = Ir::Literal(Value::Text(text.text.to_string()));
+                let made = Ir::Literal(Value::Text(text.text.to_string().into()));
                 plain(self.node(module, span, made, Shape::Text(text.text.to_string()), &[])?)
             }
             ExprKind::Call { operator, arguments } => {
@@ -547,8 +557,8 @@ impl<'p, 'a> Lowering<'p, 'a> {
             BinaryOperator::Less => BinaryOp::Less,
             BinaryOperator::GreaterOrEqual => BinaryOp::GreaterOrEqual,
             BinaryOperator::LessOrEqual => BinaryOp::LessOrEqual,
-            BinaryOperator::NotEqual => BinaryOp::NotEqual,
-            BinaryOperator::Equal => BinaryOp::Equal,
+            BinaryOperator::NotEqual => return self.equality(module, span, BinaryOp::NotEqual, left, right),
+            BinaryOperator::Equal => return self.equality(module, span, BinaryOp::Equal, left, right),
             BinaryOperator::Iff => BinaryOp::Iff,
             BinaryOperator::Implies => BinaryOp::Implies,
             BinaryOperator::And => return self.many_node(module, span, ManyOp::And, &[left, right], Shape::Plain),
@@ -558,6 +568,44 @@ impl<'p, 'a> Lowering<'p, 'a> {
             }
         };
         self.binary_node(module, span, op, left, right, Shape::Plain)
+    }
+
+    /// Whether two values are equal, or differ. A row is equal to a row in the fields its type declares, as Quint reads
+    /// it: to Quint a row holds no more, and a stored row also holds the times the kernel keeps on it. Anything of
+    /// another shape is compared whole.
+    fn equality(
+        &mut self,
+        module: usize,
+        span: Span,
+        op: BinaryOp,
+        one: &Lowered,
+        two: &Lowered,
+    ) -> Result<Lowered, Refusal> {
+        let record = match (&one.shape, &two.shape) {
+            (Shape::Record(record), _) | (_, Shape::Record(record)) => record.clone(),
+            _ => return self.binary_node(module, span, op, one, two, Shape::Plain),
+        };
+        let Some(fields) = self.row_fields.get(&record).cloned() else {
+            return self.binary_node(module, span, op, one, two, Shape::Plain);
+        };
+        let mut each = Vec::new();
+        for field in fields {
+            let read = |of: &Lowered| {
+                Box::new(Ir::Field {
+                    of: Box::new(of.expr.clone()),
+                    record: record.clone(),
+                    field: field.clone(),
+                })
+            };
+            let same = Ir::Binary(BinaryOp::Equal, read(one), read(two));
+            each.push(self.node(module, span, same, Shape::Plain, &[one, two])?);
+        }
+        let parts: Vec<&Lowered> = each.iter().collect();
+        let all = self.many_node(module, span, ManyOp::And, &parts, Shape::Plain)?;
+        if op == BinaryOp::NotEqual {
+            return self.unary_node(module, span, UnaryOp::Not, &all, Shape::Plain);
+        }
+        Ok(all)
     }
 
     fn many_node(
@@ -629,7 +677,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 }
                 self.charge(module, span, nodes)?;
                 Ok(Lowered {
-                    expr: Ir::MakeRecord(fields),
+                    expr: Ir::MakeRecord(fields.into()),
                     shape: Shape::Plain,
                     nodes,
                 })
@@ -1114,8 +1162,8 @@ impl<'p, 'a> Lowering<'p, 'a> {
             ("put" | "set", [map, key, value]) => self.put_node(module, span, map, key, value),
             (_, [one, two]) => {
                 let op = match named {
-                    "eq" => BinaryOp::Equal,
-                    "neq" => BinaryOp::NotEqual,
+                    "eq" => return self.equality(module, span, BinaryOp::Equal, one, two),
+                    "neq" => return self.equality(module, span, BinaryOp::NotEqual, one, two),
                     "iff" => BinaryOp::Iff,
                     "implies" => BinaryOp::Implies,
                     "iadd" => BinaryOp::Add,
@@ -1455,7 +1503,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         }
         let parts: Vec<&Lowered> = lowered.iter().collect();
         let made = Ir::Format {
-            template: template.to_string(),
+            template: template.to_string().into(),
             values: lowered.iter().map(|value| value.expr.clone()).collect(),
         };
         Ok(Held::Value(self.node(

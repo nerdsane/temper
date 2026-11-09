@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# What a start, a read and an idle stretch cost, measured on the real machine on real nodes over the pinned runtime's
+# real engine, by what its bucket and transaction were asked and what its machine keeps. A start reads only the end of
+# one actor's log, whatever that actor's history, its other records or its app's other actors come to, with the
+# runtime's restore of that actor's database shown apart. An idle actor causes nothing, loaded or not, and an idle
+# cluster's lease renewals stay within their budget and grow with nothing. A due actor is found with no record read. An
+# actor with work pending stays loaded and then goes. A machine keeps none of what it touched, and its start writes nothing.
+# What it can't measure yet, it prints as not yet. Exit 1 means a budget is broken, and exit 2 means this could not run.
+# covers = ["S-CLUSTER-06", "B-06", "B-07"]
+# route = "budget"
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+mkdir -p "$libs" || exit 2
+CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-kernel -p temper-sim || exit 2
+debug="$(cd "$libs/debug" && pwd)"
+rustc --edition 2024 --cap-lints allow -o "$built/measure" -L "dependency=$debug/deps" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_step=$debug/libtemper_step.rlib" \
+    --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+    --extern "temper_sim=$debug/libtemper_sim.rlib" \
+    checks/start-read-idle/measure.rs || exit 2
+"$built/measure"

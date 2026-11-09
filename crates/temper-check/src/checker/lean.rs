@@ -1,6 +1,6 @@
 //! Lean's checker, as Verus specifications. What is here says what `proofs/lean/checker/Checker/Proof.lean`
 //! and `Checker/Rules/` say, under the same names as far as Rust's case allows, and it holds no code: rustc reads
-//! this file as comments. `mod.rs`, `apply.rs`, `arith.rs` and `schema.rs` prove that they do what is here.
+//! this file as comments. `mod.rs`, `judge.rs`, `apply.rs`, `arith.rs` and `schema.rs` prove that they do what is here.
 //!
 //! So the theorem `accepted_proof_means_the_claim_holds` reaches the Rust as far as what is here says what the
 //! Lean says. That is compared by reading, side by side. `checks/core-proofs/mirror.py` makes sure the reading
@@ -102,16 +102,24 @@ pub open spec fn checked_conclusion(sig: Sig, stated: Option<Tm>, c: Tm) -> Opti
     if sort_of(sig, c) == Some(BOOL) && (stated is None || stated == Some(c)) { Some(c) } else { None }
 }
 
-/// Lean's `Command`, but for `.read`. A proof's `let` is that: it changes nothing but the next number, and a
-/// number here is the proof's own, so a run with no `.read` is the same run.
-pub ghost enum Command {
+/// Lean's `Rule`: a row written by hand, or a row of data as its text says it.
+pub ghost enum Rule<'r> {
+    Computed(Computed),
+    Row(RowText<'r>),
+}
+
+/// Lean's `Command`, but for `.read` and `.lemma`. A proof's `let` is `.read`: it changes nothing but the next number,
+/// and a number here is the proof's own, so a run with no `.read` is the same run. And `.lemma` is a step of the row
+/// `lemma` here, whose argument is the lemma's name where Lean's is its place in `known`, so `given` holds that.
+pub ghost enum Command<'r> {
     Assume(Tm),
     Suppose(Tm),
     Discharge(nat),
+    Step { rule: Rule<'r>, premises: Seq<nat>, given: Seq<Arg>, args: Seq<Tm>, stated: Option<Tm> },
 }
 
-/// Lean's `checkCommand`, for what is above.
-pub open spec fn check_command(sig: Sig, facts: Set<Tm>, s: State, command: Command) -> Option<State> {
+/// Lean's `checkCommand` for what opens and closes scopes and takes facts.
+pub open spec fn check_plain<'r>(sig: Sig, facts: Set<Tm>, s: State, command: Command<'r>) -> Option<State> {
     match command {
         Command::Assume(f) => if facts.contains(f) { Some(conclude(s, f)) } else { None },
         Command::Suppose(f) => {
@@ -139,12 +147,135 @@ pub open spec fn check_command(sig: Sig, facts: Set<Tm>, s: State, command: Comm
                 None
             }
         }
+        Command::Step { .. } => None,
     }
+}
+
+/// Lean's `argumentExists`.
+pub open spec fn argument_exists(sig: Sig, t: Tm) -> bool {
+    match t {
+        Tm::App(Head::List, ts) => forall|i: int| 0 <= i < ts.len() ==> sort_of(sig, #[trigger] ts[i]) is Some,
+        _ => sort_of(sig, t) is Some,
+    }
+}
+
+/// Lean's `stepConclusion`, over either kind of row, with `.lemma` as the row `lemma`.
+pub open spec fn step_conclusion<'r>(
+    rule: Rule<'r>,
+    sig: Sig,
+    opens: Seq<Tm>,
+    known: Map<String, Seq<Tm>>,
+    ps: Seq<Tm>,
+    given: Seq<Arg>,
+    args: Seq<Tm>,
+) -> Option<Tm> {
+    match rule {
+        Rule::Computed(computed) => computed_conclude(computed, sig, opens, known, ps, given, args),
+        Rule::Row(row) => row_apply(row, sig, ps, args),
+    }
+}
+
+/// Lean's `checkCommand`.
+pub open spec fn check_command<'r>(sig: Sig, known: Map<String, Seq<Tm>>, facts: Set<Tm>, s: State, command: Command<'r>) -> Option<State> {
+    match command {
+        Command::Step { rule, premises, given, args, stated } => {
+            match premises_of(s, premises) {
+                None => None,
+                Some(ps) => {
+                    if forall|i: int| 0 <= i < args.len() ==> argument_exists(sig, #[trigger] args[i]) {
+                        match step_conclusion(rule, sig, opens(s), known, ps, given, args) {
+                            None => None,
+                            Some(c) => {
+                                match checked_conclusion(sig, stated, c) {
+                                    None => None,
+                                    Some(kept) => Some(conclude(s, kept)),
+                                }
+                            }
+                        }
+                    } else {
+                        None
+                    }
+                }
+            }
+        }
+        _ => check_plain(sig, facts, s, command),
+    }
+}
+
+/// Lean's `runCommands`.
+pub open spec fn run_commands<'r>(sig: Sig, known: Map<String, Seq<Tm>>, facts: Set<Tm>, s: State, commands: Seq<Command<'r>>) -> Option<State>
+    decreases commands.len(),
+{
+    if commands.len() == 0 {
+        Some(s)
+    } else {
+        match check_command(sig, known, facts, s, commands[0]) {
+            None => None,
+            Some(next) => run_commands(sig, known, facts, next, commands.drop_first()),
+        }
+    }
+}
+
+/// Lean's `Term.isPlainFact.noSkolem`.
+pub open spec fn no_skolem(t: Tm) -> bool
+    decreases t,
+{
+    match t {
+        Tm::Var(_) | Tm::Bool(_) | Tm::Int(_) => true,
+        Tm::Witness(..) => false,
+        Tm::App(head, args) => !(head is Purify) && !(head is List) && no_skolem_list(args),
+        Tm::Quant(_, _, body) => no_skolem(*body),
+    }
+}
+
+/// Lean's `Term.isPlainFact.noSkolemList`.
+pub open spec fn no_skolem_list(ts: Seq<Tm>) -> bool
+    decreases ts,
+{
+    ts.len() == 0 || (no_skolem(ts[0]) && no_skolem_list(ts.drop_first()))
+}
+
+/// Lean's `Term.isPlainFact`.
+pub open spec fn is_plain_fact(t: Tm) -> bool {
+    free_vars(t).len() == 0 && no_skolem(t)
 }
 
 /// What Lean's `accepts` asks of how a run ends: no scope open, and it ended on `false`.
 pub open spec fn ends_as_a_proof_must(s: State) -> bool {
     s.frames.len() == 0 && s.last_at_top == Some(Tm::Bool(false))
+}
+
+/// Lean's `accepts`, for what a run reads: every command checks, it ends on `false`, and no scope is open. The rest of
+/// what `accepts` asks, `isQuestion`, is what the reader promises of what it read.
+pub open spec fn accepts<'r>(sig: Sig, known: Map<String, Seq<Tm>>, facts: Set<Tm>, commands: Seq<Command<'r>>) -> bool {
+    match run_commands(sig, known, facts, state_start(), commands) {
+        None => false,
+        Some(s) => ends_as_a_proof_must(s),
+    }
+}
+
+/// What one more command does to a run: `runCommands` goes from the front, and a run from the back.
+pub proof fn lemma_run_one_more<'r>(sig: Sig, known: Map<String, Seq<Tm>>, facts: Set<Tm>, s: State, commands: Seq<Command<'r>>, one: Command<'r>, reached: State)
+    requires
+        run_commands(sig, known, facts, s, commands) == Some(reached),
+    ensures
+        run_commands(sig, known, facts, s, commands.push(one)) == check_command(sig, known, facts, reached, one),
+    decreases commands.len(),
+{
+    let whole = commands.push(one);
+    assert(whole[0] == if commands.len() == 0 { one } else { commands[0] });
+    if commands.len() == 0 {
+        assert(whole.drop_first() =~= Seq::<Command<'r>>::empty());
+        assert(reached == s);
+        assert(whole[0] == one);
+        if let Some(next) = check_command(sig, known, facts, s, one) {
+            assert(run_commands(sig, known, facts, next, whole.drop_first()) == Some(next));
+        }
+    } else {
+        assert(whole.drop_first() =~= commands.drop_first().push(one));
+        let next = check_command(sig, known, facts, s, commands[0])->0;
+        lemma_run_one_more(sig, known, facts, next, commands.drop_first(), one, reached);
+    }
 }
 
 // ---- what a rule is given, and what it promises ----
@@ -301,6 +432,12 @@ pub open spec fn is_list(t: Tm) -> bool {
     t is App && t->App_0 == Head::List
 }
 
+/// What Lean's `chainMResolution` asks of what is left: all of it is the conclusion, or among its literals.
+pub open spec fn chain_ends_in(left: Seq<Tm>, concluded: Tm) -> bool {
+    (left.len() > 0 && forall|i: int| 0 <= i < left.len() ==> #[trigger] left[i] == concluded)
+        || (forall|i: int| 0 <= i < left.len() ==> literals_of(concluded).contains(#[trigger] left[i]))
+}
+
 /// Lean's `chainMResolution`.
 pub open spec fn chain_m_resolution(sig: Sig, ps: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
     if ps.len() >= 1 && args.len() == 3 && is_list(args[1]) && is_list(args[2]) {
@@ -313,11 +450,83 @@ pub open spec fn chain_m_resolution(sig: Sig, ps: Seq<Tm>, args: Seq<Tm>) -> Opt
         };
         match chain_left(sig, read_clause(first_pivot, ps[0]), ps.drop_first(), pols, ls) {
             Some(left) => {
-                if (left.len() > 0 && forall|i: int| 0 <= i < left.len() ==> #[trigger] left[i] == args[0])
-                    || (forall|i: int| 0 <= i < left.len() ==> literals_of(args[0]).contains(#[trigger] left[i])) {
+                if chain_ends_in(left, args[0]) {
                     Some(args[0])
                 } else {
                     None
+                }
+            }
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `clauseList`.
+pub open spec fn clause_list(t: Tm) -> Option<Seq<Tm>> {
+    match t {
+        Tm::App(Head::Op(Op::Or), ls) => Some(ls),
+        Tm::Bool(false) => Some(seq![]),
+        _ => None,
+    }
+}
+
+/// Lean's `listDiff`.
+pub open spec fn list_diff(items: Seq<Tm>, takes: Seq<Tm>) -> Seq<Tm>
+    decreases items.len(),
+{
+    if items.len() == 0 {
+        seq![]
+    } else if takes.contains(items[0]) {
+        list_diff(items.drop_first(), erase(takes, items[0]))
+    } else {
+        seq![items[0]] + list_diff(items.drop_first(), takes)
+    }
+}
+
+/// Lean's `chainBack`.
+pub open spec fn chain_back(sig: Sig, cs: Seq<Tm>, pols: Seq<Tm>, ls: Seq<Tm>) -> Option<(Seq<Tm>, Seq<Tm>)>
+    decreases cs.len(),
+{
+    if cs.len() == 0 {
+        if pols.len() == 0 && ls.len() == 0 { Some((seq![], seq![])) } else { None }
+    } else if pols.len() == 0 || ls.len() == 0 {
+        None
+    } else if pols[0] is Bool && sort_of(sig, ls[0]) == Some(BOOL) {
+        let (here, there) = pivot_sides(pols[0]->Bool_0, ls[0]);
+        match chain_back(sig, cs.drop_first(), pols.drop_first(), ls.drop_first()) {
+            Some((left, pivots)) => {
+                if cs[0] == there {
+                    Some((left, seq![here] + pivots))
+                } else {
+                    match clause_list(cs[0]) {
+                        Some(items) => Some((list_diff(items, seq![there] + pivots) + left, seq![here] + pivots)),
+                        None => None,
+                    }
+                }
+            }
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `chainResolution`.
+pub open spec fn chain_resolution(sig: Sig, ps: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
+    if ps.len() >= 1 && args.len() == 2 && is_list(args[0]) && is_list(args[1]) {
+        match chain_back(sig, ps.drop_first(), args[0]->App_1, args[1]->App_1) {
+            Some((left, pivots)) => {
+                if pivots.len() == 0 {
+                    None
+                } else if ps[0] == pivots[0] {
+                    Some(clause_of(left))
+                } else {
+                    match clause_list(ps[0]) {
+                        Some(items) => Some(clause_of(list_diff(items, pivots) + left)),
+                        None => None,
+                    }
                 }
             }
             None => None,
@@ -736,17 +945,28 @@ pub open spec fn flatten_list(op: Op, identity: bool, ts: Seq<Tm>) -> Set<Tm>
 
 /// Lean's `sameUnderAci`.
 pub open spec fn same_under_aci(a: Tm, b: Tm) -> bool {
-    if is_op(a, Op::And) || is_op(b, Op::And) {
-        flatten(Op::And, true, a) == flatten(Op::And, true, b)
-    } else {
-        (is_op(a, Op::Or) || is_op(b, Op::Or)) && flatten(Op::Or, false, a) == flatten(Op::Or, false, b)
-    }
+    ((is_op(a, Op::And) || is_op(b, Op::And)) && flatten(Op::And, true, a) == flatten(Op::And, true, b))
+        || ((is_op(a, Op::Or) || is_op(b, Op::Or)) && flatten(Op::Or, false, a) == flatten(Op::Or, false, b))
 }
 
 /// Lean's `aciNorm`.
 pub open spec fn aci_norm(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
     if args.len() == 1 && is_eq(args[0]) && sort_of(sig, eq_left(args[0])) == Some(BOOL)
         && same_under_aci(eq_left(args[0]), eq_right(args[0])) {
+        Some(args[0])
+    } else {
+        None
+    }
+}
+
+/// Lean's `absorb`.
+pub open spec fn absorb(args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && (
+        (eq_right(args[0]) == Tm::Bool(false) && is_op(eq_left(args[0]), Op::And)
+            && flatten(Op::And, true, eq_left(args[0])).contains(Tm::Bool(false)))
+        || (eq_right(args[0]) == Tm::Bool(true) && is_op(eq_left(args[0]), Op::Or)
+            && flatten(Op::Or, false, eq_left(args[0])).contains(Tm::Bool(true)))
+    ) {
         Some(args[0])
     } else {
         None
@@ -768,7 +988,7 @@ pub open spec fn fits_vars(sig: Sig, vs: Seq<V>, ts: Seq<Tm>) -> bool {
 /// Lean's `instantiate`.
 pub open spec fn instantiate(sig: Sig, ps: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
     if ps.len() == 1 && args.len() == 1 && is_forall(ps[0]) && is_list(args[0])
-        && fits_vars(sig, ps[0]->Quant_1, args[0]->App_1) {
+        && fits_vars(sig, ps[0]->Quant_1, args[0]->App_1) && distinct_vars(ps[0]->Quant_1) {
         subst(zip_subst(ps[0]->Quant_1, args[0]->App_1), *ps[0]->Quant_2)
     } else {
         None
@@ -961,6 +1181,37 @@ pub open spec fn quant_unused_vars(args: Seq<Tm>) -> Option<Tm> {
     if args.len() == 1 && is_eq(args[0]) && eq_left(args[0]) is Quant {
         let q = eq_left(args[0]);
         if eq_right(args[0]) == without_unused(q->Quant_0, q->Quant_1, *q->Quant_2) {
+            Some(args[0])
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `mergedPrenex`.
+pub open spec fn merged_prenex(q: Quantifier, t: Tm) -> (Seq<V>, Tm)
+    decreases t,
+{
+    match t {
+        Tm::Quant(p, vs, f) => {
+            if p == q {
+                (vs + merged_prenex(q, *f).0, merged_prenex(q, *f).1)
+            } else {
+                (seq![], t)
+            }
+        }
+        _ => (seq![], t),
+    }
+}
+
+/// Lean's `quantMergePrenex`.
+pub open spec fn quant_merge_prenex(args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && eq_left(args[0]) is Quant {
+        let q = eq_left(args[0]);
+        let merged = merged_prenex(q->Quant_0, *q->Quant_2);
+        if eq_right(args[0]) == Tm::Quant(q->Quant_0, q->Quant_1 + merged.0, Box::new(merged.1)) {
             Some(args[0])
         } else {
             None
@@ -1389,6 +1640,101 @@ pub open spec fn int_tight(upper: bool, ps: Seq<Tm>) -> Option<Tm> {
     }
 }
 
+/// Lean's `relationDenied`.
+pub open spec fn relation_denied(t: Tm) -> Option<(Op, Tm, Tm)> {
+    if is_binary(t, Op::Ge) {
+        Some((Op::Lt, t->App_1[0], t->App_1[1]))
+    } else if is_binary(t, Op::Le) {
+        Some((Op::Gt, t->App_1[0], t->App_1[1]))
+    } else if is_op(t, Op::Not) && t->App_1.len() == 1 {
+        let u = under_not(t);
+        if is_binary(u, Op::Eq) {
+            Some((Op::Eq, u->App_1[0], u->App_1[1]))
+        } else if is_binary(u, Op::Lt) {
+            Some((Op::Lt, u->App_1[0], u->App_1[1]))
+        } else if is_binary(u, Op::Gt) {
+            Some((Op::Gt, u->App_1[0], u->App_1[1]))
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `thirdRelation`.
+pub open spec fn third_relation(r: Op, s: Op) -> Option<Op> {
+    if r == Op::Eq && s == Op::Lt {
+        Some(Op::Gt)
+    } else if r == Op::Eq && s == Op::Gt {
+        Some(Op::Lt)
+    } else if r == Op::Lt && s == Op::Gt {
+        Some(Op::Eq)
+    } else {
+        None
+    }
+}
+
+/// Lean's `arithTrichotomy`.
+pub open spec fn arith_trichotomy(ps: Seq<Tm>) -> Option<Tm> {
+    if ps.len() == 2 {
+        match (relation_denied(ps[0]), relation_denied(ps[1])) {
+            (Some((r, a, b)), Some((s, c, d))) => {
+                if a == c && b == d {
+                    match third_relation(r, s) {
+                        Some(t) => Some(Tm::App(Head::Op(t), seq![a, b])),
+                        None => None,
+                    }
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `intGeqScaled`.
+pub open spec fn int_geq_scaled(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && is_binary(eq_left(args[0]), Op::Ge) && is_binary(eq_right(args[0]), Op::Ge)
+        && is_binary(eq_left(args[0])->App_1[0], Op::Mul) && eq_left(args[0])->App_1[0]->App_1[0] is Int
+        && eq_left(args[0])->App_1[1] is Int && eq_right(args[0])->App_1[1] is Int {
+        let c = eq_left(args[0])->App_1[0]->App_1[0]->Int_0;
+        let x = eq_left(args[0])->App_1[0]->App_1[1];
+        let k = eq_left(args[0])->App_1[1]->Int_0;
+        let n = eq_right(args[0])->App_1[1]->Int_0;
+        if eq_right(args[0])->App_1[0] == x && k <= c * n && c * (n - 1) < k && sort_of(sig, x) == Some(INT) {
+            Some(args[0])
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `intEqScaled`.
+pub open spec fn int_eq_scaled(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 2 && is_eq(args[0]) && eq_right(args[0]) == Tm::Bool(false) && args[1] is Int
+        && is_binary(eq_left(args[0]), Op::Eq)
+        && is_binary(eq_left(args[0])->App_1[0], Op::Mul) && eq_left(args[0])->App_1[0]->App_1[0] is Int
+        && eq_left(args[0])->App_1[1] is Int {
+        let c = eq_left(args[0])->App_1[0]->App_1[0]->Int_0;
+        let x = eq_left(args[0])->App_1[0]->App_1[1];
+        let k = eq_left(args[0])->App_1[1]->Int_0;
+        let n = args[1]->Int_0;
+        if c * n < k && k < c * (n + 1) && sort_of(sig, x) == Some(INT) {
+            Some(args[0])
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
 /// Lean's `scaledDifference`.
 pub open spec fn scaled_difference(t: Tm) -> Option<(int, Tm, Tm)> {
     if is_op(t, Op::Mul) && t->App_1.len() >= 1 && t->App_1[0] is Int && t->App_1[0]->Int_0 != 0
@@ -1668,7 +2014,7 @@ pub open spec fn singleton_elim(t: Tm) -> Tm {
 }
 
 /// Lean's `buildShape`. Past what Lean's says of a row of data: a `List` spreads and `singleton_elim` takes a list
-/// of one back, as `Lists.lean` says of the four rows that write them, and a list that ends with no item is its
+/// of one back, as `Lists.lean` says of the six rows that write them, and a list that ends with no item is its
 /// operator's identity, which only those rows can reach.
 pub open spec fn build_shape<'r>(sigma: Map<&'r str, Tm>, vars: Seq<(&'r str, RowKind)>, shape: Shape<'r>) -> Option<Tm>
     decreases shape,
@@ -1799,6 +2145,7 @@ pub open spec fn computed_conclude(
     match rule {
         Computed::Resolution => resolution(sig, ps, args),
         Computed::ChainMResolution => chain_m_resolution(sig, ps, args),
+        Computed::ChainResolution => chain_resolution(sig, ps, args),
         Computed::Factoring => factoring(ps),
         Computed::Reordering => reordering(ps, args),
         Computed::AndElim => and_elim(ps, args),
@@ -1817,14 +2164,18 @@ pub open spec fn computed_conclude(
         Computed::DistinctElim => distinct_elim(args),
         Computed::DistinctValues => distinct_values(sig, args),
         Computed::AciNorm => aci_norm(sig, args),
+        Computed::Absorb => absorb(args),
         Computed::Evaluate => evaluate(args),
         Computed::ArithSumUb => arith_sum_ub(ps),
         Computed::ArithMultPos => arith_mult(true, args),
         Computed::ArithMultNeg => arith_mult(false, args),
         Computed::ArithPolyNorm => arith_poly_norm(sig, args),
         Computed::ArithPolyNormRel => arith_poly_norm_rel(sig, ps, args),
+        Computed::ArithTrichotomy => arith_trichotomy(ps),
         Computed::IntTightUb => int_tight(true, ps),
         Computed::IntTightLb => int_tight(false, ps),
+        Computed::IntGeqScaled => int_geq_scaled(sig, args),
+        Computed::IntEqScaled => int_eq_scaled(sig, args),
         Computed::Instantiate => instantiate(sig, ps, args),
         Computed::Skolemize => skolemize(ps),
         Computed::SkolemIntro => skolem_intro(args),
@@ -1833,6 +2184,7 @@ pub open spec fn computed_conclude(
         Computed::QuantVarElimEq => quant_var_elim_eq(sig, args),
         Computed::QuantMiniscopeAnd => quant_miniscope_and(args),
         Computed::QuantUnusedVars => quant_unused_vars(args),
+        Computed::QuantMergePrenex => quant_merge_prenex(args),
         Computed::DtSplit => dt_split(sig, args),
         Computed::DtInst => dt_inst(sig, args),
         Computed::DtCollapseSelector => dt_collapse_selector(sig, args),

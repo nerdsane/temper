@@ -6,7 +6,9 @@
 //! and a node's certificate proves only which member node is speaking and yields no caller at all. The platform
 //! kind comes from the platform issuer alone, the anonymous one from having no credential. A guest is a person,
 //! and being one gives it nothing. An agent's type comes from the binding's list, read from a verified claim only
-//! if that type is on it.
+//! if that type is on it. A pair of the platform's own issuer that a tenant bound is that tenant's: a credential
+//! from a tenant's issuer makes a person or an agent, and being the operator's issuer too does not make it the
+//! platform.
 use super::world::{
     Claims, Issuer, Marks, Stop, World, door_of, ended, in_a_world, name, pair_of, presenting, text, with_faults,
 };
@@ -103,6 +105,31 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
         if caller.principal.kind() != CallerKind::Platform || caller.acts_in != ActsIn::Platform {
             return Err(format!("the platform issuer's credential verified as {caller:?}").into());
         }
+    }
+
+    // A tenant may bind a pair of the platform's issuer. That pair's credentials are its people and their agents,
+    // acting in it, and the same issuer on an audience no tenant bound is still the platform.
+    world.bind(&tenant, &operator, "tenant-records", Marks::PEOPLE)?;
+    let in_the_tenant = Claims::of("tenant-records", "subject-dan-3", now);
+    let their_person = world.verified(door, &presenting(&operator.signed(&in_the_tenant)), "a tenant's pair")?;
+    if their_person.principal.kind() != CallerKind::Person || their_person.acts_in != ActsIn::Tenant(tenant.id) {
+        return Err(format!("a tenant's pair of the platform's issuer verified as {their_person:?}").into());
+    }
+    let by_a_program = in_the_tenant.by_program("ops");
+    let their_agent = world.verified(
+        door,
+        &presenting(&operator.signed(&by_a_program)),
+        "a tenant's pair's program",
+    )?;
+    if their_agent.principal.kind() != CallerKind::AgentForPerson || their_agent.acts_in != ActsIn::Tenant(tenant.id) {
+        return Err(
+            format!("a program of a tenant's pair of the platform's issuer verified as {their_agent:?}").into(),
+        );
+    }
+    let still = operator.signed(&Claims::of("platform", "operator", now));
+    let still = world.verified(door, &presenting(&still), "the platform issuer's, on its own audience")?;
+    if still.principal.kind() != CallerKind::Platform || still.acts_in != ActsIn::Platform {
+        return Err(format!("once a tenant bound one of its pairs, the platform issuer verified as {still:?}").into());
     }
 
     // A node's certificate makes no caller, whether or not it comes with a route.

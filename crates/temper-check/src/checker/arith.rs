@@ -238,20 +238,26 @@ fn any_true(values: &[Value]) -> Result<bool, Why> /*@ named read @*/
     Ok(any)
 }
 
-fn sum(values: &[Value]) -> Result<i128, Why> /*@ named read @*/
+/// These numbers added, or multiplied, each being a number.
+fn gathered(values: &[Value], multiply: bool) -> Result<i128, Why> /*@ named read @*/
 /*@
     ensures
-        read matches Ok(n) ==> lean::sum_of(literals_of_values(values@)) == Some(n as int),
+        read matches Ok(n) ==> if multiply {
+            lean::product_of(literals_of_values(values@)) == Some(n as int)
+        } else {
+            lean::sum_of(literals_of_values(values@)) == Some(n as int)
+        },
 @*/ {
     /*@ let ghost ls = literals_of_values(values@); proof { assert(ls.take(0) =~= Seq::<lean::Literal>::empty()); } @*/
-    let mut total: i128 = 0;
+    let mut total: i128 = if multiply { 1 } else { 0 };
     let mut at: usize = 0;
     while at < values.len()
     /*@
         invariant
             ls == literals_of_values(values@),
             0 <= at <= values@.len(),
-            lean::sum_of(ls.take(at as int)) == Some(total as int),
+            multiply ==> lean::product_of(ls.take(at as int)) == Some(total as int),
+            !multiply ==> lean::sum_of(ls.take(at as int)) == Some(total as int),
         decreases values@.len() - at,
     @*/
     {
@@ -259,40 +265,22 @@ fn sum(values: &[Value]) -> Result<i128, Why> /*@ named read @*/
             return Err(Why::SideConditionFails);
         };
         let value = number(*held)?;
-        /*@ proof { assert(ls[at as int] == literal(values@[at as int])); lemma_sum_take(ls, at as int); } @*/
-        let Some(next) = total.checked_add(value) else {
-            return Err(Why::NumberTooLarge);
+        /*@
+        proof {
+            assert(ls[at as int] == literal(values@[at as int]));
+            if multiply {
+                lemma_product_take(ls, at as int);
+            } else {
+                lemma_sum_take(ls, at as int);
+            }
+        }
+        @*/
+        let next = if multiply {
+            total.checked_mul(value)
+        } else {
+            total.checked_add(value)
         };
-        total = next;
-        at = at.saturating_add(1);
-    }
-    /*@ proof { assert(ls.take(at as int) =~= ls); } @*/
-    Ok(total)
-}
-
-fn product(values: &[Value]) -> Result<i128, Why> /*@ named read @*/
-/*@
-    ensures
-        read matches Ok(n) ==> lean::product_of(literals_of_values(values@)) == Some(n as int),
-@*/ {
-    /*@ let ghost ls = literals_of_values(values@); proof { assert(ls.take(0) =~= Seq::<lean::Literal>::empty()); } @*/
-    let mut total: i128 = 1;
-    let mut at: usize = 0;
-    while at < values.len()
-    /*@
-        invariant
-            ls == literals_of_values(values@),
-            0 <= at <= values@.len(),
-            lean::product_of(ls.take(at as int)) == Some(total as int),
-        decreases values@.len() - at,
-    @*/
-    {
-        let Some(held) = values.get(at) else {
-            return Err(Why::SideConditionFails);
-        };
-        let value = number(*held)?;
-        /*@ proof { assert(ls[at as int] == literal(values@[at as int])); lemma_product_take(ls, at as int); } @*/
-        let Some(next) = total.checked_mul(value) else {
+        let Some(next) = next else {
             return Err(Why::NumberTooLarge);
         };
         total = next;
@@ -407,8 +395,8 @@ fn evaluate_term(terms: &Terms, term: TermId, depth: DepthLeft) -> Result<Value,
             /*@ proof { assert(ls[0] == literal(*left)); assert(ls[1] == literal(*right)); } @*/
             Value::Bool(*left == *right)
         }
-        Op::Add => Value::Int(sum(values.as_slice())?),
-        Op::Mul => Value::Int(product(values.as_slice())?),
+        Op::Add => Value::Int(gathered(values.as_slice(), false)?),
+        Op::Mul => Value::Int(gathered(values.as_slice(), true)?),
         Op::Neg => {
             let [value] = values.as_slice() else {
                 return Err(Why::SideConditionFails);
@@ -2119,6 +2107,131 @@ pub fn arith_multiply(terms: &mut Terms, args: &[Arg], positive: bool) -> Result
     Ok(terms.op(Op::Implies, whole)?)
 }
 
+/// The two sides of a term, if it is this operator over two.
+fn sides_of(terms: &Terms, term: TermId, op: Op) -> Result<Option<(TermId, TermId)>, Why> /*@ named found @*/
+/*@
+    requires
+        terms.well(),
+    ensures
+        found matches Ok(Some((a, b))) ==> {
+            &&& terms.holds(term)
+            &&& terms.holds(a)
+            &&& terms.holds(b)
+            &&& terms.tm(term) == Tm::App(Head::Op(op), seq![terms.tm(a), terms.tm(b)])
+        },
+        found matches Ok(None) ==> terms.holds(term) && !lean::is_binary(terms.tm(term), op),
+@*/ {
+    let Some(sides) = terms.op_args(term, op)? else {
+        return Ok(None);
+    };
+    let [left, right] = sides else {
+        /*@ proof { assert(terms.tms(sides@).len() == sides@.len()); } @*/
+        return Ok(None);
+    };
+    /*@
+    proof {
+        assert(sides@[0] == *left);
+        assert(sides@[1] == *right);
+        assert(terms.holds(sides@[0]));
+        assert(terms.holds(sides@[1]));
+        assert(terms.tms(sides@) =~= seq![terms.tm(*left), terms.tm(*right)]);
+    }
+    @*/
+    Ok(Some((*left, *right)))
+}
+
+/// The relation a literal says does not hold of two terms: `(not (r a b))` says `r` doesn't, for `=`, `<` or `>`,
+/// `(>= a b)` says `<` doesn't, and `(<= a b)` says `>` doesn't.
+fn relation_denied(terms: &Terms, literal: TermId) -> Result<Option<(Op, TermId, TermId)>, Why> /*@ named found @*/
+/*@
+    requires
+        terms.well(),
+    ensures
+        found matches Ok(Some((r, a, b))) ==> {
+            &&& terms.holds(literal)
+            &&& terms.holds(a)
+            &&& terms.holds(b)
+            &&& lean::relation_denied(terms.tm(literal)) == Some((r, terms.tm(a), terms.tm(b)))
+        },
+@*/ {
+    if let Some((a, b)) = sides_of(terms, literal, Op::Ge)? {
+        /*@ proof { assert(lean::is_binary(terms.tm(literal), Op::Ge)); } @*/
+        return Ok(Some((Op::Lt, a, b)));
+    }
+    if let Some((a, b)) = sides_of(terms, literal, Op::Le)? {
+        /*@ proof { assert(lean::is_binary(terms.tm(literal), Op::Le)); } @*/
+        return Ok(Some((Op::Gt, a, b)));
+    }
+    let Some(under) = terms.negated(literal)? else {
+        return Ok(None);
+    };
+    /*@
+    proof {
+        assert(!lean::is_binary(terms.tm(literal), Op::Ge));
+        assert(!lean::is_binary(terms.tm(literal), Op::Le));
+        assert(lean::is_op(terms.tm(literal), Op::Not));
+        assert(terms.tm(literal)->App_1.len() == 1);
+        assert(lean::under_not(terms.tm(literal)) == terms.tm(under));
+    }
+    @*/
+    if let Some((a, b)) = sides_of(terms, under, Op::Eq)? {
+        return Ok(Some((Op::Eq, a, b)));
+    }
+    if let Some((a, b)) = sides_of(terms, under, Op::Lt)? {
+        return Ok(Some((Op::Lt, a, b)));
+    }
+    if let Some((a, b)) = sides_of(terms, under, Op::Gt)? {
+        return Ok(Some((Op::Gt, a, b)));
+    }
+    Ok(None)
+}
+
+/// `arith_trichotomy`: two literals denying two of `=`, `<` and `>` of the same terms, in that order, give the third.
+pub fn arith_trichotomy(terms: &mut Terms, premises: &[TermId]) -> Result<TermId, Why> /*@ named made @*/
+/*@
+    requires
+        old(terms).well(),
+        old(terms).all_held(premises@),
+    ensures
+        gives(*old(terms), *final(terms), made, lean::arith_trichotomy(old(terms).tms(premises@))),
+@*/ {
+    let [first, second] = premises else {
+        return Err(Why::PremisesDoNotFit);
+    };
+    /*@
+    let ghost before = *terms;
+    proof {
+        assert(premises@[0] == *first);
+        assert(premises@[1] == *second);
+        assert(before.tms(premises@)[0] == before.tm(*first));
+        assert(before.tms(premises@)[1] == before.tm(*second));
+    }
+    @*/
+    let Some((r, a, b)) = relation_denied(terms, *first)? else {
+        return Err(Why::PremisesDoNotFit);
+    };
+    let Some((s, c, d)) = relation_denied(terms, *second)? else {
+        return Err(Why::PremisesDoNotFit);
+    };
+    if a != c || b != d {
+        return Err(Why::SideConditionFails);
+    }
+    let third = match (r, s) {
+        (Op::Eq, Op::Lt) => Op::Gt,
+        (Op::Eq, Op::Gt) => Op::Lt,
+        (Op::Lt, Op::Gt) => Op::Eq,
+        _ => return Err(Why::SideConditionFails),
+    };
+    let parts = Terms::list_of(&[a, b]);
+    /*@
+    proof {
+        assert(lean::third_relation(r, s) == Some(third));
+        assert(before.tms(parts@) =~= seq![before.tm(a), before.tm(b)]);
+    }
+    @*/
+    Ok(terms.op(third, parts)?)
+}
+
 /// `int_tight_ub` and `int_tight_lb`: over integers, `(< s c)` is `(<= s (c - 1))`, and `(> s c)` is
 /// `(>= s (c + 1))`.
 pub fn int_tighten(terms: &mut Terms, premises: &[TermId], upper: bool) -> Result<TermId, Why> /*@ named made @*/
@@ -2171,6 +2284,153 @@ pub fn int_tighten(terms: &mut Terms, premises: &[TermId], upper: bool) -> Resul
     let parts = Terms::list_of(&[left, bound]);
     /*@ proof { assert(terms.tms(parts@) =~= seq![before.tm(left), Tm::Int(tightened as int)]); assert(parts@[0] == left); assert(parts@[1] == bound); } @*/
     Ok(terms.op(relation, parts)?)
+}
+
+/// `int_geq_scaled`: over integers, `(>= (* c x) k)` for a literal `c` is `(>= x n)`, for the least `n` whose multiple by
+/// `c` reaches `k`. That one is the least, of `n` and the number before it, says `c` is positive.
+pub fn int_geq_scaled(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
+/*@
+    requires
+        old(terms).well(),
+        args_held(*old(terms), args@),
+    ensures
+        gives(*old(terms), *final(terms), made, lean::int_geq_scaled(old(terms).sig(), arg_trees(*old(terms), args@))),
+@*/ {
+    let [Arg::Term(equality)] = args else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    /*@
+    proof {
+        assert(args@[0] == Arg::Term(*equality));
+        assert(arg_trees(*terms, args@)[0] == terms.tm(*equality));
+        assert(arg_trees(*terms, args@).len() == 1);
+    }
+    @*/
+    let Some((scaled, plain)) = terms.eq_sides(*equality)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let (Some(scaled_sides), Some(plain_sides)) = (terms.op_args(scaled, Op::Ge)?, terms.op_args(plain, Op::Ge)?)
+    else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let ([product, bound], [variable, least]) = (scaled_sides, plain_sides) else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    /*@
+    proof {
+        assert(scaled_sides@[0] == *product);
+        assert(scaled_sides@[1] == *bound);
+        assert(plain_sides@[0] == *variable);
+        assert(plain_sides@[1] == *least);
+        assert(terms.tms(scaled_sides@) =~= seq![terms.tm(*product), terms.tm(*bound)]);
+        assert(terms.tms(plain_sides@) =~= seq![terms.tm(*variable), terms.tm(*least)]);
+    }
+    @*/
+    let Some(factors) = terms.op_args(*product, Op::Mul)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let [coefficient, times] = factors else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    /*@
+    proof {
+        assert(factors@[0] == *coefficient);
+        assert(factors@[1] == *times);
+        assert(terms.tms(factors@) =~= seq![terms.tm(*coefficient), terms.tm(*times)]);
+    }
+    @*/
+    let (Node::Int(coefficient), Node::Int(bound), Node::Int(least)) =
+        (terms.node(*coefficient)?, terms.node(*bound)?, terms.node(*least)?)
+    else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    if *times != *variable || terms.sort_of(*times)? != INT {
+        return Err(Why::SideConditionFails);
+    }
+    let Some(below) = least.checked_sub(1) else {
+        return Err(Why::NumberTooLarge);
+    };
+    let (Some(reached), Some(short)) = (coefficient.checked_mul(*least), coefficient.checked_mul(below)) else {
+        return Err(Why::NumberTooLarge);
+    };
+    if reached < *bound || short >= *bound {
+        return Err(Why::SideConditionFails);
+    }
+    Ok(*equality)
+}
+
+/// `int_eq_scaled`: over integers, `(= (* c x) k)` is false when `c` is a literal and `k` lies strictly between the
+/// multiples of `c` by `n` and by `n + 1`, for the `n` a proof gives, which says `c` is positive.
+pub fn int_eq_scaled(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
+/*@
+    requires
+        old(terms).well(),
+        args_held(*old(terms), args@),
+    ensures
+        gives(*old(terms), *final(terms), made, lean::int_eq_scaled(old(terms).sig(), arg_trees(*old(terms), args@))),
+@*/ {
+    let [Arg::Term(equality), Arg::Term(between)] = args else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    /*@
+    proof {
+        assert(args@[0] == Arg::Term(*equality));
+        assert(args@[1] == Arg::Term(*between));
+        assert(arg_trees(*terms, args@)[0] == terms.tm(*equality));
+        assert(arg_trees(*terms, args@)[1] == terms.tm(*between));
+        assert(arg_trees(*terms, args@).len() == 2);
+    }
+    @*/
+    let Some((said, is_false)) = terms.eq_sides(*equality)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let Some(sides) = terms.op_args(said, Op::Eq)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let [product, value] = sides else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    /*@
+    proof {
+        assert(sides@[0] == *product);
+        assert(sides@[1] == *value);
+        assert(terms.tms(sides@) =~= seq![terms.tm(*product), terms.tm(*value)]);
+    }
+    @*/
+    let Some(factors) = terms.op_args(*product, Op::Mul)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let [coefficient, times] = factors else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    /*@
+    proof {
+        assert(factors@[0] == *coefficient);
+        assert(factors@[1] == *times);
+        assert(terms.tms(factors@) =~= seq![terms.tm(*coefficient), terms.tm(*times)]);
+    }
+    @*/
+    let (Node::Bool(false), Node::Int(coefficient), Node::Int(value), Node::Int(between)) = (
+        terms.node(is_false)?,
+        terms.node(*coefficient)?,
+        terms.node(*value)?,
+        terms.node(*between)?,
+    ) else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    if terms.sort_of(*times)? != INT {
+        return Err(Why::SideConditionFails);
+    }
+    let Some(above) = between.checked_add(1) else {
+        return Err(Why::NumberTooLarge);
+    };
+    let (Some(lower), Some(upper)) = (coefficient.checked_mul(*between), coefficient.checked_mul(above)) else {
+        return Err(Why::NumberTooLarge);
+    };
+    if lower >= *value || *value >= upper {
+        return Err(Why::SideConditionFails);
+    }
+    Ok(*equality)
 }
 
 /// A non-zero literal, and the difference it scales, read from `(* c (- x y))`.

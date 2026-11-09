@@ -22,7 +22,7 @@ use temper_ir::errors::LimitReached;
 use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::Stamp;
-use temper_ir::values::{Name, Value};
+use temper_ir::values::{Name, Text, Value};
 
 /*@ data { @*/
 
@@ -65,6 +65,8 @@ pub enum StepError {
     NoPerson,
     /// A format's template and its values don't fit each other.
     FormatArguments,
+    /// A parent's id and a part make no child's id: the part is empty or holds a `.`, or the whole is no id.
+    NotAChildId,
     /// A cron's next time is S-WORK-10's, and that function has not landed. A cron timer's move is
     /// refused until it does.
     NoCronFunction,
@@ -140,8 +142,8 @@ pub enum Asked<T> {
     ChildId(T, T),
     IdOf(Name, T),
     PersonOf(T),
-    Format(Seq<char>, Seq<T>),
-    CronNext(Seq<char>, Seq<char>, T),
+    Format(Seq<u8>, Seq<T>),
+    CronNext(Seq<u8>, Seq<u8>, T),
     Digest(T),
     Calendar(CalendarPart, T),
 }
@@ -149,6 +151,21 @@ pub enum Asked<T> {
 /// A copy of a term is that term.
 pub open spec fn copies_are_the_term<T: Clone>() -> bool {
     forall|one: T, copy: T| #[trigger] vstd::pervasive::cloned(one, copy) ==> one == copy
+}
+
+/// Two terms compare as equal exactly when they are one term.
+pub open spec fn comparing_is_being_one<T: PartialEq>() -> bool {
+    forall|one: T, other: T, same: bool| #[trigger] call_ensures(T::eq, (&one, &other), same) ==> same == (one == other)
+}
+
+/// All a proof takes of what the step runs over, and `docs/TRUSTED-BASE.md` says why.
+pub open spec fn terms_behave<T: Clone + PartialEq>() -> bool {
+    copies_are_the_term::<T>() && comparing_is_being_one::<T>()
+}
+
+/// That, of what this side runs over.
+pub open spec fn side_terms_behave<S: ValueSide>() -> bool {
+    terms_behave::<S::Term>()
 }
 
 /// An operation did what it says: what it gave, if anything, is what the move's answers say, and they stay the
@@ -164,6 +181,22 @@ pub open spec fn gave<T>(
 }
 @*/
 
+/// A copy of one term, which is that term if copies are.
+pub fn copy_of<T: Clone>(one: &T) -> T /*@ named copy @*/
+/*@ ensures copies_are_the_term::<T>() ==> copy == *one, @*/
+{
+    let copy = one.clone();
+    /*@ proof { assert(vstd::pervasive::cloned(*one, copy)); } @*/
+    copy
+}
+
+/// Whether these terms compare as equal, which is whether they are one term if comparing says so.
+pub fn are_equal<T: PartialEq>(one: &T, two: &T) -> bool /*@ named same @*/
+/*@ ensures comparing_is_being_one::<T>() ==> same == (*one == *two), @*/
+{
+    *one == *two
+}
+
 /// What the one step runs over.
 pub trait ValueSide: Sized {
     /// A value, or a solver term.
@@ -174,6 +207,11 @@ pub trait ValueSide: Sized {
     /// and of the move. A proof of what an expression means is over these, so it holds of what the step runs over,
     /// whatever each operation computes. `docs/TRUSTED-BASE.md` says what is not proved of them yet.
     closed spec fn answers(&self) -> spec_fn(Asked<Self::Term>) -> Option<Self::Term> {
+        vstd::pervasive::arbitrary()
+    }
+
+    /// Whether a path may go on past this condition.
+    closed spec fn goes_on(condition: Self::Term) -> bool {
         vstd::pervasive::arbitrary()
     }
 
@@ -223,8 +261,12 @@ pub trait ValueSide: Sized {
 
     // ---- how a run goes on ----
 
-    fn may_go_on(&mut self, condition: &Self::Term) -> Step<bool>
-/*@ ensures final(self).answers() == old(self).answers(), @*/;
+    fn may_go_on(&mut self, condition: &Self::Term) -> Step<bool> /*@ named goes @*/
+    /*@
+        ensures
+            final(self).answers() == old(self).answers(),
+            goes matches Ok(goes) ==> goes == Self::goes_on(*condition),
+    @*/;
     fn choose<Then: FnOnce(&mut Self) -> Step<Self::Term>, Otherwise: FnOnce(&mut Self) -> Step<Self::Term>>(
         &mut self,
         condition: &Self::Term,
@@ -439,9 +481,9 @@ pub trait ValueSide: Sized {
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::PersonOf(*principal), made), @*/;
 
     // The library's opaque functions, which the checker reads as opaque.
-    fn format(&mut self, template: &str, values: Vec<Self::Term>) -> Step<Self::Term> /*@ named made @*/
+    fn format(&mut self, template: &Text, values: Vec<Self::Term>) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Format(template@, values@), made), @*/;
-    fn cron_next(&mut self, schedule: &str, zone: &str, after: &Self::Term) -> Step<Self::Term> /*@ named made @*/
+    fn cron_next(&mut self, schedule: &Text, zone: &Text, after: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::CronNext(schedule@, zone@, *after), made), @*/;
     fn digest(&mut self, text: &Self::Term) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Digest(*text), made), @*/;

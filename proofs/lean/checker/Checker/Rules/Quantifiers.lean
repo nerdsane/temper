@@ -676,4 +676,157 @@ theorem quantUnusedVars_is_sound : Sound quantUnusedVars := by
     · simp at h
   · simp at h
 
+/-! ## `quant-merge-prenex` -/
+
+/-- The variables under a term's own nesting of this quantifier, the outermost first, and what they bind. -/
+def mergedPrenex (q : Quantifier) : Term → List Var × Term
+  | .quant p vs f =>
+      if p = q then
+        ((vs ++ (mergedPrenex q f).1), (mergedPrenex q f).2)
+      else ([], .quant p vs f)
+  | t => ([], t)
+
+/-- `(Q xs. Q ys. F) = (Q xs ys. F)`, through all of a quantifier's own nesting, as cvc5's `quant-merge-prenex`
+has it. The sort check asks that no variable is bound twice, so no inner binder hides an outer one. -/
+def quantMergePrenex : RuleFn
+  | _, _, [.eq (.quant q vs f) r] =>
+      if r = .quant q (vs ++ (mergedPrenex q f).1) (mergedPrenex q f).2 then
+        some (.eq (.quant q vs f) r)
+      else none
+  | _, _, _ => none
+
+section Merge
+
+variable {sig : Signature} {m : Model sig}
+
+/-- Setting two disjoint lists of variables, one after the other, is setting them together. -/
+theorem Env.setAll_append (env : Env m) {ws : List Var} {bs : List (Value m.carrier)} (hb : bs.length = ws.length) :
+    ∀ {vs : List Var} {as : List (Value m.carrier)}, as.length = vs.length → (∀ v ∈ vs, v ∉ ws) →
+      (env.setAll vs as).setAll ws bs = env.setAll (vs ++ ws) (as ++ bs)
+  | [], [], _, _ => rfl
+  | v :: vs, a :: as, hl, hd => by
+      have hrest : (∀ u ∈ vs, u ∉ ws) := fun u hu => hd u (List.mem_cons_of_mem _ hu)
+      have hlen : as.length = vs.length := by simpa using hl
+      have hv : v ∉ ws := hd v (by simp)
+      simp only [List.cons_append, Env.setAll]
+      rw [← Env.setAll_append env hb hlen hrest]
+      funext x
+      by_cases hx : x ∈ ws
+      · have hne : x ≠ v := fun he => hv (he ▸ hx)
+        rw [Env.set_other _ _ hne]
+        exact Env.setAll_mem _ _ hb hx
+      · by_cases hxv : x = v
+        · subst hxv
+          rw [Env.setAll_not_mem _ hx, Env.set_same, Env.set_same]
+        · rw [Env.setAll_not_mem _ hx, Env.set_other _ _ hxv, Env.set_other _ _ hxv, Env.setAll_not_mem _ hx]
+  | [], _ :: _, hl, _ | _ :: _, [], hl, _ => by simp at hl
+
+theorem allSorted_append :
+    ∀ {vs : List Var} {as : List (Value m.carrier)} {ws : List Var} {bs : List (Value m.carrier)},
+      m.AllSorted as (vs.map (·.ty)) → m.AllSorted bs (ws.map (·.ty)) →
+      m.AllSorted (as ++ bs) ((vs ++ ws).map (·.ty))
+  | [], [], _, _, _, hb => by simpa using hb
+  | _ :: _, _ :: _, _, _, .cons ha hs, hb => .cons ha (allSorted_append hs hb)
+  | [], _ :: _, _, _, h, _ | _ :: _, [], _, _, h, _ => by cases h
+
+theorem allSorted_split :
+    ∀ {vs ws : List Var} {cs : List (Value m.carrier)}, m.AllSorted cs ((vs ++ ws).map (·.ty)) →
+      ∃ as bs, cs = as ++ bs ∧ m.AllSorted as (vs.map (·.ty)) ∧ m.AllSorted bs (ws.map (·.ty))
+  | [], _, cs, h => ⟨[], cs, rfl, .nil, by simpa using h⟩
+  | _ :: vs, ws, c :: cs, .cons ha hs => by
+      obtain ⟨as, bs, rfl, h1, h2⟩ := allSorted_split (vs := vs) (ws := ws) hs
+      exact ⟨c :: as, bs, rfl, .cons ha h1, h2⟩
+
+theorem holds_quant_append (q : Quantifier) {env : Env m} {vs ws : List Var} {f g : Term}
+    (hd : ∀ v ∈ vs, v ∉ ws)
+    (hinner : ∀ as, m.AllSorted as (vs.map (·.ty)) →
+      (Holds m (env.setAll vs as) f ↔ Holds m (env.setAll vs as) (.quant q ws g))) :
+    Holds m env (.quant q vs f) ↔ Holds m env (.quant q (vs ++ ws) g) := by
+  cases q with
+  | forall_ =>
+      rw [show Term.quant .forall_ vs f = Term.forall_ vs f from rfl,
+        show Term.quant .forall_ (vs ++ ws) g = Term.forall_ (vs ++ ws) g from rfl, holds_forall, holds_forall]
+      constructor
+      · intro hall cs hcs
+        obtain ⟨as, bs, rfl, has, hbs⟩ := allSorted_split hcs
+        have h1 := (hinner as has).1 (hall as has)
+        rw [show Term.quant .forall_ ws g = Term.forall_ ws g from rfl, holds_forall] at h1
+        have h2 := h1 bs hbs
+        rwa [Env.setAll_append env (AllSorted.length_eq hbs) (AllSorted.length_eq has) hd] at h2
+      · intro hall as has
+        refine (hinner as has).2 ?_
+        rw [show Term.quant .forall_ ws g = Term.forall_ ws g from rfl, holds_forall]
+        intro bs hbs
+        rw [Env.setAll_append env (AllSorted.length_eq hbs) (AllSorted.length_eq has) hd]
+        exact hall _ (allSorted_append has hbs)
+  | exists_ =>
+      rw [show Term.quant .exists_ vs f = Term.exists_ vs f from rfl,
+        show Term.quant .exists_ (vs ++ ws) g = Term.exists_ (vs ++ ws) g from rfl, holds_exists, holds_exists]
+      constructor
+      · rintro ⟨as, has, hh⟩
+        have h1 := (hinner as has).1 hh
+        rw [show Term.quant .exists_ ws g = Term.exists_ ws g from rfl, holds_exists] at h1
+        obtain ⟨bs, hbs, h2⟩ := h1
+        rw [Env.setAll_append env (AllSorted.length_eq hbs) (AllSorted.length_eq has) hd] at h2
+        exact ⟨_, allSorted_append has hbs, h2⟩
+      · rintro ⟨cs, hcs, hh⟩
+        obtain ⟨as, bs, rfl, has, hbs⟩ := allSorted_split hcs
+        refine ⟨as, has, (hinner as has).2 ?_⟩
+        rw [show Term.quant .exists_ ws g = Term.exists_ ws g from rfl, holds_exists]
+        refine ⟨bs, hbs, ?_⟩
+        rwa [Env.setAll_append env (AllSorted.length_eq hbs) (AllSorted.length_eq has) hd]
+
+theorem distinctVars_append_inv :
+    ∀ {vs ws : List Var}, distinctVars (vs ++ ws) = true →
+      distinctVars ws = true ∧ ∀ v ∈ vs, v ∉ ws
+  | [], _, h => ⟨h, by simp⟩
+  | v :: vs, ws, h => by
+      simp only [List.cons_append, distinctVars, Bool.and_eq_true, Bool.not_eq_true',
+        List.contains_eq_mem, decide_eq_false_iff_not] at h
+      obtain ⟨hv, hrest⟩ := h
+      obtain ⟨h1, h2⟩ := distinctVars_append_inv hrest
+      refine ⟨h1, ?_⟩
+      intro u hu
+      rcases List.mem_cons.1 hu with rfl | hu
+      · exact fun hin => hv (List.mem_append_right _ hin)
+      · exact h2 u hu
+
+/-- A term says what its own nesting of a quantifier, merged, says, when no variable of it is bound twice. -/
+theorem holds_mergedPrenex (q : Quantifier) :
+    ∀ (f : Term) (env : Env m), distinctVars (mergedPrenex q f).1 = true →
+      (Holds m env f ↔ Holds m env (.quant q (mergedPrenex q f).1 (mergedPrenex q f).2))
+  | .quant p vs f, env, hd => by
+      by_cases hp : p = q
+      · subst hp
+        simp only [mergedPrenex, ite_true] at hd ⊢
+        obtain ⟨hinner, hdis⟩ := distinctVars_append_inv hd
+        exact holds_quant_append p hdis fun as _ => holds_mergedPrenex p f _ hinner
+      · simp only [mergedPrenex, hp, ite_false]
+        exact (holds_quant_nil q _).symm
+  | .var _, _, _ | .bool _, _, _ | .int _, _, _ | .app _ _, _, _ | .witness _ _, _, _ => by
+      simp only [mergedPrenex]
+      exact (holds_quant_nil q _).symm
+
+end Merge
+
+theorem quantMergePrenex_is_sound : Sound quantMergePrenex := by
+  intro sig premises args c h hs hc m env hEnv hp
+  unfold quantMergePrenex at h
+  split at h
+  · rename_i q vs f r
+    split at h
+    · simp only [Option.some.injEq] at h; subst h
+      rename_i hr
+      obtain ⟨ty, hl, hrs⟩ := sortOf_eq_inv hc
+      obtain ⟨rfl, _, _⟩ := sortOf_quant_inv hl
+      rw [holds_eq]
+      apply value_eq_of_holds_iff m hEnv hl hrs
+      subst hr
+      obtain ⟨_, hbinds, _⟩ := sortOf_quant_inv hrs
+      simp only [bindsWell, Bool.and_eq_true] at hbinds
+      obtain ⟨hinner, hdis⟩ := distinctVars_append_inv hbinds.1.2
+      exact holds_quant_append q hdis fun as _ => holds_mergedPrenex q f _ hinner
+    · simp at h
+  · simp at h
+
 end Checker

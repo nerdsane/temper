@@ -13,7 +13,7 @@ use temper_quint_parser::{
 };
 
 use crate::closed::{WRAPPER_ONLY, is_closed};
-use crate::forms::record_of;
+use crate::forms::{moves_of, record_of, value_of};
 use crate::generate::Marked;
 use crate::program::{At, Found, Indexed, Program, is_bound, parameter_names, walk};
 use crate::refusal::{Reason, Refusal};
@@ -54,6 +54,24 @@ pub fn check_module(program: &Program<'_>, index: usize, marked: Option<Marked>)
             Reason::MissingDeclaration,
             LIBRARY_MODULE,
         ));
+    }
+    the_generators_forms_are_literal(module)
+}
+
+/// The generator writes a marked part from a module's `record` and `moves`, so what it can't read of them is refused
+/// here, as what it is, and not as the part it could not write.
+fn the_generators_forms_are_literal(module: &Indexed<'_>) -> Result<(), Refusal> {
+    let not_literal = |form: &str, span: Span| Err(Refusal::at(module.text, span, Reason::NotLiteral, form));
+    if let Some(record) = value_of(module, "record")
+        && record_of(module).is_none()
+    {
+        return not_literal("record", record.span);
+    }
+    if let Some(moves) = value_of(module, "moves")
+        && record_of(module).is_some()
+        && moves_of(module).is_none()
+    {
+        return not_literal("moves", moves.span);
     }
     Ok(())
 }

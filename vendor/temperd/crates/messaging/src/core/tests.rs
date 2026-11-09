@@ -1366,23 +1366,58 @@ fn a_frame_too_old_to_tell_from_a_copy_runs_nothing_and_is_unknown() {
     assert!(matches!(answered, Some(answer::Kind::Unknown(_))));
 }
 
+fn read_from_boot(r: &mut Rig, stream: u64, sender_boot: u64) -> Vec<Effect> {
+    r.step(Event::Arrived {
+        stream,
+        envelope: Envelope {
+            sender_boot,
+            ..envelope("a", false)
+        },
+        local: HOLDS,
+    })
+}
+
+fn frames_kept(r: &Rig) -> usize {
+    let kept = r.m.frames_read.values();
+    kept.filter(|read| !read.frames.is_empty()).count()
+}
+
 #[test]
-fn a_node_remembers_a_few_boots_of_another_only() {
+fn a_node_keeps_the_frames_of_a_few_boots_of_another_and_runs_nothing_older() {
     let mut r = Rig::new();
-    let frame_of = |sender_boot| Envelope {
-        sender_boot,
+    for boot in 1..=u64::try_from(BOOTS_REMEMBERED + 1).unwrap() {
+        assert!(received(&read_from_boot(&mut r, boot, boot)).is_some());
+    }
+    assert_eq!(frames_kept(&r), BOOTS_REMEMBERED);
+    let out = read_from_boot(&mut r, 99, 1);
+    assert!(received(&out).is_none());
+    let answered = out.iter().find_map(|e| match e {
+        Effect::Respond { stream: 99, answer } => answer.kind.clone(),
+        _ => None,
+    });
+    assert!(matches!(answered, Some(answer::Kind::Unknown(_))));
+    assert_eq!(frames_kept(&r), BOOTS_REMEMBERED);
+}
+
+#[test]
+fn a_boots_number_says_nothing_of_its_age() {
+    let mut r = Rig::new();
+    let newest = 10 - u64::try_from(BOOTS_REMEMBERED).unwrap();
+    for boot in (newest..=10).rev() {
+        assert!(received(&read_from_boot(&mut r, boot, boot)).is_some());
+    }
+    assert!(received(&read_from_boot(&mut r, 99, newest)).is_none());
+    let new_frame = Envelope {
+        sequence: 2,
+        sender_boot: newest,
         ..envelope("a", false)
     };
-    for boot in 1..=u64::try_from(BOOTS_REMEMBERED + 1).unwrap() {
-        let out = r.step(Event::Arrived {
-            stream: boot,
-            envelope: frame_of(boot),
-            local: HOLDS,
-        });
-        assert!(received(&out).is_some());
-    }
-    assert_eq!(r.m.frames_read.len(), BOOTS_REMEMBERED);
-    assert!(!r.m.frames_read.contains_key(&Process { node: 2, boot: 1 }));
+    let out = r.step(Event::Arrived {
+        stream: 100,
+        envelope: new_frame,
+        local: HOLDS,
+    });
+    assert!(received(&out).is_some());
 }
 
 // ---- The limits ----
@@ -1621,4 +1656,536 @@ fn a_failed_open_moves_every_send_that_shares_it() {
         vec![(1, NeverRan::NoConnection), (2, NeverRan::NoConnection)]
     );
     assert!(r.m.send_view(1).is_none() && r.m.send_view(2).is_none());
+}
+
+// ---- Wakes ----
+
+const ENTRY: &str = "wake/1970-01-01/00/01/a/1-1";
+
+fn wake_frame(actor: &str, entry: &str) -> Envelope {
+    Envelope {
+        kind: Some(envelope::Kind::Wake(entry.as_bytes().to_vec())),
+        ..envelope(actor, false)
+    }
+}
+impl Rig {
+    fn wake(&mut self, local: Local) -> Vec<Effect> {
+        self.step(Event::Wake {
+            actor: "a".into(),
+            entry: ENTRY.into(),
+            local,
+        })
+    }
+    /// A frame of its own: a scan that sends a wake again sends it under a new sequence.
+    fn wake_arrives(&mut self, stream: u64, local: Local) -> Vec<Effect> {
+        self.wake_arrives_on(stream, stream, local)
+    }
+    fn wake_arrives_on(&mut self, stream: u64, sequence: u64, local: Local) -> Vec<Effect> {
+        self.step(Event::Arrived {
+            stream,
+            envelope: Envelope {
+                sequence,
+                ..wake_frame("a", ENTRY)
+            },
+            local,
+        })
+    }
+    /// A wake sent now gets as far as one attempt on the wire, to this node.
+    fn wake_on_wire(&mut self, node: u64) -> u64 {
+        let out = self.wake(NONE);
+        self.open_and_transmit(&out, node)
+    }
+    /// What `Router` says of a wake handed to Execution, on a node that admits it.
+    fn wake_taken(&mut self, out: &[Effect]) -> Vec<Effect> {
+        self.step(Event::Reply {
+            message: wake_message(out),
+            outcome: Outcome::Ok(vec![]),
+        })
+    }
+    /// What `Router` says of one on a node that admits nothing.
+    fn wake_refused(&mut self, out: &[Effect], reason: RefuseReason) -> Vec<Effect> {
+        self.step(Event::Refuse {
+            message: wake_message(out),
+            reason,
+        })
+    }
+}
+fn wake_message(out: &[Effect]) -> MessageId {
+    let handed: Vec<MessageId> = out
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Wake { message, .. } => Some(*message),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(handed.len(), 1, "{out:?}");
+    handed[0]
+}
+fn wakes(out: &[Effect]) -> Vec<(String, String)> {
+    out.iter()
+        .filter_map(|e| match e {
+            Effect::Wake { actor, entry, .. } => Some((actor.clone(), entry.clone())),
+            _ => None,
+        })
+        .collect()
+}
+fn the_wake() -> Vec<(String, String)> {
+    vec![("a".to_owned(), ENTRY.to_owned())]
+}
+fn answered_ok(out: &[Effect], stream: u64) -> bool {
+    out.iter().any(|e| {
+        matches!(e, Effect::Respond {
+            stream: s,
+            answer: Answer { kind: Some(answer::Kind::Ok(bytes)) },
+        } if *s == stream && bytes.is_empty())
+    })
+}
+
+#[test]
+fn a_wake_for_an_actor_execution_holds_goes_to_execution_with_no_lookup_or_frame() {
+    let mut r = Rig::new();
+    let out = r.wake(HOLDS);
+    assert_eq!(wakes(&out), the_wake());
+    assert_eq!(out.len(), 1, "{out:?}");
+    r.m.validate().unwrap();
+    assert!(r.wake_taken(&out).is_empty());
+    assert_eq!(r.m.sends_in_progress(), 0);
+    assert_eq!(r.m.arrivals_in_progress(), 0);
+    assert_eq!(r.m.counts().wakes_delivered, 1);
+    r.m.validate().unwrap();
+}
+
+#[test]
+fn a_wake_takes_a_messages_lookup_and_connection_to_the_owner_and_keeps_the_route() {
+    let mut r = Rig::new();
+    let sequence = r.wake_on_wire(2);
+    assert!(r.m.connected(2));
+    assert_eq!(
+        r.m.route("a"),
+        Some(&Target::Peer {
+            node: 2,
+            address: "addr-2".into()
+        })
+    );
+    r.m.validate().unwrap();
+    let out = r.step(Event::Answered {
+        id: WireId {
+            sender: HERE,
+            sequence,
+        },
+        answer: Answer {
+            kind: Some(answer::Kind::Ok(vec![])),
+        },
+    });
+    assert!(out.is_empty(), "nobody waits for a wake: {out:?}");
+    assert_eq!(r.m.sends_in_progress(), 0);
+    assert_eq!(r.m.counts().wakes_delivered, 1);
+}
+
+#[test]
+fn a_wake_leaves_as_a_frame_naming_its_entry() {
+    let mut r = Rig::new();
+    let out = r.wake(NONE);
+    let out = r.lookup_finds(&out, 2);
+    assert_eq!(opens_to(&out), vec![2]);
+    let out = r.step(Event::Opened { peer: 2 });
+    let frames = transmits(&out);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].actor, "a");
+    assert_eq!(
+        frames[0].kind,
+        Some(envelope::Kind::Wake(ENTRY.as_bytes().to_vec()))
+    );
+}
+
+#[test]
+fn a_wake_for_an_actor_with_no_live_owner_goes_to_execution_here() {
+    let mut r = Rig::new();
+    let out = r.wake(NONE);
+    let out = r.answer_read(&out, owner(None));
+    assert!(asks_about(&out, "a"));
+    let out = r.step(Event::LocalIs {
+        actor: "a".into(),
+        local: ROOM,
+    });
+    assert_eq!(wakes(&out), the_wake());
+    assert!(finished(&out).is_none());
+    assert!(r.wake_taken(&out).is_empty());
+    assert_eq!(r.m.sends_in_progress(), 0);
+    assert_eq!(r.m.counts().wakes_delivered, 1);
+}
+
+#[test]
+fn a_node_that_admits_nothing_refuses_a_wake_instead_of_saying_it_got_there() {
+    for reason in [RefuseReason::Fenced, RefuseReason::ShuttingDown] {
+        // Where the record names this node or nobody, `room` is true of a node that admits nothing.
+        let mut r = Rig::new();
+        let out = r.wake_arrives(5, NONE);
+        let out = r.answer_read(&out, owner(Some(HERE.node)));
+        assert!(asks_about(&out, "a"));
+        let out = r.step(Event::LocalIs {
+            actor: "a".into(),
+            local: ROOM,
+        });
+        let out = r.wake_refused(&out, reason.clone());
+        assert!(!answered_ok(&out, 5), "{reason:?}: {out:?}");
+        let (stream, refusal) = responded(&out).expect("a refusal");
+        assert_eq!(stream, 5, "{reason:?}");
+        assert_eq!(refusal.refuse_reason(), reason);
+        assert_eq!(r.m.arrivals_in_progress(), 0, "{reason:?}");
+        r.m.validate().unwrap();
+        // The same goes for an actor it still has a slot for.
+        let mut r = Rig::new();
+        let out = r.wake_arrives(6, HOLDS);
+        let out = r.wake_refused(&out, reason.clone());
+        assert!(!answered_ok(&out, 6), "{reason:?}: {out:?}");
+        assert_eq!(r.m.arrivals_in_progress(), 0, "{reason:?}");
+        // A wake from this node itself counts as ended, not as delivered.
+        let mut r = Rig::new();
+        let out = r.wake(HOLDS);
+        assert!(
+            r.wake_refused(&out, reason.clone()).is_empty(),
+            "{reason:?}"
+        );
+        assert_eq!(r.m.counts().wakes_delivered, 0, "{reason:?}");
+        assert_eq!(r.m.counts().wakes_ended, 1, "{reason:?}");
+        assert_eq!(r.m.sends_in_progress(), 0, "{reason:?}");
+    }
+}
+
+#[test]
+fn a_refused_wake_drops_the_route_so_the_next_one_looks_again() {
+    for reason in [
+        RefuseReason::Fenced,
+        RefuseReason::ShuttingDown,
+        RefuseReason::Overloaded,
+    ] {
+        let mut r = Rig::new();
+        let sequence = r.wake_on_wire(2);
+        assert!(r.m.route("a").is_some());
+        r.refuse(sequence, &reason);
+        assert_eq!(r.m.route("a"), None, "{reason:?}");
+        // The record still names node 2 until its lease runs out, and then this node may claim.
+        let out = r.wake(NONE);
+        let out = r.answer_read(&out, owner(Some(2)));
+        assert_eq!(the_read(&out).operation, Operation::get(lease_key(2)));
+        let out = r.answer_read(&out, lease_until(2, 0, r.now.wall_ms));
+        assert!(asks_about(&out, "a"), "{reason:?}: {out:?}");
+    }
+}
+
+#[test]
+fn a_moved_refusal_sends_a_wake_on_to_the_node_it_names() {
+    let mut r = Rig::new();
+    let sequence = r.wake_on_wire(2);
+    let out = r.refuse(sequence, &moved(3));
+    assert_eq!(opens_to(&out), vec![3]);
+    let out = r.step(Event::Opened { peer: 3 });
+    assert_eq!(transmits(&out).len(), 1);
+    assert_eq!(transmits(&out)[0].sequence, sequence);
+    assert!(finished(&out).is_none());
+}
+
+#[test]
+fn a_refusal_that_could_only_wait_ends_a_wake_with_nothing_said_to_anyone() {
+    for reason in [
+        RefuseReason::Fenced,
+        RefuseReason::ShuttingDown,
+        RefuseReason::Overloaded,
+        RefuseReason::LoadFailed,
+        RefuseReason::OutOfFiles,
+    ] {
+        let mut r = Rig::new();
+        let sequence = r.wake_on_wire(2);
+        let out = r.refuse(sequence, &reason);
+        assert!(out.is_empty(), "{reason:?}: {out:?}");
+        assert_eq!(r.m.sends_in_progress(), 0, "{reason:?}");
+        assert_eq!(r.m.counts().wakes_ended, 1, "{reason:?}");
+        assert_eq!(r.m.counts().handler_send_errors, 0, "{reason:?}");
+    }
+}
+
+#[test]
+fn a_full_nodes_refusal_sends_a_wake_to_a_node_that_shows_room() {
+    let mut r = Rig::new();
+    let sequence = r.wake_on_wire(2);
+    let out = r.refuse(sequence, &RefuseReason::AtCapacity);
+    let out = r.answer_read(&out, listed(&[3]));
+    let out = r.answer_read(&out, lease(3, 0));
+    assert_eq!(opens_to(&out), vec![3]);
+}
+
+#[test]
+fn a_connection_that_breaks_ends_a_wake_and_nothing_is_sent_again() {
+    let mut r = Rig::new();
+    r.wake_on_wire(2);
+    let out = r.step(Event::Broke { peer: 2 });
+    assert!(finished(&out).is_none());
+    assert!(transmits(&out).is_empty());
+    assert_eq!(r.m.sends_in_progress(), 0);
+    assert_eq!(r.m.counts().wakes_ended, 1);
+    assert_eq!(r.m.route("a"), None);
+}
+
+#[test]
+fn a_failed_open_to_the_same_node_twice_ends_a_wake() {
+    let mut r = Rig::new();
+    let out = r.wake(NONE);
+    r.lookup_finds(&out, 2);
+    let out = r.step(Event::OpenFailed { peer: 2 });
+    let out = r.lookup_finds(&out, 2);
+    assert!(out.is_empty(), "{out:?}");
+    assert_eq!(r.m.sends_in_progress(), 0);
+    assert_eq!(r.m.counts().wakes_ended, 1);
+}
+
+#[test]
+fn a_failed_lookup_ends_a_wake() {
+    let mut r = Rig::new();
+    let out = r.wake(NONE);
+    let out = r.answer_read(&out, Response::Failed("no".into()));
+    assert!(out.is_empty(), "{out:?}");
+    assert_eq!(r.m.sends_in_progress(), 0);
+    assert_eq!(r.m.counts().wakes_ended, 1);
+}
+
+#[test]
+fn a_stopped_node_sends_no_wake_and_a_stop_ends_one_in_progress() {
+    let mut r = Rig::new();
+    r.wake_on_wire(2);
+    let out = r.step(Event::Stop);
+    assert!(finished(&out).is_none());
+    assert_eq!(r.m.sends_in_progress(), 0);
+    assert_eq!(r.m.counts().wakes_ended, 1);
+    assert!(r.wake(HOLDS).is_empty());
+    assert!(r.wake(NONE).is_empty());
+    r.m.validate().unwrap();
+}
+
+#[test]
+fn wakes_stop_at_half_of_a_peers_waiting_limit_and_callers_keep_the_rest() {
+    let mut r = Rig::with(Config {
+        peer_waiting_limit: 4,
+        ..Config::default()
+    });
+    r.wake_on_wire(2);
+    let second = r.wake(NONE);
+    assert_eq!(transmits(&second).len(), 1, "{second:?}");
+    assert_eq!(r.m.sends_in_progress(), 2);
+    // Its entry stays, and the scan hears it never left, so the next scan need not wait to send it.
+    let third = r.wake(NONE);
+    assert_eq!(
+        third,
+        vec![Effect::WakeNotSent {
+            entry: ENTRY.into()
+        }]
+    );
+    assert_eq!(r.m.sends_in_progress(), 2);
+    assert_eq!(r.m.counts().wakes_ended, 1);
+    // Callers still have the limit they were promised, with the wakes counted in it.
+    assert_eq!(transmits(&r.caller(1, "a")).len(), 1);
+    assert_eq!(transmits(&r.caller(2, "a")).len(), 1);
+    let out = r.caller(3, "a");
+    assert_eq!(never_ran(ended(&out)), NeverRan::TooManyWaiting);
+    r.m.validate().unwrap();
+}
+
+#[test]
+fn a_wake_still_goes_where_a_peers_waiting_limit_is_one() {
+    let mut r = Rig::with(Config {
+        peer_waiting_limit: 1,
+        ..Config::default()
+    });
+    r.wake_on_wire(2);
+    assert_eq!(r.m.sends_in_progress(), 1);
+}
+
+#[test]
+fn a_wake_is_not_held_to_the_limit_on_a_messages_body() {
+    let mut r = Rig::with(Config {
+        max_message_bytes: 1,
+        ..Config::default()
+    });
+    assert_eq!(wakes(&r.wake(HOLDS)), the_wake());
+}
+
+#[test]
+fn a_wake_that_arrives_for_a_held_actor_goes_to_execution_and_is_answered_at_once() {
+    let mut r = Rig::new();
+    let out = r.wake_arrives(5, HOLDS);
+    assert_eq!(wakes(&out), the_wake());
+    let out = r.wake_taken(&out);
+    assert!(answered_ok(&out, 5), "{out:?}");
+    assert_eq!(r.m.arrivals_in_progress(), 0);
+    r.m.validate().unwrap();
+}
+
+#[test]
+fn a_wake_that_arrives_where_the_record_names_this_node_goes_to_execution() {
+    let mut r = Rig::new();
+    let out = r.wake_arrives(5, NONE);
+    let out = r.answer_read(&out, owner(Some(HERE.node)));
+    assert!(asks_about(&out, "a"));
+    let out = r.step(Event::LocalIs {
+        actor: "a".into(),
+        local: ROOM,
+    });
+    assert_eq!(wakes(&out), the_wake());
+    let out = r.wake_taken(&out);
+    assert!(answered_ok(&out, 5), "{out:?}");
+    assert_eq!(r.m.arrivals_in_progress(), 0);
+    r.m.validate().unwrap();
+}
+
+#[test]
+fn a_wake_that_arrives_for_an_actor_another_node_owns_is_refused_as_moved() {
+    let mut r = Rig::new();
+    let out = r.wake_arrives(5, NONE);
+    let out = r.lookup_finds(&out, 3);
+    assert!(wakes(&out).is_empty());
+    let (stream, refusal) = responded(&out).expect("a refusal");
+    assert_eq!(stream, 5);
+    assert_eq!(refusal.refuse_reason(), moved(3));
+}
+
+#[test]
+fn a_wake_that_arrives_at_a_full_node_named_by_the_record_gives_it_up_first() {
+    let mut r = Rig::new();
+    let out = r.wake_arrives(5, NONE);
+    let out = r.answer_read(&out, owner(Some(HERE.node)));
+    assert!(asks_about(&out, "a"));
+    let out = r.step(Event::LocalIs {
+        actor: "a".into(),
+        local: NONE,
+    });
+    assert!(matches!(out.as_slice(), [Effect::GiveUp { .. }]), "{out:?}");
+    let out = r.step(Event::GaveUp {
+        actor: "a".into(),
+        result: GiveUpResult::Stored,
+    });
+    let (_, refusal) = responded(&out).expect("a refusal");
+    assert_eq!(refusal.refuse_reason(), RefuseReason::AtCapacity);
+}
+
+#[test]
+fn a_wake_held_behind_a_give_up_goes_on_when_the_write_ends() {
+    let mut r = Rig::new();
+    let out = r.arrive(4, "a", NONE);
+    let out = r.answer_read(&out, owner(Some(HERE.node)));
+    assert!(asks_about(&out, "a"));
+    r.step(Event::LocalIs {
+        actor: "a".into(),
+        local: NONE,
+    });
+    assert!(r.wake_arrives(5, NONE).is_empty());
+    r.m.validate().unwrap();
+    let out = r.step(Event::GaveUp {
+        actor: "a".into(),
+        result: GiveUpResult::Stored,
+    });
+    let out = r.answer_read(&out, owner(None));
+    assert!(asks_about(&out, "a"));
+    let out = r.step(Event::LocalIs {
+        actor: "a".into(),
+        local: ROOM,
+    });
+    assert_eq!(wakes(&out), the_wake());
+    let out = r.wake_taken(&out);
+    assert!(answered_ok(&out, 5), "{out:?}");
+    r.m.validate().unwrap();
+}
+
+#[test]
+fn a_wake_with_an_entry_that_is_no_entry_or_names_another_actor_ends_at_the_sender() {
+    for entry in [
+        "not a key",
+        "actors/a/owner.json",
+        "wake/1970-01-01/00/01/other/1-1",
+        "wake/scanner.json",
+    ] {
+        let mut r = Rig::new();
+        let out = r.step(Event::Arrived {
+            stream: 5,
+            envelope: wake_frame("a", entry),
+            local: HOLDS,
+        });
+        assert!(wakes(&out).is_empty(), "{entry}: {out:?}");
+        let (stream, refusal) = responded(&out).expect("a refusal");
+        assert_eq!(stream, 5, "{entry}");
+        assert_eq!(refusal.refuse_reason(), RefuseReason::LoadFailed, "{entry}");
+    }
+    let mut r = Rig::new();
+    let frame = Envelope {
+        kind: Some(envelope::Kind::Wake(vec![0xff, 0xfe])),
+        ..envelope("a", false)
+    };
+    let out = r.step(Event::Arrived {
+        stream: 5,
+        envelope: frame,
+        local: HOLDS,
+    });
+    assert!(wakes(&out).is_empty());
+    assert!(responded(&out).is_some());
+}
+
+#[test]
+fn the_same_wake_twice_goes_to_execution_twice_and_costs_no_more() {
+    let mut r = Rig::new();
+    let first = r.wake_arrives(5, HOLDS);
+    let second = r.wake_arrives(6, HOLDS);
+    assert_eq!(wakes(&first), the_wake());
+    assert_eq!(wakes(&second), the_wake());
+    let first = r.wake_taken(&first);
+    let second = r.wake_taken(&second);
+    assert!(answered_ok(&first, 5), "{first:?}");
+    assert!(answered_ok(&second, 6), "{second:?}");
+    assert_eq!(r.m.arrivals_in_progress(), 0);
+}
+
+/// A frame runs once, whatever it carries. The same wake sent again is a new frame, as above.
+#[test]
+fn a_copy_of_a_wake_frame_goes_to_execution_once() {
+    let mut r = Rig::new();
+    let first = r.wake_arrives(5, HOLDS);
+    assert_eq!(wakes(&first), the_wake());
+    let copy = r.wake_arrives_on(6, 5, HOLDS);
+    assert!(wakes(&copy).is_empty(), "{copy:?}");
+    let told = copy.iter().any(|e| {
+        matches!(
+            e,
+            Effect::Respond {
+                stream: 6,
+                answer: Answer {
+                    kind: Some(answer::Kind::Copy(_))
+                },
+            }
+        )
+    });
+    assert!(told, "{copy:?}");
+    let first = r.wake_taken(&first);
+    assert!(answered_ok(&first, 5), "{first:?}");
+    assert_eq!(r.m.arrivals_in_progress(), 0);
+}
+
+#[test]
+fn an_answer_to_a_copy_of_a_wake_that_has_ended_changes_nothing() {
+    let mut r = Rig::new();
+    let sequence = r.wake_on_wire(2);
+    let id = WireId {
+        sender: HERE,
+        sequence,
+    };
+    let delivered = Answer {
+        kind: Some(answer::Kind::Ok(vec![])),
+    };
+    r.step(Event::Answered {
+        id,
+        answer: delivered.clone(),
+    });
+    let out = r.step(Event::Answered {
+        id,
+        answer: delivered,
+    });
+    assert!(out.is_empty(), "{out:?}");
+    assert_eq!(r.m.counts().wakes_delivered, 1);
 }

@@ -10,8 +10,11 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use temperd_storage::db::Txn;
+use temperd_storage::failure::Failure;
 
 type Result<T> = std::result::Result<T, String>;
+/// What a call on a transaction ends in.
+type InTxn<T> = std::result::Result<T, Failure>;
 
 const PAGE: usize = 4096;
 const MAGIC: &[u8] = b"LTX1";
@@ -45,7 +48,7 @@ pub fn ended_key(setting: u64) -> Vec<u8> {
 fn blob_key(id: u64) -> Vec<u8> {
     format!("blob/{id:016}").into_bytes()
 }
-fn id_of(value: &[u8]) -> Result<u64> {
+fn id_of(value: &[u8]) -> InTxn<u64> {
     Ok(u64::from_be_bytes(
         value.try_into().map_err(|_| "a log row is not an ID")?,
     ))
@@ -53,7 +56,7 @@ fn id_of(value: &[u8]) -> Result<u64> {
 
 /// One call on the test actor. A write adds its ID to the log and a large row beside
 /// it, in one transaction. Both kinds return the log as they saw it.
-pub fn run_call(txn: &mut Txn<'_>, id: u64, write: bool) -> Result<Vec<u64>> {
+pub fn run_call(txn: &mut Txn<'_>, id: u64, write: bool) -> InTxn<Vec<u64>> {
     let mut log = read_log(txn)?;
     if write {
         txn.put(&blob_key(id), &vec![id.to_le_bytes()[0]; BLOB_BYTES])?;
@@ -63,18 +66,18 @@ pub fn run_call(txn: &mut Txn<'_>, id: u64, write: bool) -> Result<Vec<u64>> {
     Ok(log)
 }
 /// A write's large row alone.
-pub fn write_blob(txn: &mut Txn<'_>, id: u64, bytes: usize) -> Result<()> {
+pub fn write_blob(txn: &mut Txn<'_>, id: u64, bytes: usize) -> InTxn<()> {
     txn.put(&blob_key(id), &vec![id.to_le_bytes()[0]; bytes])
 }
 /// A write's log row alone. Returns the log as it now stands.
-pub fn write_log(txn: &mut Txn<'_>, id: u64) -> Result<Vec<u64>> {
+pub fn write_log(txn: &mut Txn<'_>, id: u64) -> InTxn<Vec<u64>> {
     let mut log = read_log(txn)?;
     txn.put(&log_key(log.len()), &id.to_be_bytes())?;
     log.push(id);
     Ok(log)
 }
 /// The test actor's log, as a handler sees it.
-pub fn read_log(txn: &mut Txn<'_>) -> Result<Vec<u64>> {
+pub fn read_log(txn: &mut Txn<'_>) -> InTxn<Vec<u64>> {
     txn.list(b"log/")?
         .iter()
         .map(|(_, value)| id_of(value))
@@ -83,11 +86,11 @@ pub fn read_log(txn: &mut Txn<'_>) -> Result<Vec<u64>> {
 
 /// The write's second row, early and far larger than the page cache. SQLite spills
 /// uncommitted pages into the log, where the capturer must not copy them.
-pub fn spill(txn: &mut Txn<'_>, id: u64) -> Result<()> {
+pub fn spill(txn: &mut Txn<'_>, id: u64) -> InTxn<()> {
     txn.put(&blob_key(id), &vec![id.to_le_bytes()[0]; SPILL_BYTES])
 }
 /// Both of the test actor's tables, as a handler sees them.
-pub fn read_state(txn: &mut Txn<'_>) -> Result<ActorState> {
+pub fn read_state(txn: &mut Txn<'_>) -> InTxn<ActorState> {
     let blobs = txn.list(b"blob/")?;
     let ids = blobs.iter().map(|(key, _)| {
         let id = key
@@ -579,11 +582,18 @@ pub fn read_image(image: Vec<u8>) -> Result<ActorState> {
 }
 thread_local! {
     /// A file landing has the audit and the trace check each rebuild the same image and read it through
-    /// a new database. Reading is a pure function of the bytes, so this only ever repeats an answer. A
-    /// failure is not kept. The size limit keeps long soaks small.
+    /// a new database. Its answer is a pure function of the bytes, so within a run this only ever repeats
+    /// one. A failure is not kept. The size limit keeps long soaks small.
     static READ: RefCell<BTreeMap<Vec<u8>, (ActorState, u64)>> = const { RefCell::new(BTreeMap::new()) };
 }
 const READ_IMAGES: usize = 64;
+
+/// A new run reads its images anew. Reading through a database can draw on SQLite's one random generator,
+/// so a run that found an image an earlier run had read would draw less, every log it wrote after that
+/// would have other salts, and two runs of one seed in a process would differ on disk.
+pub(crate) fn forget_images_read() {
+    READ.with_borrow_mut(BTreeMap::clear);
+}
 
 /// The image's state, and the commit number stored with it in `_temperd_meta`.
 fn read_image_at(image: Vec<u8>) -> Result<(ActorState, u64)> {

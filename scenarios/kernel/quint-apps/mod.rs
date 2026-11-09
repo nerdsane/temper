@@ -4,6 +4,7 @@
 //! action table, and the checks read its own rules and step.
 use crate::Entry;
 
+mod a_quint_app_does_what_its_text_says;
 mod running;
 #[allow(clippy::type_complexity)]
 mod table_workload;
@@ -14,13 +15,22 @@ mod a_quint_apps_answers_survive_recovery;
 mod a_quint_apps_rules_hold_on_every_commit;
 mod a_quint_counter_runs_under_faults;
 mod a_quint_fuse_past_any_deadline_gives_up;
+mod a_quint_guard_finds_a_child_by_its_id;
 mod a_quint_move_is_what_the_step_says;
 mod a_quint_registry_runs_under_faults;
 mod a_quint_repeat_gets_its_first_receipt;
+mod a_quint_rule_compares_rows_by_their_fields;
 mod a_quint_shop_runs_under_faults;
 mod a_quint_timer_fires_on_its_own;
+mod a_stored_bundle_runs_what_the_loader_made;
+mod a_verifier_no_kernel_ships_is_refused;
+mod an_admitting_verdict_holds_what_a_node_serves;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_quint_app_does_what_its_text_says",
+        run: a_quint_app_does_what_its_text_says::run,
+    },
     Entry {
         name: "a_quint_move_is_what_the_step_says",
         run: a_quint_move_is_what_the_step_says::run,
@@ -54,7 +64,27 @@ pub const SCENARIOS: &[Entry] = &[
         run: a_quint_registry_runs_under_faults::run,
     },
     Entry {
+        name: "a_quint_guard_finds_a_child_by_its_id",
+        run: a_quint_guard_finds_a_child_by_its_id::run,
+    },
+    Entry {
+        name: "a_quint_rule_compares_rows_by_their_fields",
+        run: a_quint_rule_compares_rows_by_their_fields::run,
+    },
+    Entry {
         name: "a_quint_shop_runs_under_faults",
         run: a_quint_shop_runs_under_faults::run,
+    },
+    Entry {
+        name: "a_stored_bundle_runs_what_the_loader_made",
+        run: a_stored_bundle_runs_what_the_loader_made::run,
+    },
+    Entry {
+        name: "a_verifier_no_kernel_ships_is_refused",
+        run: a_verifier_no_kernel_ships_is_refused::run,
+    },
+    Entry {
+        name: "an_admitting_verdict_holds_what_a_node_serves",
+        run: an_admitting_verdict_holds_what_a_node_serves::run,
     },
 ];

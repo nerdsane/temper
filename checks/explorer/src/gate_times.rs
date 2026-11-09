@@ -23,7 +23,7 @@ use temper_check::loader_checks::Ceilings;
 use temper_check::obligation::Asking;
 use temper_ir::kinds::App;
 use temper_ir::kinds::rule::RuleForm;
-use temper_ir::limits::{Count, DESTINATION_DEADLINE_CEILING};
+use temper_ir::limits::{Count, DESTINATION_DEADLINE_CEILING, REAL_APP_SECOND_STEP_WITHIN};
 use temper_ir::verdict_record::RuleOutcome;
 
 /// How much further than its budget a search is let go, to see what it would need.
@@ -395,13 +395,15 @@ pub fn run(solvers: &str, out: &str, how: &str, apps: &[&str]) -> Result<(), Str
     }
     walls.sort_by(f64::total_cmp);
     let under = walls.iter().filter(|wall| **wall < 1000.0).count();
+    let limit_ms = REAL_APP_SECOND_STEP_WITHIN.value().0 as f64;
+    let past_the_limit = walls.iter().filter(|wall| **wall >= limit_ms).count();
     let mut text = String::from("{\n \"apps\": [\n");
     for (at, row) in rows.iter().enumerate() {
         let _ = writeln!(text, "  {}{}", row.json(), if at + 1 < rows.len() { "," } else { "" });
     }
     let _ = writeln!(
         text,
-        " ],\n \"ms\": {{\"p50\": {:.2}, \"p95\": {:.2}, \"max\": {:.2}}},\n \"apps_through\": {},\n \"under_a_second\": {under},\n \"checker_refused\": {}\n}}",
+        " ],\n \"ms\": {{\"p50\": {:.2}, \"p95\": {:.2}, \"max\": {:.2}}},\n \"apps_through\": {},\n \"under_a_second\": {under},\n \"past_b04_limit\": {past_the_limit},\n \"checker_refused\": {}\n}}",
         percentile(&walls, 50),
         percentile(&walls, 95),
         walls.last().copied().unwrap_or(0.0),

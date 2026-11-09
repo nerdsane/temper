@@ -1,5 +1,5 @@
 // refused: ModuleOrder
-module thing_record {
+module thing_record { // here 1
   import temper.* from "./temper"
 
   type ThingId = Id

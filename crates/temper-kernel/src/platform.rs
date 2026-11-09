@@ -17,8 +17,9 @@
 //! What this can't do from inside one transaction: a tenant's log can't read the cluster's, since a move reads
 //! its own actor alone (S-LOG-01). So a binding names the claim's position as the door that claimed it says,
 //! and a tenant's log takes its own existence from whoever may ask it, the platform, as the door routes it.
-//! A binding's uniqueness is the claim it names: the claim steps of S-COMMIT-04, which a binding has to commit
-//! under, are not built here, so two tenants binding one pair at once is still open.
+//! A binding's uniqueness is the claim it names (S-COMMIT-04): the door claims the pair in the cluster's log, the
+//! one log every claim on a pair is in, and binds it here naming that claim's position. What a claim does not do
+//! yet is in `docs/NOT-WIRED.md`: it holds no attempt, and nothing releases it.
 //! The key table has no shell yet (see `keys.rs`), so a key's making and destroying is its journaled commit.
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -28,26 +29,35 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::mem::size_of;
 
-use temper_ir::encoding::Canonical;
+use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
+use temper_ir::kinds::principal::Cause;
 pub use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::scope::TenantScope;
 pub use temper_ir::scope::{AppId, TenantId};
+use temper_ir::sorted::SortedMap;
 use temper_ir::values::Time;
 pub use temper_ir::values::{Int, Name, OpaqueId, Value};
 
 pub use crate::commit::PlatformPosition as LogPosition;
 use crate::commit::{
-    CommitKey, CommitRecord, MoveRequest, WrittenRecord, append_platform_move, commit_time_after,
+    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after,
     read_that_did_not_answer,
 };
-use crate::keys::{KeyId, TenantKey, VaultKey};
-use crate::log::{Reader, commit_rows, put_count, put_text, read_value, write_value};
-use crate::outside::OutsideChange;
-use crate::presentation::is_a_key_set;
+use crate::facts::{
+    AgentKinds, Audience, Binding, Fact, IssuerUrl, KeySet, NodeCertificate, Person, ReadableName, Registered,
+    SealedSubject, line_in,
+};
+use crate::keys::{KeyId, TenantKey, VaultKey, bytes_of_hex, hex_of};
+use crate::log::{Reader, commit_rows, feed, put_count, put_text, read_value, write_value};
+use crate::outside::{Journaled, OutsideChange};
+use crate::overdue::OverduePace;
+use crate::policy::MakesDoors;
+pub use crate::presentation::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
-use crate::start::{ReadAnswer, StartFailure};
+use crate::served::{HeldBundle, ServedMachine};
+use crate::start::{NothingStored, ReadAnswer, StartFailure, StartRead};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
 /// The actor the cluster's platform log is the log of.
@@ -73,6 +83,12 @@ pub mod field {
     /// The actor a tenant's platform log is the log of.
     pub const LOG: &str = "log";
     pub const APP: &str = "app";
+    /// Every tenant the cluster's log made, each with its id and its log.
+    pub const TENANTS: &str = "tenants";
+    /// Every live app a tenant's log made, each with its id, its readable name and what its actors are called.
+    pub const APPS: &str = "apps";
+    /// What the name the runtime holds each actor of this app under starts with, as its create move's handle wrote it.
+    pub const ACTORS: &str = "actors";
     pub const IMPORTER: &str = "importer";
     /// The apps whose imports name this one (S-EVOLVE-06).
     pub const IMPORTED_BY: &str = "imported_by";
@@ -95,12 +111,21 @@ pub mod field {
     /// The subject, only as sealed under that person's key, with the nonce it took (S-AUTH-01).
     pub const SEALED_SUBJECT: &str = "sealed_subject";
     pub const HANDLE: &str = "handle";
+    /// A vault key's version as its writer last read it, which a write compares against: 0 when it read none
+    /// (S-DOOR-03).
+    pub const EXPECTED: &str = "expected";
+    /// A vault key's version: the position, in its tenant's log, of the commit that last sealed it.
+    pub const VERSION: &str = "version";
+    /// A position of this log, which a read of a commit names.
+    pub const POSITION: &str = "position";
+    /// One commit of this log, as its row in hex, which holds names and never a value (S-LOG-04).
+    pub const COMMIT: &str = "commit";
     pub const NODE: &str = "node";
     pub const CERTIFICATE: &str = "certificate";
 }
 
 /// What each fact a platform log holds is written as, each a record type no app's log shares.
-mod fact {
+pub(crate) mod fact {
     pub const PLATFORM_ISSUER: &str = "platform_issuer";
     pub const NODE: &str = "node";
     pub const TENANT: &str = "tenant";
@@ -128,10 +153,24 @@ pub enum PlatformAction {
     RevokeIdentity,
     RecordVaultEntry,
     ReadVaultEntry,
+    /// A person or the platform writes a vault key, by compare-and-set against the version it names (S-DOOR-03).
+    /// The move names the key and never carries the value, which the vault seals once this commit names it.
+    WriteVaultKey,
+    /// One commit of this log, so that a node can carry out what it changed outside every actor (S-LOG-04).
+    ReadCommit,
     CreateApp,
     RenameApp,
     DeleteApp,
     ReadApp,
+    /// Every tenant, for the platform's status of them (S-CLUSTER-07).
+    ReadTenants,
+    /// Every live app of this tenant, for the platform's status of them (S-CLUSTER-07).
+    ReadApps,
+    /// The app, for a caller who may change it: its owner, or an agent for its owner under a binding that manages
+    /// apps (S-EVOLVE-01). Anyone else is refused, and it writes nothing.
+    ReadAppToChange,
+    /// The app an owner has under this readable name, which a request's redirect asks (S-READ-03).
+    ReadAppNamed,
     RecordImport,
     DeleteTenant,
     EraseUser,
@@ -140,7 +179,7 @@ pub enum PlatformAction {
 }
 
 impl PlatformAction {
-    const ALL: [Self; 23] = [
+    const ALL: [Self; 29] = [
         Self::RecordPlatformIssuer,
         Self::ReadPlatformIssuer,
         Self::JoinNode,
@@ -155,10 +194,16 @@ impl PlatformAction {
         Self::RevokeIdentity,
         Self::RecordVaultEntry,
         Self::ReadVaultEntry,
+        Self::WriteVaultKey,
+        Self::ReadCommit,
         Self::CreateApp,
         Self::RenameApp,
         Self::DeleteApp,
         Self::ReadApp,
+        Self::ReadTenants,
+        Self::ReadApps,
+        Self::ReadAppToChange,
+        Self::ReadAppNamed,
         Self::RecordImport,
         Self::DeleteTenant,
         Self::EraseUser,
@@ -183,10 +228,16 @@ impl PlatformAction {
             Self::RevokeIdentity => "revoke_identity",
             Self::RecordVaultEntry => "record_vault_entry",
             Self::ReadVaultEntry => "read_vault_entry",
+            Self::WriteVaultKey => "write_vault_key",
+            Self::ReadCommit => "read_commit",
             Self::CreateApp => "create_app",
             Self::RenameApp => "rename_app",
             Self::DeleteApp => "delete_app",
             Self::ReadApp => "read_app",
+            Self::ReadTenants => "read_tenants",
+            Self::ReadApps => "read_apps",
+            Self::ReadAppToChange => "read_app_to_change",
+            Self::ReadAppNamed => "read_app_named",
             Self::RecordImport => "record_import",
             Self::DeleteTenant => "delete_tenant",
             Self::EraseUser => "erase_user",
@@ -195,7 +246,7 @@ impl PlatformAction {
         }
     }
 
-    fn from_word(word: &str) -> Option<Self> {
+    pub(crate) fn from_word(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|action| action.word() == word)
     }
 }
@@ -224,19 +275,19 @@ pub struct PlatformRequest {
 impl PlatformRequest {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
-        self.key.encode(&mut out);
-        put_text(self.action.word(), &mut out);
+        write_u64(self.key, &mut out);
+        put_text(self.action.word(), &mut out)?;
         put_count(self.input.len(), &mut out);
         for (key, value) in &self.input {
-            put_text(key, &mut out);
+            put_text(key, &mut out)?;
             write_value(value, &mut out)?;
         }
         write_value(&Value::Principal(self.principal.clone()), &mut out)?;
         match &self.verified_under {
             Some(pair) => {
                 out.push(1);
-                put_text(&pair.issuer, &mut out);
-                put_text(&pair.audience, &mut out);
+                put_text(&pair.issuer, &mut out)?;
+                put_text(&pair.audience, &mut out)?;
             }
             None => out.push(0),
         }
@@ -293,22 +344,31 @@ pub enum PlatformRefusal {
     NoSuch,
     /// It was deleted, and its id is retired for good.
     Gone,
+    /// A vault key is at this version, and the write compared against another (S-DOOR-03).
+    StaleVersion {
+        current: u64,
+    },
 }
 
 impl PlatformRefusal {
-    fn write(&self, out: &mut Vec<u8>) {
+    fn write(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::NotAllowed => out.push(b'n'),
             Self::BadInput { why } => {
                 out.push(b'b');
-                put_text(why, out);
+                put_text(why, out)?;
             }
             Self::NameTaken => out.push(b't'),
             Self::AlreadyRecorded => out.push(b'r'),
             Self::PairClaimed => out.push(b'c'),
             Self::NoSuch => out.push(b's'),
             Self::Gone => out.push(b'g'),
+            Self::StaleVersion { current } => {
+                out.push(b'v');
+                write_u64(*current, out);
+            }
         }
+        Ok(())
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
@@ -320,6 +380,9 @@ impl PlatformRefusal {
             b'c' => Self::PairClaimed,
             b's' => Self::NoSuch,
             b'g' => Self::Gone,
+            b'v' => Self::StaleVersion {
+                current: reader.number()?,
+            },
             _ => {
                 return Err(InputError::Malformed {
                     reading: "why a platform log refused",
@@ -357,7 +420,7 @@ fn read_fields(reader: &mut Reader<'_>) -> Result<BTreeMap<Name, Value>, Machine
         }
         .into());
     };
-    Ok(fields)
+    Ok(fields.into_entries().into_iter().collect())
 }
 
 impl PlatformReply {
@@ -366,19 +429,19 @@ impl PlatformReply {
         match self {
             Self::Applied { position, read, made } => {
                 out.push(b'a');
-                position.encode(&mut out);
-                LogPosition::put(read, &mut out);
-                write_value(&Value::Record(made.clone()), &mut out)?;
+                write_u64(*position, &mut out);
+                LogPosition::put(read, &mut out)?;
+                write_value(&Value::Record(made.clone().into()), &mut out)?;
             }
             Self::Found { read, fact } => {
                 out.push(b'f');
-                LogPosition::put(read, &mut out);
-                write_value(&Value::Record(fact.clone()), &mut out)?;
+                LogPosition::put(read, &mut out)?;
+                write_value(&Value::Record(fact.clone().into()), &mut out)?;
             }
             Self::Refused { reason, read } => {
                 out.push(b'r');
-                reason.write(&mut out);
-                LogPosition::put(read, &mut out);
+                reason.write(&mut out)?;
+                LogPosition::put(read, &mut out)?;
             }
         }
         Ok(out)
@@ -414,7 +477,7 @@ impl PlatformReply {
 
 /// A tenant's id as a request or a reply holds it.
 pub fn tenant_value(tenant: TenantId) -> Value {
-    Value::Text(tenant.as_value_text())
+    Value::Text(tenant.as_value_text().into())
 }
 
 /// The tenant's id a value holds, if it holds one.
@@ -424,7 +487,7 @@ pub fn tenant_in(value: &Value) -> Option<TenantId> {
 
 /// An app's id as a request or a reply holds it.
 pub fn app_value(app: AppId) -> Value {
-    Value::Text(app.as_value_text())
+    Value::Text(app.as_value_text().into())
 }
 
 /// The app's id a value holds, if it holds one.
@@ -439,10 +502,10 @@ fn bits_in(value: &Value) -> Option<u128> {
     u128::from_str_radix(text, 16).ok()
 }
 
-type Fields = BTreeMap<Name, Value>;
+pub(crate) type Fields = BTreeMap<Name, Value>;
 
 /// A refusal of what an input holds, which says what was wrong and holds nothing the caller sent (C-03).
-fn bad_input(why: &str) -> PlatformRefusal {
+pub(crate) fn bad_input(why: &str) -> PlatformRefusal {
     PlatformRefusal::BadInput { why: String::from(why) }
 }
 
@@ -465,32 +528,47 @@ pub(crate) fn field_in<'a>(fields: &'a Fields, word: &str) -> Option<&'a Value> 
     fields.get(&Name::parse(word).ok()?)
 }
 
+/// One part of a record value, by its word.
+pub(crate) fn part_in<'a>(parts: &'a SortedMap<Name, Value>, word: &str) -> Option<&'a Value> {
+    parts.get(&Name::parse(word).ok()?)
+}
+
 pub(crate) fn is_set(fields: &Fields, word: &str) -> bool {
     field_in(fields, word) == Some(&Value::Bool(true))
 }
 
-/// One fact as a commit writes it.
-fn written(kind: &str, id: OpaqueId, fields: Fields) -> Result<WrittenRecord, PlatformRefusal> {
-    Ok(WrittenRecord {
-        record: word_name(kind)?,
-        id,
-        fields,
-    })
+/// One line of a list a read gives: these fields of a fact, all of which it was written with.
+fn listed_record<const N: usize>(shown: [(&str, Option<Value>); N]) -> Result<Value, PlatformRefusal> {
+    let mut fields = Fields::new();
+    for (word, value) in shown {
+        let value = value.ok_or_else(|| bad_input("a fact without a field it is written with"))?;
+        fields.insert(word_name(word)?, value);
+    }
+    Ok(Value::Record(fields.into()))
+}
+
+/// One fact as a commit writes it, every part of it through its type (S-DOOR-09).
+pub(crate) fn written(fact: &Fact) -> Result<WrittenRecord, InputError> {
+    let (record, id, fields) = fact.parts()?;
+    Ok(WrittenRecord { record, id, fields })
 }
 
 /// One change to a store outside every actor as a commit writes it (S-LOG-04).
-fn journaled(change: &OutsideChange) -> Result<WrittenRecord, PlatformRefusal> {
-    change
-        .to_written()
-        .map_err(|_| bad_input("a change that names no store"))
+pub(crate) fn journaled(change: &OutsideChange) -> Result<WrittenRecord, InputError> {
+    change.to_written()
+}
+
+/// An id these facts name, by the one rule of an id.
+fn opaque_id_of(text: &str) -> Result<OpaqueId, PlatformRefusal> {
+    OpaqueId::parse(text).map_err(|_| bad_input("this is no id: it is empty, too long or holds a control character"))
 }
 
 /// An issuer and audience pair as one opaque id: never text a caller framed, so no two pairs share one.
-fn pair_id(issuer: &str, audience: &str) -> OpaqueId {
+pub(crate) fn pair_id(issuer: &str, audience: &str) -> Result<OpaqueId, PlatformRefusal> {
     let mut framed = Vec::new();
-    put_text(issuer, &mut framed);
-    put_text(audience, &mut framed);
-    OpaqueId::new(sha256(&framed).hex())
+    put_text(issuer, &mut framed).map_err(|_| bad_input("an issuer that is no text"))?;
+    put_text(audience, &mut framed).map_err(|_| bad_input("an audience that is no text"))?;
+    opaque_id_of(&sha256(&framed).hex())
 }
 
 /// A new id's bits: a digest of the one place in the one log it is drawn at, which no two commits an answer can
@@ -498,10 +576,10 @@ fn pair_id(issuer: &str, audience: &str) -> OpaqueId {
 /// drawing what a replaced holder drew at that position and never answered.
 fn drawn_bits(kind: &str, log: &str, position: u64, epoch: u64) -> u128 {
     let mut seed = Vec::new();
-    put_text(kind, &mut seed);
-    put_text(log, &mut seed);
-    position.encode(&mut seed);
-    epoch.encode(&mut seed);
+    feed(kind.as_bytes(), &mut seed);
+    feed(log.as_bytes(), &mut seed);
+    write_u64(position, &mut seed);
+    write_u64(epoch, &mut seed);
     let mut bits = [0; size_of::<u128>()];
     for (to, from) in bits.iter_mut().zip(sha256(&seed).0) {
         *to = from;
@@ -531,6 +609,7 @@ impl Log<'_> {
             | PlatformAction::JoinNode
             | PlatformAction::ReadNode
             | PlatformAction::CreateTenant
+            | PlatformAction::ReadTenants
             | PlatformAction::ClaimPair
             | PlatformAction::ResolveIssuer => matches!(self, Self::Cluster),
             PlatformAction::BindIssuer
@@ -541,14 +620,19 @@ impl Log<'_> {
             | PlatformAction::RevokeIdentity
             | PlatformAction::RecordVaultEntry
             | PlatformAction::ReadVaultEntry
+            | PlatformAction::WriteVaultKey
             | PlatformAction::CreateApp
             | PlatformAction::RenameApp
             | PlatformAction::DeleteApp
             | PlatformAction::ReadApp
+            | PlatformAction::ReadApps
+            | PlatformAction::ReadAppToChange
+            | PlatformAction::ReadAppNamed
             | PlatformAction::RecordImport
             | PlatformAction::DeleteTenant
             | PlatformAction::EraseUser
             | PlatformAction::ReadStanding => matches!(self, Self::Tenant(_)),
+            PlatformAction::ReadCommit => true,
         }
     }
 }
@@ -560,8 +644,9 @@ struct Facts {
     last_time: Option<Time>,
     /// The last of each fact its commits wrote.
     records: BTreeMap<(Name, OpaqueId), Fields>,
-    /// The vault's keys sealed here, each whole, so a name in one app or for one user says nothing of another's.
-    vault: BTreeSet<VaultKey>,
+    /// The vault's keys sealed here, each whole, so a name in one app or for one user says nothing of another's, and
+    /// each at its version: the position of the commit that last sealed it.
+    vault: BTreeMap<VaultKey, u64>,
     /// The keys each app's create move made, by the app's id.
     app_keys: BTreeMap<OpaqueId, Vec<KeyId>>,
     /// The commit each key made, which is what an earlier delivery of a request finds.
@@ -587,7 +672,7 @@ impl Facts {
             let mut made = Vec::new();
             for journaled in commit.outside_changes()? {
                 if let OutsideChange::VaultSealed { key } = journaled.change() {
-                    facts.vault.insert(key.clone());
+                    facts.vault.insert(key.clone(), journaled.position());
                 }
                 if let OutsideChange::KeyMade { key } = journaled.change() {
                     made.push(key.clone());
@@ -614,7 +699,7 @@ impl Facts {
     }
 
     fn binding(&self, pair: &IssuerAudience) -> Option<&Fields> {
-        self.fact(fact::BINDING, &pair_id(&pair.issuer, &pair.audience))
+        self.fact(fact::BINDING, &pair_id(&pair.issuer, &pair.audience).ok()?)
     }
 
     /// Every fact of this kind, each with its id.
@@ -707,13 +792,17 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::RecordVaultEntry
         | PlatformAction::ReadVaultEntry
         | PlatformAction::ReadApp
+        | PlatformAction::ReadAppNamed
+        | PlatformAction::ReadTenants
+        | PlatformAction::ReadApps
         | PlatformAction::RecordImport
         | PlatformAction::DeleteTenant
         | PlatformAction::ResolveIssuer
-        | PlatformAction::ReadStanding => platform,
-        PlatformAction::CreateApp | PlatformAction::RenameApp => person || agent,
+        | PlatformAction::ReadStanding
+        | PlatformAction::ReadCommit => platform,
+        PlatformAction::CreateApp | PlatformAction::RenameApp | PlatformAction::ReadAppToChange => person || agent,
         PlatformAction::DeleteApp => platform || person || agent,
-        PlatformAction::EraseUser => platform || person,
+        PlatformAction::EraseUser | PlatformAction::WriteVaultKey => platform || person,
     }
 }
 
@@ -772,13 +861,13 @@ fn some_text(value: &Value) -> Result<&str, PlatformRefusal> {
     if let Value::Text(text) = value
         && !text.trim().is_empty()
     {
-        Ok(text)
+        Ok(text.as_str())
     } else {
         Err(bad_input("this input must be text with something in it"))
     }
 }
 
-fn a_user(value: &Value) -> Result<&OpaqueId, PlatformRefusal> {
+pub(crate) fn a_user(value: &Value) -> Result<&OpaqueId, PlatformRefusal> {
     if let Value::User(user) = value {
         Ok(user)
     } else {
@@ -786,36 +875,20 @@ fn a_user(value: &Value) -> Result<&OpaqueId, PlatformRefusal> {
     }
 }
 
-/// A set of keys as a binding holds one (S-AUTH-02): the door's own reading of a key says if it would take it.
-fn a_key_set(value: &Value) -> Result<(), PlatformRefusal> {
-    if is_a_key_set(value) {
-        Ok(())
-    } else {
-        Err(bad_input(
-            "this input must be a set of keys, within its bound, each id once and each on its curve",
-        ))
-    }
-}
-
 /// A mark's value: off unless set (S-AUTH-02).
-fn a_mark(value: Option<&Value>) -> Result<Value, PlatformRefusal> {
+fn a_mark(value: Option<&Value>) -> Result<bool, PlatformRefusal> {
     match value {
-        None => Ok(Value::Bool(false)),
-        Some(Value::Bool(set)) => Ok(Value::Bool(*set)),
+        None => Ok(false),
+        Some(Value::Bool(set)) => Ok(*set),
         Some(_) => Err(bad_input("a binding's marks are each yes or no")),
     }
 }
 
-/// A list of the agent types apps read: each a name, which is all a binding's list can hold (S-AUTH-08).
-fn agent_types(value: &Value) -> Result<(), PlatformRefusal> {
+/// Whether this value is a list of the agent types apps read: each a name, which is all a binding's list can hold
+/// (S-AUTH-08).
+pub fn is_a_kind_list(value: &Value) -> bool {
     let is_a_name = |kind: &Value| matches!(kind, Value::Text(text) if Name::parse(text).is_ok());
-    if let Value::List(kinds) = value
-        && kinds.iter().all(is_a_name)
-    {
-        Ok(())
-    } else {
-        Err(bad_input("this input must be a list of agent types"))
-    }
+    matches!(value, Value::List(kinds) if kinds.iter().all(is_a_name))
 }
 
 pub(crate) fn a_position(value: &Value) -> Result<u64, PlatformRefusal> {
@@ -830,11 +903,44 @@ pub(crate) fn a_position(value: &Value) -> Result<u64, PlatformRefusal> {
     Ok(number.magnitude().iter().fold(0, shifted))
 }
 
+/// What a node asks a log it just heard a move's commit from, to carry out what that commit changed outside every
+/// actor: only the platform may read it.
+pub fn commit_ask(position: u64) -> Result<Vec<u8>, MachineError> {
+    let platform = OpaqueId::parse("platform").map_err(|_| MachineError(String::from("the platform's own id")))?;
+    PlatformRequest {
+        key: 0,
+        action: PlatformAction::ReadCommit,
+        input: alloc::vec![(String::from(field::POSITION), position_value(position))],
+        principal: Principal::verified(CallerKind::Platform, platform, None),
+        verified_under: None,
+    }
+    .to_bytes()
+}
+
+/// What the answer to [`commit_ask`] says that commit changed outside every actor.
+pub fn changes_in_commit(reply: &[u8]) -> Option<Vec<Journaled>> {
+    let PlatformReply::Found { fact, .. } = PlatformReply::from_bytes(reply).ok()? else {
+        return None;
+    };
+    let Some(Value::Text(row)) = field_in(&fact, field::COMMIT) else {
+        return None;
+    };
+    CommitRecord::from_row(&bytes_of_hex(row.as_str())?)
+        .ok()?
+        .outside_changes()
+        .ok()
+}
+
+/// A log's position as a fact holds it.
+fn position_value(position: u64) -> Value {
+    Value::Int(Int::from_i128(i128::from(position)))
+}
+
 /// What one decision on this log comes to.
 enum Decided {
     /// A move, one commit, with what else its decision read and what it made.
     Moved {
-        writes: Vec<WrittenRecord>,
+        writes: Vec<Fact>,
         also_read: Option<LogPosition>,
         made: Fields,
     },
@@ -842,7 +948,7 @@ enum Decided {
 }
 
 impl Decided {
-    const fn moved(writes: Vec<WrittenRecord>) -> Self {
+    const fn moved(writes: Vec<Fact>) -> Self {
         Self::Moved {
             writes,
             also_read: None,
@@ -872,7 +978,7 @@ impl Asked<'_> {
     /// The app this input names, and that it is one this log made and has not retired.
     fn live_app(&self, value: &Value) -> Result<(OpaqueId, &Fields), PlatformRefusal> {
         let id = app_in(value).ok_or_else(|| bad_input("this input must be an app's id"))?;
-        let id = OpaqueId::new(id.as_value_text());
+        let id = opaque_id_of(&id.as_value_text())?;
         let fields = self.facts.fact(fact::APP, &id).ok_or(PlatformRefusal::NoSuch)?;
         if is_set(fields, field::RETIRED) {
             return Err(PlatformRefusal::Gone);
@@ -905,37 +1011,35 @@ impl Asked<'_> {
 
     fn record_platform_issuer(&self) -> Result<Decided, PlatformRefusal> {
         let [issuer, keys] = taken(self.request, [field::ISSUER, field::KEYS])?;
-        some_text(issuer)?;
-        a_key_set(keys)?;
-        let id = OpaqueId::new(String::from(fact::PLATFORM_ISSUER));
+        let issuer = IssuerUrl::of(issuer)?;
+        let keys = KeySet::of(keys)?;
+        let id = opaque_id_of(fact::PLATFORM_ISSUER)?;
         if self.facts.fact(fact::PLATFORM_ISSUER, &id).is_some() {
             return Err(PlatformRefusal::AlreadyRecorded);
         }
-        let fields = fields_of([(field::ISSUER, issuer.clone()), (field::KEYS, keys.clone())])?;
-        Ok(Decided::moved(vec![written(fact::PLATFORM_ISSUER, id, fields)?]))
+        Ok(Decided::moved(vec![Fact::PlatformIssuer { issuer, keys }]))
     }
 
     fn read_platform_issuer(&self) -> Result<Decided, PlatformRefusal> {
         taken(self.request, [])?;
-        let id = OpaqueId::new(String::from(fact::PLATFORM_ISSUER));
+        let id = opaque_id_of(fact::PLATFORM_ISSUER)?;
         let found = self.facts.fact(fact::PLATFORM_ISSUER, &id);
         Ok(Decided::Found(found.ok_or(PlatformRefusal::NoSuch)?.clone()))
     }
 
     fn join_node(&self) -> Result<Decided, PlatformRefusal> {
         let [node, certificate] = taken(self.request, [field::NODE, field::CERTIFICATE])?;
-        let id = OpaqueId::new(String::from(some_text(node)?));
-        some_text(certificate)?;
+        let id = opaque_id_of(some_text(node)?)?;
+        let certificate = NodeCertificate::of(certificate)?;
         if self.facts.fact(fact::NODE, &id).is_some() {
             return Err(PlatformRefusal::AlreadyRecorded);
         }
-        let fields = fields_of([(field::NODE, node.clone()), (field::CERTIFICATE, certificate.clone())])?;
-        Ok(Decided::moved(vec![written(fact::NODE, id, fields)?]))
+        Ok(Decided::moved(vec![Fact::Node { node: id, certificate }]))
     }
 
     fn read_node(&self) -> Result<Decided, PlatformRefusal> {
         let [node] = taken(self.request, [field::NODE])?;
-        let id = OpaqueId::new(String::from(some_text(node)?));
+        let id = opaque_id_of(some_text(node)?)?;
         let found = self.facts.fact(fact::NODE, &id);
         Ok(Decided::Found(found.ok_or(PlatformRefusal::NoSuch)?.clone()))
     }
@@ -948,17 +1052,19 @@ impl Asked<'_> {
         let handle = mint_drawn_tenant(tenant);
         let made = fields_of([
             (field::TENANT, tenant_value(tenant)),
-            (field::LOG, Value::Text(handle.platform_log_name())),
+            (field::LOG, Value::Text(handle.platform_log_name().into())),
         ])?;
-        let id = OpaqueId::new(tenant.as_value_text());
         let writes = vec![
-            written(fact::TENANT, id, made.clone())?,
-            journaled(&OutsideChange::KeyMade {
+            Fact::Tenant {
+                tenant,
+                log: opaque_id_of(&handle.platform_log_name())?,
+            },
+            Fact::Change(OutsideChange::KeyMade {
                 key: KeyId::of_tenant(&handle, TenantKey::Data),
-            })?,
-            journaled(&OutsideChange::KeyMade {
+            }),
+            Fact::Change(OutsideChange::KeyMade {
                 key: KeyId::of_tenant(&handle, TenantKey::Identity),
-            })?,
+            }),
         ];
         Ok(Decided::Moved {
             writes,
@@ -967,24 +1073,55 @@ impl Asked<'_> {
         })
     }
 
+    /// Every tenant this log made: its id and its log, and nothing else of it.
+    fn read_tenants(&self) -> Result<Decided, PlatformRefusal> {
+        taken(self.request, [])?;
+        let listed = self.facts.all_of(fact::TENANT).map(|(_, tenant)| {
+            let shown = [field::TENANT, field::LOG].map(|word| (word, field_in(tenant, word).cloned()));
+            listed_record(shown)
+        });
+        let tenants = Value::List(listed.collect::<Result<_, _>>()?);
+        Ok(Decided::Found(fields_of([(field::TENANTS, tenants)])?))
+    }
+
+    /// Every app this log made and has not retired: its id, its readable name and what its actors are called.
+    fn read_apps(&self) -> Result<Decided, PlatformRefusal> {
+        taken(self.request, [])?;
+        let live = self
+            .facts
+            .all_of(fact::APP)
+            .filter(|(_, app)| !is_set(app, field::RETIRED));
+        let listed = live.map(|(_, app)| {
+            let shown =
+                [field::APP, field::READABLE_NAME, field::ACTORS].map(|word| (word, field_in(app, word).cloned()));
+            listed_record(shown)
+        });
+        let apps = Value::List(listed.collect::<Result<_, _>>()?);
+        Ok(Decided::Found(fields_of([(field::APPS, apps)])?))
+    }
+
     /// Claims a pair for a tenant this log made, in the one log every claim on a pair is in (S-AUTH-02).
     fn claim_pair(&self) -> Result<Decided, PlatformRefusal> {
         let [issuer, audience, tenant] = taken(self.request, [field::ISSUER, field::AUDIENCE, field::TENANT])?;
-        let id = pair_id(some_text(issuer)?, some_text(audience)?);
+        let (issuer, audience) = (IssuerUrl::of(issuer)?, Audience::of(audience)?);
+        let id = audience.pair_id_with(&issuer)?;
         let tenant_id = tenant_in(tenant).ok_or_else(|| bad_input("this input must be a tenant's id"))?;
-        let known = OpaqueId::new(tenant_id.as_value_text());
-        if self.facts.fact(fact::TENANT, &known).is_none() {
-            return Err(PlatformRefusal::NoSuch);
-        }
+        let known = opaque_id_of(&tenant_id.as_value_text())?;
+        let claimant = self.facts.fact(fact::TENANT, &known).ok_or(PlatformRefusal::NoSuch)?;
+        let log = field_in(claimant, field::LOG).ok_or(PlatformRefusal::NoSuch)?;
         if self.facts.fact(fact::CLAIM, &id).is_some() {
             return Err(PlatformRefusal::PairClaimed);
         }
-        let fields = fields_of([
-            (field::ISSUER, issuer.clone()),
-            (field::AUDIENCE, audience.clone()),
-            (field::TENANT, tenant_value(tenant_id)),
-        ])?;
-        Ok(Decided::moved(vec![written(fact::CLAIM, id, fields)?]))
+        Ok(Decided::Moved {
+            writes: vec![Fact::Claim {
+                issuer,
+                audience,
+                tenant: tenant_id,
+                log: line_in(log)?,
+            }],
+            also_read: None,
+            made: fields_of([(field::LOG, log.clone())])?,
+        })
     }
 
     /// Whose a pair is: the tenant that claimed it, with that tenant's log, or else, if its issuer is the
@@ -992,10 +1129,10 @@ impl Asked<'_> {
     /// whoever else its issuer is (S-AUTH-08), so a claim comes first.
     fn resolve_issuer(&self) -> Result<Decided, PlatformRefusal> {
         let [issuer, audience] = taken(self.request, [field::ISSUER, field::AUDIENCE])?;
-        let id = pair_id(some_text(issuer)?, some_text(audience)?);
+        let id = pair_id(some_text(issuer)?, some_text(audience)?)?;
         if let Some(claim) = self.facts.fact(fact::CLAIM, &id) {
             let known = field_in(claim, field::TENANT).and_then(tenant_in);
-            let known = known.map(|tenant| OpaqueId::new(tenant.as_value_text()));
+            let known = known.map(|tenant| opaque_id_of(&tenant.as_value_text())).transpose()?;
             let tenant = known.and_then(|known| self.facts.fact(fact::TENANT, &known));
             return Ok(Decided::Found(tenant.ok_or(PlatformRefusal::NoSuch)?.clone()));
         }
@@ -1018,29 +1155,30 @@ impl Asked<'_> {
                 field::APP,
             ],
         )?;
-        let id = pair_id(some_text(issuer)?, some_text(audience)?);
-        a_key_set(keys)?;
+        let (issuer, audience) = (IssuerUrl::of(issuer)?, Audience::of(audience)?);
+        let id = audience.pair_id_with(&issuer)?;
+        let keys = KeySet::of(keys)?;
         let claim = a_position(claim)?;
         if self.facts.fact(fact::BINDING, &id).is_some() {
             return Err(PlatformRefusal::AlreadyRecorded);
         }
-        let mut fields = fields_of([
-            (field::ISSUER, issuer.clone()),
-            (field::AUDIENCE, audience.clone()),
-            (field::KEYS, keys.clone()),
-            (field::SIGNS_PEOPLE_IN, a_mark(signs)?),
-            (field::MANAGES_APPS, a_mark(manages)?),
-        ])?;
-        if let Some(kinds) = kinds {
-            agent_types(kinds)?;
-            fields.insert(word_name(field::AGENT_KINDS)?, kinds.clone());
-        }
-        if let Some(app) = app {
+        let (signs_people_in, manages_apps) = (a_mark(signs)?, a_mark(manages)?);
+        let agent_kinds = kinds.map(AgentKinds::of).transpose()?;
+        let bound_to = |app: &Value| {
             self.live_app(app)?;
-            fields.insert(word_name(field::APP)?, app.clone());
-        }
+            app_in(app).ok_or_else(|| bad_input("this input must be an app's id"))
+        };
+        let binding = Binding {
+            issuer,
+            audience,
+            keys,
+            signs_people_in,
+            manages_apps,
+            agent_kinds,
+            app: app.map(bound_to).transpose()?,
+        };
         Ok(Decided::Moved {
-            writes: vec![written(fact::BINDING, id, fields)?],
+            writes: vec![Fact::Binding(binding)],
             also_read: Some(LogPosition {
                 log: String::from(CLUSTER_LOG),
                 position: claim,
@@ -1050,7 +1188,7 @@ impl Asked<'_> {
     }
 
     fn the_binding(&self, issuer: &Value, audience: &Value) -> Result<(OpaqueId, &Fields), PlatformRefusal> {
-        let id = pair_id(some_text(issuer)?, some_text(audience)?);
+        let id = pair_id(some_text(issuer)?, some_text(audience)?)?;
         let fields = self.facts.fact(fact::BINDING, &id).ok_or(PlatformRefusal::NoSuch)?;
         Ok((id, fields))
     }
@@ -1059,11 +1197,12 @@ impl Asked<'_> {
     /// log's holder changes: there is no other table for an old key to come back from (L2-103).
     fn rotate_keys(&self) -> Result<Decided, PlatformRefusal> {
         let [issuer, audience, keys] = taken(self.request, [field::ISSUER, field::AUDIENCE, field::KEYS])?;
-        let (id, binding) = self.the_binding(issuer, audience)?;
-        a_key_set(keys)?;
-        let mut fields = binding.clone();
-        fields.insert(word_name(field::KEYS)?, keys.clone());
-        Ok(Decided::moved(vec![written(fact::BINDING, id, fields)?]))
+        let (_, binding) = self.the_binding(issuer, audience)?;
+        let keys = KeySet::of(keys)?;
+        Ok(Decided::moved(vec![Fact::Binding(Binding {
+            keys,
+            ..Binding::held(binding)?
+        })]))
     }
 
     fn read_binding(&self) -> Result<Decided, PlatformRefusal> {
@@ -1081,27 +1220,22 @@ impl Asked<'_> {
             [field::SEALED_SUBJECT, field::FIRST_ID, field::GENERATION],
         )?;
         let id = a_user(user)?.clone();
-        some_text(issuer)?;
+        let issuer = IssuerUrl::of(issuer)?;
         if self.facts.fact(fact::IDENTITY, &id).is_some() {
             return Err(PlatformRefusal::AlreadyRecorded);
         }
-        let mut fields = fields_of([(field::USER, user.clone()), (field::ISSUER, issuer.clone())])?;
-        if let Some(sealed) = sealed {
-            some_text(sealed)?;
-            fields.insert(word_name(field::SEALED_SUBJECT)?, sealed.clone());
-        }
-        if let Some(first) = first {
-            a_user(first)?;
-            fields.insert(word_name(field::FIRST_ID)?, first.clone());
-        }
-        if let Some(generation) = generation {
-            a_position(generation)?;
-            fields.insert(word_name(field::GENERATION)?, generation.clone());
-        }
-        let key = KeyId::of_user(self.tenant_handle()?, id.clone());
+        let person = Person {
+            user: id.clone(),
+            issuer,
+            sealed_subject: sealed.map(SealedSubject::of).transpose()?,
+            first_id: first.map(a_user).transpose()?.cloned(),
+            generation: generation.map(a_position).transpose()?,
+            revoked: false,
+        };
+        let key = KeyId::of_user(self.tenant_handle()?, id);
         Ok(Decided::moved(vec![
-            written(fact::IDENTITY, id, fields)?,
-            journaled(&OutsideChange::KeyMade { key })?,
+            Fact::Person(person),
+            Fact::Change(OutsideChange::KeyMade { key }),
         ]))
     }
 
@@ -1123,9 +1257,10 @@ impl Asked<'_> {
         if is_set(held, field::ERASED) {
             return Err(PlatformRefusal::Gone);
         }
-        let mut fields = held.clone();
-        fields.insert(word_name(field::REVOKED)?, Value::Bool(true));
-        Ok(Decided::moved(vec![written(fact::IDENTITY, id.clone(), fields)?]))
+        Ok(Decided::moved(vec![Fact::Person(Person {
+            revoked: true,
+            ..Person::held(held)?
+        })]))
     }
 
     /// What the door reads of an id on the way to who a caller is: the count held under it, if it is a first id,
@@ -1147,17 +1282,11 @@ impl Asked<'_> {
         ])?))
     }
 
-    /// The vault key a move names, with the input's handle: a handle in a live app, scoped to one user of it if
-    /// the input names one (S-DOOR-03). Its scope comes from the data key the app's create move made from the
-    /// app's own handle, so the id in the input finds that key and never becomes a scope.
-    fn vault_key(&self) -> Result<(VaultKey, &Value), PlatformRefusal> {
-        let (app, user, handle) = match taken(self.request, [field::APP, field::USER, field::HANDLE]) {
-            Ok([app, user, handle]) => (app, Some(a_user(user)?), handle),
-            Err(_) => {
-                let [app, handle] = taken(self.request, [field::APP, field::HANDLE])?;
-                (app, None, handle)
-            }
-        };
+    /// The vault key these inputs name: a handle in a live app, scoped to one user of it if they name one (S-DOOR-03).
+    /// Its scope comes from the data key the app's create move made from the app's own handle, so the id in the input
+    /// finds that key and never becomes a scope.
+    fn vault_key_named(&self, app: &Value, user: Option<&Value>, handle: &Value) -> Result<VaultKey, PlatformRefusal> {
+        let user = user.map(a_user).transpose()?;
         let name = Name::parse(some_text(handle)?).map_err(|_| bad_input("a vault's handle is a declared name"))?;
         let (id, _) = self.live_app(app)?;
         let mut made = self.facts.app_keys.get(&id).into_iter().flatten();
@@ -1165,66 +1294,118 @@ impl Asked<'_> {
             Some(user) => VaultKey::of_user(data_key, user.clone(), name.clone()),
             None => VaultKey::of_app(data_key, name.clone()),
         });
-        Ok((key.ok_or(PlatformRefusal::NoSuch)?, handle))
+        key.ok_or(PlatformRefusal::NoSuch)
     }
 
+    /// The vault key a move that takes nothing else names, with the input's handle.
+    fn vault_key(&self) -> Result<(VaultKey, &Value), PlatformRefusal> {
+        let ([app, handle], [user]) = taken_and_maybe(self.request, [field::APP, field::HANDLE], [field::USER])?;
+        Ok((self.vault_key_named(app, user, handle)?, handle))
+    }
+
+    /// The platform's record of an entry, which compares against nothing, so it can only name a key that has none yet
+    /// and can't go over a written one (S-DOOR-03).
     fn record_vault_entry(&self) -> Result<Decided, PlatformRefusal> {
         let (key, _) = self.vault_key()?;
-        Ok(Decided::moved(vec![journaled(&OutsideChange::VaultSealed { key })?]))
+        if let Some(current) = self.facts.vault.get(&key) {
+            return Err(PlatformRefusal::StaleVersion { current: *current });
+        }
+        Ok(Decided::moved(vec![Fact::Change(OutsideChange::VaultSealed { key })]))
     }
 
     /// It finds only what was sealed under this very key, with no fallback to another app's or another user's, or
     /// from a user's to the app's.
     fn read_vault_entry(&self) -> Result<Decided, PlatformRefusal> {
         let (key, handle) = self.vault_key()?;
-        if !self.facts.vault.contains(&key) {
+        let Some(version) = self.facts.vault.get(&key) else {
             return Err(PlatformRefusal::NoSuch);
+        };
+        Ok(Decided::Found(fields_of([
+            (field::HANDLE, handle.clone()),
+            (field::VERSION, position_value(*version)),
+        ])?))
+    }
+
+    /// A write of a vault key by compare-and-set (S-DOOR-03): it commits [`OutsideChange::VaultSealed`] only if the
+    /// key's version is what the input's [`field::EXPECTED`] says, and says the new version as [`field::VERSION`]. A
+    /// key at another version is [`PlatformRefusal::StaleVersion`], and the input holds no value.
+    fn write_vault_key(&self) -> Result<Decided, PlatformRefusal> {
+        let ([app, handle, expected], [user]) = taken_and_maybe(
+            self.request,
+            [field::APP, field::HANDLE, field::EXPECTED],
+            [field::USER],
+        )?;
+        let expected = a_position(expected)?;
+        let key = self.vault_key_named(app, user, handle)?;
+        let current = self.facts.vault.get(&key).copied().unwrap_or(0);
+        if current != expected {
+            return Err(PlatformRefusal::StaleVersion { current });
         }
-        Ok(Decided::Found(fields_of([(field::HANDLE, handle.clone())])?))
+        Ok(Decided::Moved {
+            writes: vec![Fact::Change(OutsideChange::VaultSealed { key })],
+            also_read: None,
+            made: fields_of([(field::VERSION, position_value(self.facts.next_position))])?,
+        })
+    }
+
+    /// One commit of this log, which holds what it changed outside every actor by name alone.
+    fn read_commit(&self) -> Result<Decided, PlatformRefusal> {
+        let [position] = taken(self.request, [field::POSITION])?;
+        let position = a_position(position)?;
+        let mut commits = self.facts.receipts.values();
+        let commit = commits.find(|commit| commit.position == position);
+        let row = commit
+            .ok_or(PlatformRefusal::NoSuch)?
+            .to_row()
+            .map_err(|_| bad_input("a commit that writes no row"))?;
+        Ok(Decided::Found(fields_of([(
+            field::COMMIT,
+            Value::Text(hex_of(&row).into()),
+        )])?))
     }
 
     /// Draws an app's id, before its first bundle, for the person behind this caller, who no input can name.
     fn create_app(&self) -> Result<Decided, PlatformRefusal> {
         let [readable] = taken(self.request, [field::READABLE_NAME])?;
-        some_text(readable)?;
+        let name = ReadableName::of(readable)?;
         let person = self.who.person().ok_or(PlatformRefusal::NotAllowed)?;
-        let owner = Value::User(person.clone());
-        if self.name_is_taken(&owner, readable) {
+        if self.name_is_taken(&Value::User(person.clone()), readable) {
             return Err(PlatformRefusal::NameTaken);
         }
         let tenant = self.tenant_handle()?;
         let drawn = drawn_bits(fact::APP, &self.log.name(), self.facts.next_position, self.epoch);
         let app = AppId::new(drawn);
         let key = KeyId::of_app(&mint_drawn_app(tenant, app));
-        let fields = fields_of([
-            (field::APP, app_value(app)),
-            (field::READABLE_NAME, readable.clone()),
-            (field::INSTALLING_OWNER, owner),
-            (field::IMPORTED_BY, Value::List(Vec::new())),
-        ])?;
-        let writes = vec![
-            written(fact::APP, OpaqueId::new(app.as_value_text()), fields)?,
-            journaled(&OutsideChange::KeyMade { key })?,
-        ];
+        let actors = Value::Text(String::from(key.scope_prefix()).into());
+        let registered = Registered {
+            app,
+            readable: name,
+            owner: person.clone(),
+            imported_by: BTreeSet::new(),
+            actors: opaque_id_of(key.scope_prefix())?,
+            retired: false,
+        };
+        let writes = vec![Fact::App(registered), Fact::Change(OutsideChange::KeyMade { key })];
         Ok(Decided::Moved {
             writes,
             also_read: None,
-            made: fields_of([(field::APP, app_value(app))])?,
+            made: fields_of([(field::APP, app_value(app)), (field::ACTORS, actors)])?,
         })
     }
 
     fn rename_app(&self) -> Result<Decided, PlatformRefusal> {
         let [value, readable] = taken(self.request, [field::APP, field::READABLE_NAME])?;
-        some_text(readable)?;
-        let (id, app) = self.live_app(value)?;
+        let name = ReadableName::of(readable)?;
+        let (_, app) = self.live_app(value)?;
         self.owner_of(app, false)?;
         let owner = field_in(app, field::INSTALLING_OWNER).ok_or(PlatformRefusal::NotAllowed)?;
         if self.name_is_taken(owner, readable) {
             return Err(PlatformRefusal::NameTaken);
         }
-        let mut fields = app.clone();
-        fields.insert(word_name(field::READABLE_NAME)?, readable.clone());
-        Ok(Decided::moved(vec![written(fact::APP, id, fields)?]))
+        Ok(Decided::moved(vec![Fact::App(Registered {
+            readable: name,
+            ..Registered::held(app)?
+        })]))
     }
 
     /// One move that retires the app's id, and its name for its owner alone, and destroys what its create made.
@@ -1234,11 +1415,12 @@ impl Asked<'_> {
         self.owner_of(app, true)?;
         let mut writes = Vec::new();
         for key in self.facts.app_keys.get(&id).into_iter().flatten() {
-            writes.push(journaled(&OutsideChange::KeyDestroyed { key: key.clone() })?);
+            writes.push(Fact::Change(OutsideChange::KeyDestroyed { key: key.clone() }));
         }
-        let mut fields = app.clone();
-        fields.insert(word_name(field::RETIRED)?, Value::Bool(true));
-        writes.push(written(fact::APP, id, fields)?);
+        writes.push(Fact::App(Registered {
+            retired: true,
+            ..Registered::held(app)?
+        }));
         Ok(Decided::moved(writes))
     }
 
@@ -1248,19 +1430,39 @@ impl Asked<'_> {
         Ok(Decided::Found(app.clone()))
     }
 
+    /// The app, if this caller may change it, by the same owner a rename or a delete asks for (S-EVOLVE-01).
+    fn read_app_to_change(&self) -> Result<Decided, PlatformRefusal> {
+        let [value] = taken(self.request, [field::APP])?;
+        let (_, app) = self.live_app(value)?;
+        self.owner_of(app, false)?;
+        Ok(Decided::Found(app.clone()))
+    }
+
+    /// The app this owner has under this name now, if it is still live: a retired one's name reaches nothing, though it
+    /// stays taken for its owner.
+    fn read_app_named(&self) -> Result<Decided, PlatformRefusal> {
+        let [owner, readable] = taken(self.request, [field::INSTALLING_OWNER, field::READABLE_NAME])?;
+        let named = |app: &&Fields| {
+            field_in(app, field::INSTALLING_OWNER) == Some(owner)
+                && field_in(app, field::READABLE_NAME) == Some(readable)
+        };
+        let mut apps = self.facts.all_of(fact::APP).map(|(_, app)| app);
+        let app = apps.find(named).ok_or(PlatformRefusal::NoSuch)?;
+        if is_set(app, field::RETIRED) {
+            return Err(PlatformRefusal::Gone);
+        }
+        Ok(Decided::Found(app.clone()))
+    }
+
     /// An edge of who imports this app, added after the importer's deploy (S-EVOLVE-06).
     fn record_import(&self) -> Result<Decided, PlatformRefusal> {
         let [value, importer] = taken(self.request, [field::APP, field::IMPORTER])?;
-        let (id, app) = self.live_app(value)?;
+        let (_, app) = self.live_app(value)?;
         self.live_app(importer)?;
-        let mut edges = BTreeSet::new();
-        if let Some(Value::List(held)) = field_in(app, field::IMPORTED_BY) {
-            edges.extend(held.iter().cloned());
-        }
-        edges.insert(importer.clone());
-        let mut fields = app.clone();
-        fields.insert(word_name(field::IMPORTED_BY)?, Value::List(edges.into_iter().collect()));
-        Ok(Decided::moved(vec![written(fact::APP, id, fields)?]))
+        let importer = app_in(importer).ok_or_else(|| bad_input("this input must be an app's id"))?;
+        let mut registered = Registered::held(app)?;
+        registered.imported_by.insert(importer);
+        Ok(Decided::moved(vec![Fact::App(registered)]))
     }
 
     /// One move that destroys every key this tenant's data is sealed under, and after it this log takes nothing.
@@ -1283,7 +1485,7 @@ impl Asked<'_> {
         }
         let mut writes = Vec::new();
         for key in keys {
-            writes.push(journaled(&OutsideChange::KeyDestroyed { key })?);
+            writes.push(Fact::Change(OutsideChange::KeyDestroyed { key }));
         }
         Ok(Decided::moved(writes))
     }
@@ -1306,26 +1508,45 @@ impl Asked<'_> {
         let generation = held.and_then(|fields| field_in(fields, field::GENERATION));
         let generation = generation.map_or(Ok(0), a_position)?;
         let count = Int::from_i128(i128::from(generation).saturating_add(1));
-        let fields = fields_of([(field::USER, user.clone()), (field::ERASED, Value::Bool(true))])?;
-        let erasures = fields_of([(field::ERASURES, Value::Int(count))])?;
         Ok(Decided::moved(vec![
-            written(fact::IDENTITY, id.clone(), fields)?,
-            written(fact::ERASURES, first.clone(), erasures)?,
-            journaled(&OutsideChange::KeyDestroyed {
+            Fact::Erased { user: id.clone() },
+            Fact::Erasures {
+                first: first.clone(),
+                count,
+            },
+            Fact::Change(OutsideChange::KeyDestroyed {
                 key: KeyId::of_user(self.tenant_handle()?, id.clone()),
-            })?,
+            }),
         ]))
     }
 
-    fn decide(&self) -> Result<Decided, PlatformRefusal> {
-        let action = self.request.action;
-        if self.facts.gone {
+    /// May this ask at all? Every read and every move of this log passes here first. A deleted tenant's last commit
+    /// still says which keys to destroy.
+    fn may_go_on(&self) -> Result<(), PlatformRefusal> {
+        if self.facts.gone && self.request.action != PlatformAction::ReadCommit {
             return Err(PlatformRefusal::Gone);
         }
-        if !self.log.takes(action) || !may_ask(action, self.who) {
+        if !self.log.takes(self.request.action) || !may_ask(self.request.action, self.who) {
             return Err(PlatformRefusal::NotAllowed);
         }
-        match action {
+        Ok(())
+    }
+
+    /// One decision, and that what it would commit has a record: a key's name made of what a caller sent may be too
+    /// long to be an id, which refuses it here as what it was given and not after it has been decided.
+    fn decide(&self) -> Result<Decided, PlatformRefusal> {
+        let decided = self.decide_by_table()?;
+        if let Decided::Moved { writes, .. } = &decided {
+            for one in writes {
+                written(one).map_err(|_| bad_input("a change that names no store"))?;
+            }
+        }
+        Ok(decided)
+    }
+
+    fn decide_by_table(&self) -> Result<Decided, PlatformRefusal> {
+        self.may_go_on()?;
+        match self.request.action {
             PlatformAction::RecordPlatformIssuer => self.record_platform_issuer(),
             PlatformAction::ReadPlatformIssuer => self.read_platform_issuer(),
             PlatformAction::JoinNode => self.join_node(),
@@ -1340,10 +1561,16 @@ impl Asked<'_> {
             PlatformAction::RevokeIdentity => self.revoke_identity(),
             PlatformAction::RecordVaultEntry => self.record_vault_entry(),
             PlatformAction::ReadVaultEntry => self.read_vault_entry(),
+            PlatformAction::WriteVaultKey => self.write_vault_key(),
+            PlatformAction::ReadCommit => self.read_commit(),
             PlatformAction::CreateApp => self.create_app(),
             PlatformAction::RenameApp => self.rename_app(),
             PlatformAction::DeleteApp => self.delete_app(),
             PlatformAction::ReadApp => self.read_app(),
+            PlatformAction::ReadTenants => self.read_tenants(),
+            PlatformAction::ReadApps => self.read_apps(),
+            PlatformAction::ReadAppToChange => self.read_app_to_change(),
+            PlatformAction::ReadAppNamed => self.read_app_named(),
             PlatformAction::RecordImport => self.record_import(),
             PlatformAction::DeleteTenant => self.delete_tenant(),
             PlatformAction::EraseUser => self.erase_user(),
@@ -1355,10 +1582,17 @@ impl Asked<'_> {
 
 /// What a commit's move made, as its first delivery answered.
 fn made_by(action: PlatformAction, commit: &CommitRecord) -> Fields {
+    if action == PlatformAction::WriteVaultKey {
+        // A write's version is its commit's own position, which no field of it holds.
+        let version = word_name(field::VERSION).map(|name| (name, position_value(commit.position)));
+        return version.into_iter().collect();
+    }
     let wanted: &[&str] = if action == PlatformAction::CreateTenant {
         &[field::TENANT, field::LOG]
     } else if action == PlatformAction::CreateApp {
-        &[field::APP]
+        &[field::APP, field::ACTORS]
+    } else if action == PlatformAction::ClaimPair {
+        &[field::LOG]
     } else {
         &[]
     };
@@ -1375,11 +1609,17 @@ fn made_by(action: PlatformAction, commit: &CommitRecord) -> Fields {
 
 /// Decide and fold for a platform log. It keeps only which log it runs, which the host told it, and that costs
 /// nothing to lose: another instance is told the same.
+///
+/// A node runs one machine for every actor it holds, and this is that machine, since only this says what a name in no
+/// scope is. It hands its [`ServedMachine`] every actor of an app and holds on to the platform logs.
 #[derive(Debug)]
 pub struct PlatformMachine {
     running: Option<RunningScope>,
     /// What this holder's start read through its door came to.
     read_at_start: Result<ReadAnswer, StartFailure>,
+    /// What that start read through its transaction, which its node reports.
+    read_by_start: StartRead,
+    apps: ServedMachine,
 }
 
 impl Default for PlatformMachine {
@@ -1387,11 +1627,55 @@ impl Default for PlatformMachine {
         Self {
             running: None,
             read_at_start: Ok(ReadAnswer::Absent),
+            read_by_start: StartRead { rows: 0, bytes: 0 },
+            apps: ServedMachine::empty(),
         }
     }
 }
 
 impl PlatformMachine {
+    /// What this log says to a request that writes nothing, which a start asks with no bytes on the way. One that
+    /// would move says so as no read.
+    fn what_a_read_finds(
+        &self,
+        request: &PlatformRequest,
+        txn: &mut impl Txn,
+    ) -> Result<Result<Fields, PlatformRefusal>, MachineError> {
+        let log = self.log()?;
+        let facts = Facts::fold(txn)?;
+        let asked = Asked {
+            request,
+            log,
+            facts: &facts,
+            who: Standing::of(request, &facts),
+            epoch: txn.epoch(),
+        };
+        // Past `may_go_on`, this goes straight to the one read a start asks. `decide`'s match also holds every move, and
+        // a start must not even reach those (S-CLUSTER-02).
+        let found = asked.may_go_on().and_then(|()| asked.read_platform_issuer());
+        match found {
+            Err(reason) => Ok(Err(reason)),
+            Ok(Decided::Found(fact)) => Ok(Ok(fact)),
+            Ok(Decided::Moved { .. }) => Err(MachineError(String::from("a read would move this log"))),
+        }
+    }
+
+    /// A node's machine whose actors of apps are served by this, whatever its node was started with.
+    pub(crate) fn beside(apps: ServedMachine) -> Self {
+        Self {
+            apps,
+            ..Self::default()
+        }
+    }
+
+    /// The machine this actor is an app's actor of, if it is one.
+    fn of_an_app(&mut self) -> Option<&mut ServedMachine> {
+        match self.running {
+            Some(RunningScope::Actor(_)) => Some(&mut self.apps),
+            Some(RunningScope::PlatformLog(_)) | None => None,
+        }
+    }
+
     /// Which log this is. A name in no scope is the cluster's, the one log that belongs to no tenant.
     fn log(&self) -> Result<Log<'_>, MachineError> {
         match &self.running {
@@ -1413,6 +1697,8 @@ pub(crate) fn key_named(what: &str) -> u64 {
 }
 
 impl ActorMachine for PlatformMachine {
+    const STARTS_ON_ITS_FIRST_SNAPSHOT: bool = true;
+
     /// The one machine that runs in no scope, since the cluster's log belongs to no tenant and no app.
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         self.running = running.ok();
@@ -1420,8 +1706,12 @@ impl ActorMachine for PlatformMachine {
     }
 
     /// Reads what this log says of the platform issuer, as the platform. A tenant's log refuses, which shows the
-    /// read path works as well as any answer (S-CLUSTER-03).
-    fn recovered(&mut self, _running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+    /// read path works as well as any answer (S-CLUSTER-03). It folds the whole log to say so, as every request of a
+    /// platform log does, so this start reads its history (`checks/83-start-read-idle` prints it as not yet).
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+        if let Some(app) = self.of_an_app() {
+            return app.recovered(running, txn);
+        }
         let read = PlatformRequest {
             key: key_named(START_READ),
             action: PlatformAction::ReadPlatformIssuer,
@@ -1429,29 +1719,74 @@ impl ActorMachine for PlatformMachine {
             principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from("platform")), None),
             verified_under: None,
         };
-        let body = read.to_bytes().map_err(|_| StartFailure::RecoveryFailed)?;
-        self.read_at_start = match self.handle(&body, txn) {
-            Err(why) => read_that_did_not_answer(&why, txn)?,
-            Ok(reply) => match PlatformReply::from_bytes(&reply) {
-                Ok(PlatformReply::Found { .. }) => Ok(ReadAnswer::Found),
-                Ok(PlatformReply::Refused {
-                    reason: PlatformRefusal::NoSuch,
-                    ..
-                }) => Ok(ReadAnswer::Absent),
-                Ok(PlatformReply::Refused { .. }) => Ok(ReadAnswer::Refused),
-                Ok(PlatformReply::Applied { .. }) | Err(_) => return Err(StartFailure::RecoveryFailed),
-            },
+        self.read_at_start = match self.what_a_read_finds(&read, txn) {
+            Err(_) => read_that_did_not_answer(txn)?,
+            Ok(Ok(_)) => Ok(ReadAnswer::Found),
+            Ok(Err(PlatformRefusal::NoSuch)) => Ok(ReadAnswer::Absent),
+            Ok(Err(_)) => Ok(ReadAnswer::Refused),
         };
         Ok(())
     }
 
+    fn started_on(&mut self, read: StartRead) {
+        self.read_by_start = read;
+    }
+
+    fn read_by_start(&self) -> StartRead {
+        self.read_by_start
+    }
+
     fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
-        self.read_at_start
+        match &self.running {
+            Some(RunningScope::Actor(_)) => self.apps.read_at_start(),
+            Some(RunningScope::PlatformLog(_)) | None => self.read_at_start,
+        }
+    }
+
+    /// An app's actor is its app's to say. A platform log answers for itself, the one way it decides anything, on no
+    /// rows: what leaves nothing is its answer, and what tried to leave something goes to the log, which claims as ever.
+    fn told_on_nothing(
+        &mut self,
+        running: Option<&RunningScope>,
+        request: &[u8],
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, MachineError> {
+        if let Some(app) = self.of_an_app() {
+            return app.told_on_nothing(running, request, now_ms);
+        }
+        let mut nothing = NothingStored { now_ms, wrote: false };
+        let reply = self.handle(request, &mut nothing)?;
+        Ok((!nothing.wrote).then_some(reply))
+    }
+
+    fn serves(&mut self, bundle: Option<&HeldBundle>) {
+        if let Some(app) = self.of_an_app() {
+            app.serves(bundle);
+        }
+    }
+
+    fn keeps_overdue_to(&mut self, pace: OverduePace) {
+        if let Some(app) = self.of_an_app() {
+            app.keeps_overdue_to(pace);
+        }
+    }
+
+    fn overdue_pace(&self) -> Option<&OverduePace> {
+        self.apps.overdue_pace()
+    }
+
+    fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
+        if let Some(app) = self.of_an_app() {
+            app.answers_through(doors, running);
+        }
     }
 
     /// One delivery of a request: what its first delivery committed, if one did, or else one decision, on this
     /// log as this transaction sees it, that commits one row or writes nothing.
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        if let Some(app) = self.of_an_app() {
+            return app.handle(request, txn);
+        }
         let request = PlatformRequest::from_bytes(request)?;
         let log = self.log()?;
         let key = format!("{}", request.key);
@@ -1487,7 +1822,7 @@ impl ActorMachine for PlatformMachine {
                 read.extend(also_read);
                 let commit = MoveRequest {
                     action: word,
-                    record: OpaqueId::new(String::new()),
+                    record: OpaqueId::parse(fact::PLATFORM_ISSUER)?,
                     input: Vec::new(),
                     principal: request.principal.clone(),
                     key,
@@ -1495,7 +1830,13 @@ impl ActorMachine for PlatformMachine {
                     platform_positions: read.clone(),
                 };
                 let time = commit_time_after(facts.last_time.as_ref(), txn.now());
-                append_platform_move(&commit, facts.next_position, time, writes, txn)?;
+                // A platform log runs under no bundle and no control actor, so its commits name neither.
+                let serving = Serving {
+                    bundle: String::new(),
+                    control_position: 0,
+                };
+                let at = facts.next_position;
+                append_fact_move(&commit, Cause::Request, &serving, at, time, &writes, txn)?;
                 PlatformReply::Applied {
                     position: facts.next_position,
                     read,
@@ -1507,7 +1848,17 @@ impl ActorMachine for PlatformMachine {
     }
 
     /// A platform log arms no timer.
-    fn on_timer(&mut self, _timer: &DueTimer, _txn: &mut impl Txn) -> Result<(), MachineError> {
-        Ok(())
+    fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
+        match self.of_an_app() {
+            Some(app) => app.on_timer(timer, txn),
+            None => Ok(()),
+        }
+    }
+
+    fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
+        match self.of_an_app() {
+            Some(app) => app.on_give_up(timer, txn),
+            None => Ok(false),
+        }
     }
 }

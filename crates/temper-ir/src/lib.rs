@@ -4,6 +4,7 @@
 extern crate alloc;
 /*~ use vstd::prelude::*; ~*/
 
+pub mod built_from;
 pub mod encoding;
 pub mod errors;
 pub mod hash;
@@ -13,6 +14,8 @@ pub mod kinds;
 pub mod limits;
 pub mod schema;
 pub mod scope;
+pub mod sorted;
+mod sorted_from;
 pub mod values;
 pub mod verdict_record;
 pub mod views;

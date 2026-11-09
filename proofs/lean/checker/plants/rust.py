@@ -29,6 +29,7 @@ ROOT = HERE.parent.parent.parent
 A = "crates/temper-check/src/checker/apply.rs"
 AR = "crates/temper-check/src/checker/arith.rs"
 M = "crates/temper-check/src/checker/mod.rs"
+J = "crates/temper-check/src/checker/judge.rs"
 T = "crates/temper-step/src/terms.rs"
 X = "crates/temper-check/src/checker/text.rs"
 S = "crates/temper-check/src/checker/schema.rs"
@@ -37,12 +38,18 @@ TB = "crates/temper-check/src/checker/table.rs"
 GENERATED_ROWS = ("Checker/Rules/Rows.lean", "Checker/RuleTable.lean", "Axioms.lean")
 
 PLANTS = [
+    ("int-eq-not-above",AR,"    if lower >= *value || *value >= upper {","    if *value >= upper {"),
+    ("int-eq-not-below",AR,"    if lower >= *value || *value >= upper {","    if lower >= *value {"),
+    ("ite-neg-branch-any-sides",TB,"        \"(= (not y) x)\",\n        \"c x y\",\n        \"(= (ite c x y) (= c x))\",","        \"(= y x)\",\n        \"c x y\",\n        \"(= (ite c x y) (= c x))\","),
+    ("int-geq-any-variable",AR,"    if *times != *variable || terms.sort_of(*times)? != INT {","    if terms.sort_of(*times)? != INT {"),
+    ("int-geq-bound-too-low",AR,"    if reached < *bound || short >= *bound {","    if short >= *bound {"),
+    ("int-geq-bound-too-high",AR,"    if reached < *bound || short >= *bound {","    if reached < *bound {"),
     ("trans-no-middle",A,"        if left != end {\n            return Err(Why::SideConditionFails);\n        }\n","        let _ = left;\n"),
     ("cong-no-left-check",A,"        if left != id_at(children, place) {\n            return Err(Why::SideConditionFails);\n        }\n","        let _ = (left, place);\n"),
     ("cong-ignores-open-scopes",A,"                    if terms.is_free_in(id_at(vars.as_slice(), at_var), id_at(context.open_assumptions, at_open))? {\n                        return Err(Why::SideConditionFails);\n                    }\n",""),
     ("distinct-elim-no-compare",A,"    if and_of(terms, pairs)? != right {\n        return Err(Why::SideConditionFails);\n    }\n    /*@\n    proof {\n        terms.lemma_trees_tell_ids();\n    }\n    @*/\n    Ok(*equality)\n}\n\nfn distinct_values","    let _ = and_of(terms, pairs)?;\n    let _ = right;\n    Ok(*equality)\n}\n\nfn distinct_values"),
     ("distinct-values-no-check",A,"    if !are_distinct_values(terms, *left, *right, terms.depth())? {\n        return Err(Why::SideConditionFails);\n    }\n",""),
-    ("aci-any",A,"    if !all_among(one.as_slice(), other.as_slice()) || !all_among(other.as_slice(), one.as_slice()) {\n        return Err(Why::SideConditionFails);\n    }\n","    let _ = (&one, &other);\n"),
+    ("aci-any",A,"    if !all_among(one.as_slice(), other.as_slice()) || !all_among(other.as_slice(), one.as_slice()) {\n        return Ok(false);\n    }\n","    let _ = (&one, &other);\n"),
     ("instantiate-no-sort",A,"        if terms.sort_of(id_at(vars.as_slice(), at))? != terms.sort_of(id_at(values, at))? {\n            return Err(Why::ArgumentsDoNotFit);\n        }\n",""),
     ("instantiate-no-length",A,"    if vars.len() != values.len() {\n        return Err(Why::ArgumentsDoNotFit);\n    }\n",""),
     ("rename-no-capture-check",A,"                if targets.contains(&var) {\n                    return Err(Why::SideConditionFails);\n                }\n",""),
@@ -82,13 +89,13 @@ PLANTS = [
     ("tight-wrong-way",AR,"        bound.checked_sub(1)\n","        bound.checked_add(1)\n"),
     ("sum-always-strict",AR,"let relation = if strict { Op::Lt } else { Op::Le };","let relation = if strict || true { Op::Lt } else { Op::Le };"),
     ("distinct-any-call",AR,"            if !is_constructor(terms, *left_symbol) || !is_constructor(terms, *right_symbol) {\n                return Ok(false);\n            }\n",""),
-    ("assume-any",M,"        if !self.facts.contains(&fact) {\n            return Err(Why::AssumptionNotInQuestion);\n        }\n",""),
+    ("assume-any",J,"        if !self.facts.contains(&fact) {\n            return Err(Why::AssumptionNotInQuestion);\n        }\n",""),
     ("scope-names-stay",ST,"            self.visible.remove(gone);\n","            let _ = gone;\n"),
-    ("discharge-no-implication",M,"        let implication = self.terms.op(Op::Implies, parts)?;","        let implication = { let _ = (assumption, parts); concluded };"),
+    ("discharge-no-implication",J,"        let implication = self.terms.op(Op::Implies, parts)?;","        let implication = { let _ = (assumption, parts); concluded };"),
     ("no-end-check",ST,"            ends_on_false,\n","            ends_on_false: { let _ = ends_on_false; true },\n"),
     ("no-scope-check",ST,"no_scope_open: self.scopes.is_empty(),","no_scope_open: true,"),
-    ("no-hash-check",M,"Some([Sexp::Word(\"proves\"), Sexp::Word(hash)]) => *hash == read.obligation.hex(),","Some([Sexp::Word(\"proves\"), Sexp::Word(_)]) => true,"),
-    ("stated-ignored",M,"                if self.term(stated)? != concluded {\n                    return Err(Why::ConclusionDiffers);\n                }\n","                let _ = self.term(stated)?;\n"),
+    ("no-hash-check",M,"let names_this_obligation = *named == hash.as_str();","let names_this_obligation = { let _ = (named, hash); true };"),
+    ("stated-ignored",M,"        let said = self.term(stated)?;\n        if said != concluded {\n            return Err(Why::ConclusionDiffers);\n        }\n","        let _ = self.term(stated)?;\n"),
     ("subst-may-capture",T,"                                return Err(TermError::WouldCapture);","                                let _ = TermError::WouldCapture;"),
     ("subst-under-binder",T,"                    inner.remove(&id_at(vars.as_slice(), at_var));\n",""),
     ("witness-of-open",T,"        if !held.is_empty() {\n            return Err(TermError::WitnessOfOpenFormula);\n        }\n","        let _ = held;\n"),
@@ -98,9 +105,9 @@ PLANTS = [
     ("ite-branches-any",T,"if self.sort_of(*condition)? == BOOL && self.sort_of(*otherwise)? == sort {","if self.sort_of(*condition)? == BOOL && { let _ = otherwise; true } {"),
     ("eq-any-sorts",T,"                if left == right {\n","                if { let _ = (left, right); true } {\n"),
     ("select-any-index",T,"if self.sort_of(*index)? == *index_sort {","if { let _ = (index, index_sort); true } {"),
-    ("question-may-say-var",X,"[Sexp::Word(\"var\"), Sexp::Word(name), sort] if !self.in_question => {","[Sexp::Word(\"var\"), Sexp::Word(name), sort] => {"),
-    ("question-may-purify",X,"[Sexp::Word(\"purify\"), of] if !self.in_question => {","[Sexp::Word(\"purify\"), of] => {"),
-    ("question-may-witness",X,"[Sexp::Word(\"witness\"), of, Sexp::Word(index)] if !self.in_question => {","[Sexp::Word(\"witness\"), of, Sexp::Word(index)] => {"),
+    ("question-may-say-var",X,"[Sexp::Word(word), Sexp::Word(name), sort] if *word == \"var\" && !self.in_question => {","[Sexp::Word(word), Sexp::Word(name), sort] if *word == \"var\" => {"),
+    ("question-may-purify",X,"[Sexp::Word(word), of] if *word == \"purify\" && !self.in_question => {","[Sexp::Word(word), of] if *word == \"purify\" => {"),
+    ("question-may-witness",X,"[Sexp::Word(word), of, Sexp::Word(index)] if *word == \"witness\" && !self.in_question => {","[Sexp::Word(word), of, Sexp::Word(index)] if *word == \"witness\" => {"),
     ("reserved-free",X,"    if is_reserved(name) {\n        return Err(Why::ReservedName);\n    }\n","    let _ = (name, is_reserved(name));\n"),
     ("row-var-rebinds",S,"                    if *bound != term {\n                        return Err(Why::DoesNotMatch);\n                    }\n","                    let _ = bound;\n"),
     ("row-literal-matches-all",S,"            if literal == term {\n                Ok(())\n            } else {\n                Err(Why::DoesNotMatch)\n            }","            let _ = (literal, term);\n            Ok(())"),
@@ -128,26 +135,67 @@ PLANTS = [
     ("cnf-or-pos-no-not",A,"    let mut clause = Terms::list_of(&[negated]);\n","    let mut clause = Terms::list_of(&[*disjunction]);\n"),
     ("cnf-or-neg-no-not",A,"    let parts = Terms::list_of(&[*disjunction, negated]);","    let parts = Terms::list_of(&[*disjunction, item]);\n    let _ = negated;"),
     ("without-removes-all",A,"            items.remove(at);\n","            items.clear();\n"),
+    ("aci-one-way-only",A,"    if !all_among(one.as_slice(), other.as_slice()) || !all_among(other.as_slice(), one.as_slice()) {\n        return Ok(false);\n    }\n","    if !all_among(one.as_slice(), other.as_slice()) {\n        return Ok(false);\n    }\n"),
+    ("aci-or-never-tried",A,"    let under_or = is_or && same_items(terms, left, right, Op::Or, FALSE)?;\n","    let under_or = false && is_or && same_items(terms, left, right, Op::Or, FALSE)?;\n"),
+    ("aci-and-never-tried",A,"    let under_and = is_and && same_items(terms, left, right, Op::And, TRUE)?;\n","    let under_and = false && is_and && same_items(terms, left, right, Op::And, TRUE)?;\n"),
+    ("aci-or-keeps-its-identity",A,"    let under_or = is_or && same_items(terms, left, right, Op::Or, FALSE)?;\n","    let under_or = is_or && same_items(terms, left, right, Op::Or, TRUE)?;\n"),
+    ("aci-and-keeps-its-identity",A,"    let under_and = is_and && same_items(terms, left, right, Op::And, TRUE)?;\n","    let under_and = is_and && same_items(terms, left, right, Op::And, FALSE)?;\n"),
+    # ---- arith_trichotomy ----
+    ("trichotomy-any-first-side",AR,"    if a != c || b != d {\n        return Err(Why::SideConditionFails);\n    }\n","    if b != d {\n        return Err(Why::SideConditionFails);\n    }\n    let _ = c;\n"),
+    ("trichotomy-any-second-side",AR,"    if a != c || b != d {\n        return Err(Why::SideConditionFails);\n    }\n","    if a != c {\n        return Err(Why::SideConditionFails);\n    }\n    let _ = d;\n"),
+    ("trichotomy-at-least-denies-more",AR,"        return Ok(Some((Op::Lt, a, b)));\n    }\n    if let Some((a, b)) = sides_of(terms, literal, Op::Le)?","        return Ok(Some((Op::Gt, a, b)));\n    }\n    if let Some((a, b)) = sides_of(terms, literal, Op::Le)?"),
+    ("trichotomy-at-most-denies-less",AR,"        return Ok(Some((Op::Gt, a, b)));\n    }\n    let Some(under) = terms.negated(literal)?","        return Ok(Some((Op::Lt, a, b)));\n    }\n    let Some(under) = terms.negated(literal)?"),
+    ("trichotomy-negation-ignored",AR,"    let Some(under) = terms.negated(literal)? else {\n        return Ok(None);\n    };\n","    let under = match terms.negated(literal)? {\n        Some(under) => under,\n        None => literal,\n    };\n"),
+    ("trichotomy-gives-the-first-again",AR,"(Op::Eq, Op::Lt) => Op::Gt,","(Op::Eq, Op::Lt) => Op::Lt,"),
+    ("trichotomy-gives-less-for-more",AR,"(Op::Eq, Op::Gt) => Op::Lt,","(Op::Eq, Op::Gt) => Op::Gt,"),
+    ("trichotomy-gives-less-for-equal",AR,"(Op::Lt, Op::Gt) => Op::Eq,","(Op::Lt, Op::Gt) => Op::Lt,"),
+    ("trichotomy-takes-either-order",AR,"(Op::Eq, Op::Lt) => Op::Gt,","(Op::Eq, Op::Lt) | (Op::Lt, Op::Eq) => Op::Gt,"),
+    # ---- chain_resolution ----
+    ("chain-keeps-its-own-side",A,"let takes = one_then(there, taken.as_slice());","let takes = Terms::list_of(taken.as_slice());"),
+    ("chain-forgets-later-pivots",A,"let takes = one_then(there, taken.as_slice());","let takes = one_then(there, &[]);"),
+    ("chain-first-keeps-its-pivots",A,"let mut kept = list_diff(/*@ Ghost(*terms), @*/ items.as_slice(), taken.as_slice());","let mut kept = list_diff(/*@ Ghost(*terms), @*/ items.as_slice(), &[]);"),
+    ("chain-takes-out-every-repeat",A,"                taking.remove(place);\n","                let _ = place;\n"),
+    ("chain-reads-a-literal-as-a-list",A,"        None => Err(Why::PremisesDoNotFit),\n    }\n}\n\n/// Where this id first stands in a list.","        None => Ok(Terms::list_of(&[clause])),\n    }\n}\n\n/// Where this id first stands in a list."),
+    ("chain-no-unit-pivot",A,"        if clause != there {\n            let items = clause_items(terms, clause)?;","        if true {\n            let items = clause_items(terms, clause)?;"),
+    ("chain-first-no-unit-pivot",A,"    if clause == first {\n        return clause_of(terms, left);\n    }\n","    let _ = first;\n"),
+    ("chain-reads-the-sides-the-other-way",A,"        let (here, there) = side_at(sides.as_slice(), step);\n        let clause = id_at(premises, at);","        let (there, here) = side_at(sides.as_slice(), step);\n        let clause = id_at(premises, at);"),
+    ("chain-leaves-the-last-first",A,"    let mut kept = list_diff(/*@ Ghost(*terms), @*/ items.as_slice(), taken.as_slice());\n    /*@ let ghost diff = kept@; let ghost was_left = left@; @*/\n    kept.append(&mut left);","    let mut kept = list_diff(/*@ Ghost(*terms), @*/ items.as_slice(), taken.as_slice());\n    /*@ let ghost diff = kept@; let ghost was_left = left@; @*/\n    left.append(&mut kept);\n    let mut kept = left;"),
+    ("chain-takes-any-number-of-pivots",A,"    if count == 0 || count != polarities.len() || count != pivots.len() {\n        return Err(Why::ArgumentsDoNotFit);\n    }\n    /*@\n    let ghost before = *terms;\n    let ghost sig = before.sig();\n    let ghost trees = arg_trees(before, args@);\n    let ghost pols = before.tms(polarities@);\n    let ghost ls = before.tms(pivots@);\n    let ghost cs = before.tms(premises@);\n    let ghost rest","    if count == 0 || polarities.len() != pivots.len() {\n        return Err(Why::ArgumentsDoNotFit);\n    }\n    /*@\n    let ghost before = *terms;\n    let ghost sig = before.sig();\n    let ghost trees = arg_trees(before, args@);\n    let ghost pols = before.tms(polarities@);\n    let ghost ls = before.tms(pivots@);\n    let ghost cs = before.tms(premises@);\n    let ghost rest"),
+    ("chain-of-no-pivots",A,"    if count == 0 || count != polarities.len() || count != pivots.len() {","    if count != polarities.len() || count != pivots.len() {"),
+    ("chain-premise-read-off-by-one",A,"        let clause = id_at(premises, at);\n        /*@\n        let ghost n = step as int;","        let clause = id_at(premises, step);\n        /*@\n        let ghost n = step as int;"),
+    # ---- quant-merge-prenex ----
+    ("prenex-merges-any-quantifier",A,"    if !same {\n        /*@ proof { assert(terms.tms(Seq::<TermId>::empty()) =~= Seq::<Tm>::empty()); assert(vars_of(Seq::<Tm>::empty()) =~= Seq::<V>::empty()); } @*/\n        return Ok((Vec::new(), term));\n    }\n","    let _ = same;\n"),
+    ("prenex-stops-at-the-first-level",A,"    let (mut under, inner) = merged_prenex(terms, *body, quantifier, below.child())?;\n","    let _ = below;\n    let (mut under, inner) = (Vec::new(), *body);\n"),
+    ("prenex-no-comparison",A,"    let merged = terms.quantified(quantifier, all, inner)?;\n    if merged != right {\n        return Err(Why::SideConditionFails);\n    }\n","    let _ = (quantifier, all, inner, right);\n"),
+    ("prenex-loses-the-outer-binder",A,"    let mut all = Terms::list_of(vars.as_slice());\n    let (mut under, inner) = merged_prenex(terms, body, quantifier, terms.depth())?;","    let mut all = Vec::new();\n    let _ = vars;\n    let (mut under, inner) = merged_prenex(terms, body, quantifier, terms.depth())?;"),
+    ("prenex-inner-first",A,"    let mut all = Terms::list_of(vars.as_slice());\n    /*@ let ghost (outer, more) = (all@, under@); @*/\n    all.append(&mut under);","    let mut all = Terms::list_of(vars.as_slice());\n    /*@ let ghost (outer, more) = (all@, under@); @*/\n    under.append(&mut all);\n    let mut all = under;"),
+    ("prenex-keeps-the-nested-body",A,"        return Ok((Vec::new(), term));\n    };\n    let same = match (*found, quantifier) {","        return Ok((Vec::new(), TRUE));\n    };\n    let same = match (*found, quantifier) {"),
+    # ---- bool-or-taut ----
+    ("or-taut-no-negation",TB,'"(= (or xs w ys (not w) zs) true)"','"(= (or xs w ys w zs) true)"'),
+    ("or-taut2-no-negation",TB,'"(= (or xs (not w) ys w zs) true)"','"(= (or xs w ys w zs) true)"'),
+    ("or-taut-false",TB,'"(= (or xs w ys (not w) zs) true)"','"(= (or xs w ys (not w) zs) false)"'),
+    ("or-taut2-the-other-way",TB,'"(= (or xs (not w) ys w zs) true)"','"(= (or xs w ys (not w) zs) true)"'),
+    ("trichotomy-one-denied-twice",AR,"        _ => return Err(Why::SideConditionFails),\n    };\n    let parts = Terms::list_of(&[a, b]);\n    /*@\n    proof {\n        assert(lean::third_relation(r, s) == Some(third));","        _ => Op::Eq,\n    };\n    let parts = Terms::list_of(&[a, b]);\n    /*@\n    proof {\n        assert(lean::third_relation(r, s) == Some(third));"),
+    # ---- absorb ----
+    ("absorb-with-no-zero",A,"    if !all_among(&[zero], items.as_slice()) {\n        return Err(Why::SideConditionFails);\n    }\n","    let _ = (&zero, &items);\n"),
+    ("absorb-of-what-is-no-list",A,"    if terms.op_args(list, op)?.is_none() {\n        return Err(Why::SideConditionFails);\n    }\n",""),
+    ("absorb-to-any-item",A,"    } else if zero == TRUE {\n        (Op::Or, FALSE)\n    } else {\n        return Err(Why::SideConditionFails);\n    };\n    if terms.op_args(list, op)","    } else {\n        (Op::Or, FALSE)\n    };\n    if terms.op_args(list, op)"),
+    ("absorb-loses-its-zero",A,"    let (op, identity) = if zero == FALSE {\n        (Op::And, TRUE)\n","    let (op, identity) = if zero == FALSE {\n        (Op::And, FALSE)\n"),
+    ("absorb-nothing-through-an-or",A,"    } else if zero == TRUE {\n        (Op::Or, FALSE)\n","    } else if zero == TRUE && false {\n        (Op::Or, FALSE)\n"),
     ("aci-flatten-drops",A,"        found.append(&mut more);\n        at = at.saturating_add(1);","        found.append(&mut more);\n        at = items.len();"),
     ("symm-loses-not",A,"    let turned = terms.equals(right, left)?;\n    Ok(terms.not(turned)?)","    let turned = terms.equals(right, left)?;\n    Ok(turned)"),
     ("skolem-intro-other",A,"    let of = *of;\n    Ok(terms.equals(*purified, of)?)","    let of = *of;\n    let _ = of;\n    Ok(terms.equals(*purified, *purified)?)"),
     ("mult-pos-condition-negative",AR,"let sign = if positive { Op::Gt } else { Op::Lt };","let sign = if positive { Op::Ge } else { Op::Lt };"),
     ("sum-ub-eq-any",AR,"} else if !(*op == Op::Le || *op == Op::Eq) {","} else if !(*op == Op::Le || *op == Op::Eq || *op == Op::Ge) {"),
-    ("question-facts-any-sort",X,"                if reader.terms.sort_of(fact)? != temper_step::terms::BOOL {\n                    return Err(Why::Term(temper_step::terms::TermError::IllSorted));\n                }\n",""),
-    ("suppose-any-sort",M,"        if self.terms.sort_of(supposed)? != BOOL {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n",""),
-    ("lemma-any-checker",M,"        if read.obligation != lemma.accepted.obligation || lemma.accepted.checker != this_checker() {","        if read.obligation != lemma.accepted.obligation {"),
-    ("datatype-redeclare-any",T,"        if let Some(existing) = self.constructors.get(&datatype)\n            && *existing != names\n        {\n            return Err(TermError::DeclaredTwice);\n        }\n",""),
-    ("declare-any-twice",T,"            return if *existing == symbol {\n                Ok(())\n            } else {\n                Err(TermError::DeclaredTwice)\n            };","            return Ok(());"),
+    ("question-facts-any-sort",X,"        let sort = terms.sort_of(fact_read)?;\n        let of_bool = sort == BOOL;\n        if !of_bool {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n",""),
+    ("suppose-any-sort",J,"        if self.terms.sort_of(supposed)? != BOOL {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n",""),
+    ("lemma-any-checker",M,"        hashes_agree(&self.hashing.hash(canonical), &lemma.accepted.obligation)\n            && is_this_checker(self.hashing, &lemma.accepted.checker)\n","        hashes_agree(&self.hashing.hash(canonical), &lemma.accepted.obligation)\n"),
+    ("datatype-redeclare-any",T,"        let held = self.constructors.get(&datatype);\n        let clashes = match held {\n            Some(existing) => !same_list(existing.as_slice(), names.as_slice()),\n            None => false,\n        };\n        if clashes {\n            return Err(TermError::DeclaredTwice);\n        }\n        if held.is_none() {\n            self.constructors.insert(datatype, names);\n        }\n","        self.constructors.insert(datatype, names);\n"),
+    ("declare-any-twice",T,"            return if existing.same(&symbol) {\n                Ok(())\n            } else {\n                Err(TermError::DeclaredTwice)\n            };\n","            return Ok(());\n"),
     ("tester-any-sort",T,"            *datatype == self.sort_of(of)?\n","            { let _ = datatype; true }\n"),
     # ---- A signature Lean can't say, or that has no model ----
-    ("a-selector-said-twice", T, """                if !names.insert(field.selector.as_str()) {
-                    return Err(TermError::BadDatatype);
-                }
-""", ""),
-    ("a-constructor-said-twice", T, """            if !names.insert(constructor.name.as_str()) {
-                return Err(TermError::BadDatatype);
-            }
-""", ""),
+    ("a-selector-said-twice",T,"                let selector: &str = field.selector.as_str();\n                if !names.insert(selector) {\n                    return Err(TermError::BadDatatype);\n                }\n",""),
+    ("a-constructor-said-twice",T,"            let constructor_name: &str = constructor.name.as_str();\n            if !names.insert(constructor_name) {\n                return Err(TermError::BadDatatype);\n            }\n",""),
     ("a-datatype-with-no-finite-value", T, """        if has_a_value {
             Ok(())
         } else {
@@ -156,14 +204,10 @@ PLANTS = [
 """, """        let _ = has_a_value;
         Ok(())
 """),
-    ("a-map-has-a-value-with-no-element", T, "SortNode::Array { element, .. } => sort = *element,",
-     "SortNode::Array { .. } => return Ok(true),"),
+    ("a-map-has-a-value-with-no-element",T,"                SortNode::Array { element, .. } => {\n                    /*@ proof { assert(self.node_fits(self.sorts@[at.0 as int], at.0 as int)); } @*/\n                    at = *element;\n                }\n","                SortNode::Array { .. } => return Ok(true),\n"),
     ("a-map-keyed-by-a-map", T, "SortNode::Array { .. } => return Err(TermError::KeyHoldsAMap),",
      "SortNode::Array { .. } => {}"),
-    ("a-key-holding-a-map-in-a-record", T, """                        if let Some(Symbol::Constructor { fields, .. }) = self.symbols.get(name) {
-                            waiting.extend(fields.iter().copied());
-                        }
-""", "                        let _ = name;\n"),
+    ("a-key-holding-a-map-in-a-record",T,"                                waiting.push(*field);\n","                                let _ = field;\n"),
     ("a-datatype-keying-a-map-by-itself", T, "let held = self.constructors.get(&sort).ok_or(TermError::KeyHoldsAMap)?;",
      "let Some(held) = self.constructors.get(&sort) else { continue };"),
     ("a-sort-named-as-a-builtin", X, """    if is_builtin_sort(name) {
@@ -175,41 +219,31 @@ PLANTS = [
                             }
 """, ""),
     ("a-name-past-a-number-is-a-name", X, "        || is_number_of_any_size(word)\n", ""),
-    ("a-step-concludes-what-is-no-formula",M,"is no conclusion, as Lean's checker has it.\n        if self.terms.sort_of(concluded)? != BOOL {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n        Ok(concluded)","is no conclusion, as Lean's checker has it.\n        Ok(concluded)"),
+    ("a-step-concludes-what-is-no-formula",J,"is no conclusion, as Lean's checker has it.\n        if self.terms.sort_of(concluded)? != BOOL {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n        Ok(concluded)","is no conclusion, as Lean's checker has it.\n        Ok(concluded)"),
     # What a solver reads otherwise, or refuses.
-    ("a-bar-is-a-letter", X, '"~!@$%^&*_-+=<>.?/".contains(c)', '"~!@$%^&*_-+=<>.?/|".contains(c)'),
-    ("a-question-holds-any-word", X, "    refuse_words_a_solver_reads_otherwise(&commands)?;\n",
-     "    let _ = refuse_words_a_solver_reads_otherwise;\n"),
-    ("a-numeral-may-lead-with-a-zero", X, ' && (unsigned == "0" || !unsigned.starts_with(\'0\'))', ""),
+    ("a-bar-is-a-letter",X,"                | b'?'\n                | b'/',\n","                | b'?'\n                | b'/'\n                | b'|',\n"),
+    ("a-question-holds-any-word",X,"        refuse_words_a_solver_reads_otherwise(command, DepthLeft::of(top))?;\n","        let _ = (refuse_words_a_solver_reads_otherwise, command);\n"),
+    ("a-numeral-may-lead-with-a-zero",X,"        return only_digits_from(bytes, from)\n            && (!matches!(bytes.get(from), Some(b'0')) || from.saturating_add(1) == bytes.len());\n","        return only_digits_from(bytes, from);\n"),
     ("a-question-holds-any-character", X, "    if !is_plain_text(text) {\n        return Err(Why::Unsupported);\n    }\n",
      "    let _ = is_plain_text;\n"),
     ("a-no-break-space-is-plain", X, "matches!(c, ' '..='~' | '\\n' | '\\t')", "matches!(c, ' '..='~' | '\\n' | '\\t' | '\\u{a0}')"),
-    ("a-question-says-a-name-twice", X, """    if said.insert(name) {
-        Ok(())
-    } else {
-        Err(Why::Term(temper_step::terms::TermError::DeclaredTwice))
-    }
-""", "    said.insert(name);\n    Ok(())\n"),
-    ("a-question-says-a-sort-twice", X, "                said_once(&mut sorts_said, name)?;\n                terms.declare_sort(name)?;\n",
-     "                terms.declare_sort(name)?;\n"),
-    ("a-question-says-a-datatype-twice", X, "                said_once(&mut sorts_said, name)?;\n                declare_datatype(",
-     "                declare_datatype("),
-    ("let-is-a-name", X, '                | "let"\n', ""),
-    ("a-dot-is-a-letter", X, "        || word.starts_with('.')\n", ""),
-    ("a-solvers-sort-is-a-name", X, '            | "RoundingMode"\n', ""),
-    ("a-call-of-nothing", X, "if self.in_question && arguments.is_empty() {", "if false && arguments.is_empty() {"),
-    ("a-binder-hides-no-call", X, "if self.in_question && scope.iter().any(|(name, _)| *name == head) {",
-     "if false && scope.iter().any(|(name, _)| *name == head) {"),
-    ("a-question-may-write-is", X, '[Sexp::Word("is"), Sexp::Word(constructor), of] if !self.in_question => {',
-     '[Sexp::Word("is"), Sexp::Word(constructor), of] => {'),
+    ("a-question-says-a-name-twice",X,"    if said.insert(name) {\n        Ok(())\n    } else {\n        Err(Why::Term(TermError::DeclaredTwice))\n    }\n","    said.insert(name);\n    Ok(())\n"),
+    ("a-question-says-a-sort-twice",X,"            said_once(sorts_said, name)?;\n            let declared = terms.declare_sort(name);\n","            let declared = terms.declare_sort(name);\n"),
+    ("a-question-says-a-datatype-twice",X,"        said_once(sorts_said, name)?;\n        let declared = declare_datatype(top, terms, name, constructors.as_slice());\n","        let declared = declare_datatype(top, terms, name, constructors.as_slice());\n"),
+    ("let-is-a-name",X,"        || word == \"let\"\n",""),
+    ("a-dot-is-a-letter",X,"        || starts_with(word, \".\")\n",""),
+    ("a-solvers-sort-is-a-name",X,"        || word == \"RoundingMode\"\n",""),
+    ("a-call-of-nothing",X,"if self.in_question && items.get(1).is_none() {","if false && items.get(1).is_none() {"),
+    ("a-binder-hides-no-call",X,"        if self.in_question {\n            for bound in /*@ one: @*/ scope.iter()\n","        if false {\n            for bound in /*@ one: @*/ scope.iter()\n"),
+    ("a-question-may-write-is",X,"[Sexp::Word(word), Sexp::Word(constructor), of] if *word == \"is\" && !self.in_question => {","[Sexp::Word(word), Sexp::Word(constructor), of] if *word == \"is\" => {"),
     # A constructor or selector named as a solver's own function, whose reading a solver doesn't share.
     ("a-constructor-may-be-a-solvers-function", X, "        refuse_datatype_name(constructor_name)?;\n",
      "        refuse_reserved(constructor_name)?;\n"),
     ("a-selector-may-be-a-solvers-function", X, "            refuse_datatype_name(selector)?;\n",
      "            refuse_reserved(selector)?;\n"),
-    ("is-dash-is-a-name", X, '        "is-",\n', ""),
-    ("a-solvers-family-is-a-name", X, '        "str.",\n', ""),
-    ("abs-is-a-name", X, '                | "abs"\n', ""),
+    ("is-dash-is-a-name",X,"    starts_with(word, \"is-\")\n        || starts_with(word, \"bv\")\n","    starts_with(word, \"bv\")\n"),
+    ("a-solvers-family-is-a-name",X,"        || starts_with(word, \"str.\")\n",""),
+    ("abs-is-a-name",X,"        || word == \"abs\"\n",""),
 ]
 
 GATE = "crates/temper-admission/src/bin/proof_gate.rs"
@@ -232,8 +266,8 @@ GATE_PLANTS = [
     ("coordination-suggests-helper-facts", BASIS,
      '"the rule reads across actors with nothing covering it: put the records in one entity group, or, for \\\n             a unique key or a grant budget, use a claim",',
      '"add helper facts or proof steps in the proof language; the checker checks everything",'),
-    ("a-lemmas-facts-are-the-questions", M, "        self.lemma_facts.insert(hash.to_string(), read.facts);",
-     "        self.facts.extend(read.facts.iter().copied());\n        self.lemma_facts.insert(hash.to_string(), read.facts);"),
+    ("a-lemmas-facts-are-the-questions", M, "        self.lemma_facts.insert(key, read.facts);",
+     "        self.judge.facts.extend(read.facts.iter().copied());\n        self.lemma_facts.insert(key, read.facts);"),
     ("the-translate-command-prints-no-proof", GATE, "say(translated.trim_end());",
      'let _ = translated;\n    say("");'),
     ("the-judge-command-accepts-whatever-it-reads", GATE,

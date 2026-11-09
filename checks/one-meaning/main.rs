@@ -6,11 +6,15 @@
 //!   same moves when the program serves a table that means something else.
 //! - The evaluator against a real solver, on the terms of those moves (`solver.rs`).
 //! - The official Quint simulator against the step, and against the fixture's key (`quint.rs`).
+//! - Each path admission's search reports on those apps, as a Quint test (`paths.rs`).
+//! - Ethos and Logos on the proofs the gate's rule step stores for them (`proofs.rs`).
 //!
 //! The script builds this against the real crates. Exit 1 is a broken promise, and exit 2 a run that could not tell.
 
 mod app;
 mod itf;
+mod paths;
+mod proofs;
 mod quint;
 mod solver;
 
@@ -20,10 +24,11 @@ use std::path::Path;
 use std::process::{Command, ExitCode};
 
 use temper_admission::explore_app::{AppMove, AppOnTheStep, Pick, slot_id};
+use temper_admission::solvers::Tools;
 use temper_check::evaluator::Evaluator;
 use temper_check::explorer::replay::replay;
 use temper_check::explorer::report::Defect;
-use temper_check::loader::{BundleFile, load};
+use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
 use temper_check::obligation::on_terms::move_over_terms;
 use temper_check::one_meaning::{Disagreement, compare_move, values_of_the_move};
@@ -40,6 +45,8 @@ use temper_step::interpret::{Decided, Refusal};
 use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable, step};
 
 use app::{CHILD, RECORD, STORED_ID, TOO_BIG, a_move, expected, name, records_before, someone, the_app};
+use paths::{PathTally, reported_paths_as_tests};
+use proofs::{ProofTally, stored_proofs_through_the_judges};
 
 fn plain_person() -> Principal {
     Principal::verified(CallerKind::Person, OpaqueId::new("a-person".to_owned()), None)
@@ -151,7 +158,7 @@ fn a_second_meaning_is_seen(as_written: &TransitionTable, broken: &mut Vec<Strin
     let a_guard = |action: &mut Action| {
         action.guard = vec![temper_ir::kinds::action::Require {
             condition: Expr::Literal(Value::Bool(false)),
-            sentence: temper_ir::kinds::Sentence("no".to_owned()),
+            sentence: temper_ir::kinds::Sentence("no".to_owned().into()),
         }];
     };
     let other_follow_on = |action: &mut Action| {
@@ -294,7 +301,13 @@ fn between_the_quotes(path: &Path) -> Result<String, String> {
 }
 
 /// The third part: the fixture through Quint, against the key and against the step.
-fn quint_against_the_fixture(fixtures: &Path, scratch: &Path, broken: &mut Vec<String>) -> Result<(), String> {
+fn quint_against_the_fixture(
+    fixtures: &Path,
+    scratch: &Path,
+    tools: &Tools,
+    tallies: &mut (PathTally, ProofTally),
+    broken: &mut Vec<String>,
+) -> Result<(), String> {
     let spec = between_the_quotes(&fixtures.join("fixture_app.rs"))?;
     let key = between_the_quotes(&fixtures.join("fixture_key.rs"))?;
     let files = [BundleFile {
@@ -358,7 +371,9 @@ fn quint_against_the_fixture(fixtures: &Path, scratch: &Path, broken: &mut Vec<S
     );
     broken.extend(against);
 
-    traces_against_the_step(&dir, "fixture.qnt", "fixture", &spec, &table, broken)
+    traces_against_the_step(&dir, "fixture.qnt", "fixture", &spec, &table, broken)?;
+    reported_paths_as_tests(&dir, "fixture.qnt", "fixture", &spec, table.app(), &mut tallies.0)?;
+    stored_proofs_through_the_judges("fixture.qnt", table.app(), tools, &mut tallies.1)
 }
 
 /// Random traces of one file through the step.
@@ -391,8 +406,28 @@ fn traces_against_the_step(
     Ok(())
 }
 
+/// An app its author left for the generator to finish, as an authoring tool finishes it before it proposes one. A file with
+/// a part already written stands as it is, so what the loader refuses of it, it still refuses.
+fn with_its_generated_part(spec: &str) -> Option<String> {
+    let lines: Vec<&str> = spec.lines().collect();
+    let left_empty = lines
+        .windows(2)
+        .any(|pair| pair[0].trim() == "// temper:generated begin" && pair[1].trim() == "// temper:generated end");
+    let has_no_part = !spec.contains("// temper:generated begin");
+    if left_empty || has_no_part {
+        generate_marked_part(spec).ok()
+    } else {
+        None
+    }
+}
+
 /// Every Quint file in the tree an app loads from, beside the fixture: the module last in it is what its wrapper steps.
-fn every_other_app_in_the_tree(scratch: &Path, broken: &mut Vec<String>) -> Result<(), String> {
+fn every_other_app_in_the_tree(
+    scratch: &Path,
+    tools: &Tools,
+    tallies: &mut (PathTally, ProofTally),
+    broken: &mut Vec<String>,
+) -> Result<(), String> {
     let listed = Command::new("git")
         .args(["ls-files", "*.qnt"])
         .output()
@@ -403,6 +438,9 @@ fn every_other_app_in_the_tree(scratch: &Path, broken: &mut Vec<String>) -> Resu
     };
     for (place, path) in listed.lines().enumerate() {
         let spec = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        let finished = with_its_generated_part(&spec);
+        let wrote_its_part = finished.is_some();
+        let spec = finished.unwrap_or(spec);
         let files = [BundleFile {
             path: "app.qnt".to_owned(),
             text: spec.clone(),
@@ -417,10 +455,95 @@ fn every_other_app_in_the_tree(scratch: &Path, broken: &mut Vec<String>) -> Resu
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         fs::write(dir.join("temper.qnt"), LIBRARY).map_err(|e| e.to_string())?;
         let table = TransitionTable::new(admitted.ir);
-        traces_against_the_step(&dir, "app.qnt", main, &spec, &table, broken)?;
-        println!("one-meaning: that was {path}");
+        println!("one-meaning: {path}");
+        // A file that stands as an author wrote it. The others' traces are `checks/49-quint-walks-the-step`'s, which reads
+        // what a caller with no person comes to, and what only the kernel gives.
+        if !wrote_its_part {
+            traces_against_the_step(&dir, "app.qnt", main, &spec, &table, broken)?;
+        }
+        reported_paths_as_tests(&dir, "app.qnt", main, &spec, table.app(), &mut tallies.0)?;
+        stored_proofs_through_the_judges(path, table.app(), tools, &mut tallies.1)?;
     }
     Ok(())
+}
+
+/// The paths' comparison has to fail where Quint reads the app otherwise than the explorer did: here the explorer reads a
+/// lamp's mending as written, and Quint a line that leaves its `exp` alone, so the run that breaks `exp_stays_zero` is no
+/// such run to Quint.
+fn a_path_fails_where_quint_reads_otherwise(scratch: &Path, broken: &mut Vec<String>) -> Result<(), String> {
+    let path = "checks/explorer/gate_apps/lamps.qnt";
+    let spec = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let spec = generate_marked_part(&spec).map_err(|why| format!("{path}: {why:?}"))?;
+    let (line, changed) = ("status: Off, exp: 1 }", "status: Off, exp: 0 }");
+    if !spec.contains(line) {
+        return Err(format!("{path} no longer holds {line}"));
+    }
+    let files = [BundleFile {
+        path: "app.qnt".to_owned(),
+        text: spec.clone(),
+    }];
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    let admitted = load(&files, &ceilings).map_err(|why| format!("{path}: {why:?}"))?;
+    let dir = scratch.join("read_otherwise");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    fs::write(dir.join("temper.qnt"), LIBRARY).map_err(|e| e.to_string())?;
+    let mut tally = PathTally::default();
+    let read_otherwise = spec.replace(line, changed);
+    reported_paths_as_tests(&dir, "app.qnt", "lamps", &read_otherwise, &admitted.ir, &mut tally)?;
+    if !tally.broken.iter().any(|said| said.contains("exp_stays_zero")) {
+        broken.push(format!(
+            "a path still ran as a Quint test where Quint reads {path} otherwise: {:?}",
+            tally.broken
+        ));
+    }
+    Ok(())
+}
+
+/// That these two parts read something: `checks/explorer/gate_apps/lamps.qnt` holds rules false on requests alone, and
+/// `checks/one-meaning/bells.qnt` rules false only past each kind of follow-on, and the tree's apps hold rules a solver proves.
+fn paths_and_proofs_were_read(tallies: (PathTally, ProofTally), broken: &mut Vec<String>) {
+    let (paths, proofs) = tallies;
+    println!(
+        "one-meaning: {} paths admission reports ran as Quint tests, {} moves: {} requests, {} fires, {} deliveries, {} answers, and {} refused; {} read their rule at the end, and the rest their moves alone",
+        paths.paths,
+        paths.moves,
+        paths.requests,
+        paths.fires,
+        paths.deliveries,
+        paths.answers,
+        paths.refused,
+        paths.read_their_rule
+    );
+    println!(
+        "one-meaning: Ethos and Logos each judged {} of the {} proofs the gate's rule step stored",
+        proofs.judged, proofs.stored
+    );
+    broken.extend(paths.broken);
+    broken.extend(proofs.broken);
+    let false_rules = [
+        "exp_stays_zero",
+        "only_one_lit",
+        "no_bell_rings",
+        "no_bell_is_struck",
+        "no_ringer_is_told_no",
+        "no_ringer_hears",
+    ];
+    for rule in false_rules {
+        if !paths.rules_read.contains(rule) {
+            broken.push(format!("{rule} is false, and no path of it ran as a Quint test"));
+        }
+    }
+    if paths.fires == 0 || paths.deliveries == 0 || paths.answers == 0 || paths.refused == 0 {
+        broken.push(format!(
+            "the paths held {} fires, {} deliveries, {} answers and {} refused deliveries, and each must be read",
+            paths.fires, paths.deliveries, paths.answers, paths.refused
+        ));
+    }
+    if proofs.judged == 0 {
+        broken.push("the tree's apps gave Ethos and Logos no stored proof".to_owned());
+    }
 }
 
 /// What the key says a record holds after a line.
@@ -529,14 +652,25 @@ fn explorer_against_the_key(app: App, lines: &[quint::Line], broken: &mut Vec<St
     Ok(())
 }
 
-fn judge(fixtures: &Path, scratch: &Path, solver_path: &str) -> Result<Vec<String>, String> {
+fn judge(fixtures: &Path, scratch: &Path, solvers: &str) -> Result<Vec<String>, String> {
+    let tools = Tools {
+        cvc5: format!("{solvers}/cvc5"),
+        z3: format!("{solvers}/z3"),
+        ethos: format!("{solvers}/ethos"),
+        logos: format!("{solvers}/logos"),
+        calculus: format!("{solvers}/cpc/Cpc.eo"),
+        scratch: scratch.display().to_string(),
+    };
     let mut broken = Vec::new();
+    let mut tallies = (PathTally::default(), ProofTally::default());
     let table = TransitionTable::new(the_app());
     every_operation_agrees(&table, &mut broken);
     a_second_meaning_is_seen(&table, &mut broken);
-    evaluator_against_a_solver(&table, solver_path, &mut broken)?;
-    quint_against_the_fixture(fixtures, scratch, &mut broken)?;
-    every_other_app_in_the_tree(scratch, &mut broken)?;
+    evaluator_against_a_solver(&table, &tools.z3, &mut broken)?;
+    quint_against_the_fixture(fixtures, scratch, &tools, &mut tallies, &mut broken)?;
+    every_other_app_in_the_tree(scratch, &tools, &mut tallies, &mut broken)?;
+    paths_and_proofs_were_read(tallies, &mut broken);
+    a_path_fails_where_quint_reads_otherwise(scratch, &mut broken)?;
     println!(
         "one-meaning: {RECORD} and {CHILD}, {} actions",
         table.app().actions.len()
@@ -546,15 +680,15 @@ fn judge(fixtures: &Path, scratch: &Path, solver_path: &str) -> Result<Vec<Strin
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [fixtures, scratch, solver_path] = args.as_slice() else {
-        eprintln!("one-meaning: needs the fixture's directory, a directory to work in and Z3");
+    let [fixtures, scratch, solvers] = args.as_slice() else {
+        eprintln!("one-meaning: needs the fixture's directory, a directory to work in and where the solvers are");
         return ExitCode::from(2);
     };
-    match judge(Path::new(fixtures), Path::new(scratch), solver_path) {
+    match judge(Path::new(fixtures), Path::new(scratch), solvers) {
         Ok(broken) if broken.is_empty() => {
             println!("one-meaning: ok");
             println!(
-                "one-meaning: not yet: the policy encoding against Cedar, on the policy engine's unit; a path admission reports as a Quint test, Stateright and TLC on the corpus apps and Ethos and Logos on stored proofs, on admission's explorer and proofs for an app"
+                "one-meaning: not yet: the policy encoding against Cedar, on the prover's encoding of policy, which isn't built; and Stateright and TLC on the corpus apps, which no check can read, since they are private"
             );
             ExitCode::SUCCESS
         }

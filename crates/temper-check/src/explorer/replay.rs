@@ -184,8 +184,6 @@ pub(super) fn replay_taking<S: ExploreStep>(
     Ok(states)
 }
 
-/*@ } @*/
-
 /// The state after each move in order, or why the moves don't run. A move must be one the state offers,
 /// as well as one the step takes.
 pub fn replay<S: ExploreStep>(
@@ -193,7 +191,14 @@ pub fn replay<S: ExploreStep>(
     instance: &Instance<S::Value>,
     start: &S::State,
     moves: &[S::Move],
-) -> Result<Vec<S::State>, Defect> {
+) -> Result<Vec<S::State>, Defect> /*@ named replayed @*/
+/*@
+    ensures
+        replayed matches Ok(states) ==> is_real_run(*step, *instance, *start, moves@, states@),
+@*/
+{
     let mut taken = Taken::none_of(step.facts().branches.len());
     replay_taking(step, instance, start, moves, &mut taken)
 }
+
+/*@ } @*/

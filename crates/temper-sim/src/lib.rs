@@ -30,7 +30,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Write};
 use std::future::Future;
 use std::pin::pin;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
 
 use protocol::{EpochRecord, Protocol, ProtocolStep, ReadId};
@@ -39,22 +40,33 @@ use runs::Runs;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::node_task;
-use temper_kernel::commit::MoveRequest;
-use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, read_outcome, write_outcome};
+use temper_host::store_said;
+use temper_ir::limits::{ACTOR_IDLE_PERIOD, WAKE_SCAN_EVERY};
+use temper_kernel::commit::{MoveRequest, Serving};
+use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
+use temper_kernel::history::{HistoryOutcome, history_outcome};
+use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, heard_refusal, read_outcome, write_outcome};
+use temper_kernel::overdue::StatedOverdue;
 use temper_kernel::platform::CLUSTER_LOG;
+use temper_kernel::refusal::TypedRefusal;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
-use temper_kernel::start::{AppStatus, Holding, NodeStarts, OperatorConfig, StartReport, StartStatus, app_status_of};
-use temper_kernel::{MakesMachine, Row};
+use temper_kernel::start::{
+    AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, StoreSaid, app_status_of,
+};
+use temper_kernel::status::{ActorReport, Placed};
+use temper_kernel::{ActorMachine, MakesMachine, Row};
 pub use temperd_dst::exec::JobKind;
 use temperd_dst::exec::{ExecTuning, Op};
 use temperd_dst::messaging::MessagingTuning;
+use temperd_dst::net::wake_sent;
 use temperd_dst::replay::parse_file_key;
 use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
 pub use temperd_dst::{IoId, Schedule, Step};
 use temperd_execution::actor::Actor;
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::router::Output;
+use temperd_messaging::wire::answer::Kind as AnswerKind;
 use temperd_messaging::{NeverRan, SendError};
 use temperd_ownership::store::Operation;
 use temperd_ownership::{APP_MARK, Effect, Now, Process, Timing};
@@ -118,6 +130,31 @@ fn runtime_name(actor: &str) -> String {
         actor.to_owned()
     } else {
         format!("{RUN_APP}{}", actor.replace('/', APP_MARK))
+    }
+}
+
+/// What one life of a node has adopted of one app's grants.
+#[derive(Clone, Debug, Default)]
+struct GrantsHere {
+    adopted: Arc<Mutex<Option<AdoptedGrants>>>,
+    needed: Arc<AtomicBool>,
+}
+
+impl HeldGrants for GrantsHere {
+    fn again(&self) -> Box<dyn HeldGrants> {
+        Box::new(self.clone())
+    }
+    fn adopted(&self) -> Option<AdoptedGrants> {
+        self.adopted.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+    fn adopt(&self, grants: AdoptedGrants) {
+        *self.adopted.lock().unwrap_or_else(PoisonError::into_inner) = Some(grants);
+    }
+    fn need(&self) {
+        self.needed.store(true, Ordering::Relaxed);
+    }
+    fn needed(&self) -> bool {
+        self.needed.load(Ordering::Relaxed)
     }
 }
 
@@ -351,6 +388,8 @@ pub struct Options {
     pub idle_ms: u64,
     /// How long an actor's log may grow before its handlers wait for it to be reset.
     pub log_limit_frames: u64,
+    /// How many sends may wait on one peer. By default, what the release runtime has.
+    pub peer_waiting_limit: Option<usize>,
     pub plant: Option<Plant>,
     /// How likely these kinds are, against the scheduler's ordinary moves, which weigh 10,000, in place
     /// of their usual weights and the seed's rate. For a scenario that looks hard at a few kinds.
@@ -367,13 +406,30 @@ pub struct Options {
     pub keep_log: bool,
     /// What every node holds of the one app a run hosts, for a machine that asks its node what it serves.
     pub bundle: Option<HeldBundle>,
+    /// What every node is started with for each app named here by one of its actors, for a run of several apps.
+    pub apps: Vec<(String, HeldBundle)>,
+    /// What each node's program finds in its store for each app named here by one of its actors, as bytes, and what
+    /// that app runs under. These are read as stored IR is, so they may not read at all (S-TENANT-05).
+    pub stored_apps: Vec<(String, Vec<u8>, Serving)>,
     /// What the operator's configuration names, as each node reads it when it boots.
     pub operator: OperatorConfig,
+    /// What the operator states for the overdue timers of each app named here by one of its actors (B-10).
+    pub overdue_fires: Vec<(String, StatedOverdue)>,
+    /// How many steps go by between two looks at the whole world, by every core's own rules and by the assertion library,
+    /// each of which reads every actor. One by default. A budget that measures many thousands of actors reads what it came
+    /// for from what they do.
+    pub steps_between_whole_looks: u64,
     /// The bucket answers a door's listings with a failure.
     pub listings_fail: bool,
     /// The runtime runs with what the actor machine's seam asks of a node turned on, and the run goes as
     /// S-LOG-06's kit needs. Off, a run is the pinned runtime's as it stands, lapsed leases ending it.
     pub seam: bool,
+    /// A node with no lease yet holds what comes in until it has one, as a node's program is configured. The seam does
+    /// this as well.
+    pub waits_for_its_lease: bool,
+    /// Keep count of what the bucket is asked, by the key it is asked of ([`Sim::bucket_work`]), for a run that measures
+    /// a budget.
+    pub count_bucket: bool,
     /// How many ordinary moves come between two draws for a fault, in or out of a recovery, for a workload
     /// that needs more done between them. No kind and no weight changes, and a draw lands as it always did, so
     /// what a run spends on its work is all this moves. None by default.
@@ -404,8 +460,9 @@ impl Default for Options {
                 .filter(|kind| *kind != FaultKind::DiskCorrupted)
                 .collect(),
             stay_dead: vec![],
-            idle_ms: 300_000,
+            idle_ms: ACTOR_IDLE_PERIOD.value().0,
             log_limit_frames: ExecTuning::default().log_limit_frames,
+            peer_waiting_limit: None,
             plant: None,
             rates: vec![],
             cut_shapes: CutShape::ALL.to_vec(),
@@ -414,10 +471,29 @@ impl Default for Options {
             keep_log: false,
             outside: None,
             bundle: None,
+            apps: vec![],
+            stored_apps: vec![],
             operator: OperatorConfig::default(),
+            overdue_fires: vec![],
+            steps_between_whole_looks: 1,
             listings_fail: false,
             seam: false,
+            waits_for_its_lease: false,
+            count_bucket: false,
             work_between_faults: 0,
+        }
+    }
+}
+
+impl Options {
+    /// A run as a node's program is configured, whatever that is now: DST holds what a node runs.
+    #[must_use]
+    pub fn as_a_node_runs() -> Self {
+        let node = temperd_execution::Config::of_a_node();
+        Self {
+            seam: node.seam,
+            waits_for_its_lease: node.waits_for_its_lease,
+            ..Self::default()
         }
     }
 }
@@ -441,6 +517,9 @@ impl Debug for Options {
             .field("keep_log", &self.keep_log)
             .field("outside", &self.outside.is_some())
             .field("bundle", &self.bundle.is_some())
+            .field("apps", &self.apps.len())
+            .field("overdue_fires", &self.overdue_fires)
+            .field("steps_between_whole_looks", &self.steps_between_whole_looks)
             .field("work_between_faults", &self.work_between_faults)
             .finish()
     }
@@ -453,6 +532,44 @@ pub const LAST_PLANTED_STEP: &str = "the last planted step";
 /// How a run says every step of a plant was allowed.
 pub const PLANTED_STEPS_WENT_THROUGH: &str = "the planted steps all went through";
 
+/// How long an idle actor stays loaded on a node on plain settings, as the runtime has it.
+#[must_use]
+pub fn idle_ms_on_plain_settings() -> u64 {
+    temperd_execution::Config::default().idle_ms
+}
+
+/// What the bucket was asked of one key, or of one prefix's listing, counted at the I/O boundary as each request reaches
+/// it (section 16's deterministic work counters).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BucketWork {
+    pub gets: u64,
+    pub bytes_read: u64,
+    pub lists: u64,
+    pub puts: u64,
+    pub bytes_written: u64,
+    pub deletes: u64,
+}
+
+impl BucketWork {
+    /// Trips to the bucket.
+    #[must_use]
+    pub const fn trips(&self) -> u64 {
+        self.gets + self.lists + self.puts + self.deletes
+    }
+    /// This and another's together.
+    #[must_use]
+    pub const fn and(self, other: Self) -> Self {
+        Self {
+            gets: self.gets + other.gets,
+            bytes_read: self.bytes_read + other.bytes_read,
+            lists: self.lists + other.lists,
+            puts: self.puts + other.puts,
+            bytes_written: self.bytes_written + other.bytes_written,
+            deletes: self.deletes + other.deletes,
+        }
+    }
+}
+
 /// A message a workload wants sent.
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -464,6 +581,12 @@ pub struct Request {
 /// where its record is not, as a real caller's routing never would.
 fn is_a_move_on_its_own_actor(request: &Request) -> bool {
     MoveRequest::from_bytes(&request.body).is_ok_and(|asked| asked.record.as_str() == request.actor)
+}
+
+/// Does this request name its actor whole, as the runtime holds it? Its sender aimed it at that actor, so a takeover's
+/// fault can't aim it at another, whose log would take a move meant for this one.
+fn names_its_actor_whole(request: &Request) -> bool {
+    runtime_name(&request.actor) == request.actor
 }
 
 /// Something a scenario hears of, as it happens.
@@ -544,6 +667,9 @@ pub enum Event {
         requests: Vec<Vec<u8>>,
         found_own: bool,
     },
+    /// This many of the holder's waiting outcomes, oldest first, passed its ownership check, a run with no caller's
+    /// included, which `Released` says nothing of.
+    OutcomesLeft { node: u64, actor: String, count: usize },
     /// This node's claim went through and it is restoring the actor.
     RestoreBegan { node: u64, actor: String, epoch: u64 },
     /// This holder's database is ready, and these rows are what a restore gave it.
@@ -562,12 +688,25 @@ pub enum Event {
     },
     /// A frame left this node for another.
     Transmitted { from: u64, to: u64 },
+    /// A timer's wake left this node for another, as a frame of its own.
+    WakeSent {
+        from: u64,
+        to: u64,
+        actor: String,
+        entry: String,
+    },
+    /// This node asked for a connection to another.
+    ConnectionAsked { from: u64, to: u64 },
     /// A planned handoff of this actor finished, as the release runtime tells whoever runs a node.
     HandedOff { node: u64, actor: String },
     /// This node stopped and holds nothing now, as the release runtime tells whoever runs a node.
     Stopped { node: u64, reason: String },
     /// This node unloaded an idle actor.
     Unloaded { node: u64, actor: String },
+    /// This actor's start ended on this node, as the release runtime tells whoever runs a node.
+    StartEnded { node: u64, actor: String },
+    /// Storage gave up on this actor on this node, as the release runtime tells whoever runs a node.
+    StoreFailed { node: u64, actor: String },
     /// This node's machine is gone, disk and all. If `returns`, a blank one takes its number.
     NodeLost {
         node: u64,
@@ -609,6 +748,18 @@ impl Event {
         let (actor, ended) = self.call_ended()?;
         Some(read_outcome(actor, ended))
     }
+    /// What a refused caller reads of this call (S-POLICY-06), if it was refused.
+    #[must_use]
+    pub fn refusal(&self) -> Option<TypedRefusal> {
+        let (_, ended) = self.call_ended()?;
+        heard_refusal(ended)
+    }
+    /// What a caller hears of this call if it was a page of a record's history (S-READ-05).
+    #[must_use]
+    pub fn history_outcome(&self) -> Option<HistoryOutcome> {
+        let (actor, ended) = self.call_ended()?;
+        Some(history_outcome(actor, ended))
+    }
 }
 
 /// Committed rows under a prefix. `None` while a handler has the database open.
@@ -624,6 +775,8 @@ trait Peek {
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String>;
     fn owner_epoch(&self, actor: &str) -> Option<u64>;
     fn elapsed_ms(&self) -> u64;
+    fn wall_ms(&self) -> u64;
+    fn entries_contended(&self) -> u64;
     fn bitten(&self) -> Bitten;
     fn disk_reads(&self, node: u64) -> u64;
     fn now_on(&self, node: u64) -> Option<Now>;
@@ -657,6 +810,12 @@ impl<A: Actor> Peek for Cluster<A> {
     }
     fn elapsed_ms(&self) -> u64 {
         Self::elapsed_ms(self)
+    }
+    fn entries_contended(&self) -> u64 {
+        Self::entries_contended(self)
+    }
+    fn wall_ms(&self) -> u64 {
+        self.wall_now()
     }
     fn bitten(&self) -> Bitten {
         Self::bitten(self)
@@ -727,22 +886,57 @@ impl NodeView<'_> {
     pub fn timers(&self, actor: &str) -> Result<Option<Vec<String>>, String> {
         self.cluster.timers(self.id, actor)
     }
-    /// How this actor's start stands on this node (S-CLUSTER-03, S-TENANT-05).
+    /// What this actor's latest start here read through its transaction, if it ended ready (S-CLUSTER-06).
     #[must_use]
-    pub fn start_status(&self, actor: &str) -> StartStatus {
+    pub fn read_by_start(&self, actor: &str) -> Option<StartRead> {
+        self.starts?.read_by_start(&runtime_name(actor))
+    }
+    /// How this node holds this actor now, and the epoch of its activation here if it has one.
+    fn holding(&self, actor: &str) -> (Holding, Option<u64>) {
         let view = self
             .cluster
             .engine(self.id)
             .and_then(|e| e.execution().view(&runtime_name(actor)));
-        let holding = view.map_or(Holding::NotHeld, |view| match view.epoch() {
-            Some(epoch) if view.serving() => Holding::Serving { epoch },
-            _ if view.in_its_hook() => Holding::InItsHook,
-            _ => Holding::OnItsWay,
-        });
+        view.map_or((Holding::NotHeld, None), |view| {
+            let holding = match view.epoch() {
+                Some(epoch) if view.serving() => Holding::Serving { epoch },
+                _ if view.in_its_hook() => Holding::InItsHook,
+                _ => Holding::OnItsWay,
+            };
+            (holding, view.epoch())
+        })
+    }
+    /// How this actor's start stands on this node (S-CLUSTER-03, S-TENANT-05).
+    #[must_use]
+    pub fn start_status(&self, actor: &str) -> StartStatus {
+        let (holding, _) = self.holding(actor);
         let starts = self.starts;
         starts.map_or(StartStatus::Starting, |starts| {
             starts.status(&runtime_name(actor), holding)
         })
+    }
+    /// This actor's start hook is what runs next here: its first snapshot, if it stores one first, has been stored.
+    #[must_use]
+    pub fn in_its_hook(&self, actor: &str) -> bool {
+        let engine = self.cluster.engine(self.id);
+        let view = engine.and_then(|e| e.execution().view(&runtime_name(actor)));
+        view.is_some_and(|view| view.in_its_hook())
+    }
+    /// What this node says of each actor it has a place for and each start of this life, as a status reads it
+    /// (S-CLUSTER-07).
+    #[must_use]
+    pub fn actor_reports(&self) -> Vec<ActorReport> {
+        let placed = self.actors().into_iter().map(|actor| {
+            let (holding, epoch) = self.holding(&actor);
+            Placed {
+                next_due_ms: self.earliest_timer_ms(&actor),
+                actor: runtime_name(&actor),
+                holding,
+                epoch,
+            }
+        });
+        self.starts
+            .map_or_else(Vec::new, |starts| starts.actor_reports(placed.collect()))
     }
     /// What this life of this node's starts have said of its configuration (S-CLUSTER-02).
     #[must_use]
@@ -788,6 +982,11 @@ impl World<'_> {
     pub fn elapsed_ms(&self) -> u64 {
         self.cluster.elapsed_ms()
     }
+    /// The time on a clock with no skew, which a timer's deadline and its entry's minute are read on.
+    #[must_use]
+    pub fn wall_ms(&self) -> u64 {
+        self.cluster.wall_ms()
+    }
     /// How many transitions the harness has taken, this one included.
     #[must_use]
     pub fn transition(&self) -> usize {
@@ -803,7 +1002,17 @@ impl World<'_> {
     pub fn app_status(&self, app: &str) -> AppStatus {
         let control = format!("{app}{CONTROL_ACTOR}");
         let nodes = self.nodes();
-        app_status_of(nodes.iter().map(|node| node.start_status(&control)))
+        app_status_of(nodes.iter().map(|node| {
+            let ended = node
+                .starts
+                .and_then(|starts| starts.ended_under(&runtime_name(&control)));
+            (node.start_status(&control), ended)
+        }))
+    }
+    /// How many timer entries have heard the store's 409, which a `Step::ContendEntries` makes them.
+    #[must_use]
+    pub fn entries_contended(&self) -> u64 {
+        self.cluster.entries_contended()
     }
     /// The change files the bucket holds for this actor, in key order.
     #[must_use]
@@ -899,7 +1108,6 @@ pub const fn node_of(step: &Step) -> Option<u64> {
         | Step::Report(n, _)
         | Step::NetOpen(n, _)
         | Step::NetBreak(n, _) => Some(*n),
-        Step::DeliverWake { node, .. } => Some(*node),
         _ => None,
     }
 }
@@ -919,6 +1127,8 @@ pub struct Sim<M: MakesMachine> {
     changes: Schedule,
     /// One seed's faults are this many times as likely.
     fault_rate: u32,
+    /// What the bucket has been asked, in a run that counts it.
+    bucket_work: BTreeMap<String, BucketWork>,
     trace: Trace,
     transitions: usize,
     next_call: u64,
@@ -943,8 +1153,6 @@ pub struct Sim<M: MakesMachine> {
     losing_syncs: BTreeSet<u64>,
     /// Where each node's skew has put its wall clock.
     skews: BTreeMap<u64, i64>,
-    /// Wakes on their way, with the node each loops back to. The node's death takes it.
-    wakes: Vec<(Option<u64>, String, String)>,
     /// What a fault with a length still has to do, and when on the run's clock.
     later: Vec<(u64, Step)>,
     /// The fault drew this node's clock to creep past this holder's lease, which takes several steps.
@@ -990,6 +1198,17 @@ pub struct Sim<M: MakesMachine> {
     woke_late: BTreeMap<u64, usize>,
     /// What scenarios hear at the end of this transition.
     news: Vec<Event>,
+    /// What every node was started with, which its door reads too.
+    bundles: Arc<NodeBundles>,
+    /// What every node serves, each by the name of an actor of its app, for each life that follows some of their grants.
+    /// The one app a run may host has no tenant's log to have made it and so no owner, and nothing to follow.
+    served: Vec<(String, HeldBundle)>,
+    /// What each life of each node follows of its apps' grants. A boot starts its node's over.
+    followed: BTreeMap<u64, Vec<FollowedGrants>>,
+    /// The asks of a control actor out now, by call: the node, its life, and which it asked.
+    grant_calls: BTreeMap<u64, (u64, u64, String)>,
+    /// What came of those asks, for that life's next turn.
+    grant_replies: Vec<(u64, String, Option<Vec<u8>>)>,
     /// What each life of each node keeps of its starts. A boot starts its node's over.
     starts: BTreeMap<u64, NodeStarts>,
     /// The asks of the cluster's log out now, by call: the node, and its life, each was made on.
@@ -1064,7 +1283,6 @@ impl<M: MakesMachine> Sim<M> {
             deaths: 0,
             losing_syncs: BTreeSet::new(),
             skews: BTreeMap::new(),
-            wakes: vec![],
             later: vec![],
             creep_wanted: None,
             handlers: 0,
@@ -1096,6 +1314,7 @@ impl<M: MakesMachine> Sim<M> {
             start_calls: BTreeMap::new(),
             start_replies: vec![],
             in_start_turn: false,
+            bucket_work: BTreeMap::new(),
             assertions: assertions::Library::ready(assertions::Simulator::default()),
             runs: Runs::default(),
             protocol: Protocol::default(),
@@ -1105,16 +1324,47 @@ impl<M: MakesMachine> Sim<M> {
             outside_work: node_work::NodesWork::default(),
             confirmed_heard: vec![],
             taking_outside_turns: false,
+            bundles: Arc::new(NodeBundles::default()),
+            served: vec![],
+            followed: BTreeMap::new(),
+            grant_calls: BTreeMap::new(),
+            grant_replies: vec![],
         };
         sim.cluster.record_outputs();
+        sim.cluster.validate_cores_every(sim.options.steps_between_whole_looks);
         // What every node is started with comes with no fault of its own: its program has it before it serves.
-        if let (Some(bundle), Ok(RunningScope::Actor(actor))) =
-            (sim.options.bundle.clone(), mint_running(&runtime_name("the-one-app")))
-        {
-            let mut held = NodeBundles::default();
-            held.hold(&actor.app(), bundle);
-            sim.cluster.start_nodes_with(Arc::new(held));
+        let one_app = sim
+            .options
+            .bundle
+            .clone()
+            .map(|bundle| (runtime_name("the-one-app"), bundle));
+        let apps: Vec<(String, HeldBundle)> = one_app.into_iter().chain(sim.options.apps.clone()).collect();
+        sim.served.clone_from(&sim.options.apps);
+        let mut held = NodeBundles::default();
+        let mut holds_any = false;
+        for (named, bundle) in apps {
+            if let Ok(RunningScope::Actor(actor)) = mint_running(&named) {
+                held.hold(&actor.app(), bundle);
+                holds_any = true;
+            }
         }
+        for (named, stored, serving) in sim.options.stored_apps.clone() {
+            if let Ok(RunningScope::Actor(actor)) = mint_running(&named) {
+                held.hold_stored(&actor.app(), &stored, serving);
+                holds_any = true;
+            }
+        }
+        for (named, stated) in sim.options.overdue_fires.clone() {
+            if let Ok(RunningScope::Actor(actor)) = mint_running(&runtime_name(&named)) {
+                held.state_overdue(&actor.app(), stated);
+                holds_any = true;
+            }
+        }
+        let held = Arc::new(held);
+        if holds_any {
+            sim.cluster.start_nodes_with(Arc::clone(&held));
+        }
+        sim.bundles = held;
         let lease_ms = [3_000, 10_000, 10_000, 20_000][Schedule::stream(seed, "lease").choose(4)];
         let timing = Timing {
             lease_ms,
@@ -1133,17 +1383,24 @@ impl<M: MakesMachine> Sim<M> {
         };
         let engine = ExecTuning {
             scanner: true,
+            scan_ms: Some(WAKE_SCAN_EVERY.value().0),
             seam: sim.options.seam,
-            // The seam's own hook says a first snapshot is first in line, and S-LOG-06's kit stages a holder with its
-            // first snapshot on its way and a handler's file behind it.
-            start_after_snapshot: !sim.options.seam,
+            // A real node's machine starts on its first snapshot. S-LOG-06's kit holds the host with a sample machine
+            // that doesn't, and stages a holder with its first snapshot on its way and a handler's file behind it.
+            start_after_snapshot: !sim.options.seam || <M::Machine as ActorMachine>::STARTS_ON_ITS_FIRST_SNAPSHOT,
+            waits_for_its_lease: sim.options.waits_for_its_lease,
             idle_ms: sim.options.idle_ms,
             log_limit_frames: sim.options.log_limit_frames,
             ..ExecTuning::default()
         };
         sim.take(Step::Configure(tuning), scenario)?;
         sim.take(Step::UseEngine(engine), scenario)?;
-        sim.take(Step::UseRouter(Some(MessagingTuning::default())), scenario)?;
+        let defaults = MessagingTuning::default();
+        let messaging = MessagingTuning {
+            peer_waiting_limit: sim.options.peer_waiting_limit.unwrap_or(defaults.peer_waiting_limit),
+            ..defaults
+        };
+        sim.take(Step::UseRouter(Some(messaging)), scenario)?;
         for node in sim.options.nodes.clone() {
             sim.take(Step::Boot(node), scenario)?;
         }
@@ -1153,7 +1410,12 @@ impl<M: MakesMachine> Sim<M> {
 
     /// Run the seed's schedule under this scenario, until it is done or its steps are used.
     pub fn run(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
-        for _ in 0..self.options.steps {
+        self.run_for(self.options.steps, scenario)
+    }
+
+    /// As [`Self::run`], for this many steps at most.
+    pub fn run_for(&mut self, steps: usize, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        for _ in 0..steps {
             if scenario.done(&self.world()) {
                 return Ok(());
             }
@@ -1230,19 +1492,21 @@ impl<M: MakesMachine> Sim<M> {
     }
 
     /// A caller's request as a node's door takes it, which lists an unloaded actor's files first, and with none
-    /// answers absent and claims nothing (S-CLUSTER-02). The listing reads the bucket at this moment.
+    /// answers absent and claims nothing (S-CLUSTER-02). The listing reads the bucket, so behind a cut it sits where it
+    /// is, as any request of the bucket does, and the seed's schedule goes on until it can end.
     pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
         let name = runtime_name(actor);
-        let held_here = self
-            .cluster
-            .engine(from)
-            .is_some_and(|engine| engine.execution().view(&name).is_some());
-        if held_here {
+        if self.holds(from, &name) {
+            return self.send(from, actor, body, scenario);
+        }
+        let from = self.where_a_listing_can_end(from, scenario)?;
+        if self.holds(from, &name) {
             return self.send(from, actor, body, scenario);
         }
         let keys = self.cluster.stored_keys(&name);
         let has_files = (!self.options.listings_fail).then(|| keys.iter().any(|key| parse_file_key(key).is_some()));
-        let told = match at_the_door::<M>(has_files, body, self.cluster.elapsed_ms()) {
+        let now_ms = self.cluster.elapsed_ms();
+        let told = match at_the_door::<M>(&self.bundles, mint_running(&name), has_files, body, now_ms) {
             AtTheDoor::ToTheActor => return self.send(from, actor, body, scenario),
             AtTheDoor::Answered(reply) => Ok(reply),
             AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),
@@ -1271,6 +1535,32 @@ impl<M: MakesMachine> Sim<M> {
         self.trace.absorb(&event);
         let said = scenario.heard(&event, &self.world());
         said.map_err(|message| self.failure(message))
+    }
+
+    /// This node has a place for this actor, so a caller's request needs no listing.
+    fn holds(&self, node: u64, actor: &str) -> bool {
+        let engine = self.cluster.engine(node);
+        engine.is_some_and(|engine| engine.execution().view(actor).is_some())
+    }
+
+    /// The node whose listing ends now: this one, once it is up and no cut keeps it from the bucket. A node that dies
+    /// with its listing out asks again when it is back. One that won't be back has no callers left, so once no cut names
+    /// it they ask from the first node up.
+    fn where_a_listing_can_end(&mut self, from: u64, scenario: &mut impl Scenario) -> Result<u64, Failure> {
+        for _ in 0..DRIVE_STEPS {
+            if !self.cut_off_from_the_bucket().contains(&from) {
+                if self.cluster.booted(from) {
+                    return Ok(from);
+                }
+                if (self.gone.contains(&from) || self.options.stay_dead.contains(&from))
+                    && let Some(up) = self.up().first().copied()
+                {
+                    return Ok(up);
+                }
+            }
+            self.scheduled_step(scenario)?;
+        }
+        Err(self.failure(format!("a listing was still out after {DRIVE_STEPS} steps")))
     }
 
     /// The bucket's copy of this actor's files rots where it lies, so no restore of it can read them, and its owner
@@ -1362,6 +1652,44 @@ impl<M: MakesMachine> Sim<M> {
         }
         Ok(())
     }
+    /// As [`Self::pass`], in ticks of `tick_ms`, with each upload of a slow store waiting out its price on the run's clock
+    /// (S-LOG-06's slow store), so that many on their way at once cost one wait and not the sum of them. There is no end to
+    /// how much moves along in a tick, as a backlog's budget needs: only the store takes time.
+    pub fn pass_at_the_stores_pace(
+        &mut self,
+        (ms, tick_ms): (u64, u64),
+        nodes: &[u64],
+        scenario: &mut impl Scenario,
+    ) -> Result<(), Failure> {
+        let mut left = ms;
+        while left > 0 {
+            let by = left.min(tick_ms);
+            left -= by;
+            self.take(Step::Advance(by), scenario)?;
+            self.work_at_the_stores_pace(scenario)?;
+            for node in nodes {
+                if self.cluster.booted(*node)
+                    && !self.cluster.paused(*node)
+                    && self.cluster.next_wakeup_ms(*node) == Some(0)
+                {
+                    self.take(Step::Timer(*node), scenario)?;
+                    self.work_at_the_stores_pace(scenario)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    fn work_at_the_stores_pace(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        loop {
+            let mut steps = self.work_steps();
+            steps.retain(|step| !self.cluster.waits_for_the_store(step));
+            if steps.is_empty() {
+                return Ok(());
+            }
+            let step = steps[self.pick.choose(steps.len())].clone();
+            self.take(step, scenario)?;
+        }
+    }
     /// A supervisor brings back what is down and replaces what has stopped, while time passes.
     fn supervise(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         for _ in 0..2 {
@@ -1441,6 +1769,17 @@ impl<M: MakesMachine> Sim<M> {
     /// brings back what is down.
     pub fn faults_end(&mut self) {
         self.options.faults.clear();
+    }
+
+    /// Every node's clock goes back to agreeing, which no fault's end does: a skew is the machine's, and it stays.
+    pub fn clocks_agree(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        let skews: Vec<(u64, i64)> = self.skews.iter().map(|(node, skew)| (*node, *skew)).collect();
+        for (node, skew) in skews {
+            if skew != 0 && self.cluster.booted(node) {
+                self.take(Step::SkewWall(node, -skew), scenario)?;
+            }
+        }
+        Ok(())
     }
 
     /// The hash of every step and everything every node said.
@@ -1533,6 +1872,13 @@ impl<M: MakesMachine> Sim<M> {
         }
         Ok(())
     }
+    /// The frames on their way now that carry a wake, oldest first.
+    #[must_use]
+    pub fn wake_frames(&self) -> Vec<u64> {
+        let frames = self.cluster.net.frames.iter();
+        let wakes = frames.filter(|(_, frame)| frame.wake_entry().is_some());
+        wakes.map(|(id, _)| *id).collect()
+    }
     /// The nodes that ran a handler.
     #[must_use]
     pub fn nodes_that_ran(&self) -> usize {
@@ -1557,6 +1903,22 @@ impl<M: MakesMachine> Sim<M> {
     #[must_use]
     pub fn linked(&self, from: u64, to: u64) -> bool {
         self.cluster.net.peer_of((from, to)).is_some()
+    }
+    /// What the bucket has been asked so far, by key or listed prefix, in a run that counts it.
+    #[must_use]
+    pub const fn bucket_work(&self) -> &BTreeMap<String, BucketWork> {
+        &self.bucket_work
+    }
+    /// Every object in the bucket, as stored, for a scan of every byte a run left there.
+    #[must_use]
+    pub fn stored_objects(&self) -> Vec<(String, Vec<u8>)> {
+        let stored = self.cluster.stored_objects("");
+        stored.map(|(key, bytes)| (key.to_owned(), bytes.to_vec())).collect()
+    }
+    /// The name this actor's files sit under in the bucket.
+    #[must_use]
+    pub fn bucket_prefix(actor: &str) -> String {
+        format!("{}/", temperd_ownership::actor_prefix(&runtime_name(actor)))
     }
     /// The world as it stands.
     #[must_use]
@@ -1731,7 +2093,32 @@ impl<M: MakesMachine> Sim<M> {
                 self.hold_back(steps)
             }
             Move::Timer => self.timer_steps(),
-            Move::Wake => self.wake_steps(),
+            // A wake's share of the moves, as it has always had, now goes to moving it along: the answer to its
+            // lookup of its owner or to the scan that goes on after it, the frame that carries it, and an
+            // answer that says only that it got there. With none of those on their way it has nothing to
+            // offer, so a run without wakes draws as it always has.
+            Move::Wake => {
+                let net = &self.cluster.net;
+                let carries_a_wake =
+                    |frame: &u64| net.frames.get(frame).is_some_and(|frame| frame.wake_entry().is_some());
+                let says_nothing = |stream: &u64| {
+                    let answer = net.answers.get(stream).map(|waiting| &waiting.answer.kind);
+                    matches!(answer, Some(Some(AnswerKind::Ok(reply))) if reply.is_empty())
+                };
+                let reads_for_a_wake = |id: &IoId| {
+                    matches!(id, IoId::Messaging(_) | IoId::Timers(_))
+                        && !self.cluster.wakes_out_of(id.process().node).is_empty()
+                };
+                let mut steps = self.cluster.net_steps();
+                steps.extend(self.cluster.io_steps());
+                steps.retain(|step| match step {
+                    Step::NetCarry(frame) => carries_a_wake(frame),
+                    Step::NetAnswer(stream) => says_nothing(stream),
+                    Step::Deliver(id) => reads_for_a_wake(id),
+                    _ => false,
+                });
+                self.hold_back(steps)
+            }
             Move::Advance if self.pressing() => {
                 let widest = self.cluster.timing().lease_ms / PRESSING_MOVES_PER_LEASE;
                 let widest = usize::try_from(widest.max(1)).unwrap_or(usize::MAX);
@@ -1756,7 +2143,6 @@ impl<M: MakesMachine> Sim<M> {
             steps.extend(self.cluster.executor_steps(node));
         }
         steps.extend(self.cluster.net_steps());
-        steps.extend(self.wake_steps());
         steps.retain(|step| !self.crosses(step));
         steps
     }
@@ -1784,25 +2170,6 @@ impl<M: MakesMachine> Sim<M> {
             .map(Step::Advance)
             .into_iter()
             .collect()
-    }
-    /// As the release runtime has it: a wake goes back to the node whose scan found it, where it waits
-    /// while that node stalls and is gone if that node dies. A wake for an actor another node owns goes on
-    /// from there, on the wire.
-    fn wake_steps(&self) -> Vec<Step> {
-        let mut steps = vec![];
-        for (origin, actor, entry) in &self.wakes {
-            let (actor, entry) = (actor.clone(), entry.clone());
-            match origin {
-                Some(node) if self.cluster.paused(*node) => {}
-                Some(node) => steps.push(Step::DeliverWake {
-                    node: *node,
-                    actor,
-                    entry,
-                }),
-                None => steps.push(Step::LoseWake { actor, entry }),
-            }
-        }
-        steps
     }
     fn request_steps(&mut self, scenario: &mut impl Scenario) -> Vec<Step> {
         let from = self.admitting();
@@ -2057,7 +2424,7 @@ impl<M: MakesMachine> Sim<M> {
             && let Some(request) = scenario.next_request(&mut self.work)
         {
             let epoch = self.cluster.owner_of(&actor).map(|owner| owner.epoch);
-            let request = if is_a_move_on_its_own_actor(&request) {
+            let request = if is_a_move_on_its_own_actor(&request) || names_its_actor_whole(&request) {
                 request
             } else {
                 Request {
@@ -2121,12 +2488,6 @@ impl<M: MakesMachine> Sim<M> {
             Step::SkewWall(n, delta) => {
                 *self.skews.entry(*n).or_default() += delta;
             }
-            Step::DeliverWake { actor, entry, .. } | Step::LoseWake { actor, entry } => {
-                let at = self.wakes.iter().position(|(_, a, e)| a == actor && e == entry);
-                if let Some(at) = at {
-                    self.wakes.remove(at);
-                }
-            }
             Step::Pause(n) => {
                 self.stalled_since.insert(*n, self.cluster.elapsed_ms());
             }
@@ -2139,6 +2500,7 @@ impl<M: MakesMachine> Sim<M> {
                 self.starts.insert(*n, NodeStarts::booted_on(&self.options.operator));
                 self.start_calls.retain(|_, (on, _)| on != n);
                 self.start_replies.retain(|(on, _)| on != n);
+                self.a_life_follows_its_grants(*n);
                 if self.cluster.boots(*n) > 0 {
                     self.note_restart(*n);
                 }
@@ -2245,6 +2607,15 @@ impl<M: MakesMachine> Sim<M> {
                 if self.cluster.booted(node) && !self.cluster.paused(node) {
                     let asks = self.outside_work.turn(node, self.cluster.elapsed_ms());
                     asked.extend(asks.into_iter().map(|ask| (node, ask)));
+                    for (actor, keep) in self.outside_work.kept(node) {
+                        let actor = runtime_name(&actor);
+                        let step = if keep {
+                            Step::Pin(node, actor)
+                        } else {
+                            Step::Unpin(node, actor)
+                        };
+                        self.take_alone(step, scenario)?;
+                    }
                 }
             }
             if asked.is_empty() {
@@ -2262,6 +2633,33 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
     }
+    /// What this step asks of the bucket, if it is a request reaching it and this run counts them.
+    fn count_bucket_work(&mut self, step: &Step) {
+        let Step::Apply(id) = step else { return };
+        if !self.options.count_bucket {
+            return;
+        }
+        let Some((_, operation, _)) = self.cluster.operations().find(|(other, ..)| other == id) else {
+            return;
+        };
+        let mut work = BucketWork::default();
+        match operation {
+            Operation::Get { key } => {
+                let stored = self.cluster.stored_objects(key).find(|(other, _)| *other == key);
+                work.gets = 1;
+                work.bytes_read = stored.map_or(0, |(_, bytes)| bytes.len() as u64);
+            }
+            Operation::List { .. } => work.lists = 1,
+            Operation::Put { bytes, .. } => {
+                work.puts = 1;
+                work.bytes_written = bytes.len() as u64;
+            }
+            Operation::Delete { .. } => work.deletes = 1,
+        }
+        let key = operation.key().to_owned();
+        let counted = self.bucket_work.entry(key).or_default();
+        *counted = counted.and(work);
+    }
     fn take_alone(&mut self, step: Step, scenario: &mut impl Scenario) -> Result<(), Failure> {
         let step = self.crash_as_planted(step);
         if self.crosses(&step) {
@@ -2278,16 +2676,12 @@ impl<M: MakesMachine> Sim<M> {
         let up: Vec<u64> = up.collect();
         let before = recording::before_step(&step, &self.cluster);
         let transactions = self.runs.before_step(&step, &self.cluster, self.options.plant);
+        self.count_bucket_work(&step);
         let ran = self.cluster.step(step);
         if let Some(work) = &self.options.outside {
             work.world.tell_time(self.cluster.elapsed_ms());
         }
-        for node in up.into_iter().filter(|n| !self.cluster.booted(*n)) {
-            self.deaths += 1;
-            for (origin, ..) in &mut self.wakes {
-                origin.take_if(|on| *on == node);
-            }
-        }
+        self.deaths += up.into_iter().filter(|n| !self.cluster.booted(*n)).count() as u64;
         let outputs = self.cluster.take_outputs();
         for output in &outputs {
             self.trace.absorb(output);
@@ -2370,6 +2764,80 @@ impl<M: MakesMachine> Sim<M> {
             };
             self.take(step, scenario)?;
         }
+        self.a_grants_turn_on_each_node(scenario)
+    }
+    /// A node is about to boot. What this life holds of each app whose policy reads a grant is its own, starts empty, and
+    /// fills as it follows that app's control actor. With no such app, a life starts as every other does.
+    fn a_life_follows_its_grants(&mut self, node: u64) {
+        self.grant_calls.retain(|_, (on, ..)| *on != node);
+        self.grant_replies.retain(|(on, ..)| *on != node);
+        if !self.served.iter().any(|(_, bundle)| bundle.reads_grants()) {
+            return;
+        }
+        let mut held = NodeBundles::default();
+        if let (Some(bundle), Ok(RunningScope::Actor(actor))) =
+            (&self.options.bundle, mint_running(&runtime_name("the-one-app")))
+        {
+            held.hold(&actor.app(), bundle.clone());
+        }
+        let mut followed = vec![];
+        for (named, bundle) in &self.served {
+            let Ok(RunningScope::Actor(actor)) = mint_running(named) else {
+                continue;
+            };
+            let app = actor.app();
+            let mut bundle = bundle.clone();
+            if bundle.reads_grants() {
+                let here = GrantsHere::default();
+                let control = format!("{}{CONTROL_ACTOR}", app.app_key_prefix());
+                followed.push(FollowedGrants::of(control, here.again()));
+                bundle = bundle.deciding_under(Box::new(here));
+            }
+            held.hold(&app, bundle);
+        }
+        for (named, stored, serving) in &self.options.stored_apps {
+            if let Ok(RunningScope::Actor(actor)) = mint_running(named) {
+                held.hold_stored(&actor.app(), stored, serving.clone());
+            }
+        }
+        self.followed.insert(node, followed);
+        self.cluster.start_node_with(node, Arc::new(held));
+    }
+    /// Each node's turn at following its apps' grants, by the same steps as a caller's.
+    fn a_grants_turn_on_each_node(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        if self.followed.is_empty() {
+            return Ok(());
+        }
+        for (node, control, reply) in std::mem::take(&mut self.grant_replies) {
+            let followed = self.followed.get(&node).into_iter().flatten();
+            for one in followed.filter(|one| one.control() == control) {
+                one.heard(reply.as_deref());
+            }
+        }
+        let now_ms = self.cluster.elapsed_ms();
+        for node in self.admitting() {
+            if self.cluster.paused(node) {
+                continue;
+            }
+            let followed = self.followed.get(&node).into_iter().flatten();
+            let due = followed.filter_map(|one| Some((one.control().to_owned(), one.next_ask(now_ms)?)));
+            for (control, body) in due.collect::<Vec<_>>() {
+                self.next_call += 1;
+                self.grant_calls
+                    .insert(self.next_call, (node, self.cluster.boots(node), control.clone()));
+                let step = Step::Send {
+                    node,
+                    actor: runtime_name(&control),
+                    id: self.next_call,
+                    program: vec![Op::Body(body)],
+                    limit_ms: None,
+                    wait_ms: None,
+                    has_caller: true,
+                    retry_ms: None,
+                };
+                self.take(step, scenario)?;
+            }
+        }
         Ok(())
     }
     /// The trace check (C-11): this step of the run, replayed through the copy of the protocol.
@@ -2443,7 +2911,8 @@ impl<M: MakesMachine> Sim<M> {
             verdict?;
             said?;
         }
-        let verdict = if judged {
+        let looks = (self.transitions as u64).is_multiple_of(self.options.steps_between_whole_looks);
+        let verdict = if judged && looks {
             self.assertions.hear_world(&world)
         } else {
             Ok(())
@@ -2484,10 +2953,17 @@ impl<M: MakesMachine> Sim<M> {
             .collect()
     }
     fn event(&mut self, node: u64, output: Output) -> Option<Event> {
+        let wake = wake_sent(&output);
         match output {
             Output::Finish { call, result } => {
                 self.outside_work
                     .answered(call, result.as_deref().map_err(|_| node_task::AskFailed));
+                if let Some((on, life, control)) = self.grant_calls.remove(&call) {
+                    if life == self.cluster.boots(on) {
+                        self.grant_replies.push((on, control, result.ok()));
+                    }
+                    return None;
+                }
                 if let Some((on, life)) = self.start_calls.remove(&call) {
                     if life == self.cluster.boots(on) {
                         self.start_replies.push((on, result.ok()));
@@ -2523,16 +2999,27 @@ impl<M: MakesMachine> Sim<M> {
                 if let Some(starts) = self.starts.get_mut(&node) {
                     match &ended {
                         Ok(said) => starts.hook_said(&activation.actor, activation.epoch, said),
-                        Err(error) => starts.hook_failed(&activation.actor, error),
+                        Err(error) => match store_said(Some(error.kind)) {
+                            StoreSaid::Other => starts.hook_failed(&activation.actor, activation.epoch, &error.said),
+                            said @ (StoreSaid::FileUnreadable | StoreSaid::DiskRefused) => {
+                                starts.store_failed(&activation.actor, activation.epoch, said);
+                            }
+                        },
                     }
                 }
-                None
+                Some(Event::StartEnded {
+                    node,
+                    actor: scenario_name(&activation.actor),
+                })
             }
             Output::Engine(EngineOutput::Notice(Notice::Failed { activation, reason })) => {
                 if let Some(starts) = self.starts.get_mut(&node) {
-                    starts.store_failed(&activation.actor, &reason);
+                    starts.store_failed(&activation.actor, activation.epoch, store_said(Some(reason.kind)));
                 }
-                None
+                Some(Event::StoreFailed {
+                    node,
+                    actor: scenario_name(&activation.actor),
+                })
             }
             Output::Engine(EngineOutput::Work(Work::Start {
                 activation, message, ..
@@ -2586,6 +3073,11 @@ impl<M: MakesMachine> Sim<M> {
                 replies,
             })) => {
                 let found = self.epoch_reads.remove(&recording::read_id(check)).flatten();
+                self.news.push(Event::OutcomesLeft {
+                    node,
+                    actor: scenario_name(&activation.actor),
+                    count: replies.len(),
+                });
                 let requests = replies
                     .iter()
                     .filter_map(|ticket| self.tickets.remove(&(node, *ticket)));
@@ -2619,11 +3111,16 @@ impl<M: MakesMachine> Sim<M> {
                 to: scenario_name(&message.to),
                 id: message.id,
             }),
-            Output::Engine(EngineOutput::Wake { actor, entry }) => {
-                self.wakes.push((Some(node), actor, entry));
-                None
-            }
-            Output::Transmit { peer, .. } => Some(Event::Transmitted { from: node, to: peer }),
+            Output::Transmit { peer, .. } => Some(match wake {
+                Some((actor, entry)) => Event::WakeSent {
+                    from: node,
+                    to: peer,
+                    actor: scenario_name(&actor),
+                    entry,
+                },
+                None => Event::Transmitted { from: node, to: peer },
+            }),
+            Output::Open { peer, .. } => Some(Event::ConnectionAsked { from: node, to: peer }),
             Output::Engine(EngineOutput::Owner(Effect::HandedOff(activation))) => {
                 self.watch_handed_off(node);
                 Some(Event::HandedOff {

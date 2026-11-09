@@ -46,7 +46,7 @@ fn record(called: &str, parent: Option<&str>, statuses: &[&str], fields: Vec<Fie
         name: name(called),
         fields: all,
         status: name("status"),
-        status_sentences: BTreeMap::new(),
+        status_sentences: BTreeMap::new().into(),
         superstates: vec![],
         alternate_ids: vec![],
         parent: parent.map(name),
@@ -69,7 +69,7 @@ fn app(records: Vec<Record>, actions: Vec<Action>, rules: Vec<Rule>, timers: Vec
 }
 
 fn sentence(text: &str) -> Sentence {
-    Sentence(text.to_string())
+    Sentence(text.to_string().into())
 }
 
 fn status(variant: &str) -> Expr {
@@ -141,7 +141,7 @@ fn intent(target: &str) -> FollowOn {
     FollowOn::Intent {
         action: name(target),
         on: Target::This,
-        input: BTreeMap::new(),
+        input: BTreeMap::new().into(),
     }
 }
 
@@ -149,7 +149,7 @@ fn message(target: &str, to: Expr, refused: Option<&str>) -> FollowOn {
     FollowOn::Message {
         action: name(target),
         to,
-        input: BTreeMap::new(),
+        input: BTreeMap::new().into(),
         paths: OutcomePaths {
             refused: refused.map(name),
             ..OutcomePaths::default()
@@ -160,7 +160,7 @@ fn message(target: &str, to: Expr, refused: Option<&str>) -> FollowOn {
 fn arm(timer: &str) -> FollowOn {
     FollowOn::ArmTimer {
         timer: name(timer),
-        input: BTreeMap::new(),
+        input: BTreeMap::new().into(),
     }
 }
 
@@ -487,7 +487,7 @@ pub fn jobs() -> App {
         binary(
             BinaryOp::ChildId,
             Expr::This,
-            Expr::Literal(Value::Text("part".to_string())),
+            Expr::Literal(Value::Text("part".to_string().into())),
         )
     };
     let open_job = Action {
@@ -506,7 +506,7 @@ pub fn jobs() -> App {
                 record: name("Part"),
                 id: part_id(),
             },
-            input: BTreeMap::new(),
+            input: BTreeMap::new().into(),
         }],
         ..action("add_part", "Job", from(&["Open"]))
     };
@@ -601,13 +601,13 @@ pub fn calls_out(all_paths: bool) -> App {
                     alias: name("billing"),
                     action: name("charge"),
                     foreign_id: None,
-                    input: BTreeMap::new(),
+                    input: BTreeMap::new().into(),
                     paths: paths(),
                 }),
             ),
             asks(
                 "ask_grant",
-                FollowOn::Grant(GrantChange {
+                FollowOn::Grant(Box::new(GrantChange {
                     gives: true,
                     holder: truth(true),
                     what: Grantable::Ownership,
@@ -615,7 +615,7 @@ pub fn calls_out(all_paths: bool) -> App {
                     expiry: None,
                     budget: None,
                     paths: paths(),
-                }),
+                })),
             ),
         ],
         vec![rule(
@@ -830,7 +830,7 @@ pub fn carried() -> App {
     let takes_flag = || InputSchema { keys: vec![flag_key()] };
     let the_arming = || FollowOn::ArmTimer {
         timer: name("later"),
-        input: hands_on_its_flag(),
+        input: hands_on_its_flag().into(),
     };
     let fill = Action {
         input: takes_flag(),
@@ -839,7 +839,7 @@ pub fn carried() -> App {
             FollowOn::Intent {
                 action: name("take_intent"),
                 on: Target::This,
-                input: hands_on_its_flag(),
+                input: hands_on_its_flag().into(),
             },
             the_arming(),
         ],
@@ -888,7 +888,7 @@ pub fn heard() -> App {
         follow_ons: vec![FollowOn::Message {
             action: name("take"),
             to: Expr::Input(name("to")),
-            input: hands_on_its_flag(),
+            input: hands_on_its_flag().into(),
             paths: OutcomePaths {
                 applied: Some(name("hear")),
                 refused: Some(name("hear_nothing")),
@@ -999,13 +999,13 @@ pub fn answers_by_cause() -> App {
                     alias: name("billing"),
                     action: name("charge"),
                     foreign_id: None,
-                    input: BTreeMap::new(),
+                    input: BTreeMap::new().into(),
                     paths: on_answer("settle_other_app"),
                 }),
             ),
             asks(
                 "ask_grant",
-                FollowOn::Grant(GrantChange {
+                FollowOn::Grant(Box::new(GrantChange {
                     gives: true,
                     holder: truth(true),
                     what: Grantable::Ownership,
@@ -1013,10 +1013,13 @@ pub fn answers_by_cause() -> App {
                     expiry: None,
                     budget: None,
                     paths: on_answer("settle_grant"),
-                }),
+                })),
             ),
         ],
-        vec![cross("jobs_are_jobs", over_rows(BindOp::ForAll, "Job", "j", truth(true)))],
+        vec![cross(
+            "jobs_are_jobs",
+            over_rows(BindOp::ForAll, "Job", "j", truth(true)),
+        )],
         vec![],
     )
 }
@@ -1072,7 +1075,10 @@ pub fn answer_bound() -> App {
     app(
         vec![job],
         vec![begin, settle, pair_up],
-        vec![nobody_is("nobody_settles", "Settled"), nobody_is("nobody_pairs", "Paired")],
+        vec![
+            nobody_is("nobody_settles", "Settled"),
+            nobody_is("nobody_pairs", "Paired"),
+        ],
         vec![],
     )
 }
@@ -1084,6 +1090,7 @@ pub enum Kept {
     InList,
     InSet,
     InMap,
+    InMapValue,
     InRecord,
     InSum,
 }
@@ -1095,7 +1102,11 @@ pub fn stored_reference(kept: Kept) -> App {
     let given = || Expr::Input(name("invoice"));
     let this_invoice = || Expr::Bound(name("i"));
     let what_it_keeps = || Expr::Field {
-        of: Box::new(binary(BinaryOp::Get, Expr::Table(name("Order")), Expr::Bound(name("o")))),
+        of: Box::new(binary(
+            BinaryOp::Get,
+            Expr::Table(name("Order")),
+            Expr::Bound(name("o")),
+        )),
         record: name("Order"),
         field: name("invoice"),
     };
@@ -1120,6 +1131,11 @@ pub fn stored_reference(kept: Kept) -> App {
                 Expr::Unary(UnaryOp::Keys, Box::new(what_it_keeps())),
                 this_invoice(),
             ),
+        ),
+        Kept::InMapValue => (
+            Type::Map(Box::new(Type::Bool), Box::new(invoice_id())),
+            Expr::MakeMap(vec![(truth(true), given())]),
+            is_it(binary(BinaryOp::Get, what_it_keeps(), truth(true))),
         ),
         Kept::InRecord => (
             Type::Record([(name("of"), invoice_id())].into()),
@@ -1312,6 +1328,248 @@ pub fn sees_only_itself() -> App {
             "at_most_one_is_paid",
             Expr::Unary(UnaryOp::Not, Box::new(some_two)),
         )],
+        vec![],
+    )
+}
+
+/// A job's first move makes a call, whose every outcome goes on to `settle`, and only that answer settles a job. So a
+/// job is absent, waiting on a call of its own or settled, and a call waits on the record that made it. Its rule reads
+/// two actors, so no check inside one transaction can read it, and only exploring finds that it is false. It reads as
+/// `tla/asked.tla` does.
+pub fn asked() -> App {
+    let job = record("Job", None, &["Waiting", "Settled"], vec![]);
+    let stamp = record("Stamp", None, &["Open"], vec![]);
+    let open_stamp = Action {
+        effects: vec![set_status("Open")],
+        ..action("open_stamp", "Stamp", Sources::Absent)
+    };
+    let settles = || Some(name("settle"));
+    let begin = Action {
+        effects: vec![set_status("Waiting")],
+        follow_ons: vec![FollowOn::ModuleCall {
+            module: name("scorer"),
+            input: truth(true),
+            paths: OutcomePaths {
+                applied: settles(),
+                failed: settles(),
+                unknown: settles(),
+                refused: settles(),
+            },
+        }],
+        ..action("begin", "Job", Sources::Absent)
+    };
+    let settle = Action {
+        guard: vec![only_by(Cause::ModuleAnswer)],
+        effects: vec![set_status("Settled")],
+        ..action("settle", "Job", from(&["Waiting"]))
+    };
+    let settled_has_a_stamp = binary(
+        BinaryOp::Implies,
+        some_row_is("Job", "j", &["Settled"]),
+        some_row_is("Stamp", "s", &["Open"]),
+    );
+    app(
+        vec![job, stamp],
+        vec![begin, settle, open_stamp],
+        vec![cross("settled_has_a_stamp", settled_has_a_stamp)],
+        vec![],
+    )
+}
+
+/// A door's first move queues a bring, and only a door still open takes it, so a close that lands first has it refused.
+/// An intent names no path for a refusal, so it claims none will come, and a bring refused is a false send.
+pub fn stale_bring() -> App {
+    let door = record("Door", None, &["Ajar", "Shut"], vec![]);
+    let open_door = Action {
+        effects: vec![set_status("Ajar")],
+        follow_ons: vec![intent("bring")],
+        ..action("open_door", "Door", Sources::Absent)
+    };
+    let close = Action {
+        effects: vec![set_status("Shut")],
+        ..action("close", "Door", from(&["Ajar"]))
+    };
+    let bring = Action {
+        guard: vec![only_by(Cause::IntentDelivery)],
+        ..action("bring", "Door", from(&["Ajar"]))
+    };
+    app(
+        vec![door],
+        vec![open_door, close, bring],
+        vec![cross(
+            "doors_are_doors",
+            over_rows(BindOp::ForAll, "Door", "d", truth(true)),
+        )],
+        vec![],
+    )
+}
+
+/// One text and two variants of a sum, each the only value a guard lets in, and rules each false only on such a move,
+/// beside one that holds, whose search goes through every state. So an action here runs only if the search tries the
+/// value its guard names.
+pub fn picked_whole() -> App {
+    let tag = record("Tag", None, &["Named", "Azure", "Crimson"], vec![]);
+    let shade = || Type::Sum([(name("Azure"), None), (name("Crimson"), None)].into());
+    let wants = |called: &str, key: &str, ty: Type, value: Expr, to: &str| Action {
+        input: InputSchema {
+            keys: vec![caller_key(key, ty)],
+        },
+        guard: vec![Require {
+            condition: binary(BinaryOp::Equal, Expr::Input(name(key)), value),
+            sentence: sentence("Only this one."),
+        }],
+        effects: vec![set_status(to)],
+        ..action(called, "Tag", Sources::Absent)
+    };
+    let the_word = Expr::Literal(Value::Text("secret".to_string().into()));
+    let nobody_is = |called: &str, the_status: &str| {
+        let not_it = binary(BinaryOp::NotEqual, status_of("Tag", "t"), status(the_status));
+        cross(called, over_rows(BindOp::ForAll, "Tag", "t", not_it))
+    };
+    app(
+        vec![tag],
+        vec![
+            wants("name_it", "label", Type::Text, the_word, "Named"),
+            wants("paint_azure", "shade", shade(), status("Azure"), "Azure"),
+            wants("paint_crimson", "shade", shade(), status("Crimson"), "Crimson"),
+        ],
+        vec![
+            nobody_is("nobody_is_named", "Named"),
+            nobody_is("nobody_is_azure", "Azure"),
+            nobody_is("nobody_is_crimson", "Crimson"),
+            cross("tags_are_tags", over_rows(BindOp::ForAll, "Tag", "t", truth(true))),
+        ],
+        vec![],
+    )
+}
+
+/// Two types with nothing between them, and an action with more assignments than the other does: 2 to the 4 of them.
+/// A rule on one type runs only that type's actions.
+pub fn unconnected() -> App {
+    let small = record("Small", None, &["Open"], vec![]);
+    let big = record("Big", None, &["Open"], vec![]);
+    let open_small = Action {
+        effects: vec![set_status("Open")],
+        ..action("open_small", "Small", Sources::Absent)
+    };
+    let open_big = Action {
+        input: InputSchema {
+            keys: ["one", "two", "three", "four"]
+                .map(|key| caller_key(key, Type::Bool))
+                .to_vec(),
+        },
+        effects: vec![set_status("Open")],
+        ..action("open_big", "Big", Sources::Absent)
+    };
+    app(
+        vec![small, big],
+        vec![open_small, open_big],
+        vec![
+            cross("smalls_are_small", over_rows(BindOp::ForAll, "Small", "s", truth(true))),
+            cross("bigs_are_big", over_rows(BindOp::ForAll, "Big", "b", truth(true))),
+        ],
+        vec![],
+    )
+}
+
+/// Rules that compare a count of records with a number, each of which only that many records and one more can break, so
+/// that a search that holds fewer finds nothing: a size, a size across two types, a fold, and one table gone through four
+/// times at once. Lamps and bins come and go through two statuses, so that each count goes up and down.
+pub fn counted() -> App {
+    let lamp = record(
+        "Lamp",
+        None,
+        &["Lit", "Dim"],
+        vec![field("weight", Type::Int, Some(number(0)))],
+    );
+    let bin = record("Bin", None, &["Full", "Empty"], vec![]);
+    let light = Action {
+        effects: vec![set_status("Lit"), set("weight", Expr::Literal(number(1)))],
+        ..action("light", "Lamp", Sources::Absent)
+    };
+    let dim = Action {
+        effects: vec![set_status("Dim")],
+        ..action("dim", "Lamp", from(&["Lit"]))
+    };
+    let relight = Action {
+        effects: vec![set_status("Lit")],
+        ..action("relight", "Lamp", from(&["Dim"]))
+    };
+    let fill = Action {
+        effects: vec![set_status("Full")],
+        ..action("fill", "Bin", Sources::Absent)
+    };
+    let empty = Action {
+        effects: vec![set_status("Empty")],
+        ..action("empty", "Bin", from(&["Full"]))
+    };
+    let refill = Action {
+        effects: vec![set_status("Full")],
+        ..action("refill", "Bin", from(&["Empty"]))
+    };
+    let how_many = |table: &str, variant: &str| {
+        let rows = Expr::Bind {
+            op: BindOp::Filter,
+            over: Box::new(Expr::Unary(UnaryOp::Keys, Box::new(Expr::Table(name(table))))),
+            bound: name("row"),
+            body: Box::new(binary(BinaryOp::Equal, status_of(table, "row"), status(variant))),
+        };
+        Expr::Unary(UnaryOp::Size, Box::new(rows))
+    };
+    let at_most = |counted: Expr, most: i128| binary(BinaryOp::LessOrEqual, counted, Expr::Literal(number(most)));
+    let weight_of_each = Expr::Fold {
+        over: Box::new(Expr::Unary(UnaryOp::Keys, Box::new(Expr::Table(name("Lamp"))))),
+        start: Box::new(Expr::Literal(number(0))),
+        total: name("total"),
+        bound: name("row"),
+        body: Box::new(binary(
+            BinaryOp::Add,
+            Expr::Bound(name("total")),
+            Expr::Field {
+                of: Box::new(binary(
+                    BinaryOp::Get,
+                    Expr::Table(name("Lamp")),
+                    Expr::Bound(name("row")),
+                )),
+                record: name("Lamp"),
+                field: name("weight"),
+            },
+        )),
+    };
+    let four = ["a", "b", "c", "d"];
+    let mut each = Vec::new();
+    for (place, one) in four.iter().enumerate() {
+        each.push(binary(BinaryOp::Equal, status_of("Lamp", one), status("Lit")));
+        for other in four.iter().skip(place + 1) {
+            each.push(binary(
+                BinaryOp::NotEqual,
+                Expr::Bound(name(one)),
+                Expr::Bound(name(other)),
+            ));
+        }
+    }
+    let no_four_lit = four.iter().fold(
+        Expr::Unary(UnaryOp::Not, Box::new(Expr::Many(ManyOp::And, each))),
+        |body, bound| over_rows(BindOp::ForAll, "Lamp", bound, body),
+    );
+    app(
+        vec![lamp, bin],
+        vec![light, dim, relight, fill, empty, refill],
+        vec![
+            cross("at_most_two_lit", at_most(how_many("Lamp", "Lit"), 2)),
+            cross("at_most_three_lit", at_most(how_many("Lamp", "Lit"), 3)),
+            cross(
+                "at_most_two_lit_or_full",
+                at_most(
+                    binary(BinaryOp::Add, how_many("Lamp", "Lit"), how_many("Bin", "Full")),
+                    2,
+                ),
+            ),
+            cross("weight_at_most_three", at_most(weight_of_each, 3)),
+            cross("no_four_lit", no_four_lit),
+            cross("at_most_four_lit", at_most(how_many("Lamp", "Lit"), 4)),
+            cross("at_most_a_million_lit", at_most(how_many("Lamp", "Lit"), 1_000_000)),
+        ],
         vec![],
     )
 }

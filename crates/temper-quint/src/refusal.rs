@@ -121,6 +121,8 @@ pub enum Reason {
     ReadsATable,
     /// One action's guard or apply called from another's: a transition raised or eventless inside one step.
     TransitionInsideOneStep,
+    /// A route's verifier that the kernel does not ship: declared, it would then be run by nothing.
+    VerifierNotShipped,
 
     // ---- What a type or a name can be (the typechecker, against Quint's)
     TypeMismatch {
@@ -165,7 +167,8 @@ pub enum Reason {
     MissingDeclaration,
     /// A file with no app module last, or a record module after it.
     ModuleOrder,
-    /// A definition that no form and no other definition reads, whose meaning nothing enforces.
+    /// A definition that no form and no other definition reads, whose meaning nothing enforces: a form in a kind of
+    /// module that does not read it is one, and so is a wire name for a name nothing declares.
     UnusedDeclaration,
     /// A declaration that is not literal syntax: these are read and never evaluated.
     NotLiteral,
@@ -181,7 +184,8 @@ pub enum Reason {
     NextNotAView,
     /// A follow-on list that is not literal: each follow-on of an action always happens.
     FollowOnNotLiteral,
-    /// A move value that names no action, or an input that is not a literal record.
+    /// A move value that names no action, one that arms a timer as another move than the timer fires, or an input that
+    /// is not a literal record.
     MoveValueNotLiteral,
     /// An action is lower-case, and the move value that names it capitalised.
     MoveNotLowerCase,

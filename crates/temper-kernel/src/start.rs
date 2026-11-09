@@ -7,11 +7,14 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use temper_ir::encoding::write_u64;
 use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::limits::{BOOT_ASK_AGAIN, BOOT_ASK_LASTS};
+use temper_ir::limits::BOOT_ASK_AGAIN;
 use temper_ir::values::{Name, OpaqueId, Value};
 
+use crate::log::Reader;
 use crate::platform::{PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, field, key_named};
+use crate::status::{ActorReport, Placed};
 use crate::{MachineError, Row, Txn};
 
 /// What a cluster's first start's asks are told from any caller's by, which every node's shares, so that one move
@@ -50,6 +53,44 @@ impl ReadAnswer {
     }
 }
 
+/// What an actor's start read through its transaction, which is everything its machine can read: B-06's bytes read and
+/// records decoded, on the way to being served (S-CLUSTER-06). The runtime's restore of the actor's database is its own
+/// and shown apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StartRead {
+    pub rows: u64,
+    pub bytes: u64,
+}
+
+impl StartRead {
+    /// One row more, or one that was not there, of this many bytes.
+    pub fn read_row(&mut self, bytes: usize) {
+        self.rows = self.rows.saturating_add(1);
+        self.bytes = self.bytes.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+    }
+}
+
+/// How an instance says how its start went and what it read, to whoever runs its node.
+pub fn said_at_start(read: ReadAnswer, cost: StartRead) -> Vec<u8> {
+    let mut said = vec![read.said()];
+    write_u64(cost.rows, &mut said);
+    write_u64(cost.bytes, &mut said);
+    said
+}
+
+/// What an instance said of a start that ended ready, if that is what this is, which a failure's word is not.
+fn ready_said(said: &[u8]) -> Option<(ReadAnswer, StartRead)> {
+    let (read, cost) = said.split_first()?;
+    let mut reader = Reader::over(cost);
+    let rows = reader.number().ok()?;
+    let bytes = reader.number().ok()?;
+    reader.finished().ok()?;
+    Some((
+        ReadAnswer::of_said(core::slice::from_ref(read))?,
+        StartRead { rows, bytes },
+    ))
+}
+
 /// Why a start failed (S-TENANT-05). It fails only the actor it names, or the app if that actor is its control actor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartFailure {
@@ -65,6 +106,17 @@ pub enum StartFailure {
     RecoveryFailed,
 }
 
+/// What the runtime says a failure of an actor's store comes to, in a type of its own, as a host hands it on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreSaid {
+    /// A stored file does not read as one.
+    FileUnreadable,
+    /// Its disk has no room, or failed under SQLite.
+    DiskRefused,
+    /// Anything else, or nothing.
+    Other,
+}
+
 impl StartFailure {
     /// How a hook says this as its error, which is the one thing the runtime carries of one.
     pub const fn word(self) -> &'static str {
@@ -77,18 +129,19 @@ impl StartFailure {
         }
     }
 
-    /// Why a start whose store said these failed, none of which is a word a start's status can hold. A disk that has
-    /// no room says so.
-    pub(crate) fn of_store(said: &[&MachineError]) -> Self {
-        if said.iter().any(|why| store_is_out_of_room(&why.0)) {
-            Self::StoreCannotWrite
-        } else {
-            Self::RecoveryFailed
+    /// Why a start whose store said this failed. Only a file that doesn't read as one says anything of what the actor
+    /// holds. A disk that failed doesn't.
+    pub const fn of_store(said: StoreSaid) -> Self {
+        match said {
+            StoreSaid::FileUnreadable => Self::CorruptRecord,
+            StoreSaid::DiskRefused => Self::StoreCannotWrite,
+            StoreSaid::Other => Self::RecoveryFailed,
         }
     }
 
-    /// Why a hook that ended with this error failed. Any error but these words is a panic's own message, since all
-    /// a hook's other endings say one of them.
+    /// Why a hook that ended with this error failed: the word its machine said, or a panic, whose message the runtime
+    /// starts with that word. Anything else says nothing of the actor, and what its store's failure comes to is never
+    /// read from its words.
     pub fn of_hook(error: &str) -> Self {
         let every = [
             Self::CorruptRecord,
@@ -96,8 +149,13 @@ impl StartFailure {
             Self::StoreCannotWrite,
             Self::RecoveryFailed,
         ];
-        let said = every.into_iter().find(|why| why.word() == error);
-        said.unwrap_or(Self::Panicked)
+        if let Some(said) = every.into_iter().find(|why| why.word() == error) {
+            return said;
+        }
+        if error.starts_with(Self::Panicked.word()) {
+            return Self::Panicked;
+        }
+        Self::RecoveryFailed
     }
 }
 
@@ -148,8 +206,24 @@ pub enum StartReport {
 /// How an actor's latest start on a node ended, as that node keeps it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartEnded {
-    Ready { epoch: u64, read: ReadAnswer },
-    Failed { why: StartFailure },
+    Ready {
+        epoch: u64,
+        read: ReadAnswer,
+        cost: StartRead,
+    },
+    Failed {
+        epoch: u64,
+        why: StartFailure,
+    },
+}
+
+impl StartEnded {
+    /// The epoch this start ran under.
+    pub const fn epoch(&self) -> u64 {
+        match self {
+            Self::Ready { epoch, .. } | Self::Failed { epoch, .. } => *epoch,
+        }
+    }
 }
 
 /// How a node holds an actor right now.
@@ -171,25 +245,32 @@ pub enum Holding {
 pub const fn status_of(ended: Option<StartEnded>, holding: Holding) -> StartStatus {
     match (ended, holding) {
         (Some(StartEnded::Ready { read, .. }), Holding::NotHeld) => StartStatus::Ready { read },
-        (Some(StartEnded::Ready { epoch, read }), Holding::Serving { epoch: serves }) if epoch == serves => {
+        (Some(StartEnded::Ready { epoch, read, .. }), Holding::Serving { epoch: serves }) if epoch == serves => {
             StartStatus::Ready { read }
         }
-        (Some(StartEnded::Failed { why }), Holding::NotHeld | Holding::OnItsWay | Holding::Serving { .. }) => {
+        (Some(StartEnded::Failed { why, .. }), Holding::NotHeld | Holding::OnItsWay | Holding::Serving { .. }) => {
             StartStatus::Failed { why }
         }
         _ => StartStatus::Starting,
     }
 }
 
-/// How an app stands, given how its control actor stands on each node: ready if any node has it ready, or else
-/// failed if any node's start of it failed (S-CLUSTER-03, S-TENANT-05).
-pub fn app_status_of(control_on_each_node: impl IntoIterator<Item = StartStatus>) -> AppStatus {
+/// How an app stands, given how its control actor stands on each node and the epoch of the start that node speaks of:
+/// as the latest start that has ended came out (S-CLUSTER-03, S-TENANT-05). A node that stalled, or has heard nothing,
+/// still says what it last knew, so a later start's end stands over its word, whichever way that went. A start still
+/// going takes nothing back.
+pub fn app_status_of(control_on_each_node: impl IntoIterator<Item = (StartStatus, Option<u64>)>) -> AppStatus {
+    let mut latest = None;
     let mut stands = AppStatus::Starting;
-    for status in control_on_each_node {
-        match status {
-            StartStatus::Ready { .. } => return AppStatus::Ready,
-            StartStatus::Failed { why } => stands = AppStatus::Failed { why },
-            StartStatus::Starting => {}
+    for (status, epoch) in control_on_each_node {
+        let says = match status {
+            StartStatus::Ready { .. } => AppStatus::Ready,
+            StartStatus::Failed { why } => AppStatus::Failed { why },
+            StartStatus::Starting => continue,
+        };
+        if epoch >= latest {
+            latest = epoch;
+            stands = says;
         }
     }
     stands
@@ -216,9 +297,10 @@ impl NodeStarts {
 
     /// This actor's hook ended, with this said by its instance.
     pub fn hook_said(&mut self, actor: &str, epoch: u64, said: &[u8]) {
-        let ended = match ReadAnswer::of_said(said) {
-            Some(read) => StartEnded::Ready { epoch, read },
+        let ended = match ready_said(said) {
+            Some((read, cost)) => StartEnded::Ready { epoch, read, cost },
             None => StartEnded::Failed {
+                epoch,
                 why: StartFailure::of_hook(core::str::from_utf8(said).unwrap_or_default()),
             },
         };
@@ -226,24 +308,61 @@ impl NodeStarts {
     }
 
     /// This actor's hook ended with this error, and there is no instance.
-    pub fn hook_failed(&mut self, actor: &str, error: &str) {
+    pub fn hook_failed(&mut self, actor: &str, epoch: u64, error: &str) {
         let why = StartFailure::of_hook(error);
-        self.ended.insert(String::from(actor), StartEnded::Failed { why });
+        self.ended
+            .insert(String::from(actor), StartEnded::Failed { epoch, why });
     }
 
-    /// This actor's store gave up on it here, for this reason as the runtime words it.
-    pub fn store_failed(&mut self, actor: &str, reason: &str) {
-        let why = if store_is_out_of_room(reason) {
-            StartFailure::StoreCannotWrite
-        } else {
-            StartFailure::CorruptRecord
-        };
-        self.ended.insert(String::from(actor), StartEnded::Failed { why });
+    /// This actor's store gave up on it here, under this epoch, and this is what the runtime says that comes to.
+    pub fn store_failed(&mut self, actor: &str, epoch: u64, said: StoreSaid) {
+        let why = StartFailure::of_store(said);
+        self.ended
+            .insert(String::from(actor), StartEnded::Failed { epoch, why });
     }
 
     /// How this actor's start stands, given how this node holds it now.
     pub fn status(&self, actor: &str, holding: Holding) -> StartStatus {
         status_of(self.ended.get(actor).copied(), holding)
+    }
+
+    /// The epoch of this actor's latest start that has ended here.
+    pub fn ended_under(&self, actor: &str) -> Option<u64> {
+        self.ended.get(actor).map(StartEnded::epoch)
+    }
+
+    /// What this actor's latest start read, if it ended ready (S-CLUSTER-06, B-06).
+    pub fn read_by_start(&self, actor: &str) -> Option<StartRead> {
+        match self.ended.get(actor)? {
+            StartEnded::Ready { cost, .. } => Some(*cost),
+            StartEnded::Failed { .. } => None,
+        }
+    }
+
+    /// What this life says of each actor it has a place for, and of each other it has seen a start of end
+    /// (S-CLUSTER-07).
+    pub fn actor_reports(&self, placed: Vec<Placed>) -> Vec<ActorReport> {
+        let gone = self
+            .ended
+            .iter()
+            .filter(|(actor, _)| !placed.iter().any(|one| one.actor == **actor));
+        let not_placed: Vec<ActorReport> = gone
+            .map(|(actor, ended)| ActorReport {
+                actor: actor.clone(),
+                holding: Holding::NotHeld,
+                start: status_of(Some(*ended), Holding::NotHeld),
+                epoch: Some(ended.epoch()),
+                next_due_ms: None,
+            })
+            .collect();
+        let placed = placed.into_iter().map(|one| ActorReport {
+            start: self.status(&one.actor, one.holding),
+            epoch: one.epoch.or_else(|| self.ended_under(&one.actor)),
+            actor: one.actor,
+            holding: one.holding,
+            next_due_ms: one.next_due_ms,
+        });
+        placed.chain(not_placed).collect()
     }
 
     /// What this life's starts have said of its configuration.
@@ -264,15 +383,6 @@ impl NodeStarts {
     }
 }
 
-/// Whether what a store said means it has no room, in the words a file system and SQLite use for that. A failure of
-/// any other kind is taken for what a restore can't read.
-fn store_is_out_of_room(reason: &str) -> bool {
-    let reason = reason.to_ascii_lowercase();
-    ["no space", "disk is full", "disk i/o", "full"]
-        .iter()
-        .any(|word| reason.contains(word))
-}
-
 /// What a node asks the cluster's log when it boots (S-CLUSTER-02). It reads what the log holds of the platform
 /// issuer. If the log holds none, this is the cluster's very first start, so it records what the operator named, as
 /// one journaled move under one key however many nodes ask, and reads again. What it then reads is what stands: if
@@ -283,8 +393,8 @@ struct FirstStart {
     configured: Option<ConfiguredIssuer>,
     /// It has seen that the log holds no issuer, so its next ask records one.
     to_record: bool,
-    /// When its last ask went, while no reply has come to it.
-    out_since_ms: Option<u64>,
+    /// Its last ask has not ended, and every ask ends: a node's ask returns, and takes its own wait with it.
+    out: bool,
     /// No ask goes before this.
     ask_after_ms: u64,
 }
@@ -294,22 +404,22 @@ impl FirstStart {
         Self {
             configured: config.platform_issuer.clone(),
             to_record: false,
-            out_since_ms: None,
+            out: false,
             ask_after_ms: 0,
         }
     }
 
     fn next_ask(&mut self, now_ms: u64) -> Option<Vec<u8>> {
         let configured = self.configured.as_ref()?;
-        let out = self
-            .out_since_ms
-            .is_some_and(|since| now_ms < since.saturating_add(BOOT_ASK_LASTS.value().0));
-        if out || now_ms < self.ask_after_ms {
+        if self.out || now_ms < self.ask_after_ms {
             return None;
         }
         let (action, input) = if self.to_record {
             let input = vec![
-                (String::from(field::ISSUER), Value::Text(configured.issuer.clone())),
+                (
+                    String::from(field::ISSUER),
+                    Value::Text(configured.issuer.clone().into()),
+                ),
                 (String::from(field::KEYS), configured.keys.clone()),
             ];
             (PlatformAction::RecordPlatformIssuer, input)
@@ -320,18 +430,18 @@ impl FirstStart {
             key: key_named(FIRST_START),
             action,
             input,
-            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+            principal: Principal::verified(CallerKind::Platform, OpaqueId::parse(PLATFORM).ok()?, None),
             verified_under: None,
         };
         let body = ask.to_bytes().ok()?;
-        self.out_since_ms = Some(now_ms);
+        self.out = true;
         Some(body)
     }
 
     /// What came of an ask. A reply says for itself which ask it answers, so a late one still counts. A log that holds
     /// an issuer ends this, and that is when anything is said.
     fn heard(&mut self, reply: Option<&[u8]>, now_ms: u64) -> Option<StartReport> {
-        self.out_since_ms = None;
+        self.out = false;
         let told = reply.and_then(|reply| PlatformReply::from_bytes(reply).ok());
         match (told, self.configured.clone()) {
             (Some(PlatformReply::Found { fact, .. }), Some(configured)) => {
@@ -374,7 +484,10 @@ impl FirstStart {
 fn stored_issuer(fact: &BTreeMap<Name, Value>) -> Option<ConfiguredIssuer> {
     let field_of = |called: &str| fact.get(&Name::parse(called).ok()?).cloned();
     match (field_of(field::ISSUER)?, field_of(field::KEYS)?) {
-        (Value::Text(issuer), keys) => Some(ConfiguredIssuer { issuer, keys }),
+        (Value::Text(issuer), keys) => Some(ConfiguredIssuer {
+            issuer: String::from(issuer.as_str()),
+            keys,
+        }),
         _ => None,
     }
 }
@@ -382,9 +495,9 @@ fn stored_issuer(fact: &BTreeMap<Name, Value>) -> Option<ConfiguredIssuer> {
 /// A transaction on an actor with no files, for what a door asks a machine before anything claims it. It holds no row
 /// and takes none, and says whether the machine tried to leave one, which only a real holder can.
 #[derive(Debug)]
-pub(crate) struct NothingStored {
-    pub(crate) now_ms: u64,
-    pub(crate) wrote: bool,
+pub struct NothingStored {
+    pub now_ms: u64,
+    pub wrote: bool,
 }
 
 impl Txn for NothingStored {

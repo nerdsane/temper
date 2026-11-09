@@ -22,7 +22,7 @@ use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::{STAMP_NAMES, Stamp};
 use temper_ir::limits::{DepthLeft, RECURSION};
-use temper_ir::values::{Int, Name, Time, Value};
+use temper_ir::values::{Int, Name, Text, Time, Value};
 use temper_step::interpret::{Decided, Tables, transition};
 use temper_step::terms::{BOOL, INT, NameId, Node, Op, Quantifier, SortId, TermError, TermId, Terms};
 use temper_step::value_side::{Step, StepError, ValueSide};
@@ -833,14 +833,14 @@ impl ValueSide for OnTerms {
         self.apply("person_of", vec![*principal])
     }
 
-    fn format(&mut self, template: &str, values: Vec<TermId>) -> Step<TermId> {
-        let template = self.text(template)?;
+    fn format(&mut self, template: &Text, values: Vec<TermId>) -> Step<TermId> {
+        let template = self.text(template.as_str())?;
         let values = self.make_list(values)?;
         self.apply("format", vec![template, values])
     }
 
-    fn cron_next(&mut self, schedule: &str, zone: &str, after: &TermId) -> Step<TermId> {
-        let (schedule, zone) = (self.text(schedule)?, self.text(zone)?);
+    fn cron_next(&mut self, schedule: &Text, zone: &Text, after: &TermId) -> Step<TermId> {
+        let (schedule, zone) = (self.text(schedule.as_str())?, self.text(zone.as_str())?);
         self.apply("cron_next", vec![schedule, zone, *after])
     }
 
@@ -876,7 +876,7 @@ fn checked_transition(
     id: &TermId,
 ) -> Step<Decided<TermId>> {
     let app = table.app();
-    let moved = match transition(side, app, action, before, id)? {
+    let moved = match transition(side, app, action, before, id, &DepthLeft::whole(RECURSION))? {
         Decided::Applied(moved) => moved,
         Decided::Refused(refusal) => return Ok(Decided::Refused(refusal)),
     };

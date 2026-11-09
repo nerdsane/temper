@@ -60,6 +60,14 @@ scenario=timer_out_of_retries_ends_in_a_journaled_give_up seed=0 commit=6fce4e93
 scenario=actor_that_cannot_run_delays_only_its_own_timers seed=0 commit=6fce4e936fbb32c9c2a8adcc6490c97341977a2a assertion=transition 1499: h1 was due at 30000 ms beside an actor the machine can't run, and at 330000 ms had not fired
 scenario=a_delivery_fires_only_a_live_due_arming seed=0 commit=6fce4e936fbb32c9c2a8adcc6490c97341977a2a assertion=transition 170: the fire at 2 committed at Time(Int { negative: false, magnitude: [46, 224] }), before its arming's due time Time(Int { negative: false, magnitude: [117, 48] })
 
+## What no view saw, read from the log
+
+`lost_nodes_timers_fire_with_nothing_asking` said no other node fired a ticket when the node that had fired it crashed before any view read the fire, as seed 184 did at 29baab93 with the fire in the log. `timer_out_of_retries_ends_in_a_journaled_give_up` could say the same of a give-up. Each now reads the real log where a view did not see, from before anyone asked, and the first holds the fire to after the loss by `WIDEST_SKEW_MS`, on the committer's clock. They ran with a due timer's delivery doing nothing, so each failed on its own assertion. Seed 184 is named here so that every run tries it.
+
+scenario=lost_nodes_timers_fire_with_nothing_asking seed=1 commit=77ab99d25e62e82162eb7648fafdc5cbb08e8adc assertion=transition 6512: node 1 was lost holding l1, and in 2004314 ms with no request no other node fired it
+scenario=lost_nodes_timers_fire_with_nothing_asking seed=184 commit=77ab99d25e62e82162eb7648fafdc5cbb08e8adc assertion=transition 6558: node 1 was lost holding l1, and in 2023283 ms with no request no other node fired it
+scenario=timer_out_of_retries_ends_in_a_journaled_give_up seed=1 commit=77ab99d25e62e82162eb7648fafdc5cbb08e8adc assertion=transition 57980: 1 deliveries of doomed's timer failed, and in 15020405 ms its log held no give-up
+
 ## What wrong kernel code passed
 
 Wrong changes that passed every scenario, from `docs/DST-STRENGTH.md`. The commit named below took these out of code that exists: a guard's reading, every rule check, the stamp of a move with no effect, the order of a commit's follow-ons, the whole of a long log, the retries of a timer delivered early, the host's record of a give-up, a blob's size in a row, what the kernel gives an input, the type of a record a read names, the calendar's own refusal, and the door to a scope. Each scenario ran there and failed on its own assertion. The commit after these lines puts the code back byte for byte. So they show that each scenario can fail on what it is for, on the same simulator and machine it now passes on, and not a run before the code was first written. They ran on a build workspace through `ws-run`.
@@ -87,3 +95,43 @@ scenario=log_with_a_live_arming_has_its_timer seed=0 commit=485191b8242aec18c771
 scenario=timer_out_of_retries_ends_in_a_journaled_give_up seed=0 commit=485191b8242aec18c771ac05a6ef7a563e48af83 assertion=transition 58499: 3 deliveries of doomed's timer failed, and in 14944010 ms no view of its log held a give-up
 scenario=actor_that_cannot_run_delays_only_its_own_timers seed=0 commit=485191b8242aec18c771ac05a6ef7a563e48af83 assertion=transition 1499: h1 was due at 30000 ms beside an actor the machine can't run, and at 330000 ms had not fired
 scenario=a_delivery_fires_only_a_live_due_arming seed=0 commit=485191b8242aec18c771ac05a6ef7a563e48af83 assertion=transition 170: the fire at 2 committed at Time(Int { negative: false, magnitude: [46, 224] }), before its arming's due time Time(Int { negative: false, magnitude: [117, 48] })
+
+## Under the door
+
+These two add actions to the books' app, and now give those actions `books::everyone_moves`' permits, so they run under a real default deny and each asserts what it did. Editing a scenario needs a new red, so the commit named below took out what each tests, on a tree with no door and main merged in. Each failed on its own assertion. The commit after these lines puts the code back byte for byte.
+
+A delivery before its time puts its timer back with no retries left.
+
+scenario=an_early_delivery_keeps_the_timers_retries seed=0 commit=f31ef6bdf38cab301895718f9d97637412760852 assertion=transition 420: a timer delivered early was given up after 2 runs in all, with 8 retries owed
+
+A give-up's commit leaves the host's record of it behind.
+
+scenario=a_give_up_is_one_commit_of_its_arming seed=0 commit=f31ef6bdf38cab301895718f9d97637412760852 assertion=transition 2174: the actor's commits hold the give-ups, and the host still keeps ["gave-up/doom", "gave-up/doom_too"]
+
+`timers_fire_once_under_heavy_load` passed 12 seeds with a fire's checks, the give-up and the wake's way out, as `armings_end_under_every_fault` and the rest went red on. It now takes doomed tickets, a host's chosen deliveries and each ticket's real log, read with nothing asking first. It ran at the commit below with those three taken out as they were at 485191b8, and failed on its own assertion. The next commit puts them back exactly. `docs/DST-STRENGTH.md` says what each of the three does alone.
+
+scenario=timers_fire_once_under_heavy_load seed=0 commit=5b41d18d5d00fa482499ce728b798bc63b7e6c77 assertion=seed 0, transition 7715: load-7-2 on node 2 at epoch 4: the fire at 9 committed at Time(Int { negative: false, magnitude: [2, 94, 73] }), before its arming's due time Time(Int { negative: false, magnitude: [2, 151, 59] })
+
+The same again at the commit below, with the same three out, once its floor for nodes killed in recovery had moved under the worst three seeds in a row, since a seed of two hundred went below it. It failed on the same assertion on the same seed. The next commit puts them back exactly.
+
+scenario=timers_fire_once_under_heavy_load seed=0 commit=eb9ca8f483f17273b6d3a4af72153d5cf5714cab assertion=seed 0, transition 7715: load-7-2 on node 2 at epoch 4: the fire at 9 committed at Time(Int { negative: false, magnitude: [2, 94, 73] }), before its arming's due time Time(Int { negative: false, magnitude: [2, 151, 59] })
+
+## Under the door, on this main
+
+Main's merge changed `crates/temper-scenarios/src/heavy.rs`, so the lines at `f31ef6bd` stop counting. These ran as they stand at the commit below, where no machine has a door and a machine with none moves nothing, on seed 1, through `ws-run`.
+
+scenario=a_give_up_is_one_commit_of_its_arming seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 76: Open on doomed should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=an_early_delivery_keeps_the_timers_retries seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 76: Open on early should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+
+These two passed before their last red lines reached the first parent, so each took a line of comment and a new red. Here no host hands a machine its door, so no move commits, on seed 1, through `ws-run`.
+
+scenario=a_give_up_is_one_commit_of_its_arming seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on doomed should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+scenario=an_early_delivery_keeps_the_timers_retries seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on early should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+
+`a_409_on_a_timers_entry_loses_no_timer` ran at the commit below, where a 409 on a timer's entry read as a conflict, which says an earlier send reached the bucket, so the armed timer's reply went out with no entry stored:
+
+scenario=a_409_on_a_timers_entry_loses_no_timer seed=0 commit=070b38d26714a8ad1cb83f17091055331f05b71e assertion=transition 84: t00000000000000000000000000000001-a00000000000000000000000000000001-c1 has a restorable timer at 30000 and no stored entry covers it
+
+On Sesh's ruling a look of `timers_fire_once_under_heavy_load` runs at most 5 seeds, every floor as it stands (finding 43), so its file changed. It ran at the commit below with a fire's checks, the give-up and the wake's way out, as at 5b41d18d, and failed on its own assertion. The next commit puts them back exactly.
+
+scenario=timers_fire_once_under_heavy_load seed=0 commit=ee22039913553289fea10b4619157d805c7c485c assertion=seed 0, transition 17150: load-0-2 on node 1 at epoch 7: the fire at 9 committed at Time(Int { negative: false, magnitude: [8, 27, 199] }), before its arming's due time Time(Int { negative: false, magnitude: [8, 77, 77] })

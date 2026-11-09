@@ -12,7 +12,7 @@ use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePat
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
-    Verifier,
+    Verifier, VerifierKind,
 };
 use temper_ir::kinds::expr::{BinaryOp, BindOp, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
@@ -27,6 +27,7 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, Sentence};
 use temper_ir::limits::{Bytes, Count, DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
+use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_quint_parser::{
     BinaryOperator, Expr, ExprKind, OperatorDefinition, QualifiedName, Qualifier, Span, Type, TypeKind,
@@ -64,9 +65,9 @@ pub struct SpecRead {
     pub templates: Vec<TemplateUse>,
 }
 
-/// The names the forms of a record module take, each read by the form it is.
+/// The names the forms of a record module take, each read by the form it is, and read in no other module.
 pub const RECORD_FORMS: [&str; 6] = ["record", "moves", "marks", "initial", "timers", "wire_names"];
-/// The names the forms of an app module take.
+/// The names the forms of an app module take, read in no other module.
 pub const APP_FORMS: [&str; 12] = [
     "parents",
     "imports",
@@ -81,6 +82,8 @@ pub const APP_FORMS: [&str; 12] = [
     "limits",
     "templates",
 ];
+/// The one form both kinds of module read: an app module's declared types and rules have wire names too.
+const WIRE_NAMES: &str = "wire_names";
 
 /// Reads a whole spec's declarations.
 pub fn lower_spec(program: &Program<'_>) -> Result<SpecRead, Refusal> {
@@ -89,6 +92,7 @@ pub fn lower_spec(program: &Program<'_>) -> Result<SpecRead, Refusal> {
         moves: BTreeMap::new(),
         quint_moves: BTreeMap::new(),
         imported_moves: BTreeMap::new(),
+        armed: Vec::new(),
     };
     reading.index_records()?;
     reading.read()
@@ -102,6 +106,8 @@ struct Reading<'p, 'a> {
     quint_moves: BTreeMap<&'a str, Name>,
     /// Each published action's constructor, and its wire name.
     imported_moves: BTreeMap<String, Name>,
+    /// Each timer a follow-on arms, with the move it names, where it does.
+    armed: Vec<(Name, Name, usize, Span)>,
 }
 
 /// A call on a child's table: which operator, on what table, at what key, with what row.
@@ -270,6 +276,15 @@ impl<'p, 'a> Reading<'p, 'a> {
             let mut table = String::from(module.name);
             table.push_str("_rows");
             self.lowering.tables.insert(table, record.clone());
+            if let Some(TypeDeclared::Alias { aliased, .. }) = module.types.get("Row").copied()
+                && let TypeKind::Record(row) = &aliased.kind
+            {
+                let mut fields = Vec::new();
+                for field in &row.fields {
+                    fields.push(self.lowering.wire(index, field.label.text, field.label.span)?);
+                }
+                self.lowering.row_fields.insert(record.clone(), fields);
+            }
             self.lowering.records.insert(index, record);
             let Some(moves) = moves_of(module) else {
                 return self.not_literal(index, module.module.span, "moves");
@@ -312,6 +327,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             actions.extend(self.read_actions(index)?);
             timers.extend(self.read_timers(index)?);
         }
+        self.refuse_arming_as_another_move(&timers)?;
         let authored: Vec<usize> = self
             .program()
             .modules
@@ -335,6 +351,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let parents = self.read_parents(last)?;
         for index in authored {
             self.refuse_unused(index)?;
+            self.refuse_unread_wires(index)?;
         }
         Ok(SpecRead {
             app: App {
@@ -355,7 +372,24 @@ impl<'p, 'a> Reading<'p, 'a> {
         })
     }
 
-    /// What nothing read has no meaning anything enforces, so it is refused (S-IR-02).
+    /// A timer fires the move it declares, so an arming that names another says what never happens. One that names no
+    /// timer is the loader's to refuse, by the name it holds.
+    fn refuse_arming_as_another_move(&self, timers: &[Timer]) -> Result<(), Refusal> {
+        for (timer, action, module, span) in &self.armed {
+            if timers
+                .iter()
+                .any(|declared| declared.name == *timer && declared.fires != *action)
+            {
+                return self
+                    .lowering
+                    .refuse_named(*module, *span, Reason::MoveValueNotLiteral, action.as_str());
+            }
+        }
+        Ok(())
+    }
+
+    /// What nothing read has no meaning anything enforces, so it is refused (S-IR-02). A form counts as read only
+    /// in the kind of module that reads it: a `statements` in a record module is a policy nothing holds.
     fn refuse_unused(&mut self, index: usize) -> Result<(), Refusal> {
         let Some(module) = self.program().module(index) else {
             return Ok(());
@@ -370,7 +404,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             )) = &declaration.kind
             {
                 let name = definition.name.last().text;
-                let is_form = RECORD_FORMS.contains(&name) || APP_FORMS.contains(&name);
+                let forms: &[&str] = if self.lowering.records.contains_key(&index) {
+                    &RECORD_FORMS
+                } else {
+                    &APP_FORMS
+                };
+                let is_form = forms.contains(&name) || name == WIRE_NAMES;
                 if !is_form
                     && !matches!(definition.qualifier, Qualifier::Val)
                     && !self.lowering.used.contains(&(index, name))
@@ -381,6 +420,28 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// A wire name for a Quint name nothing in this module declared names nothing, so it too is refused.
+    fn refuse_unread_wires(&self, index: usize) -> Result<(), Refusal> {
+        let Some(table) = self
+            .program()
+            .module(index)
+            .and_then(|module| value_of(module, WIRE_NAMES))
+        else {
+            return Ok(());
+        };
+        let read = self.lowering.wires_read.take();
+        for item in list_items(table).unwrap_or_default() {
+            let quint = self.literal_text(index, item, "quint")?;
+            if !read.contains(&(index, quint.to_string())) {
+                return self
+                    .lowering
+                    .refuse_named(index, item.span, Reason::UnusedDeclaration, quint);
+            }
+        }
+        self.lowering.wires_read.set(read);
         Ok(())
     }
 
@@ -421,7 +482,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     let name = self.lowering.wire(module, field.label.text, field.label.span)?;
                     fields.insert(name, self.ir_type(module, &field.field_type, held, below.child())?);
                 }
-                IrType::Record(fields)
+                IrType::Record(fields.into())
             }
             TypeKind::Application { constructor, arguments } => {
                 let mut given = Vec::new();
@@ -542,7 +603,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         payload,
                     );
                 }
-                Ok(IrType::Sum(made))
+                Ok(IrType::Sum(made.into()))
             }
         }
     }
@@ -587,7 +648,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             name,
             fields,
             status: self.lowering.wire(index, status, span)?,
-            status_sentences: BTreeMap::new(),
+            status_sentences: BTreeMap::new().into(),
             superstates: Vec::new(),
             alternate_ids: Vec::new(),
             parent: None,
@@ -640,7 +701,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let int_of = |value: i128| Int::from_i128(value);
         Ok(match (&expr.kind, ty) {
             (ExprKind::Boolean(value), IrType::Bool) => Value::Bool(*value),
-            (ExprKind::Text(text), IrType::Text) => Value::Text(text.text.to_string()),
+            (ExprKind::Text(text), IrType::Text) => Value::Text(text.text.to_string().into()),
             (ExprKind::Integer(_) | ExprKind::Negate(_), IrType::Int) => {
                 Value::Int(int_of(self.literal_int(module, expr)?))
             }
@@ -660,12 +721,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                 for each in arguments {
                     made.insert(self.literal_value(module, each, item, below.child())?);
                 }
-                Value::Set(made)
+                Value::Set(made.into())
             }
             (ExprKind::Call { operator, arguments }, IrType::Map(..))
                 if operator.last().text == "Map" && arguments.is_empty() =>
             {
-                Value::Map(BTreeMap::new())
+                Value::Map(BTreeMap::new().into())
             }
             (ExprKind::Record { spread: None, fields }, IrType::Record(declared)) => {
                 let mut made = BTreeMap::new();
@@ -679,7 +740,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         self.literal_value(module, &field.value, field_type, below.child())?,
                     );
                 }
-                Value::Record(made)
+                Value::Record(made.into())
             }
             (_, IrType::Sum(variants)) => {
                 let Some((label, payload)) = constructor_of(expr) else {
@@ -760,12 +821,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                 self.marked_field(index, record, field, span)?;
             }
             "FieldSays" => {
-                let says = Sentence(self.literal_text(index, payload, "says")?.to_string());
+                let says = Sentence((self.literal_text(index, payload, "says")?.to_string()).into());
                 let field = self.literal_text(index, payload, "field")?;
                 self.marked_field(index, record, field, span)?.sentence = Some(says);
             }
             "StatusSays" => {
-                let says = Sentence(self.literal_text(index, payload, "says")?.to_string());
+                let says = Sentence((self.literal_text(index, payload, "says")?.to_string()).into());
                 let status = self.field_wire(index, payload, "status")?;
                 record.status_sentences.insert(status, says);
             }
@@ -865,10 +926,45 @@ impl<'p, 'a> Reading<'p, 'a> {
             return self.not_literal(index, module.module.span, "moves");
         };
         let mut actions = Vec::new();
-        for one in moves {
-            actions.push(self.read_action(index, module, &record, &one)?);
+        for one in &moves {
+            actions.push(self.read_action(index, module, &record, one)?);
         }
+        self.refuse_marks_of_no_move(index, module, &actions)?;
         Ok(actions)
+    }
+
+    /// A mark about a move reads as nothing if it names no move of this module, or no key of that move's input.
+    /// `read_action` takes each mark by the names it holds, so nothing else would see one that names neither.
+    fn refuse_marks_of_no_move(&self, index: usize, module: &Indexed<'a>, actions: &[Action]) -> Result<(), Refusal> {
+        for mark in value_of(module, "marks").and_then(list_items).unwrap_or_default() {
+            let Some((form, Some(payload))) = constructor_of(mark) else {
+                continue;
+            };
+            let named = match form {
+                "Published" => text_of(payload),
+                "MoveSays" | "KeyFromPrincipal" | "KeyActingFor" | "KeyCommitTime" | "KeyStoredBytes"
+                | "KeyFromSpec" => field_of(payload, "move").and_then(text_of),
+                _ => continue,
+            };
+            let Some(named) = named else {
+                return self.not_literal(index, mark.span, form);
+            };
+            let wire = self.lowering.wire(index, named, mark.span)?;
+            let Some(action) = actions.iter().find(|action| action.name == wire) else {
+                return self
+                    .lowering
+                    .refuse_named(index, mark.span, Reason::MissingDeclaration, named);
+            };
+            if let Some(key) = field_of(payload, "key").and_then(text_of) {
+                let wire = self.lowering.wire(index, key, mark.span)?;
+                if !action.input.keys.iter().any(|declared| declared.name == wire) {
+                    return self
+                        .lowering
+                        .refuse_named(index, mark.span, Reason::MissingDeclaration, key);
+                }
+            }
+        }
+        Ok(())
     }
 
     fn part_of_move(
@@ -997,7 +1093,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                     Some(("MoveSays", Some(payload)))
                         if field_of(payload, "move").and_then(text_of) == Some(one.name) =>
                     {
-                        sentence = Some(Sentence(self.literal_text(index, payload, "says")?.to_string()));
+                        sentence = Some(Sentence(
+                            (self.literal_text(index, payload, "says")?.to_string()).into(),
+                        ));
                     }
                     Some(_) | None => {}
                 }
@@ -1039,7 +1137,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let IrType::Record(fields) = lowered else {
             return Ok(InputSchema { keys });
         };
-        for (name, key_type) in fields {
+        for (name, key_type) in by_name(fields) {
             let source = self.source_of_key(index, module, one.name, name.as_str())?;
             keys.push(InputKey {
                 name,
@@ -1080,8 +1178,13 @@ impl<'p, 'a> Reading<'p, 'a> {
             let Some((form, Some(payload))) = constructor_of(mark) else {
                 continue;
             };
+            // A mark names a key by its Quint name, as it does a field, and `key` is its wire name.
             let is_this_key = field_of(payload, "move").and_then(text_of) == Some(move_name)
-                && field_of(payload, "key").and_then(text_of) == Some(key);
+                && field_of(payload, "key").and_then(text_of).is_some_and(|marked| {
+                    self.lowering
+                        .wire(index, marked, mark.span)
+                        .is_ok_and(|wire| wire.as_str() == key)
+                });
             if !is_this_key {
                 continue;
             }
@@ -1105,7 +1208,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         };
         match (form, &inner.kind) {
             ("SpecInt", _) => Ok(Value::Int(Int::from_i128(self.literal_int(index, inner)?))),
-            ("SpecText", ExprKind::Text(text)) => Ok(Value::Text(text.text.to_string())),
+            ("SpecText", ExprKind::Text(text)) => Ok(Value::Text(text.text.to_string().into())),
             ("SpecBool", ExprKind::Boolean(value)) => Ok(Value::Bool(*value)),
             _ => self.not_literal(index, held.span, form),
         }
@@ -1175,7 +1278,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             let condition = self.lowering.lower_value(module, condition, env, below.child())?;
             out.push(Require {
                 condition: condition.expr,
-                sentence: Sentence(sentence.to_string()),
+                sentence: Sentence(sentence.to_string().into()),
             });
             return Ok(());
         }
@@ -1571,7 +1674,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 FollowOn::Intent {
                     action,
                     on: Target::This,
-                    input,
+                    input: input.into(),
                 }
             }
             "IntentOnChild" => {
@@ -1589,7 +1692,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 FollowOn::Intent {
                     action,
                     on: Target::Child { record, id: id.expr },
-                    input,
+                    input: input.into(),
                 }
             }
             "SendToRecord" => {
@@ -1600,7 +1703,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 FollowOn::Message {
                     action,
                     to: to.expr,
-                    input,
+                    input: input.into(),
                     paths,
                 }
             }
@@ -1617,19 +1720,23 @@ impl<'p, 'a> Reading<'p, 'a> {
                     alias,
                     action,
                     foreign_id,
-                    input,
+                    input: input.into(),
                     paths,
                 })
             }
             "ArmTimer" => {
                 let timer = self.literal_name(module, payload, "timer")?;
-                let (_, input, _) = self.read_move_value(
+                let (action, input, _) = self.read_move_value(
                     module,
                     self.literal_field(module, payload, "input")?,
                     env,
                     below.child(),
                 )?;
-                FollowOn::ArmTimer { timer, input }
+                self.armed.push((timer.clone(), action, module, expr.span));
+                FollowOn::ArmTimer {
+                    timer,
+                    input: input.into(),
+                }
             }
             "CancelTimer" => {
                 let Some(timer) = text_of(payload) else {
@@ -1649,9 +1756,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                 input: value_of_field(self, "input")?.expr,
                 paths: self.read_paths(module, self.literal_field(module, payload, "paths")?)?,
             },
-            "GiveGrant" | "TakeGrant" => {
-                FollowOn::Grant(self.read_grant(module, form == "GiveGrant", payload, env, below.child())?)
-            }
+            "GiveGrant" | "TakeGrant" => FollowOn::Grant(Box::new(self.read_grant(
+                module,
+                form == "GiveGrant",
+                payload,
+                env,
+                below.child(),
+            )?)),
             _ => {
                 return self
                     .lowering
@@ -1889,7 +2000,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .map_err(|reached| self.lowering.limit_at(index, span, reached))?;
         let sentence_of = |reading: &Self, expr: &'a Expr<'a>| -> Result<Sentence, Refusal> {
             match text_of(expr) {
-                Some(text) => Ok(Sentence(text.to_string())),
+                Some(text) => Ok(Sentence(text.to_string().into())),
                 None => reading.lowering.refuse(index, expr.span, Reason::SentenceNotLiteral),
             }
         };
@@ -2103,7 +2214,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.lowering.used.insert((index, definition.name.last().text));
         Ok(Rule {
             name,
-            sentence: Sentence(sentence.to_string()),
+            sentence: Sentence(sentence.to_string().into()),
             form: RuleForm::Step {
                 record,
                 holds: every_record,
@@ -2151,8 +2262,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                     TimerWhen::Wait { after }
                 }
                 ("CronAt", Some(cron)) => TimerWhen::Cron {
-                    schedule: self.literal_text(index, cron, "schedule")?.to_string(),
-                    zone: self.literal_text(index, cron, "zone")?.to_string(),
+                    schedule: (self.literal_text(index, cron, "schedule")?.to_string()).into(),
+                    zone: (self.literal_text(index, cron, "zone")?.to_string()).into(),
                 },
                 _ => return self.not_literal(index, when.span, form),
             };
@@ -2250,7 +2361,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         .lowering
                         .refuse_named(index, input.span, Reason::TypeNotInTheIr, shape);
                 };
-                let keys = fields
+                let keys = by_name(fields)
                     .into_iter()
                     .map(|(name, ty)| PublishedKey {
                         personal: personal.contains(&name),
@@ -2260,9 +2371,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .collect();
                 inputs.push(PublishedInput { action, keys });
             }
+            let app = self.literal_text(index, item, "app")?;
+            let Ok(app_id) = OpaqueId::parse(app) else {
+                return self.lowering.refuse_named(index, item.span, Reason::NotAName, app);
+            };
             made.push(Import {
                 alias: self.literal_name(index, item, "alias")?,
-                app_id: OpaqueId::new(self.literal_text(index, item, "app")?.to_string()),
+                app_id,
                 contract: PinnedContract { inputs },
             });
         }
@@ -2295,9 +2410,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             made.push(match form {
                 "RouteDoor" => Door::Route(Route {
                     name: self.literal_name(index, payload, "name")?,
-                    path: self.literal_text(index, payload, "path")?.to_string(),
+                    path: (self.literal_text(index, payload, "path")?.to_string()).into(),
                     verifier: Verifier {
-                        name: self.literal_name(index, payload, "verifier")?,
+                        kind: self.read_verifier_kind(index, payload)?,
                         key: self.literal_name(index, payload, "key")?,
                     },
                     action: self.move_named(index, self.literal_text(index, payload, "move")?, payload.span)?,
@@ -2311,6 +2426,19 @@ impl<'p, 'a> Reading<'p, 'a> {
             });
         }
         Ok(made)
+    }
+
+    /// The verifier a route says, which is one the kernel ships.
+    fn read_verifier_kind(&self, index: usize, payload: &'a Expr<'a>) -> Result<VerifierKind, Refusal> {
+        let word = self.literal_text(index, payload, "verifier")?;
+        match VerifierKind::SHIPPED.into_iter().find(|kind| kind.word() == word) {
+            Some(kind) => Ok(kind),
+            None => {
+                let said = self.literal_field(index, payload, "verifier")?;
+                self.lowering
+                    .refuse_named(index, said.span, Reason::VerifierNotShipped, word)
+            }
+        }
     }
 
     /// Which of this record type's fields keep a text form, each a mark among the app's doors.
@@ -2377,13 +2505,30 @@ impl<'p, 'a> Reading<'p, 'a> {
         let place = self.literal_field(index, payload, "place")?;
         match constructor_of(place) {
             Some(("InHeader", Some(inner))) => match text_of(inner) {
-                Some(text) => Ok(KeyPlace::Header(text.to_string())),
+                Some(text) => Ok(KeyPlace::Header(text.to_string().into())),
                 None => self.not_literal(index, inner.span, "place"),
             },
             Some(("InQuery", Some(inner))) => match text_of(inner) {
-                Some(text) => Ok(KeyPlace::QueryParameter(text.to_string())),
+                Some(text) => Ok(KeyPlace::QueryParameter(text.to_string().into())),
                 None => self.not_literal(index, inner.span, "place"),
             },
+            Some(("HeaderOf", Some(inner))) => Ok(KeyPlace::HeaderOf {
+                destination: self.literal_name(index, inner, "destination")?,
+                header: self.literal_text(index, inner, "header")?.to_string().into(),
+                prefix: self.literal_text(index, inner, "prefix")?.to_string().into(),
+            }),
+            Some(("BasicPasswordOf", Some(inner))) => Ok(KeyPlace::BasicPasswordOf {
+                destination: self.literal_name(index, inner, "destination")?,
+                user: self.literal_text(index, inner, "user")?.to_string().into(),
+            }),
+            Some(("JsonFieldOf", Some(inner))) => Ok(KeyPlace::JsonFieldOf {
+                destination: self.literal_name(index, inner, "destination")?,
+                field: self.literal_text(index, inner, "field")?.to_string().into(),
+            }),
+            Some(("FormFieldOf", Some(inner))) => Ok(KeyPlace::FormFieldOf {
+                destination: self.literal_name(index, inner, "destination")?,
+                field: self.literal_text(index, inner, "field")?.to_string().into(),
+            }),
             _ => self.not_literal(index, place.span, "place"),
         }
     }
@@ -2395,7 +2540,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         };
         let status_query = match self.literal_option(index, payload, "status_query")? {
             Some(inner) => match text_of(inner) {
-                Some(path) => Some(StatusQuery { path: path.to_string() }),
+                Some(path) => Some(StatusQuery {
+                    path: path.to_string().into(),
+                }),
                 None => return self.not_literal(index, inner.span, "status_query"),
             },
             None => None,
@@ -2441,9 +2588,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                 };
                 Ok(Reach::Endpoint(Endpoint {
                     scheme,
-                    host: self.literal_text(index, payload, "host")?.to_string(),
+                    host: (self.literal_text(index, payload, "host")?.to_string()).into(),
                     port,
-                    path_prefix: self.literal_text(index, payload, "path_prefix")?.to_string(),
+                    path_prefix: (self.literal_text(index, payload, "path_prefix")?.to_string()).into(),
                     streamed,
                 }))
             }
@@ -2615,7 +2762,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             made.push(Converter {
                 record,
                 from_version: self.literal_hash(index, item, "from_version")?,
-                fields: lowered,
+                fields: lowered.into(),
             });
         }
         Ok(made)
@@ -2886,4 +3033,12 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         Ok(made)
     }
+}
+
+/// A record type's fields in the order of their names, where a list holds them: a sorted map keeps the order of
+/// their forms, which is no order a spec says anything about.
+fn by_name(fields: SortedMap<Name, IrType>) -> Vec<(Name, IrType)> {
+    let mut entries = fields.into_entries();
+    entries.sort_by(|one, two| one.0.cmp(&two.0));
+    entries
 }

@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# The serving program itself, as a real process on a real bucket and real disk (C-15), by tools/first-run/run.sh: only
+# what a verdict lets it load is served, and an app with no verdict gets nothing. Moves commit and read back through the
+# policy door, what the door or the caller's tenant refuses is refused, a record outlives kill -9, and a node whose bucket
+# has gone ends its own process. A role an owner gives by its route decides a move, in that life and the next, and goes
+# when it is taken (S-POLICY-03, S-POLICY-04).
+# The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
+# to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["C-15"]
+# route = "structure"
+set -uo pipefail
+image=docker.io/chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+for tool in docker curl openssl python3 rustup; do
+    command -v "$tool" >/dev/null || { echo "serve-runs: $tool is not here, so this can't run"; exit 2; }
+done
+docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null ||
+    { echo "serve-runs: the bucket's image can't be had, so this can't run"; exit 2; }
+work="$(mktemp -d)" || exit 2
+bucket=temper-serve-check-$$
+trap 'docker rm -f "$bucket" >/dev/null 2>&1; rm -rf "$work"' EXIT
+cargo build -q --locked -p temper-serve -p temper-admission || exit 2
+
+broken=0
+wrong() { echo "serve-runs: $1"; broken=1; }
+serve=${CARGO_TARGET_DIR:-target}/debug/temper-serve
+[ "$("$serve" --no-such-flag 2>&1)" = "serve: will not serve: usage: no such flag" ] || wrong "a flag it does not take was not refused"
+
+# A key for this run alone, in a file curl reads, so no command line shows it.
+mkdir -p "$work/data" "$work/secrets"
+(umask 077
+    { openssl rand -hex 12; openssl rand -hex 24; } >"$work/secrets/keys"
+    { read -r access; read -r secret; } <"$work/secrets/keys"
+    printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
+        "$access" "$secret" >"$work/secrets/s3.json"
+    printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf")
+port=$((20000 + RANDOM % 20000))
+docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
+    -v "$work/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
+    -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null || { echo "serve-runs: the bucket did not start"; exit 2; }
+endpoint=http://127.0.0.1:$port
+# Up when it takes a write to the bucket, which its volumes are last to be ready for.
+s3() { curl -s --config "$work/secrets/curl.conf" -o /dev/null -w '%{http_code}' "$@"; }
+echo ready >"$work/ready"
+for _ in $(seq 1 60); do
+    s3 -X PUT "$endpoint/run" >/dev/null
+    [ "$(s3 -T "$work/ready" "$endpoint/run/ready")" = 200 ] && break
+    sleep 1
+done
+[ "$(s3 -X DELETE "$endpoint/run/ready")" = 204 ] || { echo "serve-runs: the bucket did not come up"; exit 2; }
+
+FIRST_RUN_PORT=$((40000 + RANDOM % 20000)) tools/first-run/run.sh "$work/run" "$endpoint" run "$work/secrets/keys" \
+    "docker stop -t 1 $bucket" >"$work/printed" 2>&1
+log=$work/run/out/node.log
+
+# Tenant, issuer, tenant, issuer, two apps; a move with no bundle, a bundle, a move, a read and its $metadata; an agent's move and read,
+# another tenant's person, the platform and no credential; a read; a note, a person with no grant refused a move only a
+# role permits, an owner refused making an owner of someone with no identity record, an owner giving that role and the
+# person's move; after kill -9 a read, a move and a read; two notes, the
+# same person's move under the same grant, the owner taking it, and the person's move refused; and the app with no
+# verdict: its bundle, and a move.
+want="200 200 200 200 200 200 422 200 200 200 200 403 403 404 403 401 200 200 403 422 200 200 200 200 200 200 200 200 200 403 503 422 "
+said="$(sed -n 's/^\([0-9][0-9][0-9]\) .*/\1/p' "$work/printed" | tr '\n' ' ')"
+[ "$said" = "$want" ] || wrong "the answers came to $said, and should be $want"
+[ "$(grep -c '"says":"written over real http"' "$work/printed")" = 3 ] || wrong "a record did not read back, before and after kill -9"
+grep -q '"says":"amended by a later life"' "$work/printed" || wrong "a later life's move did not read back"
+grep -A1 'metadata  # as ann' "$work/printed" | grep -q '"Note"\|Name="Note"' || wrong "an app's description does not name its record"
+grep -q '^admission: admitted ' "$work/printed" || wrong "admission did not admit a bundle with no rules"
+grep -q 'said Refused { reason: PolicyRefused }' "$log" || wrong "the agent's move was not the policy door's to refuse"
+[ "$(grep -c 'no verdict lets this node load' "$log")" = 2 ] || wrong "a node loaded an app with no verdict"
+grep -q 'code":"admission_unknown"' "$work/printed" || wrong "an app with no verdict was not told so"
+grep -q '^node: stopped: ' "$log" || wrong "a node whose bucket has gone did not say it stopped"
+grep -q 'the node ended by itself, exit 1' "$work/printed" || wrong "a node whose bucket has gone did not end its process"
+
+if [ "$broken" = 0 ]; then
+    echo "serve-runs: ok"
+else
+    cut -c1-200 "$work/printed" | tail -n 30
+fi
+exit "$broken"

@@ -1,5 +1,4 @@
 //! The shipping app these scenarios run, and the real machine serving it, as a host makes one.
-use std::collections::BTreeMap;
 use std::slice;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -114,11 +113,7 @@ fn binary(op: BinaryOp, one: Expr, two: Expr) -> Expr {
 fn spawn_label(part: &str) -> Effect {
     Effect::Spawn {
         record: name_of("Label"),
-        id: binary(
-            BinaryOp::ChildId,
-            Expr::This,
-            Expr::Literal(Value::Text(part.to_owned())),
-        ),
+        id: binary(BinaryOp::ChildId, Expr::This, Expr::Literal(Value::Text(part.into()))),
         fields: [(name_of("status"), status("Fresh"))].into(),
     }
 }
@@ -154,7 +149,7 @@ fn guarded(action: Action, condition: Expr, sentence: &str) -> Action {
     Action {
         guard: vec![Require {
             condition,
-            sentence: Sentence(sentence.to_owned()),
+            sentence: Sentence(sentence.into()),
         }],
         ..action
     }
@@ -266,7 +261,7 @@ pub fn shipping_app(second: bool) -> App {
         field("total", Type::Int, Some(int_value(TOTAL))),
         field("ratio", Type::Int, Some(int_value(0))),
         field("mark", Type::Int, Some(int_value(0))),
-        field("note", Type::Text, Some(Value::Text(String::new()))),
+        field("note", Type::Text, Some(Value::Text("".into()))),
         field(
             "pause",
             Type::Milliseconds,
@@ -294,7 +289,7 @@ pub fn shipping_app(second: bool) -> App {
         ]);
         rules.push(Rule {
             name: name_of("nothing_ships"),
-            sentence: Sentence("no order is shipped".to_owned()),
+            sentence: Sentence("no order is shipped".into()),
             form: RuleForm::SingleRecord {
                 record: name_of("Order"),
                 holds: binary(BinaryOp::NotEqual, own("status"), status("Shipped")),
@@ -353,7 +348,7 @@ pub fn shipping_app(second: bool) -> App {
                     id: binary(
                         BinaryOp::ChildId,
                         Expr::This,
-                        Expr::Literal(Value::Text("scaled".to_owned())),
+                        Expr::Literal(Value::Text("scaled".into())),
                     ),
                     fields: [
                         (name_of("status"), status("Fresh")),
@@ -382,7 +377,7 @@ pub fn shipping_app(second: bool) -> App {
                 name: name_of("Order"),
                 fields: order_fields,
                 status: name_of("status"),
-                status_sentences: BTreeMap::new(),
+                status_sentences: Default::default(),
                 superstates: vec![],
                 alternate_ids: vec![],
                 parent: None,
@@ -391,7 +386,7 @@ pub fn shipping_app(second: bool) -> App {
                 name: name_of("Label"),
                 fields: vec![status_of(&["Fresh"]), field("scale", Type::Int, Some(int_value(0)))],
                 status: name_of("status"),
-                status_sentences: BTreeMap::new(),
+                status_sentences: Default::default(),
                 superstates: vec![],
                 alternate_ids: vec![],
                 parent: Some(name_of("Order")),

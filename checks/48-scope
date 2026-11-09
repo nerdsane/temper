@@ -125,6 +125,8 @@ use reading::{Result, constant_items, finish, scan, string_literals, workspace};
 const IR_FILE: &str = "crates/temper-ir/src/scope.rs";
 const KERNEL_FILE: &str = "crates/temper-kernel/src/scope.rs";
 const HOST_FILE: &str = "crates/temper-host/src/scope.rs";
+/// The serving program, which names each app it serves from its operator's command line, once, for its node's bundles.
+const SERVE_FILE: &str = "crates/temper-serve/src/main.rs";
 const HOST_LIB: &str = "crates/temper-host/src/lib.rs";
 const KEYS_FILE: &str = "crates/temper-kernel/src/keys.rs";
 
@@ -1124,6 +1126,9 @@ fn real_path(source: &Source) -> Vec<String> {
             ));
         }
     }
+    if of_txn().count() != TXN_FNS.len() {
+        broken.push(format!("{TXN} has {} fns of its own, and {TXN_FNS:?} are the only ones", of_txn().count()));
+    }
     let of_seam: Vec<&Function> = functions.iter().filter(|function| function.header == SEAM_HEADER).collect();
     if of_seam.is_empty() {
         broken.push(format!("`impl {SEAM_HEADER}` is not here, so the seam can't be read"));
@@ -1332,6 +1337,7 @@ fn door_uses(source: &Source) -> Vec<String> {
         let fine = match source.file.as_str() {
             KERNEL_FILE => word(tokens, at.wrapping_sub(1)) == "fn",
             HOST_FILE => is_private_import(tokens, at) || is_runtime_call(tokens, at),
+            SERVE_FILE => is_private_import(tokens, at) || word(tokens, at + 1) == "(",
             _ => false,
         };
         if !fine {

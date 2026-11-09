@@ -332,12 +332,6 @@ impl<M: MakesMachine> Sim<M> {
                 .get(frame)
                 .is_some_and(|f| line.apart(f.from.node, f.to.node)),
             Step::NetAnswer(stream) => net.answers.get(stream).is_some_and(|a| line.apart(a.by, a.to.node)),
-            Step::DeliverWake { node, actor, entry } => {
-                // Two scans on two sides of a cut can each hold a wake of one entry, and each goes back to its own.
-                let wakes = self.wakes.iter().filter(|(_, of, named)| of == actor && named == entry);
-                let mut origins = wakes.filter_map(|(origin, ..)| *origin).peekable();
-                origins.peek().is_some() && origins.all(|from| line.apart(from, *node))
-            }
             Step::NetBreak(from, to) => {
                 let ran_out = net.stall_ended((*from, *to), self.cluster.mono_ms(*from));
                 if line.apart(*from, *to) && !ran_out {
@@ -390,10 +384,9 @@ impl<M: MakesMachine> Sim<M> {
                 held.push((engine.node().process(), new));
             }
         }
-        for (origin, actor, entry) in &self.wakes {
-            let nodes = &self.options.nodes;
-            if origin.is_some_and(|from| nodes.iter().any(|node| line.apart(from, *node))) {
-                line.wakes.insert((actor.clone(), entry.clone()));
+        for &from in &self.options.nodes {
+            if self.options.nodes.iter().any(|node| line.apart(from, *node)) {
+                line.wakes.extend(self.cluster.wakes_out_of(from));
             }
         }
         let mut harmed = vec![];

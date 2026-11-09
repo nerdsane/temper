@@ -9,7 +9,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::Sentence;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, Require, Sources, Target};
 use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
+use temper_ir::kinds::policy::{ActionRef, Decision, Policy, ReadFields, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
@@ -19,7 +19,8 @@ use temper_kernel::commit::{CommitRecord, MachineFrom, MoveRequest, MoveTable, S
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{ReadOutcome, ReadRequest, WriteOutcome};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, field};
-use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartStatus};
+use temper_kernel::scope::{RunningScope, mint_running};
+use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, ReadAnswer, StartFailure, StartStatus};
 use temper_kernel::{MakesMachine, Row};
 use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World};
 use temper_step::{Planned, TransitionTable};
@@ -54,7 +55,7 @@ pub fn actor_of(tenant: u128, app: u128, actor: &str) -> String {
     format!("{}{actor}", app_prefix(tenant, app))
 }
 
-fn field_of(called: &str, ty: Type) -> Field {
+pub fn field_of(called: &str, ty: Type) -> Field {
     Field {
         name: name(called),
         ty,
@@ -100,12 +101,12 @@ pub fn app() -> App {
     let any = || Sources::Statuses(ANY.iter().map(|one| name(one)).collect());
     let arm_expiry = FollowOn::ArmTimer {
         timer: name("expiry"),
-        input: BTreeMap::new(),
+        input: Default::default(),
     };
     let mut picky = action("Picky", Sources::Absent, to_status("Open"), vec![]);
     picky.guard = vec![Require {
         condition: Expr::Literal(Value::Bool(false)),
-        sentence: Sentence("this first move never goes through".to_owned()),
+        sentence: Sentence("this first move never goes through".into()),
     }];
     let actions = vec![
         action("Open", Sources::Absent, to_status("Open"), vec![]),
@@ -134,7 +135,7 @@ pub fn app() -> App {
             name: name("Order"),
             fields: vec![field_of("status", statuses)],
             status: name("status"),
-            status_sentences: BTreeMap::new(),
+            status_sentences: Default::default(),
             superstates: vec![],
             alternate_ids: vec![],
             parent: None,
@@ -142,7 +143,27 @@ pub fn app() -> App {
         policy: Policy {
             groups: vec![],
             roles: vec![],
-            statements: vec![everyone(CallerKind::AgentForPerson)],
+            statements: vec![
+                everyone(CallerKind::AgentForPerson),
+                Statement {
+                    decision: Decision::Permit,
+                    who: Who::Caller(CallerKind::AgentForPerson),
+                    what: What::Reads {
+                        record: RecordRef(name("Order")),
+                        fields: ReadFields::All,
+                    },
+                    condition: None,
+                },
+                Statement {
+                    decision: Decision::Permit,
+                    who: Who::Caller(CallerKind::Platform),
+                    what: What::Reads {
+                        record: RecordRef(name("Order")),
+                        fields: ReadFields::All,
+                    },
+                    condition: None,
+                },
+            ],
         },
         actions,
         rules: vec![],
@@ -193,11 +214,20 @@ pub fn the_agent() -> Principal {
     )
 }
 
+/// The id of the record an actor of this name holds, which is the name past its scope: the scope is the kernel's, and no
+/// part of an id.
+pub fn id_held_by(actor: &str) -> OpaqueId {
+    match mint_running(actor) {
+        Ok(RunningScope::Actor(actor)) => OpaqueId::new(actor.scope().actor().as_str().to_owned()),
+        Ok(RunningScope::PlatformLog(_)) | Err(_) => OpaqueId::new(actor.to_owned()),
+    }
+}
+
 /// This move on this order, under this key.
 pub fn move_of(called: &str, order: &str, key: &str) -> Vec<u8> {
     let request = MoveRequest {
         action: name(called),
-        record: OpaqueId::new(order.to_owned()),
+        record: id_held_by(order),
         input: vec![],
         principal: the_agent(),
         key: key.to_owned(),
@@ -211,7 +241,7 @@ pub fn move_of(called: &str, order: &str, key: &str) -> Vec<u8> {
 pub fn read_of(order: &str) -> Vec<u8> {
     let request = ReadRequest {
         record: name("Order"),
-        id: OpaqueId::new(order.to_owned()),
+        id: id_held_by(order),
         principal: the_agent(),
     };
     request.to_bytes().expect("a read of this app has a form")
@@ -229,18 +259,21 @@ pub fn naming(issuer: &str, keys: Value) -> OperatorConfig {
 
 /// A key set of one key, whose id says which version it is.
 pub fn keys(version: u64) -> Value {
-    Value::List(vec![Value::Record(BTreeMap::from([
-        (name("kid"), Value::Text(format!("k{version}"))),
-        (name("crv"), Value::Text("P-256".to_owned())),
-        (
-            name("x"),
-            Value::Text("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296".to_owned()),
-        ),
-        (
-            name("y"),
-            Value::Text("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5".to_owned()),
-        ),
-    ]))])
+    Value::List(vec![Value::Record(
+        BTreeMap::from([
+            (name("kid"), Value::Text(format!("k{version}").into())),
+            (name("crv"), Value::Text("P-256".into())),
+            (
+                name("x"),
+                Value::Text("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296".into()),
+            ),
+            (
+                name("y"),
+                Value::Text("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5".into()),
+            ),
+        ])
+        .into(),
+    )])
 }
 
 /// A position of a log, in the form a platform log's input takes.
@@ -265,9 +298,25 @@ fn expiry_is_live(commits: &[CommitRecord]) -> bool {
     commits.iter().any(armed) && !commits.iter().any(|commit| commit.action == name("Expire"))
 }
 
-/// What a run hears, and the rule [`Heard::holding_ready_to_its_word`] turns on, on every transition: a caller's
-/// handler runs only on a holder its node reports ready, and an actor is reported ready only once its first
-/// snapshot is stored and every arming its log leaves live is loaded.
+/// How a run of these goes: with the seam on, which is what section 0 of SPEC says a node has, and all the kinds of
+/// fault the simulator draws, which only come while a script is in `Sim::run`.
+pub fn on_the_seam() -> Options {
+    Options {
+        seam: true,
+        ..Options::default()
+    }
+}
+
+/// Is this what a fault can make of a healthy actor's start? A disk that fails or fills, or a recovery cut short,
+/// says nothing of what the actor holds or of what its app's bundle is, and none of it panicked (S-TENANT-05).
+const fn a_fault_can_say(why: StartFailure) -> bool {
+    matches!(why, StartFailure::StoreCannotWrite | StartFailure::RecoveryFailed)
+}
+
+/// What a run hears, and the rules [`Heard::holding_ready_to_its_word`] turns on, on every transition: a caller's
+/// handler runs only on a holder its node reports ready; an actor is reported ready only once its first snapshot is
+/// stored and every arming its log leaves live is loaded, and with the answer its read through the read door must
+/// have had; and only an actor a script damaged reports anything but what a fault can make of a start.
 #[derive(Debug, Default)]
 pub struct Heard {
     /// How the last call with this body ended.
@@ -279,8 +328,10 @@ pub struct Heard {
     pub unloaded: BTreeSet<String>,
     /// How many restores have ended.
     pub restores: u64,
-    /// The seed's workload.
+    /// The asks of the seed's workload still to come, each of which the seed makes something of.
     pub work: Vec<Request>,
+    /// How many of them it has drawn.
+    drawn: u64,
     holds_ready: bool,
     /// What callers have sent.
     callers: BTreeSet<Vec<u8>>,
@@ -288,6 +339,12 @@ pub struct Heard {
     epochs: BTreeMap<(u64, String), u64>,
     /// Each start seen reported ready.
     ready_starts: BTreeSet<(u64, String, u64)>,
+    /// What a start of each of these has to have read through the read door, from here on.
+    reads: BTreeMap<String, ReadAnswer>,
+    /// The position each of these answered before its nodes died, which no later read may come in behind.
+    answered: BTreeMap<String, u64>,
+    /// The actors a script damaged, and what their starts may say of it.
+    damaged: BTreeMap<String, StartFailure>,
 }
 
 impl Heard {
@@ -297,6 +354,18 @@ impl Heard {
             ..Self::default()
         }
     }
+    /// From here on, every start of this actor that reports ready has to have read this.
+    pub fn reads_as(&mut self, actor: &str, read: ReadAnswer) {
+        self.reads.insert(actor.to_owned(), read);
+    }
+    /// This actor answered this position before its nodes died: from here on no read of it comes in behind that.
+    pub fn answered(&mut self, actor: &str, position: u64) {
+        self.answered.insert(actor.to_owned(), position);
+    }
+    /// A script damaged this actor, so its start may say this. Its handler may still run, to fail what it is asked.
+    pub fn damaged(&mut self, actor: &str, why: StartFailure) {
+        self.damaged.insert(actor.to_owned(), why);
+    }
     /// How many starts have been seen reported ready.
     pub fn ready_seen(&self) -> usize {
         self.ready_starts.len()
@@ -305,6 +374,60 @@ impl Heard {
     pub fn sends(&mut self, request: Request) {
         self.callers.insert(request.body.clone());
         self.work.push(request);
+    }
+
+    /// What the seed makes of one ask of the workload: the ask itself, a read of its actor, or on an order of the
+    /// same app that nothing has asked for yet, a first move, a read, or a first move the step refuses.
+    fn draw(&mut self, asked: Request, rng: &mut Schedule) -> Request {
+        self.drawn += 1;
+        let fresh = format!("{}-drawn-{}", asked.actor, self.drawn);
+        let key = format!("drawn-{}", self.drawn);
+        let (actor, body) = match rng.choose(6) {
+            0 => (asked.actor.clone(), read_of(&asked.actor)),
+            1 => (fresh.clone(), move_of("Open", &fresh, &key)),
+            2 => (fresh.clone(), read_of(&fresh)),
+            3 => (fresh.clone(), move_of("Picky", &fresh, &key)),
+            _ => (asked.actor, asked.body),
+        };
+        self.callers.insert(body.clone());
+        Request { actor, body }
+    }
+
+    /// A read of an actor that answered before its nodes died gets that or later, or a typed failure.
+    fn look_at_a_read(&self, actor: &str, body: &[u8], event: &Event) -> Result<(), String> {
+        let Some(position) = self.answered.get(actor) else {
+            return Ok(());
+        };
+        if body != read_of(actor) {
+            return Ok(());
+        }
+        match event.read_outcome() {
+            Some(ReadOutcome::Found { reflects, .. }) if reflects.position >= Some(*position) => Ok(()),
+            Some(ReadOutcome::Failed { .. }) | None => Ok(()),
+            other => Err(format!(
+                "{actor} answered {position} before its nodes died, and a read since was told {other:?}"
+            )),
+        }
+    }
+
+    fn look_at_a_failed_start(&self, node: &NodeView<'_>, actor: &str, why: StartFailure) -> Result<(), String> {
+        if a_fault_can_say(why) || self.damaged.get(actor) == Some(&why) {
+            return Ok(());
+        }
+        Err(format!(
+            "{actor} on node {} reports Failed {why:?}, and nothing the script did to it says so",
+            node.id()
+        ))
+    }
+
+    fn look_at_what_a_start_read(&self, node: &NodeView<'_>, actor: &str, read: ReadAnswer) -> Result<(), String> {
+        match self.reads.get(actor) {
+            Some(wanted) if *wanted != read => Err(format!(
+                "{actor} on node {} reports ready on a read that answered {read:?}, and what its log holds answers {wanted:?}",
+                node.id()
+            )),
+            _ => Ok(()),
+        }
     }
 
     fn look_at_a_ready_start(&mut self, world: &World<'_>, node: &NodeView<'_>, actor: &str) -> Result<(), String> {
@@ -341,13 +464,18 @@ impl Heard {
 }
 
 impl Scenario for Heard {
-    fn next_request(&mut self, _: &mut Schedule) -> Option<Request> {
-        self.work.pop()
+    fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
+        if self.work.is_empty() {
+            return None;
+        }
+        let asked = self.work.swap_remove(rng.choose(self.work.len()));
+        Some(self.draw(asked, rng))
     }
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         match event {
-            Event::Answered { body, .. } | Event::NotAnswered { body, .. } => {
+            Event::Answered { actor, body, .. } | Event::NotAnswered { actor, body, .. } => {
                 self.ended.insert(body.clone(), event.clone());
+                self.look_at_a_read(actor, body, event)?;
             }
             Event::RestoreBegan { actor, .. } => {
                 self.claimed.insert(actor.clone());
@@ -364,8 +492,8 @@ impl Scenario for Heard {
                 let nodes = world.nodes();
                 let here = nodes.iter().find(|one| one.id() == *node);
                 let status = here.map(|one| one.start_status(actor));
-                if self.holds_ready && self.callers.contains(body) && !matches!(status, Some(StartStatus::Ready { .. }))
-                {
+                let ready = matches!(status, Some(StartStatus::Ready { .. }));
+                if self.holds_ready && self.callers.contains(body) && !ready && !self.damaged.contains_key(actor) {
                     return Err(format!(
                         "a caller's request ran on {actor} on node {node}, whose start there reports {status:?}"
                     ));
@@ -380,13 +508,31 @@ impl Scenario for Heard {
             return Ok(());
         }
         for node in world.nodes() {
-            for actor in node.actors() {
-                if matches!(node.start_status(&actor), StartStatus::Ready { .. }) {
-                    self.look_at_a_ready_start(world, &node, &actor)?;
+            let held: BTreeSet<String> = node.actors().into_iter().collect();
+            for actor in held.iter().chain(self.claimed.difference(&held)) {
+                match node.start_status(actor) {
+                    StartStatus::Ready { read } => self.look_at_what_a_start_read(&node, actor, read)?,
+                    StartStatus::Failed { why } => self.look_at_a_failed_start(&node, actor, why)?,
+                    StartStatus::Starting => {}
+                }
+            }
+            for actor in &held {
+                if matches!(node.start_status(actor), StartStatus::Ready { .. }) {
+                    self.look_at_a_ready_start(world, &node, actor)?;
                 }
             }
         }
         Ok(())
+    }
+}
+
+/// How a call ended, as its caller hears it, with no body in it.
+pub fn how_it_ended(ended: Option<&Event>) -> String {
+    match ended {
+        Some(Event::Answered { reply, .. }) => format!("answered with {} bytes", reply.len()),
+        Some(Event::NotAnswered { node, told, .. }) => format!("told on node {node} {told:?}"),
+        Some(other) => format!("{other:?}"),
+        None => "with no end yet".to_owned(),
     }
 }
 
@@ -397,6 +543,8 @@ pub struct Run<M: MakesMachine> {
     pub heard: Heard,
     pub seed: u64,
     next_key: u64,
+    /// The nodes [`Self::every_node_dies`] took down. A node lost for good is not among them.
+    died: Vec<u64>,
 }
 
 impl<M: MakesMachine> Run<M> {
@@ -407,6 +555,7 @@ impl<M: MakesMachine> Run<M> {
             heard,
             seed,
             next_key: 0,
+            died: vec![],
         })
     }
 
@@ -472,6 +621,13 @@ impl<M: MakesMachine> Run<M> {
         }
     }
 
+    /// A request sent now, whatever has recovered, and nothing waited for: what comes of it comes under what runs next.
+    pub fn send_now(&mut self, from: u64, actor: &str, body: &[u8]) -> Result<(), Failure> {
+        self.heard.callers.insert(body.to_vec());
+        self.heard.ended.remove(body);
+        self.sim.send(from, actor, body, &mut self.heard)
+    }
+
     /// How the last call with this body ended, if one has.
     pub fn heard_of(&self, body: &[u8]) -> Option<Event> {
         self.heard.ended.get(body).cloned()
@@ -511,6 +667,14 @@ impl<M: MakesMachine> Run<M> {
             .any(|(_, status)| matches!(status, StartStatus::Ready { .. }))
     }
 
+    /// Some node reports this actor ready, and its read through the read door answered this.
+    pub fn is_ready_on(&self, actor: &str, read: ReadAnswer) -> bool {
+        let statuses = self.statuses(actor);
+        statuses
+            .iter()
+            .any(|(_, status)| *status == StartStatus::Ready { read })
+    }
+
     /// Every row of this actor, as the node with the longest copy of it has them.
     pub fn rows_of(&self, actor: &str) -> Result<Vec<Row>, Failure> {
         let world = self.sim.world();
@@ -528,16 +692,79 @@ impl<M: MakesMachine> Run<M> {
         Ok(best)
     }
 
-    /// Every node dies at once, stays down past any lease, and comes back.
-    pub fn every_node_restarts(&mut self) -> Result<(), Failure> {
-        for node in self.up() {
+    /// Every node dies at once.
+    pub fn every_node_dies(&mut self) -> Result<(), Failure> {
+        self.died = self.up();
+        for node in self.died.clone() {
             self.sim.apply(Step::Crash(node), &mut self.heard)?;
         }
-        self.sim.pass(PAST_ANY_LEASE_MS, &[], &mut self.heard)?;
-        for node in NODES {
+        Ok(())
+    }
+
+    /// Time passes in one jump with every node down, so nothing brings one back, and then each of them boots. Nothing
+    /// has had a turn at recovering when this returns.
+    pub fn every_node_boots_after(&mut self, down_ms: u64) -> Result<(), Failure> {
+        self.sim.apply(Step::Advance(down_ms), &mut self.heard)?;
+        for node in self.died.clone() {
             self.sim.apply(Step::Boot(node), &mut self.heard)?;
         }
+        Ok(())
+    }
+
+    /// Every node dies at once, stays down past any lease, and comes back.
+    pub fn every_node_restarts(&mut self) -> Result<(), Failure> {
+        self.every_node_dies()?;
+        self.every_node_boots_after(PAST_ANY_LEASE_MS)?;
         self.sim.drive(&mut self.heard, |_| true, |_| false)?;
+        Ok(())
+    }
+
+    /// The seed's faults and workload run through whatever is going on now, and then end: every node is back and
+    /// everything has settled.
+    pub fn under_the_seeds_faults(&mut self) -> Result<(), Failure> {
+        self.sim.run(&mut self.heard)?;
+        self.sim.quiet(&mut self.heard)
+    }
+
+    /// A node up, or the first of them if none is.
+    pub fn a_node_up(&self) -> u64 {
+        self.up().first().copied().unwrap_or(NODES[0])
+    }
+
+    /// How a call through a node's door ended, which lists an unloaded actor's files before anything claims it.
+    pub fn through_the_door(&mut self, actor: &str, body: &[u8]) -> Result<Event, Failure> {
+        self.heard.callers.insert(body.to_vec());
+        self.heard.ended.remove(body);
+        self.sim.call(self.a_node_up(), actor, body, &mut self.heard)?;
+        self.sim.drive(&mut self.heard, |_| true, |_| false)?;
+        match self.heard_of(body) {
+            Some(event) => Ok(event),
+            None => self.fail(format!("{actor} was asked through the door and said nothing")),
+        }
+    }
+
+    /// A call through this node's door, and what has been heard of it once what it set going has settled, with no time
+    /// passing: nothing, if its listing is still out.
+    pub fn door_of(&mut self, from: u64, actor: &str, body: &[u8]) -> Result<Option<Event>, Failure> {
+        self.heard.callers.insert(body.to_vec());
+        self.heard.ended.remove(body);
+        self.sim.call(from, actor, body, &mut self.heard)?;
+        self.sim.drive(&mut self.heard, |_| true, |_| false)?;
+        Ok(self.heard_of(body))
+    }
+
+    /// Nothing of this actor came of being asked: no owner, no file, no claim and no handler.
+    pub fn left_no_trace(&self, actor: &str, asked: &str) -> Result<(), Failure> {
+        let world = self.sim.world();
+        let owner = world.owner_epoch(actor);
+        let files = world.stored_files(actor);
+        let claimed = self.heard.claimed.contains(actor);
+        let ran = self.heard.ran.contains(actor);
+        if owner.is_some() || !files.is_empty() || claimed || ran {
+            return self.fail(format!(
+                "{asked} on {actor}, which has no files, left owner epoch {owner:?}, files {files:?}, a claim {claimed}, a handler {ran}"
+            ));
+        }
         Ok(())
     }
 }
@@ -546,13 +773,8 @@ impl<M: MakesMachine> Run<M> {
 pub type Platform = Run<PlatformMachine>;
 
 impl Platform {
-    /// One ask of a platform log, as the platform.
-    pub fn ask_log(
-        &mut self,
-        log: &str,
-        action: PlatformAction,
-        input: Vec<(String, Value)>,
-    ) -> Result<PlatformReply, Failure> {
+    /// One ask of a platform log, as the platform would say it.
+    pub fn platform_ask(&mut self, action: PlatformAction, input: Vec<(String, Value)>) -> Result<Vec<u8>, Failure> {
         self.next_key += 1;
         let request = PlatformRequest {
             key: self.next_key,
@@ -561,10 +783,20 @@ impl Platform {
             principal: Principal::verified(CallerKind::Platform, OpaqueId::new("platform".to_owned()), None),
             verified_under: None,
         };
-        let body = match request.to_bytes() {
-            Ok(body) => body,
-            Err(why) => return self.fail(format!("a platform form did not read: {}", why.0)),
-        };
+        match request.to_bytes() {
+            Ok(body) => Ok(body),
+            Err(why) => self.fail(format!("a platform form did not read: {}", why.0)),
+        }
+    }
+
+    /// One ask of a platform log, as the platform.
+    pub fn ask_log(
+        &mut self,
+        log: &str,
+        action: PlatformAction,
+        input: Vec<(String, Value)>,
+    ) -> Result<PlatformReply, Failure> {
+        let body = self.platform_ask(action, input)?;
         let ended = self.ask(NODES[0], log, &body)?;
         let Event::Answered { reply, .. } = &ended else {
             return self.fail(format!("{} on {log} ended as {ended:?}", action.word()));
@@ -585,13 +817,35 @@ impl Platform {
                     return self.fail(format!("the platform issuer's fact reads {fact:?}"));
                 };
                 Ok(Some(ConfiguredIssuer {
-                    issuer: issuer.clone(),
+                    issuer: issuer.to_string(),
                     keys: keys.clone(),
                 }))
             }
             PlatformReply::Refused { .. } => Ok(None),
             PlatformReply::Applied { .. } => self.fail("a read of the platform issuer committed"),
         }
+    }
+
+    /// The cluster's log holds the issuer the operator named, and that one journaled move is all it holds.
+    pub fn holds_the_issuers_one_move(&mut self, named: &OperatorConfig) -> Result<(), Failure> {
+        let Some(stored) = self.stored_issuer()? else {
+            return self.fail("the operator's configuration names a platform issuer, and the cluster's log holds none");
+        };
+        if Some(&stored) != named.platform_issuer.as_ref() {
+            return self.fail(format!(
+                "the cluster's log holds {stored:?}, and the operator named {named:?}"
+            ));
+        }
+        let rows = self.rows_of(CLUSTER_LOG)?;
+        let commits = commits_in(&rows).or_else(|why| self.fail(why))?;
+        let word = name(PlatformAction::RecordPlatformIssuer.word());
+        let names: Vec<&str> = commits.iter().map(|commit| commit.action.as_str()).collect();
+        if commits.len() != 1 || commits[0].action != word {
+            return self.fail(format!(
+                "the cluster's log holds {names:?}, one journaled move of the issuer being all a start adds"
+            ));
+        }
+        Ok(())
     }
 }
 

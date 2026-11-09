@@ -5,13 +5,15 @@ diff --git a/vendor/temperd/crates/dst/src/disk.rs b/vendor/temperd/crates/dst/s
 index 40e89a6..71a3190 100644
 --- a/vendor/temperd/crates/dst/src/disk.rs
 +++ b/vendor/temperd/crates/dst/src/disk.rs
-@@ -14,7 +14,8 @@ impl LocalFiles for SimFiles {
+@@ -15,9 +15,8 @@ impl LocalFiles for SimFiles {
          if !self.0.spend_write() {
-             return Err("the disk failed".to_owned());
+             return Err("the disk failed".into());
          }
--        self.0.write_if_room(path, bytes)
+-        self.0
+-            .write_if_room(path, bytes)
+-            .map_err(|said| Failure::new(temperd_storage::failure::FailureKind::DiskRefused, said))
 +        self.0.write(path, bytes);
 +        Ok(())
      }
-     fn create_dir_all(&self, _path: &str) -> Result<(), String> {
+     fn create_dir_all(&self, _path: &str) -> Result<(), Failure> {
          Ok(())

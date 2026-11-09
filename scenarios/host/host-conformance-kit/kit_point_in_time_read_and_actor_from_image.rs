@@ -14,12 +14,14 @@ use temper_sim::{Failure, FaultKind, Sim};
 
 const ACTOR: &str = "restored-from";
 const COPY: &str = "restored-to";
-const BEFORE: [u64; 3] = [1, 2, 3];
-const AFTER: [u64; 2] = [4, 5];
-const COPY_READ: u64 = 6;
-const COPY_WRITE: u64 = 7;
-const SOURCE_READ: u64 = 8;
-const COPY_READ_AGAIN: u64 = 9;
+/// Far above any request of the load, which may still be in flight, so that an answer is this scenario's own.
+const FIRST_ID: u64 = 1 << 50;
+const BEFORE: [u64; 3] = [FIRST_ID + 1, FIRST_ID + 2, FIRST_ID + 3];
+const AFTER: [u64; 2] = [FIRST_ID + 4, FIRST_ID + 5];
+const COPY_READ: u64 = FIRST_ID + 6;
+const COPY_WRITE: u64 = FIRST_ID + 7;
+const SOURCE_READ: u64 = FIRST_ID + 8;
+const COPY_READ_AGAIN: u64 = FIRST_ID + 9;
 /// Long enough on either side of the time asked for that no commit is in doubt.
 const MARGIN_MS: u64 = 10_000;
 
@@ -71,14 +73,14 @@ fn script(sim: &mut Sim<KitActor>, condition: Condition, checks: &mut Asks) -> R
         return Ok(Err("the actor created from the image took no write".to_owned()));
     }
     let source = ask_until_answered(sim, checks, ACTOR, &request("read", SOURCE_READ))?;
-    if !shows(source.as_ref(), &[1, 2, 3, 4, 5]) {
+    if !shows(source.as_ref(), &[BEFORE.as_slice(), &AFTER].concat()) {
         return Ok(Err(format!(
             "the actor the image came from now shows {:?}",
             source.as_deref().map(String::from_utf8_lossy)
         )));
     }
     let copy = ask_until_answered(sim, checks, COPY, &request("read", COPY_READ_AGAIN))?;
-    if !shows(copy.as_ref(), &[1, 2, 3, COPY_WRITE]) {
+    if !shows(copy.as_ref(), &[BEFORE.as_slice(), &[COPY_WRITE]].concat()) {
         return Ok(Err(format!(
             "the copy does not keep its own write: {:?}",
             copy.as_deref().map(String::from_utf8_lossy)
