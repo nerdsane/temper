@@ -80,3 +80,7 @@ scenario=an_admitting_verdict_holds_what_a_node_serves seed=1 commit=bb684bd937d
 `an_admitting_verdict_holds_what_a_node_serves` now says its statements already permit its moves, which the sample's new field asks, and asserts what it did. Here no host hands a machine its door, on seed 1, through `ws-run`.
 
 scenario=an_admitting_verdict_holds_what_a_node_serves seed=1 commit=96fd03c18c56677eb6afbbbbb331ceb04d100b8d assertion=transition 90: note-1: write was refused for EngineError { why: "no host has handed this machine a policy door" } on the log at None, and the step says otherwise
+
+A move's message reaches a record of another actor, and its end comes back to the sender, as a node's program runs one. At the commit below the router drops what a handler sends, as a node with no Messaging did, since `temperd_runtime::node` started the engine alone and its event loop dropped `Event::Deliver`. The next commit but one puts the router back and starts a node with Messaging.
+
+scenario=a_quint_message_reaches_another_actor seed=1 commit=22a1c171acb3cf9713dd285be3c05821fbbbb74d assertion=transition 2018: 3 errands were sent to Desk-d1 and no message landed: the logs hold only {Name("open_desk"), Name("send"), Name("tidy")}
