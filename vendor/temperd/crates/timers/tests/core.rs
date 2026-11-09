@@ -451,6 +451,69 @@ fn an_entry_that_keeps_failing_fails_its_run_at_the_limit() {
 }
 
 #[test]
+fn a_409_that_does_not_end_fails_the_run_at_the_limit_and_never_counts_as_stored() {
+    let mut r = Rig::with(Config {
+        entry_limit_ms: 1_000,
+        ..Config::default()
+    });
+    let read = sends(&r.step(Event::LeaseReady))[0].0;
+    assert!(!sends(&r.answer(read, Response::Missing)).is_empty());
+    r.load(7, None, None);
+    let start = r.now;
+    let (mut id, entry) = sends(&r.plan(1, 7, Some(NINE), None))[0].clone();
+    let mut waited = 0;
+    loop {
+        let effects = r.answer(id, Response::Contended);
+        assert!(
+            !effects.contains(&Effect::EntryStored { work: 1 }),
+            "the caller would hear Ok with no entry"
+        );
+        if effects.contains(&Effect::EntryFailed { work: 1 }) {
+            break;
+        }
+        assert!(effects.is_empty());
+        waited += 250;
+        assert!(waited <= 1_000, "the run must fail at its limit");
+        let next = r.at(start + waited);
+        let again = sends(&next)
+            .into_iter()
+            .find(|(_, op)| op.key() == entry.key())
+            .expect("the same entry goes out again");
+        assert_eq!(again.1, entry, "the name stays the same");
+        id = again.0;
+    }
+    assert_eq!(r.now, start + 1_000);
+}
+
+#[test]
+fn one_409_then_stored_stores_the_entry() {
+    let mut r = Rig::live();
+    r.load(7, None, None);
+    let start = r.now;
+    let first = sends(&r.plan(1, 7, Some(NINE), None))[0].0;
+    assert!(r.answer(first, Response::Contended).is_empty());
+    let again = sends(&r.at(start + 250))[0].0;
+    assert_eq!(
+        r.answer(again, stored()),
+        vec![Effect::EntryStored { work: 1 }]
+    );
+}
+
+#[test]
+fn a_resend_after_a_409_that_hears_a_conflict_counts_as_stored() {
+    let mut r = Rig::live();
+    r.load(7, None, None);
+    let start = r.now;
+    let first = sends(&r.plan(1, 7, Some(NINE), None))[0].0;
+    assert!(r.answer(first, Response::Contended).is_empty());
+    let again = sends(&r.at(start + 250))[0].0;
+    assert_eq!(
+        r.answer(again, Response::Conflict),
+        vec![Effect::EntryStored { work: 1 }]
+    );
+}
+
+#[test]
 fn a_late_answer_to_an_earlier_send_changes_nothing() {
     let mut r = Rig::live();
     r.load(7, None, None);
