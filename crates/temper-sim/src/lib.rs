@@ -50,6 +50,7 @@ use temperd_execution::actor::Actor;
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::SendError;
 use temperd_messaging::router::Output;
+use temperd_messaging::wire::answer::Kind as AnswerKind;
 use temperd_ownership::store::Operation;
 use temperd_ownership::{Effect, Process, Timing};
 use temperd_storage::node::Notice;
@@ -1499,13 +1500,30 @@ impl<M: MakesMachine> Sim<M> {
                 self.hold_back(steps)
             }
             Move::Timer => self.timer_steps(),
-            // A wake's share of the moves, as it has always had, now goes to carrying its frame. With no
-            // wake on the wire it has nothing to offer, so a run without wakes draws as it always has.
+            // A wake's share of the moves, as it has always had, now goes to moving it along: the answer to its
+            // lookup of its owner or to the scan that goes on after it, the frame that carries it, and an
+            // answer that says only that it got there. With none of those on their way it has nothing to
+            // offer, so a run without wakes draws as it always has.
             Move::Wake => {
-                let frames = &self.cluster.net.frames;
-                let carries_a_wake = |frame: &u64| frames.get(frame).is_some_and(|frame| frame.wake_entry().is_some());
+                let net = &self.cluster.net;
+                let carries_a_wake =
+                    |frame: &u64| net.frames.get(frame).is_some_and(|frame| frame.wake_entry().is_some());
+                let says_nothing = |stream: &u64| {
+                    let answer = net.answers.get(stream).map(|waiting| &waiting.answer.kind);
+                    matches!(answer, Some(Some(AnswerKind::Ok(reply))) if reply.is_empty())
+                };
+                let reads_for_a_wake = |id: &IoId| {
+                    matches!(id, IoId::Messaging(_) | IoId::Timers(_))
+                        && !self.cluster.wakes_out_of(id.process().node).is_empty()
+                };
                 let mut steps = self.cluster.net_steps();
-                steps.retain(|step| matches!(step, Step::NetCarry(frame) if carries_a_wake(frame)));
+                steps.extend(self.cluster.io_steps());
+                steps.retain(|step| match step {
+                    Step::NetCarry(frame) => carries_a_wake(frame),
+                    Step::NetAnswer(stream) => says_nothing(stream),
+                    Step::Deliver(id) => reads_for_a_wake(id),
+                    _ => false,
+                });
                 self.hold_back(steps)
             }
             Move::Advance if self.pressing() => {
