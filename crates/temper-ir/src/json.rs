@@ -33,6 +33,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::errors::{InputError, LimitReached};
+use crate::hash::hex_of;
 use crate::kinds::App;
 use crate::kinds::principal::{CallerKind, Principal};
 use crate::kinds::record::Field;
@@ -95,15 +96,9 @@ fn principal_form(principal: &Principal) -> Json {
 }
 
 fn blob_form(blob: &Blob) -> Json {
-    const HEX_DIGITS: &[u8] = b"0123456789abcdef";
-    let mut hash = String::new();
-    for byte in &blob.hash {
-        hash.extend(HEX_DIGITS.get(usize::from(byte >> 4)).copied().map(char::from));
-        hash.extend(HEX_DIGITS.get(usize::from(byte & 0x0f)).copied().map(char::from));
-    }
     let Bytes(size) = blob.size;
     Json::Object(vec![
-        ("hash".to_string(), Json::Text(hash)),
+        ("hash".to_string(), Json::Text(hex_of(&blob.hash))),
         ("size".to_string(), Json::Number(Int::from_i128(i128::from(size)))),
     ])
 }
