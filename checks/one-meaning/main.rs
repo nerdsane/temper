@@ -507,7 +507,14 @@ fn paths_and_proofs_were_read(tallies: (PathTally, ProofTally), broken: &mut Vec
     let (paths, proofs) = tallies;
     println!(
         "one-meaning: {} paths admission reports ran as Quint tests, {} moves: {} requests, {} fires, {} deliveries, {} answers, and {} refused; {} read their rule at the end, and the rest their moves alone",
-        paths.paths, paths.moves, paths.requests, paths.fires, paths.deliveries, paths.answers, paths.refused, paths.read_their_rule
+        paths.paths,
+        paths.moves,
+        paths.requests,
+        paths.fires,
+        paths.deliveries,
+        paths.answers,
+        paths.refused,
+        paths.read_their_rule
     );
     println!(
         "one-meaning: Ethos and Logos each judged {} of the {} proofs the gate's rule step stored",

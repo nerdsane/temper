@@ -64,7 +64,8 @@ fn run_of(app: &App, report: &Report<AppMove>) -> Vec<Run> {
     match &report.ending {
         Ending::Broken(run) => {
             let reads_one_state = app.rules.iter().any(|rule| {
-                rule.name.as_str() == named && matches!(rule.form, RuleForm::SingleRecord { .. } | RuleForm::CrossRecord { .. })
+                rule.name.as_str() == named
+                    && matches!(rule.form, RuleForm::SingleRecord { .. } | RuleForm::CrossRecord { .. })
             });
             runs.push(Run {
                 said_of: named.clone(),
@@ -118,7 +119,8 @@ fn id_text(id: &OpaqueId) -> String {
 /// A value as Quint writes it, or nothing where Quint has no literal for it. A sum's variant is the record module's,
 /// except the two the library declares.
 fn value_text(value: &Value, module: &str) -> Option<String> {
-    let each = |items: Vec<&Value>| -> Option<Vec<String>> { items.iter().map(|one| value_text(one, module)).collect() };
+    let each =
+        |items: Vec<&Value>| -> Option<Vec<String>> { items.iter().map(|one| value_text(one, module)).collect() };
     Some(match value {
         Value::Bool(held) => held.to_string(),
         Value::Int(held) | Value::Milliseconds(held) | Value::Time(Time(held)) => small_number(held)?.to_string(),
