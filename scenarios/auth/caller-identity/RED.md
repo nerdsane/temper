@@ -99,6 +99,10 @@ scenario=platform_names_stay_out_of_tenant_reach seed=0 commit=f38459681d8a00000
 
 ## A verifier is a closed type
 
-`platform_names_stay_out_of_tenant_reach` builds a route, and a route's verifier is now `VerifierKind::Hmac` and no name, so its file follows that with no assertion changed. Editing a scenario needs a new red, so the commit named below took out the refusal of a bundle that names the platform, and the scenario failed on its own assertion. The commit after this line puts the code back byte for byte. This ran on a build workspace, through `ws-run`.
+`platform_names_stay_out_of_tenant_reach` builds a route, and a route's verifier is now `VerifierKind::RequestSignature` and no name, so its file follows that with no assertion changed. Editing a scenario needs a new red, so the commit named below took out the refusal of a bundle that names the platform, and the scenario failed on its own assertion. The commit after this line puts the code back byte for byte. This ran on a build workspace, through `ws-run`.
 
 scenario=platform_names_stay_out_of_tenant_reach seed=0 commit=ac3b971310e5e35717aed4a833912642af1fde21 assertion=an action named GenerateCedarPolicy should have been refused for naming the platform, and got Ok(())
+
+The scenarios crate then lost a dependency and the variant its name, so this red again, at a commit that took out the same refusal. The commit after this line puts it back byte for byte.
+
+scenario=platform_names_stay_out_of_tenant_reach seed=0 commit=321957fea3caed5c4b35d69d3e147de2d03b6890 assertion=an action named GenerateCedarPolicy should have been refused for naming the platform, and got Ok(())

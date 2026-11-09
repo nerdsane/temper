@@ -86,3 +86,7 @@ scenario=an_admitting_verdict_holds_what_a_node_serves seed=1 commit=96fd03c18c5
 A verifier is no name an app declares: the loader reads `hmac` into a closed type of the IR, and refuses any other word. The commit below holds the scenario and the skin's reason for that refusal, while the IR still holds a name and the loader's checks still refuse it, so a route's word never comes to that reason. This ran on a build workspace, through `ws-run`.
 
 scenario=a_verifier_no_kernel_ships_is_refused seed=0 commit=d905b9ab56e56b9d2450fbfa10c6c41ec59838dc assertion=a route whose verifier is no_such_verifier was not refused by the skin: Checks(LoaderRefusal { kind: Door, within: Name("paid_hook"), problem: VerifierNotShipped(Name("no_such_verifier")) })
+
+The scenario as it now stands names no crate of the skin's, since only the checking crate's one loader may depend on one, and draws what a shop draws. So it took a new red: the commit below has the closed type and took out the skin's refusal, so any word reads as the one verifier. The commit after this line puts that back byte for byte.
+
+scenario=a_verifier_no_kernel_ships_is_refused seed=0 commit=321957fea3caed5c4b35d69d3e147de2d03b6890 assertion=a route whose verifier is no_such_verifier was admitted
