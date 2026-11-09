@@ -40,6 +40,13 @@ scenario=a_deploy_survives_a_restart seed=1 commit=d4f04850b518020f4d27aa3c836cf
 scenario=a_deploy_answers_after_moves_already_sent seed=1 commit=d4f04850b518020f4d27aa3c836cfca4ea643b67 assertion=transition 546: a caller heard of t00000000000000000000000000000007-a00000000000000000000000000000001-o1 at position 6 after the deploy at 2 was answered, and that move ran under position 0
 scenario=converted_records_move_by_their_own_commits seed=1 commit=d4f04850b518020f4d27aa3c836cfca4ea643b67 assertion=transition 175: a read of t00000000000000000000000000000007-a00000000000000000000000000000001-moved must see its label as converted, and it reads {Name("created"): Time(Time(Int { negative: false, magnitude: [] })), Name("label"): Text("plain"), Name("served_by"): Text("bundle-first"), Name("status"): Sum { variant: Name("Open"), payload: None }, Name("updated"): Time(Time(Int { negative: false, magnitude: [] }))}
 
+With moves reading the pointer again, and with every verdict admitting, a deploy committing whatever the pointer names, a start with no end staying running for good and a node adopting a deploy by asking each actor of the app, what those promise is what fails:
+
+scenario=refused_admission_leaves_every_app_as_it_was seed=1 commit=3268d6fb4446ac922bb8b942207ba30b4aadf4ff assertion=transition 192: a verdict that does not admit bundle-never-admitted ended its admission Admitted
+scenario=crashed_admission_ends_refused_and_unknown seed=1 commit=3268d6fb4446ac922bb8b942207ba30b4aadf4ff assertion=transition 910: a proposal whose admission's holder died stands at Running, its end sent: true
+scenario=a_second_proposal_on_one_base_is_a_conflict seed=1 commit=3268d6fb4446ac922bb8b942207ba30b4aadf4ff assertion=transition 312: t00000000000000000000000000000007-a00000000000000000000000000000001-control at position 7: the pointer moved to bundle-third from bundle-first, and it named bundle-second
+scenario=a_deploy_is_one_small_move seed=1 commit=3268d6fb4446ac922bb8b942207ba30b4aadf4ff assertion=transition 183: a deploy ran handlers on 2 of 2 orders and restored []
+
 ## What the scenarios need of the machine
 
 - `MachineFrom<T>` is one machine for every actor. It tells a control actor from the others by the name the runtime holds it under, `t<tenant>-a<app>-control`, which reaches it through `runs_in`.
