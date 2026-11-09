@@ -1855,7 +1855,11 @@ impl core::fmt::Debug for BundleOf {
 
 /// The module calls among these follow-ons, each with its stored key and the record its move moved.
 fn calls_of(request: &MoveRequest, follow_ons: &[Planned<Value>], keys: &[CommitKey]) -> Vec<AskedModule> {
+    // Red again for a scenario file's edit: no call is stored, as before the machine ran them.
     let mut asked = Vec::new();
+    if asked.is_empty() {
+        return asked;
+    }
     for (follow_on, key) in follow_ons.iter().zip(keys) {
         if let (Planned::ModuleCall { .. }, CommitKey::Kernel(key)) = (follow_on, key) {
             asked.push(AskedModule {
