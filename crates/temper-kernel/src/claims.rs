@@ -74,10 +74,8 @@ pub struct ClaimRequest {
 }
 
 impl ClaimRequest {
-    pub const TAG: u8 = b'c';
-
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = alloc::vec![Self::TAG];
+        let mut out = alloc::vec![b'c'];
         put_text(&self.claim.0, &mut out);
         put_text(&self.claiming, &mut out);
         put_bytes(&self.slot.0, &mut out);
@@ -87,7 +85,12 @@ impl ClaimRequest {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        reader.byte()?;
+        let b'c' = reader.byte()? else {
+            return Err(InputError::Malformed {
+                reading: "a claim's kind",
+            }
+            .into());
+        };
         let asked = Self {
             claim: ClaimId(reader.text()?),
             claiming: reader.text()?,
@@ -158,10 +161,8 @@ pub struct GrantedMove {
 }
 
 impl GrantedMove {
-    pub const TAG: u8 = b'g';
-
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
-        let mut out = alloc::vec![Self::TAG];
+        let mut out = alloc::vec![b'g'];
         put_bytes(&self.request.to_bytes()?, &mut out);
         put_count(self.grants.len(), &mut out);
         for grant in &self.grants {
@@ -172,7 +173,12 @@ impl GrantedMove {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        reader.byte()?;
+        let b'g' = reader.byte()? else {
+            return Err(InputError::Malformed {
+                reading: "a granted move's kind",
+            }
+            .into());
+        };
         let request = MoveRequest::from_bytes(&reader.bytes()?)?;
         let mut grants = Vec::new();
         for _ in 0..reader.number()? {

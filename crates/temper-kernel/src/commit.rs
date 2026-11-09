@@ -1482,8 +1482,8 @@ impl ActorMachine for MoveMachine {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 Ok(reply.to_bytes(None))
             }
-            Some(&ClaimRequest::TAG) => Ok(decide_claim(&ClaimRequest::from_bytes(request)?, txn)?.to_bytes()),
-            Some(&GrantedMove::TAG) => {
+            Some(b'c') => Ok(decide_claim(&ClaimRequest::from_bytes(request)?, txn)?.to_bytes()),
+            Some(b'g') => {
                 let reply = commit_with_grants(&GrantedMove::from_bytes(request)?, txn)?;
                 Ok(reply.to_bytes(None))
             }

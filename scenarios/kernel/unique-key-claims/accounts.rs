@@ -809,10 +809,10 @@ impl Run {
                     }
                 }
             }
-            if let Some(email) = log.iter().rev().find_map(|commit| email_written(commit, actor)) {
-                if let Some(other) = holders.insert(email.clone(), actor.clone()) {
-                    return self.stop(format!("two records hold the one value {email:?}: {other} and {actor}"));
-                }
+            if let Some(email) = log.iter().rev().find_map(|commit| email_written(commit, actor))
+                && let Some(other) = holders.insert(email.clone(), actor.clone())
+            {
+                return self.stop(format!("two records hold the one value {email:?}: {other} and {actor}"));
             }
         }
         for fact in &holder_facts {

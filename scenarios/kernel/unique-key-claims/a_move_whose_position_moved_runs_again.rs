@@ -102,7 +102,7 @@ fn keeps_moving(run: &mut Run) -> Result<(), Failure> {
             }) => break true,
             TaskStep::Answer(_) | TaskStep::NoAnswer => break false,
             TaskStep::Ask { ref body, .. } => {
-                if body.first() == Some(&GrantedMove::TAG) {
+                if GrantedMove::from_bytes(body).is_ok() {
                     commits_asked += 1;
                     if commits_asked > most {
                         return run.stop(format!("{commits_asked} attempts to commit, past the bound of {most}"));
