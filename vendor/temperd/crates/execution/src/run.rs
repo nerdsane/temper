@@ -151,9 +151,11 @@ pub fn library(
                     let wait = names::backoff_ms(u64::from(row.attempt));
                     let deadline = now.wall_ms.saturating_add(wait);
                     let attempts = row.attempt.saturating_add(1);
-                    let _ = attempts;
-                    if row.retries_left == 0 {
-                        txn.timer_fired(&firing.name, firing.generation)?;
+                    if row.gave_up {
+                        txn.timer_give_up(&firing.name, firing.generation, attempts, deadline)?;
+                    } else if row.retries_left == 0 {
+                        // The actor hears of it next, so it comes due now.
+                        txn.timer_give_up(&firing.name, firing.generation, attempts, now.wall_ms)?;
                     } else {
                         txn.timer_retry(&firing.name, firing.generation, deadline)?;
                     }

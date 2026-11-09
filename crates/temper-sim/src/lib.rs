@@ -1871,6 +1871,11 @@ impl<M: MakesMachine> Sim<M> {
     }
     /// A fault, if this transition draws for one, and with no work asked for between faults each does.
     fn drawn_fault(&mut self) -> Option<Step> {
+        if let Some(left) = self.moves_before_a_draw.checked_sub(1) {
+            self.moves_before_a_draw = left;
+            return None;
+        }
+        self.moves_before_a_draw = self.options.work_between_faults;
         self.fault_step()
     }
     /// A fault on this transition, if the seed draws one and one can happen now. Faults come per
@@ -2009,7 +2014,16 @@ impl<M: MakesMachine> Sim<M> {
                 let widest = usize::try_from(widest.max(1)).unwrap_or(usize::MAX);
                 vec![Step::Advance(1 + self.fault.choose(widest) as u64)]
             }
-            Move::Advance => vec![Step::Advance(50 + self.fault.choose(300) as u64)],
+            Move::Advance => {
+                let by = 50 + self.fault.choose(300) as u64;
+                // A stalled holder's lease is waited out by the clock, whatever the bucket serves.
+                let ceiling = if self.stalled_since.is_empty() {
+                    self.options.bucket_ceiling.max(1)
+                } else {
+                    1
+                };
+                vec![Step::Advance((by / ceiling).max(1))]
+            }
             Move::Request => self.request_steps(scenario),
             Move::Revive => self.revive_steps(),
             Move::Resume => self
