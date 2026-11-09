@@ -442,6 +442,13 @@ impl Messaging {
     pub const fn probe_bits(&self) -> u64 {
         self.reached.bits()
     }
+    /// The wakes on their way from this node, each by its actor and its entry.
+    pub fn wakes_out(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.sends.values().filter_map(|send| match &send.payload {
+            Payload::Wake(entry) => Some((send.actor.as_str(), entry.as_str())),
+            Payload::Body(_) => None,
+        })
+    }
     #[must_use]
     pub const fn counts(&self) -> Counts {
         self.counts

@@ -1479,6 +1479,16 @@ impl<A: Actor> Cluster<A> {
     }
     /// The code probes this node's process has taken, whoever is asking.
     #[must_use]
+    /// The wakes on their way from this node, each by its actor and its entry.
+    pub fn wakes_out_of(&self, node: u64) -> Vec<(String, String)> {
+        let Some(router) = self.nodes.get(&node).and_then(|h| h.node.router()) else {
+            return vec![];
+        };
+        let wakes = router.messaging().wakes_out();
+        wakes
+            .map(|(actor, entry)| (actor.to_owned(), entry.to_owned()))
+            .collect()
+    }
     pub fn probes_of(&self, node: u64) -> Vec<&'static str> {
         self.nodes.get(&node).map_or_else(Vec::new, Host::probes)
     }
