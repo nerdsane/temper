@@ -39,9 +39,9 @@ umask 022
 start_node() {
     "$built/temper-serve" --listen ":$port" --bucket-endpoint "$endpoint" --bucket "$bucket" \
         --bucket-keys "$bucket_keys" --node 1 --data "$base/data" --root-key "$keys/root" \
-        --platform-issuer "$keys/operator-issuer" "$@" >>"$base/out/node.log" 2>&1 &
+        --platform-issuer "$keys/operator-issuer" --stores "$base/stores" "$@" >>"$base/out/node.log" 2>&1 &
     pid=$!
-    echo "\$ temper-serve --listen :$port --bucket-endpoint $endpoint --bucket $bucket --data $base/data $*  # pid $pid"
+    echo "\$ temper-serve --listen :$port --bucket-endpoint $endpoint --bucket $bucket --data $base/data --stores $base/stores $*  # pid $pid"
 }
 wait_for_life() {
     for _ in $(seq 1 900); do
@@ -68,7 +68,7 @@ call() { # <who> <method> <path> [file holding the body]
 said() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p" "$base/out/said"; }
 body() { printf '%s' "$1" >"$base/out/body"; echo "$base/out/body"; }
 
-# ---- a first life, in a bucket no earlier run used, since a cluster's log keeps its first platform issuer, with no app: a tenant, an issuer, and an app, whose ids a node must be told ----
+# ---- one life, in a bucket no earlier run used, since a cluster's log keeps its first platform issuer, with no app: a tenant, an issuer, and an app. This node learns that app as it runs ----
 start_node
 wait_for_life 1
 call platform POST /tenants "$(body '{}')"
@@ -98,13 +98,7 @@ echo "exit ${PIPESTATUS[0]}"
 hash=$(sed -n 's/^admission: admitted \([0-9a-f]*\):.*/\1/p' "$base/out/admission")
 [ -n "$hash" ] || exit 1
 
-# ---- the node serves what it is started with, so it starts again, told of the app and its verdicts ----
-echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
-# ---- told of a second app too, whose verdicts directory holds none ----
-serving=(--app "$prefix" "$hash" "$store/$hash" --app "$unadmitted_prefix" "$hash" "$base/stores/no-verdict-was-written"
-    --overdue-fires "$prefix" 4 "this first run's one small node" 2 "its bucket is one process on this machine")
-start_node "${serving[@]}"
-wait_for_life 2
+# ---- no restart: the same running node takes the app's deploy, and its answer says when it has it ----
 call ann POST "$record/App.write" "$(body '{"says":"before any bundle"}')"
 call ann POST "/apps/$app/bundles" "$spec"
 call ann POST "$record/App.write" "$(body '{"says":"written over real http"}')"
@@ -127,8 +121,11 @@ call cara POST "$second/App.close" "$(body '{}')"
 
 # ---- the node dies, and comes back on the same disk and bucket ----
 echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
+# ---- told at its start of a second app, whose verdicts directory holds none ----
+serving=(--app "$prefix" "$hash" "$store/$hash" --app "$unadmitted_prefix" "$hash" "$base/stores/no-verdict-was-written"
+    --overdue-fires "$prefix" 4 "this first run's one small node" 2 "its bucket is one process on this machine")
 start_node "${serving[@]}"
-wait_for_life 3
+wait_for_life 2
 call ann GET "$record"
 call ann POST "$record/App.amend" "$(body '{"says":"amended by a later life"}')"
 call ann GET "$record"

@@ -593,6 +593,24 @@ impl Run {
         }
     }
 
+    /// One call as a real node's route makes it, through the node's door, which answers some requests for an actor
+    /// with no files itself. Comes back with the reply, if one came.
+    pub fn through_the_door(&mut self, from: u64, actor: &str, body: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
+        self.checks.take_ended(actor, body);
+        self.sim.call(from, actor, body, &mut self.checks)?;
+        self.sim.drive(&mut self.checks, |_| true, |_| false)?;
+        if self.checks.take_ended_peek(actor, body) {
+            return Ok(self.checks.take_ended(actor, body).flatten());
+        }
+        self.pass(PAST_ANY_LEASE_MS)?;
+        match self.checks.take_ended(actor, body) {
+            Some(reply) => Ok(reply),
+            None => self.stop(format!(
+                "{actor} was asked through the door from node {from} and its caller heard nothing"
+            )),
+        }
+    }
+
     /// A call a script needs an answer to.
     pub fn ask(&mut self, from: u64, actor: &str, body: &[u8]) -> Result<Vec<u8>, Failure> {
         match self.call(from, actor, body)? {
