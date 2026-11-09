@@ -13,12 +13,18 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use temper_ir::errors::InputError;
-use temper_ir::kinds::Sentence;
-use temper_ir::kinds::policy::{GroupRef, RoleRef, Who};
+use temper_ir::kinds::action::{Action, Sources};
+use temper_ir::kinds::policy::{Decision, GroupRef, RoleRef, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
+use temper_ir::kinds::{App, Sentence};
+use temper_ir::printed::printed;
+use temper_ir::schema::{InputRefusal, InputRefusalReason};
 use temper_ir::values::{Name, OpaqueId};
+use temper_step::rule_checks::Reads;
 
+use crate::commit::{MoveRequest, RefusedFor};
 use crate::log::{Reader, put_count, put_text};
+use crate::policy::DecidedBy;
 
 /// What a pending decision is asked about: one move of an action, or a read of a record type.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -554,4 +560,237 @@ impl TypedRefusal {
             self.how_to_ask.words()
         )
     }
+}
+
+/// A refusal's place in a reply: whether there is one, and then it.
+pub(crate) fn put_told(told: Option<&TypedRefusal>, out: &mut Vec<u8>) {
+    match told {
+        Some(told) => {
+            out.push(1);
+            told.put(out);
+        }
+        None => out.push(0),
+    }
+}
+
+pub(crate) fn read_told(reader: &mut Reader<'_>) -> Result<Option<TypedRefusal>, InputError> {
+    if reader.present()? {
+        Ok(Some(TypedRefusal::read(reader)?))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Everyone a permit of what `covers` names lets through, each once, in the order the app's policy holds them.
+fn who_would_pass(app: &App, covers: impl Fn(&What) -> bool) -> Vec<Passes> {
+    let mut who = Vec::new();
+    let permits = app.policy.statements.iter().filter(|one| one.decision == Decision::Permit);
+    for statement in permits.filter(|one| covers(&one.what)) {
+        let passes = Passes {
+            who: statement.who.clone(),
+            on_condition: statement.condition.is_some(),
+        };
+        if !who.contains(&passes) {
+            who.push(passes);
+        }
+    }
+    who
+}
+
+fn permits_this_move(what: &What, action: &Name) -> bool {
+    matches!(what, What::Moves { actions, .. } if actions.iter().any(|one| one.0 == *action))
+}
+
+fn permits_this_read(what: &What, record: &Name) -> bool {
+    matches!(what, What::Reads { record: read, .. } if read.0 == *record)
+}
+
+/// The refusal of a request no statement let through. A forbid is named, and no decision overrides one (S-POLICY-05).
+/// Otherwise there is no statement to name: it says who would pass, and to ask only where a grant could make this
+/// caller one of them and an answer could reach it.
+fn by_policy(said: Option<&DecidedBy>, who: Vec<Passes>, asked: Asked, record: &OpaqueId, caller: &Principal) -> TypedRefusal {
+    if let Some(DecidedBy::Forbid { statement, on_condition }) = said {
+        return TypedRefusal {
+            refused_by: RefusedBy::Statement {
+                name: statement.clone(),
+            },
+            would_pass: if *on_condition {
+                WouldPass::ForbidNoLongerHolding
+            } else {
+                WouldPass::Nothing
+            },
+            how_to_ask: HowToAsk::NoDecisionHelps,
+        };
+    }
+    let by_a_grant = |one: &Passes| matches!(one.who, Who::Group(_) | Who::Role(_) | Who::Owners);
+    let how_to_ask = if who.iter().any(by_a_grant) && may_ask(caller) {
+        HowToAsk::FileDecision {
+            asked,
+            record: record.clone(),
+        }
+    } else {
+        HowToAsk::NoDecisionHelps
+    };
+    TypedRefusal {
+        refused_by: RefusedBy::NoStatement,
+        would_pass: if who.is_empty() {
+            WouldPass::Nothing
+        } else {
+            WouldPass::Callers { who }
+        },
+        how_to_ask,
+    }
+}
+
+/// Does a refusal for this reason say something of the state of a record? The door decides whether its caller hears it.
+const fn tells_of_the_record(reason: &RefusedFor) -> bool {
+    matches!(
+        reason,
+        RefusedFor::WrongStatus
+            | RefusedFor::Guard { .. }
+            | RefusedFor::NoSuchChild { .. }
+            | RefusedFor::ChildExists { .. }
+            | RefusedFor::RuleBroken { .. }
+            | RefusedFor::RuleUnreadable { .. }
+            | RefusedFor::EffectCannotApply { .. }
+            | RefusedFor::CouldNotRun { .. }
+            | RefusedFor::RecordMoved
+    )
+}
+
+fn by_a_declaration(refused_by: RefusedBy, would_pass: WouldPass) -> TypedRefusal {
+    TypedRefusal {
+        refused_by,
+        would_pass,
+        how_to_ask: HowToAsk::NoDecisionHelps,
+    }
+}
+
+fn of_input(action: &Name, refused: &InputRefusal) -> TypedRefusal {
+    let problem = match &refused.reason {
+        InputRefusalReason::Undeclared => InputProblem::Undeclared,
+        InputRefusalReason::ServerDerived => InputProblem::ServerDerived,
+        InputRefusalReason::WrongType => InputProblem::WrongType,
+        InputRefusalReason::Missing => InputProblem::Missing,
+        InputRefusalReason::Repeated => InputProblem::Repeated,
+        InputRefusalReason::NoServerValue => InputProblem::NoServerValue,
+        InputRefusalReason::Limit(reached) => InputProblem::PastALimit {
+            resource: String::from(reached.resource),
+        },
+    };
+    by_a_declaration(
+        RefusedBy::Input {
+            action: action.clone(),
+            key: refused.key.clone(),
+            problem,
+        },
+        WouldPass::InputItsSchemaTakes,
+    )
+}
+
+/// Everyone who may read what this action's guard reads: what stops a caller the policy lets make the move (S-READ-01).
+fn who_may_read_its_guard(app: &App, declared: Option<&Action>) -> Vec<Passes> {
+    let links = declared.into_iter().flat_map(|action| &action.guard);
+    let mut tables: Vec<Name> = Vec::new();
+    for table in links.flat_map(|link| Reads::of(&link.condition).tables) {
+        if !tables.contains(&table) {
+            tables.push(table);
+        }
+    }
+    who_would_pass(app, |what| tables.iter().any(|table| permits_this_read(what, table)))
+}
+
+/// What the caller of this refused move reads, from what the app declares, what the door said of it if a door was
+/// asked, and what its schema said if that refused it. A policy that could not decide refused nothing (S-AUTH-11). A
+/// caller the policy would not let make the move hears only that, and nothing of the record's state, so nothing here
+/// says what it may not read.
+pub(crate) fn of_move(
+    app: &App,
+    asked: &MoveRequest,
+    reason: &RefusedFor,
+    said: Option<&DecidedBy>,
+    input: Option<&InputRefusal>,
+) -> Option<TypedRefusal> {
+    let action = &asked.action;
+    let declared = app.action(action);
+    let statuses = || match declared.map(|one| &one.sources) {
+        Some(Sources::Statuses(statuses) | Sources::Opening(statuses)) => statuses.clone(),
+        Some(Sources::Absent) | None => Vec::new(),
+    };
+    let on_policy = |who| {
+        let move_of_it = Asked::Move { action: action.clone() };
+        by_policy(said, who, move_of_it, &asked.record, &asked.principal)
+    };
+    let may_not_make_it = said.is_some_and(|said| *said != DecidedBy::Permit);
+    if tells_of_the_record(reason) && may_not_make_it {
+        return Some(on_policy(who_would_pass(app, |what| permits_this_move(what, action))));
+    }
+    let effect = |effect: &Name| RefusedBy::Effect {
+        action: action.clone(),
+        effect: effect.clone(),
+    };
+    let sources = || RefusedBy::Sources { action: action.clone() };
+    Some(match reason {
+        RefusedFor::EngineError { .. } => return None,
+        RefusedFor::PolicyRefused if said == Some(&DecidedBy::Permit) => on_policy(who_may_read_its_guard(app, declared)),
+        RefusedFor::PolicyRefused => on_policy(who_would_pass(app, |what| permits_this_move(what, action))),
+        RefusedFor::UndeclaredAction => by_a_declaration(
+            RefusedBy::Undeclared { action: action.clone() },
+            WouldPass::Nothing,
+        ),
+        RefusedFor::BadInput { .. } => match input {
+            Some(input) => of_input(action, input),
+            None => by_a_declaration(RefusedBy::Request, WouldPass::InputItsSchemaTakes),
+        },
+        RefusedFor::RecordExists => by_a_declaration(sources(), WouldPass::AnAbsentRecord),
+        RefusedFor::NoSuchRecord => by_a_declaration(sources(), WouldPass::ARecordThatExists),
+        RefusedFor::WrongStatus => by_a_declaration(sources(), WouldPass::Statuses { statuses: statuses() }),
+        RefusedFor::Guard { sentence } => {
+            let links = declared.into_iter().flat_map(|one| &one.guard);
+            let link = links.into_iter().find(|link| link.sentence == *sentence);
+            by_a_declaration(
+                RefusedBy::Guard {
+                    action: action.clone(),
+                    sentence: sentence.clone(),
+                    printed: link.map(|link| printed(&link.condition)).unwrap_or_default(),
+                },
+                WouldPass::AnotherState,
+            )
+        }
+        RefusedFor::NoSuchChild { record } | RefusedFor::ChildExists { record } => {
+            by_a_declaration(effect(record), WouldPass::AnotherState)
+        }
+        RefusedFor::EffectCannotApply { effect: named } => by_a_declaration(effect(named), WouldPass::AnotherState),
+        RefusedFor::RuleBroken { rule, sentence } => by_a_declaration(
+            RefusedBy::Rule {
+                rule: rule.clone(),
+                sentence: sentence.clone(),
+            },
+            WouldPass::AnotherState,
+        ),
+        RefusedFor::RuleUnreadable { rule, .. } => {
+            let declared_rule = app.rules.iter().find(|one| one.name == *rule);
+            by_a_declaration(
+                RefusedBy::Rule {
+                    rule: rule.clone(),
+                    sentence: declared_rule.map_or_else(|| Sentence(String::new()), |one| one.sentence.clone()),
+                },
+                WouldPass::Nothing,
+            )
+        }
+        RefusedFor::CouldNotRun { .. } => by_a_declaration(
+            RefusedBy::CouldNotRun { action: action.clone() },
+            WouldPass::Nothing,
+        ),
+        RefusedFor::NoKey => by_a_declaration(RefusedBy::Request, WouldPass::AKey),
+        RefusedFor::KeyConflict => by_a_declaration(RefusedBy::Request, WouldPass::AnotherKey),
+        RefusedFor::RecordMoved => by_a_declaration(RefusedBy::Request, WouldPass::TheRecordAsItStands),
+    })
+}
+
+/// What the caller of this refused read reads. A refused read is no ask: filing a decision on it is the caller's to do.
+pub(crate) fn of_read(app: &App, record: &Name, id: &OpaqueId, caller: &Principal, said: Option<&DecidedBy>) -> TypedRefusal {
+    let who = who_would_pass(app, |what| permits_this_read(what, record));
+    let read_of_it = Asked::Read { record: record.clone() };
+    by_policy(said, who, read_of_it, id, caller)
 }

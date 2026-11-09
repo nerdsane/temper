@@ -20,7 +20,7 @@ use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_step::rule_checks::Reads;
 
-use crate::policy::{Authority, PolicyDoor, ReadAnswer, ReadRequest, RequestResource};
+use crate::policy::{Authority, DecidedBy, PolicyDoor, ReadAnswer, ReadRequest, RequestResource};
 
 /// What a machine asks its read decisions of, and the grants it reads.
 #[derive(Debug)]
@@ -118,6 +118,17 @@ impl AuthorizedRead {
     pub const fn fields(&self) -> &BTreeMap<Name, Value> {
         &self.fields
     }
+}
+
+/// What decided a read the door refused this caller, which is all its refusal may say of it (S-POLICY-06).
+pub(crate) fn decided_read(stored: StoredRecord, caller: &Principal, at: ReadAt<'_>, under: &UnderPolicy) -> DecidedBy {
+    let resource = RequestResource {
+        record: stored.record,
+        id: stored.id,
+        fields: stored.fields,
+    };
+    let asked = ReadRequest::for_record(caller, at.cause, at.now.clone(), resource, &under.authority);
+    under.door.read_decided_by(&asked)
 }
 
 /// What the door says of a guard's reads.

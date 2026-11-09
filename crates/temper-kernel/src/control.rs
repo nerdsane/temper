@@ -29,7 +29,7 @@ use crate::commit::{
     kernel_request, read_that_did_not_answer,
 };
 use crate::log::{Reader, put_text, read_value, write_value};
-use crate::refusal::Asked;
+use crate::refusal::{Asked, may_ask};
 use crate::scope::RunningScope;
 use crate::start::{ReadAnswer, StartFailure};
 use crate::{MachineError, Txn};
@@ -393,6 +393,12 @@ const PARENT: &str = "parent";
 const HOLDER_EPOCH: &str = "holder_epoch";
 const REFUSED_WHY: &str = "refused_why";
 const ADMITTED: &str = "admitted";
+/// What holds a pending decision in the log.
+const PENDING_DECISION: &str = "PendingDecision";
+const ASK_DECISION: &str = "AskDecision";
+const ASKED_MOVE: &str = "asked_move";
+const ASKED_READ: &str = "asked_read";
+const ASKED_OF: &str = "asked_of";
 
 fn name(text: &str) -> Result<Name, MachineError> {
     Ok(Name::parse(text)?)
@@ -434,9 +440,28 @@ pub struct PendingDecision {
     pub record: OpaqueId,
 }
 
-/// Each pending decision that waits in this control actor's log, in the log's order.
-pub fn pending_decisions(_log: &[CommitRecord]) -> Vec<PendingDecision> {
-    Vec::new()
+/// Each pending decision that waits in this control actor's log, in the log's order. No move answers one yet, so each
+/// one filed waits (`docs/NOT-WIRED.md`).
+pub fn pending_decisions(log: &[CommitRecord]) -> Vec<PendingDecision> {
+    let filed = log.iter().filter_map(|commit| {
+        let fields = &written_of(commit, PENDING_DECISION)?.fields;
+        let asked = match (text_of(fields, ASKED_MOVE), text_of(fields, ASKED_READ)) {
+            (Some(action), None) => Asked::Move {
+                action: name(&action).ok()?,
+            },
+            (None, Some(record)) => Asked::Read {
+                record: name(&record).ok()?,
+            },
+            _ => return None,
+        };
+        Some(PendingDecision {
+            id: commit.position,
+            caller: commit.principal.clone(),
+            asked,
+            record: OpaqueId::new(text_of(fields, ASKED_OF)?),
+        })
+    });
+    filed.collect()
 }
 
 /// A proposal, as the log holds it.
@@ -681,6 +706,44 @@ impl Control<'_> {
         Ok(ControlReply::Committed { position })
     }
 
+    /// A caller's own ask (S-POLICY-06): one pending decision on what it asks, unless one already waits, which it hears
+    /// of. So a retry needs no key of its own, and at most one waits per caller, action and record.
+    fn ask_decision(
+        &self,
+        asked: &Asked,
+        record: &OpaqueId,
+        caller: &Principal,
+        txn: &mut impl Txn,
+    ) -> Result<ControlReply, MachineError> {
+        if !may_ask(caller) {
+            return Ok(ControlReply::Refused {
+                reason: ControlRefusal::Caller,
+            });
+        }
+        let same_caller = |one: &PendingDecision| one.caller.kind() == caller.kind() && one.caller.id() == caller.id();
+        let filed = pending_decisions(&self.log.commits);
+        let waiting = filed
+            .iter()
+            .find(|one| same_caller(one) && one.asked == *asked && one.record == *record);
+        if let Some(waiting) = waiting {
+            return Ok(ControlReply::DecisionWaits { decision: waiting.id });
+        }
+        let position = self.log.next_position();
+        let what = match asked {
+            Asked::Move { action } => (name(ASKED_MOVE)?, Value::Text(String::from(action.as_str()))),
+            Asked::Read { record } => (name(ASKED_READ)?, Value::Text(String::from(record.as_str()))),
+        };
+        let fields = [what, (name(ASKED_OF)?, Value::Text(String::from(record.as_str())))];
+        let written = WrittenRecord {
+            record: name(PENDING_DECISION)?,
+            id: OpaqueId::new(position.to_string()),
+            fields: fields.into_iter().collect(),
+        };
+        let request = Self::caller_request(ASK_DECISION, caller, &format!("decision/{position}"))?;
+        let decision = self.append(&request, Cause::Request, written, txn)?;
+        Ok(ControlReply::DecisionWaits { decision })
+    }
+
     /// Whether the barrier has answered this deploy. No node has adopted one yet, so none is answered.
     fn answer_of(&self, deploy: u64) -> ControlReply {
         let moves = pointer_moves(&self.log.commits);
@@ -722,9 +785,11 @@ impl Control<'_> {
             } => self.deploy(*proposal, principal, key, txn),
             ControlRequest::AnswerOf { deploy } => Ok(self.answer_of(*deploy)),
             ControlRequest::Pointer => Ok(self.pointer()),
-            ControlRequest::AskDecision { .. } => Ok(ControlReply::Refused {
-                reason: ControlRefusal::Caller,
-            }),
+            ControlRequest::AskDecision {
+                asked,
+                record,
+                principal,
+            } => self.ask_decision(asked, record, principal, txn),
         }
     }
 }
