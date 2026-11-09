@@ -20,7 +20,7 @@ One app's control actor takes proposals one at a time, each of one of two bundle
 | `a_stored_answer_stands_whatever_reviewer_is_configured` | S-VERIFY-08, S-EVOLVE-12 | The same three, once a new reviewer is configured |
 | `a_start_with_no_end_ends_unknown` | S-VERIFY-01, S-WORK-07 | `an_admission_ends_under_the_holder_that_began_it`: the replaced run's end lands under the new holder; and `at_rest_every_proposal_has_ended` once its node dies |
 
-`RESULTS.md` has each shortest run. The rules are the author's own. No plant agent has tried this model.
+`RESULTS.md` has each shortest run. `checks/79-models-of-the-rest` runs the default size and `races`. The rules are the author's own. No plant agent has tried this model.
 
 ## What it found
 
@@ -54,6 +54,7 @@ The rest comes with the unit `module-build-and-review` (S-MODULE-03, S-MODULE-08
 ```sh
 cargo run --release --offline --locked -- check
 cargo run --release --offline --locked -- check --size=one
+cargo run --release --offline --locked -- check --size=two-reviewers
 cargo run --release --offline --locked -- check --size=three
 cargo run --release --offline --locked -- races
 ```
