@@ -18,7 +18,7 @@ use temper_ir::limits::{Below, DepthLeft, RECURSION};
 use temper_ir::schema::{CheckedInput, InputSchema, ServerValues};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 
-use crate::interpret::{Decided, Frame, Planned, Refusal, Tables, Transition, evaluate, transition_within};
+use crate::interpret::{Decided, Frame, Planned, Refusal, Tables, Transition, evaluate, transition};
 use crate::on_values::{MoveFacts, OnValues};
 use crate::rule_checks::{GeneratedCheck, generate_checks};
 use crate::value_side::{Step, StepError, ValueSide};
@@ -312,7 +312,7 @@ fn checked_transition<S: ValueSide>(
 @*/
 {
     /*@ let ghost answers = side.answers(); @*/
-    let moved = match transition_within(side, table.app(), action, before, id, depth)? {
+    let moved = match transition(side, table.app(), action, before, id, depth)? {
         Decided::Applied(moved) => moved,
         Decided::Refused(refusal) => return Ok(Err(refusal)),
     };
@@ -431,7 +431,7 @@ pub fn rule_reads_true(
         Some((this, id)) => frame.reading_this(this, id),
         None => frame,
     };
-    let Ok(value) = evaluate(&mut side, expr, &frame) else {
+    let Ok(value) = evaluate(&mut side, expr, &frame, DepthLeft::of(RECURSION)) else {
         return false;
     };
     side.may_go_on(&value).unwrap_or(false)

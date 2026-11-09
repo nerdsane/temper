@@ -22,7 +22,7 @@ use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::limits::{Below, DepthLeft, RECURSION};
 use temper_ir::values::Name;
 
-use crate::interpret::{Frame, Refusal, Tables, Transition, eval, table_of};
+use crate::interpret::{Frame, Refusal, Tables, Transition, evaluate, table_of};
 use crate::value_side::{Step, ValueSide};
 /*@ use crate::interpret::{means, names_are_ordered}; @*/
 /*@ use crate::value_side::{Asked, StepError, copies_are_the_term}; @*/
@@ -932,7 +932,7 @@ impl GeneratedCheck {
             final(side).answers() == old(side).answers(),
             held == Ok::<bool, StepError>(true) ==> held_in::<S>(old(side).answers(), self.holds, *frame, depth.levels()),
     @*/ {
-        let holds = eval(side, &self.holds, frame, depth.child())?;
+        let holds = evaluate(side, &self.holds, frame, depth.child())?;
         side.may_go_on(&holds)
     }
 }

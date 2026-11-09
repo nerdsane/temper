@@ -35,7 +35,7 @@ use temper_ir::kinds::rule::{Rule, RuleForm};
 /*@ use temper_ir::kinds::rule::HelperFact; @*/
 use temper_ir::limits::{Below, DepthLeft, RECURSION};
 use temper_ir::values::Name;
-use temper_step::interpret::{Decided, Frame, Tables, Transition, eval, transition_within};
+use temper_step::interpret::{Decided, Frame, Tables, Transition, evaluate, transition};
 /*@ use temper_step::interpret::{decides_as, frame_over, has_written, means, names_are_ordered, reading_after_move, reading_own, table_in}; @*/
 use temper_step::value_side::ValueSide;
 /*@ use temper_step::value_side::{Asked, side_terms_behave}; @*/
@@ -617,7 +617,7 @@ fn moves_of<'a, S: Asks<'a>>(
         @*/
         {
             side.beginning_move(action, *case);
-            let decided = transition_within(side, app, action, before, &moved_id, depth);
+            let decided = transition(side, app, action, before, &moved_id, depth);
             let conditions = side.ending_move();
             match decided {
                 Ok(Decided::Applied(moved)) => {
@@ -718,7 +718,7 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
             Some(next) => frame.reading_next(next),
             None => frame,
         };
-        match eval(&mut self.side, holds, &frame, depth.child()) {
+        match evaluate(&mut self.side, holds, &frame, depth.child()) {
             Ok(said) => self.side.truth_as_text(&said),
             Err(_) => None,
         }
@@ -745,7 +745,7 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
     @*/ {
         self.side.beginning_reading();
         let frame = Frame::over(self.app, tables).reading_this(row, id);
-        match eval(&mut self.side, holds, &frame, depth.child()) {
+        match evaluate(&mut self.side, holds, &frame, depth.child()) {
             Ok(said) => self.side.truth_as_text(&said),
             Err(_) => None,
         }

@@ -24,7 +24,7 @@ use temper_ir::kinds::expr::{BinaryOp, BindOp, Context, Expr, ManyOp, UnaryOp};
 use temper_ir::kinds::policy::Grantable;
 use temper_ir::kinds::record::{Record, Stamp};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
-use temper_ir::limits::{Below, DepthLeft, RECURSION};
+use temper_ir::limits::{Below, DepthLeft};
 use temper_ir::values::{Name, Value};
 
 use crate::value_side::{Step, StepError, ValueSide};
@@ -185,11 +185,6 @@ impl<'a, T> Frame<'a, T> {
 }
 
 /*@ } @*/
-
-/// The value of one expression.
-pub fn evaluate<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>) -> Step<S::Term> {
-    eval(side, expr, frame, DepthLeft::of(RECURSION))
-}
 
 /*@ verus! { @*/
 
@@ -684,7 +679,13 @@ impl<'a, T> Frame<'a, T> {
     }
 }
 
-pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, depth: DepthLeft) -> Step<S::Term> /*@ named made @*/
+/// The value of one expression, with this many levels for it: past them it stops.
+pub fn evaluate<S: ValueSide>(
+    side: &mut S,
+    expr: &Expr,
+    frame: &Frame<'_, S::Term>,
+    depth: DepthLeft,
+) -> Step<S::Term> /*@ named made @*/
 /*@
     requires
         names_are_ordered(),
@@ -730,15 +731,15 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
         Expr::CallerIs(kind) => side.caller_is(*kind),
         Expr::AgentKindIs(kind) => side.agent_kind_is(kind),
         Expr::Field { of, record, field } => {
-            let of = eval(side, of, frame, below.child())?;
+            let of = evaluate(side, of, frame, below.child())?;
             side.field(&of, record, field)
         }
         Expr::Stamp { of, which } => {
-            let of = eval(side, of, frame, below.child())?;
+            let of = evaluate(side, of, frame, below.child())?;
             side.stamp(&of, *which)
         }
         Expr::Unary(op, one) => {
-            let one = eval(side, one, frame, below.child())?;
+            let one = evaluate(side, one, frame, below.child())?;
             unary(side, *op, &one)
         }
         Expr::Binary(BinaryOp::ChildId, one, two) => {
@@ -774,13 +775,13 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
                 | Expr::Format { .. }
                 | Expr::CronNext { .. }
                 | Expr::Digest(_)
-                | Expr::Calendar { .. } => eval(side, one, frame, below.child())?,
+                | Expr::Calendar { .. } => evaluate(side, one, frame, below.child())?,
             };
-            let second = eval(side, two, frame, below.child())?;
+            let second = evaluate(side, two, frame, below.child())?;
             binary(side, BinaryOp::ChildId, &first, &second)
         }
         Expr::Binary(BinaryOp::Implies, one, two) => {
-            let first = eval(side, one, frame, below.child())?;
+            let first = evaluate(side, one, frame, below.child())?;
             // What `implies` has settled by its first side, its second never runs for.
             let second = side.choose(
                 &first,
@@ -794,7 +795,7 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
                         final(side).answers() == answers,
                         chosen matches Ok(value) ==> means::<S>(answers, **two, *frame, below.levels()) == Some(value),
                 @*/
-                { eval(side, two, frame, below.child()) },
+                { evaluate(side, two, frame, below.child()) },
                 |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
                 /*@
                     requires
@@ -834,8 +835,8 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
             one,
             two,
         ) => {
-            let first = eval(side, one, frame, below.child())?;
-            let second = eval(side, two, frame, below.child())?;
+            let first = evaluate(side, one, frame, below.child())?;
+            let second = evaluate(side, two, frame, below.child())?;
             binary(side, *op, &first, &second)
         }
         // `and` and `or` stop at the first item that settles them, so a later item that would stop the
@@ -867,7 +868,7 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
                             final(side).answers() == answers,
                             chosen matches Ok(value) ==> means::<S>(answers, *item, *frame, below.levels()) == Some(value),
                     @*/
-                    { eval(side, item, frame, below.child()) },
+                    { evaluate(side, item, frame, below.child()) },
                     |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
                     /*@
                         requires
@@ -917,7 +918,7 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
                             final(side).answers() == answers,
                             chosen matches Ok(value) ==> means::<S>(answers, *item, *frame, below.levels()) == Some(value),
                     @*/
-                    { eval(side, item, frame, below.child()) },
+                    { evaluate(side, item, frame, below.child()) },
                 )?;
                 /*@ proof { assert(items@[it.index@ as int] == *item); } @*/
             }
@@ -937,7 +938,7 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
                     values_upto::<S>(answers, items@, *frame, below.levels(), it.index@ as nat) == Some(made@),
             @*/
             {
-                made.push(eval(side, item, frame, below.child())?);
+                made.push(evaluate(side, item, frame, below.child())?);
                 /*@ proof { assert(items@[it.index@ as int] == *item); } @*/
             }
             side.make_set(made)
@@ -956,7 +957,7 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
                     values_upto::<S>(answers, items@, *frame, below.levels(), it.index@ as nat) == Some(made@),
             @*/
             {
-                made.push(eval(side, item, frame, below.child())?);
+                made.push(evaluate(side, item, frame, below.child())?);
                 /*@ proof { assert(items@[it.index@ as int] == *item); } @*/
             }
             side.make_list(made)
@@ -966,7 +967,7 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
             then,
             otherwise,
         } => {
-            let condition = eval(side, condition, frame, below.child())?;
+            let condition = evaluate(side, condition, frame, below.child())?;
             side.choose(
                 &condition,
                 |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
@@ -979,7 +980,7 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
                         final(side).answers() == answers,
                         chosen matches Ok(value) ==> means::<S>(answers, **then, *frame, below.levels()) == Some(value),
                 @*/
-                { eval(side, then, frame, below.child()) },
+                { evaluate(side, then, frame, below.child()) },
                 |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
                 /*@
                     requires
@@ -990,7 +991,7 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
                         final(side).answers() == answers,
                         chosen matches Ok(value) ==> means::<S>(answers, **otherwise, *frame, below.levels()) == Some(value),
                 @*/
-                { eval(side, otherwise, frame, below.child()) },
+                { evaluate(side, otherwise, frame, below.child()) },
             )
         }
         Expr::MakeRecord(fields) => {
@@ -1017,7 +1018,7 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
                         ==> means::<S>(answers, *all[at].1, *frame, below.levels()) == Some(made@[*all[at].0]),
             @*/
             {
-                let meant = eval(side, value, frame, below.child())?;
+                let meant = evaluate(side, value, frame, below.child())?;
                 made.insert(name.clone(), meant);
                 /*@
                 proof {
@@ -1031,8 +1032,8 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
             side.make_record(made)
         }
         Expr::With { of, field, value } => {
-            let of = eval(side, of, frame, below.child())?;
-            let value = eval(side, value, frame, below.child())?;
+            let of = evaluate(side, of, frame, below.child())?;
+            let value = evaluate(side, value, frame, below.child())?;
             side.with(&of, field, &value)
         }
         Expr::MakeMap(entries) => {
@@ -1049,27 +1050,27 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
                     entries_upto::<S>(answers, entries@, *frame, below.levels(), it.index@ as nat) == Some(made@),
             @*/
             {
-                let key = eval(side, &entry.0, frame, below.child())?;
-                made.push((key, eval(side, &entry.1, frame, below.child())?));
+                let key = evaluate(side, &entry.0, frame, below.child())?;
+                made.push((key, evaluate(side, &entry.1, frame, below.child())?));
                 /*@ proof { assert(entries@[it.index@ as int] == *entry); } @*/
             }
             side.make_map(made)
         }
         Expr::Put { map, key, value } => {
-            let map = eval(side, map, frame, below.child())?;
-            let key = eval(side, key, frame, below.child())?;
-            let value = eval(side, value, frame, below.child())?;
+            let map = evaluate(side, map, frame, below.child())?;
+            let key = evaluate(side, key, frame, below.child())?;
+            let value = evaluate(side, value, frame, below.child())?;
             side.put(map, &key, value)
         }
         Expr::Variant { name, payload } => match payload {
             Some(payload) => {
-                let payload = eval(side, payload, frame, below.child())?;
+                let payload = evaluate(side, payload, frame, below.child())?;
                 side.variant(name, Some(&payload))
             }
             None => side.variant(name, None),
         },
         Expr::Match { on, arms } => {
-            let on = eval(side, on, frame, below.child())?;
+            let on = evaluate(side, on, frame, below.child())?;
             // From the last arm back: an arm's own variant runs its body, and any other leaves what the
             // arms after it gave. So only the arm a value takes runs over values.
             let mut later: Step<S::Term> = side.no_matching_arm();
@@ -1107,9 +1108,9 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
                                     value: side.payload(&on, &arm.variant)?,
                                     outer: frame.bound,
                                 };
-                                eval(side, &arm.body, &frame.holding(&binding), below.child())
+                                evaluate(side, &arm.body, &frame.holding(&binding), below.child())
                             }
-                            None => eval(side, &arm.body, frame, below.child()),
+                            None => evaluate(side, &arm.body, frame, below.child()),
                         }
                     },
                     |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
@@ -1124,7 +1125,7 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
             later
         }
         Expr::Bind { op, over, bound, body } => {
-            let over = eval(side, over, frame, below.child())?;
+            let over = evaluate(side, over, frame, below.child())?;
             let run = |side: &mut S, item: &S::Term| -> Step<S::Term> /*@ named ran @*/
             /*@
                 requires
@@ -1140,7 +1141,7 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
                     value: copy_of::<S>(item),
                     outer: frame.bound,
                 };
-                eval(side, body, &frame.holding(&binding), below.child())
+                evaluate(side, body, &frame.holding(&binding), below.child())
             };
             match op {
                 BindOp::ForAll => side.for_all(&over, run),
@@ -1156,8 +1157,8 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
             bound,
             body,
         } => {
-            let over = eval(side, over, frame, below.child())?;
-            let start = eval(side, start, frame, below.child())?;
+            let over = evaluate(side, over, frame, below.child())?;
+            let start = evaluate(side, start, frame, below.child())?;
             side.fold(
                 &over,
                 start,
@@ -1186,7 +1187,7 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
                         value: copy_of::<S>(item),
                         outer: Some(&holding_total),
                     };
-                    eval(side, body, &frame.holding(&holding_item), below.child())
+                    evaluate(side, body, &frame.holding(&holding_item), below.child())
                 },
             )
         }
@@ -1204,24 +1205,24 @@ pub fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>,
                     values_upto::<S>(answers, values@, *frame, below.levels(), it.index@ as nat) == Some(made@),
             @*/
             {
-                made.push(eval(side, item, frame, below.child())?);
+                made.push(evaluate(side, item, frame, below.child())?);
                 /*@ proof { assert(values@[it.index@ as int] == *item); } @*/
             }
             side.format(template.as_str(), made)
         }
         Expr::CronNext { timer, after } => {
-            let after = eval(side, after, frame, below.child())?;
+            let after = evaluate(side, after, frame, below.child())?;
             let Some(declared) = frame.app.timer(timer) else {
                 return Err(StepError::NotDeclared(timer.clone()));
             };
             cron_next(side, declared, &after)
         }
         Expr::Digest(text) => {
-            let text = eval(side, text, frame, below.child())?;
+            let text = evaluate(side, text, frame, below.child())?;
             side.digest(&text)
         }
         Expr::Calendar { part, of } => {
-            let time = eval(side, of, frame, below.child())?;
+            let time = evaluate(side, of, frame, below.child())?;
             side.calendar(*part, &time)
         }
     }
@@ -1266,7 +1267,7 @@ pub(crate) fn fields_of<S: ValueSide>(
     @*/
     {
         /*@ let ghost before = made@; @*/
-        let meant = eval(side, value, frame, below.child())?;
+        let meant = evaluate(side, value, frame, below.child())?;
         made.insert(name.clone(), meant);
         /*@
         proof {
@@ -2339,8 +2340,10 @@ fn starts_from<S: ValueSide>(side: &mut S, record: &Record, this: &S::Term, from
     Ok(may_start)
 }
 
-/// The one step of one action on one record, with this many levels for each expression.
-pub fn transition_within<S: ValueSide>(
+/// The one step of one action on one record, with this many levels for each expression. It checks where the action
+/// may start and its guard, and computes the next records and the follow-ons. The rules are `rule_checks`', on what
+/// this returns.
+pub fn transition<S: ValueSide>(
     side: &mut S,
     app: &App,
     action: &Action,
@@ -2472,7 +2475,7 @@ pub fn transition_within<S: ValueSide>(
             guard_stops::<S>(answers, action.guard@, frame, depth.levels(), it.index@ as nat) == Some(None::<Sentence>),
     @*/
     {
-        let holds = eval(side, &require.condition, &frame, depth.child())?;
+        let holds = evaluate(side, &require.condition, &frame, depth.child())?;
         /*@ proof { assert(action.guard@[it.index@ as int] == *require); } @*/
         if !side.may_go_on(&holds)? {
             /*@
@@ -2641,7 +2644,7 @@ fn apply_effect<S: ValueSide>(
             field,
             value,
         } => {
-            let value = eval(side, value, frame, depth.child())?;
+            let value = evaluate(side, value, frame, depth.child())?;
             writes.set_field(side, &action.record, id, field, &value)?;
         }
         Effect::Set {
@@ -2649,13 +2652,13 @@ fn apply_effect<S: ValueSide>(
             field,
             value,
         } => {
-            let child = eval(side, child, frame, depth.child())?;
+            let child = evaluate(side, child, frame, depth.child())?;
             let child = side.id_of(record, &child)?;
             let exists = side.has_key(table_of(&writes.next, record)?, &child)?;
             if !side.may_go_on(&exists)? {
                 return Ok(Some(Refusal::NoSuchChild { record: record.clone() }));
             }
-            let value = eval(side, value, frame, depth.child())?;
+            let value = evaluate(side, value, frame, depth.child())?;
             writes.set_field(side, record, &child, field, &value)?;
         }
         Effect::Spawn {
@@ -2666,7 +2669,7 @@ fn apply_effect<S: ValueSide>(
             let Some(declared) = app.record(record) else {
                 return Err(StepError::NotDeclared(record.clone()));
             };
-            let child = eval(side, child, frame, depth.child())?;
+            let child = evaluate(side, child, frame, depth.child())?;
             let child = side.id_of(record, &child)?;
             let exists = side.has_key(table_of(&writes.next, record)?, &child)?;
             let absent = side.not(&exists)?;
@@ -2697,7 +2700,7 @@ fn optional<S: ValueSide>(
 @*/
 {
     match expr {
-        Some(expr) => Ok(Some(eval(side, expr, frame, depth.child())?)),
+        Some(expr) => Ok(Some(evaluate(side, expr, frame, depth.child())?)),
         None => Ok(None),
     }
 }
@@ -2729,7 +2732,7 @@ fn plan<S: ValueSide>(
             let on = match on {
                 Target::This => None,
                 Target::Child { record, id: child } => {
-                    let child = eval(side, child, frame, depth.child())?;
+                    let child = evaluate(side, child, frame, depth.child())?;
                     Some((record.clone(), side.id_of(record, &child)?))
                 }
             };
@@ -2746,7 +2749,7 @@ fn plan<S: ValueSide>(
             paths,
         } => Planned::Message {
             action: target.clone(),
-            to: eval(side, to, frame, depth.child())?,
+            to: evaluate(side, to, frame, depth.child())?,
             input: fields_of(side, input, frame, depth)?,
             paths: paths.clone(),
         },
@@ -2774,17 +2777,17 @@ fn plan<S: ValueSide>(
             paths,
         } => Planned::OutsideCall {
             destination: destination.clone(),
-            request: eval(side, request, frame, depth.child())?,
+            request: evaluate(side, request, frame, depth.child())?,
             paths: paths.clone(),
         },
         FollowOn::ModuleCall { module, input, paths } => Planned::ModuleCall {
             module: module.clone(),
-            input: eval(side, input, frame, depth.child())?,
+            input: evaluate(side, input, frame, depth.child())?,
             paths: paths.clone(),
         },
         FollowOn::Grant(change) => Planned::Grant {
             gives: change.gives,
-            holder: eval(side, &change.holder, frame, depth.child())?,
+            holder: evaluate(side, &change.holder, frame, depth.child())?,
             what: change.what.clone(),
             scope: optional(side, change.scope.as_ref(), frame, depth)?,
             expiry: optional(side, change.expiry.as_ref(), frame, depth)?,
@@ -2825,7 +2828,7 @@ fn timer_due<S: ValueSide>(
                 Some(own) => Frame::over(app, next).reading_this(own, id),
                 None => Frame::over(app, next),
             };
-            let after = eval(side, after, &frame, depth.child())?;
+            let after = evaluate(side, after, &frame, depth.child())?;
             side.time_plus(&now, &after)
         }
         TimerWhen::Cron { schedule, zone } => side.cron_next(schedule.as_str(), zone.as_str(), &now),
@@ -2834,16 +2837,16 @@ fn timer_due<S: ValueSide>(
 
 /*@ } @*/
 
-/// The one step of one action on one record. It checks where the action may start and its guard, and
-/// computes the next records and the follow-ons. The rules are `rule_checks`', on what this returns.
-pub fn transition<S: ValueSide>(
-    side: &mut S,
-    app: &App,
-    action: &Action,
-    before: &Tables<S::Term>,
-    id: &S::Term,
-) -> Step<Decided<S::Term>> {
-    transition_within(side, app, action, before, id, &DepthLeft::whole(RECURSION))
+/// What an action's expressions are read with, for what names a step's side and not a function: `evaluate`, as a
+/// method of whatever a step runs over.
+pub trait Evaluates: ValueSide {
+    fn evaluated(&mut self, expr: &Expr, frame: &Frame<'_, Self::Term>, depth: DepthLeft) -> Step<Self::Term>;
+}
+
+impl<S: ValueSide> Evaluates for S {
+    fn evaluated(&mut self, expr: &Expr, frame: &Frame<'_, S::Term>, depth: DepthLeft) -> Step<S::Term> {
+        evaluate(self, expr, frame, depth)
+    }
 }
 
 // ---- what the loader reads of a condition ----
