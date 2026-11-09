@@ -66,3 +66,7 @@ scenario=faults_stay_on_through_an_install_and_a_roll seed=53 commit=12a1b097f8c
 The first full run of 200 seeds. The simulator drew from the seed whether a node a script lost for its own purposes had gone for good, and a third of seeds said it had, so the script's boot of it was refused.
 
 scenario=machine_faults_outlast_a_restart seed=4 commit=257e97c6b5794c983a5c18ce390aaa609e7d01b0 assertion=node 1 was lost for good, and it booted
+
+A database that closed on a full disk left its shared memory in the simulated disk, past the removal of its directory. Seed 90 of `answers_name_their_actor_and_position` met it at dc266effb81e, and this script meets it on any seed. The scenario ran at the commit below, where `remove_all` took only the files.
+
+scenario=holder_serves_again_once_its_disk_has_room seed=1 commit=e681db7e2274a5df6e4169f4dfc9fe5c87417223 assertion=the disk has room again and a can't be restored on it: Some("NeverRan(Refused(Fenced))")

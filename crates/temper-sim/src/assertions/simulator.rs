@@ -5,10 +5,6 @@
 //! commits did by the keys it writes: `row/<id>` and `pair/<id>` for a write made of two rows, and the
 //! kernel's own `commit/<position>` for a write that is one whole row: there, a row that reads as the
 //! commit at its own position is its own pair. One that writes none of these shows nothing of them.
-//!
-//! A log row that reads as no commit at all shows nothing of a commit either. A scenario's machine commits
-//! one on purpose, to see what the kernel makes of a log it can't read, and nothing here can tell that from
-//! a torn row, so this says nothing of either.
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_kernel::Row;
@@ -191,10 +187,7 @@ fn show_owner_record<B: Backend>(library: &mut Library<B>, actor: &str, world: &
 
 /// What these rows of a node's database show of the actor, and its writes.
 fn show_stored<B: Backend>(library: &mut Library<B>, node: u64, actor: &str, rows: &[Row]) -> Vec<String> {
-    let commits = rows
-        .iter()
-        .filter(|(key, value)| !key.starts_with(LOG_PREFIX) || CommitRecord::from_row(value).is_ok());
-    let writes = write_names(commits.map(|(key, _)| key));
+    let writes = write_names(rows.iter().map(|(key, _)| key));
     let pairs = pair_names(rows);
     library.see(&Sighting::Stored {
         node,

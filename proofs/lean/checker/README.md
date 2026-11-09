@@ -37,7 +37,7 @@ below, as far as it reaches.
   refused (`datatype_with_no_finite_value_has_no_model`, `datatype_with_no_finite_value_is_refused`). None of
   this is about the Rust checker: the next point is.
 - **The Rust reader takes no signature Lean can't say, as far as the cases reach.** This is shown and not
-  proven, by `both/signatures.txt`, where 288 sets of declarations go through both, and by the corpus. It
+  proven, by `both/signatures.txt`, where 293 sets of declarations go through both, and by the corpus. It
   refuses what cvc5 and Z3 refuse of a datatype: a constructor or selector said twice, and no finite value.
   It refuses a map keyed by a map or by a datatype holding one, which Lean's `Value` can't hold and no rule
   of an app needs, though Z3 reads most of them. `Signature` holds a field by its position, so it can't say
@@ -62,7 +62,7 @@ below, as far as it reaches.
   gate's translator wrote cvc5's proofs into the one proof language, kept in `stored/`, and Lean's kernel
   runs Lean's checker on them, on the very text the Rust checker reads:
   - 17 solver proofs and 5 agent's proofs, all the manifest accepts, are accepted by both (`Replay/`).
-  - 131 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
+  - 132 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
     command, but for what "Where the two differ" lists. Of a question it can't read, Lean's side is the
     reader's refusal.
   - 3 proofs citing a real lemma the Rust checker must not hold, under declarations they can't share or as

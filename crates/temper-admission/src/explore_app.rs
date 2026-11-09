@@ -213,13 +213,28 @@ impl Pick {
 
     /// The value it stands for, in an input of this type.
     fn value(&self, ty: &Type) -> Option<Value> {
-        match (self, ty) {
-            (Pick::Value(value), _) => Some(value.clone()),
-            (Pick::Slot(slot), Type::Id(record)) => Some(Value::Id {
-                record: record.clone(),
-                id: slot_id(*slot),
-            }),
-            (Pick::Slot(_), _) => None,
+        match self {
+            Pick::Value(value) => Some(value.clone()),
+            Pick::Slot(slot) => match ty {
+                Type::Id(record) => Some(Value::Id {
+                    record: record.clone(),
+                    id: slot_id(*slot),
+                }),
+                Type::Bool
+                | Type::Int
+                | Type::Text
+                | Type::Time
+                | Type::Milliseconds
+                | Type::Blob
+                | Type::Record(_)
+                | Type::List(_)
+                | Type::Set(_)
+                | Type::Map(..)
+                | Type::Sum(_)
+                | Type::ForeignId(_)
+                | Type::User
+                | Type::Principal => None,
+            },
         }
     }
 }
@@ -494,6 +509,8 @@ fn rule_exprs(rule: &Rule) -> Vec<&Expr> {
             vec![holds]
         }
         RuleForm::Liveness { when, leads_to } => vec![when, leads_to],
+        // It says who may do what in the policy's own terms, and reads no record.
+        RuleForm::Policy { .. } => Vec::new(),
     }
 }
 
@@ -505,7 +522,10 @@ fn type_index(app: &App, record: &Name) -> Option<usize> {
 /// through while it reads one record of that type.
 fn rule_facts(app: &App, rule: &Rule) -> RuleFacts {
     let kind = match &rule.form {
-        RuleForm::SingleRecord { .. } | RuleForm::CrossRecord { .. } | RuleForm::Step { .. } => RuleKind::Safety,
+        RuleForm::SingleRecord { .. }
+        | RuleForm::CrossRecord { .. }
+        | RuleForm::Step { .. }
+        | RuleForm::Policy { .. } => RuleKind::Safety,
         RuleForm::Liveness { .. } => RuleKind::Liveness,
     };
     let mut named = Vec::new();
@@ -516,7 +536,7 @@ fn rule_facts(app: &App, rule: &Rule) -> RuleFacts {
             about_one = Some(record.clone());
         }
         RuleForm::Step { record, .. } => named.push(record.clone()),
-        RuleForm::CrossRecord { .. } | RuleForm::Liveness { .. } => {}
+        RuleForm::CrossRecord { .. } | RuleForm::Liveness { .. } | RuleForm::Policy { .. } => {}
     }
     let mut compared = Vec::new();
     for expr in rule_exprs(rule) {
@@ -1331,10 +1351,13 @@ impl ExploreStep for AppOnTheStep {
                 row: QueuedRow { action, .. },
                 ..
             } => self.action_place(action),
-            AppMove::Fire { row, .. } => match self.app().timer(&row.timer) {
-                Some(timer) => self.action_place(&timer.fires),
-                None => usize::MAX,
-            },
+            AppMove::Fire { row, .. } => {
+                let fires = self
+                    .app()
+                    .timer(&row.timer)
+                    .map(|timer| self.action_place(&timer.fires));
+                fires.unwrap_or(usize::MAX)
+            }
             AppMove::Answer { row, path, .. } => self.action_place(path.as_ref().unwrap_or(&row.maker)),
         }
     }
@@ -1366,6 +1389,8 @@ impl ExploreStep for AppOnTheStep {
             RuleForm::CrossRecord { holds } => safe(reads(holds)),
             // It speaks of one move, so all that a state can say is whether its check refused the last one.
             RuleForm::Step { .. } => RuleAt::Holds,
+            // It reads no record, so no state of them can change whether it holds.
+            RuleForm::Policy { .. } => RuleAt::Holds,
             RuleForm::Liveness { when, leads_to } => {
                 if reads(leads_to) {
                     RuleAt::Answered
@@ -1495,12 +1520,10 @@ fn caller_tag(kind: CallerKind) -> u8 {
     }
 }
 
-/// What `read_value` refuses, so that a value too deep to write can't pass for a state.
-const NOT_A_VALUE: u8 = u8::MAX;
-
 fn put_value(value: &Value, depth: DepthLeft, out: &mut Vec<u8>) {
     let Ok(below) = depth.deeper() else {
-        out.push(NOT_A_VALUE);
+        // No value's tag, so that a value too deep to write can't pass for a state.
+        out.push(b'!');
         return;
     };
     let tag_and_piece = |tag: u8, piece: &[u8], out: &mut Vec<u8>| {
