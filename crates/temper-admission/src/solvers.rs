@@ -432,7 +432,6 @@ struct Translation<'a> {
 struct HeldBack<'a> {
     rule: &'a str,
     premises: Vec<Sexp<'a>>,
-    conclusion: Option<Sexp<'a>>,
     args: Vec<Sexp<'a>>,
 }
 
@@ -516,19 +515,18 @@ impl<'a> Translation<'a> {
             }
             [Sexp::Word("step"), Sexp::Word(name), rest @ ..] => {
                 let parts = step_parts(rest)?;
-                if self.says_of_a_real_number(&parts)? {
+                if self.tightened_through_a_real_number(name, &parts)? {
+                    return Ok(());
+                }
+                if self.rests_on_a_real_number(&parts)? {
                     self.held_back.insert(
                         name,
                         HeldBack {
                             rule: parts.rule,
                             premises: parts.premises.to_vec(),
-                            conclusion: parts.conclusion.cloned(),
                             args: parts.args.to_vec(),
                         },
                     );
-                    return Ok(());
-                }
-                if self.tightened_through_a_real_number(name, &parts)? {
                     return Ok(());
                 }
                 let mut premises = Vec::new();
@@ -582,19 +580,23 @@ impl<'a> Translation<'a> {
         })
     }
 
-    fn says_of_a_real_number(&self, parts: &StepParts<'_, 'a>) -> Result<bool, Why> {
+    /// Whether this step says something of a real number, or takes a premise that did.
+    fn rests_on_a_real_number(&self, parts: &StepParts<'_, 'a>) -> Result<bool, Why> {
         for said in parts.conclusion.into_iter().chain(parts.args) {
             if self.mentions_a_real_number(said, DepthLeft::of(RECURSION))? {
                 return Ok(true);
             }
         }
-        Ok(false)
+        Ok(parts
+            .premises
+            .iter()
+            .any(|premise| premise.word().is_some_and(|word| self.held_back.contains_key(word))))
     }
 
     /// Writes `(= (>= p k) (>= x n))` over integers, where cvc5 went through `(>= (to_real x) q)`: a `trans` of its
     /// `arith_poly_norm_rel`, from `(= (* a (to_real (- p k))) (* b (- (to_real x) q)))`, and its
     /// `arith-int-geq-tighten` of `x`, `q` and `n`. `p - k` is then `c * x - m`, for `c = b / a` and `m = c * q`, which
-    /// `arith_poly_norm` can say of integers and `int_geq_scaled` can tighten. It says whether it wrote a thing. What
+    /// `arith_poly_norm` can say of integers and `int_geq_scaled` can tighten. It says whether it wrote anything. What
     /// it writes counts for nothing until the checker accepts it, as with all of this file.
     fn tightened_through_a_real_number(&mut self, name: &'a str, parts: &StepParts<'_, 'a>) -> Result<bool, Why> {
         let ("trans", [Sexp::Word(norm), Sexp::Word(tighten)]) = (parts.rule, parts.premises) else {
@@ -606,20 +608,17 @@ impl<'a> Translation<'a> {
         let ("arith_poly_norm_rel", "arith-int-geq-tighten") = (norm.rule, tighten.rule) else {
             return Ok(false);
         };
-        let [Sexp::Word(scaling)] = norm.premises.as_slice() else {
+        let ([Sexp::Word(scaling)], [related]) = (norm.premises.as_slice(), norm.args.as_slice()) else {
             return Ok(false);
         };
         let [x, Sexp::Word(q), n] = tighten.args.as_slice() else {
             return Ok(false);
         };
-        let Some(scales) = self.held_back.get(scaling).and_then(|step| step.conclusion.as_ref()) else {
+        let Some([scales]) = self.held_back.get(scaling).map(|step| step.args.as_slice()) else {
             return Ok(false);
         };
-        let Some(conclusion) = parts.conclusion else {
-            return Ok(false);
-        };
-        let result = self.written_out(conclusion);
-        let Some([Sexp::Word("="), left, _]) = result.list() else {
+        let related = self.written_out(related);
+        let Some([Sexp::Word("="), left, _]) = related.list() else {
             return Ok(false);
         };
         let left = self.written_out(left);
@@ -655,13 +654,13 @@ impl<'a> Translation<'a> {
             write_sexp(sexp, &mut out, DepthLeft::of(RECURSION))?;
             Ok(out)
         };
-        let (p, k, x, n, stated) = (text(p)?, text(k)?, text(x)?, text(n)?, text(conclusion)?);
+        let (p, k, x, n) = (text(p)?, text(k)?, text(x)?, text(n)?);
         let scaled = format!("(>= (* {c} {x}) {m})");
         self.out.push_str(&format!(
             "(step {name}.scaled arith_poly_norm () ((= (* 1 (- {p} {k})) (* 1 (- (* {c} {x}) {m})))))\n\
              (step {name}.moved arith_poly_norm_rel ({name}.scaled) ((= (>= {p} {k}) {scaled})))\n\
              (step {name}.tight int_geq_scaled () ((= {scaled} (>= {x} {n}))))\n\
-             (step {name} trans ({name}.moved {name}.tight) () {stated})\n"
+             (step {name} trans ({name}.moved {name}.tight) ())\n"
         ));
         Ok(true)
     }
