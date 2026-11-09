@@ -33,7 +33,7 @@ use crate::commit::{
 };
 use crate::log::{Reader, put_text, read_value, write_value};
 use crate::scope::RunningScope;
-use crate::{ActorMachine, DueTimer, MachineError, Txn};
+use crate::{ActorMachine, DueTimer, MachineError, OnNode, Txn};
 
 /// What an app's control actor is called, under the app's prefix.
 pub const CONTROL_ACTOR: &str = "control";
@@ -691,7 +691,7 @@ impl Control<'_> {
     }
 
     /// Whether the barrier has answered this deploy on this node. If not, this says someone is waiting.
-    fn answer_of(&self, deploy: u64, txn: &mut impl Txn) -> ControlReply {
+    fn answer_of(&self, deploy: u64, txn: &mut impl OnNode) -> ControlReply {
         let moves = pointer_moves(&self.log.commits);
         let Some(moved) = moves.into_iter().find(|one| one.position == deploy) else {
             return ControlReply::Refused {
@@ -713,7 +713,7 @@ impl Control<'_> {
     }
 
     /// What the pointer names. If that bundle has converters, a background pass follows it on this node.
-    fn pointer(&self, txn: &mut impl Txn) -> ControlReply {
+    fn pointer(&self, txn: &mut impl OnNode) -> ControlReply {
         let position = self.head.control_position;
         let converts = (self.table_of)(&self.head.bundle).is_some_and(|table| !table.app().converters.is_empty());
         if converts {
@@ -725,7 +725,7 @@ impl Control<'_> {
         }
     }
 
-    fn run(&self, request: &ControlRequest, txn: &mut impl Txn) -> Result<ControlReply, MachineError> {
+    fn run(&self, request: &ControlRequest, txn: &mut impl OnNode) -> Result<ControlReply, MachineError> {
         match request {
             ControlRequest::Propose {
                 bundle,
@@ -781,7 +781,7 @@ impl AppMachine {
         }
     }
 
-    fn serves(&self, txn: &impl Txn) -> Serves {
+    fn serves(&self, txn: &impl OnNode) -> Serves {
         let Some(RunningScope::Actor(actor)) = txn.running().filter(|_| self.has_a_pointer) else {
             return Serves::OneBundle;
         };
@@ -797,7 +797,7 @@ impl AppMachine {
     }
 
     /// One request of the control actor. Whatever it found, the node hears of a pointer it has not adopted.
-    fn run_control(&self, app: &str, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+    fn run_control(&self, app: &str, request: &[u8], txn: &mut impl OnNode) -> Result<Vec<u8>, MachineError> {
         let asked = ControlRequest::from_bytes(request)?;
         let log = ControlLog::read(txn)?;
         let head = log.head(self.moves.serving());
@@ -819,7 +819,7 @@ impl AppMachine {
     }
 
     /// From here on this runs under what this node has adopted, before it decides anything.
-    fn follow_the_pointer(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
+    fn follow_the_pointer(&mut self, txn: &mut impl OnNode) -> Result<(), MachineError> {
         let Serves::ThePointer { app, .. } = self.serves(txn) else {
             return Ok(());
         };
@@ -840,7 +840,7 @@ impl AppMachine {
 }
 
 /// The position of the control log this node has adopted for this app, if it has read its pointer.
-fn adopted_position(app: &str, txn: &impl Txn) -> Option<u64> {
+fn adopted_position(app: &str, txn: &impl OnNode) -> Option<u64> {
     let row = txn.on_node(&pointer_key(app))?;
     let Ok(ControlReply::Pointer { position, .. }) = ControlReply::from_bytes(&row) else {
         return None;
@@ -851,7 +851,7 @@ fn adopted_position(app: &str, txn: &impl Txn) -> Option<u64> {
 impl ActorMachine for AppMachine {
     /// S-EVOLVE-03's read: once it holds this actor, a holder reads the pointer from the control actor's holder and
     /// serves nothing before it has. The node asks once for every actor of the app that waits.
-    fn can_serve(&mut self, txn: &mut impl Txn) -> bool {
+    fn can_serve(&mut self, txn: &mut impl OnNode) -> bool {
         let Serves::ThePointer { app, actor } = self.serves(txn) else {
             return true;
         };
@@ -864,20 +864,32 @@ impl ActorMachine for AppMachine {
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        if let Serves::Control { app } = self.serves(txn) {
-            return self.run_control(&app, request, txn);
-        }
-        self.follow_the_pointer(txn)?;
         self.moves.handle(request, txn)
     }
 
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.follow_the_pointer(txn)?;
         self.moves.on_timer(timer, txn)
     }
 
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
-        self.follow_the_pointer(txn)?;
         self.moves.on_give_up(timer, txn)
+    }
+
+    fn handle_on_node(&mut self, request: &[u8], txn: &mut impl OnNode) -> Result<Vec<u8>, MachineError> {
+        if let Serves::Control { app } = self.serves(txn) {
+            return self.run_control(&app, request, txn);
+        }
+        self.follow_the_pointer(txn)?;
+        self.handle(request, txn)
+    }
+
+    fn on_timer_on_node(&mut self, timer: &DueTimer, txn: &mut impl OnNode) -> Result<(), MachineError> {
+        self.follow_the_pointer(txn)?;
+        self.on_timer(timer, txn)
+    }
+
+    fn on_give_up_on_node(&mut self, timer: &DueTimer, txn: &mut impl OnNode) -> Result<bool, MachineError> {
+        self.follow_the_pointer(txn)?;
+        self.on_give_up(timer, txn)
     }
 }

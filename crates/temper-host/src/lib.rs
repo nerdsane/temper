@@ -8,7 +8,7 @@ pub mod scope;
 use core::future::poll_fn;
 use core::task::Poll;
 
-use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
+use temper_kernel::{ActorMachine, DueTimer, MachineError, OnNode, Row, Txn};
 use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
@@ -71,6 +71,9 @@ impl Txn for HandlerTxn<'_> {
     fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError> {
         self.ctx.cancel_timer(name).map_err(MachineError)
     }
+}
+
+impl OnNode for HandlerTxn<'_> {
     fn running(&self) -> Option<&RunningScope> {
         self.scope.as_ref().ok()
     }
@@ -100,7 +103,9 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         Ok(Self(machine))
     }
     async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
-        self.0.handle(&message, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
+        self.0
+            .handle_on_node(&message, &mut HandlerTxn::new(ctx))
+            .map_err(|e| e.0)
     }
     async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = DueTimer {
@@ -109,7 +114,9 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             attempt: timer.attempt,
             payload: timer.payload,
         };
-        self.0.on_timer(&timer, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
+        self.0
+            .on_timer_on_node(&timer, &mut HandlerTxn::new(ctx))
+            .map_err(|e| e.0)
     }
     async fn on_give_up(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = DueTimer {
@@ -119,7 +126,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             payload: timer.payload,
         };
         let mut txn = HandlerTxn::new(ctx);
-        let journaled = self.0.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
+        let journaled = self.0.on_give_up_on_node(&timer, &mut txn).map_err(|e| e.0)?;
         if journaled {
             txn.ctx.forget_give_up(&timer.name)?;
         }
