@@ -30,6 +30,18 @@ scenario=timer_out_of_retries_ends_in_a_journaled_give_up seed=0 commit=a2201cf9
 scenario=actor_that_cannot_run_delays_only_its_own_timers seed=0 commit=a2201cf974ee6360c80dc7f697d58dd8f887a201 assertion=transition 1499: h1 was due at 30000 ms beside an actor the machine can't run, and at 330000 ms had not fired
 scenario=a_delivery_fires_only_a_live_due_arming seed=0 commit=a2201cf974ee6360c80dc7f697d58dd8f887a201 assertion=transition 170: the fire at 2 committed at Time(Int { negative: false, magnitude: [46, 224] }), before its arming's due time Time(Int { negative: false, magnitude: [117, 48] })
 
+## What wrong kernel code passed
+
+Wrong changes that passed every scenario, from `docs/DST-STRENGTH.md`. The commit named below took these out of code that exists: a guard's reading, every rule check, the stamp of a move with no effect, the order of a commit's follow-ons, the whole of a long log, the retries of a timer delivered early, the host's record of a give-up, a blob's size in a row, what the kernel gives an input, the type of a record a read names, the calendar's own refusal, and the door to a scope. Each scenario ran there and failed on its own assertion. The commit after these lines puts the code back byte for byte. So they show that each scenario can fail on what it is for, on the same simulator and machine it now passes on, and not a run before the code was first written. They ran on a build workspace through `ws-run`.
+
+A delivery before its time puts its timer back with no retries left.
+
+scenario=an_early_delivery_keeps_the_timers_retries seed=0 commit=a82e73073753263d0f934f98a478ac49071decaa assertion=transition 410: a timer delivered early was given up after 2 runs in all, with 8 retries owed
+
+A give-up's commit leaves the host's record of it behind.
+
+scenario=a_give_up_is_one_commit_of_its_arming seed=0 commit=a82e73073753263d0f934f98a478ac49071decaa assertion=transition 2180: the actor's commits hold the give-ups, and the host still keeps ["gave-up/doom", "gave-up/doom_too"]
+
 `timers_fire_once_under_heavy_load` ran at the commit below with the driver in `temper-sim` put back to unfinished: a client whose attempt fails asks something new instead of asking again under the same key, and `Options::work_between_faults` does nothing. It failed on its floor. The commit after this line puts the driver back.
 
 scenario=timers_fire_once_under_heavy_load seed=0 commit=7a8496f70b80bb393f054d078a39e9911e7649d8 assertion=over 3 seeds under faults callers were answered 181 times over 3 runs, under its floor of 320 a run: Shown { runs: 3, answered: 181, answered_on_a_repeat: 0, attempts_lost: 4777, receipts: 97, repeats_replayed: 4, restores_checked: 208, killed_in_recovery: 378, harm: 3168, harm_in_recovery: 2574, fires: 53, stops: 448, lease_ms: 40000, transitions: 76893, elapsed_ms: 7365839 }
