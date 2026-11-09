@@ -12,7 +12,7 @@ use temper_ir::encoding::{Canonical, read_back, write_u64};
 use temper_ir::errors::InputError;
 use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
-use temper_ir::limits::{DepthLeft, FORM_DEPTH};
+use temper_ir::limits::{DepthLeft, FORM_DEPTH, POSITION_DIGITS};
 use temper_ir::values::{Name, OpaqueId, Text, Value};
 use temper_step::Planned;
 
@@ -33,11 +33,12 @@ pub const DEDUP_PREFIX: &[u8] = LOG_PREFIX;
 
 /*@ verus! { @*/
 
-/// How many decimal digits every position of a log is written in, which is as many as a `u64` can have.
-const POSITION_DIGITS: u32 = 20;
-
-/// Ten, for decimal digits.
-const DECIMAL_BASE: u64 = 10;
+/// Ten, for decimal digits, said in what a digit is, since it is no limit.
+fn decimal_base() -> u64 /*@ named base @*/
+/*@ ensures base == 10, @*/
+{
+    u64::from(b'9'.wrapping_sub(b'0')).wrapping_add(1)
+}
 
 /*@
 /// A number's last so many decimal digits, the first the most significant.
@@ -51,20 +52,15 @@ spec fn decimal_digits(number: nat, count: nat) -> Seq<u8>
     }
 }
 
-/// How many decimal digits every position of a log is written in, which is as many as a `u64` can have.
-spec fn position_digits() -> nat {
-    20
-}
-
 /// One list of bytes comes before another of its length, as a store lists its keys: at the first byte they differ.
 pub open spec fn sorts_before(one: Seq<u8>, other: Seq<u8>) -> bool {
     &&& one.len() == other.len()
     &&& exists|at: int| 0 <= at < one.len() && #[trigger] one[at] < other[at] && one.take(at) == other.take(at)
 }
 
-/// The key of the commit row at this position, under this prefix, as a proof reads it.
-pub closed spec fn key_at(prefix: Seq<u8>, position: u64) -> Seq<u8> {
-    prefix + decimal_digits(position as nat, position_digits())
+/// The key of the commit row at this position, under this prefix, in this many digits, as a proof reads it.
+pub closed spec fn key_at(prefix: Seq<u8>, digits: nat, position: u64) -> Seq<u8> {
+    prefix + decimal_digits(position as nat, digits)
 }
 
 proof fn smaller_has_smaller_digits(one: nat, other: nat, count: nat, power: nat)
@@ -111,7 +107,7 @@ proof fn smaller_has_smaller_digits(one: nat, other: nat, count: nat, power: nat
     }
 }
 
-spec fn power_of_ten(count: nat) -> nat
+pub open spec fn power_of_ten(count: nat) -> nat
     decreases count,
 {
     if count == 0 { 1 } else { (10 * power_of_ten((count - 1) as nat)) as nat }
@@ -137,10 +133,10 @@ proof fn lemma_digits_are_so_many(number: nat, count: nat)
     }
 }
 
-/// Twenty digits hold any position.
-proof fn every_position_fits()
+/// Twenty digits hold any position, which is what `POSITION_DIGITS` says.
+pub proof fn every_position_fits()
     ensures
-        power_of_ten(position_digits()) > u64::MAX,
+        power_of_ten(20) > u64::MAX,
 {
     assert(power_of_ten(0) == 1);
     assert(power_of_ten(1) == 10);
@@ -167,17 +163,17 @@ proof fn every_position_fits()
 
 /// So a store lists a log's rows in the order of their positions, which is what makes reading a log back a fold in
 /// that order (S-LOG-01).
-pub proof fn keys_sort_as_positions(prefix: Seq<u8>, one: u64, other: u64)
+pub proof fn keys_sort_as_positions(prefix: Seq<u8>, digits: nat, one: u64, other: u64)
     requires
         one < other,
+        power_of_ten(digits) > u64::MAX,
     ensures
-        sorts_before(key_at(prefix, one), key_at(prefix, other)),
+        sorts_before(key_at(prefix, digits, one), key_at(prefix, digits, other)),
 {
-    every_position_fits();
-    smaller_has_smaller_digits(one as nat, other as nat, position_digits(), power_of_ten(position_digits()));
-    let (digits_one, digits_other) = (decimal_digits(one as nat, position_digits()), decimal_digits(other as nat, position_digits()));
+    smaller_has_smaller_digits(one as nat, other as nat, digits, power_of_ten(digits));
+    let (digits_one, digits_other) = (decimal_digits(one as nat, digits), decimal_digits(other as nat, digits));
     let at = choose|at: int| 0 <= at < digits_one.len() && #[trigger] digits_one[at] < digits_other[at] && digits_one.take(at) == digits_other.take(at);
-    let (key_one, key_other) = (key_at(prefix, one), key_at(prefix, other));
+    let (key_one, key_other) = (key_at(prefix, digits, one), key_at(prefix, digits, other));
     let here = prefix.len() + at;
     assert(key_one[here] == digits_one[at]);
     assert(key_other[here] == digits_other[at]);
@@ -187,29 +183,30 @@ pub proof fn keys_sort_as_positions(prefix: Seq<u8>, one: u64, other: u64)
 @*/
 
 /// The key of the row at this position, under this prefix.
-fn key_under(prefix: &[u8], position: u64) -> Vec<u8> /*@ named key @*/
-/*@ ensures key@ == key_at(prefix@, position), @*/
+fn key_under(prefix: &[u8], position: u64, digits: u64) -> Vec<u8> /*@ named key @*/
+/*@ ensures key@ == key_at(prefix@, digits as nat, position), @*/
 {
     let mut from_the_end = Vec::new();
     let mut rest = position;
-    let mut left = POSITION_DIGITS;
-    /*@ proof { assert(decimal_digits(position as nat, position_digits()) =~= decimal_digits(position as nat, left as nat) + reversed(from_the_end@)); } @*/
+    let mut left = digits;
+    let base = decimal_base();
+    /*@ proof { assert(decimal_digits(position as nat, digits as nat) =~= decimal_digits(position as nat, left as nat) + reversed(from_the_end@)); } @*/
     while left > 0
     /*@
         invariant
-            left <= POSITION_DIGITS,
-            POSITION_DIGITS == position_digits(),
-            decimal_digits(position as nat, position_digits()) =~= decimal_digits(rest as nat, left as nat) + reversed(from_the_end@),
+            left <= digits,
+            base == 10,
+            decimal_digits(position as nat, digits as nat) =~= decimal_digits(rest as nat, left as nat) + reversed(from_the_end@),
         decreases left,
     @*/
     {
         /*@ let ghost before = from_the_end@; @*/
         /*@ let ghost was = rest; @*/
-        let digit = rest % DECIMAL_BASE;
+        let digit = rest % base;
         let byte = u8::try_from(digit).ok().unwrap_or(0).wrapping_add(b'0');
         /*@ proof { assert(digit < 10); assert(byte == (b'0' + digit) as u8); } @*/
         from_the_end.push(byte);
-        rest /= DECIMAL_BASE;
+        rest /= base;
         left = left.wrapping_sub(1);
         /*@
         proof {
@@ -252,7 +249,7 @@ fn key_under(prefix: &[u8], position: u64) -> Vec<u8> /*@ named key @*/
     /*@
     proof {
         assert(reversed(from_the_end@).take(from_the_end@.len() as int) =~= reversed(from_the_end@));
-        assert(decimal_digits(position as nat, position_digits()) =~= reversed(from_the_end@));
+        assert(decimal_digits(position as nat, digits as nat) =~= reversed(from_the_end@));
     }
     @*/
     key
@@ -269,7 +266,7 @@ spec fn reversed(bytes: Seq<u8>) -> Seq<u8> {
 
 /// The key of the commit row at this position of the actor's log.
 pub fn log_key(position: u64) -> Vec<u8> {
-    key_under(LOG_PREFIX, position)
+    key_under(LOG_PREFIX, position, POSITION_DIGITS.value().0)
 }
 
 /// Every commit row of this actor's log, in position order, as this transaction sees them.

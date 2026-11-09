@@ -400,16 +400,28 @@ proof fn ends_go_on(ends: Ends, bytes: Seq<u8>, at: int, later: int)
 }
 @*/
 
+/// Is this byte from one to the other? Counted from the first, a byte before it comes out past any that are.
+fn in_range(byte: u8, from: u8, to: u8) -> bool /*@ named holds @*/
+/*@
+    requires
+        from <= to,
+    ensures
+        holds == (from <= byte <= to),
+@*/
+{
+    byte.wrapping_sub(from) <= to.wrapping_sub(from)
+}
+
 fn byte_is_digit(byte: u8) -> bool /*@ named holds @*/
 /*@ ensures holds == is_digit(byte), @*/
 {
-    matches!(byte, b'0'..=b'9')
+    in_range(byte, b'0', b'9')
 }
 
 fn byte_is_letter(byte: u8) -> bool /*@ named holds @*/
 /*@ ensures holds == is_letter(byte), @*/
 {
-    matches!(byte, b'a'..=b'z' | b'A'..=b'Z')
+    in_range(byte, b'a', b'z') || in_range(byte, b'A', b'Z')
 }
 
 fn byte_is_word_part(byte: u8) -> bool /*@ named holds @*/
@@ -422,7 +434,7 @@ fn byte_is_digit_of(byte: u8, hexadecimal: bool) -> bool /*@ named holds @*/
 /*@ ensures holds == digit_of(byte, hexadecimal), @*/
 {
     if hexadecimal {
-        matches!(byte, b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F')
+        byte_is_digit(byte) || in_range(byte, b'a', b'f') || in_range(byte, b'A', b'F')
     } else {
         byte_is_digit(byte)
     }
