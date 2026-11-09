@@ -18,11 +18,15 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 
-use temper_io::net::{NetError, Network, Pending, Protection, Stream};
+use temper_io::net::{Network, Pending, Protection, Stream};
 use temper_ir::limits::Milliseconds;
 use temperd_dst::Schedule;
 
 use crate::Trace;
+
+/// Why a connection was not made, as a scenario reads it from what the door hands back: the scenarios link no I/O crate
+/// of their own.
+pub use temper_io::net::{CertificateRefused, NetError};
 
 /// One step in this many fails, by the seed.
 const FAULT_ODDS: usize = 96;
