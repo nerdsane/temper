@@ -1686,6 +1686,32 @@ impl PlatformMachine {
     }
 }
 
+/// What a node's start is told by a platform log with no files, with no claim, as the log's own reply to it
+/// (S-CLUSTER-02): what the one read a start asks finds on no rows, and `None` for any other ask, which goes to the log
+/// as ever. A door would run the log's whole decision on no rows, and that holds every move of the log, which a start
+/// must not even reach.
+pub fn a_start_told_on_nothing(
+    running: Result<RunningScope, InputError>,
+    body: &[u8],
+    now_ms: u64,
+) -> Result<Option<Vec<u8>>, MachineError> {
+    let asked = PlatformRequest::from_bytes(body)?;
+    if asked.action != PlatformAction::ReadPlatformIssuer {
+        return Ok(None);
+    }
+    let machine = PlatformMachine {
+        running: running.ok(),
+        ..PlatformMachine::default()
+    };
+    let mut nothing = NothingStored { now_ms, wrote: false };
+    let read = Facts::fold(&mut nothing)?.read_by_a_decision(machine.log()?);
+    let reply = match machine.what_a_read_finds(&asked, &mut nothing)? {
+        Ok(fact) => PlatformReply::Found { read, fact },
+        Err(reason) => PlatformReply::Refused { reason, read },
+    };
+    Ok(Some(reply.to_bytes()?))
+}
+
 /// The key of an ask no caller makes: the start of a digest of what it is, so no caller's key comes near it.
 pub(crate) fn key_named(what: &str) -> u64 {
     let digest = sha256(what.as_bytes());
