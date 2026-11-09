@@ -61,7 +61,7 @@ fn with_route_at(path: &str) -> App {
             name: name("hook"),
             path: path.into(),
             verifier: Verifier {
-                name: name("hmac_sha256"),
+                name: name("hmac"),
                 key: name("hook_key"),
             },
             action: name("Write"),

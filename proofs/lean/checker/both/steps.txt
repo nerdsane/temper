@@ -210,6 +210,8 @@ no (suppose @f (forall ((u Int)) (and (> u 0) (forall ((u Int)) (> u 1))))) (ste
 ok (suppose @f (forall ((u Int) (v Int)) (and (> u v) (forall ((u Int)) (> u v))))) (step @s instantiate (@f) ((list x y)) (and (> x y) (forall ((u Int)) (> u y))))
 no (suppose @f (forall ((u Int) (v Int)) (and (> u v) (forall ((u Int)) (> u v))))) (step @s instantiate (@f) ((list x y)) (and (> x y) (forall ((u Int)) (> x y))))
 no (suppose @f (forall ((u Int) (v Int)) (> u v))) (step @s instantiate (@f) ((list x)))
+no (suppose @f (forall ((b Bool)) b)) (step @s instantiate (@f) ((list)))
+no (suppose @f (forall ((u Int)) (> u 0))) (step @s instantiate (@f) ((list x y)))
 no (suppose @f (forall ((u Int)) (> u 0))) (step @s instantiate (@f) ((list p)))
 no (suppose @f (forall ((u Int)) (forall ((v Int)) (> u v)))) (step @s instantiate (@f) ((list (var v Int))))
 no (suppose @f (exists ((u Int)) (> u 0))) (step @s instantiate (@f) ((list x)))

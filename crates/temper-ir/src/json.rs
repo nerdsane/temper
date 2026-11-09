@@ -354,7 +354,7 @@ pub fn field_from_json(app: &App, record: &Name, field: &Field, json: &Json) -> 
 pub fn json_from_text(text: &[u8], depth: DepthLeft) -> Result<Json, JsonRefusal> {
     let text = core::str::from_utf8(text).map_err(|_| JsonRefusal::NotOfItsType)?;
     let mut reader = TextReader { text, at: 0 };
-    let json = reader.value(depth)?;
+    let json = reader.next_json(depth)?;
     reader.spaces();
     if reader.at == text.len() {
         Ok(json)
@@ -377,18 +377,18 @@ impl TextReader<'_> {
         self.text.as_bytes().get(self.at).copied()
     }
 
-    fn step(&mut self) {
+    fn advance(&mut self) {
         self.at = self.at.saturating_add(1);
     }
 
     fn spaces(&mut self) {
         while matches!(self.next_byte(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-            self.step();
+            self.advance();
         }
     }
 
     /// Goes past this word, if it comes next.
-    fn word(&mut self, word: &str, value: Json) -> Result<Json, JsonRefusal> {
+    fn past_word(&mut self, word: &str, value: Json) -> Result<Json, JsonRefusal> {
         let rest = self.text.get(self.at..).unwrap_or_default();
         if !rest.starts_with(word) {
             return Err(JsonRefusal::NotOfItsType);
@@ -397,60 +397,60 @@ impl TextReader<'_> {
         Ok(value)
     }
 
-    fn expect(&mut self, byte: u8) -> Result<(), JsonRefusal> {
+    fn past(&mut self, byte: u8) -> Result<(), JsonRefusal> {
         if self.next_byte() != Some(byte) {
             return Err(JsonRefusal::NotOfItsType);
         }
-        self.step();
+        self.advance();
         Ok(())
     }
 
-    fn value(&mut self, depth: DepthLeft) -> Result<Json, JsonRefusal> {
+    fn next_json(&mut self, depth: DepthLeft) -> Result<Json, JsonRefusal> {
         let below = depth.deeper().map_err(JsonRefusal::Limit)?;
         self.spaces();
         match self.next_byte() {
-            Some(b'n') => self.word("null", Json::Null),
-            Some(b't') => self.word("true", Json::Bool(true)),
-            Some(b'f') => self.word("false", Json::Bool(false)),
+            Some(b'n') => self.past_word("null", Json::Null),
+            Some(b't') => self.past_word("true", Json::Bool(true)),
+            Some(b'f') => self.past_word("false", Json::Bool(false)),
             Some(b'"') => Ok(Json::Text(self.string()?)),
             Some(b'[') => {
-                self.step();
+                self.advance();
                 let mut items = Vec::new();
                 self.spaces();
                 if self.next_byte() == Some(b']') {
-                    self.step();
+                    self.advance();
                     return Ok(Json::Array(items));
                 }
                 loop {
-                    items.push(self.value(below.child())?);
+                    items.push(self.next_json(below.child())?);
                     self.spaces();
                     if self.next_byte() == Some(b']') {
-                        self.step();
+                        self.advance();
                         return Ok(Json::Array(items));
                     }
-                    self.expect(b',')?;
+                    self.past(b',')?;
                 }
             }
             Some(b'{') => {
-                self.step();
+                self.advance();
                 let mut pairs = Vec::new();
                 self.spaces();
                 if self.next_byte() == Some(b'}') {
-                    self.step();
+                    self.advance();
                     return Ok(Json::Object(pairs));
                 }
                 loop {
                     self.spaces();
                     let key = self.string()?;
                     self.spaces();
-                    self.expect(b':')?;
-                    pairs.push((key, self.value(below.child())?));
+                    self.past(b':')?;
+                    pairs.push((key, self.next_json(below.child())?));
                     self.spaces();
                     if self.next_byte() == Some(b'}') {
-                        self.step();
+                        self.advance();
                         return Ok(Json::Object(pairs));
                     }
-                    self.expect(b',')?;
+                    self.past(b',')?;
                 }
             }
             Some(_) | None => self.written_number(),
@@ -460,7 +460,7 @@ impl TextReader<'_> {
     fn digits(&mut self) -> usize {
         let from = self.at;
         while self.next_byte().is_some_and(|byte| byte.is_ascii_digit()) {
-            self.step();
+            self.advance();
         }
         self.at.saturating_sub(from)
     }
@@ -468,7 +468,7 @@ impl TextReader<'_> {
     fn written_number(&mut self) -> Result<Json, JsonRefusal> {
         let from = self.at;
         if self.next_byte() == Some(b'-') {
-            self.step();
+            self.advance();
         }
         if self.digits() == 0 {
             return Err(JsonRefusal::NotOfItsType);
@@ -477,16 +477,16 @@ impl TextReader<'_> {
         let number = Int::from_decimal(whole).map_err(|_| JsonRefusal::NotOfItsType)?;
         let mut held = Json::Number(number);
         if self.next_byte() == Some(b'.') {
-            self.step();
+            self.advance();
             if self.digits() == 0 {
                 return Err(JsonRefusal::NotOfItsType);
             }
             held = Json::Null;
         }
         if matches!(self.next_byte(), Some(b'e' | b'E')) {
-            self.step();
+            self.advance();
             if matches!(self.next_byte(), Some(b'+' | b'-')) {
-                self.step();
+                self.advance();
             }
             if self.digits() == 0 {
                 return Err(JsonRefusal::NotOfItsType);
@@ -505,7 +505,7 @@ impl TextReader<'_> {
                 .and_then(|byte| char::from(byte).to_digit(0x10))
                 .and_then(|digit| u16::try_from(digit).ok())
                 .ok_or(JsonRefusal::NotOfItsType)?;
-            self.step();
+            self.advance();
             unit = unit.saturating_add(digit.saturating_mul(worth));
         }
         Ok(unit)
@@ -517,8 +517,8 @@ impl TextReader<'_> {
         if let Some(whole) = char::from_u32(u32::from(first)) {
             return Ok(whole);
         }
-        self.expect(b'\\')?;
-        self.expect(b'u')?;
+        self.past(b'\\')?;
+        self.past(b'u')?;
         let second = self.escape_unit()?;
         match char::decode_utf16([first, second]).next() {
             Some(Ok(whole)) => Ok(whole),
@@ -527,7 +527,7 @@ impl TextReader<'_> {
     }
 
     fn string(&mut self) -> Result<String, JsonRefusal> {
-        self.expect(b'"')?;
+        self.past(b'"')?;
         let mut made = String::new();
         loop {
             let rest = self.text.get(self.at..).unwrap_or_default();
@@ -541,13 +541,13 @@ impl TextReader<'_> {
             self.at = self.at.saturating_add(plain);
             match stop {
                 '"' => {
-                    self.step();
+                    self.advance();
                     return Ok(made);
                 }
                 '\\' => {
-                    self.step();
+                    self.advance();
                     let escape = self.next_byte().ok_or(JsonRefusal::NotOfItsType)?;
-                    self.step();
+                    self.advance();
                     made.push(match escape {
                         b'"' => '"',
                         b'\\' => '\\',

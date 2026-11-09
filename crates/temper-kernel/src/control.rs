@@ -404,17 +404,14 @@ struct Proposal {
 /// A control actor's log as the transaction sees it.
 struct ControlLog {
     commits: Vec<CommitRecord>,
+    next_position: u64,
 }
 
 impl ControlLog {
     fn read(txn: &mut impl Txn) -> Result<Self, MachineError> {
-        Ok(Self {
-            commits: every_commit(txn)?,
-        })
-    }
-
-    fn next_position(&self) -> u64 {
-        self.commits.last().map_or(0, |last| last.position.saturating_add(1))
+        let commits = every_commit(txn)?;
+        let next_position = commits.last().map_or(0, |last| last.position.saturating_add(1));
+        Ok(Self { commits, next_position })
     }
 
     /// What the pointer names at the end of this log, from what the app serves before anything is deployed.
@@ -500,22 +497,28 @@ impl Control<'_> {
     /// One move of this log, under what the pointer names now.
     fn append(
         &self,
+        position: u64,
         request: &MoveRequest,
         cause: Cause,
         written: WrittenRecord,
         txn: &mut impl Txn,
-    ) -> Result<u64, MachineError> {
-        let position = self.log.next_position();
+    ) -> Result<(), MachineError> {
         let last_time = self.log.commits.last().map(|last| &last.commit_time);
         let commit_time = commit_time_after(last_time, txn.now());
-        let at = (&self.head, position);
-        append_control_move(request, cause, at, commit_time, alloc::vec![written], txn)?;
-        Ok(position)
+        append_control_move(
+            request,
+            cause,
+            &self.head,
+            position,
+            commit_time,
+            alloc::vec![written],
+            txn,
+        )
     }
 
-    fn caller_request(action: &str, principal: &Principal, key: &str) -> Result<MoveRequest, MachineError> {
+    fn caller_request(action: Name, principal: &Principal, key: &str) -> Result<MoveRequest, MachineError> {
         Ok(MoveRequest {
-            action: name(action)?,
+            action,
             record: OpaqueId::parse(CONTROL_ACTOR)?,
             input: Vec::new(),
             principal: principal.clone(),
@@ -527,6 +530,7 @@ impl Control<'_> {
 
     fn propose(
         &self,
+        position: u64,
         bundle: &str,
         parent: &str,
         principal: &Principal,
@@ -550,16 +554,22 @@ impl Control<'_> {
         ];
         let written = WrittenRecord {
             record: name(PROPOSAL)?,
-            id: OpaqueId::parse(&self.log.next_position().to_string())?,
+            id: OpaqueId::parse(&position.to_string())?,
             fields: fields.into_iter().collect(),
         };
-        let request = Self::caller_request(PROPOSE, principal, key)?;
-        let position = self.append(&request, Cause::Request, written, txn)?;
+        let request = Self::caller_request(name(PROPOSE)?, principal, key)?;
+        self.append(position, &request, Cause::Request, written, txn)?;
         Ok(ControlReply::Proposed { position })
     }
 
     /// The end of an admission, journaled once, by its first end. A proposal whose holder is gone has already ended.
-    fn end_admission(&self, proposal: u64, verdict: &str, txn: &mut impl Txn) -> Result<ControlReply, MachineError> {
+    fn end_admission(
+        &self,
+        position: u64,
+        proposal: u64,
+        verdict: &str,
+        txn: &mut impl Txn,
+    ) -> Result<ControlReply, MachineError> {
         let Some(asked) = self.log.proposal(proposal, txn.epoch()) else {
             return Ok(ControlReply::Refused {
                 reason: ControlRefusal::NoSuchProposal,
@@ -585,7 +595,7 @@ impl Control<'_> {
             key: format!("admission/{proposal}"),
             ..kernel_request(Vec::new())?
         };
-        self.append(&request, Cause::EffectAnswer, written, txn)?;
+        self.append(position, &request, Cause::EffectAnswer, written, txn)?;
         Ok(ControlReply::Admission { outcome })
     }
 
@@ -593,6 +603,7 @@ impl Control<'_> {
     /// the pointer still names the parent it was admitted against. It writes no record of the app's.
     fn deploy(
         &self,
+        position: u64,
         proposal: u64,
         principal: &Principal,
         key: &str,
@@ -631,8 +642,8 @@ impl Control<'_> {
             id: OpaqueId::parse(POINTER)?,
             fields: fields.into_iter().collect(),
         };
-        let request = Self::caller_request(DEPLOY, principal, key)?;
-        let position = self.append(&request, Cause::Request, written, txn)?;
+        let request = Self::caller_request(name(DEPLOY)?, principal, key)?;
+        self.append(position, &request, Cause::Request, written, txn)?;
         Ok(ControlReply::Committed { position })
     }
 
@@ -655,15 +666,15 @@ impl Control<'_> {
         }
     }
 
-    fn run(&self, request: &ControlRequest, txn: &mut impl Txn) -> Result<ControlReply, MachineError> {
+    fn run(&self, position: u64, request: &ControlRequest, txn: &mut impl Txn) -> Result<ControlReply, MachineError> {
         match request {
             ControlRequest::Propose {
                 bundle,
                 parent,
                 principal,
                 key,
-            } => self.propose(bundle, parent, principal, key, txn),
-            ControlRequest::EndAdmission { proposal, verdict } => self.end_admission(*proposal, verdict, txn),
+            } => self.propose(position, bundle, parent, principal, key, txn),
+            ControlRequest::EndAdmission { proposal, verdict } => self.end_admission(position, *proposal, verdict, txn),
             ControlRequest::AdmissionOf { proposal } => Ok(match self.log.proposal(*proposal, txn.epoch()) {
                 Some(asked) => ControlReply::Admission { outcome: asked.outcome },
                 None => ControlReply::Refused {
@@ -674,7 +685,7 @@ impl Control<'_> {
                 proposal,
                 principal,
                 key,
-            } => self.deploy(*proposal, principal, key, txn),
+            } => self.deploy(position, *proposal, principal, key, txn),
             ControlRequest::AnswerOf { deploy } => Ok(self.answer_of(*deploy)),
             ControlRequest::Pointer => Ok(self.pointer()),
         }
@@ -722,7 +733,8 @@ pub(crate) fn read_of_its_log(txn: &mut impl Txn) -> Result<Result<ReadAnswer, S
 pub(crate) fn run_control(holds: &NodeHolds, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
     let asked = ControlRequest::from_bytes(request)?;
     let log = ControlLog::read(txn)?;
+    let position = log.next_position;
     let head = log.head(&holds.first);
     let control = Control { log, head, holds };
-    control.run(&asked, txn)?.to_bytes()
+    control.run(position, &asked, txn)?.to_bytes()
 }

@@ -132,8 +132,15 @@ impl Kind {
 /*~ verus! { ~*/
 
 /// The sentence a guard or a rule is written with, which the policy sheet shows (S-POLICY-08).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Sentence(pub Text);
+
+impl Clone for Sentence {
+    fn clone(&self) -> Self /*~ named copy ~*/
+    /*~ ensures copy == *self, ~*/ {
+        Self(self.0.clone())
+    }
+}
 
 //@ } // verus!
 

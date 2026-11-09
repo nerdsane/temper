@@ -18,7 +18,7 @@ use temper_ir::kinds::action::{Action, OutcomePaths};
 use temper_ir::kinds::door::{Destination, Door};
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
-    DESTINATION_DEADLINE_CEILING, DepthLeft, EFFECT_FIRST_RESEND_WAIT, EFFECT_LONGEST_WAIT, EFFECT_RETRY_SPAN,
+    DESTINATION_DEADLINE_CEILING, DepthLeft, EFFECT_FIRST_RESEND_WAIT, EFFECT_LONGEST_WAIT, EFFECT_RETRY_WINDOW,
     EFFECT_WAKE_AFTER, Milliseconds, RECURSION,
 };
 use temper_ir::schema::InputSource;
@@ -677,11 +677,11 @@ pub(crate) struct EffectsSoFar {
     waiting: Vec<WaitingEffect>,
 }
 
-/// The longest a key may be kept for by what a destination declares, or the span all effects share.
-fn resend_span(destination: Option<&Destination>) -> u64 {
-    let span = EFFECT_RETRY_SPAN.value().0;
+/// The longest a key may be kept for by what a destination declares, or the window all effects share.
+fn resend_window(destination: Option<&Destination>) -> u64 {
+    let window = EFFECT_RETRY_WINDOW.value().0;
     let kept = destination.and_then(|one| one.keeps_keys_for);
-    kept.map_or(span, |kept| kept.0.min(span))
+    kept.map_or(window, |kept| kept.0.min(window))
 }
 
 /// A destination's own deadline, or for one no bundle declares any more, the most any may.
@@ -713,7 +713,7 @@ impl WaitingEffect {
 
     /// An attempt begun at this time is inside what the destination's target keeps keys for and the dedup window.
     pub(crate) fn may_begin_at(&self, at: u64, destination: Option<&Destination>) -> bool {
-        at.saturating_sub(self.asked_at) <= resend_span(destination)
+        at.saturating_sub(self.asked_at) <= resend_window(destination)
     }
 
     /// This attempt ended unknown and its destination's query has yet to end.
