@@ -1,0 +1,229 @@
+# 1. The main case: every property at every fast size, and as large as fits
+reply-gonly | --size=reply-gonly --mode=dfs --sym --time=1140
+reply-gclose | --size=reply-gclose --mode=dfs --sym --time=1140
+reply-vagain | --size=reply-vagain --mode=dfs --sym --time=1140
+reply-usame | --size=reply-usame --mode=dfs --sym --time=1140
+reply-slice-none | --size=reply-slice --set CRASHES=0 --set STEALS=0 --set DROPS=0 --mode=dfs --sym --time=1140
+reply-slice-c | --size=reply-slice --set STEALS=0 --set DROPS=0 --mode=dfs --sym --time=1140
+reply-slice-s | --size=reply-slice --set CRASHES=0 --set DROPS=0 --mode=dfs --sym --time=1140
+reply-slice-d | --size=reply-slice --set CRASHES=0 --set STEALS=0 --mode=dfs --sym --time=1140
+reply-slice-cd | --size=reply-slice --set STEALS=0 --mode=dfs --sym --time=1140
+reply-slice-sd | --size=reply-slice --set CRASHES=0 --mode=dfs --sym --time=1140
+reply-slice-cs | --size=reply-slice --set DROPS=0 --mode=dfs --sym --time=1140
+reply-slice-csd | --size=reply-slice --mode=dfs --sym --time=1140
+reply-uslice-none | --size=reply-uslice --set CRASHES=0 --set STEALS=0 --set DROPS=0 --mode=dfs --sym --time=1140
+reply-uslice-c | --size=reply-uslice --set STEALS=0 --set DROPS=0 --mode=dfs --sym --time=1140
+reply-uslice-s | --size=reply-uslice --set CRASHES=0 --set DROPS=0 --mode=dfs --sym --time=1140
+reply-uslice-d | --size=reply-uslice --set CRASHES=0 --set STEALS=0 --mode=dfs --sym --time=1140
+reply-uslice-cd | --size=reply-uslice --set STEALS=0 --mode=dfs --sym --time=1140
+reply-uslice-sd | --size=reply-uslice --set CRASHES=0 --mode=dfs --sym --time=1140
+reply-uslice-cs | --size=reply-uslice --set DROPS=0 --mode=dfs --sym --time=1140
+reply-uslice-csd | --size=reply-uslice --mode=dfs --sym --time=1140
+reply-gclose-none | --size=reply-gclose --set CRASHES=0 --set STEALS=0 --set DROPS=0 --mode=dfs --sym --time=1140
+reply-gclose-c | --size=reply-gclose --set STEALS=0 --set DROPS=0 --mode=dfs --sym --time=1140
+reply-gclose-d | --size=reply-gclose --set CRASHES=0 --set STEALS=0 --mode=dfs --sym --time=1140
+reply-gclose-s | --size=reply-gclose --set CRASHES=0 --set DROPS=0 --mode=dfs --sym --time=1140
+reply-gclose-cd | --size=reply-gclose --set STEALS=0 --mode=dfs --sym --time=1140
+reply-gclose-sd | --size=reply-gclose --set CRASHES=0 --mode=dfs --sym --time=1140
+reply-gclose-cs | --size=reply-gclose --set DROPS=0 --mode=dfs --sym --time=1140
+reply-vagain-c | --size=reply-vagain --set STEALS=0 --set DROPS=0 --mode=dfs --sym --time=1140
+reply-vagain-d | --size=reply-vagain --set CRASHES=0 --set STEALS=0 --mode=dfs --sym --time=1140
+reply-vagain-s | --size=reply-vagain --set CRASHES=0 --set DROPS=0 --mode=dfs --sym --time=1140
+reply-vagain-cd | --size=reply-vagain --set STEALS=0 --mode=dfs --sym --time=1140
+reply-vagain-sd | --size=reply-vagain --set CRASHES=0 --mode=dfs --sym --time=1140
+reply-vagain-cs | --size=reply-vagain --set DROPS=0 --mode=dfs --sym --time=1140
+reply-gonly-2steals | --size=reply-gonly --set STEALS=2 --mode=dfs --sym --time=1140
+reply-gonly-lapse | --size=reply-gonly --set LAPSES=1 --mode=dfs --sym --time=1140
+reply-gonly-adopt | --size=reply-gonly --set ADOPTS=1 --mode=dfs --sym --time=1140
+reply-w | --size=reply-w --set CRASHES=0 --set STEALS=0 --set DROPS=0 --set MAX_TIME=6 --mode=bfs --time=1140
+reply-gonly-q | --size=reply-gonly --check=quiescence --mode=dfs --sym --time=1140
+reply-gclose-q | --size=reply-gclose --check=quiescence --mode=dfs --sym --time=1140
+reply-vagain-q | --size=reply-vagain --check=quiescence --mode=dfs --sym --time=1140
+reply-usame-q | --size=reply-usame --check=quiescence --mode=dfs --sym --time=1140
+reply-slice-none-q | --size=reply-slice --set CRASHES=0 --set STEALS=0 --set DROPS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-slice-c-q | --size=reply-slice --set STEALS=0 --set DROPS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-slice-s-q | --size=reply-slice --set CRASHES=0 --set DROPS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-slice-d-q | --size=reply-slice --set CRASHES=0 --set STEALS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-slice-cd-q | --size=reply-slice --set STEALS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-slice-sd-q | --size=reply-slice --set CRASHES=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-slice-cs-q | --size=reply-slice --set DROPS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-slice-csd-q | --size=reply-slice --check=quiescence --mode=dfs --sym --time=1140
+reply-uslice-none-q | --size=reply-uslice --set CRASHES=0 --set STEALS=0 --set DROPS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-uslice-c-q | --size=reply-uslice --set STEALS=0 --set DROPS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-uslice-s-q | --size=reply-uslice --set CRASHES=0 --set DROPS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-uslice-d-q | --size=reply-uslice --set CRASHES=0 --set STEALS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-uslice-cd-q | --size=reply-uslice --set STEALS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-uslice-sd-q | --size=reply-uslice --set CRASHES=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-uslice-cs-q | --size=reply-uslice --set DROPS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-uslice-csd-q | --size=reply-uslice --check=quiescence --mode=dfs --sym --time=1140
+reply-gclose-none-q | --size=reply-gclose --set CRASHES=0 --set STEALS=0 --set DROPS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-gclose-c-q | --size=reply-gclose --set STEALS=0 --set DROPS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-gclose-d-q | --size=reply-gclose --set CRASHES=0 --set STEALS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-gclose-s-q | --size=reply-gclose --set CRASHES=0 --set DROPS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-gclose-cd-q | --size=reply-gclose --set STEALS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-gclose-sd-q | --size=reply-gclose --set CRASHES=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-gclose-cs-q | --size=reply-gclose --set DROPS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-vagain-c-q | --size=reply-vagain --set STEALS=0 --set DROPS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-vagain-d-q | --size=reply-vagain --set CRASHES=0 --set STEALS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-vagain-s-q | --size=reply-vagain --set CRASHES=0 --set DROPS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-vagain-cd-q | --size=reply-vagain --set STEALS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-vagain-sd-q | --size=reply-vagain --set CRASHES=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-vagain-cs-q | --size=reply-vagain --set DROPS=0 --check=quiescence --mode=dfs --sym --time=1140
+reply-gonly-2steals-q | --size=reply-gonly --set STEALS=2 --check=quiescence --mode=dfs --sym --time=1140
+reply-gonly-lapse-q | --size=reply-gonly --set LAPSES=1 --check=quiescence --mode=dfs --sym --time=1140
+reply-gonly-adopt-q | --size=reply-gonly --set ADOPTS=1 --check=quiescence --mode=dfs --sym --time=1140
+reply-w-q | --size=reply-w --set CRASHES=0 --set STEALS=0 --set DROPS=0 --set MAX_TIME=6 --check=quiescence --mode=bfs --time=1140
+reply-gonly-fair | --size=reply-gonly --check=fair --time=1140
+reply-gclose-fair | --size=reply-gclose --check=fair --time=1140
+reply-slice-c-fair | --size=reply-slice --set STEALS=0 --set DROPS=0 --check=fair --time=1140
+reply-slice-d-fair | --size=reply-slice --set CRASHES=0 --set STEALS=0 --check=fair --time=1140
+reply-uslice-c-fair | --size=reply-uslice --set STEALS=0 --set DROPS=0 --check=fair --time=1140
+reply-usame-fair | --size=reply-usame --check=fair --time=1140
+reply-v3-sim | --size=reply-v3 --mode=sim --runs=400000 --depth=400 --seed=12 --time=120
+reply-v3-q-sim | --size=reply-v3 --check=quiescence --mode=sim --runs=400000 --depth=600 --seed=32 --time=120
+reply-u3-sim | --size=reply-u3 --mode=sim --runs=400000 --depth=400 --seed=22 --time=120
+reply-u3-q-sim | --size=reply-u3 --check=quiescence --mode=sim --runs=400000 --depth=600 --seed=42 --time=120
+# 2. The other log designs, at the fast sizes
+pnls-gonly | --size=gonly --set LOG_DESIGN=PerNodeLogSealed --mode=dfs --sym --time=1140
+pnls-gonly-q | --size=gonly --set LOG_DESIGN=PerNodeLogSealed --check=quiescence --mode=dfs --sym --time=1140
+pnls-slice-c | --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=PerNodeLogSealed --mode=dfs --sym --time=420
+pnls-slice-c-q | --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=PerNodeLogSealed --check=quiescence --mode=dfs --sym --time=420
+pnls-slice-d | --size=slice --set CRASHES=0 --set STEALS=0 --set LOG_DESIGN=PerNodeLogSealed --mode=dfs --sym --time=420
+pnls-slice-d-q | --size=slice --set CRASHES=0 --set STEALS=0 --set LOG_DESIGN=PerNodeLogSealed --check=quiescence --mode=dfs --sym --time=420
+pnls-slice-cd | --size=slice --set STEALS=0 --set LOG_DESIGN=PerNodeLogSealed --mode=dfs --sym --time=420
+pnls-slice-cd-q | --size=slice --set STEALS=0 --set LOG_DESIGN=PerNodeLogSealed --check=quiescence --mode=dfs --sym --time=420
+pnls-uslice-c | --size=uslice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=PerNodeLogSealed --mode=dfs --sym --time=420
+pnls-uslice-c-q | --size=uslice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=PerNodeLogSealed --check=quiescence --mode=dfs --sym --time=420
+pnls-usame-nofault | --size=usame --set CRASHES=0 --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=PerNodeLogSealed --mode=dfs --sym --time=420
+pnls-usame-nofault-q | --size=usame --set CRASHES=0 --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=PerNodeLogSealed --check=quiescence --mode=dfs --sym --time=420
+pnls-slice-c-fair | --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=PerNodeLogSealed --check=fair --time=420
+zf-gonly | --size=gonly --set LOG_DESIGN=ZoneFollowers --mode=dfs --sym --time=420
+zf-gonly-q | --size=gonly --set LOG_DESIGN=ZoneFollowers --check=quiescence --mode=dfs --sym --time=420
+zf-slice-c | --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=ZoneFollowers --mode=dfs --sym --time=420
+zf-slice-c-q | --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=ZoneFollowers --check=quiescence --mode=dfs --sym --time=420
+zf-slice-d | --size=slice --set CRASHES=0 --set STEALS=0 --set LOG_DESIGN=ZoneFollowers --mode=dfs --sym --time=420
+zf-slice-d-q | --size=slice --set CRASHES=0 --set STEALS=0 --set LOG_DESIGN=ZoneFollowers --check=quiescence --mode=dfs --sym --time=420
+zf-slice-cd | --size=slice --set STEALS=0 --set LOG_DESIGN=ZoneFollowers --mode=dfs --sym --time=420
+zf-slice-cd-q | --size=slice --set STEALS=0 --set LOG_DESIGN=ZoneFollowers --check=quiescence --mode=dfs --sym --time=420
+zf-uslice-c | --size=uslice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=ZoneFollowers --mode=dfs --sym --time=420
+zf-uslice-c-q | --size=uslice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=ZoneFollowers --check=quiescence --mode=dfs --sym --time=420
+zf-usame-nofault | --size=usame --set CRASHES=0 --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=ZoneFollowers --mode=dfs --sym --time=420
+zf-usame-nofault-q | --size=usame --set CRASHES=0 --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=ZoneFollowers --check=quiescence --mode=dfs --sym --time=420
+zf-slice-c-fair | --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=ZoneFollowers --check=fair --time=420
+raft-gonly | --size=gonly --set LOG_DESIGN=Raft --mode=dfs --sym --time=1140
+raft-gonly-q | --size=gonly --set LOG_DESIGN=Raft --check=quiescence --mode=dfs --sym --time=1140
+raft-slice-c | --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=Raft --mode=dfs --sym --time=420
+raft-slice-c-q | --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=Raft --check=quiescence --mode=dfs --sym --time=420
+raft-slice-d | --size=slice --set CRASHES=0 --set STEALS=0 --set LOG_DESIGN=Raft --mode=dfs --sym --time=420
+raft-slice-d-q | --size=slice --set CRASHES=0 --set STEALS=0 --set LOG_DESIGN=Raft --check=quiescence --mode=dfs --sym --time=420
+raft-slice-cd | --size=slice --set STEALS=0 --set LOG_DESIGN=Raft --mode=dfs --sym --time=420
+raft-slice-cd-q | --size=slice --set STEALS=0 --set LOG_DESIGN=Raft --check=quiescence --mode=dfs --sym --time=420
+raft-uslice-c | --size=uslice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=Raft --mode=dfs --sym --time=420
+raft-uslice-c-q | --size=uslice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=Raft --check=quiescence --mode=dfs --sym --time=420
+raft-usame-nofault | --size=usame --set CRASHES=0 --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=Raft --mode=dfs --sym --time=420
+raft-usame-nofault-q | --size=usame --set CRASHES=0 --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=Raft --check=quiescence --mode=dfs --sym --time=420
+raft-slice-c-fair | --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=Raft --check=fair --time=420
+zf-gonly-fair | --size=gonly --set LOG_DESIGN=ZoneFollowers --check=fair --time=1140
+# 3. The attempt number on taken answers (R-21), with a second round of retries, a lost message and a takeover
+reply-slice-c-r2-q | --size=reply-slice --set STEALS=0 --set DROPS=0 --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=1140
+reply-slice-c-r2-q-off | --size=reply-slice --set STEALS=0 --set DROPS=0 --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=1140
+reply-slice-d-r2-q | --size=reply-slice --set CRASHES=0 --set STEALS=0 --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=1140
+reply-slice-d-r2-q-off | --size=reply-slice --set CRASHES=0 --set STEALS=0 --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=1140
+reply-slice-s-r2-q | --size=reply-slice --set CRASHES=0 --set DROPS=0 --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=1140
+reply-slice-s-r2-q-off | --size=reply-slice --set CRASHES=0 --set DROPS=0 --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=1140
+reply-slice-cd-r2-q | --size=reply-slice --set STEALS=0 --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=1140
+reply-slice-cd-r2-q-off | --size=reply-slice --set STEALS=0 --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=1140
+reply-slice-sd-r2-q | --size=reply-slice --set CRASHES=0 --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=1140
+reply-slice-sd-r2-q-off | --size=reply-slice --set CRASHES=0 --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=1140
+reply-slice-cs-r2-q | --size=reply-slice --set DROPS=0 --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=1140
+reply-slice-cs-r2-q-off | --size=reply-slice --set DROPS=0 --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=1140
+pnls-slice-c-r2-q | --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=PerNodeLogSealed --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=420
+pnls-slice-c-r2-q-off | --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=PerNodeLogSealed --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=420
+pnls-slice-d-r2-q | --size=slice --set CRASHES=0 --set STEALS=0 --set LOG_DESIGN=PerNodeLogSealed --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=420
+pnls-slice-d-r2-q-off | --size=slice --set CRASHES=0 --set STEALS=0 --set LOG_DESIGN=PerNodeLogSealed --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=420
+pnls-slice-s-r2-q | --size=slice --set CRASHES=0 --set DROPS=0 --set LOG_DESIGN=PerNodeLogSealed --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=420
+pnls-slice-s-r2-q-off | --size=slice --set CRASHES=0 --set DROPS=0 --set LOG_DESIGN=PerNodeLogSealed --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=420
+pnls-slice-cd-r2-q | --size=slice --set STEALS=0 --set LOG_DESIGN=PerNodeLogSealed --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=420
+pnls-slice-cd-r2-q-off | --size=slice --set STEALS=0 --set LOG_DESIGN=PerNodeLogSealed --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=420
+pnls-slice-sd-r2-q | --size=slice --set CRASHES=0 --set LOG_DESIGN=PerNodeLogSealed --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=420
+pnls-slice-sd-r2-q-off | --size=slice --set CRASHES=0 --set LOG_DESIGN=PerNodeLogSealed --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=420
+zf-slice-c-r2-q | --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=ZoneFollowers --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=420
+zf-slice-c-r2-q-off | --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=ZoneFollowers --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=420
+zf-slice-d-r2-q | --size=slice --set CRASHES=0 --set STEALS=0 --set LOG_DESIGN=ZoneFollowers --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=420
+zf-slice-d-r2-q-off | --size=slice --set CRASHES=0 --set STEALS=0 --set LOG_DESIGN=ZoneFollowers --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=420
+zf-slice-s-r2-q | --size=slice --set CRASHES=0 --set DROPS=0 --set LOG_DESIGN=ZoneFollowers --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=420
+zf-slice-s-r2-q-off | --size=slice --set CRASHES=0 --set DROPS=0 --set LOG_DESIGN=ZoneFollowers --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=420
+zf-slice-cd-r2-q | --size=slice --set STEALS=0 --set LOG_DESIGN=ZoneFollowers --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=420
+zf-slice-cd-r2-q-off | --size=slice --set STEALS=0 --set LOG_DESIGN=ZoneFollowers --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=420
+zf-slice-sd-r2-q | --size=slice --set CRASHES=0 --set LOG_DESIGN=ZoneFollowers --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=420
+zf-slice-sd-r2-q-off | --size=slice --set CRASHES=0 --set LOG_DESIGN=ZoneFollowers --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=420
+raft-slice-c-r2-q | --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=Raft --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=420
+raft-slice-c-r2-q-off | --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=Raft --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=420
+raft-slice-d-r2-q | --size=slice --set CRASHES=0 --set STEALS=0 --set LOG_DESIGN=Raft --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=420
+raft-slice-d-r2-q-off | --size=slice --set CRASHES=0 --set STEALS=0 --set LOG_DESIGN=Raft --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=420
+raft-slice-s-r2-q | --size=slice --set CRASHES=0 --set DROPS=0 --set LOG_DESIGN=Raft --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=420
+raft-slice-s-r2-q-off | --size=slice --set CRASHES=0 --set DROPS=0 --set LOG_DESIGN=Raft --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=420
+raft-slice-cd-r2-q | --size=slice --set STEALS=0 --set LOG_DESIGN=Raft --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=420
+raft-slice-cd-r2-q-off | --size=slice --set STEALS=0 --set LOG_DESIGN=Raft --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=420
+raft-slice-sd-r2-q | --size=slice --set CRASHES=0 --set LOG_DESIGN=Raft --set ROUNDS=2 --check=quiescence --mode=dfs --sym --time=420
+raft-slice-sd-r2-q-off | --size=slice --set CRASHES=0 --set LOG_DESIGN=Raft --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=dfs --sym --until-failure --time=420
+reply-slice-c-off | --size=reply-slice --set STEALS=0 --set DROPS=0 --set ATTEMPT_TAKEN=off --mode=dfs --sym --until-failure --time=1140
+pnls-slice-c-off | --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=PerNodeLogSealed --set ATTEMPT_TAKEN=off --mode=dfs --sym --until-failure --time=420
+zf-slice-c-off | --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=ZoneFollowers --set ATTEMPT_TAKEN=off --mode=dfs --sym --until-failure --time=420
+raft-slice-c-off | --size=slice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=Raft --set ATTEMPT_TAKEN=off --mode=dfs --sym --until-failure --time=420
+reply-slice-s-off | --size=reply-slice --set CRASHES=0 --set DROPS=0 --set ATTEMPT_TAKEN=off --mode=dfs --sym --until-failure --time=1140
+pnls-slice-s-off | --size=slice --set CRASHES=0 --set DROPS=0 --set LOG_DESIGN=PerNodeLogSealed --set ATTEMPT_TAKEN=off --mode=dfs --sym --until-failure --time=420
+zf-slice-s-off | --size=slice --set CRASHES=0 --set DROPS=0 --set LOG_DESIGN=ZoneFollowers --set ATTEMPT_TAKEN=off --mode=dfs --sym --until-failure --time=420
+raft-slice-s-off | --size=slice --set CRASHES=0 --set DROPS=0 --set LOG_DESIGN=Raft --set ATTEMPT_TAKEN=off --mode=dfs --sym --until-failure --time=420
+reply-uslice-c-off | --size=reply-uslice --set STEALS=0 --set DROPS=0 --set ATTEMPT_TAKEN=off --mode=dfs --sym --until-failure --time=1140
+pnls-uslice-c-off | --size=uslice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=PerNodeLogSealed --set ATTEMPT_TAKEN=off --mode=dfs --sym --until-failure --time=420
+zf-uslice-c-off | --size=uslice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=ZoneFollowers --set ATTEMPT_TAKEN=off --mode=dfs --sym --until-failure --time=420
+raft-uslice-c-off | --size=uslice --set STEALS=0 --set DROPS=0 --set LOG_DESIGN=Raft --set ATTEMPT_TAKEN=off --mode=dfs --sym --until-failure --time=420
+reply-uslice-s-off | --size=reply-uslice --set CRASHES=0 --set DROPS=0 --set ATTEMPT_TAKEN=off --mode=dfs --sym --until-failure --time=1140
+pnls-uslice-s-off | --size=uslice --set CRASHES=0 --set DROPS=0 --set LOG_DESIGN=PerNodeLogSealed --set ATTEMPT_TAKEN=off --mode=dfs --sym --until-failure --time=420
+zf-uslice-s-off | --size=uslice --set CRASHES=0 --set DROPS=0 --set LOG_DESIGN=ZoneFollowers --set ATTEMPT_TAKEN=off --mode=dfs --sym --until-failure --time=420
+raft-uslice-s-off | --size=uslice --set CRASHES=0 --set DROPS=0 --set LOG_DESIGN=Raft --set ATTEMPT_TAKEN=off --mode=dfs --sym --until-failure --time=420
+reply-slice-c-off-shortest | --size=reply-slice --set STEALS=0 --set DROPS=0 --set ATTEMPT_TAKEN=off --mode=bfs --threads=1 --until-failure --time=1140
+reply-uslice-c-off-shortest | --size=reply-uslice --set STEALS=0 --set DROPS=0 --set ATTEMPT_TAKEN=off --mode=bfs --threads=1 --until-failure --time=1140
+raft-slice-c-off-shortest | --size=slice --set LOG_DESIGN=Raft --set STEALS=0 --set DROPS=0 --set ATTEMPT_TAKEN=off --mode=bfs --threads=1 --until-failure --time=420
+reply-slice-c-r2-q-off-shortest | --size=reply-slice --set STEALS=0 --set DROPS=0 --set ROUNDS=2 --set ATTEMPT_TAKEN=off --check=quiescence --mode=bfs --threads=1 --until-failure --time=1140
+reply-slice-c-r2-q-sim | --size=reply-slice --set STEALS=0 --set DROPS=0 --set ROUNDS=2 --check=quiescence --mode=sim --runs=400000 --depth=600 --seed=33 --time=300
+reply-slice-cd-r2-q-sim | --size=reply-slice --set STEALS=0 --set ROUNDS=2 --check=quiescence --mode=sim --runs=400000 --depth=600 --seed=34 --time=300
+reply-slice-csd-r2-q-sim | --size=reply-slice --set ROUNDS=2 --check=quiescence --mode=sim --runs=400000 --depth=600 --seed=35 --time=300
+raft-slice-c-r2-fair | --size=slice --set LOG_DESIGN=Raft --set STEALS=0 --set DROPS=0 --set ROUNDS=2 --check=fair --time=420
+# 4. The slot in the claim id (F10): under each design, for safety and for liveness, for uses and for values
+reply-f10 | --size=reply-f10 --mode=dfs --sym --time=1140
+reply-f10-q | --size=reply-f10 --check=quiescence --mode=dfs --sym --time=1140
+reply-f10-noslot | --size=reply-f10 --set CLAIM_ID=NoSlot --mode=dfs --sym --until-failure --time=1140
+reply-f10-noslot-q | --size=reply-f10 --set CLAIM_ID=NoSlot --check=quiescence --mode=dfs --sym --time=1140
+reply-f10-noslot-shortest | --size=reply-f10 --set CLAIM_ID=NoSlot --mode=bfs --threads=1 --until-failure --time=1140
+raft-f10 | --size=f10 --set LOG_DESIGN=Raft --mode=dfs --sym --time=420
+raft-f10-q | --size=f10 --set LOG_DESIGN=Raft --check=quiescence --mode=dfs --sym --time=420
+raft-f10-noslot | --size=f10 --set LOG_DESIGN=Raft --set CLAIM_ID=NoSlot --mode=dfs --sym --until-failure --time=420
+raft-f10-noslot-q | --size=f10 --set LOG_DESIGN=Raft --set CLAIM_ID=NoSlot --check=quiescence --mode=dfs --sym --time=420
+raft-f10-noslot-shortest | --size=f10 --set LOG_DESIGN=Raft --set CLAIM_ID=NoSlot --mode=bfs --threads=1 --until-failure --time=420
+reply-f10v | --size=reply-f10v --mode=dfs --sym --time=1140
+reply-f10v-q | --size=reply-f10v --check=quiescence --mode=dfs --sym --time=1140
+reply-f10v-noslot | --size=reply-f10v --set CLAIM_ID=NoSlot --mode=dfs --sym --until-failure --time=1140
+reply-f10v-noslot-q | --size=reply-f10v --set CLAIM_ID=NoSlot --check=quiescence --mode=dfs --sym --time=1140
+reply-f10v-noslot-shortest | --size=reply-f10v --set CLAIM_ID=NoSlot --mode=bfs --threads=1 --until-failure --time=1140
+raft-f10v | --size=f10v --set LOG_DESIGN=Raft --mode=dfs --sym --time=420
+raft-f10v-q | --size=f10v --set LOG_DESIGN=Raft --check=quiescence --mode=dfs --sym --time=420
+raft-f10v-noslot | --size=f10v --set LOG_DESIGN=Raft --set CLAIM_ID=NoSlot --mode=dfs --sym --until-failure --time=420
+raft-f10v-noslot-q | --size=f10v --set LOG_DESIGN=Raft --set CLAIM_ID=NoSlot --check=quiescence --mode=dfs --sym --time=420
+raft-f10v-noslot-shortest | --size=f10v --set LOG_DESIGN=Raft --set CLAIM_ID=NoSlot --mode=bfs --threads=1 --until-failure --time=420
+# 5. Removing the fence at the reply, the shortest failing runs, and the rules the main case might make redundant
+reply-gonly-recheck-off | --size=reply-gonly --set RECHECK=off --mode=bfs --threads=1 --until-failure --time=1140
+reply-slice-c-recheck-off | --size=reply-slice --set STEALS=0 --set DROPS=0 --set RECHECK=off --mode=dfs --sym --time=1140
+reply-slice-s-recheck-off | --size=reply-slice --set CRASHES=0 --set DROPS=0 --set RECHECK=off --mode=dfs --sym --time=1140
+reply-gonly-recheck-off-q | --size=reply-gonly --set RECHECK=off --check=quiescence --mode=bfs --threads=1 --until-failure --time=1140
+reply-gonly-view-shortest | --size=reply-gonly --mode=bfs --threads=1 --until-failure --time=1140
+reply-gonly-fixoff | --size=reply-gonly --set FIX=Off --mode=dfs --sym --time=1140
+reply-gonly-fixoff-q | --size=reply-gonly --set FIX=Off --check=quiescence --mode=dfs --sym --time=1140
+reply-gonly-adopt-written | --size=reply-gonly --set ADOPTS=1 --set ADOPT=AsWritten --mode=dfs --sym --time=1140
+reply-gonly-adopt-written-q | --size=reply-gonly --set ADOPTS=1 --set ADOPT=AsWritten --check=quiescence --mode=dfs --sym --time=1140
+# 6. The named choices' second values under the main case
+reply-gclose-amo-q | --size=reply-gclose --set MSG_SEND=AtMostOnce --check=quiescence --mode=dfs --sym --time=1140
+reply-gclose-nextneeded-fair | --size=reply-gclose --set TAKEOVER=WhenNextNeeded --set RELOADS=0 --check=fair --time=1140
+reply-slice-c-notenforced | --size=reply-slice --set STEALS=0 --set DROPS=0 --set UNIQUE_KEY=NotEnforced --mode=dfs --sym --time=1140
+reply-gonly-unkeyed | --size=reply-gonly --set CLIENT_RETRY=UnkeyedErrorMayHaveApplied --mode=dfs --sym --time=1140
