@@ -3,16 +3,20 @@
 //! The IR's kinds and value types are closed, and a new one is a SPEC change. So is what the closed
 //! input schema holds. These lists are SPEC's, kept here because a change to `checks/` needs Sesh's
 //! words, which is what a SPEC change needs. Past the lists, no code in a kernel crate may read these
-//! types with a catch-all arm, or a `let`'s or an `if let`'s `else`, or an `if` on `==` with an `else`,
-//! since that is how a new kind would pass unchecked (v1: "A rule it cannot check still counts as a
-//! pass").
+//! types with a catch-all arm, or a `let`'s or an `if let`'s `else`, or an `if` on `==` or `matches!` with
+//! an `else`, since that is how a new kind would pass unchecked (v1: "A rule it cannot check still counts
+//! as a pass").
+//!
+//! An action's input reaches a move only as a `CheckedInput`, and S-IR-06 rests on `check_request` being
+//! the only thing that builds one, so nothing else may: no other constructor, no `pub` on its field, no
+//! literal of it anywhere else, and nothing that changes one after it is built.
 //!
 //! The expression operators are not this file's to list. The Temper library's normative file is
 //! (S-IR-02), through `crates/temper-quint/src/closed.rs`, which `checks/49-quint-skin` holds to it. Here
 //! each operator it lists has the one form it lowers to, so an operator the library gains, or an IR form
 //! it does not reach, fails this.
 //!
-//! What this can't see: an `if let` or an `if` on `==` with no `else`, and `matches!`, none of which says
+//! What this can't see: an `if let`, an `if` on `==` or a `matches!` with no `else`, none of which says
 //! what happens to the rest, a type renamed by a `type` alias, and a tuple pattern with `..` before the
 //! item it means, whose later items it counts from the wrong end. A bare name is all it reads, so a type
 //! of another crate with one of these names is read as that name, and must be matched whole too. The
@@ -387,6 +391,7 @@ fn check() -> Result<Vec<String>> {
                 .into_iter()
                 .chain(else_catch_alls(&scan.tokens))
                 .chain(hidden_names(&scan.tokens))
+                .chain(checked_input_built_elsewhere(&scan.tokens))
                 .chain(text_keyed_maps(&scan.tokens, member.name == IR_CRATE));
             broken.extend(found.map(|line| format!("{file}: {line}")));
         }
@@ -406,6 +411,7 @@ fn check() -> Result<Vec<String>> {
                 .map(|(file, scan)| (file.as_str(), scan.tokens.as_slice()))
                 .collect();
             broken.extend(closed_lists(&tokens));
+            broken.extend(the_one_builder_of_checked_input(&tokens));
             broken.extend(operators_are_the_librarys(root, &tokens)?);
             for (file, scan) in &files {
                 broken.extend(
@@ -714,6 +720,151 @@ fn built_by_the_skin(tokens: &[String]) -> Vec<String> {
     found
 }
 
+// ---- what builds a checked input ----
+
+/// What may be derived on a `CheckedInput`: nothing that makes one from anything but another one.
+const CHECKED_INPUT_DERIVES: [&str; 4] = ["Clone", "Debug", "PartialEq", "Eq"];
+
+/// The body of the `fn` at `at`, once its name and signature are past: its opening brace, and its closing one.
+fn fn_body(tokens: &[String], at: usize) -> Option<(usize, usize)> {
+    let mut depth = 0;
+    for i in at + 1..tokens.len() {
+        match tokens[i].as_str() {
+            "(" | "[" => depth += 1,
+            ")" | "]" => depth -= 1,
+            ";" if depth == 0 => return None,
+            "{" if depth == 0 => return Some((i, closer(tokens, i)?)),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The tokens of the `fn` at `at`'s signature, past its name, up to its body or its `;`.
+fn fn_signature(tokens: &[String], at: usize) -> &[String] {
+    let mut depth = 0;
+    for i in at + 1..tokens.len() {
+        match tokens[i].as_str() {
+            "(" | "[" => depth += 1,
+            ")" | "]" => depth -= 1,
+            ";" | "{" if depth == 0 => return &tokens[at + 1..i],
+            _ => {}
+        }
+    }
+    &tokens[at + 1..]
+}
+
+/// Everything in one file that builds a `CheckedInput`, or changes one, past `check_request`: a literal, a function
+/// of it that gives one back, and a function of it that takes itself to change. Its derives and its field are
+/// `the_one_builder_of_checked_input`'s to read, in the one place it is defined, and the compiler holds a field
+/// that is private to its own module.
+fn checked_input_built_elsewhere(tokens: &[String]) -> Vec<String> {
+    let self_type = self_types(tokens);
+    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let is_checked_input = |i: usize| self_type[i].as_deref() == Some("CheckedInput");
+    // The one function of `InputSchema` that may hold a literal, as far as it goes.
+    let the_check = (0..tokens.len()).find(|&at| {
+        tokens[at] == "fn" && word(at + 1) == "check_request" && self_type[at].as_deref() == Some("InputSchema")
+    });
+    let allowed = the_check.and_then(|at| fn_body(tokens, at));
+    let mut found = Vec::new();
+    for at in 0..tokens.len() {
+        let before = at.checked_sub(1).map_or("", |i| tokens[i].as_str());
+        let literal = (tokens[at] == "CheckedInput" && word(at + 1) == "{" && !matches!(before, "struct" | "impl" | "for"))
+            || (tokens[at] == "Self" && word(at + 1) == "{" && is_checked_input(at));
+        if literal && !allowed.is_some_and(|(open, close)| open < at && at < close) {
+            found.push("a CheckedInput literal outside check_request: only the schema's own check builds one".to_string());
+        }
+        if tokens[at] == "fn" && is_checked_input(at) {
+            let name = word(at + 1);
+            let signature = fn_signature(tokens, at);
+            let gives_back = signature
+                .windows(2)
+                .position(|pair| pair[0] == "-" && pair[1] == ">")
+                .is_some_and(|arrow| {
+                    signature[arrow..]
+                        .iter()
+                        .any(|one| one == "Self" || one == "CheckedInput")
+                });
+            if gives_back {
+                found.push(format!(
+                    "CheckedInput::{name} gives back a CheckedInput: only check_request builds one"
+                ));
+            }
+            if signature.windows(2).any(|pair| pair[0] == "mut" && pair[1] == "self") {
+                found.push(format!(
+                    "CheckedInput::{name} changes what its schema checked: a CheckedInput is only read"
+                ));
+            }
+        }
+    }
+    found
+}
+
+/// The one place `CheckedInput` is defined, which must be closed, and the one function that builds it.
+fn the_one_builder_of_checked_input(files: &[(&str, &[String])]) -> Vec<String> {
+    let mut broken = Vec::new();
+    match definition(files, "struct", "CheckedInput") {
+        Ok((tokens, at)) => broken.extend(checked_input_definition(tokens, at)),
+        Err(why) => broken.push(why),
+    }
+    let builds = |tokens: &[String]| {
+        let self_type = self_types(tokens);
+        (0..tokens.len()).any(|at| {
+            tokens[at] == "fn"
+                && tokens.get(at + 1).is_some_and(|name| name == "check_request")
+                && self_type[at].as_deref() == Some("InputSchema")
+                && fn_signature(tokens, at).iter().any(|one| one == "CheckedInput")
+        })
+    };
+    if !files.iter().any(|(_, tokens)| builds(tokens)) {
+        broken.push("InputSchema::check_request does not give back a CheckedInput, which S-IR-06 rests on".to_string());
+    }
+    broken
+}
+
+/// What the `struct CheckedInput` at `at` says: no field anyone else can name, and no derive that builds one.
+fn checked_input_definition(tokens: &[String], at: usize) -> Vec<String> {
+    let mut broken = Vec::new();
+    let opens = (at..tokens.len()).find(|&i| matches!(tokens[i].as_str(), "{" | "(" | ";"));
+    let close = opens.and_then(|open| closer(tokens, open));
+    if let (Some(open), Some(close)) = (opens, close)
+        && tokens[open + 1..close].iter().any(|token| token == "pub")
+    {
+        broken.push("CheckedInput has a pub field: anyone could write its values".to_string());
+    }
+    // Back past any `pub` and every attribute above the definition.
+    let mut i = at;
+    if i > 0 && tokens[i - 1] == "pub" {
+        i -= 1;
+    }
+    while i > 0 && tokens[i - 1] == "]" {
+        let mut depth = 0;
+        let mut start = i - 1;
+        loop {
+            match tokens[start].as_str() {
+                "]" => depth += 1,
+                "[" => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 || start == 0 {
+                break;
+            }
+            start -= 1;
+        }
+        let attribute = &tokens[start..i];
+        if attribute.get(1).is_some_and(|word| word == "derive") {
+            for derived in attribute[2..].iter().filter(|word| word.starts_with(|c: char| c.is_alphabetic())) {
+                if !CHECKED_INPUT_DERIVES.contains(&derived.as_str()) {
+                    broken.push(format!("CheckedInput derives {derived}, which builds one past check_request"));
+                }
+            }
+        }
+        i = start.saturating_sub(1);
+    }
+    broken
+}
+
 // ---- catch-alls ----
 
 /// A `use` that hides a closed enum's name, so that its arms no longer say whose they are.
@@ -964,14 +1115,16 @@ fn catch_alls(tokens: &[String]) -> Vec<String> {
 }
 
 /// A `let` or an `if let` whose pattern names a closed enum, with an `else`: that `else` takes all the rest
-/// at once, as a catch-all arm does. And an `if` on `==` or `!=` with a closed enum's case, with an `else`.
+/// at once, as a catch-all arm does. And an `if` on `==`, `!=` or `matches!` with a closed enum's case, with an
+/// `else`.
 fn else_catch_alls(tokens: &[String]) -> Vec<String> {
     let self_type = self_types(tokens);
     let mut found = Vec::new();
     for at in 0..tokens.len() {
         let name = match tokens[at].as_str() {
             "let" => pattern_with_an_else(tokens, &self_type, at),
-            "if" => comparison_with_an_else(tokens, &self_type, at),
+            "if" => comparison_with_an_else(tokens, &self_type, at)
+                .or_else(|| matches_with_an_else(tokens, &self_type, at)),
             _ => None,
         };
         if let Some(name) = name {
@@ -1100,6 +1253,52 @@ fn comparison_with_an_else(tokens: &[String], self_type: &[Option<String>], at: 
     })
 }
 
+/// The closed enum a `matches!` in this `if`'s condition names, if the `if` has an `else`. A guard's `if` opens no
+/// block of its own, so the block after its arrow is not its.
+fn matches_with_an_else(tokens: &[String], self_type: &[Option<String>], at: usize) -> Option<String> {
+    let word = |i: usize| tokens.get(i).map_or("", String::as_str);
+    let mut depth = 0;
+    let mut open = None;
+    for i in at + 1..tokens.len() {
+        match tokens[i].as_str() {
+            "(" | "[" => depth += 1,
+            ")" | "]" => depth -= 1,
+            "{" if depth == 0 => {
+                open = Some(i);
+                break;
+            }
+            "=" if depth == 0 && word(i + 1) == ">" => return None,
+            ";" if depth == 0 => return None,
+            _ => {}
+        }
+    }
+    let open = open?;
+    if !block_then_else(tokens, at + 1) {
+        return None;
+    }
+    (at + 1..open)
+        .filter(|&i| tokens[i] == "matches" && word(i + 1) == "!" && word(i + 2) == "(")
+        .find_map(|i| matched_enum(tokens, self_type, i + 2))
+}
+
+/// The closed enum the pattern of the `matches!` whose bracket opens at `open` names: its second argument, up to
+/// any guard.
+fn matched_enum(tokens: &[String], self_type: &[Option<String>], open: usize) -> Option<String> {
+    let close = closer(tokens, open)?;
+    let arguments = split_at(tokens, open + 1, close, ",");
+    let (from, to) = *arguments.get(1)?;
+    let guard = split_at(tokens, from, to, "if");
+    let (from, to) = *guard.first()?;
+    let mut reading = Reading {
+        tokens,
+        self_type,
+        named: Vec::new(),
+        takes_all: Vec::new(),
+    };
+    reading.pattern(from, to, &Vec::new());
+    reading.named.into_iter().next().map(|(_, name)| name)
+}
+
 /// Where in a pattern a value is read: the tuple items and wrappers that lead to it.
 type Place = Vec<String>;
 
@@ -1217,7 +1416,21 @@ fn split_at(tokens: &[String], start: usize, end: usize, separator: &str) -> Vec
 
 /// What the catch-all rule must say of each shape of match, tried on its own text, so that a rule
 /// switched off shows up whatever the tree holds today.
-const SHAPES: [(&str, bool); 34] = [
+const SHAPES: [(&str, bool); 47] = [
+    // A `matches!` with an `else` takes the rest as any `else` does. With none it says nothing of them.
+    ("if matches!(f, RuleForm::SingleRecord { .. }) { false } else { true }", true),
+    ("if !matches!(k, Kind::Record) { a } else { b }", true),
+    ("if d && matches!(k, Kind::Record) { a } else { b }", true),
+    ("if matches!(k, Kind::Record | Kind::Action) { a } else { b }", true),
+    ("if matches!(o, Some(Kind::Record)) { a } else { b }", true),
+    ("if matches!(k, Kind::Record if d) { a } else { b }", true),
+    ("if matches!(k, Kind::Record) { a } else if d { b }", true),
+    ("if d { a } else if matches!(k, Kind::Record) { b } else { c }", true),
+    ("if let Some(k) = o && matches!(k, Kind::Record) { a } else { b }", true),
+    ("let x = if matches!(k, Kind::Record) { a } else { b };", true),
+    ("if matches!(k, Kind::Record) { a }", false),
+    ("if matches!(f, Foo::Bar(Kind::Record)) { a } else { b }", false),
+    ("match x { y if matches!(k, Kind::Record) => 1, z => if d { a } else { b } }", false),
     // An arm's body that holds a comma outside any bracket ends where that body ends.
     ("match k { Kind::Record => f::<A, B>(), _ => 2 }", true),
     ("match k { Kind::Record => x.collect::<BTreeMap<A, B>>(), other => 2 }", true),
@@ -1297,8 +1510,58 @@ fn rule_reads_each_map() -> Vec<String> {
     broken
 }
 
+/// What the rule on building a `CheckedInput` must say of each shape, tried on its own text, in the one place it
+/// is defined.
+const CHECKED_INPUT_SHAPES: [(&str, bool); 15] = [
+    ("#[derive(Clone)] pub struct CheckedInput { values: V } impl InputSchema { fn check_request() -> R<CheckedInput> { Ok(CheckedInput { values }) } }", false),
+    ("impl CheckedInput { pub fn get(&self, key: &N) -> Option<&V> { self.values.get(key) } }", false),
+    ("impl CheckedInput { pub fn keys(&self) -> impl Iterator<Item = &N> { self.values.keys() } }", false),
+    ("fn read(input: &CheckedInput) -> V { input.get(k) }", false),
+    ("fn run(s: &InputSchema) -> R<CheckedInput> { s.check_request(r) }", false),
+    ("impl CheckedInput { pub fn from_stored(values: M) -> Self { Self { values } } }", true),
+    ("impl CheckedInput { fn from_stored(values: M) -> Result<Self, E> { Err(e) } }", true),
+    ("impl CheckedInput { fn from_stored(values: M) -> CheckedInput { make(values) } }", true),
+    ("impl From<M> for CheckedInput { fn from(values: M) -> Self { make(values) } }", true),
+    ("impl Default for CheckedInput { fn default() -> Self { make() } }", true),
+    ("impl CheckedInput { fn set(&mut self, key: N, value: V) { self.values.insert(key, value); } }", true),
+    ("fn make(values: M) -> R { CheckedInput { values } }", true),
+    ("impl InputSchema { fn other() -> R { CheckedInput { values } } }", true),
+    ("impl Other { fn check_request() -> R { CheckedInput { values } } }", true),
+    ("fn make(values: M) -> R { crate::schema::CheckedInput { values } }", true),
+];
+
+/// What the rule on its definition must say of each shape, tried on its own text.
+const CHECKED_INPUT_DEFINITIONS: [(&str, bool); 6] = [
+    ("#[derive(Clone, Debug, PartialEq, Eq)] pub struct CheckedInput { values: V }", false),
+    ("pub struct CheckedInput { pub values: V }", true),
+    ("pub struct CheckedInput { pub(crate) values: V }", true),
+    ("pub struct CheckedInput(pub V);", true),
+    ("#[derive(Clone, Default)] pub struct CheckedInput { values: V }", true),
+    ("#[derive(Clone)] #[derive(Deserialize)] pub struct CheckedInput { values: V }", true),
+];
+
+fn rule_reads_each_checked_input() -> Vec<String> {
+    let mut broken = Vec::new();
+    for (shape, caught) in CHECKED_INPUT_SHAPES {
+        if checked_input_built_elsewhere(&reading::scan(shape).tokens).is_empty() == caught {
+            let says = if caught { "misses" } else { "wrongly refuses" };
+            broken.push(format!("the CheckedInput rule {says} `{shape}`"));
+        }
+    }
+    for (shape, caught) in CHECKED_INPUT_DEFINITIONS {
+        let tokens = reading::scan(shape).tokens;
+        let at = tokens.windows(2).position(|pair| pair[0] == "struct" && pair[1] == "CheckedInput");
+        if at.is_none_or(|at| checked_input_definition(&tokens, at).is_empty()) == caught {
+            let says = if caught { "misses" } else { "wrongly refuses" };
+            broken.push(format!("the CheckedInput definition rule {says} `{shape}`"));
+        }
+    }
+    broken
+}
+
 fn rule_reads_each_shape() -> Vec<String> {
     let mut broken = rule_reads_each_map();
+    broken.extend(rule_reads_each_checked_input());
     for (shape, caught) in SHAPES {
         let tokens = reading::scan(shape).tokens;
         let missed = catch_alls(&tokens).is_empty() && else_catch_alls(&tokens).is_empty();
