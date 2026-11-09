@@ -373,6 +373,7 @@ impl Reads {
             | Expr::Context(_)
             | Expr::CausedBy(_)
             | Expr::CallerIs(_)
+            | Expr::AgentKindIs(_)
             | Expr::Stamp { .. }
             | Expr::Unary(..)
             | Expr::Binary(..)

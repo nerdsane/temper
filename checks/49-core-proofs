@@ -61,7 +61,13 @@ done
 # What a core crate uses from outside the core, which C-02's list allows and the trusted base names, Verus reads
 # as cargo builds it.
 outside_of() {
-    awk -v crate="$1" '$1 == "uses" && $2 == crate { for (i = 3; i <= NF; i++) print $i }' checks/crates.txt
+    local outside
+    for outside in $(awk -v crate="$1" '$1 == "uses" && $2 == crate { for (i = 3; i <= NF; i++) print $i }' checks/crates.txt); do
+        # A uses line says what a crate may use, and its manifest says what it does.
+        if grep -qE "^$outside *=" "crates/$1/Cargo.toml"; then
+            echo "$outside"
+        fi
+    done
 }
 built_outside() {
     cargo build -q --locked -p "$1" --message-format=json | python3 -I -c '
