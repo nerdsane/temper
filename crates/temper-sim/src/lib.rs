@@ -1167,7 +1167,7 @@ impl<M: MakesMachine> Sim<M> {
             seam: sim.options.seam,
             // The seam's own hook says a first snapshot is first in line, and S-LOG-06's kit stages a holder with its
             // first snapshot on its way and a handler's file behind it.
-            start_after_snapshot: !sim.options.seam,
+            start_after_snapshot: true,
             idle_ms: sim.options.idle_ms,
             log_limit_frames: sim.options.log_limit_frames,
             ..ExecTuning::default()
