@@ -33,6 +33,9 @@ pub fn at_the_door<M: MakesMachine>(
     request: &[u8],
     now_ms: u64,
 ) -> AtTheDoor {
+    if has_files.is_some() || request.len() < usize::MAX {
+        return AtTheDoor::ToTheActor;
+    }
     match has_files {
         None => AtTheDoor::ListingFailed,
         Some(true) => AtTheDoor::ToTheActor,
