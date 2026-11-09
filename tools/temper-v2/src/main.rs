@@ -117,9 +117,13 @@ pub const IN_BOX: &str = "TEMPER_V2_IN_BOX";
 pub const IN_PLANT: &str = "TEMPER_V2_IN_PLANT";
 /// Set by the gate: a run of many seeds ends at the first one that fails, since the line is stopped by then.
 pub const STOP_AT_RED: &str = "TEMPER_V2_STOP_AT_RED";
+/// How this runner starts a check: in a scope of its own or not, in the tree's root, with only `INHERITED` from the
+/// environment, its exit read as its answer. A pass kept for a check's inputs holds it too (`kept.rs`), so a change
+/// to how a check is started, scoped or judged takes a new word here, and every kept pass goes.
+pub(crate) const RUNNER: &str = "1";
 /// All that a check or a build inherits. Any other variable stays out: one could swap the tool a
 /// script runs, lower every lint (`RUSTFLAGS`) or wrap the compiler (`RUSTC_WRAPPER`).
-const INHERITED: [&str; 27] = [
+pub(crate) const INHERITED: [&str; 27] = [
     "PATH",
     "HOME",
     "USER",
