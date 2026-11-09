@@ -1,12 +1,12 @@
 # Results of the platform model
 
-Run on a the upstream team workspace at commit `96acf22f`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
+Run on a workspace at commit `013c9cc71`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
 
 ## Searches
 
 | Arguments | States | Generated | Depth | Seconds | Properties | Witnesses not reached |
 |---|---:|---:|---:|---:|---|---|
-| `--size=default` | 113,724 | 711,505 | 22 | 3.1 | 7 hold | none |
+| `--size=default` | 113,724 | 711,505 | 22 | 2.6 | 7 hold | none |
 | `--size=claims` | 39 | 63 | 6 | 0.0 | 7 hold | `a_rotation_is_answered`, `a_node_is_behind_a_rotation_not_yet_answered` |
 | `--size=rotation` | 12 | 19 | 6 | 0.0 | 7 hold | `one_tenant_binds_after_another_gave_up` |
 

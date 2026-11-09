@@ -1,12 +1,12 @@
 # Results of the compaction model
 
-Run on a the upstream team workspace at commit `96acf22f`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
+Run on a workspace at commit `013c9cc71`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
 
 ## Searches
 
 | Arguments | States | Generated | Depth | Seconds | Properties | Witnesses not reached |
 |---|---:|---:|---:|---:|---|---|
-| `--size=default` | 1,822 | 5,266 | 15 | 0.1 | 5 hold | none |
+| `--size=default` | 1,822 | 5,266 | 15 | 0.2 | 5 hold | none |
 | `--size=three-moves` | 10,650 | 34,004 | 18 | 0.2 | 5 hold | none |
 
 ## Each rule taken out
