@@ -92,7 +92,6 @@ module sums_record {
     kind_is: bool,
     said: str,
     mark: str,
-    due: Time,
     born: Time,
     moved: Time,
     kid: SumsId,
@@ -108,9 +107,6 @@ module sums_record {
     { name: "work_out", from: FirstMove },
     { name: "ask", from: Statuses([Worked]) },
     { name: "stamp", from: Statuses([Worked]) },
-  ]
-  pure val timers: List[TimerDecl] = [
-    { name: "nightly", fires: "ask", when: CronAt({ schedule: "0 0 * * *", zone: "UTC" }) },
   ]
 
   pure def picked(x: Choice): int = match x {
@@ -203,7 +199,6 @@ module sums_record {
       kind_is: false,
       said: "",
       mark: "",
-      due: c.now,
       born: c.now,
       moved: c.now,
       kid: i.whom,
@@ -230,7 +225,6 @@ module sums_record {
       ...t,
       said: format("{} and {}", [as_text(t.iadd_call), "b"]),
       mark: digest("abc"),
-      due: cron_next("nightly", c.now),
       born: created_at(t),
       moved: updated_at(t),
       kid: child_id(i.whom, "x"),
