@@ -23,7 +23,7 @@ target="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)"
 # Exit 1 means a promise is broken, so a build that fails has to say something else.
 rustc --edition 2024 --cap-lints allow -o "$work/write-the-bundle" -L "dependency=$target/deps" \
     --extern "temper_check=$target/libtemper_check.rlib" checks/serve-modules/bundle.rs || exit 2
-said="$(tools/module-compile/pinned.sh "$work/pinned")" || exit 2
+said="$(tools/module-compile/pinned.sh "${CARGO_TARGET_DIR:-$PWD/target}/module-compile-pinned")" || exit 2
 pinned="$(dirname "${said% *}")"
 
 broken=0

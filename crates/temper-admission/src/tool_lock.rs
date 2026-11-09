@@ -99,7 +99,7 @@ pub const LOCK: &[LockedTool] = &[
     // compiler to latest". It is the build `tools/module-compile/pinned.sh` makes of this tree, installed by this name, and
     // `checks/49-module-compile-pinned` holds this row to what that build of the tree comes to, so the row moves whenever the
     // tool, what it links or the toolchain does.
-    admission("module_compile", "0.1.0", "MODULE_COMPILE_SHA256"),
+    admission("module_compile", "0.1.0", "5701ecc8c051749c13cf0a0de6a4164a40c848e2ebdaf285ab46a0c9707f4f01"),
     admission(
         "rustc",
         "1.99.1",

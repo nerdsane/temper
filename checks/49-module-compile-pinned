@@ -9,7 +9,7 @@
 set -uo pipefail
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT
-said="$(tools/module-compile/pinned.sh "$built/pinned" 2>&1)" || { echo "module-compile-pinned: no pinned build: $said"; exit 2; }
+said="$(tools/module-compile/pinned.sh "${CARGO_TARGET_DIR:-$PWD/target}/module-compile-pinned" 2>&1)" || { echo "module-compile-pinned: no pinned build: $said"; exit 2; }
 binary="${said% *}" made="${said##* }"
 pinned="$(awk '/"module_compile",/ { getline; getline; gsub(/[ ",]/, ""); print; exit }' crates/temper-admission/src/tool_lock.rs)"
 broken=0
