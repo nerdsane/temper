@@ -38,6 +38,7 @@ pub mod scope;
 pub mod seal;
 pub mod served;
 pub mod start;
+pub mod status;
 
 use alloc::{string::String, vec::Vec};
 

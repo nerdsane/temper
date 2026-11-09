@@ -10,7 +10,8 @@
 //! the IR its program holds ([`Api::hold`]): its `$metadata`, its OpenAPI document, the client generated from that, its
 //! policy sheet, and the options of its sets (S-READ-03). Anything else is a typed refusal that names what it refused. An
 //! answer is a move's receipt or its typed outcome and holds no record data, and a read's holds only what the read door
-//! minted for its caller, which this crate can't make: it has only the bytes that came back (S-READ-01).
+//! minted for its caller, which this crate can't make: it has only the bytes that came back (S-READ-01). `GET /status` and
+//! `GET /status/<id>` are the platform's alone ([`status`]).
 //!
 //! A move goes to its actor before the IR refuses anything of it, since a repeat of a committed key gets its first receipt
 //! whatever the version now serving says (S-COMMIT-03), so what is refused here for what a version says asks that actor
@@ -31,6 +32,7 @@ pub mod kernel_routes;
 mod query;
 mod refusal;
 mod route;
+mod status;
 
 use std::collections::BTreeMap;
 
@@ -63,6 +65,7 @@ use temper_kernel::platform::{
 use temper_kernel::policy::{Authority, HeldGrant};
 use temper_kernel::refusal::{Asked, TypedRefusal};
 use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes};
+use temper_kernel::status::NodeReport;
 
 use crate::clients::client_from;
 use crate::described::{
@@ -73,10 +76,12 @@ use crate::json::{as_value, object, parse, quoted, written};
 use crate::kernel_routes::KERNEL_ROUTES;
 use crate::query::{CHECK_ONLY, EXPAND, ListAsk, Options, SELECT, option_named};
 use crate::refusal::{
-    Status, answer, document, of_caller, of_move, of_platform, of_read, refused, refused_for, refused_naming,
+    Status, answer, document, of_caller, of_move, of_platform, refused, refused_for, refused_naming, telling,
     unavailable,
 };
 use crate::route::{Describing, Route, actor_of, route_of};
+pub use crate::status::{NodeAsk, NodeHeard};
+use crate::status::{StatusAsked, StatusAt};
 
 /// What a body of each kind is, as its answer's header says it.
 const XML_TYPE: &str = "application/xml";
@@ -146,6 +151,31 @@ pub struct Admitting {
     proposal: Box<Proposing>,
 }
 
+impl Asking {
+    /// What this asks of the node that runs this API, if that is who it asks. A shell answers it by [`Api::reported`] or
+    /// [`Api::changed`], and every other ask by sending it to its actor.
+    pub fn of_the_node(&self) -> Option<NodeAsk> {
+        if let At::Status(at) = self.at.as_ref() {
+            at.of_the_node()
+        } else {
+            None
+        }
+    }
+
+    /// Whether what a node heard can have moved what this wait reads, for an ask of [`NodeAsk::Change`].
+    pub fn moved_by(&self, heard: &NodeHeard<'_>) -> bool {
+        if let At::Status(StatusAt::Change(waiting)) = self.at.as_ref() {
+            match heard {
+                NodeHeard::Start(actor) => waiting.moved_by_start_of(actor),
+                NodeHeard::Commit(actor) => waiting.moved_by_commit_of(actor),
+                NodeHeard::NodeWent => true,
+            }
+        } else {
+            false
+        }
+    }
+}
+
 /// What happens next.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Turn {
@@ -201,6 +231,7 @@ enum Job {
         pinned: Option<String>,
         least: Option<u64>,
     },
+    Status(Box<StatusAsked>),
     /// What needs the app and what it serves.
     OfApp {
         app: AppId,
@@ -351,6 +382,7 @@ enum At {
         bundle: String,
         ask: ReadAsked,
     },
+    Status(StatusAt),
     /// What the version serving refuses, unless it repeats a committed key.
     UnlessARepeat {
         actor: String,
@@ -791,7 +823,7 @@ impl Api {
             .path
             .split_once('?')
             .map_or((request.path.as_str(), None), |(path, query)| (path, Some(query)));
-        let route = route_of(&request.method, path);
+        let route = route_of(&request.method, &request.path);
         // What a request to authorize asks about is in its body, and a credential bound to one app reaches no other.
         let named_app = match &route {
             Some(Route::Authorize) => authorize_ask(&request.body).map(|(app, _)| app),
@@ -819,6 +851,17 @@ impl Api {
         let body_bytes = Bytes(u64::try_from(request.body.len()).unwrap_or(u64::MAX));
         if REQUEST_BODY.within(body_bytes).is_err() {
             return done(refused(Status::Malformed, "body_past_its_limit"));
+        }
+        if let Route::Status { app, after } = route {
+            if !request.body.is_empty() {
+                return done(refused(Status::Malformed, "malformed_body"));
+            }
+            let asked = StatusAsked {
+                app,
+                after,
+                request: request.clone(),
+            };
+            return self.go_on_from(first, Job::Status(Box::new(asked)), now_ms);
         }
         let options = match Options::read(query) {
             Ok(options) => options,
@@ -1034,7 +1077,8 @@ impl Api {
             | Route::KernelRoutes
             | Route::KernelOpenApi
             | Route::KernelClient
-            | Route::Named { .. } => return None,
+            | Route::Named { .. }
+            | Route::Status { .. } => return None,
         })
     }
 
@@ -1250,6 +1294,12 @@ impl Api {
                 };
                 asking(log, body, at)
             }
+            Job::Status(asked) => {
+                if caller.acts_in != ActsIn::Platform {
+                    return not_allowed();
+                }
+                status::first_ask(*asked)
+            }
         }
     }
 
@@ -1331,6 +1381,26 @@ impl Api {
             At::ProposalToRead { proposal } => Self::heard_proposal_to_read(platform_reply(reply), proposal),
             At::Proposal => Self::heard_proposal(control_reply(reply)),
             At::AppNamed { rest } => Self::heard_app_named(platform_reply(reply), &rest),
+            At::Status(at) => status::heard(at, reply),
+        }
+    }
+
+    /// What each node says of itself, for an ask of [`NodeAsk::Reports`].
+    pub fn reported(&self, asked: Asking, nodes: &[NodeReport], _now_ms: u64) -> Turn {
+        if let At::Status(StatusAt::Reports(reading)) = asked.at.as_ref() {
+            status::reported(reading, nodes)
+        } else {
+            done(unavailable())
+        }
+    }
+
+    /// What a status says may have moved, for an ask of [`NodeAsk::Change`]: it starts again, from who is asking, so it
+    /// goes on under no decision made before it waited. A status seals nothing, so it needs no nonce of its own.
+    pub fn changed(&self, asked: Asking, now_ms: u64) -> Turn {
+        if let At::Status(StatusAt::Change(waiting)) = asked.at.as_ref() {
+            self.begin(&waiting.request, now_ms, &Nonce(NonceBytes::default()))
+        } else {
+            done(unavailable())
         }
     }
 
@@ -1888,7 +1958,11 @@ impl Api {
             ReadOutcome::Failed {
                 code: FailureCode::ReadRefused,
                 ..
-            } => of_read(heard_refusal(ended).as_ref()),
+            } => telling(
+                Status::NotAllowed,
+                vec![("code", quoted("not_allowed"))],
+                heard_refusal(ended).as_ref(),
+            ),
             ReadOutcome::Failed { .. } => unavailable(),
         };
         done(under_bundle(answered, bundle))
