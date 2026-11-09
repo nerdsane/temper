@@ -16,8 +16,8 @@ use temper_ir::kinds::principal::CallerKind::{self, AgentForPerson, Anonymous, A
 use temper_ir::values::OpaqueId;
 use temper_kernel::commit::{MachineFrom, MoveReply, RefusedFor};
 use temper_kernel::outcome::{CallEnded, FailureCode, ReadOutcome, ReadRequest, read_outcome};
-use temper_kernel::policy::MakesDoors;
 use temper_kernel::overdue::OverduePace;
+use temper_kernel::policy::MakesDoors;
 use temper_kernel::scope::{ActorScope, InputError, RunningScope, ScopeHandle};
 use temper_kernel::served::FindsTables;
 use temper_kernel::start::{ReadAnswer, StartFailure, StartRead};
