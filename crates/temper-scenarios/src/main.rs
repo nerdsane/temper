@@ -36,10 +36,10 @@ mod kernel_start_path;
 mod kernel_timers;
 #[path = "../../../scenarios/policy/policy-engine/mod.rs"]
 mod policy_policy_engine;
-#[path = "../../../scenarios/read/history-reads/mod.rs"]
-mod read_history_reads;
 #[path = "../../../scenarios/read/first-path/mod.rs"]
 mod read_first_path;
+#[path = "../../../scenarios/read/history-reads/mod.rs"]
+mod read_history_reads;
 #[path = "../../../scenarios/read/read-door/mod.rs"]
 mod read_read_door;
 mod sample;
