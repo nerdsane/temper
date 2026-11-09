@@ -408,11 +408,16 @@ fn failures_are_contained(host: &ModuleHost, broken: &mut Vec<String>) -> Result
         fails_then_a_sound_call(host, (what, &text, limits), wanted, broken)?;
     }
 
-    // Under its own name a limit stops where it says: a module that allocates reaches the ceiling and no further.
+    // A module that asks for one page past the ceiling, and would answer if it got it, under a bundle's 4 GiB.
     let Bytes(ceiling) = MODULE_CALL_MEMORY_CEILING.value();
-    if ceiling >= 4 * 1024 * 1024 * 1024 {
-        broken.push("the memory ceiling is no lower than the 4 GiB a bundle writes".to_owned());
-    }
+    let past_the_ceiling = answering(
+        1,
+        "",
+        &format!("(block (result i64) (drop (memory.grow (i32.const {}))) (i64.const 1))", ceiling / ONE_PAGE),
+    );
+    let what = ("a page past the ceiling, under a bundle's 4 GiB", past_the_ceiling.as_str(), as_written());
+    fails_then_a_sound_call(host, what, FailedCall::OverMemory, broken)?;
+
     let ints = int_contract(Type::Int);
     let looped = load(host, &ints, &loops_for_ever(), vec![fuel(u64::MAX)])?;
     let Count(most) = MODULE_CALL_INSTRUCTIONS_CEILING.value();
