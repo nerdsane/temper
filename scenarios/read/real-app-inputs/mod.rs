@@ -7,6 +7,7 @@ use crate::Entry;
 mod a_binding_lists_its_agents_kinds;
 mod a_kind_comes_from_its_credential_alone;
 mod a_move_reads_what_its_app_declares;
+
 mod a_create_with_no_id_gets_one_by_its_key;
 mod a_path_names_its_actions_record;
 mod a_read_gives_what_a_move_takes;
