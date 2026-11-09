@@ -9,8 +9,8 @@
 # covers = ["C-17"]
 # route = "structure"
 set -euo pipefail
-# At opt-level 3, in a build directory of its own: a seed costs an eighth less, and the workspace's build stays
-# at opt-level 1, since every plant rebuilds it. Debug assertions and overflow checks stay on, and a seed's
-# trace is the same at either.
-export CARGO_PROFILE_DEV_OPT_LEVEL=3 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}/dst"
+# In the workspace's own build, at its opt-level, so the scenarios binary checks/10-build has just built is the one that
+# runs: 20 seeds twice cost about 1.5 minutes more than at opt-level 3, and a build of its own at opt-level 3 cost about
+# 8 minutes on every commit that changed the code. Debug assertions and overflow checks stay on, and a seed's trace is
+# the same at either level.
 cargo run -q --locked -p temper-v2 -- dst all --seeds 20 --twice

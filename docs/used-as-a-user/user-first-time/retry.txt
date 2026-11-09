@@ -1,0 +1,20 @@
+commit 4405175b Merge branch 'main' of https://github.com/nerdsane/temper-v2 into HEAD
+host temper-v2-9, load 98.23 95.53 95.30 on 16 threads, 19:35 UTC
+$ temper-serve --listen :28090 ... --node 1 --app teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42- afd3cb44.. <run>/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/afd3cb44..   # up on start 1
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('hammer')  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-hammer","position":3,"chain_head":"8da41e2919c5f8824cf3c9a6bb215fd321ffa0a547705d26805919667791e347","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","fields":{"phase":"Back","created":1794249782956,"updated":1794249880690,"borrower":"rosa","renewals":2}}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('')  # as rosa
+404 {"code":"undeclared_route","names":"GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('')"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('')/App.lend {"borrower":"x"}  # as rosa
+404 {"code":"undeclared_route","names":"POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('')/App.lend"}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('')/$history  # as rosa
+404 {"code":"undeclared_route","names":"GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('')/$history"}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn...nnnnnnnnnn')  # as rosa
+404 {"code":"undeclared_route","names":"GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn...')"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn...n')/App.lend {"borrower":"x"}  # as rosa
+404 {"code":"undeclared_route","names":"POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn...')/App.lend"}
+$ curl -X POST /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('plane')/App.lend {"borrower":"rosa"}  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-plane","position":0,"chain_head":"","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","mark":"recorded"}
+$ curl -X GET /apps/6f975a03c365100fee98037f396bc42/tdata/Loan('plane')  # as rosa
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Loan-plane","position":0,"chain_head":"1ca262cd32b4947b5fbce03b699f03b4be8121ae636ec4bfe22f0ed4f09f8a54","bundle":"445b391d0f3f1a56d729d7b6e56305a5f3abbbbb72b1181a954e8d27c416da0a","fields":{"phase":"Out","created":1794252952888,"updated":1794252952888,"borrower":"rosa","renewals":0}}
+the node ended by SIGTERM
