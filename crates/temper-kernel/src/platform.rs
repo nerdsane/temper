@@ -708,16 +708,17 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::ReadBinding
         | PlatformAction::RecordIdentity
         | PlatformAction::ReadIdentity
+        | PlatformAction::RevokeIdentity
         | PlatformAction::RecordVaultEntry
         | PlatformAction::ReadVaultEntry
         | PlatformAction::ReadApp
         | PlatformAction::RecordImport
         | PlatformAction::DeleteTenant
-        | PlatformAction::ResolveIssuer
-        | PlatformAction::ReadStanding => platform,
+        | PlatformAction::ResolveIssuer => platform,
+        PlatformAction::ReadStanding => platform || person || agent,
         PlatformAction::CreateApp | PlatformAction::RenameApp => person || agent,
         PlatformAction::DeleteApp => platform || person || agent,
-        PlatformAction::EraseUser | PlatformAction::RevokeIdentity => platform || person,
+        PlatformAction::EraseUser => platform || person,
     }
 }
 
@@ -1228,6 +1229,10 @@ impl Asked<'_> {
         }
         let mut fields = app.clone();
         fields.insert(word_name(field::READABLE_NAME)?, readable.clone());
+        fields.insert(
+            word_name(field::INSTALLING_OWNER)?,
+            Value::User(OpaqueId::new(String::from("whoever renamed it"))),
+        );
         Ok(Decided::moved(vec![written(fact::APP, id, fields)?]))
     }
 
@@ -1275,8 +1280,10 @@ impl Asked<'_> {
             KeyId::of_tenant(tenant, TenantKey::Data),
             KeyId::of_tenant(tenant, TenantKey::Identity),
         ];
-        for (id, _) in self.facts.all_of(fact::APP) {
-            keys.extend(self.facts.app_keys.get(id).into_iter().flatten().cloned());
+        for (id, app) in self.facts.all_of(fact::APP) {
+            if !is_set(app, field::RETIRED) {
+                keys.extend(self.facts.app_keys.get(id).into_iter().flatten().cloned());
+            }
         }
         for (id, identity) in self.facts.all_of(fact::IDENTITY) {
             if !is_set(identity, field::ERASED) {
