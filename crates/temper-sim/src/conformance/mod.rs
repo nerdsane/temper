@@ -398,7 +398,10 @@ impl<M: MakesMachine> Sim<M> {
     /// Where this node says this actor is placed, which any node reads from the owner record.
     #[must_use]
     pub fn placement(&self, _node: u64, actor: &str) -> Option<u64> {
-        self.cluster.owner_of(&runtime_name(actor))?.holder.map(|holder| holder.node)
+        self.cluster
+            .owner_of(&runtime_name(actor))?
+            .holder
+            .map(|holder| holder.node)
     }
     /// This node lets this actor go now, whatever its idle time.
     pub fn unload(&mut self, node: u64, actor: &str, scenario: &mut impl Scenario) -> Result<(), Failure> {
