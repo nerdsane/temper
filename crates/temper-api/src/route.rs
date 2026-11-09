@@ -116,6 +116,13 @@ pub enum Route {
         /// What its actor is called under its app.
         actor: ActorId,
     },
+    /// One page of one record's history, read through its actor (S-READ-05).
+    History {
+        app: AppId,
+        set: Name,
+        record: String,
+        actor: ActorId,
+    },
 }
 
 impl Route {
@@ -127,6 +134,7 @@ impl Route {
             | Self::ProposalOf { app, .. }
             | Self::Move { app, .. }
             | Self::Read { app, .. }
+            | Self::History { app, .. }
             | Self::Described { app, .. }
             | Self::List { app, .. }
             | Self::NotServedYet { app, .. } => Some(*app),
@@ -219,9 +227,6 @@ fn read_route(app: AppId, record_segment: &str) -> Option<Route> {
 
 /// What a GET of one thing under a record's path asks, each of which has its own unit to come.
 const fn under_a_record(segment: &str) -> Option<&'static str> {
-    if segment.eq_ignore_ascii_case(HISTORY) {
-        return Some("a record's history");
-    }
     if segment.eq_ignore_ascii_case(OFFERED) {
         return Some("a record's offered moves");
     }
@@ -260,6 +265,16 @@ fn get_route(segments: &[&str]) -> Option<Route> {
                     Some(Route::List {
                         app,
                         set: Name::parse(&one).ok()?,
+                    })
+                }
+                [RECORDS, record, what] if what.eq_ignore_ascii_case(HISTORY) => {
+                    let (set, id) = record_of(&decoded(record)?)?;
+                    let actor = actor_of(&set, &id)?;
+                    Some(Route::History {
+                        app,
+                        set,
+                        record: id,
+                        actor,
                     })
                 }
                 [RECORDS, record, what] => {

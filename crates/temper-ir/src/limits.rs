@@ -273,7 +273,7 @@ pub const PAGE_ROWS: Limit<Count> = Limit::new(
 
 /// How many comparisons one `$filter` may hold (S-READ-03, S-READ-04).
 pub const FILTER_TERMS: Limit<Count> = Limit::new(
-    "comparisons in one $filter",
+    "comparisons in one filter of a list",
     Count(16),
     Reason::Attack("a filter written long so that its walk of an index never ends"),
 );
@@ -815,9 +815,9 @@ pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(
 );
 
 /// The most moves one page of a record's history holds, however many its caller asks for.
-pub const HISTORY_PAGE_MOVES: Limit<Count> = Limit::new(
+pub const HISTORY_PAGE: Limit<Count> = Limit::new(
     "the moves one page of a record's history holds",
-    Count(100),
+    Count(128),
     Reason::Attack("a page asked for without end, so that one read copies a whole log into one reply"),
 );
 
