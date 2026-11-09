@@ -1526,8 +1526,7 @@ impl<M: MakesMachine> Sim<M> {
             self.take(Step::Resume(from), scenario)?;
         }
         let name = runtime_name(actor);
-        let keys = self.cluster.stored_keys(&name);
-        let has_files = (!self.options.listings_fail).then(|| keys.iter().any(|key| parse_file_key(key).is_some()));
+        let has_files = self.door_lists(from, &name, scenario)?;
         let now_ms = self.cluster.elapsed_ms();
         let told = match at_the_door::<M>(&self.bundles, mint_running(&name), has_files, body, now_ms) {
             AtTheDoor::ToTheActor => return self.send(from, actor, body, scenario),
