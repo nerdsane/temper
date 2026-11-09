@@ -749,6 +749,13 @@ pub const MESSAGE_COPY_WAIT: Limit<Milliseconds> = Limit::new(
     Reason::Resource("a commit on each side of a message, each with its bucket write and ownership check"),
 );
 
+/// How many commits an owner's read of a range returns at once (S-LOG-07).
+pub const CHAIN_RANGE_COMMITS: Limit<Count> = Limit::new(
+    "commits in one owner's read of a range",
+    Count(150),
+    Reason::Resource("a reply stays one message's size, and the next range starts where this one stops"),
+);
+
 /// How long a caller's idempotency key may be. A longer one is refused like a missing one (S-COMMIT-03).
 pub const IDEMPOTENCY_KEY: Limit<Bytes> = Limit::new(
     "a caller's idempotency key",

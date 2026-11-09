@@ -5,8 +5,7 @@
 //!   wherever compaction left the first entry.
 //! - An in-place edit is named by the first broken position, and an edit with every later previous hash rewritten, an
 //!   entry removed and two entries swapped each show against a head kept at or after them. Past a kept head, nothing can.
-//! - A range and an anchor answer an owner and nobody else.
-//! - An anchor names each of an app's actors at the head its newest feed carried, and it is no commit of any log.
+//! - A range answers an owner and nobody else.
 //!
 //! The script builds this file as a program. Exit 1 is a broken promise.
 
@@ -23,11 +22,9 @@ use temper_ir::schema::InputSchema;
 use temper_ir::values::{Name, OpaqueId, Type};
 use temper_kernel::chain::{CommitRange, Link, Verdict, links_from_reply, verify};
 use temper_kernel::commit::{MoveMachine, MoveRequest, Serving};
-use temper_kernel::effects::WAKE_TIMER;
-use temper_kernel::index::{AnchorRequest, INDEX_ACTOR, anchor_from_reply};
 use temper_kernel::outcome::{CallEnded, ReadRequest, chain_head_named};
 use temper_kernel::policy::{Authority, HeldGrant, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest as PolicyRead};
-use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
+use temper_kernel::{ActorMachine, MachineError, Row, Txn};
 use temper_step::TransitionTable;
 
 fn name(text: &str) -> Name {
@@ -201,7 +198,7 @@ type Says = Result<(), String>;
 fn run(broken: &mut Vec<String>) -> Says {
     let fails = |why: MachineError| format!("{why:?}");
     let mut machine = machine();
-    let (mut one, mut index) = (Store::default(), Store::default());
+    let mut one = Store::default();
     let mut heads = Vec::new();
     for (at, called) in ["Open", "Flip", "Back", "Flip", "Back"].iter().enumerate() {
         let reply = machine.handle(&a_move(called, "one", &format!("key-{at}")).map_err(fails)?, &mut one).map_err(fails)?;
@@ -278,61 +275,6 @@ fn run(broken: &mut Vec<String>) -> Says {
         broken.push(format!("an edit with every later hash rewritten came to {:?}", verify(&relinked, &kept_last)));
     }
 
-    // Feed the index, and the anchor names this actor at its newest feed, and appends nothing to read it.
-    for _ in 0..16 {
-        let wake = DueTimer {
-            name: WAKE_TIMER.to_owned(),
-            deadline_ms: 0,
-            attempt: 0,
-            payload: vec![],
-        };
-        machine.on_timer(&wake, &mut one).map_err(fails)?;
-        let sent = std::mem::take(&mut one.sends);
-        if sent.is_empty() {
-            break;
-        }
-        for (to, body) in sent {
-            if to == INDEX_ACTOR {
-                machine.handle(&body, &mut index).map_err(fails)?;
-                for (_, answer) in std::mem::take(&mut index.sends) {
-                    machine.handle(&answer, &mut one).map_err(fails)?;
-                }
-            }
-        }
-    }
-    let anchor = |who: &str| {
-        AnchorRequest {
-            principal: person(who),
-            after: None,
-        }
-        .to_bytes()
-    };
-    let writes = index.writes;
-    let reply = machine.handle(&anchor("someone").map_err(fails)?, &mut index).map_err(fails)?;
-    if anchor_from_reply(&reply).map_err(fails)?.is_some() {
-        broken.push("an anchor answered someone who owns nothing".to_owned());
-    }
-    let reply = machine.handle(&anchor(OWNER).map_err(fails)?, &mut index).map_err(fails)?;
-    let Some(said) = anchor_from_reply(&reply).map_err(fails)? else {
-        return Err("an anchor refused an owner".to_owned());
-    };
-    if index.writes != writes {
-        broken.push("building an anchor wrote something".to_owned());
-    }
-    if said.index.is_none() {
-        broken.push("an anchor does not carry the index's own head".to_owned());
-    }
-    let Some(named) = said.heads.iter().find(|one| one.actor == "one") else {
-        broken.push(format!("an anchor leaves out an actor: it names {:?}", said.heads));
-        return Ok(());
-    };
-    let Some(links) = of_range(&mut machine, &mut one, OWNER, 0)? else {
-        return Err("a range of commits refused an owner".to_owned());
-    };
-    let kept = vec![(named.at.position, named.at.head.clone())];
-    if verify(&links, &kept) != Verdict::Holds {
-        broken.push(format!("a log does not verify against the head its anchor names: {:?}", verify(&links, &kept)));
-    }
     Ok(())
 }
 

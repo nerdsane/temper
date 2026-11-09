@@ -806,6 +806,7 @@ fn rows_holding(held: &Held) -> Result<Rows, MachineError> {
         claims: Vec::new(),
         asked_effects: Vec::new(),
         effect_journal: Vec::new(),
+        previous_hash: Vec::new(),
     };
     rows.put(&log_key(0), &seed.to_row()?)?;
     Ok(rows)
@@ -866,6 +867,7 @@ fn arm_a_fire(cause: Cause, rows: &mut Rows) -> Result<(), MachineError> {
         claims: Vec::new(),
         asked_effects: Vec::new(),
         effect_journal: Vec::new(),
+        previous_hash: Vec::new(),
     };
     rows.put(&log_key(position), &arming.to_row()?)
 }
@@ -991,6 +993,7 @@ fn refused_on_the_machine(
                 claims: Vec::new(),
                 asked_effects: Vec::new(),
                 effect_journal: Vec::new(),
+                previous_hash: journaled.previous_hash.clone(),
             };
             if journaled != wanted_row {
                 broken.push(format!("{action}'s refused move under {cause:?} journaled {journaled:?}"));

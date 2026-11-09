@@ -220,7 +220,8 @@ impl ActorMachine for ServedMachine {
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        if self.control_read.is_some() {
+        // An owner's read of a range is any actor's.
+        if self.control_read.is_some() && request.first() != Some(&b'G') {
             let nothing = NodeHolds::nothing();
             return run_control(self.holds.as_ref().unwrap_or(&nothing), request, txn);
         }

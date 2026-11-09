@@ -805,6 +805,7 @@ fn armed_in_the_log(one: &MoveRequest, rows: &mut Rows<'_>) -> Result<MoveReques
         claims: Vec::new(),
         asked_effects: Vec::new(),
         effect_journal: Vec::new(),
+        previous_hash: Vec::new(),
     };
     let row = arming.to_row().map_err(|why| format!("{why:?}"))?;
     rows.rows.insert(log_key(armed_at), row);

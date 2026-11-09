@@ -62,6 +62,11 @@ impl Authority {
         &record.published
     }
 
+    /// Does a grant make this caller one of the app's owners?
+    pub(crate) fn is_owner(&self, who: &Principal) -> bool {
+        self.principal(who).owner
+    }
+
     /// The principal as a request holds it: its groups and roles come from these grants and nothing else.
     fn principal(&self, who: &Principal) -> RequestPrincipal {
         let mut groups = Vec::new();
