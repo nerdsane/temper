@@ -679,9 +679,9 @@ pub struct MessageOutcome {
 /*@ } @*/
 
 impl MessageOutcome {
-    fn put(&self, out: &mut Vec<u8>) {
-        self.sent_at.encode(out);
-        self.step.encode(out);
+    fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        write_u64(self.sent_at, out);
+        write_u64(self.step, out);
         match &self.ended {
             MessageEnded::Applied => out.push(b'a'),
             MessageEnded::Refused { reason } => {
@@ -690,6 +690,7 @@ impl MessageOutcome {
             }
             MessageEnded::Unknown => out.push(b'u'),
         }
+        Ok(())
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
@@ -865,7 +866,7 @@ impl CommitRecord {
         match &self.message_outcome {
             Some(outcome) => {
                 out.push(1);
-                outcome.put(&mut out);
+                outcome.put(&mut out)?;
             }
             None => out.push(0),
         }

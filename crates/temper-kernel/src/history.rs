@@ -7,14 +7,14 @@
 //! [`HistoryOutcome::Unavailable`], which a caller may retry, never an empty page. A page at the window's edge holds
 //! an [`EndOfWindow`], which retrying can't change, and the first page says how far back it reaches.
 
-use alloc::collections::BTreeMap;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
-use temper_ir::encoding::Canonical;
+use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::HISTORY_PAGE_MOVES;
+use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 
 use crate::commit::CommitRecord;
@@ -49,11 +49,11 @@ pub struct HistoryRequest {
 impl HistoryRequest {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'h'];
-        put_text(self.record.as_str(), &mut out);
-        put_text(self.id.as_str(), &mut out);
+        put_text(self.record.as_str(), &mut out)?;
+        put_text(self.id.as_str(), &mut out)?;
         write_value(&Value::Principal(self.principal.clone()), &mut out)?;
         put_position(self.after.map(|cursor| cursor.after), &mut out);
-        self.most.encode(&mut out);
+        write_u64(self.most, &mut out);
         Ok(out)
     }
 
@@ -89,7 +89,7 @@ pub struct HistoryMove {
     /// The move's commit time.
     pub time: Time,
     /// The record as this move left it, as far as the page's read decision lets this caller read it.
-    pub fields: BTreeMap<Name, Value>,
+    pub fields: SortedMap<Name, Value>,
 }
 
 /// How far back a record's history reaches, as of a page's read decision.
@@ -180,11 +180,11 @@ impl HistoryReply {
                 end_of_window,
             } => {
                 out.push(b'p');
-                decided.encode(&mut out);
+                write_u64(*decided, &mut out);
                 put_count(moves.len(), &mut out);
                 for one in moves {
-                    one.position.encode(&mut out);
-                    put_text(one.action.as_str(), &mut out);
+                    write_u64(one.position, &mut out);
+                    put_text(one.action.as_str(), &mut out)?;
                     write_value(&Value::Time(one.time.clone()), &mut out)?;
                     write_value(&Value::Record(one.fields.clone()), &mut out)?;
                 }

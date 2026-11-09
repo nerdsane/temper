@@ -24,7 +24,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use temper_ir::encoding::Canonical;
+use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::limits::{EFFECT_WAKE_AFTER, MESSAGE_COPY_WAIT, MESSAGE_RESEND_BOUND, message_ends_unknown_after};
@@ -146,13 +146,13 @@ struct Copy {
 impl Copy {
     fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'd'];
-        put_text(&self.from, &mut out);
-        self.sent_at.encode(&mut out);
-        self.step.encode(&mut out);
-        self.key.put(&mut out);
+        put_text(&self.from, &mut out)?;
+        write_u64(self.sent_at, &mut out);
+        write_u64(self.step, &mut out);
+        self.key.put(&mut out)?;
         write_value(&Value::Time(self.at.clone()), &mut out)?;
-        self.control_position.encode(&mut out);
-        put_bytes(&self.request.to_bytes()?, &mut out);
+        write_u64(self.control_position, &mut out);
+        put_bytes(&self.request.to_bytes()?, &mut out)?;
         Ok(out)
     }
 
