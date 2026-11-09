@@ -16,7 +16,7 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | The node holds what the verdict that lets it load holds, through the IR's one decoder, and links no loader. The hash that verdict names is still over the spec's text, and the IR is bound by sitting inside it (S-EVOLVE-08) | `stored_bundle` | api-and-install |
 | A node holds files open for each actor, and no program of v2's may raise its limit, so `temper-serve` only says at start what it has | `temperd_runtime::node::say_open_files` | start-path |
 | Plain HTTP on a loopback name. No TLS, for the reason below | `run` | Sesh's words, then start-path |
-| One node and no Messaging: what a handler sends leaves no node (`Event::Deliver` is dropped), and no node-local work runs, so no follow-on and no outside effect is carried out | `temperd_runtime::node::hear_events` | messages-between-actors, outside-effects |
+| No node-local work runs an outside call, so no outside effect is carried out. What a handler sends to another actor does leave its node, through Messaging (`docs/used-as-a-user/wire-way-in.md`) | `temperd_runtime::node::hear_events` | outside-effects |
 | The vault's store (`--vault-store`) is reached with no signature, so it takes an endpoint that answers unsigned PUT, GET and DELETE, and not an S3 bucket that wants a signature. A node with none keeps no key table and answers a write of a vault key as unavailable | `Vault`, `Client` | files, with the store that holds blob bytes |
 | A vault key and its data key draw from a digest of the root key's file, the node, the boot and a count, since no program of ours reads an OS source of randomness. Only who holds the root can work it out, and SPEC says that holder can read every key | `vault_of` | Sesh's words on a source of randomness, then start-path |
 | `POST /apps/{app}/vault/{handle}` is a person's route. The platform's write commits on a tenant's log (`writers_are_a_person_or_the_platform`), and no route takes it yet: a platform caller has no tenant's log, and no route names one | `Job::WriteVaultKey` | api-and-install |
@@ -253,6 +253,7 @@ A registry actor holds each value, a move commits only while holding its claim, 
 | A binding's `agent_kinds` on `POST /tenants/<id>/issuers` | `temper_api`'s `binding_of`, then `bind_issuer`, then `CallerDoor` reads it to take a verified claim | `a_binding_lists_its_agents_kinds`, `a_kind_comes_from_its_credential_alone` |
 | `read_models::tail_from`, `HandlerTxn::get` | `MoveMachine::run_read` and every actor's start: a read of the end of the log starts there (S-CLUSTER-06) | `checks/83-start-read-idle` |
 | `read_models::rows_of`, by `store_rows_of` | `MoveMachine::append_commit`, for every commit, a platform log's too | `checks/49-one-log-schema`: its structure holds the call right after the commit line, and its fixture holds that a machine's store has what folding the log gives |
+| `Runtime::start_with_given_and_messaging`, the router and its mutual-TLS transport, `retry::send_with_budget` | `temperd_runtime::node::Node::start` and `Node::ask`, which `temper-serve` runs with `--messaging`, `--node-authority`, `--node-certificate` and `--node-key`, and won't start without | `a_quint_message_reaches_another_actor`, `checks/44-serve-messages`, `docs/used-as-a-user/wire-way-in.md` |
 
 ## Gone
 
