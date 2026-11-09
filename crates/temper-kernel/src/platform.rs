@@ -49,10 +49,10 @@ use crate::log::{Reader, commit_rows, feed, put_count, put_text, read_value, wri
 use crate::outside::OutsideChange;
 use crate::policy::MakesDoors;
 pub use crate::presentation::is_a_key_set;
-use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
+use crate::scope::{AppScope, RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
 use crate::served::{NodeBundles, ServedMachine};
 use crate::start::{NothingStored, ReadAnswer, StartFailure};
-use crate::{ActorMachine, DueTimer, MachineError, Txn};
+use crate::{ActorMachine, DueTimer, MachineError, OnNode, Txn};
 
 /// The actor the cluster's platform log is the log of.
 pub const CLUSTER_LOG: &str = "cluster-platform";
