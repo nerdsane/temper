@@ -437,9 +437,9 @@ fn keys_of(issuer: &Issuer) -> Result<Value, Stop> {
         let Json::Text(text) = value else {
             return Err("an issuer's key holds what is no text".into());
         };
-        key.insert(name(&word), Value::Text(text));
+        key.insert(name(&word), Value::Text(text.into()));
     }
-    Ok(Value::List(vec![Value::Record(key)]))
+    Ok(Value::List(vec![Value::Record(key.into())]))
 }
 
 impl World {
@@ -463,7 +463,7 @@ impl World {
             key: world.key(),
             action: PlatformAction::RecordPlatformIssuer,
             input: vec![
-                (field::ISSUER.to_owned(), Value::Text(world.platform.name.clone())),
+                (field::ISSUER.to_owned(), Value::Text(world.platform.name.clone().into())),
                 (field::KEYS.to_owned(), keys_of(&world.platform)?),
             ],
             principal: the_platform(),
