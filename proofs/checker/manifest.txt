@@ -36,6 +36,8 @@ each_value_is_that_one_or_is_not      unsat   accepts  safety   one-actor      o
 each_value_is_not_that_one_or_is      unsat   accepts  safety   one-actor      only-the-kernel  proven
 two_ways_in_and_both_are_shut         unsat   accepts  safety   one-actor      only-the-kernel  proven
 either_clause_leaves_the_same_thing   unsat   accepts  safety   one-actor      only-the-kernel  proven
+adding_in_either_order_for_every_pair unsat   accepts  safety   one-actor      only-the-kernel  proven
+some_pair_alike_and_not               unsat   accepts  safety   one-actor      only-the-kernel  proven
 timer_rank_goes_down                  unsat   accepts  liveness one-actor      only-the-kernel  proven
 approval_waits_for_a_person           unsat   accepts  liveness one-actor      someone-acts     rejected:not-yet-proven
 induction_does_not_go_through         sat     none     safety   one-actor      only-the-kernel  runtime-enforced
@@ -108,6 +110,10 @@ refused an_or_called_true_with_no_negation_in_it      two_choices         Conclu
 refused an_or_called_true_of_what_is_no_list          two_choices         ArgumentsDoNotFit
 refused an_or_called_true_with_the_identity_of_and    two_choices         ArgumentsDoNotFit
 refused a_third_relation_with_the_two_the_other_way   two_choices         SideConditionFails
+refused a_forall_over_an_exists_merged                two_choices         SideConditionFails
+refused a_forall_merged_only_part_of_the_way          two_choices         SideConditionFails
+refused a_forall_merged_in_another_order              two_choices         SideConditionFails
+refused an_inner_binder_merged_with_the_one_it_hides  two_choices         Term
 refused distinct_with_another_meaning                 two_choices         SideConditionFails
 refused a_forall_eliminated_to_another_result         two_choices         SideConditionFails
 refused a_forall_eliminated_on_no_variable_of_its_own two_choices         SideConditionFails
