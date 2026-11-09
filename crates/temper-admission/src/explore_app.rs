@@ -428,7 +428,12 @@ fn hash_of(bytes: &[u8]) -> usize {
 
 impl<V> ByBytes<V> {
     fn get(&self, key: &[u8]) -> Option<&V> {
-        let bucket = self.buckets.get(hash_of(key).checked_rem(self.buckets.len())?)?;
+        self.get_hashed(hash_of(key), key)
+    }
+
+    /// What is under a key whose hash is this.
+    fn get_hashed(&self, hash: usize, key: &[u8]) -> Option<&V> {
+        let bucket = self.buckets.get(hash.checked_rem(self.buckets.len())?)?;
         bucket
             .iter()
             .find(|(held, _)| held.as_ref() == key)
@@ -438,6 +443,11 @@ impl<V> ByBytes<V> {
     /// Puts this in under a key not in it yet, forgetting all it held once it holds `most`: what is here is only ever
     /// what can be worked out again.
     fn insert(&mut self, key: &[u8], value: V, most: usize) {
+        self.insert_hashed(hash_of(key), key, value, most);
+    }
+
+    /// Puts this in under a key whose hash is this, as `insert` does.
+    fn insert_hashed(&mut self, hash: usize, key: &[u8], value: V, most: usize) {
         if self.held >= most {
             *self = Self::default();
         }
@@ -452,7 +462,7 @@ impl<V> ByBytes<V> {
             }
             self.buckets = buckets;
         }
-        let at = hash_of(key).checked_rem(self.buckets.len());
+        let at = hash.checked_rem(self.buckets.len());
         if let Some(bucket) = at.and_then(|at| self.buckets.get_mut(at)) {
             bucket.push((key.into(), value));
             self.held = self.held.saturating_add(1);
@@ -518,15 +528,23 @@ impl Met {
 
 /// What is kept under this key in the shard it falls in, if any is.
 fn kept_under<V: Clone>(shards: &[Shared<ByBytes<V>>], key: &[u8]) -> Option<V> {
-    let shard = shards.get(hash_of(key).checked_rem(shards.len())?)?;
-    shard.with(|kept| kept.get(key).cloned())
+    let hash = hash_of(key);
+    let shard = shards.get(shard_of(hash, shards.len())?)?;
+    shard.with(|kept| kept.get_hashed(hash, key).cloned())
+}
+
+/// Which shard a key with this hash falls in, by the hash's high byte. A shard's table picks a bucket by the hash's low
+/// bits, so a shard picked by those too would hold keys in one bucket of every so many, and read long buckets.
+fn shard_of(hash: usize, shards: usize) -> Option<usize> {
+    hash.swap_bytes().checked_rem(shards)
 }
 
 /// Keeps this under this key, in the shard it falls in.
 fn keep_under<V>(shards: &[Shared<ByBytes<V>>], key: &[u8], value: V, most: usize) {
-    let shard = hash_of(key).checked_rem(shards.len()).and_then(|at| shards.get(at));
+    let hash = hash_of(key);
+    let shard = shard_of(hash, shards.len()).and_then(|at| shards.get(at));
     if let Some(shard) = shard {
-        shard.with(|kept| kept.insert(key, value, most));
+        shard.with(|kept| kept.insert_hashed(hash, key, value, most));
     }
 }
 
