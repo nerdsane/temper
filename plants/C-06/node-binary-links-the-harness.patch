@@ -5,7 +5,7 @@ diff --git a/crates/temper-serve/Cargo.toml b/crates/temper-serve/Cargo.toml
 index e089cc6a..afd4b8e1 100644
 --- a/crates/temper-serve/Cargo.toml
 +++ b/crates/temper-serve/Cargo.toml
-@@ -12,6 +12,7 @@ path = "src/main.rs"
+@@ -12,6 +12,7 @@ path = "src/bin/temper-serve.rs"
  
  [dependencies]
  temper-api = { path = "../temper-api" }

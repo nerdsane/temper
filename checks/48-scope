@@ -126,7 +126,7 @@ const IR_FILE: &str = "crates/temper-ir/src/scope.rs";
 const KERNEL_FILE: &str = "crates/temper-kernel/src/scope.rs";
 const HOST_FILE: &str = "crates/temper-host/src/scope.rs";
 /// The serving program, which names each app it serves from its operator's command line, once, for its node's bundles.
-const SERVE_FILE: &str = "crates/temper-serve/src/main.rs";
+const SERVE_FILE: &str = "crates/temper-serve/src/bin/temper-serve.rs";
 const HOST_LIB: &str = "crates/temper-host/src/lib.rs";
 const KEYS_FILE: &str = "crates/temper-kernel/src/keys.rs";
 
