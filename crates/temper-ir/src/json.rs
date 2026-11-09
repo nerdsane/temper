@@ -24,9 +24,11 @@
 //! and a principal are what only the kernel gives (S-IR-06), so they leave and never enter.
 //!
 //! An input key of the library's optional type also takes, on the way in, a bare value of what it holds, as `Some`,
-//! since its type says which it is (S-IR-06's default, [`as_its_type`]). The table's forms read first, so `"None"` is
-//! `None`. That is an input key's rule alone: what nests in a record or a list and an option of an option take only the
-//! table's form, a bare value of another type is refused, and an answer always writes the table's form.
+//! since its type says which it is (S-IR-06's default, [`as_its_type`]). The table's forms read first, but for an option
+//! of text, where a bare string is always that text, `"None"` included, so a person who types None doesn't lose it. Its
+//! `None` comes only by leaving the key out, since the table's one other form of it is that string. That is an input
+//! key's rule alone: what nests in a record or a list and an option of an option take only the table's form, a bare
+//! value of another type is refused, and an answer always writes the table's form.
 //!
 //! A field that must keep a text form declares it (`DoorMark::KeepsTextForm`), and then its number is a
 //! string of decimal digits, both ways. [`json_from_text`] is the one reader of JSON's own text, which takes the
@@ -316,9 +318,19 @@ fn some_of_an_option(ty: &Type) -> Option<(&Name, &Type)> {
 
 /// What a request's value is once its key's type reads it (S-READ-03), for a route that holds no table and hands on
 /// each JSON form as it came: a text as a status, an id or a person, or if this key is optional and the table's forms
-/// don't read it, a bare value of what it holds, as `Some` (S-IR-06). A value that is no form of this type comes back as
-/// it was, for the action's schema to refuse, naming the key, as it does any other.
+/// don't read it, a bare value of what it holds, as `Some`, and in an option of text a bare string is that text before
+/// anything else it could spell (S-IR-06). It is the value it looks at there and not its form, since a `None` the kernel
+/// already holds writes as that string. A value that is no form of this type comes back as it was, for the action's
+/// schema to refuse, naming the key, as it does any other.
 pub fn as_its_type(value: Value, expected: &Type) -> Value {
+    if matches!(value, Value::Text(_))
+        && let Some((some, Type::Text)) = some_of_an_option(expected)
+    {
+        return Value::Sum {
+            variant: some.clone(),
+            payload: Some(alloc::boxed::Box::new(value)),
+        };
+    }
     let Ok(form) = to_json(&value, DepthLeft::of(RECURSION)) else {
         return value;
     };

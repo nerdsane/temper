@@ -40,7 +40,8 @@ use temper_step::interpret::{Decided, Frame, Tables, Transition, evaluate, trans
 use temper_step::value_side::ValueSide;
 /*@ use temper_step::value_side::{Asked, side_terms_behave}; @*/
 
-use super::sorted_terms::{OnSortedTerms, Term, all_of, any_of, implies_text, not_text, rows_before};
+use super::sorted_terms::{OnSortedTerms, Term, rows_before};
+use super::truth_text::{all_of, any_of, as_texts, implies_text, not_text};
 use crate::checker::verdict::{Reach, RuleKind};
 
 /*@ data { @*/
@@ -1268,11 +1269,11 @@ fn question(side: &OnSortedTerms<'_>, fact: &str) -> String {
 
 impl Texts for OnSortedTerms<'_> {
     fn all_of_these(items: &[String]) -> String {
-        all_of(items.iter().map(String::as_str))
+        all_of(&as_texts(items))
     }
 
     fn any_of_these(items: &[String]) -> String {
-        any_of(items.iter().map(String::as_str))
+        any_of(&as_texts(items))
     }
 
     fn not_this(one: &str) -> String {

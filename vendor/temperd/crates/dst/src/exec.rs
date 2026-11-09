@@ -310,12 +310,18 @@ pub struct ExecTuning {
     pub scanner: bool,
     #[serde(default)]
     pub wake_limit: Option<usize>,
+    /// How often the elected scanner lists what is due. By default, what the release runtime has.
+    #[serde(default)]
+    pub scan_ms: Option<u64>,
     /// What the actor machine's seam asks of a node is on.
     #[serde(default)]
     pub seam: bool,
     /// An activation's hook waits for its first snapshot in the bucket.
     #[serde(default)]
     pub start_after_snapshot: bool,
+    /// A node that has not had its lease yet holds what comes in until it has.
+    #[serde(default)]
+    pub waits_for_its_lease: bool,
 }
 impl Default for ExecTuning {
     fn default() -> Self {
@@ -332,8 +338,10 @@ impl Default for ExecTuning {
             log_limit_frames: c.log_limit_frames,
             scanner: false,
             wake_limit: None,
+            scan_ms: None,
             seam: false,
             start_after_snapshot: false,
+            waits_for_its_lease: false,
         }
     }
 }
@@ -354,12 +362,16 @@ impl ExecTuning {
                 wake_limit: self
                     .wake_limit
                     .unwrap_or(temperd_timers::Config::default().wake_limit),
+                scan_ms: self
+                    .scan_ms
+                    .unwrap_or(temperd_timers::Config::default().scan_ms),
                 request_ms: timing.request_ms,
                 entry_retry_ms: timing.retry_ms,
                 ..temperd_timers::Config::default()
             },
             seam: self.seam,
             start_after_snapshot: self.start_after_snapshot,
+            waits_for_its_lease: self.waits_for_its_lease,
             ..ExecConfig::default()
         }
     }
@@ -1528,9 +1540,7 @@ impl<A: Actor> Cluster<A> {
                 Output::WakeRefused { .. } => {
                     self.coverage.insert("a wake was refused");
                 }
-                Output::WakeMoved {
-                    actor, node: to, ..
-                } => {
+                Output::WakeMoved { actor, node: to } => {
                     self.coverage
                         .insert("a wake was routed to the actor's owner");
                     self.wake_routes.insert(actor, to);
@@ -2264,6 +2274,7 @@ fn finish_hook<A: Actor>(
             match run::read_change(&task.slot) {
                 Ok(change) => {
                     let said = instance.said_at_start();
+                    let pace = instance.fire_pace();
                     exec.parked.insert(work, (task.actor.clone(), instance));
                     exec.report(
                         work,
@@ -2272,6 +2283,7 @@ fn finish_hook<A: Actor>(
                             activation,
                             change,
                             said,
+                            pace,
                         },
                     );
                 }

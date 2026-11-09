@@ -202,7 +202,7 @@ pub struct State {
     pub logs: Vec<Log>,
     /// Every copy ever sent stays here, so a copy can land late, twice or never.
     pub wire: BTreeSet<(Actor, Feed)>,
-    pub version: u8,
+    pub served: u8,
     pub fill: Option<Fill>,
     pub erased: bool,
     pub losses: u8,
@@ -564,15 +564,15 @@ impl IndexModel {
     }
 
     /// The value a row is read as under the served version, as its converters map it.
-    pub fn read_as(version: u8, value: Option<u8>, shape: u8) -> Option<u8> {
-        if shape < version { value.map(convert) } else { value }
+    pub fn read_as(served: u8, value: Option<u8>, shape: u8) -> Option<u8> {
+        if shape < served { value.map(convert) } else { value }
     }
 
     /// The records a list filtering on this value holds. It is what a list does, not a reference to compare with.
     pub fn list(&self, s: &State, served: &Served, wanted: u8) -> BTreeSet<Rec> {
         let seen_as = |row: &Row| {
             if self.on(Rule::Map) {
-                Self::read_as(s.version, row.value, row.shape)
+                Self::read_as(s.served, row.value, row.shape)
             } else {
                 row.value
             }
@@ -739,7 +739,7 @@ impl Model for IndexModel {
         vec![State {
             logs: vec![Log::default(); self.size.actors.len() + 1],
             wire: BTreeSet::new(),
-            version: 1,
+            served: 1,
             fill: None,
             erased: false,
             losses: 0,
@@ -804,7 +804,7 @@ impl Model for IndexModel {
                     _ => Body::Move {
                         rec,
                         op,
-                        shape: s.version,
+                        shape: s.served,
                     },
                 };
                 // A delete of what is not there, its create lost with a tail, is refused and writes nothing.
@@ -923,7 +923,7 @@ impl Model for IndexModel {
                 // The barrier's own model owns how nodes adopt it, so here it takes effect as it commits.
                 self.stage(&mut t, c, Body::Real);
                 t.logs[c].confirmed = t.logs[c].entries.len() as Pos;
-                t.version = 2;
+                t.served = 2;
                 t.deploys += 1;
                 t.fill = Some(Fill::default());
             }
@@ -933,7 +933,7 @@ impl Model for IndexModel {
                 let unconverted = content
                     .records
                     .get(&rec)
-                    .is_some_and(|row| row.0.is_some() && row.1 < s.version);
+                    .is_some_and(|row| row.0.is_some() && row.1 < s.served);
                 if !unconverted || !self.can_commit(s, a) {
                     return None;
                 }

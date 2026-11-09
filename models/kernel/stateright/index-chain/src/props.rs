@@ -80,8 +80,8 @@ fn a_list_holds_what_single_reads_return(m: &IndexModel, s: &State) -> bool {
         let single = |(rec, row): (&Rec, &Row)| {
             let log = &s.logs[m.owner(*rec)];
             let content = IndexModel::content(&log.entries[..(row.pos as usize).min(log.entries.len())]);
-            let (value, shape) = content.records.get(rec).copied().unwrap_or((None, s.version));
-            (IndexModel::read_as(s.version, value, shape) == Some(wanted)).then_some(*rec)
+            let (value, shape) = content.records.get(rec).copied().unwrap_or((None, s.served));
+            (IndexModel::read_as(s.served, value, shape) == Some(wanted)).then_some(*rec)
         };
         served
             .rows
@@ -354,7 +354,7 @@ fn witnesses(size: &Size) -> Vec<Property<IndexModel>> {
             m.served(s)
                 .rows
                 .values()
-                .any(|row| row.shape < s.version && row.value.is_some())
+                .any(|row| row.shape < s.served && row.value.is_some())
         }));
     }
     if size.fill_fails > 0 {

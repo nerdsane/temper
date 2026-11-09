@@ -35,6 +35,20 @@ pub struct Firing {
     pub generation: u64,
 }
 
+/// How a node keeps an actor's overdue timers to a pace, as the actor's instance says when it starts. Actors
+/// that say the same group share one pace on a node, which asks nothing of any other node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FirePace {
+    pub group: String,
+    /// A timer this long past its deadline is overdue. One sooner is on time, and takes no turn.
+    pub overdue_after_ms: u64,
+    /// The most overdue runs this group starts in any one span.
+    pub most_in_a_span: u64,
+    pub span_ms: u64,
+    /// The most overdue runs of this group started and not yet confirmed or ended.
+    pub at_once: u64,
+}
+
 /// A run on the handler slot with no author code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LibraryRun {
@@ -151,6 +165,23 @@ pub struct Config {
     pub start_after_snapshot: bool,
     /// Each confirmed commit told as it happens, on a node with no seam, for what runs off any handler there.
     pub tell_commits: bool,
+    /// A node that has not had its lease yet holds what comes in until it has. The seam does this as well. Off, a node
+    /// with no seam refuses it, for its sender to try again.
+    pub waits_for_its_lease: bool,
+}
+
+impl Config {
+    /// What a node's program runs on. `temperd_runtime::node` starts a node on this, and a simulator's run of a node
+    /// reads it, so what is checked is what runs.
+    #[must_use]
+    pub fn of_a_node() -> Self {
+        Self {
+            start_after_snapshot: true,
+            tell_commits: true,
+            waits_for_its_lease: true,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for Config {
@@ -172,6 +203,7 @@ impl Default for Config {
             seam: false,
             start_after_snapshot: false,
             tell_commits: false,
+            waits_for_its_lease: false,
         }
     }
 }

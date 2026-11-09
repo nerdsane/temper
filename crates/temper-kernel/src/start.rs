@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 
 use temper_ir::encoding::write_u64;
 use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::limits::{BOOT_ASK_AGAIN, BOOT_ASK_LASTS};
+use temper_ir::limits::BOOT_ASK_AGAIN;
 use temper_ir::values::{Name, OpaqueId, Value};
 
 use crate::log::Reader;
@@ -217,6 +217,15 @@ pub enum StartEnded {
     },
 }
 
+impl StartEnded {
+    /// The epoch this start ran under.
+    pub const fn epoch(&self) -> u64 {
+        match self {
+            Self::Ready { epoch, .. } | Self::Failed { epoch, .. } => *epoch,
+        }
+    }
+}
+
 /// How a node holds an actor right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Holding {
@@ -246,15 +255,22 @@ pub const fn status_of(ended: Option<StartEnded>, holding: Holding) -> StartStat
     }
 }
 
-/// How an app stands, given how its control actor stands on each node: ready if any node has it ready, or else
-/// failed if any node's start of it failed (S-CLUSTER-03, S-TENANT-05).
-pub fn app_status_of(control_on_each_node: impl IntoIterator<Item = StartStatus>) -> AppStatus {
+/// How an app stands, given how its control actor stands on each node and the epoch of the start that node speaks of:
+/// as the latest start that has ended came out (S-CLUSTER-03, S-TENANT-05). A node that stalled, or has heard nothing,
+/// still says what it last knew, so a later start's end stands over its word, whichever way that went. A start still
+/// going takes nothing back.
+pub fn app_status_of(control_on_each_node: impl IntoIterator<Item = (StartStatus, Option<u64>)>) -> AppStatus {
+    let mut latest = None;
     let mut stands = AppStatus::Starting;
-    for status in control_on_each_node {
-        match status {
-            StartStatus::Ready { .. } => return AppStatus::Ready,
-            StartStatus::Failed { why } => stands = AppStatus::Failed { why },
-            StartStatus::Starting => {}
+    for (status, epoch) in control_on_each_node {
+        let says = match status {
+            StartStatus::Ready { .. } => AppStatus::Ready,
+            StartStatus::Failed { why } => AppStatus::Failed { why },
+            StartStatus::Starting => continue,
+        };
+        if epoch >= latest {
+            latest = epoch;
+            stands = says;
         }
     }
     stands
@@ -310,6 +326,11 @@ impl NodeStarts {
         status_of(self.ended.get(actor).copied(), holding)
     }
 
+    /// The epoch of this actor's latest start that has ended here.
+    pub fn ended_under(&self, actor: &str) -> Option<u64> {
+        self.ended.get(actor).map(StartEnded::epoch)
+    }
+
     /// What this actor's latest start read, if it ended ready (S-CLUSTER-06, B-06).
     pub fn read_by_start(&self, actor: &str) -> Option<StartRead> {
         match self.ended.get(actor)? {
@@ -321,9 +342,6 @@ impl NodeStarts {
     /// What this life says of each actor it has a place for, and of each other it has seen a start of end
     /// (S-CLUSTER-07).
     pub fn actor_reports(&self, placed: Vec<Placed>) -> Vec<ActorReport> {
-        let held = |ended: &StartEnded| match ended {
-            StartEnded::Ready { epoch, .. } | StartEnded::Failed { epoch, .. } => *epoch,
-        };
         let gone = self
             .ended
             .iter()
@@ -333,13 +351,13 @@ impl NodeStarts {
                 actor: actor.clone(),
                 holding: Holding::NotHeld,
                 start: status_of(Some(*ended), Holding::NotHeld),
-                epoch: Some(held(ended)),
+                epoch: Some(ended.epoch()),
                 next_due_ms: None,
             })
             .collect();
         let placed = placed.into_iter().map(|one| ActorReport {
             start: self.status(&one.actor, one.holding),
-            epoch: one.epoch.or_else(|| self.ended.get(&one.actor).map(held)),
+            epoch: one.epoch.or_else(|| self.ended_under(&one.actor)),
             actor: one.actor,
             holding: one.holding,
             next_due_ms: one.next_due_ms,
@@ -386,8 +404,8 @@ struct FirstStart {
     configured: Option<ConfiguredIssuer>,
     /// It has seen that the log holds no issuer, so its next ask records one.
     to_record: bool,
-    /// When its last ask went, while no reply has come to it.
-    out_since_ms: Option<u64>,
+    /// Its last ask has not ended, and every ask ends: a node's ask returns, and takes its own wait with it.
+    out: bool,
     /// No ask goes before this.
     ask_after_ms: u64,
 }
@@ -397,17 +415,14 @@ impl FirstStart {
         Self {
             configured: config.platform_issuer.clone(),
             to_record: false,
-            out_since_ms: None,
+            out: false,
             ask_after_ms: 0,
         }
     }
 
     fn next_ask(&mut self, now_ms: u64) -> Option<Vec<u8>> {
         let configured = self.configured.as_ref()?;
-        let out = self
-            .out_since_ms
-            .is_some_and(|since| now_ms < since.saturating_add(BOOT_ASK_LASTS.value().0));
-        if out || now_ms < self.ask_after_ms {
+        if self.out || now_ms < self.ask_after_ms {
             return None;
         }
         let (action, input) = if self.to_record {
@@ -430,14 +445,14 @@ impl FirstStart {
             verified_under: None,
         };
         let body = ask.to_bytes().ok()?;
-        self.out_since_ms = Some(now_ms);
+        self.out = true;
         Some(body)
     }
 
     /// What came of an ask. A reply says for itself which ask it answers, so a late one still counts. A log that holds
     /// an issuer ends this, and that is when anything is said.
     fn heard(&mut self, reply: Option<&[u8]>, now_ms: u64) -> Option<StartReport> {
-        self.out_since_ms = None;
+        self.out = false;
         let told = reply.and_then(|reply| PlatformReply::from_bytes(reply).ok());
         match (told, self.configured.clone()) {
             (Some(PlatformReply::Found { fact, .. }), Some(configured)) => {
