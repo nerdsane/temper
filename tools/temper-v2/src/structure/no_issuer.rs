@@ -34,19 +34,19 @@
 //!   presents, or an issuer's key: `let api_key = random_bytes(32)`, `Enrolled { api_token: hex(&nonce.0) }`.
 //!   A nonce counts, since that is how randomness reaches the kernel from the shell (section 0), unless
 //!   what it goes to seals, and a link value is the one such value the kernel may draw (S-POLICY-11);
-//! - no function that runs at boot, or that one of those calls by name in any file of the kernel's
-//!   crates, however many calls away, directly, through a path or on a value, names a credential or
-//!   makes a new key, since a start never mints either (S-CLUSTER-02). A call on a value can be any
-//!   type's, so it counts when one kernel function alone has that name. A call on a type parameter can be
-//!   any type's too, and it follows every function of that name, as `activate`'s `M::machine()` must reach
-//!   `MachineFrom`'s. Boot is the runtime's `activate`,
-//!   the seam's `start` and what is named for it, by its name or where it is defined. `main` also reaches
-//!   what serves requests, so what it calls itself counts and the walk goes no further. A new key is also
-//!   a name for a key or secret, bound, passed by `&mut` or given as a string, in a statement that names
-//!   randomness, and what a key table is told to make: `self.key_table.make(..)` and `fn init_platform_key`;
-//! - no function that records the platform issuer, or that one of those calls as boot's walk does, makes
-//!   a new key, since that move creates none (S-CLUSTER-02). It is one journaled move in the cluster's
-//!   platform log, so it can run through a kernel-run actor's handler, where the walk from boot does not go;
+//! - no function that runs at boot, or that one of those really calls in any kernel crate, however many calls away,
+//!   names a credential or makes a new key, since a start never mints either (S-CLUSTER-02), and none of them makes a
+//!   real call that draws at random, signs, derives from a secret or seals, whatever it and all that lead to it are
+//!   called. Which function calls which is the compiler's to say (`real_calls.rs`), and what it can't resolve, a trait
+//!   object, a function pointer or a type parameter no call on the way has said, counts as reaching everything it
+//!   could. Boot is the runtime's `activate`, the seam's `start` and what is named for it, by its name or where it is
+//!   defined. `main` also reaches what serves requests, so what it calls itself counts and the walk goes no further. A
+//!   new key is also a name for a key or secret, bound, passed by `&mut` or given as a string, in a statement that
+//!   names randomness: `fn init_platform_key`. An action's name, a variant nothing calls or a string on a match's arrow,
+//!   makes no key (`PlatformAction::RotateKeys => "rotate_keys"`), and still counts if it names a credential;
+//! - no function that records the platform issuer, or that one of those really calls, makes a new key or such a call,
+//!   since that move creates none (S-CLUSTER-02). It is one journaled move in the cluster's platform log, so it can run
+//!   through a kernel-run actor's handler, where the walk from boot does not go;
 //! - no file in a kernel crate holds a private key, no constant named for a key or a credential holds
 //!   the bytes of one, however its name says they are written out, and no constant, binding or function
 //!   whose name can only mean a credential holds any literal at all;
@@ -64,9 +64,16 @@
 //! anywhere, and so does a new key or a credential at boot.
 //!
 //! The kernel means v2's own crates, so walks stop at the pinned runtime (SPEC, section 0), and of it
-//! only the names the kernel links are read. The rules read names, and a function that makes a
-//! credential under a name saying nothing of it, with no signing call and no signing library, is out
-//! of their reach, as is what the door signs under a name that says only that it signs.
+//! only the names the kernel links are read. Off boot's path the rules read names, and a function that makes a
+//! credential under a name saying nothing of it, with no signing call and no signing library, is out of their reach,
+//! as is what the door signs under a name that says only that it signs. On boot's path a credential that takes no
+//! outside call to make, built from a literal or by arithmetic of its own under names that say nothing, is out of
+//! theirs too.
+//!
+//! The rules that read a type's name stay because each catches what a walk from boot can't: an issuer off boot's path
+//! (`is_an_issuer_type`, `is_a_made_credential`, `returns_a_token`, `makes_a_token`, `where_says_what` in
+//! `Function::breaks`), or on it a credential made with no outside call (`names_a_credential`). The one the walk
+//! replaced is gone: `self.key_table.make(..)` was read off the type's name, and the real call to `seal` now says it.
 //!
 //! The script builds this file alone, as a program, so it is not a module of `temper-v2`. It shares
 //! the tool's own scanner and JSON reader. Exit 1 means a rule is broken; exit 2 means the check could
@@ -80,11 +87,13 @@ use std::process::{Command, ExitCode, Stdio};
 #[allow(dead_code)]
 #[path = "../json.rs"]
 mod json;
+mod real_calls;
 #[allow(dead_code)]
 #[path = "../source.rs"]
 mod source;
 
 use json::Json;
+use real_calls::Graph;
 use source::{all_files, attributes, scan, source_files};
 
 type Result<T> = std::result::Result<T, String>;
@@ -336,8 +345,12 @@ const NEW_KEY_WORDS: [&str; 10] = [
     "rotate",
     "wrap",
 ];
-/// A key table's own word for storing a new key, which says it past what it is called on: `key_table.make`.
-const KEY_MADE: [&str; 2] = ["make", "mk"];
+/// What the compiler's resolved path says when a call signs, whatever it was called in the source.
+const REAL_SIGNING: [&str; 6] = ["keypair", "sign", "signer", "signers", "signing", "signs"];
+/// What it says when a call derives a value from a secret.
+const REAL_DERIVING: [&str; 5] = ["argon2", "bcrypt", "hkdf", "pbkdf2", "scrypt"];
+/// What it says when a call seals a value under a key, as a new key is before it is kept.
+const REAL_WRAPPING: [&str; 2] = ["encrypt", "seal"];
 /// What a constant's name ends in when it says it holds a key, beside what can only be a credential.
 const HELD_KEY_WORDS: [&str; 10] = [
     "jwk", "jwks", "key", "keys", "pass", "secret", "secrets", "seed", "token", "tokens",
@@ -491,8 +504,9 @@ fn broken_rules() -> Result<(Vec<String>, usize)> {
     let members = metadata.get("workspace_members").arr().iter().filter_map(Json::str);
 
     let mut broken = Vec::new();
-    let mut kernel_dirs = BTreeSet::new();
+    let mut kernel_dirs = BTreeMap::new();
     let mut door_dirs = BTreeSet::new();
+    let mut kernel = Vec::new();
     for id in members {
         let member = packages.get(id).ok_or(format!("cargo metadata has no package {id}"))?;
         let class = classes.get(&member.name).map(|listed| &listed.class);
@@ -508,6 +522,7 @@ fn broken_rules() -> Result<(Vec<String>, usize)> {
         if !in_kernel {
             continue;
         }
+        kernel.push((member.name.clone(), member.dir.clone()));
         for linked in linked_from(&packages, id) {
             if ISSUING_LIBRARIES.contains(&linked.name.as_str()) {
                 broken.push(format!(
@@ -523,7 +538,7 @@ fn broken_rules() -> Result<(Vec<String>, usize)> {
                     let source = source.display();
                     broken.push(format!("{} builds {source}, outside its directory", linked.name));
                 }
-                kernel_dirs.insert(linked.dir.clone());
+                kernel_dirs.insert(linked.dir.clone(), linked.name.clone());
                 if classes.get(&linked.name).is_some_and(|listed| listed.is_the_door) {
                     door_dirs.insert(linked.dir.clone());
                 }
@@ -533,7 +548,7 @@ fn broken_rules() -> Result<(Vec<String>, usize)> {
 
     let mut read = 0;
     let mut code_files = Vec::new();
-    for dir in &kernel_dirs {
+    for (dir, package) in &kernel_dirs {
         let code = source_files(dir, &root);
         for path in all_files(dir, &root) {
             let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -552,25 +567,178 @@ fn broken_rules() -> Result<(Vec<String>, usize)> {
             }
             let place = path.strip_prefix(dir).unwrap_or(&path).with_extension("");
             let place = place.to_string_lossy().to_string();
-            code_files.push((shown, place, door_dirs.contains(dir), tokens));
+            let functions = functions(&tokens, &place, &shown);
+            code_files.push(CodeFile {
+                shown,
+                place,
+                package: package.clone(),
+                in_door: door_dirs.contains(dir),
+                tokens,
+                functions,
+            });
         }
     }
     if read == 0 {
         return Err("found no file of any kernel crate to read".to_string());
     }
-    // Boot and what it calls need not share a file, or a crate.
-    let all_functions: Vec<Function> = code_files
-        .iter()
-        .flat_map(|(_, place, _, tokens)| functions(tokens, place))
-        .collect();
-    let boot_calls = calls_at_boot(&all_functions);
-    let recording_calls = calls_from(&all_functions, Function::records_the_platform_issuer);
-    for (shown, place, in_door, tokens) in &code_files {
-        for (name, why) in names_that_issue(tokens, place, *in_door, &boot_calls, &recording_calls) {
-            broken.push(format!("{shown}: {name} {why}"));
+    // Boot and what it calls need not share a file, or a crate, and which is which is the compiler's to say.
+    let depends = kernel_dependencies(&packages);
+    let graph = real_calls::read(
+        &root,
+        &kernel,
+        &depends,
+        names_after(&code_files, &["struct", "enum", "union", "type", "trait"]),
+        names_after(&code_files, &["trait"]),
+        associated_types(&code_files),
+        outside_crates(&packages),
+        parameter_names(&code_files),
+    )?;
+    let walks = Walks::of(&graph, &code_files)?;
+    broken.extend(walks.real_calls_that_issue(&graph));
+    for (at, file) in code_files.iter().enumerate() {
+        for (name, why) in names_that_issue(file, at, &walks) {
+            broken.push(format!("{}: {name} {why}", file.shown));
         }
     }
     Ok((broken, read))
+}
+
+/// One file of a kernel crate, as the rules read it.
+struct CodeFile {
+    shown: String,
+    place: String,
+    package: String,
+    in_door: bool,
+    tokens: Vec<String>,
+    functions: Vec<Function>,
+}
+
+/// Each kernel package's dependencies among the workspace, past those only its tests use.
+fn kernel_dependencies(packages: &HashMap<String, Package>) -> HashMap<String, Vec<String>> {
+    let named = |id: &String| packages.get(id).map(|linked| linked.name.clone());
+    packages
+        .values()
+        .filter(|package| !package.from_outside)
+        .map(|package| (package.name.clone(), package.links.iter().filter_map(named).collect()))
+        .collect()
+}
+
+/// What a path can start with when it goes outside the kernel: the crates of everything linked from outside, the
+/// pinned runtime's included.
+fn outside_crates(packages: &HashMap<String, Package>) -> BTreeSet<String> {
+    packages
+        .values()
+        .filter(|package| package.from_outside || package.is_pinned)
+        .flat_map(|package| package.targets.iter().map(|target| target.replace('-', "_")))
+        .collect()
+}
+
+/// Every name the source gives after one of these words: a type's or a trait's, so that any other word in a type
+/// can be a type parameter.
+fn names_after(code_files: &[CodeFile], keywords: &[&str]) -> BTreeSet<String> {
+    let mut named = BTreeSet::new();
+    for file in code_files {
+        for pair in file.tokens.windows(2) {
+            if keywords.contains(&pair[0].as_str()) {
+                named.insert(pair[1].clone());
+            }
+        }
+    }
+    named
+}
+
+/// Every name a kernel `impl`, `fn`, `trait` or type declares as a type parameter: `T` and `U` of `impl<'a, T: Into<A>,
+/// U, const N: usize>`.
+fn parameter_names(code_files: &[CodeFile]) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for file in code_files {
+        let tokens = &file.tokens;
+        for (i, token) in tokens.iter().enumerate() {
+            let opens = match token.as_str() {
+                "impl" => i + 1,
+                "fn" | "struct" | "enum" | "union" | "trait" | "type" => i + 2,
+                _ => continue,
+            };
+            if tokens.get(opens).is_none_or(|token| token != "<") {
+                continue;
+            }
+            let mut depth = 0;
+            for (at, token) in tokens.iter().enumerate().skip(opens) {
+                match token.as_str() {
+                    "<" | "(" | "[" => depth += 1,
+                    ">" if tokens[at - 1] == "-" => {}
+                    ">" | ")" | "]" => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    name if depth == 1
+                        && matches!(tokens[at - 1].as_str(), "<" | ",")
+                        && name.starts_with(char::is_uppercase) =>
+                    {
+                        found.insert(name.to_string());
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    found
+}
+
+/// What each kernel trait's associated types are, across its impls, as the words of each `type Term = Value;`: a call
+/// that prints `<S as ValueSide>::Term` says one of these.
+fn associated_types(code_files: &[CodeFile]) -> HashMap<(String, String), Vec<String>> {
+    let mut found: HashMap<(String, String), Vec<String>> = HashMap::new();
+    for file in code_files {
+        let tokens = &file.tokens;
+        let mut depth = 0;
+        // The trait of each `impl .. for ..` still open, at the depth inside it.
+        let mut open: Vec<(i32, String)> = Vec::new();
+        let mut head_at = None;
+        for (i, token) in tokens.iter().enumerate() {
+            match token.as_str() {
+                "impl" if head_at.is_none() => head_at = Some(i),
+                ";" => head_at = None,
+                "{" => {
+                    depth += 1;
+                    if let Some(head) = head_at.take()
+                        && let Some(at) = tokens[head..i].iter().position(|token| token == "for")
+                        && let Some(of_trait) = tokens[head..head + at]
+                            .iter()
+                            .rev()
+                            .scan(0, |angle, token| {
+                                match token.as_str() {
+                                    ">" => *angle += 1,
+                                    "<" => *angle -= 1,
+                                    _ => {}
+                                }
+                                Some((*angle, token))
+                            })
+                            .find(|(angle, token)| *angle == 0 && is_name(token))
+                    {
+                        open.push((depth, of_trait.1.clone()));
+                    }
+                }
+                "}" => {
+                    open.retain(|(at, _)| *at < depth);
+                    depth -= 1;
+                }
+                "type" => {
+                    if let (Some((_, of_trait)), Some(name), Some("=")) =
+                        (open.last(), tokens.get(i + 1), tokens.get(i + 2).map(String::as_str))
+                    {
+                        let end = tokens[i..].iter().position(|token| token == ";").map_or(i, |at| i + at);
+                        let value = tokens[i + 3..end].iter().filter(|token| is_name(token)).cloned();
+                        found.entry((of_trait.clone(), name.clone())).or_default().extend(value);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    found
 }
 
 /// A PEM block of any kind, a private JSON Web Key, or a file of a kind made to hold one. An ordinary
@@ -1180,13 +1348,6 @@ fn draws_at_random_as(body: &[String], names_it: &dyn Fn(&[String]) -> bool) -> 
         })
 }
 
-/// Do these words say a key table is told to make a key: `KeyTable::make` and `self.keys.make(..)`, or
-/// `make` inside what says a key? `make_key` can build a store's key, and says it the other way round.
-fn says_a_key_is_made_in(said: &[String]) -> bool {
-    matches!(said, [before @ .., made]
-        if KEY_MADE.contains(&made.as_str()) && (any_of(before, &KEY_WORDS) || any_of(before, &["secret", "secrets"])))
-}
-
 /// The tokens of the statement around this one, whatever opens or closes a block.
 fn statement_around(body: &[String], at: usize) -> &[String] {
     let ends = |token: &String| matches!(token.as_str(), ";" | "{" | "}");
@@ -1250,127 +1411,302 @@ fn holds_key_bytes(tokens: &[String], at: usize) -> bool {
     numbers >= FEWEST_KEY_BYTES || (any_literal && numbers_listed)
 }
 
-/// Every call made on the way from what starts at boot, however many calls away, and those `main` makes
-/// itself (`calls_from`). `main` also reaches what serves requests, so the walk stops there.
-fn calls_at_boot(functions: &[Function]) -> Vec<&Call> {
-    let can_be_followed = can_be_followed(functions);
-    let of_main = functions
-        .iter()
-        .filter(|function| function.name == "main")
-        .flat_map(|function| &function.calls)
-        .filter(|call| can_be_followed(call));
-    calls_from(functions, Function::starts_at_boot)
-        .into_iter()
-        .chain(of_main)
-        .collect()
+/// What boot and the platform issuer's one write reach, by what the compiler says each function calls.
+struct Walks {
+    /// Each function of each file boot reaches, as its file's and its own place, with how it got there.
+    at_boot: HashMap<(usize, usize), String>,
+    /// The same, from what records the platform issuer.
+    recording: HashMap<(usize, usize), String>,
+    boot_nodes: HashMap<usize, Option<usize>>,
+    recording_nodes: HashMap<usize, Option<usize>>,
 }
 
-/// Which calls can be followed. One on a value counts when one kernel function alone has that name, a
-/// declaration with no body being no second one: `self.platform.prepare(txn)` may be any type's where
-/// `prepare` is common. One on a type parameter is no value's, so it counts whatever else has that name
-/// (`body_names`).
-fn can_be_followed(functions: &[Function]) -> impl Fn(&Call) -> bool {
-    let mut named: HashMap<String, usize> = HashMap::new();
-    for function in functions.iter().filter(|function| !function.tokens.is_empty()) {
-        *named.entry(function.name.clone()).or_default() += 1;
-    }
-    move |call: &Call| !call.on_value || named.get(call.name.as_str()) == Some(&1)
-}
-
-/// Every call made on the way from the functions this picks out, however many calls away.
-fn calls_from(functions: &[Function], starts: fn(&Function) -> bool) -> Vec<&Call> {
-    let can_be_followed = can_be_followed(functions);
-    let mut reached: Vec<bool> = functions.iter().map(starts).collect();
-    loop {
-        let calls: Vec<&Call> = functions
-            .iter()
-            .zip(&reached)
-            .filter(|(_, reached)| **reached)
-            .flat_map(|(function, _)| &function.calls)
-            .filter(|call| can_be_followed(call))
-            .collect();
-        let mut more = false;
-        for (function, reached) in functions.iter().zip(&mut reached) {
-            if !*reached && calls.iter().any(|call| function.is_called_by(call)) {
-                *reached = true;
-                more = true;
+impl Walks {
+    /// Boot is the runtime's `activate`, the seam's `start` and what is named for it, by its name or where it is
+    /// defined, and every `Drop` a value going away runs. `main` also reaches what serves requests, so only what
+    /// it calls itself counts, and the walk goes no further. Finding no `activate` means the form of what the
+    /// compiler wrote has changed, or there is no start to read: a walk from nothing would pass.
+    fn of(graph: &Graph, files: &[CodeFile]) -> Result<Walks> {
+        let mut index: HashMap<(&str, &str), Vec<(usize, usize)>> = HashMap::new();
+        for (at_file, file) in files.iter().enumerate() {
+            for (at, function) in file.functions.iter().enumerate() {
+                index
+                    .entry((file.package.as_str(), function.name.as_str()))
+                    .or_default()
+                    .push((at_file, at));
             }
         }
-        if !more {
-            return calls;
+        let sources: Vec<Vec<(usize, usize)>> = (0..graph.nodes.len())
+            .map(|at| sources_of(graph, at, files, &index))
+            .collect();
+        let tops = || (0..graph.nodes.len()).filter(|&at| graph.nodes[at].parent.is_none());
+        let source_says = |at: usize, says: &dyn Fn(&Function) -> bool| {
+            sources[at].iter().any(|&(file, one)| says(&files[file].functions[one]))
+        };
+        let mut boot: Vec<usize> = tops()
+            .filter(|&at| {
+                let node = &graph.nodes[at];
+                let said_by_itself = || {
+                    starts_at_boot(
+                        node.name(),
+                        &node.path.iter().flat_map(|part| words(part)).collect::<Vec<_>>(),
+                    )
+                };
+                source_says(at, &Function::starts_at_boot) || (sources[at].is_empty() && said_by_itself())
+            })
+            .collect();
+        if !boot.iter().any(|&at| graph.nodes[at].name() == "activate") {
+            return Err("the compiler's output holds no `activate`, so there is no boot to walk from".to_string());
         }
+        boot.extend(&graph.drops);
+        let mut boot_nodes = graph.walk(&boot);
+        for main in tops().filter(|&at| graph.nodes[at].name() == "main" && graph.nodes[at].is_free()) {
+            boot_nodes.entry(main).or_insert(None);
+            for (called, bound) in graph.reached_by(main, &None) {
+                boot_nodes.entry(called).or_insert(Some(main));
+                if graph.nodes[called].parent == Some(main) {
+                    for (inner, _) in graph.reached_by(called, &bound) {
+                        boot_nodes.entry(inner).or_insert(Some(called));
+                    }
+                }
+            }
+        }
+        let recording: Vec<usize> = tops()
+            .filter(|&at| source_says(at, &Function::records_the_platform_issuer))
+            .collect();
+        let recording_nodes = graph.walk(&recording);
+        let in_source = |nodes: &HashMap<usize, Option<usize>>| {
+            let mut reached = HashMap::new();
+            for &at in nodes.keys() {
+                for &source in &sources[at] {
+                    reached.entry(source).or_insert_with(|| graph.route(nodes, at));
+                }
+            }
+            reached
+        };
+        Ok(Walks {
+            at_boot: in_source(&boot_nodes),
+            recording: in_source(&recording_nodes),
+            boot_nodes,
+            recording_nodes,
+        })
+    }
+
+    /// Each call boot or the platform issuer's one write really makes into what signs, draws at random or wraps
+    /// a key, whatever it and all that lead to it are called.
+    fn real_calls_that_issue(&self, graph: &Graph) -> Vec<String> {
+        let mut found = BTreeSet::new();
+        for (nodes, when) in [
+            (&self.boot_nodes, "at boot"),
+            (
+                &self.recording_nodes,
+                "while recording the platform issuer, which creates no credential and no key",
+            ),
+        ] {
+            for &at in nodes.keys() {
+                let node = &graph.nodes[at];
+                for call in node.calls.iter().chain(node.values_named()) {
+                    if let Some(why) = call_that_issues(&graph.names_of(call)) {
+                        let route = graph.route(nodes, at);
+                        found.insert(format!(
+                            "{} {why} {when}, by calling {}: {route}",
+                            graph.shown(at),
+                            call.text
+                        ));
+                    }
+                }
+            }
+        }
+        found.into_iter().collect()
     }
 }
 
-/// Every name in these tokens that says it issues, with what it breaks.
-fn names_that_issue(
-    tokens: &[String],
-    place: &str,
-    in_door: bool,
-    boot_calls: &[&Call],
-    recording_calls: &[&Call],
-) -> BTreeMap<String, &'static str> {
+/// What a real call does that a node's boot never may, by what the compiler resolved it to and whatever anything on
+/// the way to it is called, an alias included: a credential is drawn at random, signed or derived from a secret, and
+/// a key is drawn or wrapped. The kernel's own functions count too, so a helper of ours that wraps one says so.
+fn call_that_issues(names: &[String]) -> Option<&'static str> {
+    let says = |said: &dyn Fn(&[String]) -> bool| names.iter().any(|name| said(&words(name)));
+    if names.iter().any(|name| says_randomness(name)) {
+        return Some("draws at random");
+    }
+    let signs = |said: &[String]| {
+        (any_of(said, &REAL_SIGNING) || says_hmac(said) || follows(said, "key", "pair"))
+            && !any_of(said, &NUMBER_SIGN)
+            && !said.iter().any(|word| reads(word))
+    };
+    if says(&signs) {
+        return Some("signs");
+    }
+    let derives = |said: &[String]| {
+        any_of(said, &REAL_DERIVING)
+            || follows(said, "keyed", "hash")
+            || follows(said, "keyed", "digest")
+            || follows(said, "derive", "key")
+    };
+    if says(&derives) {
+        return Some("derives from a secret");
+    }
+    if says(&|said| any_of(said, &REAL_WRAPPING) || follows(said, "wrap", "key")) {
+        return Some("seals");
+    }
+    None
+}
+
+/// The functions in the source a function the compiler wrote is, or as near as the two say: the source's file
+/// and `impl` for a method, and the modules around it for anything else. A closure is its maker. What a derive or
+/// a macro from outside wrote is in no file, so a name finds nothing and only what it calls counts.
+fn sources_of(
+    graph: &Graph,
+    at: usize,
+    files: &[CodeFile],
+    index: &HashMap<(&str, &str), Vec<(usize, usize)>>,
+) -> Vec<(usize, usize)> {
+    let mut top = at;
+    while let Some(parent) = graph.nodes[top].parent {
+        top = parent;
+    }
+    let node = &graph.nodes[top];
+    if node.derived {
+        return Vec::new();
+    }
+    let Some(named) = index.get(&(node.package.as_str(), node.name())) else {
+        return Vec::new();
+    };
+    let of = |&(file, one): &(usize, usize)| &files[file].functions[one];
+    let narrowed = |keep: &dyn Fn(&Function) -> bool| -> Vec<(usize, usize)> {
+        named.iter().copied().filter(|one| keep(of(one))).collect()
+    };
+    let first_nonempty = |choices: Vec<Vec<(usize, usize)>>| {
+        choices
+            .into_iter()
+            .find(|choice| !choice.is_empty())
+            .unwrap_or_default()
+    };
+    if let Some((file, text)) = &node.impl_at {
+        let header: Vec<String> = scan(text.strip_prefix("impl").unwrap_or(text))
+            .tokens
+            .iter()
+            .filter(|token| is_name(token))
+            .flat_map(|token| words(token))
+            .collect();
+        let is_it = |function: &Function| {
+            matches!(&function.holder, Holder::Impl(said)
+                if said.len().min(header.len()) > 0 && said[..said.len().min(header.len())] == header[..said.len().min(header.len())])
+        };
+        return first_nonempty(vec![
+            narrowed(&|function| function.file == *file && is_it(function)),
+            narrowed(&|function| function.file == *file),
+        ]);
+    }
+    let modules = &node.path[..node.path.len().saturating_sub(1)];
+    let is_default_body = |function: &Function| {
+        matches!(&function.holder, Holder::Trait(said)
+            if modules.last().is_some_and(|owner| { let owner = words(owner); said.starts_with(&owner) }))
+    };
+    let around_it = |function: &Function| {
+        modules
+            .iter()
+            .all(|module| words(module).iter().all(|word| function.within.contains(word)))
+    };
+    let is_free = |function: &Function| matches!(function.holder, Holder::Free);
+    first_nonempty(vec![
+        narrowed(&is_default_body),
+        narrowed(&|function| is_free(function) && around_it(function)),
+        narrowed(&is_free),
+        narrowed(&around_it),
+        named.clone(),
+    ])
+}
+
+/// Every name in this file that says it issues, with what it breaks.
+fn names_that_issue(file: &CodeFile, at_file: usize, walks: &Walks) -> BTreeMap<String, String> {
+    let (tokens, place, in_door) = (&file.tokens, file.place.as_str(), file.in_door);
     let may_sign = |said: &[String]| in_door && signs_a_call(said);
-    let mut found = BTreeMap::new();
+    let mut found: BTreeMap<String, String> = BTreeMap::new();
     if says_its_own_issuer(&words(place)) {
-        found.insert("its file".to_string(), "is named as an issuer");
+        found.insert("its file".to_string(), "is named as an issuer".to_string());
     }
     for (i, token) in tokens.iter().enumerate().filter(|(_, token)| is_name(token)) {
         let next = tokens.get(i + 1).map_or("", String::as_str);
         let said = words(token);
         if signs(token, next) && !may_sign(&said) {
-            found.insert(token.clone(), "signs, and the kernel can only verify");
+            found.insert(token.clone(), "signs, and the kernel can only verify".to_string());
         }
         let is_a_module = i.checked_sub(1).is_some_and(|before| tokens[before] == "mod");
         if is_an_issuer_type(token) || (is_a_module && says_its_own_issuer(&said)) {
-            found.insert(token.clone(), "is named as an issuer");
+            found.insert(token.clone(), "is named as an issuer".to_string());
         }
         if matches!(token.as_str(), "const" | "static") && holds_key_bytes(tokens, i) {
             let name = tokens.get(i + 1).filter(|name| *name != "mut").or(tokens.get(i + 2));
             found.insert(
                 name.cloned().unwrap_or_default(),
-                "holds the bytes of a key or a credential",
+                "holds the bytes of a key or a credential".to_string(),
             );
         }
         if let Some(why) = breaks(&said).filter(|_| !may_sign(&said)) {
-            found.insert(token.clone(), why);
+            found.insert(token.clone(), why.to_string());
         }
         // `Credential::issue` and `credential.sign` say it across two names, and `Token::AtSign` does not.
         let is_call = |then: &&String| then.starts_with(|c: char| c.is_lowercase() || c == '_');
         if let ("::" | ".", Some(then)) = (next, tokens.get(i + 2).filter(is_call)) {
             let across = [said, words(then)].concat();
             if let Some(why) = breaks(&across).filter(|_| !may_sign(&across)) {
-                found.insert(format!("{token}{next}{then}"), why);
+                found.insert(format!("{token}{next}{then}"), why.to_string());
             }
         }
     }
-    for function in functions(tokens, place) {
-        let called_at_boot = boot_calls.iter().any(|call| function.is_called_by(call));
-        let called_recording = recording_calls.iter().any(|call| function.is_called_by(call));
+    for (at, function) in file.functions.iter().enumerate() {
+        let at_boot = walks.at_boot.get(&(at_file, at));
+        let recording = walks.recording.get(&(at_file, at));
         // The door may sign what it sends. A key's bytes, or a new key at boot, count there as anywhere.
         let why = function
-            .holds_or_makes_a_key(called_at_boot, called_recording)
+            .holds_or_makes_a_key(at_boot.is_some(), recording.is_some())
+            .map(|why| match at_boot.or(recording) {
+                Some(route) => format!("{why}: {route}"),
+                None => why.to_string(),
+            })
             .or_else(|| {
                 (!may_sign(&function.said_around()))
                     .then(|| function.breaks())
                     .flatten()
+                    .map(str::to_string)
             });
         if let Some(why) = why {
-            found.entry(function.name).or_insert(why);
+            found.entry(function.name.clone()).or_insert(why);
         }
     }
     found
 }
 
-/// A call a function's body makes, by name, whichever file or crate holds what it calls.
-struct Call {
-    name: String,
-    /// The type a path calls it on: `String::new()` is not this crate's `fn new`, and
-    /// `crate::access::prepare()` or `prepare()` is whichever `prepare` a `use` brought in, as
-    /// `M::machine()` on a type parameter is whichever `machine` that type has.
-    on_type: Option<String>,
-    /// Which type it is on takes more than a name to tell: `id.process()`, `Vec::<u8>::new()`.
-    on_value: bool,
+/// What a function sits in, past the modules around it.
+enum Holder {
+    Free,
+    /// The words of the `impl`'s header, from past `impl` on.
+    Impl(Vec<String>),
+    /// The words of the `trait`'s header, from past `trait` on.
+    Trait(Vec<String>),
+}
+
+/// Does a function of this name, defined here, run at boot? `main` also reaches what serves requests, so only what
+/// it calls itself counts (`Walks::of`), and a `start` off the seam can be any type's. The seam's `start` runs before
+/// its holder serves anything.
+fn starts_at_boot(name: &str, within: &[String]) -> bool {
+    let by_itself = match name {
+        "main" => false,
+        "start" => follows(within, "actor", "machine"),
+        name => BOOT_BY_ITSELF.contains(&name),
+    };
+    by_itself || is_named_for_boot(name, within)
+}
+
+/// Does its name or where it is defined say it runs at boot?
+fn is_named_for_boot(name: &str, within: &[String]) -> bool {
+    let name = words(name);
+    any_of(&name, &AT_BOOT)
+        || any_of(within, &AT_BOOT)
+        || AT_BOOT_PAIRS
+            .iter()
+            .any(|(first, then)| follows(&name, first, then) || follows(within, first, then))
 }
 
 /// A function, with what its name leaves to the rest of its signature and to where it is defined.
@@ -1384,21 +1720,19 @@ struct Function {
     within: Vec<String>,
     /// The names in its body.
     body: Vec<String>,
+    /// Those of them that can make something: an action's name is no key. See `body_names`.
+    body_past_labels: Vec<String>,
     /// Its body's tokens, which a declaration does not have.
     tokens: Vec<String>,
-    /// What it calls.
-    calls: Vec<Call>,
+    /// The file it is in, as `CodeFile` shows it, and the `impl` or `trait` around it.
+    file: String,
+    holder: Holder,
 }
 
 impl Function {
     /// Does its name or where it is defined say it runs at boot?
     fn is_named_for_boot(&self) -> bool {
-        let name = words(&self.name);
-        any_of(&name, &AT_BOOT)
-            || any_of(&self.within, &AT_BOOT)
-            || AT_BOOT_PAIRS
-                .iter()
-                .any(|(first, then)| follows(&name, first, then) || follows(&self.within, first, then))
+        is_named_for_boot(&self.name, &self.within)
     }
 
     /// Does it record the platform issuer, in its name or where it is defined, a first start's one write
@@ -1408,22 +1742,9 @@ impl Function {
         any_of(&said, &["platform"]) && any_of(&said, &ISSUER_WORDS) && !self.only_reads()
     }
 
-    /// Does what this calls, in any file of the kernel's crates and however many calls away, run at boot?
-    /// `main` also reaches what serves requests, so only what it calls itself counts (`calls_at_boot`),
-    /// and a `start` off the seam can be any type's. The seam's `start` runs before its holder serves
-    /// anything.
+    /// Does this run at boot, by its name or where it is defined?
     fn starts_at_boot(&self) -> bool {
-        let by_itself = match self.name.as_str() {
-            "main" => false,
-            "start" => follows(&self.within, "actor", "machine"),
-            name => BOOT_BY_ITSELF.contains(&name),
-        };
-        by_itself || self.is_named_for_boot()
-    }
-
-    fn is_called_by(&self, call: &Call) -> bool {
-        let is_on_this = |on_type: &String| words(on_type).iter().all(|word| self.within.contains(word));
-        call.name == self.name && call.on_type.as_ref().is_none_or(is_on_this)
+        starts_at_boot(&self.name, &self.within)
     }
 
     /// Its name's words, then those of what it hands back and of where it is defined.
@@ -1485,26 +1806,28 @@ impl Function {
                 .is_some_and(|new| names_a_key_or_secret(&body_name[new..]));
             let is_a_new_key = any_of(&body_name, &["keygen"])
                 || (holds_a_secret && any_of(&body_name, &NEW_KEY_WORDS))
-                || says_a_key_is_made_in(&body_name)
                 || says_new_first;
             is_a_new_key && !body_name.iter().any(|word| reads(word))
         };
         // `fn on_boot() { let credential = .. }` and `fn generate_key_at_boot()`: nothing at boot has a
         // reason to name one, or a new key.
         let at_boot = called_at_boot || self.is_named_for_boot() || BOOT_BY_ITSELF.contains(&self.name.as_str());
-        let names_one = |body_name: &String| {
+        let names_a_credential = |body_name: &String| {
             let said = words(body_name);
             let is_one = says_a_credential(&said) || self.says_a_token(&said);
-            (is_one && !said.iter().any(|word| reads(word))) || names_a_new_key(body_name)
+            is_one && !said.iter().any(|word| reads(word))
         };
-        // A name can say it only reads, and what it binds to randomness says otherwise. `KeyTable::make`
-        // is one wherever the walk gets to it, on a value of any name.
-        let makes_a_key_where_it_is = says_a_key_is_made_in(&[self.within.clone(), name].concat());
-        let names_a_new_one = !self.only_reads()
-            && (makes_a_key_where_it_is || names_a_new_key(&self.name) || self.body.iter().any(names_a_new_key));
+        // A name can say it only reads, and what it binds to randomness says otherwise.
+        let names_a_new_one =
+            !self.only_reads() && (names_a_new_key(&self.name) || self.body_past_labels.iter().any(names_a_new_key));
         let makes_a_new_key = names_a_new_one || draws_at_random_as(&self.tokens, &names_a_key_or_secret);
-        let names_at_boot = !self.only_reads() && (names_one(&self.name) || self.body.iter().any(names_one));
-        if at_boot && (makes_a_new_key || names_at_boot) {
+        let names_at_boot = !self.only_reads()
+            && (names_a_credential(&self.name)
+                || names_a_new_key(&self.name)
+                || self.body.iter().any(names_a_credential)
+                || self.body_past_labels.iter().any(names_a_new_key));
+        // What the compiler can't name, a crate's function that prints as bare `fill`, the source still does.
+        if at_boot && (makes_a_new_key || names_at_boot || draws_randomness(&self.tokens)) {
             return Some("makes a credential or key at boot");
         }
         // Recording the platform issuer names one, and makes no credential and no key (S-CLUSTER-02).
@@ -1655,46 +1978,17 @@ impl Function {
     }
 }
 
-/// The type parameters a `<` at this token opens: `T` and `U` of `<'a, T: Into<A>, U, const N: usize>`.
-fn type_parameters(tokens: &[String], open: usize) -> Vec<String> {
-    let mut found = Vec::new();
-    if tokens.get(open).is_none_or(|token| token != "<") {
-        return found;
-    }
-    let mut depth = 0;
-    for (i, token) in tokens.iter().enumerate().skip(open) {
-        match token.as_str() {
-            "<" | "(" | "[" => depth += 1,
-            ">" if tokens[i - 1] == "-" => {}
-            ">" | ")" | "]" => {
-                depth -= 1;
-                if depth == 0 {
-                    break;
-                }
-            }
-            name if depth == 1
-                && matches!(tokens[i - 1].as_str(), "<" | ",")
-                && name.starts_with(char::is_uppercase) =>
-            {
-                found.push(name.to_string());
-            }
-            _ => {}
-        }
-    }
-    found
-}
-
-fn functions(tokens: &[String], place: &str) -> Vec<Function> {
+fn functions(tokens: &[String], place: &str, file: &str) -> Vec<Function> {
     let mut found = Vec::new();
     let mut depth = 0;
-    // What opened at each depth: its words, and the type parameters it declares.
-    let mut around: Vec<(i32, Vec<String>, Vec<String>)> = Vec::new();
-    let mut head: Option<(Vec<String>, Vec<String>)> = None;
+    // What opened at each depth: its words, and the keyword that opened it.
+    let mut around: Vec<(i32, Vec<String>, &str)> = Vec::new();
+    let mut head: Option<(Vec<String>, &str)> = None;
     for (i, token) in tokens.iter().enumerate() {
         match token.as_str() {
             "{" => {
                 depth += 1;
-                around.extend(head.take().map(|(words, declared)| (depth, words, declared)));
+                around.extend(head.take().map(|(words, keyword)| (depth, words, keyword)));
             }
             "}" => {
                 depth -= 1;
@@ -1702,28 +1996,31 @@ fn functions(tokens: &[String], place: &str) -> Vec<Function> {
             }
             ";" => head = None,
             "impl" | "mod" | "trait" => {
-                let declared = type_parameters(tokens, i + if token == "trait" { 2 } else { 1 });
-                let (words, mut in_scope) = head.take().unwrap_or_default();
-                in_scope.extend(declared);
-                head = Some((words, in_scope));
+                let words = head.take().map(|(words, _)| words).unwrap_or_default();
+                head = Some((words, token.as_str()));
             }
             "fn" => {
                 if let Some(name) = tokens.get(i + 1).filter(|name| is_name(name)) {
                     let within = around.iter().flat_map(|(_, words, _)| words).cloned();
                     let this_type = around.last().map(|(_, words, _)| words.join("_"));
                     let body_tokens = body_of(tokens, i + 2);
-                    let mut parameters = type_parameters(tokens, i + 2);
-                    parameters.extend(around.iter().flat_map(|(_, _, declared)| declared).cloned());
-                    let (body, calls) = body_names(body_tokens, &parameters);
                     let (returns, answers) = returned_names(tokens, i + 2, this_type.as_ref());
+                    let (body, body_past_labels) = body_names(body_tokens);
+                    let holder = around.iter().rev().find_map(|(_, words, keyword)| match *keyword {
+                        "impl" => Some(Holder::Impl(words.clone())),
+                        "trait" => Some(Holder::Trait(words.clone())),
+                        _ => None,
+                    });
                     found.push(Function {
                         name: name.clone(),
                         returns,
                         answers,
                         within: words(place).into_iter().chain(within).collect(),
                         body,
+                        body_past_labels,
                         tokens: body_tokens.to_vec(),
-                        calls,
+                        file: file.to_string(),
+                        holder: holder.unwrap_or(Holder::Free),
                     });
                 }
             }
@@ -1815,124 +2112,40 @@ fn body_of(tokens: &[String], start: usize) -> &[String] {
     &[]
 }
 
-/// Where the `<` at this token closes, a `->` inside it being no close.
-fn angle_closes(body: &[String], open: usize) -> Option<usize> {
-    let mut depth = 0;
-    for (i, token) in body.iter().enumerate().skip(open) {
-        match token.as_str() {
-            "<" => depth += 1,
-            ">" if body[i - 1] != "-" => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Where the `<` that the `>` at this token closes opened.
-fn angle_opens(body: &[String], close: usize) -> Option<usize> {
-    let mut depth = 0;
-    for i in (0..=close).rev() {
-        match body[i].as_str() {
-            ">" if i == 0 || body[i - 1] != "-" => depth += 1,
-            "<" => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Is the name at this token called: `prepare(txn)`, or `prepare::<Platform>(txn)` past its turbofish?
-/// `Vec::<u8>::new` calls `new`, and `Vec` is only what it is called on.
-fn is_called(body: &[String], at: usize) -> bool {
-    let next = |ahead: usize| body.get(at + ahead).map(String::as_str);
-    match (next(1), next(2)) {
-        (Some("("), _) => true,
-        (Some("::"), Some("<")) => {
-            angle_closes(body, at + 2).is_some_and(|close| body.get(close + 1).is_some_and(|then| then == "("))
-        }
-        _ => false,
-    }
-}
-
-/// The name the path before this `::` stands on, whichever way it is written: `M` of `M::Made::new`, of
-/// `M::<u8>::new` and of `<M as Makes>::new`, where `crate` is what `crate::access::Made::new` stands on.
-fn stands_on(body: &[String], colons: usize) -> Option<&str> {
-    let mut colons = colons;
-    loop {
-        let last = colons.checked_sub(1)?;
-        let first = if body[last] == ">" {
-            let open = angle_opens(body, last)?;
-            if open == 0 || body[open - 1] != "::" {
-                return body.get(open + 1).map(String::as_str);
-            }
-            colons = open - 1;
-            continue;
-        } else if is_name(&body[last]) {
-            last
-        } else {
-            return None;
-        };
-        match first.checked_sub(1) {
-            Some(before) if body[before] == "::" => colons = before,
-            _ => return Some(body[first].as_str()),
-        }
-    }
-}
-
-/// Each name in a function's body, and each it calls: `prepare()`, `prepare::<Platform>()`, `self.prepare()`
-/// and `crate::access::prepare()`, on a type, `MoveMachine::new()`, `<MoveMachine as Makes>::new()`, or on a
-/// value, `id.process()`, which may be any type's. A call on one of the type parameters in scope is every
-/// function of that name, since any type can stand there: `M::machine()`, `<M as MakesMachine>::machine()`.
-fn body_names(body: &[String], type_parameters: &[String]) -> (Vec<String>, Vec<Call>) {
+/// Each name in a function's body, and each pair that says something across two names: `PlatformKey::generate` and
+/// `key = random_bytes(32)`. Then those of them that can make something, past what only labels a choice: a variant
+/// that is neither called nor built, `PlatformAction::RotateKeys`, and a string on either side of a match's arrow,
+/// `Self::RotateKeys => "rotate_keys"`. Those name what a key's rotation is called and make no key, where
+/// `self.rotate_keys()`, `let new_key = ..` and `put("new_key", ..)` can. What a label says of a credential still
+/// counts (`names_a_credential`), since nothing at boot has a reason to name one.
+fn body_names(body: &[String]) -> (Vec<String>, Vec<String>) {
     let mut found = Vec::new();
-    let mut calls = Vec::new();
-    let before = |i: usize, back: usize| i.checked_sub(back).map_or("", |at| body[at].as_str());
+    let mut past_labels = Vec::new();
     for (i, name) in body.iter().enumerate().filter(|(_, token)| is_name(token)) {
-        found.push(name.to_string());
-        // `PlatformKey::generate` and `key = random_bytes(32)` say it across two names.
+        let at = |j: usize| body.get(j).map_or("", String::as_str);
+        let is_variant = name.starts_with(char::is_uppercase)
+            && i.checked_sub(1).is_some_and(|before| at(before) == "::")
+            && !matches!(at(i + 1), "(" | "{" | "::");
+        let is_arm = is_literal(name)
+            && (at(i + 1) == "=" && at(i + 2) == ">"
+                || i.checked_sub(2)
+                    .is_some_and(|before| at(before) == "=" && at(before + 1) == ">"));
         let then = body.get(i + 2).filter(|then| is_name(then));
-        if let (Some("::" | "." | "="), Some(then)) = (body.get(i + 1).map(String::as_str), then) {
-            found.push(format!("{name}_{then}"));
-        }
-        if is_called(body, i) {
-            let on = before(i, 2);
-            let call = |on_type, on_value| Call {
-                name: name.to_string(),
-                on_type,
-                on_value,
-            };
-            let is_any_type = |root: &str| root == "Self" || type_parameters.iter().any(|parameter| parameter == root);
-            match before(i, 1) {
-                "." if on != "self" => calls.push(call(None, true)),
-                "::" if stands_on(body, i - 1).is_some_and(is_any_type) => calls.push(call(None, false)),
-                "::" if on == ">" => {
-                    // `Vec::<u8>::new` is on `Vec`, and `<MoveMachine as Makes>::new` on `MoveMachine`, or a
-                    // trait's, which counts as a value's does.
-                    let open = angle_opens(body, i - 2).unwrap_or(0);
-                    let of_type = if before(open, 1) == "::" {
-                        before(open, 2)
-                    } else {
-                        body.get(open + 1).map_or("", String::as_str)
-                    };
-                    if of_type.starts_with(char::is_uppercase) {
-                        calls.push(call(Some(of_type.to_string()), false));
-                    }
-                    calls.push(call(None, true));
-                }
-                "::" if on.starts_with(char::is_uppercase) => calls.push(call(Some(on.to_string()), false)),
-                _ => calls.push(call(None, false)),
+        let pair = match (at(i + 1), then) {
+            ("::" | "." | "=", Some(then)) => Some(format!("{name}_{then}")),
+            _ => None,
+        };
+        // The pair `PlatformAction::RotateKeys` is the same label as its second half.
+        let leads_a_variant = at(i + 1) == "::"
+            && then.is_some_and(|then| then.starts_with(char::is_uppercase) && !matches!(at(i + 3), "(" | "{" | "::"));
+        found.push(name.to_string());
+        found.extend(pair.clone());
+        if !is_variant && !is_arm {
+            past_labels.push(name.to_string());
+            if !leads_a_variant {
+                past_labels.extend(pair);
             }
         }
     }
-    (found, calls)
+    (found, past_labels)
 }

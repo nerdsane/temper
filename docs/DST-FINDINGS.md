@@ -253,6 +253,21 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-api/src/lib.rs` and `crates/temper-kernel/src/commit.rs`.
 - **Fixed:** a real caller's path, in the commit that adds this line. Its route tells the actor the set its path names, and the machine refuses a set other than its action's record as `undeclared_action`, with or without `Api::hold`. `a_path_names_its_actions_record` holds it, and its seeds 0 to 3 failed at 03e121a8 with `Elsewhere('one')/App.make_tag` committing a second tag. A raw move that names a record of no actor here is open: it comes by no route, and this changes nothing there.
 
+## 48. A read's option with no IR to read it by was answered as an outage
+
+- **Scenario:** `read_route_answers_what_the_door_minted` seed 2.
+- **Found at:** 1e04dd3b, on the way to main.
+- **Wrong:** `temper-api` answered `$select` on a route holding no app's IR with `503 description_not_held`, which says to ask again, and asking again never changes it.
+- **Where:** our code.
+- **Fixed:** 2271a414, a typed refusal.
+
+## 49. A refused move that named its action lost what it refused by
+
+- **Scenario:** `a_route_says_what_a_refusal_says` seed 0.
+- **Found at:** the merge of main into d9427f80, which is on main.
+- **Wrong:** `temper-api` answered an undeclared action with its name and without `refused_by`, `would_pass`, `how_to_ask` and `words`, since naming it went round what S-POLICY-06 hands a refused caller.
+- **Where:** our code.
+- **Fixed:** the push that brings this line: naming an action and a pinned refusal both go through `telling`, and what the policy refused is what its caller hears.
 ## 47. A start's read could answer from what its connection had cached, over a row gone bad on the disk
 
 - **Scenario:** `a_bad_row_fails_its_own_start` seed 3.
@@ -277,7 +292,31 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** 1365ff13, on this unit's checkout until it lands.
 
-## 50. A create-app's first answer and its repeat differed
+## 54. A stale ready hid a failed control actor
+
+- **Scenario:** `a_failed_control_actor_fails_its_app` seed 0.
+- **Found at:** cd57ccf9, by an audit's probe, on every seed it ran. On record at fad711fa.
+- **Wrong:** `app_status_of` said ready if any node said ready, and `status_of` kept `(Ready, NotHeld)` and a same-epoch `Serving` with no order between nodes. So a holder that stalled past its lease still said ready after the next start, on another node, had failed: `[(2, Failed { why: CorruptRecord }), (3, Starting), (1, Ready { read: Absent })]`, and the app stood as ready. S-TENANT-05 says a failure of an app's control actor fails that app.
+- **Where:** our code, `crates/temper-kernel/src/start.rs`.
+- **Fixed:** this push. `app_status_of` goes by the latest start that has ended, by its epoch, and one still going takes nothing back. The scenario itself is left out of this push: its last step is a `Load`, which no correct machine can turn into a start when another node's record or a stale holder stands in the way, and its writer has that.
+
+## 51. A read of a control actor with no files claimed it
+
+- **Scenario:** `a_read_of_no_control_actor_claims_nothing` seed 0.
+- **Found at:** cd57ccf9, by an audit's probe, on every seed it ran. On record at fad711fa.
+- **Wrong:** `ServedMachine::told_on_nothing` sent anything that read as a `ControlRequest` to the actor, so a read of the pointer through the door left owner epoch 1 and a first snapshot, against S-CLUSTER-02's default. It went by the bytes alone, so the same bytes claimed an ordinary actor with no files too.
+- **Where:** our code, `crates/temper-kernel/src/served.rs`.
+- **Fixed:** this push. A machine is told the scope it runs in before a door asks it, as `runs_in` always was, so its app's control actor answers on no rows what leaves nothing, and those bytes are nothing to any other actor.
+
+## 52. A real node's configuration refused requests as it came back
+
+- **Scenario:** `a_request_before_ready_waits_for_its_answer` seed 0, on `Options::as_a_node_runs`.
+- **Found at:** cd57ccf9, by an audit's probe of a read on 8 seeds with the seam off, which failed on 2. On record at fad711fa, with a read and a move for each of three orders, on all 4 seeds run.
+- **Wrong:** `Node::start` leaves the seam off, so `booting` is false, and a node with no lease yet refuses with `Fenced`. A request sent as the nodes come back, with nothing gone wrong, ends `NeverRan(Refused(Fenced))`, against S-CLUSTER-03's "wait". Nothing saw it because the scenarios run with the seam on, and because `ready_means_recovered` accepts a failure for its early read.
+- **Where:** our code: what `vendor/temperd/crates/runtime/src/node.rs` starts a node on.
+- **Fixed:** this push. `Config::waits_for_its_lease`, on in `Config::of_a_node`, holds what comes in until the node has its lease, as the seam does. It leaves the seam off on a real node, whose runtime answers no `PointerWanted`, and it is one line to take back if the lead turns the seam on there.
+
+## 55. A create-app's first answer and its repeat differed
 
 - **Scenario:** `one_request_delivered_twice_is_one_move` seeds 0, 1 and 2, with `marks_say_who_makes_an_app` and the rest of `scenarios/read/first-path` answering 503 on the same seeds.
 - **Found at:** 266147ac on the branch `work/grants-and-owners-red`, a commit that did not reach main. The seeds may have moved since.
@@ -427,6 +466,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** the memo of images read, added to make a sweep cheaper, outlived its run. A second run of a seed in one process, or a replay of it, wrote other bytes to its disks. Its trace and its notices were the same, so nothing that compares those saw it. The likely reason is that a read through a database draws on SQLite's one random generator, so a run that found an image already read drew less and wrote other salts. A new run forgetting the memo is the only change that made all eight pass. A run in a fresh process was never touched: at a9623912 with no fix, seeds 0, 7 and 41 of the first storm, three fresh processes each, gave the same disks every time.
 - **Where:** the simulator, in the harness.
 - **Fixed:** 50f08cb0.
+
+## 53. The seed's faults could not reach a door's listing
+
+- **Scenario:** `a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there` seed 0.
+- **Found at:** cd57ccf9, by an audit reading `Sim::call`. On record at fad711fa.
+- **Wrong:** `Sim::call` read `stored_keys` with no step, and failed only on a script's `fail_listings`, so a partition or a lost reply never touched a listing. A node cut off from the bucket told a read of an actor with no files it was absent, which a real listing could not have said. So the door's "never absent" had been checked only when a script asked.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
+- **Fixed:** this push. A listing behind a cut sits where it is, as any request of the bucket does, and the seed's schedule goes on until it can end. On a node that dies with one out, it asks again when the node is back.
 
 ## 50. The simulated bucket serves about 30 requests a simulated second, however many wait
 
