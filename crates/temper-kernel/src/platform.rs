@@ -861,15 +861,12 @@ fn a_mark(value: Option<&Value>) -> Result<Value, PlatformRefusal> {
     }
 }
 
-/// Whether this value is a list of the agent types apps read: each a name, which is all a binding's list can hold
-/// (S-AUTH-08).
-pub fn is_a_kind_list(value: &Value) -> bool {
-    let is_a_name = |kind: &Value| matches!(kind, Value::Text(text) if Name::parse(text).is_ok());
-    matches!(value, Value::List(kinds) if kinds.iter().all(is_a_name))
-}
-
+/// A list of the agent types apps read: each a name, which is all a binding's list can hold (S-AUTH-08).
 fn agent_types(value: &Value) -> Result<(), PlatformRefusal> {
-    if is_a_kind_list(value) {
+    let is_a_name = |kind: &Value| matches!(kind, Value::Text(text) if Name::parse(text).is_ok());
+    if let Value::List(kinds) = value
+        && kinds.iter().all(is_a_name)
+    {
         Ok(())
     } else {
         Err(bad_input("this input must be a list of agent types"))

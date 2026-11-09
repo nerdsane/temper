@@ -35,11 +35,9 @@ use alloc::vec::Vec;
 use crate::errors::{InputError, LimitReached};
 use crate::hash::hex_of;
 use crate::kinds::App;
-use crate::kinds::action::Action;
 use crate::kinds::principal::{CallerKind, Principal};
 use crate::kinds::record::Field;
 use crate::limits::{Bytes, DepthLeft, RECURSION};
-use crate::schema::InputKey;
 use crate::sorted::{SortedMap, SortedSet};
 use crate::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 
@@ -304,27 +302,6 @@ pub fn as_its_type(value: Value, expected: &Type) -> Value {
     let read = to_json(&value, DepthLeft::of(RECURSION))
         .ok()
         .and_then(|form| from_json(&form, expected, DepthLeft::of(RECURSION)).ok());
-    read.unwrap_or(value)
-}
-
-/// The field of its action's record that this key sets and that keeps a text form, if it names one of that type.
-pub fn field_keeping_text<'a>(app: &'a App, action: &Action, key: &InputKey) -> Option<&'a Field> {
-    app.record(&action.record)?
-        .fields
-        .iter()
-        .find(|field| field.name == key.name && field.ty == key.ty)
-        .filter(|field| app.keeps_text_form(&action.record, &field.name))
-}
-
-/// What a request's value of this key is once its action reads it (S-IR-06): [`as_its_type`], or if it sets a field that
-/// keeps a text form, by that field's rule, so a form a read gives can be sent back as it is.
-pub fn key_as_its_type(app: &App, action: &Action, key: &InputKey, value: Value) -> Value {
-    let Some(field) = field_keeping_text(app, action, key) else {
-        return as_its_type(value, &key.ty);
-    };
-    let read = to_json(&value, DepthLeft::of(RECURSION))
-        .ok()
-        .and_then(|form| field_from_json(app, &action.record, field, &form).ok());
     read.unwrap_or(value)
 }
 
