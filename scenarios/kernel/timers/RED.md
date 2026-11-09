@@ -127,3 +127,7 @@ These two passed before their last red lines reached the first parent, so each t
 
 scenario=a_give_up_is_one_commit_of_its_arming seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on doomed should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
 scenario=an_early_delivery_keeps_the_timers_retries seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on early should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+
+`a_409_on_a_timers_entry_loses_no_timer` ran at the commit below, where a 409 on a timer's entry read as a conflict, which says an earlier send reached the bucket, so the armed timer's reply went out with no entry stored:
+
+scenario=a_409_on_a_timers_entry_loses_no_timer seed=0 commit=070b38d26714a8ad1cb83f17091055331f05b71e assertion=transition 84: t00000000000000000000000000000001-a00000000000000000000000000000001-c1 has a restorable timer at 30000 and no stored entry covers it
