@@ -464,6 +464,9 @@ pub fn kernel_openapi() -> Json {
         for option in route.options {
             parameters.push(parameter(option, "query", false, string_schema()));
         }
+        for header in route.headers {
+            parameters.push(parameter(header, "header", false, integer_schema()));
+        }
         let body = match route.body {
             RouteBody::Nothing => None,
             RouteBody::Json => Some(object(vec![("type", text("object"))])),
