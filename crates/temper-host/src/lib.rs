@@ -16,6 +16,7 @@ use temperd_execution::actor::NodeBoard;
 use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
+use temper_kernel::grants::HeldGrants;
 use temper_kernel::overdue::{OverduePace, StatedOverdue};
 use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle};
 use temper_kernel::served::{FindsTables, HeldBundle, NodeBundles, table_of_stored};
@@ -69,16 +70,27 @@ impl core::fmt::Debug for BundleStore {
     }
 }
 
+/// How a node's program follows the grants of an app it finds as it runs (S-POLICY-04): where this life keeps what it has
+/// adopted of them, which it fills by asking that app's control actor, as it does for an app it was started with.
+pub trait FollowsGrants: core::fmt::Debug + Send + Sync {
+    fn of_app(&self, app: &ScopeHandle<AppScope>) -> Option<Box<dyn HeldGrants>>;
+}
+
 /// What a node's program starts its actors' code with: the bundles it holds, and where it finds others.
 #[derive(Debug, Default)]
 pub struct Given {
     bundles: NodeBundles,
     store: Option<BundleStore>,
+    grants: Option<Box<dyn FollowsGrants>>,
 }
 
 impl From<NodeBundles> for Given {
     fn from(bundles: NodeBundles) -> Self {
-        Self { bundles, store: None }
+        Self {
+            bundles,
+            store: None,
+            grants: None,
+        }
     }
 }
 
@@ -92,6 +104,13 @@ impl Given {
     #[must_use]
     pub fn finding_others_in(mut self, store: BundleStore) -> Self {
         self.store = Some(store);
+        self
+    }
+
+    /// From here on what a machine of an app found in that store decides under is what this follows of its grants.
+    #[must_use]
+    pub fn following_grants_by(mut self, grants: Box<dyn FollowsGrants>) -> Self {
+        self.grants = Some(grants);
         self
     }
 }
@@ -119,6 +138,10 @@ impl FindsTables for Given {
     fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
         let held = self.bundles.table_held(app, bundle);
         held.or_else(|| table_in(self.store.as_ref(), app, bundle))
+    }
+
+    fn grants_of(&self, app: &ScopeHandle<AppScope>) -> Option<Box<dyn HeldGrants>> {
+        self.grants.as_ref()?.of_app(app)
     }
 }
 
