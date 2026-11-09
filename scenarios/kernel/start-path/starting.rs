@@ -9,7 +9,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::Sentence;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, Require, Sources, Target};
 use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
+use temper_ir::kinds::policy::{ActionRef, Decision, Policy, ReadFields, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
@@ -142,7 +142,27 @@ pub fn app() -> App {
         policy: Policy {
             groups: vec![],
             roles: vec![],
-            statements: vec![everyone(CallerKind::AgentForPerson)],
+            statements: vec![
+                everyone(CallerKind::AgentForPerson),
+                Statement {
+                    decision: Decision::Permit,
+                    who: Who::Caller(CallerKind::AgentForPerson),
+                    what: What::Reads {
+                        record: RecordRef(name("Order")),
+                        fields: ReadFields::All,
+                    },
+                    condition: None,
+                },
+                Statement {
+                    decision: Decision::Permit,
+                    who: Who::Caller(CallerKind::Platform),
+                    what: What::Reads {
+                        record: RecordRef(name("Order")),
+                        fields: ReadFields::All,
+                    },
+                    condition: None,
+                },
+            ],
         },
         actions,
         rules: vec![],

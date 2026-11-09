@@ -163,6 +163,17 @@ scenario=boot_with_a_corrupt_record_and_a_malformed_bundle seed=0 commit=4db1527
 scenario=boot_with_a_corrupt_record_and_a_malformed_bundle seed=1 commit=4db1527c882210a5e9b5c4c468e2702719c787bc assertion=transition 7325: t00000000000000000000000000000003-a0000000000000000000000000000000b-beside answered beside the failures and no node reports it ready: [(1, Starting), (2, Starting), (3, Starting)]
 scenario=boot_with_a_corrupt_record_and_a_malformed_bundle seed=2 commit=4db1527c882210a5e9b5c4c468e2702719c787bc assertion=transition 6554: t00000000000000000000000000000003-a0000000000000000000000000000000b-beside answered beside the failures and no node reports it ready: [(1, Starting), (2, Starting), (3, Starting)]
 
+## Under the door
+
+`starting.rs`'s app permitted moves and no read, so a real default deny refused every caller's read. It now permits an agent, the kind `the_agent()` reads as, to read an order, and nothing asserts less. These ran at the commit below, where no machine has a door and a machine with none moves nothing, each failing on its own script, on seed 1, through `ws-run`.
+
+scenario=a_read_of_nothing_claims_nothing seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 52: a first move was told Some(Failed { code: PolicyEngine, reflects: Reflects { actor: "real", position: None } })
+scenario=ready_means_recovered seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 76: Hold on r1 from node 1 was told Some(Failed { code: PolicyEngine, reflects: Reflects { actor: "r1", position: None } })
+scenario=boot_with_a_corrupt_record_and_a_malformed_bundle seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 76: Open on t00000000000000000000000000000003-a0000000000000000000000000000000b-corrupt from node 1 was told Some(Failed { code: PolicyEngine, reflects: Reflects { actor: "t00000000000000000000000000000003-a0000000000000000000000000000000b-corrupt", position: None } })
+scenario=a_full_store_reports_failed_and_delays_no_one seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 88: Open on beside-it from node 2 was told Some(Failed { code: PolicyEngine, reflects: Reflects { actor: "beside-it", position: None } })
+
+`first_start_records_the_platform_issuer_once`, `no_later_start_adds_a_move` and `a_configured_value_that_differs_is_reported_not_applied` ask only the platform's log, so they passed on seeds 1 to 3 at that commit, with no door to miss. Their own files did not change, so their reds above still count.
+
 These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
 
 scenario=a_configured_value_that_differs_is_reported_not_applied seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: recording the issuer was told Refused { reason: NoSuch, read: [] }

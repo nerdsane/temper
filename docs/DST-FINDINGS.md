@@ -147,6 +147,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the pinned runtime, `Execution`'s commit failure and `Timers`' reconcile. A due timer's run whose commit fails with "database or disk is full" rolls back and runs again with no wait, and so does the library run that moves its wake entry, each with its own PUT and DELETE of that entry in the bucket. On a real node that is a loop of bucket writes until the disk has room, and in a run a drive with no time passing never ends ("a drive was still going after 20000 steps").
 - **Fixed:** open in the runtime. The simulator's tick now holds a bounded number of steps while a disk is full, so time does pass and the disk's term ends (finding 26).
 
+## 44. A node's door answered every first move with an engine error
+
+- **Scenario:** `a_read_of_nothing_claims_nothing` seed 1, seed 2.
+- **Found at:** 0c633f6c, on a checkout not on main, with the door on every machine.
+- **Wrong:** a machine with no door refuses every move, as it must, and `at_the_door` makes one to decide a request on an actor with no files. So a first move the step let through came back `PolicyEngine` from the door, and no first move through a node's door could make an actor.
+- **Where:** our code.
+- **Fixed:** b17fdc54, on this unit's checkout until it lands: what the step lets through goes to the actor, whose machine a host has handed its door.
+
 ## 28. A real person read as no person in a policy statement
 
 - **Scenario:** `acting_for_is_the_person_behind_the_move` seeds 1, 2 and 3, each on its own assertion. An audit of the policy engine found the same bug by a scratch scenario.
@@ -253,7 +261,23 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the pinned runtime (`vendor/temperd/crates/execution/src/actor.rs`, `crates/storage/src/db.rs`).
 - **Fixed:** in this push. An activation's hook lets go of what its connection has cached before its first read, so it reads the disk.
 
-## 48. A stale ready hid a failed control actor
+## 48. A bundle's repeated statements spent none of its budget
+
+- **Scenario:** `a_request_is_weighed_before_it_is_read` seed 1.
+- **Found at:** 7740bb82, on a checkout not on main, with statements named by what they say.
+- **Wrong:** two statements that say the same thing are one (S-POLICY-01's default), and the door dropped a repeat before it weighed it. So a bundle past the ceiling only by its repeats decided a move that must end as an engine error (S-AUTH-11).
+- **Where:** our code.
+- **Fixed:** 1365ff13, on this unit's checkout until it lands: Cedar holds one, and each still weighs what it would.
+
+## 49. The machine a node hosts handed nobody its door
+
+- **Scenario:** `no_statement_permits_no_move` seed 1, and every scenario that moves a record through `MachineFrom`.
+- **Found at:** 7740bb82, on a checkout not on main, once main's `PlatformMachine` wrapped the `MoveMachine` a host hands its door to.
+- **Wrong:** `PlatformMachine` took the trait's empty `answers_through`, so the door stopped there, and every move on a node was refused with an engine error. It refused, so nothing moved that shouldn't have, and nothing moved that should.
+- **Where:** our code.
+- **Fixed:** 1365ff13, on this unit's checkout until it lands.
+
+## 50. A stale ready hid a failed control actor
 
 - **Scenario:** `a_failed_control_actor_fails_its_app` seed 0.
 - **Found at:** cd57ccf9, by an audit's probe, on every seed it ran. On record at fad711fa.
@@ -261,7 +285,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-kernel/src/start.rs`.
 - **Fixed:** open, until the push that makes this scenario pass.
 
-## 49. A read of a control actor with no files claimed it
+## 51. A read of a control actor with no files claimed it
 
 - **Scenario:** `a_read_of_no_control_actor_claims_nothing` seed 0.
 - **Found at:** cd57ccf9, by an audit's probe, on every seed it ran. On record at fad711fa.
@@ -269,7 +293,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-kernel/src/served.rs`.
 - **Fixed:** open, until the push that makes this scenario pass.
 
-## 50. A real node's configuration refused requests as it came back
+## 52. A real node's configuration refused requests as it came back
 
 - **Scenario:** `a_request_before_ready_waits_for_its_answer` seed 0, on `Options::as_a_node_runs`.
 - **Found at:** cd57ccf9, by an audit's probe of a read on 8 seeds with the seam off, which failed on 2. On record at fad711fa, with a read and a move for each of three orders, on all 4 seeds run.

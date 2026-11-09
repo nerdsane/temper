@@ -337,11 +337,12 @@ module parcels {
     {
       decide: Permit,
       who: CallerPerson,
-      what: MovesOf({ record: "Parcel", moves: ["book", "reweigh", "revise", "print_label", "load", "deliver", "give_back", "archive"] }),
+      what: MovesOf({ record: "Parcel", moves: ["book", "reweigh", "revise", "print_label", "load", "attempt_missed", "deliver", "give_back", "archive"] }),
       when: Always,
     },
     { decide: Permit, who: CallerAgent, what: MovesOf({ record: "Parcel", moves: ["book", "deliver"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Label", moves: ["scan"] }), when: Always },
+    { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Label", fields: AllFields }), when: Always },
   ]
   // temper:generated begin
   var now: Time
