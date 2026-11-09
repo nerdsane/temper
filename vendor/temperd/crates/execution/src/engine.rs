@@ -6,7 +6,7 @@
 //! as an [`Output`]. `step` is a pure function of the engine's state and its input, so a
 //! recorded list of inputs replays to the same outputs.
 use crate::{
-    Config, LibraryRun, Message, MessageId, Outcome, Outgoing, RefuseReason, RunResult,
+    Config, FirePace, LibraryRun, Message, MessageId, Outcome, Outgoing, RefuseReason, RunResult,
     TimerChange, TimerReport,
     core::{Effect, Event, Execution},
 };
@@ -174,6 +174,8 @@ pub enum Done {
         change: TimerChange,
         /// What the instance says of how its start went.
         said: Vec<u8>,
+        /// How its overdue timers are kept to a pace.
+        pace: Option<FirePace>,
     },
     BuildFailed {
         work: u64,
@@ -975,10 +977,15 @@ impl Engine {
                 activation,
                 change,
                 said,
+                pace,
             } => {
                 self.out.push(Output::StartEnded {
                     activation: activation.clone(),
                     ended: Ok(said),
+                });
+                self.tell_core(Event::Paced {
+                    activation: activation.clone(),
+                    pace,
                 });
                 self.tell_core(Event::Built {
                     work,

@@ -1045,18 +1045,20 @@ impl<A: Actor> Executor<A> {
             let (result, instance) = match hook.await {
                 Ok((Ok(Ok(instance)), Ok(change))) => {
                     let said = instance.said_at_start();
-                    (Ok((change, said)), Some((actor, instance)))
+                    let pace = instance.fire_pace();
+                    (Ok((change, said, pace)), Some((actor, instance)))
                 }
                 Ok((_, Err(error)) | (Ok(Err(error)), _)) => (Err(error), None),
                 Ok((Err(Panicked(error)), _)) => (Err(run::hook_panicked(&error)), None),
                 Err(_) => (Err("the activation hook was cancelled".to_owned()), None),
             };
             let done = match result {
-                Ok((change, said)) => Done::Built {
+                Ok((change, said, pace)) => Done::Built {
                     work,
                     activation,
                     change,
                     said,
+                    pace,
                 },
                 Err(error) => Done::BuildFailed {
                     work,

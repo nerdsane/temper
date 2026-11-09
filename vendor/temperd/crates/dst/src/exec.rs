@@ -2264,6 +2264,7 @@ fn finish_hook<A: Actor>(
             match run::read_change(&task.slot) {
                 Ok(change) => {
                     let said = instance.said_at_start();
+                    let pace = instance.fire_pace();
                     exec.parked.insert(work, (task.actor.clone(), instance));
                     exec.report(
                         work,
@@ -2272,6 +2273,7 @@ fn finish_hook<A: Actor>(
                             activation,
                             change,
                             said,
+                            pace,
                         },
                     );
                 }
