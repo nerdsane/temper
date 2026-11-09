@@ -15,6 +15,7 @@ use temper_check::gate::bundle_hash;
 use temper_check::vacuity::{FAULTS_NOT_RUN, SeedAnswer, actions_never_enabled, rules_nothing_affects};
 use temper_io::run_with_input;
 use temper_ir::kinds::App;
+use temper_ir::seed_answer::SeedInput;
 use temper_ir::kinds::action::FollowOn;
 
 use crate::explore_app::AppOnTheStep;
@@ -83,10 +84,11 @@ pub fn vacuity_of(app: &App) -> Result<Vec<String>, String> {
 pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools) -> Result<Vec<String>, String> {
     let calls_out = |follow_on: &FollowOn| matches!(follow_on, FollowOn::OutsideCall { .. });
     let any_call = app.actions.iter().any(|action| action.follow_ons.iter().any(calls_out));
-    let Ok(text) = core::str::from_utf8(bundle) else {
-        return Err("the bundle is not text, so no seed could run it".to_string());
+    let hash = bundle_hash(bundle);
+    let Some(input) = SeedInput::of(&hash, app) else {
+        return Err("the app has no canonical bytes, so no seed could run it".to_string());
     };
-    let finished = run_with_input(&tools.seeds, &[], text)
+    let finished = run_with_input(&tools.seeds, &[], &input)
         .map_err(|failure| format!("the seed program could not run: {} ({})", failure.doing, failure.kind))?;
     if !matches!(finished.code, Some(0 | 1)) {
         let said = finished
@@ -101,7 +103,7 @@ pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools) -> Result<Vec<Strin
         ));
     }
     let answer = SeedAnswer::read(&finished.output).map_err(|why| format!("the seed program gave no answer: {why}"))?;
-    if let Some(why) = answer.refusal(&bundle_hash(bundle), any_call) {
+    if let Some(why) = answer.refusal(&hash, any_call) {
         return Err(why);
     }
     if finished.code != Some(0) {

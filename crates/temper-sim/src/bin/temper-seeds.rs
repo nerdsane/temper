@@ -2,13 +2,15 @@
 //! its solvers, so the simulator is linked into no kernel binary and a crash in it is a refusal, not admission's.
 //!
 //! ```text
-//! temper-seeds < spec.qnt                 every seed of the fixed set, as admission runs it
-//! temper-seeds --seed <n> < spec.qnt      that one seed again, as anyone can replay a failing run
+//! temper-seeds < input                    every seed of the fixed set, as admission runs it
+//! temper-seeds --seed <n> < input         that one seed again, as anyone can replay a failing run
 //! temper-seeds --built-from               what it was built from (C-13)
 //! ```
 //!
-//! It reads the bundle from its input, through the one loader, and nothing else of the machine. It prints the answer
-//! `temper_check::vacuity::SeedAnswer` reads, one line each, and exits 0 when every seed passed, 1 when one failed, and
+//! Its input is what admission hands it (`temper_ir::seed_answer::SeedInput`): the bundle's hash, and the app the one
+//! loader made of it as the IR's canonical bytes, so it links no loader and reads nothing else of the machine.
+//! `checks/vacuity-and-seeds/seed_input.rs` writes that input from a bundle, for anyone replaying a run. It prints the answer
+//! `temper_ir::seed_answer::SeedAnswer` reads, one line each, and exits 0 when every seed passed, 1 when one failed, and
 //! 2 when it could not run. The checks each run holds are the quint-apps scenarios', compiled here from their own files,
 //! so there is one copy of them.
 #![forbid(unsafe_code)]
@@ -20,10 +22,9 @@ mod table_workload;
 #[path = "../../../../scenarios/kernel/quint-apps/watching.rs"]
 mod watching;
 
-use temper_check::gate::{bundle_hash, load_bytes};
-use temper_check::vacuity::{SEED_SET, SeedAnswer};
 use temper_io::{ExitCode, arguments, read_text, say};
 use temper_ir::built_from;
+use temper_ir::seed_answer::{SEED_SET, SeedAnswer, SeedInput};
 use temper_ir::kinds::action::FollowOn;
 use temper_sim::admission_seeds::{CLIENTS, every_move_permitted, held, landed_over, outside_of, run_seed};
 use temper_sim::clients::Clients;
@@ -46,16 +47,15 @@ fn main() -> ExitCode {
             say(&format!("temper-seeds: {}", built_from::said()));
             return ExitCode::SUCCESS;
         }
-        _ => return will_not_run("usage: temper-seeds [--seed <n>] < spec.qnt"),
+        _ => return will_not_run("usage: temper-seeds [--seed <n>] < its input"),
     };
     let text = match read_text(INPUT) {
         Ok(text) => text,
         Err(failure) => return will_not_run(&format!("its input: {} ({})", failure.doing, failure.kind)),
     };
-    let hash = bundle_hash(text.as_bytes());
-    let app = match load_bytes(&text) {
-        Ok(admitted) => every_move_permitted(admitted.ir),
-        Err(refusal) => return will_not_run(&format!("the one loader refused the bundle: {refusal:?}")),
+    let (hash, app) = match SeedInput::read(&text) {
+        Ok((hash, app)) => (hash, every_move_permitted(app)),
+        Err(why) => return will_not_run(&format!("its input is no bundle's hash and app: {why}")),
     };
     let mut answer = SeedAnswer {
         bundle: hash.clone(),

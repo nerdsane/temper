@@ -35,6 +35,12 @@ if [ ! -x "$built/fill" ] || [ "$target/debug/libtemper_check.rlib" -nt "$built/
         --extern "temper_ir=$target/debug/libtemper_ir.rlib" \
         checks/authoring-pilot/fill.rs || exit 2
 fi
+if [ ! -x "$built/seed_input" ] || [ "$target/debug/libtemper_check.rlib" -nt "$built/seed_input" ] || [ "$dir/seed_input.rs" -nt "$built/seed_input" ]; then
+    rustc --edition 2024 -o "$built/seed_input" -L "dependency=$target/debug/deps" \
+        --extern "temper_check=$target/debug/libtemper_check.rlib" \
+        --extern "temper_ir=$target/debug/libtemper_ir.rlib" \
+        "$dir/seed_input.rs" || exit 2
+fi
 scratch="$(mktemp -d)" || exit 2
 trap 'rm -rf "$scratch"' EXIT
 # The toolchain's own rustc and not rustup's proxy, since the lock compares a tool's bytes, Verus where a workspace keeps
@@ -103,12 +109,14 @@ case "$first" in
     *) fail "unaffected-rule.qnt was not refused as vacuous: $first" ;;
 esac
 
-# The seed program alone, as anyone replays it.
+# The seed program alone, as anyone replays it: handed what admission hands it, the bundle's hash and the app the one
+# loader made of it.
 seeds="$target/debug/temper-seeds"
-once="$("$seeds" <"$scratch/lamp.qnt")" || fail "the seed program failed lamp.qnt: ${once##*$'\n'}"
-again="$("$seeds" <"$scratch/lamp.qnt")"
+"$built/seed_input" "$scratch/lamp.qnt" >"$scratch/lamp.input" || exit 2
+once="$("$seeds" <"$scratch/lamp.input")" || fail "the seed program failed lamp.qnt: ${once##*$'\n'}"
+again="$("$seeds" <"$scratch/lamp.input")"
 [ "$once" = "$again" ] || fail "the seed program gave lamp.qnt other lines on a second run"
-alone="$("$seeds" --seed 3 <"$scratch/lamp.qnt")"
+alone="$("$seeds" --seed 3 <"$scratch/lamp.input")"
 line="$(grep '^seed 3 ' <<<"$alone")"
 [ -n "$line" ] && grep -qxF "$line" <<<"$once" || fail "seed 3 alone gave $line, and in the set it gave $(grep '^seed 3 ' <<<"$once")"
 exit "$status"

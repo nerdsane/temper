@@ -1,16 +1,16 @@
-//! The seed set admission runs a bundle on (S-VERIFY-10): each seed of `temper_check::vacuity::SEED_SET` is one run of
+//! The seed set admission runs a bundle on (S-VERIFY-10): each seed of `temper_ir::seed_answer::SEED_SET` is one run of
 //! the app on this simulator, its nodes holding what the one loader made of the bundle, the seed's workload asking its
 //! own action table, and every fault the simulator draws left on. What a run checks is its scenario's: the program
 //! `temper-seeds` hands it the checks the quint-apps scenarios hold every loaded app to, so a seed at admission fails
 //! where a scenario on that app would. Admission runs that program as it runs its solvers and reads its answer
-//! (`temper_check::vacuity::SeedAnswer`), and anyone can run it again on the same bundle, or one seed of it, and get
+//! (`temper_ir::seed_answer::SeedAnswer`), and anyone can run it again on the same bundle, or one seed of it, and get
 //! the same lines.
 
 use core::net::{IpAddr, Ipv4Addr};
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 
-use temper_check::vacuity::SeedRun;
+use temper_ir::seed_answer::SeedRun;
 use temper_ir::kinds::App;
 use temper_ir::kinds::door::{Door, Reach};
 use temper_ir::kinds::policy::{ActionRef, Decision, RecordRef, Statement, What, Who};
