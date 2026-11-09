@@ -5,7 +5,7 @@
 # those terms, under definitions of the signature's functions in Z3's own language, with what the sample leaves out
 # said by the run. The fixture's fixed list against the key written by hand, through the explorer's replay on the real
 # step it drives and as Quint tests on the pinned official Quint simulator's TypeScript backend, and random traces of the
-# fixture from that simulator replayed through the step.
+# fixture and of every other Quint file in the tree an app loads from, from that simulator, replayed through the step.
 # What waits on a machine not yet built, it prints as not yet (C-07's default): the policy encoding against Cedar,
 # a path admission reports as a Quint test, Stateright and TLC on the corpus apps, and Ethos and Logos on an app's proofs.
 # Exit 1 means a promise is broken, and exit 2 means this could not run.
