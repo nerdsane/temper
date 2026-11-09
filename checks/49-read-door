@@ -14,7 +14,7 @@ set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
 # Exit 1 means a promise is broken, so a build that fails has to say something else.
-rustc --edition 2024 --cap-lints allow -o "$built/lint" checks/read-door/lint.rs || exit 2
+rustc --edition 2024 --cap-lints allow -C opt-level=2 -C debug-assertions=on -o "$built/lint" checks/read-door/lint.rs || exit 2
 "$built/lint"
 # Cargo refreshes target/debug/lib*.rlib only for the packages it is told to build, so each --extern is named here.
 cargo build -q --locked -p temper-ir -p temper-step -p temper-kernel -p temper-policy || exit 2
