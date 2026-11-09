@@ -531,7 +531,7 @@ impl MoveMachine {
                         slot: slot.clone(),
                         by: copy.from.clone(),
                     };
-                    self.commit_claim_fact(&log, how, fact, txn)?;
+                    self.commit_claim_fact(log.next_position, &log, how, fact, txn)?;
                     MessageEnded::Applied
                 }
                 Asks::Move(request) => {
