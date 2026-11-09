@@ -332,7 +332,7 @@ struct Slot {
     timer_due: bool,
     /// A failed firing's retry run comes before anything else.
     retry: Option<Firing>,
-    /// A retry run that could not commit stored no wait, so the timer's next run waits until this time here.
+    /// A retry run that could not commit stored no wait, so this is when to look for a due timer again.
     timer_held_until_ms: Option<u64>,
     reconcile: bool,
     cleanups: VecDeque<String>,
@@ -1129,10 +1129,9 @@ impl Execution {
                 .pop_front()
                 .map(|entry| LibraryRun::Cleanup { entry })
         };
-        let timer_may_run = s.timer_due && s.timer_held_until_ms.is_none();
         let kind = match library {
             Some(run) => RunKind::Library(run),
-            None => match (s.mailbox.is_empty(), timer_may_run) {
+            None => match (s.mailbox.is_empty(), s.timer_due) {
                 (true, false) => return,
                 (false, false) => RunKind::Message,
                 (true, true) => RunKind::Timer,
@@ -1493,9 +1492,10 @@ impl Execution {
                 self.build(now_ms, &activation);
             }
             // A library run holds no instance, so nothing needs rebuilding. A retry that could not commit moved
-            // no deadline, so the timer it was for is still due, and waits here rather than run again at once.
+            // no deadline, so its timer would come due at once, and it is not looked for again until later.
             RunKind::Library(library) => {
                 if matches!(library, LibraryRun::Retry(_)) {
+                    s.timer_due = false;
                     s.timer_held_until_ms = Some(now_ms + names::backoff_ms(0));
                 }
                 self.finish_part(now_ms, work, Part::Disk);
@@ -1803,6 +1803,7 @@ impl Execution {
         }
         if s.timer_held_until_ms.is_some_and(|at| now_ms >= at) {
             s.timer_held_until_ms = None;
+            s.timer_due = true;
             self.try_start(now_ms, actor);
         }
         let Some(s) = self.actors.get_mut(actor) else {
