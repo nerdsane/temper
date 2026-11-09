@@ -529,7 +529,7 @@ fn journaled(change: &OutsideChange) -> Result<WrittenRecord, PlatformRefusal> {
 }
 
 /// An id these facts name, by the one rule of an id.
-fn id_of(text: &str) -> Result<OpaqueId, PlatformRefusal> {
+fn opaque_id_of(text: &str) -> Result<OpaqueId, PlatformRefusal> {
     OpaqueId::parse(text).map_err(|_| bad_input("this is no id: it is empty, too long or holds a control character"))
 }
 
@@ -538,7 +538,7 @@ fn pair_id(issuer: &str, audience: &str) -> Result<OpaqueId, PlatformRefusal> {
     let mut framed = Vec::new();
     put_text(issuer, &mut framed).map_err(|_| bad_input("an issuer that is no text"))?;
     put_text(audience, &mut framed).map_err(|_| bad_input("an audience that is no text"))?;
-    id_of(&sha256(&framed).hex())
+    opaque_id_of(&sha256(&framed).hex())
 }
 
 /// A new id's bits: a digest of the one place in the one log it is drawn at, which no two commits an answer can
@@ -930,7 +930,7 @@ impl Asked<'_> {
     /// The app this input names, and that it is one this log made and has not retired.
     fn live_app(&self, value: &Value) -> Result<(OpaqueId, &Fields), PlatformRefusal> {
         let id = app_in(value).ok_or_else(|| bad_input("this input must be an app's id"))?;
-        let id = id_of(&id.as_value_text())?;
+        let id = opaque_id_of(&id.as_value_text())?;
         let fields = self.facts.fact(fact::APP, &id).ok_or(PlatformRefusal::NoSuch)?;
         if is_set(fields, field::RETIRED) {
             return Err(PlatformRefusal::Gone);
@@ -965,7 +965,7 @@ impl Asked<'_> {
         let [issuer, keys] = taken(self.request, [field::ISSUER, field::KEYS])?;
         some_text(issuer)?;
         a_key_set(keys)?;
-        let id = id_of(fact::PLATFORM_ISSUER)?;
+        let id = opaque_id_of(fact::PLATFORM_ISSUER)?;
         if self.facts.fact(fact::PLATFORM_ISSUER, &id).is_some() {
             return Err(PlatformRefusal::AlreadyRecorded);
         }
@@ -975,14 +975,14 @@ impl Asked<'_> {
 
     fn read_platform_issuer(&self) -> Result<Decided, PlatformRefusal> {
         taken(self.request, [])?;
-        let id = id_of(fact::PLATFORM_ISSUER)?;
+        let id = opaque_id_of(fact::PLATFORM_ISSUER)?;
         let found = self.facts.fact(fact::PLATFORM_ISSUER, &id);
         Ok(Decided::Found(found.ok_or(PlatformRefusal::NoSuch)?.clone()))
     }
 
     fn join_node(&self) -> Result<Decided, PlatformRefusal> {
         let [node, certificate] = taken(self.request, [field::NODE, field::CERTIFICATE])?;
-        let id = id_of(some_text(node)?)?;
+        let id = opaque_id_of(some_text(node)?)?;
         some_text(certificate)?;
         if self.facts.fact(fact::NODE, &id).is_some() {
             return Err(PlatformRefusal::AlreadyRecorded);
@@ -993,7 +993,7 @@ impl Asked<'_> {
 
     fn read_node(&self) -> Result<Decided, PlatformRefusal> {
         let [node] = taken(self.request, [field::NODE])?;
-        let id = id_of(some_text(node)?)?;
+        let id = opaque_id_of(some_text(node)?)?;
         let found = self.facts.fact(fact::NODE, &id);
         Ok(Decided::Found(found.ok_or(PlatformRefusal::NoSuch)?.clone()))
     }
@@ -1008,7 +1008,7 @@ impl Asked<'_> {
             (field::TENANT, tenant_value(tenant)),
             (field::LOG, Value::Text(handle.platform_log_name().into())),
         ])?;
-        let id = id_of(&tenant.as_value_text())?;
+        let id = opaque_id_of(&tenant.as_value_text())?;
         let writes = vec![
             written(fact::TENANT, id, made.clone())?,
             journaled(&OutsideChange::KeyMade {
@@ -1057,7 +1057,7 @@ impl Asked<'_> {
         let [issuer, audience, tenant] = taken(self.request, [field::ISSUER, field::AUDIENCE, field::TENANT])?;
         let id = pair_id(some_text(issuer)?, some_text(audience)?)?;
         let tenant_id = tenant_in(tenant).ok_or_else(|| bad_input("this input must be a tenant's id"))?;
-        let known = id_of(&tenant_id.as_value_text())?;
+        let known = opaque_id_of(&tenant_id.as_value_text())?;
         let claimant = self.facts.fact(fact::TENANT, &known).ok_or(PlatformRefusal::NoSuch)?;
         let log = field_in(claimant, field::LOG).ok_or(PlatformRefusal::NoSuch)?.clone();
         if self.facts.fact(fact::CLAIM, &id).is_some() {
@@ -1084,7 +1084,7 @@ impl Asked<'_> {
         let id = pair_id(some_text(issuer)?, some_text(audience)?)?;
         if let Some(claim) = self.facts.fact(fact::CLAIM, &id) {
             let known = field_in(claim, field::TENANT).and_then(tenant_in);
-            let known = known.map(|tenant| id_of(&tenant.as_value_text())).transpose()?;
+            let known = known.map(|tenant| opaque_id_of(&tenant.as_value_text())).transpose()?;
             let tenant = known.and_then(|known| self.facts.fact(fact::TENANT, &known));
             return Ok(Decided::Found(tenant.ok_or(PlatformRefusal::NoSuch)?.clone()));
         }
@@ -1293,7 +1293,7 @@ impl Asked<'_> {
             (field::ACTORS, Value::Text(String::from(key.scope_prefix()).into())),
         ])?;
         let writes = vec![
-            written(fact::APP, id_of(&app.as_value_text())?, fields)?,
+            written(fact::APP, opaque_id_of(&app.as_value_text())?, fields)?,
             journaled(&OutsideChange::KeyMade { key })?,
         ];
         Ok(Decided::Moved {

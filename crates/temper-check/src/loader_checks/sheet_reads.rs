@@ -279,7 +279,7 @@ pub fn grant_changes(action: &Action) -> Vec<&GrantChange> {
     let mut changes = Vec::new();
     for follow_on in &action.follow_ons {
         if let FollowOn::Grant(change) = follow_on {
-            changes.push(change);
+            changes.push(&**change);
         }
     }
     changes

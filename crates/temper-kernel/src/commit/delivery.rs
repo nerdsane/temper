@@ -488,7 +488,7 @@ impl MoveMachine {
                 Some(slot) => {
                     let how = (copy.key.clone(), CommitCause::Move(Cause::Message));
                     let by = copy.from.clone();
-                    self.commit_claim_fact(&log, how, ClaimFact::GivenUp { slot, by }, txn)?;
+                    self.commit_claim_fact(log.next_position, &log, how, ClaimFact::GivenUp { slot, by }, txn)?;
                     MessageEnded::Applied
                 }
                 None => {
