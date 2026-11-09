@@ -959,6 +959,328 @@ fn person_of_value(principal: &Value) -> Step<Value> /*@ named made @*/
     person_in(principal)
 }
 
+/*@
+/// What a fold gives over these items from this start, given what its body gives each total and item.
+pub open spec fn folded<T>(items: Seq<T>, start: T, each: spec_fn(T, T) -> Option<T>) -> Option<T>
+    decreases items.len(),
+{
+    if items.len() == 0 {
+        Some(start)
+    } else {
+        match folded(items.drop_last(), start, each) {
+            Some(total) => each(total, items.last()),
+            None => None,
+        }
+    }
+}
+
+/// Whether going through these items, a body that gives each of them this, it comes on one that gives what stops it.
+pub open spec fn comes_on(items: Seq<Value>, stop_on: bool, each: spec_fn(Value) -> Option<Value>) -> Option<bool>
+    decreases items.len(),
+{
+    if items.len() == 0 {
+        Some(false)
+    } else {
+        match comes_on(items.drop_last(), stop_on, each) {
+            Some(true) => Some(true),
+            Some(false) => match each(items.last()) {
+                Some(Value::Bool(answer)) => Some(answer == stop_on),
+                _ => None,
+            },
+            None => None,
+        }
+    }
+}
+
+/// What these items become, one for one, given what a body gives each.
+pub open spec fn transformed(items: Seq<Value>, each: spec_fn(Value) -> Option<Value>) -> Option<Seq<Value>>
+    decreases items.len(),
+{
+    if items.len() == 0 {
+        Some(Seq::empty())
+    } else {
+        match (transformed(items.drop_last(), each), each(items.last())) {
+            (Some(made), Some(one)) => Some(made.push(one)),
+            _ => None,
+        }
+    }
+}
+
+/// Those of these items a body says true of, given what it gives each.
+pub open spec fn kept_by(items: Seq<Value>, each: spec_fn(Value) -> Option<Value>) -> Option<Seq<Value>>
+    decreases items.len(),
+{
+    if items.len() == 0 {
+        Some(Seq::empty())
+    } else {
+        match (kept_by(items.drop_last(), each), each(items.last())) {
+            (Some(kept), Some(Value::Bool(answer))) => Some(if answer { kept.push(items.last()) } else { kept }),
+            _ => None,
+        }
+    }
+}
+
+/// This says what this body gives each item, whatever it was asked on.
+pub open spec fn says_what_each_gives<S, F: FnMut(&mut S, &Value) -> Step<Value>>(body: F, each: spec_fn(Value) -> Option<Value>) -> bool {
+    forall|side: &mut S, item: &Value, given: Value| #[trigger] body.ensures((side, item), Ok::<Value, StepError>(given)) ==> each(*item) == Some(given)
+}
+@*/
+
+/*@
+/// Once it has come on one, it has, however many items there are past those.
+proof fn lemma_comes_on_stays(items: Seq<Value>, count: int, stop_on: bool, each: spec_fn(Value) -> Option<Value>)
+    requires
+        0 <= count <= items.len(),
+        comes_on(items.take(count), stop_on, each) == Some(true),
+    ensures
+        comes_on(items, stop_on, each) == Some(true),
+    decreases items.len() - count,
+{
+    if count == items.len() {
+        assert(items.take(count) =~= items);
+    } else {
+        let longer = items.take(count + 1);
+        assert(longer.drop_last() =~= items.take(count));
+        lemma_comes_on_stays(items, count + 1, stop_on, each);
+    }
+}
+@*/
+
+/// Runs a body over each item, stopping when `stop_on` comes back.
+fn any_gives<S, F: FnMut(&mut S, &Value) -> Step<Value>>(
+    side: &mut S,
+    items: &[Value],
+    stop_on: bool,
+    operation: &'static str,
+    mut body: F,
+) -> Step<bool> /*@ named made @*/
+/*@
+    requires
+        forall|one: &mut S, item: &Value| #[trigger] body.requires((one, item)),
+    ensures
+        made matches Ok(found) ==> forall|each: spec_fn(Value) -> Option<Value>|
+            says_what_each_gives::<S, F>(body, each) ==> #[trigger] comes_on(items@, stop_on, each) == Some(found),
+@*/
+{
+    let mut at: usize = 0;
+    let mut found = false;
+    /*@ let ghost given_body = body; @*/
+    /*@ proof { assert(items@.take(0) =~= Seq::<Value>::empty()); } @*/
+    while at < items.len() && !found
+    /*@
+        invariant
+            at <= items@.len(),
+            body == given_body,
+            forall|one: &mut S, item: &Value| #[trigger] body.requires((one, item)),
+            forall|each: spec_fn(Value) -> Option<Value>|
+                says_what_each_gives::<S, F>(body, each) ==> #[trigger] comes_on(items@.take(at as int), stop_on, each) == Some(found),
+        decreases items@.len() - at,
+    @*/
+    {
+        /*@ let ghost before = at as int; @*/
+        let item = &items[at];
+        let answer = body(side, item)?;
+        let holds = as_bool(&answer, operation)?;
+        /*@
+        proof {
+            assert(items@[before] == *item);
+            let longer = items@.take(before + 1);
+            assert(longer.drop_last() =~= items@.take(before));
+            assert(longer.last() == *item);
+            assert forall|each: spec_fn(Value) -> Option<Value>| says_what_each_gives::<S, F>(body, each)
+                implies #[trigger] comes_on(longer, stop_on, each) == Some(holds == stop_on) by {
+                assert(each(*item) == Some(answer));
+                assert(comes_on(items@.take(before), stop_on, each) == Some(false));
+            }
+        }
+        @*/
+        found = holds == stop_on;
+        at = at.saturating_add(1);
+    }
+    /*@
+    proof {
+        assert forall|each: spec_fn(Value) -> Option<Value>| says_what_each_gives::<S, F>(body, each)
+            implies #[trigger] comes_on(items@, stop_on, each) == Some(found) by {
+            if found {
+                lemma_comes_on_stays(items@, at as int, stop_on, each);
+            } else {
+                assert(items@.take(items@.len() as int) =~= items@);
+            }
+        }
+    }
+    @*/
+    Ok(found)
+}
+
+/// Runs a body over each item, keeping what it makes of each.
+fn made_of_each<S, F: FnMut(&mut S, &Value) -> Step<Value>>(
+    side: &mut S,
+    items: &[Value],
+    mut body: F,
+) -> Step<Vec<Value>> /*@ named made @*/
+/*@
+    requires
+        forall|one: &mut S, item: &Value| #[trigger] body.requires((one, item)),
+    ensures
+        made matches Ok(values) ==> forall|each: spec_fn(Value) -> Option<Value>|
+            says_what_each_gives::<S, F>(body, each) ==> #[trigger] transformed(items@, each) == Some(values@),
+@*/
+{
+    let mut made: Vec<Value> = Vec::new();
+    let mut at: usize = 0;
+    /*@ let ghost given_body = body; @*/
+    /*@ proof { assert(items@.take(0) =~= Seq::<Value>::empty()); } @*/
+    while at < items.len()
+    /*@
+        invariant
+            at <= items@.len(),
+            body == given_body,
+            forall|one: &mut S, item: &Value| #[trigger] body.requires((one, item)),
+            forall|each: spec_fn(Value) -> Option<Value>|
+                says_what_each_gives::<S, F>(body, each) ==> #[trigger] transformed(items@.take(at as int), each) == Some(made@),
+        decreases items@.len() - at,
+    @*/
+    {
+        /*@ let ghost before = at as int; let ghost held = made@; @*/
+        let item = &items[at];
+        let one = body(side, item)?;
+        /*@ let ghost gave = one; @*/
+        made.push(one);
+        /*@
+        proof {
+            assert(items@[before] == *item);
+            let longer = items@.take(before + 1);
+            assert(longer.drop_last() =~= items@.take(before));
+            assert(longer.last() == *item);
+            assert forall|each: spec_fn(Value) -> Option<Value>| says_what_each_gives::<S, F>(body, each)
+                implies #[trigger] transformed(longer, each) == Some(made@) by {
+                assert(each(*item) == Some(gave));
+                assert(transformed(items@.take(before), each) == Some(held));
+            }
+        }
+        @*/
+        at = at.saturating_add(1);
+    }
+    /*@ proof { assert(items@.take(items@.len() as int) =~= items@); } @*/
+    Ok(made)
+}
+
+/// Runs a body over each item, keeping those it says true of.
+fn those_kept<S, F: FnMut(&mut S, &Value) -> Step<Value>>(
+    side: &mut S,
+    items: Vec<Value>,
+    mut body: F,
+) -> Step<Vec<Value>> /*@ named made @*/
+/*@
+    requires
+        forall|one: &mut S, item: &Value| #[trigger] body.requires((one, item)),
+    ensures
+        made matches Ok(values) ==> copies_are_the_term::<Value>() ==> forall|each: spec_fn(Value) -> Option<Value>|
+            says_what_each_gives::<S, F>(body, each) ==> #[trigger] kept_by(items@, each) == Some(values@),
+@*/
+{
+    let mut kept: Vec<Value> = Vec::new();
+    let mut at: usize = 0;
+    /*@ let ghost given_body = body; @*/
+    /*@ proof { assert(items@.take(0) =~= Seq::<Value>::empty()); } @*/
+    while at < items.len()
+    /*@
+        invariant
+            at <= items@.len(),
+            body == given_body,
+            forall|one: &mut S, item: &Value| #[trigger] body.requires((one, item)),
+            copies_are_the_term::<Value>() ==> forall|each: spec_fn(Value) -> Option<Value>|
+                says_what_each_gives::<S, F>(body, each) ==> #[trigger] kept_by(items@.take(at as int), each) == Some(kept@),
+        decreases items@.len() - at,
+    @*/
+    {
+        /*@ let ghost before = at as int; let ghost held = kept@; @*/
+        let item = &items[at];
+        let answer = body(side, item)?;
+        if as_bool(&answer, "filter")? {
+            kept.push(copy_of(item));
+        }
+        /*@
+        proof {
+            assert(items@[before] == *item);
+            let longer = items@.take(before + 1);
+            assert(longer.drop_last() =~= items@.take(before));
+            assert(longer.last() == *item);
+            if copies_are_the_term::<Value>() {
+                assert forall|each: spec_fn(Value) -> Option<Value>| says_what_each_gives::<S, F>(body, each)
+                    implies #[trigger] kept_by(longer, each) == Some(kept@) by {
+                    assert(each(*item) == Some(answer));
+                    assert(kept_by(items@.take(before), each) == Some(held));
+                }
+            }
+        }
+        @*/
+        at = at.saturating_add(1);
+    }
+    /*@ proof { assert(items@.take(items@.len() as int) =~= items@); } @*/
+    Ok(kept)
+}
+
+/// Runs a body over each item, from this start, each time on what it last gave.
+fn fold_of<S, F: FnMut(&mut S, &Value, &Value) -> Step<Value>>(
+    side: &mut S,
+    items: &[Value],
+    start: Value,
+    mut body: F,
+) -> Step<Value> /*@ named made @*/
+/*@
+    requires
+        forall|one: &mut S, total: &Value, item: &Value| #[trigger] body.requires((one, total, item)),
+    ensures
+        made matches Ok(value) ==> forall|each: spec_fn(Value, Value) -> Option<Value>|
+            (forall|one: &mut S, total: &Value, item: &Value, given: Value|
+                #[trigger] body.ensures((one, total, item), Ok::<Value, StepError>(given)) ==> each(*total, *item) == Some(given))
+            ==> #[trigger] folded(items@, start, each) == Some(value),
+@*/
+{
+    /*@ let ghost from = start; @*/
+    let mut total = start;
+    let mut at: usize = 0;
+    /*@ let ghost given_body = body; @*/
+    /*@ proof { assert(items@.take(0) =~= Seq::<Value>::empty()); } @*/
+    while at < items.len()
+    /*@
+        invariant
+            at <= items@.len(),
+            body == given_body,
+            forall|one: &mut S, total: &Value, item: &Value| #[trigger] body.requires((one, total, item)),
+            forall|each: spec_fn(Value, Value) -> Option<Value>|
+                (forall|one: &mut S, total: &Value, item: &Value, given: Value|
+                    #[trigger] body.ensures((one, total, item), Ok::<Value, StepError>(given)) ==> each(*total, *item) == Some(given))
+                ==> #[trigger] folded(items@.take(at as int), from, each) == Some(total),
+        decreases items@.len() - at,
+    @*/
+    {
+        /*@ let ghost before = at as int; let ghost was = total; @*/
+        let item = &items[at];
+        let next = body(side, &total, item)?;
+        /*@
+        proof {
+            assert(items@[before] == *item);
+            let longer = items@.take(before + 1);
+            assert(longer.drop_last() =~= items@.take(before));
+            assert(longer.last() == *item);
+            assert forall|each: spec_fn(Value, Value) -> Option<Value>|
+                (forall|one: &mut S, total: &Value, item: &Value, given: Value|
+                    #[trigger] body.ensures((one, total, item), Ok::<Value, StepError>(given)) ==> each(*total, *item) == Some(given))
+                implies #[trigger] folded(longer, from, each) == Some(next) by {
+                assert(folded(items@.take(before), from, each) == Some(was));
+                assert(each(was, *item) == Some(next));
+            }
+        }
+        @*/
+        total = next;
+        at = at.saturating_add(1);
+    }
+    /*@ proof { assert(items@.take(items@.len() as int) =~= items@); } @*/
+    Ok(total)
+}
+
 /*@ } @*/
 
 /// The items a bind or a fold runs over, in their order: a list's, or a set's in the values' order.
@@ -1063,7 +1385,7 @@ impl OnValues<'_> {
         Ok((first, second))
     }
 
-    /// Runs a body over each item, stopping when `stop_on` comes back.
+    /// Runs a body over each item, charging for each, stopping when `stop_on` comes back.
     fn any_item_gives(
         &mut self,
         over: &Value,
@@ -1071,14 +1393,17 @@ impl OnValues<'_> {
         operation: &'static str,
         mut body: impl FnMut(&mut Self, &Value) -> Step<Value>,
     ) -> Step<bool> {
-        for item in items_of(over, operation)? {
-            self.charge(1)?;
-            let answer = body(self, &item)?;
-            if as_bool(&answer, operation)? == stop_on {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        let items = items_of(over, operation)?;
+        any_gives(
+            self,
+            items.as_slice(),
+            stop_on,
+            operation,
+            |side: &mut Self, item: &Value| {
+                side.charge(1)?;
+                body(side, item)
+            },
+        )
     }
 }
 
@@ -1153,14 +1478,10 @@ impl ValueSide for OnValues<'_> {
     where
         Body: FnMut(&mut Self, &Value) -> Step<Value>,
     {
-        let mut kept = Vec::new();
-        for item in items_of(over, "filter")? {
-            self.charge(1)?;
-            let answer = body(self, &item)?;
-            if as_bool(&answer, "filter")? {
-                kept.push(item);
-            }
-        }
+        let kept = those_kept(self, items_of(over, "filter")?, |side: &mut Self, item: &Value| {
+            side.charge(1)?;
+            body(side, item)
+        })?;
         Ok(same_form(over, kept))
     }
 
@@ -1168,11 +1489,11 @@ impl ValueSide for OnValues<'_> {
     where
         Body: FnMut(&mut Self, &Value) -> Step<Value>,
     {
-        let mut made = Vec::new();
-        for item in items_of(over, "transform")? {
-            self.charge(1)?;
-            made.push(body(self, &item)?);
-        }
+        let items = items_of(over, "transform")?;
+        let made = made_of_each(self, items.as_slice(), |side: &mut Self, item: &Value| {
+            side.charge(1)?;
+            body(side, item)
+        })?;
         Ok(same_form(over, made))
     }
 
@@ -1180,12 +1501,16 @@ impl ValueSide for OnValues<'_> {
     where
         Body: FnMut(&mut Self, &Value, &Value) -> Step<Value>,
     {
-        let mut total = start;
-        for item in items_of(over, "fold")? {
-            self.charge(1)?;
-            total = body(self, &total, &item)?;
-        }
-        Ok(total)
+        let items = items_of(over, "fold")?;
+        fold_of(
+            self,
+            items.as_slice(),
+            start,
+            |side: &mut Self, total: &Value, item: &Value| {
+                side.charge(1)?;
+                body(side, total, item)
+            },
+        )
     }
 
     fn literal(&mut self, value: &Value) -> Step<Value> {

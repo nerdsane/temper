@@ -463,6 +463,79 @@ pub open spec fn chain_m_resolution(sig: Sig, ps: Seq<Tm>, args: Seq<Tm>) -> Opt
     }
 }
 
+/// Lean's `clauseList`.
+pub open spec fn clause_list(t: Tm) -> Option<Seq<Tm>> {
+    match t {
+        Tm::App(Head::Op(Op::Or), ls) => Some(ls),
+        Tm::Bool(false) => Some(seq![]),
+        _ => None,
+    }
+}
+
+/// Lean's `listDiff`.
+pub open spec fn list_diff(items: Seq<Tm>, takes: Seq<Tm>) -> Seq<Tm>
+    decreases items.len(),
+{
+    if items.len() == 0 {
+        seq![]
+    } else if takes.contains(items[0]) {
+        list_diff(items.drop_first(), erase(takes, items[0]))
+    } else {
+        seq![items[0]] + list_diff(items.drop_first(), takes)
+    }
+}
+
+/// Lean's `chainBack`.
+pub open spec fn chain_back(sig: Sig, cs: Seq<Tm>, pols: Seq<Tm>, ls: Seq<Tm>) -> Option<(Seq<Tm>, Seq<Tm>)>
+    decreases cs.len(),
+{
+    if cs.len() == 0 {
+        if pols.len() == 0 && ls.len() == 0 { Some((seq![], seq![])) } else { None }
+    } else if pols.len() == 0 || ls.len() == 0 {
+        None
+    } else if pols[0] is Bool && sort_of(sig, ls[0]) == Some(BOOL) {
+        let (here, there) = pivot_sides(pols[0]->Bool_0, ls[0]);
+        match chain_back(sig, cs.drop_first(), pols.drop_first(), ls.drop_first()) {
+            Some((left, pivots)) => {
+                if cs[0] == there {
+                    Some((left, seq![here] + pivots))
+                } else {
+                    match clause_list(cs[0]) {
+                        Some(items) => Some((list_diff(items, seq![there] + pivots) + left, seq![here] + pivots)),
+                        None => None,
+                    }
+                }
+            }
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `chainResolution`.
+pub open spec fn chain_resolution(sig: Sig, ps: Seq<Tm>, args: Seq<Tm>) -> Option<Tm> {
+    if ps.len() >= 1 && args.len() == 2 && is_list(args[0]) && is_list(args[1]) {
+        match chain_back(sig, ps.drop_first(), args[0]->App_1, args[1]->App_1) {
+            Some((left, pivots)) => {
+                if pivots.len() == 0 {
+                    None
+                } else if ps[0] == pivots[0] {
+                    Some(clause_of(left))
+                } else {
+                    match clause_list(ps[0]) {
+                        Some(items) => Some(clause_of(list_diff(items, pivots) + left)),
+                        None => None,
+                    }
+                }
+            }
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
 /// Lean's `factoring`, with `List.eraseDups`: each literal kept at its first place.
 pub open spec fn factoring(ps: Seq<Tm>) -> Option<Tm> {
     if ps.len() == 1 { Some(clause_of(erase_dups(literals_of(ps[0])))) } else { None }
@@ -872,17 +945,28 @@ pub open spec fn flatten_list(op: Op, identity: bool, ts: Seq<Tm>) -> Set<Tm>
 
 /// Lean's `sameUnderAci`.
 pub open spec fn same_under_aci(a: Tm, b: Tm) -> bool {
-    if is_op(a, Op::And) || is_op(b, Op::And) {
-        flatten(Op::And, true, a) == flatten(Op::And, true, b)
-    } else {
-        (is_op(a, Op::Or) || is_op(b, Op::Or)) && flatten(Op::Or, false, a) == flatten(Op::Or, false, b)
-    }
+    ((is_op(a, Op::And) || is_op(b, Op::And)) && flatten(Op::And, true, a) == flatten(Op::And, true, b))
+        || ((is_op(a, Op::Or) || is_op(b, Op::Or)) && flatten(Op::Or, false, a) == flatten(Op::Or, false, b))
 }
 
 /// Lean's `aciNorm`.
 pub open spec fn aci_norm(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
     if args.len() == 1 && is_eq(args[0]) && sort_of(sig, eq_left(args[0])) == Some(BOOL)
         && same_under_aci(eq_left(args[0]), eq_right(args[0])) {
+        Some(args[0])
+    } else {
+        None
+    }
+}
+
+/// Lean's `absorb`.
+pub open spec fn absorb(args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && (
+        (eq_right(args[0]) == Tm::Bool(false) && is_op(eq_left(args[0]), Op::And)
+            && flatten(Op::And, true, eq_left(args[0])).contains(Tm::Bool(false)))
+        || (eq_right(args[0]) == Tm::Bool(true) && is_op(eq_left(args[0]), Op::Or)
+            && flatten(Op::Or, false, eq_left(args[0])).contains(Tm::Bool(true)))
+    ) {
         Some(args[0])
     } else {
         None
@@ -1525,6 +1609,62 @@ pub open spec fn int_tight(upper: bool, ps: Seq<Tm>) -> Option<Tm> {
     }
 }
 
+/// Lean's `relationDenied`.
+pub open spec fn relation_denied(t: Tm) -> Option<(Op, Tm, Tm)> {
+    if is_binary(t, Op::Ge) {
+        Some((Op::Lt, t->App_1[0], t->App_1[1]))
+    } else if is_binary(t, Op::Le) {
+        Some((Op::Gt, t->App_1[0], t->App_1[1]))
+    } else if is_op(t, Op::Not) && t->App_1.len() == 1 {
+        let u = under_not(t);
+        if is_binary(u, Op::Eq) {
+            Some((Op::Eq, u->App_1[0], u->App_1[1]))
+        } else if is_binary(u, Op::Lt) {
+            Some((Op::Lt, u->App_1[0], u->App_1[1]))
+        } else if is_binary(u, Op::Gt) {
+            Some((Op::Gt, u->App_1[0], u->App_1[1]))
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// Lean's `thirdRelation`.
+pub open spec fn third_relation(r: Op, s: Op) -> Option<Op> {
+    if r == Op::Eq && s == Op::Lt {
+        Some(Op::Gt)
+    } else if r == Op::Eq && s == Op::Gt {
+        Some(Op::Lt)
+    } else if r == Op::Lt && s == Op::Gt {
+        Some(Op::Eq)
+    } else {
+        None
+    }
+}
+
+/// Lean's `arithTrichotomy`.
+pub open spec fn arith_trichotomy(ps: Seq<Tm>) -> Option<Tm> {
+    if ps.len() == 2 {
+        match (relation_denied(ps[0]), relation_denied(ps[1])) {
+            (Some((r, a, b)), Some((s, c, d))) => {
+                if a == c && b == d {
+                    match third_relation(r, s) {
+                        Some(t) => Some(Tm::App(Head::Op(t), seq![a, b])),
+                        None => None,
+                    }
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
 /// Lean's `scaledDifference`.
 pub open spec fn scaled_difference(t: Tm) -> Option<(int, Tm, Tm)> {
     if is_op(t, Op::Mul) && t->App_1.len() >= 1 && t->App_1[0] is Int && t->App_1[0]->Int_0 != 0
@@ -1804,7 +1944,7 @@ pub open spec fn singleton_elim(t: Tm) -> Tm {
 }
 
 /// Lean's `buildShape`. Past what Lean's says of a row of data: a `List` spreads and `singleton_elim` takes a list
-/// of one back, as `Lists.lean` says of the four rows that write them, and a list that ends with no item is its
+/// of one back, as `Lists.lean` says of the six rows that write them, and a list that ends with no item is its
 /// operator's identity, which only those rows can reach.
 pub open spec fn build_shape<'r>(sigma: Map<&'r str, Tm>, vars: Seq<(&'r str, RowKind)>, shape: Shape<'r>) -> Option<Tm>
     decreases shape,
@@ -1935,6 +2075,7 @@ pub open spec fn computed_conclude(
     match rule {
         Computed::Resolution => resolution(sig, ps, args),
         Computed::ChainMResolution => chain_m_resolution(sig, ps, args),
+        Computed::ChainResolution => chain_resolution(sig, ps, args),
         Computed::Factoring => factoring(ps),
         Computed::Reordering => reordering(ps, args),
         Computed::AndElim => and_elim(ps, args),
@@ -1953,12 +2094,14 @@ pub open spec fn computed_conclude(
         Computed::DistinctElim => distinct_elim(args),
         Computed::DistinctValues => distinct_values(sig, args),
         Computed::AciNorm => aci_norm(sig, args),
+        Computed::Absorb => absorb(args),
         Computed::Evaluate => evaluate(args),
         Computed::ArithSumUb => arith_sum_ub(ps),
         Computed::ArithMultPos => arith_mult(true, args),
         Computed::ArithMultNeg => arith_mult(false, args),
         Computed::ArithPolyNorm => arith_poly_norm(sig, args),
         Computed::ArithPolyNormRel => arith_poly_norm_rel(sig, ps, args),
+        Computed::ArithTrichotomy => arith_trichotomy(ps),
         Computed::IntTightUb => int_tight(true, ps),
         Computed::IntTightLb => int_tight(false, ps),
         Computed::Instantiate => instantiate(sig, ps, args),
