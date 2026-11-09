@@ -72,7 +72,7 @@ const EARLIER: i128 = 1_000;
 /// The action named on the commit row that holds a fixture's records.
 const SEEDED_BY: &str = "SeedRecords";
 /// The id of `acct`'s child named `first`: the count of its parent's id, the parent's id, then its part.
-const FIRST_ENTRY: &str = "4:acctfirst";
+const FIRST_ENTRY: &str = "acct.first";
 /// The key a fixture's moves come with.
 const A_KEY: &str = "a fixture's key";
 /// The key of a move that keeps a rule, after the same move broke it.

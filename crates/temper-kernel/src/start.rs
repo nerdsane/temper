@@ -498,7 +498,7 @@ impl FirstStart {
                 Some(
                     PlatformReply::Applied { .. }
                     | PlatformReply::Refused {
-                        reason: PlatformRefusal::AlreadyRecorded,
+                        reason: PlatformRefusal::AlreadyRecorded | PlatformRefusal::KeyConflict,
                         ..
                     },
                 ),
