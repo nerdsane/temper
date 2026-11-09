@@ -149,6 +149,13 @@ pub fn to_val(value: &Value, depth: DepthLeft) -> Result<Val, DidNotCross> {
     })
 }
 
+fn int_of(val: &Val) -> Result<Int, DidNotCross> {
+    let Val::S64(held) = val else {
+        return Err(DidNotCross::NotItsType);
+    };
+    Ok(Int::from_i128(i128::from(*held)))
+}
+
 fn text_of(val: &Val) -> Result<&str, DidNotCross> {
     let Val::String(text) = val else {
         return Err(DidNotCross::NotItsType);
@@ -215,17 +222,8 @@ pub fn from_val(val: &Val, expected: &Type, depth: DepthLeft) -> Result<Value, D
             };
             Value::Bool(*held)
         }
-        Type::Int | Type::Time => {
-            let Val::S64(held) = val else {
-                return Err(DidNotCross::NotItsType);
-            };
-            let int = Int::from_i128(i128::from(*held));
-            if matches!(expected, Type::Time) {
-                Value::Time(Time(int))
-            } else {
-                Value::Int(int)
-            }
-        }
+        Type::Int => Value::Int(int_of(val)?),
+        Type::Time => Value::Time(Time(int_of(val)?)),
         Type::Milliseconds => {
             let Val::U64(held) = val else {
                 return Err(DidNotCross::NotItsType);
