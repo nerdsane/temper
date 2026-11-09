@@ -36,7 +36,7 @@ Lean's takes: the comparison below is what holds it there, as far as it reaches.
   refused (`datatype_with_no_finite_value_has_no_model`, `datatype_with_no_finite_value_is_refused`). None of
   this is about the Rust checker: the next point is.
 - **The Rust reader takes no signature Lean can't say, as far as the cases reach.** This is shown and not
-  proven, by `both/signatures.txt`, where 288 sets of declarations go through both, and by the corpus. It
+  proven, by `both/signatures.txt`, where 293 sets of declarations go through both, and by the corpus. It
   refuses what cvc5 and Z3 refuse of a datatype: a constructor or selector said twice, and no finite value.
   It refuses a map keyed by a map or by a datatype holding one, which Lean's `Value` can't hold and no rule
   of an app needs, though Z3 reads most of them. `Signature` holds a field by its position, so it can't say
