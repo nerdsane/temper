@@ -53,8 +53,6 @@ use temper_step::interpret::{
 use temper_step::one_move::{ActorRecords, Move, Moved, StepOutcome, TransitionTable, rule_reads_true, step};
 use temper_step::rule_checks::Reads;
 
-/// The commit's time of every move a search tries.
-const SEARCH_TIME_MS: i128 = 1_000_000;
 /// Who every move a search tries runs as.
 const SEARCH_PRINCIPAL: &str = "the_explorer";
 /// What a text input tries besides the texts that guards and rules compare it with.
@@ -592,7 +590,7 @@ fn some_value(ty: &Type, principal: &Principal, depth: DepthLeft) -> Result<Opti
         Type::Int => Value::Int(Int::from_i128(0)),
         Type::Milliseconds => Value::Milliseconds(Int::from_i128(0)),
         Type::Text => Value::Text(FRESH_TEXT.to_string()),
-        Type::Time => Value::Time(Time(Int::from_i128(SEARCH_TIME_MS))),
+        Type::Time => Value::Time(search_time()),
         Type::Blob => Value::Blob(Blob {
             hash: Vec::new(),
             size: Bytes(0),
@@ -774,8 +772,9 @@ fn facts_of(app: &App, principal: &Principal) -> AppFacts<Pick> {
     }
 }
 
+/// The commit's time of every move a search tries: one moment, printed as a bound.
 fn search_time() -> Time {
-    Time(Int::from_i128(SEARCH_TIME_MS))
+    Time(Int::from_i128(0))
 }
 
 // ---- the app ----
@@ -1148,7 +1147,9 @@ fn place_number(place: usize) -> u64 {
 
 fn answer_row(action: &Name, record: &OpaqueId, cause: Cause, paths: &OutcomePaths) -> AnswerRow {
     let mut named: Vec<Name> = paths.named().cloned().collect();
-    let may_end_here = named.len() < 4;
+    let may_end_here = [&paths.applied, &paths.failed, &paths.unknown, &paths.refused]
+        .iter()
+        .any(|path| path.is_none());
     named.sort();
     named.dedup();
     AnswerRow {
@@ -1351,10 +1352,10 @@ impl ExploreStep for AppOnTheStep {
                 row: QueuedRow { action, .. },
                 ..
             } => self.action_place(action),
-            AppMove::Fire { row, .. } => match self.app().timer(&row.timer) {
-                Some(timer) => self.action_place(&timer.fires),
-                None => usize::MAX,
-            },
+            AppMove::Fire { row, .. } => {
+                let timer = self.app().timer(&row.timer);
+                timer.map(|timer| self.action_place(&timer.fires)).unwrap_or(usize::MAX)
+            }
             AppMove::Answer { row, path, .. } => self.action_place(path.as_ref().unwrap_or(&row.maker)),
         }
     }
@@ -1498,27 +1499,27 @@ fn put_optional_name(name: Option<&Name>, out: &mut Vec<u8>) {
 
 fn cause_tag(cause: Cause) -> u8 {
     match cause {
-        Cause::Request => 0,
-        Cause::TimerFire => 1,
-        Cause::IntentDelivery => 2,
-        Cause::Message => 3,
-        Cause::ModuleAnswer => 4,
-        Cause::EffectAnswer => 5,
+        Cause::Request => b'a',
+        Cause::TimerFire => b'b',
+        Cause::IntentDelivery => b'c',
+        Cause::Message => b'd',
+        Cause::ModuleAnswer => b'e',
+        Cause::EffectAnswer => b'f',
     }
 }
 
 fn caller_tag(kind: CallerKind) -> u8 {
     match kind {
-        CallerKind::Person => 0,
-        CallerKind::AgentForPerson => 1,
-        CallerKind::App => 2,
-        CallerKind::Platform => 3,
-        CallerKind::Anonymous => 4,
+        CallerKind::Person => b'a',
+        CallerKind::AgentForPerson => b'b',
+        CallerKind::App => b'c',
+        CallerKind::Platform => b'd',
+        CallerKind::Anonymous => b'e',
     }
 }
 
 /// What `read_value` refuses, so that a value too deep to write can't pass for a state.
-const NOT_A_VALUE: u8 = u8::MAX;
+const NOT_A_VALUE: u8 = b'!';
 
 fn put_value(value: &Value, depth: DepthLeft, out: &mut Vec<u8>) {
     let Ok(below) = depth.deeper() else {
@@ -1530,17 +1531,17 @@ fn put_value(value: &Value, depth: DepthLeft, out: &mut Vec<u8>) {
         put_piece(piece, out);
     };
     match value {
-        Value::Bool(held) => tag_and_piece(0, &[u8::from(*held)], out),
-        Value::Int(number) => tag_and_piece(1, &number.to_store_bytes(), out),
-        Value::Text(text) => tag_and_piece(2, text.as_bytes(), out),
-        Value::Time(Time(number)) => tag_and_piece(3, &number.to_store_bytes(), out),
-        Value::Milliseconds(number) => tag_and_piece(4, &number.to_store_bytes(), out),
+        Value::Bool(held) => tag_and_piece(b'a', &[u8::from(*held)], out),
+        Value::Int(number) => tag_and_piece(b'b', &number.to_store_bytes(), out),
+        Value::Text(text) => tag_and_piece(b'c', text.as_bytes(), out),
+        Value::Time(Time(number)) => tag_and_piece(b'd', &number.to_store_bytes(), out),
+        Value::Milliseconds(number) => tag_and_piece(b'e', &number.to_store_bytes(), out),
         Value::Blob(blob) => {
-            tag_and_piece(5, &blob.hash, out);
+            tag_and_piece(b'f', &blob.hash, out);
             out.extend(blob.size.0.to_be_bytes());
         }
         Value::Record(fields) => {
-            out.push(6);
+            out.push(b'g');
             put_count(fields.len(), out);
             for (name, field) in fields {
                 put_name(name, out);
@@ -1548,21 +1549,21 @@ fn put_value(value: &Value, depth: DepthLeft, out: &mut Vec<u8>) {
             }
         }
         Value::List(items) => {
-            out.push(7);
+            out.push(b'h');
             put_count(items.len(), out);
             for item in items {
                 put_value(item, below.child(), out);
             }
         }
         Value::Set(items) => {
-            out.push(8);
+            out.push(b'i');
             put_count(items.len(), out);
             for item in items {
                 put_value(item, below.child(), out);
             }
         }
         Value::Map(entries) => {
-            out.push(9);
+            out.push(b'j');
             put_count(entries.len(), out);
             for (key, item) in entries {
                 put_value(key, below.child(), out);
@@ -1570,7 +1571,7 @@ fn put_value(value: &Value, depth: DepthLeft, out: &mut Vec<u8>) {
             }
         }
         Value::Sum { variant, payload } => {
-            out.push(10);
+            out.push(b'k');
             put_name(variant, out);
             out.push(u8::from(payload.is_some()));
             if let Some(payload) = payload {
@@ -1578,18 +1579,18 @@ fn put_value(value: &Value, depth: DepthLeft, out: &mut Vec<u8>) {
             }
         }
         Value::Id { record, id } => {
-            out.push(11);
+            out.push(b'l');
             put_name(record, out);
             put_id(id, out);
         }
         Value::ForeignId { alias, id } => {
-            out.push(12);
+            out.push(b'm');
             put_name(alias, out);
             put_id(id, out);
         }
-        Value::User(id) => tag_and_piece(13, id.as_str().as_bytes(), out),
+        Value::User(id) => tag_and_piece(b'n', id.as_str().as_bytes(), out),
         Value::Principal(principal) => {
-            out.extend([14, caller_tag(principal.kind())]);
+            out.extend([b'o', caller_tag(principal.kind())]);
             put_id(principal.id(), out);
             out.push(u8::from(principal.acting_for().is_some()));
             if let Some(person) = principal.acting_for() {
@@ -1692,7 +1693,7 @@ impl<'a> Reader<'a> {
     }
 
     fn number(&mut self) -> Option<u64> {
-        let (word, rest) = self.bytes.split_first_chunk::<8>()?;
+        let (word, rest) = self.bytes.split_first_chunk::<{ size_of::<u64>() }>()?;
         self.bytes = rest;
         Some(u64::from_be_bytes(*word))
     }
@@ -1730,23 +1731,23 @@ impl<'a> Reader<'a> {
 
     fn cause(&mut self) -> Option<Cause> {
         Some(match self.byte()? {
-            0 => Cause::Request,
-            1 => Cause::TimerFire,
-            2 => Cause::IntentDelivery,
-            3 => Cause::Message,
-            4 => Cause::ModuleAnswer,
-            5 => Cause::EffectAnswer,
+            b'a' => Cause::Request,
+            b'b' => Cause::TimerFire,
+            b'c' => Cause::IntentDelivery,
+            b'd' => Cause::Message,
+            b'e' => Cause::ModuleAnswer,
+            b'f' => Cause::EffectAnswer,
             _ => return None,
         })
     }
 
     fn caller(&mut self) -> Option<CallerKind> {
         Some(match self.byte()? {
-            0 => CallerKind::Person,
-            1 => CallerKind::AgentForPerson,
-            2 => CallerKind::App,
-            3 => CallerKind::Platform,
-            4 => CallerKind::Anonymous,
+            b'a' => CallerKind::Person,
+            b'b' => CallerKind::AgentForPerson,
+            b'c' => CallerKind::App,
+            b'd' => CallerKind::Platform,
+            b'e' => CallerKind::Anonymous,
             _ => return None,
         })
     }
@@ -1754,16 +1755,16 @@ impl<'a> Reader<'a> {
     fn value(&mut self, depth: DepthLeft) -> Option<Value> {
         let below = depth.deeper().ok()?;
         Some(match self.byte()? {
-            0 => Value::Bool(*self.piece()?.first()? != 0),
-            1 => Value::Int(self.int()?),
-            2 => Value::Text(self.text()?.to_string()),
-            3 => Value::Time(Time(self.int()?)),
-            4 => Value::Milliseconds(self.int()?),
-            5 => Value::Blob(Blob {
+            b'a' => Value::Bool(*self.piece()?.first()? != 0),
+            b'b' => Value::Int(self.int()?),
+            b'c' => Value::Text(self.text()?.to_string()),
+            b'd' => Value::Time(Time(self.int()?)),
+            b'e' => Value::Milliseconds(self.int()?),
+            b'f' => Value::Blob(Blob {
                 hash: self.piece()?.to_vec(),
                 size: Bytes(self.number()?),
             }),
-            6 => {
+            b'g' => {
                 let mut fields = BTreeMap::new();
                 for _ in 0..self.count()? {
                     let name = self.name()?;
@@ -1771,21 +1772,21 @@ impl<'a> Reader<'a> {
                 }
                 Value::Record(fields)
             }
-            7 => {
+            b'h' => {
                 let mut items = Vec::new();
                 for _ in 0..self.count()? {
                     items.push(self.value(below.child())?);
                 }
                 Value::List(items)
             }
-            8 => {
+            b'i' => {
                 let mut items = std::collections::BTreeSet::new();
                 for _ in 0..self.count()? {
                     items.insert(self.value(below.child())?);
                 }
                 Value::Set(items)
             }
-            9 => {
+            b'j' => {
                 let mut entries = BTreeMap::new();
                 for _ in 0..self.count()? {
                     let key = self.value(below.child())?;
@@ -1793,7 +1794,7 @@ impl<'a> Reader<'a> {
                 }
                 Value::Map(entries)
             }
-            10 => {
+            b'k' => {
                 let variant = self.name()?;
                 let payload = if self.flag()? {
                     Some(Box::new(self.value(below.child())?))
@@ -1802,16 +1803,16 @@ impl<'a> Reader<'a> {
                 };
                 Value::Sum { variant, payload }
             }
-            11 => Value::Id {
+            b'l' => Value::Id {
                 record: self.name()?,
                 id: self.id()?,
             },
-            12 => Value::ForeignId {
+            b'm' => Value::ForeignId {
                 alias: self.name()?,
                 id: self.id()?,
             },
-            13 => Value::User(self.id()?),
-            14 => {
+            b'n' => Value::User(self.id()?),
+            b'o' => {
                 let kind = self.caller()?;
                 let id = self.id()?;
                 let acting_for = if self.flag()? { Some(self.id()?) } else { None };
