@@ -1,6 +1,6 @@
 //! The evaluator against a real solver, on a sample of terms (S-VERIFY-05): each term the step over solver terms built
 //! on a move, with its variables set to that move's values, under definitions of its functions in the solver's own
-//! language. The solver must find it can't be anything but what the evaluator said.
+//! language. The solver must read it as the evaluator did.
 //!
 //! What the sample leaves out, it says: a quantifier over every value, the function a `filter`, a `transform` or a `fold`
 //! declared for itself, and the library's opaque functions, none of which a solver can compute from what it is told.
@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 use temper_check::evaluator::{Evaluator, NotRead};
 use temper_check::obligation::{Definition, TEXT_PREFIX, WORD_PREFIX};
 use temper_ir::values::{Int, OpaqueId, Time, Value};
-use temper_step::terms::{NameId, Node, Op, TermId, Terms};
+use temper_step::terms::{NameId, Node, TermId, Terms};
 
 /// What each function of the signature means, in the solver's language. A value is one datatype, a list a chain of
 /// `cons`, and a set, a map and a record that chain in order, so one value has one form and `=` is what it should be.
@@ -192,10 +192,6 @@ fn chain(items: impl DoubleEndedIterator<Item = Option<String>>) -> Option<Strin
     Some(made)
 }
 
-fn operator_word(op: Op) -> &'static str {
-    op.word()
-}
-
 /// A term in the solver's language, if the sample can hold it.
 pub fn term_text(terms: &Terms, definitions: &BTreeMap<NameId, Definition>, term: TermId) -> Option<String> {
     let mut known = BTreeMap::new();
@@ -216,7 +212,7 @@ fn written(
         Node::Int(value) => number_text(*value),
         Node::Var { name, .. } => format!("|{}|", terms.name_text(*name)?),
         Node::Op { op, args } => {
-            let mut parts = vec![operator_word(*op).to_owned()];
+            let mut parts = vec![op.word().to_owned()];
             for arg in args {
                 parts.push(written(terms, definitions, *arg, known)?);
             }
@@ -247,7 +243,8 @@ fn written(
     Some(text)
 }
 
-/// One question: under these definitions of the variables, can this term be anything but this value?
+/// One question: under these definitions of the variables, is this term this value? Z3's model evaluator reads it, which
+/// computes what its recursive definitions say where its search would only unfold them.
 pub struct Question {
     pub what: String,
     pub text: String,
@@ -286,7 +283,7 @@ pub fn question_of(
         };
         text.push_str(&format!("(define-fun {name} () {sort} {value})\n"));
     }
-    text.push_str(&format!("(assert (not (= {body} {expected})))\n(check-sat)\n(pop 1)\n"));
+    text.push_str(&format!("(check-sat)\n(eval (= {body} {expected}))\n(pop 1)\n"));
     Some(Question { what, text })
 }
 
@@ -311,5 +308,6 @@ pub fn ask(solver: &str, questions: &[Question]) -> Result<Vec<String>, String> 
         .map_err(|_| "writing to z3 failed")?
         .map_err(|e| e.to_string())?;
     let said = String::from_utf8_lossy(&output.stdout).into_owned();
-    Ok(said.lines().map(str::to_owned).collect())
+    // Each question answers `sat`, for the empty model it evaluates in, and then what it comes to.
+    Ok(said.lines().filter(|line| *line != "sat").map(str::to_owned).collect())
 }
