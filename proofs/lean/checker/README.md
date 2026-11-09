@@ -132,9 +132,11 @@ panic, on any text. What it takes is stated, layer by layer, and `read_question_
   is no `refused_sort_name`, a function's no `reserved_word`, and a constructor's or selector's no
   `refused_datatype_name`. No name of a sort or a function is said twice, and a datatype says each of its constructors
   and selectors once (`says_each_name_once_as_read`), so no selector is read twice. Each refusal function here says
-  exactly what it refuses, and these are one way at the top: a text outside this grammar is refused. A text inside it
-  can still be refused for what only the arena knows: a word that names nothing, a term of the wrong sort, a declaration
-  that clashes with one a lemma's question held, or a limit.
+  exactly what it refuses, and these go both ways at the top: a text outside this grammar is refused, and a text inside it
+  is refused only for what only the arena knows, which `read_question_by` promises: `arena_refusal`, a limit, a map keyed
+  by what holds a map, a datatype with no value or a declaration that clashes with one a lemma's question held, or
+  `blames_command`, a word that names nothing or a part of a term, on what its own parts say, that has no sort by
+  `sort_of`.
 - *What each fact says* (`are_the_facts_of`). `read_question_by`'s facts are the question's `assert`s, one for each and
   in their order, and each is the tree `says_term` says of its text, as Lean's `Term` has it: an operator's word is that
   operator, `(- 5)` is the number, a word is `true`, `false`, a number, then what the innermost binder of its name binds
