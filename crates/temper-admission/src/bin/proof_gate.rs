@@ -380,7 +380,9 @@ fn judge_steps(
     trace: &Trace,
 ) -> Result<(), CouldNotRun> {
     if trace.steps.last().is_none_or(|step| step.conclusion != FALSE) {
-        report.fail(format!("{name}: the steps traced don't end on the false its proof ended on"));
+        report.fail(format!(
+            "{name}: the steps traced don't end on the false its proof ended on"
+        ));
     }
     let mut claims = Vec::new();
     let mut rules = Vec::new();
