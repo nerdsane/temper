@@ -166,3 +166,12 @@ scenario=a_long_id_is_kept_as_a_short_one seed=0 commit=8f8ea75904894738e756f35a
 scenario=a_long_id_is_kept_as_a_short_one seed=1 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
 scenario=a_long_id_is_kept_as_a_short_one seed=2 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
 scenario=a_long_id_is_kept_as_a_short_one seed=3 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
+
+## Any valid id
+
+`any_valid_id_reaches_its_record` ran through `temper-v2 dst` on workspace 5 at the commit below, which is main's b4559789 with the scenario on it, and failed on its own assertion on seeds 0 to 3. On each, the plain id `plain-one` made its note, was read back, was read back again once its holder was killed, and took its amend; the next id, `a'b`, was told 404 `undeclared_route`, since its actor's name is `Note-a'b` and an actor's id takes only letters, digits, `-` and `_` (finding 78). Decision 135 settles how such an id names its actor. The code is another agent's.
+
+scenario=any_valid_id_reaches_its_record seed=0 commit=fed05aaf30f3b5774a74bf605bac4a3071e91159 assertion=a note under the id "a'b" should have gone through, and got 404 {"code":"undeclared_route","names":"POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note('a%27b')/App.write"}
+scenario=any_valid_id_reaches_its_record seed=1 commit=fed05aaf30f3b5774a74bf605bac4a3071e91159 assertion=a note under the id "a'b" should have gone through, and got 404 {"code":"undeclared_route","names":"POST /apps/d43f9971da3f83f9f2c9332a15d2328c/tdata/Note('a%27b')/App.write"}
+scenario=any_valid_id_reaches_its_record seed=2 commit=fed05aaf30f3b5774a74bf605bac4a3071e91159 assertion=a note under the id "a'b" should have gone through, and got 404 {"code":"undeclared_route","names":"POST /apps/d43f9971da3f83f9f2c9332a15d2328c/tdata/Note('a%27b')/App.write"}
+scenario=any_valid_id_reaches_its_record seed=3 commit=fed05aaf30f3b5774a74bf605bac4a3071e91159 assertion=a note under the id "a'b" should have gone through, and got 404 {"code":"undeclared_route","names":"POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note('a%27b')/App.write"}
