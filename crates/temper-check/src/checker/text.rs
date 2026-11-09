@@ -9,8 +9,9 @@
 //!
 //! A proof is judged against what the reader here reads, and a stored proof asks no solver. So a question
 //! has to mean to this reader what it means to cvc5 and Z3, and text they could read otherwise is refused:
-//! a quoted name, a character past printable ASCII, and what they refuse. `both/signatures.txt` under
-//! `proofs/lean/checker` holds the shapes, and what each solver says of them.
+//! a quoted name, a character past printable ASCII, a constructor or selector named as a solver's own function,
+//! and what they refuse. `both/signatures.txt` under `proofs/lean/checker` holds the shapes, and what each solver
+//! says of them.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
@@ -184,6 +185,84 @@ fn is_builtin_sort(word: &str) -> bool {
     )
 }
 
+/// A name a solver keeps as its own function, whatever a question declares under it. cvc5 reads `(abs 1)` as the
+/// theory's, which is 1, under a constructor named `abs`, and Z3 reads `(is-c x)` as its tester of `c`, under a
+/// selector named `is-c`. A function a question declares is any function, so a proof over one of these names holds
+/// of the solver's too. A constructor is injective and a selector reads its field, so a proof over one of those
+/// doesn't: both checkers would accept a proof of what each solver finds a model of. These are what cvc5 1.4.2 and
+/// Z3 4.15.4 were found to read so among all their programs hold, and `is-`, as Z3 makes a tester of any constructor.
+fn is_solvers_function(word: &str) -> bool {
+    [
+        "is-",
+        "bv",
+        "bag.",
+        "ff.",
+        "fp.",
+        "int.",
+        "nullable.",
+        "re.",
+        "real.",
+        "rel.",
+        "sep.",
+        "seq.",
+        "set.",
+        "str.",
+        "table.",
+        "tuple.",
+    ]
+    .iter()
+    .any(|family| word.starts_with(family))
+        || matches!(
+            word,
+            "/" | "/_total"
+                | "^"
+                | "abs"
+                | "arccos"
+                | "arccot"
+                | "arccsc"
+                | "arcsec"
+                | "arcsin"
+                | "arctan"
+                | "bag"
+                | "concat"
+                | "cos"
+                | "cot"
+                | "csc"
+                | "div"
+                | "div_total"
+                | "eqrange"
+                | "exp"
+                | "fp"
+                | "is_int"
+                | "mod"
+                | "mod_total"
+                | "piand"
+                | "pto"
+                | "root-obj"
+                | "sec"
+                | "sep"
+                | "sin"
+                | "sqrt"
+                | "tan"
+                | "to_int"
+                | "to_real"
+                | "tuple"
+                | "sbv_to_int"
+                | "ubv_to_int"
+                | "wand"
+                | "RNA"
+                | "RNE"
+                | "RTN"
+                | "RTP"
+                | "RTZ"
+                | "roundNearestTiesToAway"
+                | "roundNearestTiesToEven"
+                | "roundTowardNegative"
+                | "roundTowardPositive"
+                | "roundTowardZero"
+        )
+}
+
 /// Whether a question's text holds only what every reader of it takes the same way: printable ASCII, a
 /// line's end and a tab. Rust's whitespace holds a no-break space and more that a solver reads as part of a
 /// word, so `(assert` and `false)` around one is a fact to Rust and none to Z3. A comment is held to this
@@ -317,6 +396,14 @@ fn refuse_reserved_sort(name: &str) -> Result<(), Why> {
     refuse_reserved(name)
 }
 
+/// What a constructor or a selector can't be named: what no name can be, and a solver's own function.
+fn refuse_datatype_name(name: &str) -> Result<(), Why> {
+    if is_solvers_function(name) {
+        return Err(Why::ReservedName);
+    }
+    refuse_reserved(name)
+}
+
 fn declare_datatype(terms: &mut Terms, name: &str, constructors: &[Sexp<'_>]) -> Result<(), Why> {
     let datatype = terms.datatype_sort(name)?;
     let mut declared = Vec::new();
@@ -324,13 +411,13 @@ fn declare_datatype(terms: &mut Terms, name: &str, constructors: &[Sexp<'_>]) ->
         let Some([Sexp::Word(constructor_name), fields @ ..]) = constructor.list() else {
             return Err(Why::Malformed);
         };
-        refuse_reserved(constructor_name)?;
+        refuse_datatype_name(constructor_name)?;
         let mut read_fields = Vec::new();
         for field in fields {
             let Some([Sexp::Word(selector), sort]) = field.list() else {
                 return Err(Why::Malformed);
             };
-            refuse_reserved(selector)?;
+            refuse_datatype_name(selector)?;
             read_fields.push(FieldDeclaration {
                 selector: selector.to_string(),
                 sort: read_sort(terms, sort, DepthLeft::of(RECURSION))?,

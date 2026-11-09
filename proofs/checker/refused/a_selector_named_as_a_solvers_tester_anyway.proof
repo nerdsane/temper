@@ -1,0 +1,5 @@
+(proves @this)
+(assume @f (is-d (d false)))
+(step @e dt-collapse-selector () ((= (is-d (d false)) false)))
+(step @n false_elim (@e) ())
+(step @false contra (@f @n) ())
