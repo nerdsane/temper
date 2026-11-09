@@ -162,7 +162,9 @@ impl Linter {
         let driver = self.driver.to_string_lossy();
         let plain = |name: &str| name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
         if !judged.iter().all(|name| plain(name)) || driver.contains('\'') {
-            return Err(format!("a crate's name or the driver's path can't be written in a script: {names} {driver}"));
+            return Err(format!(
+                "a crate's name or the driver's path can't be written in a script: {names} {driver}"
+            ));
         }
         // FNV-1a, so the same set is the same directory on every run.
         let hash = names.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
