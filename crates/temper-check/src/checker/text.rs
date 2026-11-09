@@ -39,6 +39,12 @@ use super::hash::{Hash, sha256};
 
 /*@ data { @*/
 
+/// The room a list gets at once, which is what its first item would get anyway.
+const LIST_ROOM: usize = 4;
+
+/// About what a line of a text holds, for how much room its lines get at once.
+const BYTES_PER_COMMAND: usize = 48;
+
 /// One S-expression.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sexp<'a> {
@@ -427,6 +433,10 @@ fn past_whitespace(bytes: &[u8], at: usize) -> Option<usize> /*@ named past @*/
             None => whitespace_width(bytes@, at as int) == 0,
         },
 @*/ {
+    // Nearly every byte is ASCII and no space, and such a byte says all there is to say.
+    if matches!(bytes.get(at), Some(b'!'..=b'\x7F')) {
+        return None;
+    }
     let second = at.saturating_add(1);
     let third = second.saturating_add(1);
     match (bytes.get(at), bytes.get(second), bytes.get(third)) {
@@ -516,7 +526,10 @@ fn end_of_word(bytes: &[u8], from: usize) -> usize /*@ named end @*/
         decreases bytes@.len() - at,
     @*/
     {
-        if past_whitespace(bytes, at).is_some() || matches!(bytes.get(at), Some(b'(' | b')' | b';' | b'"')) {
+        // Nearly every byte of a word is ASCII that ends no word, and such a byte says all there is to say.
+        if !matches!(bytes.get(at), Some(b'!' | b'#'..=b'\'' | b'*'..=b':' | b'<'..=b'\x7F'))
+            && (past_whitespace(bytes, at).is_some() || matches!(bytes.get(at), Some(b'(' | b')' | b';' | b'"')))
+        {
             return at;
         }
         at = at.saturating_add(1);
@@ -810,7 +823,7 @@ fn read_one<'t, C: Cut>(
     if matches!(first, Some(b'(')) {
         /*@ let ghost left = depth.levels(); @*/
         let below = depth.deeper()?;
-        let mut items = Vec::new();
+        let mut items = Vec::with_capacity(LIST_ROOM);
         let mut rest = after_first;
         /*@
         proof {
@@ -888,7 +901,7 @@ pub fn read_sexps_by<'t, C: Cut>(cut: &C, top: Limit<Levels>, text: &'t str) -> 
 @*/ {
     /*@ proof { encode_utf8_valid_utf8(text@); is_char_boundary_start_end_of_seq(text.spec_bytes()); } @*/
     let bytes = text.as_bytes();
-    let mut found = Vec::new();
+    let mut found = Vec::with_capacity(bytes.len() / BYTES_PER_COMMAND);
     let mut at = 0;
     /*@ proof { assert(shapes(found@, 0) =~= Seq::<Read>::empty()); all_after_nothing(all_at(bytes@, 0, top.levels())); } @*/
     while at < bytes.len()
@@ -4551,7 +4564,7 @@ impl Reading<'_> {
                             return Err(Why::Unsupported);
                         }
                         self.refuse_hidden_head(head, scope.as_slice())?;
-                        let mut args: Vec<TermId> = Vec::new();
+                        let mut args: Vec<TermId> = Vec::with_capacity(items.len());
                         let mut at: usize = 1;
                         while at < items.len()
                         /*@
