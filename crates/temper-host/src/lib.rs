@@ -123,7 +123,9 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         }
     }
     async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
-        self.machine.handle(&message, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
+        self.machine
+            .handle(&message, &mut HandlerTxn::new(ctx))
+            .map_err(|e| e.0)
     }
     async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = DueTimer {
@@ -132,7 +134,9 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             attempt: timer.attempt,
             payload: timer.payload,
         };
-        self.machine.on_timer(&timer, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
+        self.machine
+            .on_timer(&timer, &mut HandlerTxn::new(ctx))
+            .map_err(|e| e.0)
     }
     async fn on_give_up(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = DueTimer {

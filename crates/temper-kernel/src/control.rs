@@ -25,8 +25,8 @@ use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 
 use crate::admitted::{Load, decide_load};
 use crate::commit::{
-    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_control_move, commit_time_after, commits_of_the_tail, every_commit,
-    kernel_request, read_that_did_not_answer,
+    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_control_move, commit_time_after,
+    commits_of_the_tail, every_commit, kernel_request, read_that_did_not_answer,
 };
 use crate::log::{Reader, put_text, read_value, write_value};
 use crate::scope::RunningScope;

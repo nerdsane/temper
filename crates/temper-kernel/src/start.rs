@@ -190,7 +190,9 @@ pub enum StartEnded {
         read: ReadAnswer,
         cost: StartRead,
     },
-    Failed { why: StartFailure },
+    Failed {
+        why: StartFailure,
+    },
 }
 
 /// How a node holds an actor right now.

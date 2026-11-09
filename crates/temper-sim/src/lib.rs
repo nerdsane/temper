@@ -2376,7 +2376,11 @@ impl<M: MakesMachine> Sim<M> {
                     asked.extend(asks.into_iter().map(|ask| (node, ask)));
                     for (actor, keep) in self.outside_work.kept(node) {
                         let actor = runtime_name(&actor);
-                        let step = if keep { Step::Pin(node, actor) } else { Step::Unpin(node, actor) };
+                        let step = if keep {
+                            Step::Pin(node, actor)
+                        } else {
+                            Step::Unpin(node, actor)
+                        };
                         self.take_alone(step, scenario)?;
                     }
                 }

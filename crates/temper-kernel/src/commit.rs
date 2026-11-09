@@ -65,8 +65,8 @@ use crate::effects::{
     put_effects, read_effects,
 };
 use crate::log::{
-    Reader, commit_rows, commit_rows_from, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
-    read_optional, read_position, read_value, write_follow_on, write_optional, write_value,
+    Reader, commit_rows, commit_rows_from, log_key, put_bytes, put_count, put_position, put_schema_version, put_text,
+    read_follow_on, read_optional, read_position, read_value, write_follow_on, write_optional, write_value,
 };
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
@@ -1063,7 +1063,12 @@ impl LogSoFar {
     /// What these commits, the end of the log, say of one record, if any of them wrote it: its last value and where
     /// the log ends, which is all a read takes. A read is told nothing of a record they don't hold, since only a fold
     /// of every row can say it is absent (S-COMMIT-02).
-    fn of_one_record(app: &App, tail: &[CommitRecord], record: &Name, id: &OpaqueId) -> Result<Option<Self>, MachineError> {
+    fn of_one_record(
+        app: &App,
+        tail: &[CommitRecord],
+        record: &Name,
+        id: &OpaqueId,
+    ) -> Result<Option<Self>, MachineError> {
         let mut log = Self::default();
         let mut holds_it = false;
         for commit in tail {
