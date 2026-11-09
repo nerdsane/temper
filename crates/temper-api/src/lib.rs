@@ -852,17 +852,6 @@ impl Api {
         if REQUEST_BODY.within(body_bytes).is_err() {
             return done(refused(Status::Malformed, "body_past_its_limit"));
         }
-        if let Route::Status { app, after } = route {
-            if !request.body.is_empty() {
-                return done(refused(Status::Malformed, "malformed_body"));
-            }
-            let asked = StatusAsked {
-                app,
-                after,
-                request: request.clone(),
-            };
-            return self.go_on_from(first, Job::Status(Box::new(asked)), now_ms);
-        }
         let options = match Options::read(query) {
             Ok(options) => options,
             Err(refusal) => return done(refusal),
@@ -968,6 +957,16 @@ impl Api {
                     return Err(refused(Status::Malformed, "too_many_moves"));
                 }
                 Ok(Read::Job(Job::Authorize { app, moves }))
+            }
+            // Its route has read its query.
+            Route::Status { app, after } => {
+                body_empty()?;
+                let asked = StatusAsked {
+                    app,
+                    after,
+                    request: request.clone(),
+                };
+                Ok(Read::Job(Job::Status(Box::new(asked))))
             }
             Route::KernelRoutes => {
                 options.none()?;
