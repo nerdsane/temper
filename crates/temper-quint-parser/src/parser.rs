@@ -24,7 +24,9 @@
 //!
 //! So the first reading costs one pass over the file, and all that come after it share
 //! `QUINT_TOKENS_READ_AGAIN`, past which the file is refused for that, whatever Quint makes of it (S-TENANT-06).
-//! A file people write needs a small part of it, and that is the one place this parser can part from Quint.
+//! A file people write needs a small part of it. Nesting has a limit too, `RECURSION`, which brackets and each
+//! link of a chain such as `a + a + a` spend, and past it the file is refused whatever Quint makes of it (C-03).
+//! Those two limits are the two places this parser can part from Quint, and only by refusing.
 //! `checks/49-quint-parser` holds both parsers to the same accept or refuse and the same tree.
 
 use alloc::boxed::Box;
