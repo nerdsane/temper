@@ -134,8 +134,9 @@ ghost field holds beside the run's (`Judge::mirrors`), each step's name standing
 | `Judge::earned` | how `accepts` asks a run to end: no scope open, on `false` | yes |
 
 So a step's name can't be named once its scope closes, and a proof that doesn't end on `false` outside any scope
-earns no token. Not proved yet: `Run::command`, which reads a command's text and calls these, `Run::term`,
-`Run::rule_conclusion`, `Run::hold_lemma` and `check_within`, which need the reader's proof and the rows' below.
+earns no token. Not proved yet: `Run::command`, `Run::rule_conclusion` and `Run::argument`, which read a command's
+text and call these, `Run::term`, `Run::hold_lemma`, which is where a lemma's refutation must have been accepted, and
+`check_within`. All of those read text, and need the reader's proof.
 
 **The rows written by hand.** Each function promises that if it gives a conclusion, the rule of the same name in
 `lean.rs` gives the same term, and `lean.rs` says what the Lean of that name says:
@@ -183,9 +184,31 @@ earns no token. Not proved yet: `Run::command`, which reads a command's text and
 | `arith_poly_norm` | `arithPolyNorm` | `arith::arith_poly_norm` | not yet |
 | `arith_poly_norm_rel` | `arithPolyNormRel` | `arith::arith_poly_norm_rel` | yes |
 | `int_tight_ub`, `int_tight_lb` | `intTightUb`, `intTightLb` | `arith::int_tighten` | yes |
-| the four rows whose variable spreads into a list | `Checker/Rules/Lists.lean` | `schema::apply_schema` | not yet |
+| the four rows whose variable spreads into a list | `Checker/Rules/Lists.lean` | `schema::apply_row` | yes, as below |
 
-**The rows that are data.** Not proved yet: the 104 rows `schema::apply_schema` applies, against `Row.apply`.
+`arith_poly_norm` isn't proved because Lean's normal form and the Rust's are different programs over different data:
+Lean's is a list and folds products from the right, and the Rust's is a sorted map that folds them from the left, so
+the proof needs Lean's normal form to be one function of its monomials up to order, which it doesn't yet have.
+`Judge::by_normal_form` runs it, outside what Verus proves, and the cases hold it as they did.
+
+**The rows that are data.** `schema::apply_row` is what `apply_schema` does once it has read a row's four texts, and
+it promises that what it gives is what `row_apply` in `lean.rs`, which is Lean's `Row.apply`, gives on the row that
+text says. `shape_of`, `vars_of_row` and `kind_named` in `lean.rs` read a row's text as `lean_term` and `KINDS` do in
+`translate/rows_from_table.py`, which writes `Rows.lean`, so both start from one table: `match_shape`, `match_shapes`,
+`build_shape`, `kind_fits` and `kinds_fit` are Lean's `matchShape`, `matchShapes`, `buildShape`, `Kind.fits` and
+`Row.kindsFit`. That covers all 104 rows at once, whatever their text says. A row is 108 here with the four that hold
+a `List`: Lean writes those four out in `Lists.lean`, and `build_shape` here says what they do, so that they agree
+with `boolOrDeMorgan` and the rest is compared by reading each row's text. To say it, `apply_row` asks what Lean
+asks. A kind is held to its word when a variable is bound: `Array` a map, `Index` a sort that keys a map, which `Terms::keys_a_map`
+finds in the arena. And every variable a row names must be bound, and named once. No row of the table meets any of
+these as a new refusal. A row's numeral is `0` or `1`, which is all the table holds.
+
+That a row's text is what `read_sexps` reads, and that `row_named` finds the row of that name in `RULES`, aren't
+proved here: the first is the reader's proof, and the second is one line over the table's text.
+
+**A step, `Judge` in `mod.rs`.** Past the table above: `Judge::premises` is `State.premisesOf`, `Judge::by_computed` is
+`stepConclusion` for a row written by hand and `.lemma` for `lemma`, `Judge::by_row` is `Row.apply` for a row of data,
+and each keeps only what is Bool-sorted, as `checkedConclusion` does.
 
 ## What's assumed
 
@@ -250,15 +273,15 @@ Verus can say there are no others.
 
 ## What's not done
 
-- **No proof yet that the Rust applies these rules.** That is Verus's part of decision 49, and "What Verus proves
-  of the Rust" says how far it has come. Past that, a by-hand row is held to the Rust only by the cases: `check.sh`
-  fails if `trans`'s middle-term check is deleted from `apply.rs`, because a refused proof and a case both reach
-  it. A change no case reaches goes unseen, and `plants/rust.py` only tells which of its plants those are.
+- **Verus's mirror of Lean is compared by reading.** `lean.rs` says what Lean says only as far as a reader who holds
+  the two side by side can tell, and nothing mechanical ties them yet. The cases in `both/` run the Rust, which Verus
+  holds to `lean.rs`, against Lean's own checker on 342 edges, which is what catches a mirror that says something else
+  where a case reaches it. `arith_poly_norm` is the one row Verus doesn't hold, so the cases alone hold it.
 - **The gate runs these only where it has Lean.** `checks/49-lean-checker` runs `check.sh`, and a machine with
   no Lean can't pass it. So `checks/43-small-checker` also holds the Rust checker to every case here, with no
   Lean, though only `check.sh` holds the two to each other.
 - **The two tables are one only where the data is.** `Rows.lean` comes from the Rust table's schema rows,
-  and `check.sh` fails if they are stale. The by-hand rows follow the Rust code as read.
+  and `check.sh` fails if they are stale. The by-hand rows in Lean follow what `lean.rs` says, as read.
 - **Lemmas between questions.** Lean checks a cited lemma's proof again under the citing question's
   declarations, taking both questions' together. A lemma proved under other declarations isn't modelled,
   and neither is `Acceptance` or the checker's identity.
