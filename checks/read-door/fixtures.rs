@@ -334,16 +334,22 @@ impl MoveTable for Served {
     }
 }
 
-struct World {
-    machine: MoveMachine,
+struct World<M> {
+    machine: M,
     rows: Rows,
     keys: u64,
 }
 
-impl World {
+impl World<MoveMachine> {
     fn new(app: App) -> Self {
+        Self::of(machine_for(app, the_grants(), POLICY_WORK.value()))
+    }
+}
+
+impl<M: ActorMachine> World<M> {
+    fn of(machine: M) -> Self {
         Self {
-            machine: machine_for(app, the_grants(), POLICY_WORK.value()),
+            machine,
             rows: Rows::default(),
             keys: 0,
         }
@@ -439,11 +445,7 @@ fn run_reads(broken: &mut Vec<String>) -> Result<(), MachineError> {
 
 /// A machine made the way a node makes one is under its table's door.
 fn run_served(broken: &mut Vec<String>) -> Result<(), MachineError> {
-    let mut world = World {
-        machine: MachineFrom::<Served>::machine(),
-        rows: Rows::default(),
-        keys: 0,
-    };
+    let mut world = World::of(MachineFrom::<Served>::machine());
     world.made(OPEN, "ann", owner_input("ann"))?;
     let clerks = world.read(ORDER, ACTOR, "clerk")?;
     if fields_of(&clerks) != Some(vec![TITLE.to_owned()]) {

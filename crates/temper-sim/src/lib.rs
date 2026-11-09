@@ -16,6 +16,7 @@
 pub mod assertions;
 pub mod clients;
 pub mod conformance;
+mod node_work;
 pub mod outside;
 pub mod protocol;
 pub mod protocol_log;
@@ -29,6 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Write};
 use std::future::Future;
 use std::pin::pin;
+use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 
 use protocol::{EpochRecord, Protocol, ProtocolStep, ReadId};
@@ -36,10 +38,12 @@ use recording::Recording;
 use runs::Runs;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
+use temper_host::node_task;
 use temper_kernel::commit::MoveRequest;
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, read_outcome, write_outcome};
 use temper_kernel::platform::CLUSTER_LOG;
-use temper_kernel::scope::mint_running;
+use temper_kernel::scope::{RunningScope, mint_running};
+use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{AppStatus, Holding, NodeStarts, OperatorConfig, StartReport, StartStatus, app_status_of};
 use temper_kernel::{MakesMachine, Row};
 pub use temperd_dst::exec::JobKind;
@@ -68,6 +72,9 @@ const CONTROL_ACTOR: &str = "control";
 pub const WIDEST_SKEW_MS: u64 = 4_000;
 /// A scripted drive that takes more steps than this has wedged.
 const DRIVE_STEPS: usize = 20_000;
+/// While a disk is full, a tick of time gets this many steps. The runtime tries a commit the disk refuses again at
+/// once, with no time passing, so a drive there would never run out of steps.
+const STEPS_IN_A_TICK_ON_A_FULL_DISK: usize = 500;
 /// A fault's weight counts against this, per transition.
 const FAULT_ODDS: u32 = 10_000;
 /// While a holder stalls, time moves far more than usual until its lease has run out, and it wakes far
@@ -358,6 +365,8 @@ pub struct Options {
     pub plant_illegal_steps: Option<PlantedSteps>,
     /// Keep the run's steps as the lines a log would hold.
     pub keep_log: bool,
+    /// What every node holds of the one app a run hosts, for a machine that asks its node what it serves.
+    pub bundle: Option<HeldBundle>,
     /// What the operator's configuration names, as each node reads it when it boots.
     pub operator: OperatorConfig,
     /// The bucket answers a door's listings with a failure.
@@ -369,6 +378,19 @@ pub struct Options {
     /// that needs more done between them. No kind and no weight changes, and a draw lands as it always did, so
     /// what a run spends on its work is all this moves. None by default.
     pub work_between_faults: usize,
+    /// The outside world this run's nodes reach. With it, every node up runs its outside work as a node does
+    /// (S-WORK-07), and that work takes a turn on every transition, unless its node is stalled. Its node's death
+    /// takes it, and a node that boots starts it again. What a node hears of its actors' commits is the seam's node
+    /// part, so such a run has `seam` on.
+    pub outside: Option<OutsideWork>,
+}
+
+/// The outside world of a run, and what its nodes' doors declare.
+#[derive(Clone)]
+pub struct OutsideWork {
+    pub world: outside::Outside,
+    /// The doors of the app the nodes serve, as its served bundle declares them.
+    pub doors: Vec<temper_ir::kinds::door::Door>,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -390,6 +412,8 @@ impl Default for Options {
             scan_every: 0,
             plant_illegal_steps: None,
             keep_log: false,
+            outside: None,
+            bundle: None,
             operator: OperatorConfig::default(),
             listings_fail: false,
             seam: false,
@@ -415,6 +439,8 @@ impl Debug for Options {
             .field("scan_every", &self.scan_every)
             .field("plant_illegal_steps", &self.plant_illegal_steps.is_some())
             .field("keep_log", &self.keep_log)
+            .field("outside", &self.outside.is_some())
+            .field("bundle", &self.bundle.is_some())
             .field("work_between_faults", &self.work_between_faults)
             .finish()
     }
@@ -980,6 +1006,11 @@ pub struct Sim<M: MakesMachine> {
     recording: Recording,
     plant_fired: bool,
     log: Vec<String>,
+    /// Every node's outside work, if this run gives it any (`Options::outside`).
+    outside_work: node_work::NodesWork,
+    /// The commits each node has heard are confirmed and has yet to tell its work of.
+    confirmed_heard: Vec<(u64, String, u64)>,
+    taking_outside_turns: bool,
 }
 
 /// The ordinary moves, against which a fault's weight counts.
@@ -1009,7 +1040,8 @@ const ORDINARY: [(Move, u32); 9] = [
 
 impl<M: MakesMachine> Sim<M> {
     /// Boot the nodes, and let them take their leases.
-    pub fn start(seed: u64, options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
+    pub fn start(seed: u64, mut options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
+        options.seam |= options.outside.is_some();
         let mut sim = Self {
             cluster: Cluster::of_actor(),
             seed,
@@ -1070,8 +1102,19 @@ impl<M: MakesMachine> Sim<M> {
             recording: Recording::default(),
             plant_fired: false,
             log: vec![],
+            outside_work: node_work::NodesWork::default(),
+            confirmed_heard: vec![],
+            taking_outside_turns: false,
         };
         sim.cluster.record_outputs();
+        // What every node is started with comes with no fault of its own: its program has it before it serves.
+        if let (Some(bundle), Ok(RunningScope::Actor(actor))) =
+            (sim.options.bundle.clone(), mint_running(&runtime_name("the-one-app")))
+        {
+            let mut held = NodeBundles::default();
+            held.hold(&actor.app(), bundle);
+            sim.cluster.start_nodes_with(Arc::new(held));
+        }
         let lease_ms = [3_000, 10_000, 10_000, 20_000][Schedule::stream(seed, "lease").choose(4)];
         let timing = Timing {
             lease_ms,
@@ -1303,14 +1346,14 @@ impl<M: MakesMachine> Sim<M> {
             let by = left.min(TICK_MS);
             left -= by;
             self.take(Step::Advance(by), scenario)?;
-            self.drive(scenario, mine, |_| false)?;
+            self.work_of_a_tick(scenario, mine)?;
             for node in nodes {
                 if self.cluster.booted(*node)
                     && !self.cluster.paused(*node)
                     && self.cluster.next_wakeup_ms(*node) == Some(0)
                 {
                     self.take(Step::Timer(*node), scenario)?;
-                    self.drive(scenario, mine, |_| false)?;
+                    self.work_of_a_tick(scenario, mine)?;
                 }
             }
             if self.options.seam {
@@ -1333,6 +1376,23 @@ impl<M: MakesMachine> Sim<M> {
                     self.drive(scenario, |step| node_of(step) == Some(node), |_| false)?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// What moves along as a tick of time passes: all of it, or while a disk is full, as much as a tick holds.
+    fn work_of_a_tick(&mut self, scenario: &mut impl Scenario, allowed: impl Fn(&Step) -> bool) -> Result<(), Failure> {
+        if self.full.is_empty() {
+            return self.drive(scenario, allowed, |_| false).map(drop);
+        }
+        for _ in 0..STEPS_IN_A_TICK_ON_A_FULL_DISK {
+            let mut steps = self.work_steps();
+            steps.retain(&allowed);
+            if steps.is_empty() {
+                break;
+            }
+            let step = steps[self.pick.choose(steps.len())].clone();
+            self.take(step, scenario)?;
         }
         Ok(())
     }
@@ -2151,6 +2211,58 @@ impl<M: MakesMachine> Sim<M> {
         }
     }
     fn take(&mut self, step: Step, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        self.take_alone(step, scenario)?;
+        self.outside_turns(scenario)
+    }
+    /// Each node up and not stalled moves its outside work along, and what that asks are steps of their own, which
+    /// themselves let it move again. A node that is down has none, and a node that boots starts with none.
+    fn outside_turns(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        let Some(outside) = self.options.outside.clone() else {
+            return Ok(());
+        };
+        if self.taking_outside_turns {
+            return Ok(());
+        }
+        self.taking_outside_turns = true;
+        let went = self.outside_turns_of(&outside, scenario);
+        self.taking_outside_turns = false;
+        went
+    }
+    fn outside_turns_of(&mut self, outside: &OutsideWork, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        loop {
+            for node in self.options.nodes.clone() {
+                if !self.cluster.booted(node) {
+                    self.outside_work.node_down(node);
+                }
+            }
+            for (node, actor, epoch) in std::mem::take(&mut self.confirmed_heard) {
+                if self.cluster.booted(node) {
+                    self.outside_work.heard((node, self.seed), outside, &actor, epoch);
+                }
+            }
+            let mut asked = vec![];
+            for node in self.options.nodes.clone() {
+                if self.cluster.booted(node) && !self.cluster.paused(node) {
+                    let asks = self.outside_work.turn(node, self.cluster.elapsed_ms());
+                    asked.extend(asks.into_iter().map(|ask| (node, ask)));
+                }
+            }
+            if asked.is_empty() {
+                return Ok(());
+            }
+            for (node, ask) in asked {
+                let call = self.next_call + 1;
+                self.outside_work.asked(call, node, ask.ticket);
+                let request = Request {
+                    actor: ask.actor,
+                    body: ask.body,
+                };
+                let step = self.send_step(node, call, request);
+                self.take_alone(step, scenario)?;
+            }
+        }
+    }
+    fn take_alone(&mut self, step: Step, scenario: &mut impl Scenario) -> Result<(), Failure> {
         let step = self.crash_as_planted(step);
         if self.crosses(&step) {
             return Err(self.failure(format!("{step:?} crossed a partition")));
@@ -2167,6 +2279,9 @@ impl<M: MakesMachine> Sim<M> {
         let before = recording::before_step(&step, &self.cluster);
         let transactions = self.runs.before_step(&step, &self.cluster, self.options.plant);
         let ran = self.cluster.step(step);
+        if let Some(work) = &self.options.outside {
+            work.world.tell_time(self.cluster.elapsed_ms());
+        }
         for node in up.into_iter().filter(|n| !self.cluster.booted(*n)) {
             self.deaths += 1;
             for (origin, ..) in &mut self.wakes {
@@ -2176,6 +2291,10 @@ impl<M: MakesMachine> Sim<M> {
         let outputs = self.cluster.take_outputs();
         for output in &outputs {
             self.trace.absorb(output);
+            if let (node, Output::Engine(EngineOutput::Confirmed { activation, .. })) = output {
+                self.confirmed_heard
+                    .push((*node, scenario_name(&activation.actor), activation.epoch));
+            }
         }
         self.runs.after_step(&outputs, &self.cluster);
         // The trace check speaks first: whatever else this step broke, what it did is judged.
@@ -2367,6 +2486,8 @@ impl<M: MakesMachine> Sim<M> {
     fn event(&mut self, node: u64, output: Output) -> Option<Event> {
         match output {
             Output::Finish { call, result } => {
+                self.outside_work
+                    .answered(call, result.as_deref().map_err(|_| node_task::AskFailed));
                 if let Some((on, life)) = self.start_calls.remove(&call) {
                     if life == self.cluster.boots(on) {
                         self.start_replies.push((on, result.ok()));

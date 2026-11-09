@@ -201,9 +201,10 @@ pub fn save(slot: &Slot, current: Option<&Option<String>>) -> Result<Saved, Stri
 
 /// The future of one activation hook.
 pub fn activate<A: Actor>(
+    given: std::sync::Arc<A::Given>,
     mut ctx: Ctx,
 ) -> CatchPanic<impl Future<Output = Result<A, String>> + Send> {
-    CatchPanic::new(async move { A::activate(&mut ctx).await })
+    CatchPanic::new(async move { A::activate(&given, &mut ctx).await })
 }
 
 #[cfg(test)]
@@ -250,7 +251,8 @@ mod tests {
         fn must_be_send<T: Send>(_: &T) {}
         struct Nothing;
         impl Actor for Nothing {
-            async fn activate(_: &mut Ctx) -> Result<Self, String> {
+            type Given = ();
+            async fn activate(_: &(), _: &mut Ctx) -> Result<Self, String> {
                 Ok(Self)
             }
             async fn handle(&mut self, _: Vec<u8>, _: &mut Ctx) -> Result<Vec<u8>, String> {

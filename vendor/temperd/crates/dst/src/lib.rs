@@ -463,11 +463,13 @@ impl Runner {
 }
 
 #[derive(Debug)]
-struct Host<A> {
+struct Host<A: Actor> {
     node: Runner,
     local: LocalActors,
     exec: exec::Exec<A>,
     clock: Arc<NodeClock>,
+    /// What this node's program started its actors' code with.
+    given: Arc<A::Given>,
     paused: bool,
     /// The test actor's log as of its last commit here, read from the real database.
     views: BTreeMap<String, Vec<u64>>,
@@ -480,7 +482,7 @@ struct Host<A> {
     /// How many reads this node's disk had served when this process booted.
     disk_reads_at_boot: u64,
 }
-impl<A> Host<A> {
+impl<A: Actor> Host<A> {
     /// Storage wants a capture, and the database it would read is here.
     fn wants_capture(&self, actor: &str) -> bool {
         self.node.wants_capture(actor) && self.local.has(actor)
@@ -520,6 +522,8 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     /// Each node's disk and clock outlive its processes.
     disks: BTreeMap<u64, SimDisk>,
     clocks: BTreeMap<u64, Arc<NodeClock>>,
+    /// What every life of every node's program starts its actors' code with.
+    given: Arc<A::Given>,
     bucket: MemoryBucket,
     /// Each actor's owner record, as it read when the bucket had seen this many changes.
     owners_read: RefCell<BTreeMap<String, (u64, Option<Owner>)>>,
@@ -647,6 +651,7 @@ impl<A: Actor> Cluster<A> {
             nodes: BTreeMap::new(),
             disks: BTreeMap::new(),
             clocks: BTreeMap::new(),
+            given: Arc::default(),
             bucket: MemoryBucket::default(),
             owners_read: RefCell::default(),
             probes_noted: BTreeMap::new(),
@@ -733,6 +738,10 @@ impl<A: Actor> Cluster<A> {
                     .actors()
                     .any(|a| !h.node.status(&a.actor).active)
         })
+    }
+    /// What every node booted from here on starts its actors' code with.
+    pub fn start_nodes_with(&mut self, given: Arc<A::Given>) {
+        self.given = given;
     }
     /// How many processes this node has had.
     #[must_use]
@@ -1781,6 +1790,7 @@ impl<A: Actor> Cluster<A> {
                 local: LocalActors::new(local, "data", self.config),
                 exec: exec::Exec::default(),
                 clock,
+                given: self.given.clone(),
                 paused: false,
                 views: BTreeMap::new(),
                 running: BTreeMap::new(),

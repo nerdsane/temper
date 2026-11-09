@@ -168,7 +168,7 @@ impl<'a> Reading<'a> {
             if &*there_before != "false" {
                 let row = self.side.get(table_before, id).ok()?;
                 if let Some(held) = self.on_row(holds, before, &row, id) {
-                    assumed.push(String::from(implies_text(&there_before, &held)));
+                    assumed.push(implies_text(&there_before, &held));
                 }
             }
             let row = self.side.get(table_after, id).ok()?;

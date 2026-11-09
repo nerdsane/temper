@@ -17,6 +17,7 @@ pub mod caller;
 pub mod commit;
 pub mod dedup;
 pub mod deploy;
+pub mod effects;
 pub mod journal;
 pub mod keys;
 pub mod log;
@@ -24,11 +25,12 @@ pub mod outcome;
 pub mod outside;
 pub mod platform;
 pub mod policy;
-mod presented;
+mod presentation;
 pub mod read;
 pub mod read_models;
 pub mod scope;
 pub mod seal;
+pub mod served;
 pub mod start;
 
 use alloc::{string::String, vec::Vec};
@@ -96,6 +98,9 @@ pub trait ActorMachine {
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         running.map(drop).map_err(MachineError::from)
     }
+    /// Told, before it starts, what its node was started with for this actor's app, if anything. Most machines were
+    /// made knowing what they serve, and have no use for it.
+    fn serves(&mut self, _bundle: Option<&served::HeldBundle>) {}
     /// Runs before this holder serves anything, with what a restore gave it.
     fn start(&mut self, _txn: &mut impl Txn) -> Result<(), MachineError> {
         Ok(())
@@ -103,7 +108,8 @@ pub trait ActorMachine {
     /// The rest of this holder's start path, once its first snapshot is stored and its ownership rechecked
     /// (S-CLUSTER-03): it loads what the actor serves under and reads through the read door callers use, and keeps
     /// what that read came to for [`Self::read_at_start`]. `Err` means there is nothing to serve with, and that
-    /// stays in this actor, typed (S-TENANT-05).
+    /// stays in this actor, typed (S-TENANT-05). A machine that wraps another hands this, [`Self::read_at_start`] and
+    /// [`Self::told_on_nothing`] on to it, or its actors never load a bundle and every door claims.
     fn recovered(&mut self, _running: Option<&RunningScope>, _txn: &mut impl Txn) -> Result<(), StartFailure> {
         Ok(())
     }

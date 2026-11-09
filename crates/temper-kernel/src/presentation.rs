@@ -186,7 +186,7 @@ pub(crate) fn is_a_key_set(value: &Value) -> bool {
 
 /// The bytes base64url writes as this text, with no padding and only the one way to write them.
 fn bytes_of_base64url(text: &[u8]) -> Option<Vec<u8>> {
-    let bits_a_letter = BASE64URL.len().ilog2();
+    let bits_a_letter = BASE64URL.len().checked_ilog2()?;
     let mut bytes = Vec::new();
     let mut held = 0_u32;
     let mut bits_held = 0_u32;

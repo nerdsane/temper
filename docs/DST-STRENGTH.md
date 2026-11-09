@@ -2,7 +2,7 @@
 
 Sesh, 9 November: fix the weakness in the DST scenarios, where wrong code passes them. So this table holds what happens when the code is wrong on purpose. Each row is one wrong change, made in a scratch copy of the code at origin/main, with the scenarios that claim that code run against it. A wrong change that passes is a gap in the scenarios and not a bug. A gap is closed by a new scenario or a stronger check inside the nodes, with its own real red in its `RED.md`.
 
-Wrong changes tried: 271. Passed every scenario before: 105. Still passing now: 2, not counting 5 that change nothing a caller or a log can see and 6 on code nothing runs yet, each said in its row.
+Wrong changes tried: 271. Passed every scenario before: 105. Still passing now: 3, not counting 5 that change nothing a caller or a log can see and 6 on code nothing runs yet, each said in its row.
 
 - **Before** is the scenarios on main as they stood at 619eeb13: the scenarios of that code on six seeds, and those it passed again on 20 or 40. The older audit's three bugs and the fault list's attacks ran against every scenario. `5/6` is how many of the seeds tried failed. "not tried before" is a wrong change first made on a later main.
 - **Now** is what catches it with this table's new scenarios in, on six seeds. A row caught before was not run again.
