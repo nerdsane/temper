@@ -28,33 +28,34 @@ enum Who {
     Nobody,
 }
 
-/// Every action, with what the table says of it: the log it belongs on, and who may ask it.
-const CELLS: [(PlatformAction, bool, &[Who]); 20] = [
-    (PlatformAction::RecordPlatformIssuer, true, &[Who::Platform]),
-    (PlatformAction::ReadPlatformIssuer, true, &[Who::Platform]),
-    (PlatformAction::JoinNode, true, &[Who::Platform]),
-    (PlatformAction::ReadNode, true, &[Who::Platform]),
-    (PlatformAction::CreateTenant, true, &[Who::Platform]),
-    (PlatformAction::ClaimPair, true, &[Who::Platform]),
-    (PlatformAction::BindIssuer, false, &[Who::Platform]),
-    (PlatformAction::RotateKeys, false, &[Who::Platform]),
-    (PlatformAction::ReadBinding, false, &[Who::Platform]),
-    (PlatformAction::RecordIdentity, false, &[Who::Platform]),
-    (PlatformAction::ReadIdentity, false, &[Who::Platform]),
-    (PlatformAction::RecordVaultEntry, false, &[Who::Platform]),
-    (PlatformAction::ReadVaultEntry, false, &[Who::Platform]),
-    (PlatformAction::CreateApp, false, &[Who::Person, Who::Agent]),
-    (PlatformAction::RenameApp, false, &[Who::Person, Who::Agent]),
-    (
-        PlatformAction::DeleteApp,
-        false,
-        &[Who::Platform, Who::Person, Who::Agent],
-    ),
-    (PlatformAction::ReadApp, false, &[Who::Platform]),
-    (PlatformAction::RecordImport, false, &[Who::Platform]),
-    (PlatformAction::DeleteTenant, false, &[Who::Platform]),
-    (PlatformAction::EraseUser, false, &[Who::Platform, Who::Person]),
-];
+/// What the table says of an action: whether it belongs on the cluster's log, and who may ask it. It has no wildcard,
+/// so an action the kernel gains does not build until it has its row here.
+const fn cell(action: PlatformAction) -> (bool, &'static [Who]) {
+    match action {
+        PlatformAction::RecordPlatformIssuer
+        | PlatformAction::ReadPlatformIssuer
+        | PlatformAction::JoinNode
+        | PlatformAction::ReadNode
+        | PlatformAction::CreateTenant
+        | PlatformAction::ClaimPair
+        | PlatformAction::ResolveIssuer => (true, &[Who::Platform]),
+        PlatformAction::BindIssuer
+        | PlatformAction::RotateKeys
+        | PlatformAction::ReadBinding
+        | PlatformAction::RecordIdentity
+        | PlatformAction::ReadIdentity
+        | PlatformAction::RevokeIdentity
+        | PlatformAction::RecordVaultEntry
+        | PlatformAction::ReadVaultEntry
+        | PlatformAction::ReadApp
+        | PlatformAction::RecordImport
+        | PlatformAction::DeleteTenant
+        | PlatformAction::ReadStanding => (false, &[Who::Platform]),
+        PlatformAction::CreateApp | PlatformAction::RenameApp => (false, &[Who::Person, Who::Agent]),
+        PlatformAction::DeleteApp => (false, &[Who::Platform, Who::Person, Who::Agent]),
+        PlatformAction::EraseUser => (false, &[Who::Platform, Who::Person]),
+    }
+}
 
 /// A key no move takes, so a caller the table lets by goes no further than its input.
 fn nothing_it_takes() -> Vec<(String, temper_kernel::platform::Value)> {
@@ -126,7 +127,8 @@ fn script(script: &mut Script) -> Result<(), Stop> {
         (an_app(&tenant.managing), Who::Nobody),
         (anonymous(), Who::Nobody),
     ];
-    for (action, of_the_cluster, may_ask) in CELLS {
+    for action in PlatformAction::ALL {
+        let (of_the_cluster, may_ask) = cell(action);
         for (caller, who) in &callers {
             // On the cluster's log, no binding of it can say anything: only the platform's own credential reads there.
             let on_cluster = if *who == Who::Platform {

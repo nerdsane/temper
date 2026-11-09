@@ -140,7 +140,7 @@ pub enum PlatformAction {
 }
 
 impl PlatformAction {
-    const ALL: [Self; 23] = [
+    pub const ALL: [Self; 23] = [
         Self::RecordPlatformIssuer,
         Self::ReadPlatformIssuer,
         Self::JoinNode,
@@ -293,6 +293,9 @@ pub enum PlatformRefusal {
     NoSuch,
     /// It was deleted, and its id is retired for good.
     Gone,
+    /// This key holds another write on this log: another move, another caller or other input. It wrote nothing, as
+    /// on any other actor (S-COMMIT-03).
+    KeyConflict,
 }
 
 impl PlatformRefusal {
@@ -308,6 +311,7 @@ impl PlatformRefusal {
             Self::PairClaimed => out.push(b'c'),
             Self::NoSuch => out.push(b's'),
             Self::Gone => out.push(b'g'),
+            Self::KeyConflict => out.push(b'k'),
         }
     }
 
@@ -320,6 +324,7 @@ impl PlatformRefusal {
             b'c' => Self::PairClaimed,
             b's' => Self::NoSuch,
             b'g' => Self::Gone,
+            b'k' => Self::KeyConflict,
             _ => {
                 return Err(InputError::Malformed {
                     reading: "why a platform log refused",

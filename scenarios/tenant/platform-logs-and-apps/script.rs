@@ -5,7 +5,7 @@ use crate::Ending;
 use crate::workload::folded;
 use std::collections::{BTreeMap, BTreeSet};
 use temper_kernel::MachineError;
-use temper_kernel::commit::CommitRecord;
+use temper_kernel::commit::{CommitKey, CommitRecord};
 use temper_kernel::keys::{KeyId, VaultKey};
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::outside::OutsideChange;
@@ -14,7 +14,7 @@ use temper_kernel::platform::{
     PlatformRefusal, PlatformReply, PlatformRequest, Principal, TenantId, Value, app_in, app_value, field, tenant_in,
     tenant_value,
 };
-use temper_sim::{Event, Failure, Options, Scenario, Schedule, Sim, Step, World};
+use temper_sim::{Event, Failure, NodeView, Options, Scenario, Schedule, Sim, Step, World};
 
 /// Past the longest lease a seed can draw, and past the 20 s a caller's keepalive gives a silent peer.
 const LEASE_PASSED_MS: u64 = 25_000;
@@ -266,8 +266,112 @@ pub struct Watch {
     begun: BTreeMap<(String, u64), Answered>,
     /// Restores that had an answered move to look for.
     pub restores_checked: u64,
+    /// What each node has run or restored of a log since its view was last read.
+    unread: BTreeSet<(u64, String)>,
+    /// Each id any view holds as drawn, with the log and the key of the move that drew it.
+    drawn: BTreeMap<Value, (String, CommitKey)>,
+    /// Views of a log read, with something committed in them.
+    pub views_read: u64,
 }
 impl Watch {
+    /// What every view of every platform log holds, on each transition that ends a run or a restore there, answered
+    /// or not, since a row can stand in a holder's view and no caller ever hear of it.
+    pub fn in_node(&mut self, node: &NodeView<'_>) -> Result<(), String> {
+        for actor in node.actors() {
+            let at = (node.id(), actor);
+            if !self.unread.contains(&at) {
+                continue;
+            }
+            if let Some(rows) = node.rows(&at.1, LOG_PREFIX)? {
+                let mut commits = Vec::with_capacity(rows.len());
+                for (_, row) in &rows {
+                    let commit = CommitRecord::from_row(row)
+                        .map_err(|error| format!("{} on node {}: a row does not read: {}", at.1, at.0, error.0))?;
+                    commits.push(commit);
+                }
+                self.view(&at.1, &commits)?;
+                self.views_read += u64::from(!commits.is_empty());
+                self.unread.remove(&at);
+            }
+        }
+        Ok(())
+    }
+
+    fn view(&mut self, log: &str, commits: &[CommitRecord]) -> Result<(), String> {
+        let mut keys = BTreeMap::new();
+        let mut destroyed = BTreeMap::new();
+        let mut owners = BTreeMap::new();
+        let mut retired = BTreeSet::new();
+        let mut delete_at = None;
+        for commit in commits {
+            let at = commit.position;
+            if let Some(deleted) = delete_at {
+                return Err(format!(
+                    "{log} holds {} at {at}, after its tenant's delete at {deleted}",
+                    commit.action.as_str()
+                ));
+            }
+            if commit.action == name(PlatformAction::DeleteTenant.word()) {
+                delete_at = Some(at);
+            }
+            if let Some(first) = keys.insert(&commit.key, at) {
+                return Err(format!("{log} holds one key at {first} and {at}: {:?}", commit.key));
+            }
+            for journaled in commit
+                .outside_changes()
+                .map_err(|error| format!("{log} at {at}: a change does not read: {}", error.0))?
+            {
+                if let OutsideChange::KeyDestroyed { key } = journaled.change()
+                    && let Some(first) = destroyed.insert(key.text(), at)
+                {
+                    return Err(format!("{log} destroys {} at {first} and {at}", key.text()));
+                }
+            }
+            self.drew(log, commit)?;
+            for app in commit.written.iter().filter(|one| one.record == name(field::APP)) {
+                if !retired.insert(&app.id) {
+                    return Err(format!(
+                        "{log} wrote app {} at {at}, after it was retired",
+                        app.id.as_str()
+                    ));
+                }
+                if app.fields.get(&name(field::RETIRED)) != Some(&Value::Bool(true)) {
+                    retired.remove(&app.id);
+                }
+                let owner = app.fields.get(&name(field::INSTALLING_OWNER));
+                let first = *owners.entry(&app.id).or_insert(owner);
+                if owner.is_none() || first != owner {
+                    return Err(format!(
+                        "{log} at {at} has app {} installed by {owner:?}, and it was {first:?}",
+                        app.id.as_str()
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// An id belongs to the one move that drew it, on every view, answered or not.
+    fn drew(&mut self, log: &str, commit: &CommitRecord) -> Result<(), String> {
+        let its_field = if commit.action == name(PlatformAction::CreateTenant.word()) {
+            field::TENANT
+        } else if commit.action == name(PlatformAction::CreateApp.word()) {
+            field::APP
+        } else {
+            return Ok(());
+        };
+        let drawn = commit.written.first().and_then(|one| one.fields.get(&name(its_field)));
+        let Some(drawn) = drawn else {
+            return Err(format!("{log} at {} drew no {its_field}", commit.position));
+        };
+        let by = (log.to_owned(), commit.key.clone());
+        let first = self.drawn.entry(drawn.clone()).or_insert_with(|| by.clone());
+        if *first != by {
+            return Err(format!("the id {drawn:?} was drawn by two moves: {first:?} and {by:?}"));
+        }
+        Ok(())
+    }
+
     pub fn heard(&mut self, event: &Event) -> Result<(), String> {
         let misread = |error: MachineError| format!("a platform form did not read: {}", error.0);
         match event {
@@ -282,13 +386,23 @@ impl Watch {
                 let owed = self.answered.get(actor).cloned().unwrap_or_default();
                 self.begun.insert((actor.clone(), *epoch), owed);
             }
-            Event::Restored { actor, epoch, rows, .. } => {
+            Event::Restored {
+                node,
+                actor,
+                epoch,
+                rows,
+                ..
+            } => {
+                self.unread.insert((*node, actor.clone()));
                 let Some(owed) = self.begun.remove(&(actor.clone(), *epoch)) else {
                     return Err(format!(
                         "{actor} finished a restore at epoch {epoch} that nobody heard begin"
                     ));
                 };
                 self.restored(actor, &owed, rows)?;
+            }
+            Event::Finished { node, actor, .. } => {
+                self.unread.insert((*node, actor.clone()));
             }
             _ => {}
         }
@@ -387,6 +501,9 @@ impl Scenario for Heard {
             self.answers.insert(request.key, reply.clone());
         }
         self.watch.heard(event)
+    }
+    fn in_node(&mut self, node: &NodeView<'_>) -> Result<(), String> {
+        self.watch.in_node(node)
     }
 }
 
