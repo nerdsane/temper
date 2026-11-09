@@ -834,7 +834,7 @@ pub fn transition<S: Evaluates>(
     };
     for require in &action.guard {
         let holds = side.evaluated(&require.condition, &frame)?;
-        if false && !side.may_go_on(&holds)? {
+        if !side.may_go_on(&holds)? {
             return stop_short(Refusal::Guard {
                 sentence: require.sentence.clone(),
             });
@@ -848,7 +848,7 @@ pub fn transition<S: Evaluates>(
         now: &now,
     };
     let own = match &this {
-        Some(this) => this.clone(),
+        Some(this) => side.stamped(this, Stamp::Updated, &now)?,
         None => blank_record(side, record, BTreeMap::new(), &now)?,
     };
     writes.put_row(side, &action.record, &id, own)?;

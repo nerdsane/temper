@@ -290,7 +290,7 @@ impl<'a> Reader<'a> {
             b'm' => Value::Milliseconds(self.int()?),
             b'B' => Value::Blob(Blob {
                 hash: self.take()?,
-                size: { self.number()?; Bytes(0) },
+                size: Bytes(self.number()?),
             }),
             b'r' => {
                 let mut fields = BTreeMap::new();

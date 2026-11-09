@@ -995,7 +995,7 @@ impl LogSoFar {
     /// is said from the rows before it.
     fn read(app: &App, txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut log = Self::default();
-        for (_, row) in txn.list(LOG_PREFIX, b"", 40)? {
+        for (_, row) in txn.list(LOG_PREFIX, b"", usize::MAX)? {
             let commit = CommitRecord::from_row(&row)?;
             log.next_position = commit
                 .position
@@ -1182,7 +1182,7 @@ impl Stored {
             final(self).caused_by == old(self).caused_by,
     @*/
     {
-        self.follow_ons = moved.into_follow_ons(); self.follow_ons.reverse();
+        self.follow_ons = moved.into_follow_ons();
         self.written = written;
         self.next_due = next_due;
     }
@@ -1318,7 +1318,7 @@ impl MoveMachine {
             return Err(RefusedFor::UndeclaredAction);
         };
         let server = ServerValues {
-            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+            principal: request.principal.clone(),
             commit_time: now.clone(),
             stored_bytes: None,
         };
@@ -1488,8 +1488,7 @@ impl MoveMachine {
     fn run_read(&self, request: &ReadRequest, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let position = log.last_position();
-        let any = self.table.app().records.iter().find_map(|one| log.records.record(&one.name, &request.id));
-        let reply = match (any, position) {
+        let reply = match (log.records.record(&request.record, &request.id), position) {
             (Some(fields), Some(position)) => ReadReply::Found {
                 fields: fields.clone(),
                 position,
@@ -1655,7 +1654,7 @@ impl ActorMachine for MoveMachine {
             if log.commit_time(txn.now()) < armed.due {
                 let deadline_ms = seam_ms(&armed.due)
                     .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
-                return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, 0);
+                return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
             }
         }
         self.commit_move(log.next_position, log, &request, Cause::TimerFire, Some(&fired), txn)?;
@@ -1679,6 +1678,6 @@ impl ActorMachine for MoveMachine {
         let request = kernel_request(delivered.trace_context)?;
         let cause = CommitCause::Kernel(KernelCause::GiveUp { arming });
         Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)?;
-        Ok(false)
+        Ok(true)
     }
 }
