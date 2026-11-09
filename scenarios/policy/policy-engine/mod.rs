@@ -2,7 +2,9 @@
 //! through the simulator.
 use crate::Entry;
 
+mod a_condition_decides_what_it_says;
 mod a_condition_with_no_form_is_never_dropped;
+mod acting_for_is_the_person_behind_the_move;
 mod cause_is_in_every_request;
 mod engine_error_on_a_fire_is_journaled;
 mod erroring_statement_is_never_skipped;
@@ -20,6 +22,14 @@ mod record_with_the_callers_id_merges_nothing;
 mod twins;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_condition_decides_what_it_says",
+        run: a_condition_decides_what_it_says::run,
+    },
+    Entry {
+        name: "acting_for_is_the_person_behind_the_move",
+        run: acting_for_is_the_person_behind_the_move::run,
+    },
     Entry {
         name: "record_fields_named_like_the_request",
         run: record_fields_named_like_the_request::run,

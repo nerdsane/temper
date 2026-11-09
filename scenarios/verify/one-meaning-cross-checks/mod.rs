@@ -7,6 +7,7 @@ mod fixture;
 mod fixture_app;
 mod fixture_key;
 mod fixture_readings_match_the_key;
+mod terms_and_values_agree_on_every_move;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
@@ -16,5 +17,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "fixture_readings_match_the_key",
         run: fixture_readings_match_the_key::run,
+    },
+    Entry {
+        name: "terms_and_values_agree_on_every_move",
+        run: terms_and_values_agree_on_every_move::run,
     },
 ];
