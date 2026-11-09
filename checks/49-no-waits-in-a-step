@@ -9,6 +9,8 @@
 # step, all later work data.
 # covers = ["S-WORK-08"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "scenarios", "vendor", "checks/one-step", "checks/crates.txt"]
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
