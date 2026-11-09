@@ -9,6 +9,7 @@ use temper_ir::kinds::App;
 use temper_ir::verdict_record::{PinnedTool, RuleOutcome, RuleVerdict, VerdictRecord};
 
 use crate::proof_budget::ProofStore;
+use crate::review::StandInReviewer;
 use crate::rules::{RuleJudgement, judge_rules};
 use crate::solvers::Tools;
 
@@ -83,6 +84,7 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
             .collect(),
         admitted: None,
         review: Default::default(),
+        modules: Vec::new(),
     }
 }
 
@@ -92,17 +94,18 @@ pub fn verdict_with(bundle: &[u8], pinned_tools: Vec<PinnedTool>, tools: &Tools)
     verdict_record_of(bundle, judge(bundle, |app| judge_every_rule(app, tools)), pinned_tools)
 }
 
-/// The verdict on a bundle with what proves and builds its modules, as the admission program runs it. No reviewer is
-/// configured yet, so a bundle with modules that proves and builds is refused by that type (S-VERIFY-08).
+/// The verdict on a bundle with what proves and builds its modules, as the admission program runs it, under the stand-in
+/// reviewer (decision 115), which passes only temper-v2's own sample modules and answers nothing else (S-VERIFY-08).
 pub fn verdict_of_a_proposal(
     bundle: &[u8],
     pinned_tools: Vec<PinnedTool>,
     tools: &Tools,
     module_tools: &mut dyn ModuleTools,
 ) -> VerdictRecord {
+    let mut reviewer = StandInReviewer;
     let steps = ModuleSteps {
         tools: module_tools,
-        reviewer: None,
+        reviewer: Some(&mut reviewer),
         stored: &[],
     };
     let judged = judge_with_modules(bundle, |app| judge_every_rule(app, tools), steps);

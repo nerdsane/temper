@@ -27,15 +27,12 @@ rustc --edition 2024 --cap-lints allow -o "$built/proofs" -L "dependency=$target
     --extern "temper_check=$target/libtemper_check.rlib" \
     --extern "temper_ir=$target/libtemper_ir.rlib" \
     checks/module-build/proofs.rs || exit 2
-verus="$(command -v verus)" || exit 2
+# The real Verus, as admission runs it: its driver with only the two settings Sesh allowed it (decision 120).
+verus="$(readlink -f "$(command -v verus)")" || exit 2
 compiler="$(rustc --print sysroot)/bin/rustc"
 macros="$(dirname "$(readlink -f "$verus")")/libverus_builtin_macros.so"
 [ -x "$compiler" ] && [ -f "$macros" ] || exit 2
-cat > "$built/verus-with-its-environment" <<WRAPPER
-#!/bin/sh
-export PATH='$PATH' HOME='$HOME' RUSTUP_HOME='${RUSTUP_HOME:-$HOME/.rustup}'
-exec '$verus' "\$@"
-WRAPPER
-printf '#!/bin/sh\nexit 0\n' > "$built/verus-says-nothing"
-chmod +x "$built/verus-with-its-environment" "$built/verus-says-nothing"
-"$built/proofs" "$built/verus-with-its-environment" "$compiler" "$macros" "$built" "$built/verus-says-nothing" "$solvers"
+mkdir -p "$built/silent"
+printf '#!/bin/sh\nexit 0\n' > "$built/silent/rust_verify"
+chmod +x "$built/silent/rust_verify"
+"$built/proofs" "$verus" "$compiler" "$macros" "$built" "$built/silent/verus" "$solvers"

@@ -295,6 +295,7 @@ fn main() -> ExitCode {
         rustc: rustc.clone(),
         macros: macros.clone(),
         built: built.clone(),
+        module_compile: compile.clone(),
     };
     let mut broken = Vec::new();
     let compiler = Compiler::new(compile.into(), Path::new(built));

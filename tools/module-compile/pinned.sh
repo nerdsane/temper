@@ -14,5 +14,7 @@ flags="$flags${sep}-Ccodegen-units=1${sep}-Cstrip=symbols${sep}-Cdebuginfo=0"
 env -u RUSTC_WRAPPER -u RUSTFLAGS CARGO_ENCODED_RUSTFLAGS="$flags" CARGO_TARGET_DIR="$out" CARGO_INCREMENTAL=0 \
     CFLAGS="-ffile-prefix-map=$registry=/registry -ffile-prefix-map=$out=/build" SOURCE_DATE_EPOCH=0 \
     cargo build -q --locked --release --manifest-path "$root/tools/module-compile/Cargo.toml" --bin temper-module-compile
-binary="$out/release/temper-module-compile"
+# Installed by the name the lock gives it.
+cp "$out/release/temper-module-compile" "$out/module_compile"
+binary="$out/module_compile"
 echo "$binary $(sha256sum "$binary" | cut -d' ' -f1)"

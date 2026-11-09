@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 
 use temper_check::gate::ModuleTools;
-use temper_io::{make_directories, run_with_input, write_text};
+use temper_io::{make_directories, run_verus_driver, run_with_input, write_text};
 use temper_ir::kinds::expr::{BinaryOp, Expr, ManyOp, UnaryOp};
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::limits::{Count, MODULE_FLAT_PARAMETERS, MODULE_TOOL_SAID_CHARACTERS};
@@ -984,6 +984,33 @@ pub struct ModuleToolPaths {
     pub rustc: String,
     /// The macro that erases what only Verus reads.
     pub verus_macros: String,
+    /// Verus's driver, which admission runs as the `verus` launcher would, and the solver it was built against.
+    pub rust_verify: String,
+    pub verus_z3: String,
+    /// What compiles a built module for a node's engine (S-MODULE-03).
+    pub module_compile: String,
+}
+
+impl ModuleToolPaths {
+    /// The paths of the tools beside these, as the lock resolves them: Verus's macro, driver and solver beside it.
+    pub fn beside(verus: &str, rustc: &str, module_compile: &str) -> Self {
+        let directory = verus.rsplit_once('/').map_or(".", |(directory, _)| directory);
+        Self {
+            verus: verus.to_string(),
+            rustc: rustc.to_string(),
+            verus_macros: macros_beside(verus),
+            rust_verify: format!("{directory}/rust_verify"),
+            verus_z3: format!("{directory}/z3"),
+            module_compile: module_compile.to_string(),
+        }
+    }
+
+    /// The pinned toolchain's libraries, which Verus's driver loads: the `lib` beside the locked rustc's `bin`.
+    fn toolchain_libraries(&self) -> String {
+        let bin = self.rustc.rsplit_once('/').map_or(".", |(directory, _)| directory);
+        let sysroot = bin.rsplit_once('/').map_or(".", |(directory, _)| directory);
+        format!("{sysroot}/lib")
+    }
 }
 
 /// The macro beside a Verus found at this path.
@@ -1014,7 +1041,10 @@ fn verus_proved_all(output: &str) -> bool {
 /// was given, is a refusal and never a warning.
 fn prove(tools: &ModuleToolPaths, file: &str, directory: &str) -> Result<(), String> {
     let args = [file.to_string(), "--crate-type=lib".to_string()];
-    let finished = run_with_input(&tools.verus, &args, "")
+    // Verus's driver, with what the launcher would give it and nothing else (Sesh, decision 120: "yes, let Verus have
+    // those two settings"), each from the lock's paths.
+    let libraries = tools.toolchain_libraries();
+    let finished = run_verus_driver(&tools.rust_verify, &args, (&libraries, &tools.verus_z3))
         .map_err(|failure| format!("verus could not run: {} ({})", failure.doing, failure.kind))?;
     if finished.code == Some(0) && verus_proved_all(&finished.output) {
         return Ok(());
@@ -1069,6 +1099,17 @@ pub fn built_module_path(store: &str, contract: &ModuleContract) -> String {
 pub struct ModuleBuilder {
     pub tools: ModuleToolPaths,
     pub store: String,
+    /// Where what a node runs of each module goes, by its hash: beside the verdict that names it.
+    pub artefacts: String,
+}
+
+/// Where a node finds what it runs of a module this hash names, beside the verdicts that name it.
+pub fn artefact_path(artefacts: &str, hash: &str) -> String {
+    format!("{artefacts}/{hash}.artefact")
+}
+
+fn on_one_line(text: &str) -> String {
+    text.replace(['\n', '\r'], " ")
 }
 
 impl ModuleTools for ModuleBuilder {
@@ -1092,6 +1133,24 @@ impl ModuleTools for ModuleBuilder {
         write_text(&interface_at, &interface).map_err(could_not)?;
         prove(tools, &proof_at, &scratch)?;
         build(tools, &build_at, &interface_at, &out, &scratch)
+    }
+
+    /// The pinned compiler over what was built for this contract, for the engine a node runs it on. It writes what a node
+    /// runs beside the verdict under its own hash and prints that hash, which the verdict names, and a node loads nothing
+    /// that does not come to it (C-15), so admission reads nothing back.
+    fn compile_for_a_node(&mut self, contract: &ModuleContract) -> Result<String, String> {
+        let built = built_module_path(&self.store, contract);
+        let could_not = |failure: temper_io::IoFailure| format!("{} ({})", failure.doing, failure.kind);
+        make_directories(&self.artefacts).map_err(could_not)?;
+        let args = ["artefact".to_string(), built, self.artefacts.clone()];
+        let finished = run_with_input(&self.tools.module_compile, &args, "")
+            .map_err(|failure| format!("the module compiler could not run: {}", could_not(failure)))?;
+        let hash = finished.output.trim().to_string();
+        let is_a_hash = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
+        if finished.code != Some(0) || !is_a_hash {
+            return Err(format!("the module compiler did not compile it: {}", on_one_line(&hash)));
+        }
+        Ok(hash)
     }
 }
 

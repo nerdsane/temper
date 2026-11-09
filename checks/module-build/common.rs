@@ -30,6 +30,8 @@ pub struct Found {
     pub rustc: String,
     pub macros: String,
     pub built: String,
+    /// What compiles a built module for a node.
+    pub module_compile: String,
 }
 
 impl Found {
@@ -37,11 +39,11 @@ impl Found {
     pub fn builder(&self, store: &str) -> ModuleBuilder {
         ModuleBuilder {
             tools: ModuleToolPaths {
-                verus: self.verus.clone(),
-                rustc: self.rustc.clone(),
                 verus_macros: self.macros.clone(),
+                ..ModuleToolPaths::beside(&self.verus, &self.rustc, &self.module_compile)
             },
             store: format!("{}/stores/{store}", self.built),
+            artefacts: format!("{}/artefacts/{store}", self.built),
         }
     }
 }

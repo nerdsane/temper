@@ -6,8 +6,8 @@
 //! and its last line says the rest: `admission: admitted`, `admission: refused` or `admission: will not run`. Told
 //! anything else, it says first what it was built from (C-13), which is the one way to ask a program with no modes.
 
-use temper_admission::gate::verdict_of_a_proposal;
-use temper_admission::modules::{ModuleBuilder, ModuleToolPaths, macros_beside};
+use temper_admission::gate::{bundle_hash, verdict_of_a_proposal};
+use temper_admission::modules::{ModuleBuilder, ModuleToolPaths};
 use temper_admission::solvers::Tools;
 use temper_admission::store::journal;
 use temper_admission::tool_lock::compare_with_path;
@@ -65,13 +65,15 @@ fn run(args: &[String]) -> Result<bool, WillNotRun> {
         calculus: String::new(),
         scratch: String::new(),
     };
+    // Each tool where the lock found it, so what runs is what was compared: Verus's driver and solver beside it, and the
+    // compiler whose artefacts go beside the verdict that names them (Sesh, decisions 118 and 120).
+    let mut tools_for_modules = ModuleToolPaths::beside(&path_of("verus"), &path_of("rustc"), &path_of("module_compile"));
+    tools_for_modules.rust_verify = path_of("rust_verify");
+    tools_for_modules.verus_z3 = path_of("verus_z3");
     let mut module_tools = ModuleBuilder {
-        tools: ModuleToolPaths {
-            verus_macros: macros_beside(&path_of("verus")),
-            verus: path_of("verus"),
-            rustc: path_of("rustc"),
-        },
+        tools: tools_for_modules,
         store: inputs.store.to_string(),
+        artefacts: format!("{}/{}", inputs.store, bundle_hash(&bundle)),
     };
     let record = verdict_of_a_proposal(&bundle, pinned, &solvers, &mut module_tools);
     let path = journal(inputs.store, &record).map_err(WillNotRun::Store)?;

@@ -134,12 +134,12 @@ fn run(found: &Found, solvers: &str, verus_says_nothing: &str, broken: &mut Vec<
 
     // A failed or skipped run is no pass, whether the tool isn't there or it says it proved nothing.
     let mut gone = found.builder("proofs-gone");
-    gone.tools.verus = format!("{}/no-such-verus", found.built);
+    gone.tools.rust_verify = format!("{}/no-such/rust_verify", found.built);
     if gone.prove_and_build(&at_least_zero(SOUND), SOUND).is_ok() {
         broken.push("with no Verus to run, a module passed its proof".to_string());
     }
     let mut silent = found.builder("proofs-silent");
-    silent.tools.verus = verus_says_nothing.to_string();
+    silent.tools.rust_verify = verus_says_nothing.replace("/verus", "/rust_verify");
     if silent.prove_and_build(&at_least_zero(SOUND), SOUND).is_ok() {
         broken.push("a Verus that exited 0 and proved nothing passed a module".to_string());
     }
@@ -277,6 +277,7 @@ fn main() -> ExitCode {
         rustc: rustc.clone(),
         macros: macros.clone(),
         built: built.clone(),
+        module_compile: String::new(),
     };
     let mut broken = Vec::new();
     run(&found, solvers, verus_says_nothing, &mut broken);

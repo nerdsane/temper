@@ -126,6 +126,8 @@ pub struct Judged {
     pub admitted: Option<Admitted>,
     /// What the review step made of the bundle's modules.
     pub review: ModuleReviews,
+    /// What a node may run of each module, `<name> <hash of what admission compiled>`, once every module passed.
+    pub modules: Vec<String>,
 }
 
 impl Judged {
@@ -142,6 +144,7 @@ impl Judged {
                 .collect(),
             admitted: None,
             review: ModuleReviews::default(),
+            modules: Vec::new(),
         }
     }
 
@@ -156,6 +159,7 @@ impl Judged {
             steps_not_run: [STORED_RECORDS, VACUITY].map(ToString::to_string).to_vec(),
             admitted: None,
             review: ModuleReviews::default(),
+            modules: Vec::new(),
         }
     }
 }
@@ -222,6 +226,7 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
         stored,
     } = steps;
     let mut asks = Vec::new();
+    let mut compiled = Vec::new();
     for contract in &app.module_contracts {
         let name = contract.name.as_str();
         let Some(source) = source_named(contract, sources) else {
@@ -235,6 +240,10 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
         };
         if let Err(why) = tools.prove_and_build(contract, source) {
             return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why)));
+        }
+        match tools.compile_for_a_node(contract) {
+            Ok(hash) => compiled.push(format!("{name} {hash}")),
+            Err(why) => return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why))),
         }
         let answer = stored
             .iter()
@@ -304,6 +313,8 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
         Some(_) => [REVIEW, VACUITY].map(ToString::to_string).to_vec(),
         None => [STORED_RECORDS, VACUITY].map(ToString::to_string).to_vec(),
     };
+    // A node runs only what passed every step, so a refused bundle names nothing to run.
+    let modules = if refused_at.is_none() { compiled } else { Vec::new() };
     Judged {
         refused_at,
         rules: Vec::new(),
@@ -311,6 +322,7 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
         steps_not_run,
         admitted: None,
         review,
+        modules,
     }
 }
 
@@ -393,7 +405,7 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
         published: Vec::new(),
         stored: None,
         review: judged.review,
-        modules: Vec::new(),
+        modules: judged.modules,
     };
     if let Some(admitted) = &judged.admitted {
         let sheet = policy_sheet(&SheetFacts {
@@ -439,6 +451,11 @@ pub trait Reviewer {
 pub trait ModuleTools {
     /// Proves this source against this contract and builds it, or says why that failed.
     fn prove_and_build(&mut self, contract: &ModuleContract, source: &str) -> Result<(), String>;
+    /// What a node runs of the module last built for this contract, compiled for its engine by the pinned compiler, by
+    /// the hash a verdict names it under, in hex (S-MODULE-03, C-15).
+    fn compile_for_a_node(&mut self, contract: &ModuleContract) -> Result<String, String> {
+        Err(format!("nothing compiles {} for a node here", contract.name.as_str()))
+    }
 }
 
 /// What a bundle's modules are judged with.
