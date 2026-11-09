@@ -838,7 +838,12 @@ fn grant_of(body: &[u8]) -> Option<(HolderNamed, (Grantable, Option<Value>))> {
         match (key.as_str(), value) {
             ("holder", value) if holder.is_none() => holder = Some(HolderNamed::Id(OpaqueId::new(some_text(value)?))),
             ("subject", value) if holder.is_none() => holder = Some(HolderNamed::Subject(some_text(value)?)),
-            ("expiry", value) if expiry.is_none() => expiry = Some(Value::Time(as_time(as_value(value)?)?)),
+            ("expiry", value) if expiry.is_none() => {
+                let Value::Int(ends) = as_value(value)? else {
+                    return None;
+                };
+                expiry = Some(Value::Time(Time(ends)));
+            }
             ("group", value) if gives.is_none() => {
                 gives = Some(Grantable::Group(GroupRef(Name::parse(&some_text(value)?).ok()?)));
             }
@@ -868,14 +873,6 @@ fn grant_of(body: &[u8]) -> Option<(HolderNamed, (Grantable, Option<Value>))> {
         _ => return None,
     };
     Some((holder?, (gives, expiry)))
-}
-
-/// A time a body gives as its count of milliseconds.
-fn as_time(value: Value) -> Option<Time> {
-    match value {
-        Value::Int(ms) => Some(Time(ms)),
-        _ => None,
-    }
 }
 
 fn text_of(fact: &std::collections::BTreeMap<Name, Value>, word: &str) -> Option<String> {

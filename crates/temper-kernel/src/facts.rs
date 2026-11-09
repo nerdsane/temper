@@ -1,8 +1,7 @@
 //! What the logs the kernel runs hold, each part typed (S-DOOR-09, C-03): a platform log's facts (S-LOG-11), and a
 //! control actor's proposals, pointer and pending decisions (S-VERIFY-02, S-EVOLVE-03, S-POLICY-06).
 //!
-//! A grant on a control actor's log is one such fact too (S-POLICY-03), and so are who the tenant's log says was erased
-//! and a diff an owner accepted (S-POLICY-09).
+//! A grant on a control actor's log is one such fact too (S-POLICY-03).
 //!
 //! A [`Fact`] is all those logs' commits are filled with, so what a caller sends goes through its type here before a
 //! commit can hold it, and text past its type is refused with no row. No type here holds a string or a [`Value`], each
@@ -449,17 +448,6 @@ pub(crate) enum Fact {
         record: OpaqueId,
     },
     Grant(GrantRow),
-    /// The tenant's log says this person was erased, so their grant counts for nothing here from now on (S-POLICY-09).
-    OwnerErased {
-        at: u64,
-        person: OpaqueId,
-    },
-    /// An owner accepted the permission diff of this proposal, which would put this bundle live (S-POLICY-05).
-    AcceptedDiff {
-        at: u64,
-        proposal: u64,
-        content: BundleHash,
-    },
 }
 
 /// What a record's fields hold, by each field's name.
@@ -587,19 +575,6 @@ impl Fact {
                 )
             }
             Self::Grant(row) => (GRANT, id_of_position(row.at)?, row.fields()?),
-            Self::OwnerErased { at, person } => (
-                ERASED,
-                id_of_position(*at)?,
-                fields_of([(PERSON, Value::User(person.clone()))])?,
-            ),
-            Self::AcceptedDiff { at, proposal, content } => (
-                ACCEPTED,
-                id_of_position(*at)?,
-                fields_of([
-                    (OF_PROPOSAL, number(*proposal)),
-                    (CONTENT, Value::Text(content.hex().into())),
-                ])?,
-            ),
         };
         Ok((Name::parse(kind)?, id, fields))
     }

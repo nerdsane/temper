@@ -19,7 +19,7 @@
 //! A grant is one row of this log (S-POLICY-03). An app's owners are whoever holds an ownership grant and has not been
 //! erased, and nothing else makes one: a role or group an app calls owner is another grant, which no rule here reads
 //! (S-POLICY-09). An erased owner's id is the pseudonym the door never gives out again (S-AUTH-01), so its row stays and
-//! no one acts as it. What a tenant's log says of an app's owners reaches this log by [`owner_news`].
+//! no one acts as it.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -137,13 +137,6 @@ pub enum ControlRequest {
         principal: Principal,
         key: String,
     },
-    /// The platform says this person's erasure committed in the tenant's log, so their grant stays on this log under a
-    /// pseudonym no one can act as and counts as no owner from here on (S-POLICY-09).
-    OwnerErased {
-        person: OpaqueId,
-        principal: Principal,
-        key: String,
-    },
     /// Give this grant: a move only a current owner makes where the grant is ownership (S-POLICY-09).
     Give {
         grant: GrantAsked,
@@ -153,13 +146,6 @@ pub enum ControlRequest {
     /// Take this grant away, on the same terms, and never the last owner's (S-POLICY-09).
     Take {
         grant: GrantAsked,
-        principal: Principal,
-        key: String,
-    },
-    /// An owner accepts the permission diff of the proposal at this position, naming the content it allows.
-    AcceptDiff {
-        proposal: u64,
-        content: String,
         principal: Principal,
         key: String,
     },
@@ -229,12 +215,6 @@ impl ControlRequest {
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
                 put_text(key, &mut out)?;
             }
-            Self::OwnerErased { person, principal, key } => {
-                out.push(b'x');
-                write_value(&Value::User(person.clone()), &mut out)?;
-                write_value(&Value::Principal(principal.clone()), &mut out)?;
-                put_text(key, &mut out)?;
-            }
             Self::Give { grant, principal, key } => {
                 out.push(b'g');
                 grant.write(&mut out)?;
@@ -244,18 +224,6 @@ impl ControlRequest {
             Self::Take { grant, principal, key } => {
                 out.push(b't');
                 grant.write(&mut out)?;
-                write_value(&Value::Principal(principal.clone()), &mut out)?;
-                put_text(key, &mut out)?;
-            }
-            Self::AcceptDiff {
-                proposal,
-                content,
-                principal,
-                key,
-            } => {
-                out.push(b'f');
-                write_u64(*proposal, &mut out);
-                put_text(content, &mut out)?;
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
                 put_text(key, &mut out)?;
             }
@@ -318,11 +286,6 @@ impl ControlRequest {
                 principal: principal(&mut reader)?,
                 key: reader.text()?,
             },
-            b'x' => Self::OwnerErased {
-                person: user(&mut reader)?,
-                principal: principal(&mut reader)?,
-                key: reader.text()?,
-            },
             b'g' => Self::Give {
                 grant: GrantAsked::read(&mut reader)?,
                 principal: principal(&mut reader)?,
@@ -330,12 +293,6 @@ impl ControlRequest {
             },
             b't' => Self::Take {
                 grant: GrantAsked::read(&mut reader)?,
-                principal: principal(&mut reader)?,
-                key: reader.text()?,
-            },
-            b'f' => Self::AcceptDiff {
-                proposal: reader.number()?,
-                content: reader.text()?,
                 principal: principal(&mut reader)?,
                 key: reader.text()?,
             },
@@ -637,23 +594,18 @@ pub(crate) const PARENT: &str = "parent";
 pub(crate) const HOLDER_EPOCH: &str = "holder_epoch";
 pub(crate) const REFUSED_WHY: &str = "refused_why";
 pub(crate) const ADMITTED: &str = "admitted";
-/// What holds a grant given or taken in the log, an erased person, and a diff an owner accepted.
+/// What holds a grant given or taken in the log, and an erased person.
 pub(crate) const GRANT: &str = "Grant";
 pub(crate) const ERASED: &str = "Erased";
-pub(crate) const ACCEPTED: &str = "AcceptedDiff";
 const RECORD_OWNER: &str = "RecordOwner";
-const OWNER_ERASED: &str = "OwnerErased";
 const GIVE: &str = "Give";
 const TAKE: &str = "Take";
-const ACCEPT_DIFF: &str = "AcceptDiff";
 pub(crate) const HOLDER: &str = "holder";
 pub(crate) const SCOPE: &str = "scope";
 pub(crate) const EXPIRY: &str = "expiry";
 pub(crate) const USES: &str = "budget";
 pub(crate) const TAKEN: &str = "taken";
 pub(crate) const PERSON: &str = "person";
-pub(crate) const OF_PROPOSAL: &str = "proposal";
-pub(crate) const CONTENT: &str = "content";
 /// What a grant gives, as a row holds it: the one of these it has.
 pub(crate) const GROUP: &str = "group";
 pub(crate) const ROLE: &str = "role";
@@ -696,16 +648,6 @@ pub fn pointer_moves(log: &[CommitRecord]) -> Vec<PointerMove> {
         })
     });
     moved.collect()
-}
-
-/// One permission diff an owner accepted, as a control actor's log holds it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AcceptedDiff {
-    /// The position of the control actor's log that accepted it.
-    pub position: u64,
-    /// The proposal whose diff it accepted.
-    pub proposal: u64,
-    pub by: Principal,
 }
 
 /// One grant as a control actor's log holds it (S-POLICY-03): who holds it, what it gives, how far it reaches, and who
@@ -911,63 +853,15 @@ pub fn owners_in(log: &[CommitRecord]) -> Vec<OpaqueId> {
     owners.into_iter().collect()
 }
 
-/// What the grants at the end of this control actor's log give (S-POLICY-03, S-POLICY-04), which Cedar reads as each
-/// principal's parents.
-pub fn authority_in(log: &[CommitRecord]) -> Authority {
-    let grants = grants_in(log);
-    let held = grants.iter().filter(|one| one.reads_whole()).map(Grant::held);
-    Authority::of(held.collect())
-}
-
 /// What these grants, as a control actor's log holds them, give a move decided at this time (S-POLICY-04).
 pub(crate) fn authority_at(grants: &[Grant], now: &Time) -> Authority {
     let gives = |one: &&Grant| one.reads_whole() && !one.ended_at(now);
     Authority::of(grants.iter().filter(gives).map(Grant::held).collect())
 }
 
-/// Each permission diff accepted in this control actor's log, in the log's order.
-pub fn accepted_diffs(log: &[CommitRecord]) -> Vec<AcceptedDiff> {
-    let accepted = log.iter().filter_map(|commit| {
-        let fields = &written_of(commit, ACCEPTED)?.fields;
-        Some(AcceptedDiff {
-            position: commit.position,
-            proposal: a_position(field_in(fields, OF_PROPOSAL)?).ok()?,
-            by: commit.principal.clone(),
-        })
-    });
-    accepted.collect()
-}
-
 /// The key of what the commit at this position of a tenant's log tells a control actor.
 fn news_key(position: u64) -> String {
     format!("platform/{position}")
-}
-
-/// What this commit of a tenant's platform log tells this app's control actor, if anything (S-POLICY-09): a create-app
-/// of this app gives its first owner, the person the verified credential named, and an erasure says who is gone. Its
-/// key comes from the commit, so a second delivery is one move.
-pub fn owner_news(commit: &CommitRecord, app: AppId) -> Option<ControlRequest> {
-    let action = PlatformAction::from_word(commit.action.as_str())?;
-    if action == PlatformAction::CreateApp {
-        let made = commit.written.first()?;
-        if field_in(&made.fields, field::APP) != Some(&app_value(app)) {
-            return None;
-        }
-        let owner = user_of(&made.fields, field::INSTALLING_OWNER)?;
-        return ControlRequest::first_owner(commit.position, owner).ok();
-    }
-    if action == PlatformAction::EraseUser {
-        let person = commit
-            .written
-            .iter()
-            .find_map(|row| user_of(&row.fields, field::USER))?;
-        return Some(ControlRequest::OwnerErased {
-            person,
-            principal: platform_principal().ok()?,
-            key: news_key(commit.position),
-        });
-    }
-    None
 }
 
 /// One pending decision as a control actor's log holds it (S-POLICY-06): a stored request for approval, which only its
@@ -1384,34 +1278,6 @@ impl<'a> Control<'a> {
         self.platform_move(move_name, fact, principal, key, txn)
     }
 
-    /// The tenant's log erased this person: their row stays, and their id counts for nothing here from now on
-    /// (S-POLICY-09, S-LOG-08).
-    fn owner_erased(
-        &self,
-        person: &OpaqueId,
-        principal: &Principal,
-        key: &str,
-        txn: &mut impl Txn,
-    ) -> Result<ControlReply, MachineError> {
-        let refused = |reason| Ok(ControlReply::Refused { reason });
-        if principal.kind() != CallerKind::Platform {
-            return refused(ControlRefusal::Caller);
-        }
-        let fact = Fact::OwnerErased {
-            at: self.log.next_position,
-            person: person.clone(),
-        };
-        let (_, _, fields) = fact.parts()?;
-        let move_name = name(OWNER_ERASED)?;
-        if let Some(known) = self.known_news(&move_name, ERASED, &fields, key) {
-            return Ok(known);
-        }
-        if self.is_erased(person) {
-            return refused(ControlRefusal::Erased);
-        }
-        self.platform_move(move_name, fact, principal, key, txn)
-    }
-
     /// What this grant can be: only what the bundle declares, and an ownership only whole and with no end, so that an
     /// app's owners change only by a move (S-POLICY-03, S-POLICY-09).
     fn can_be_given(&self, grant: &GrantAsked) -> bool {
@@ -1517,56 +1383,6 @@ impl<'a> Control<'a> {
         self.grant_move(&request, row, txn)
     }
 
-    /// A current owner says yes to this proposal's permission diff, naming the content it allows, which commits only
-    /// if that content is still what would take effect (S-POLICY-05, S-POLICY-09).
-    fn accept_diff(
-        &self,
-        proposal: u64,
-        content: &str,
-        principal: &Principal,
-        key: &str,
-        txn: &mut impl Txn,
-    ) -> Result<ControlReply, MachineError> {
-        let refused = |reason| Ok(ControlReply::Refused { reason });
-        let params = alloc::vec![
-            (
-                String::from(OF_PROPOSAL),
-                Value::Int(Int::from_i128(i128::from(proposal)))
-            ),
-            (String::from(CONTENT), Value::Text(content.into()))
-        ];
-        let request = Self::asked(name(ACCEPT_DIFF)?, params, principal, key)?;
-        if let Some(known) = self.known_key(&request)? {
-            return Ok(known);
-        }
-        if !self.is_owner(principal) {
-            return refused(ControlRefusal::NotAnOwner);
-        }
-        let Some(asked) = self.log.proposal(proposal, txn.epoch()) else {
-            return refused(ControlRefusal::NoSuchProposal);
-        };
-        if asked.outcome != AdmissionOutcome::Admitted {
-            return refused(ControlRefusal::NotAdmitted);
-        }
-        if asked.bundle.hex() != content {
-            return refused(ControlRefusal::NotThatContent);
-        }
-        if self.head.bundle != asked.parent.text() {
-            return Ok(ControlReply::Conflict {
-                head: self.head.bundle.clone(),
-                parent: asked.parent.text(),
-            });
-        }
-        let position = self.log.next_position;
-        let fact = Fact::AcceptedDiff {
-            at: position,
-            proposal,
-            content: asked.bundle,
-        };
-        self.append(position, &request, Cause::Request, fact, txn)?;
-        Ok(ControlReply::Committed { position })
-    }
-
     /// A caller's own ask (S-POLICY-06): one pending decision on what it asks, unless one already waits, which it hears
     /// of. So a retry needs no key of its own, and at most one waits per caller, action and record.
     fn ask_decision(
@@ -1646,15 +1462,8 @@ impl<'a> Control<'a> {
                 grants: Held::of(&self.log.commits).live(),
             }),
             ControlRequest::RecordOwner { owner, principal, key } => self.record_owner(owner, principal, key, txn),
-            ControlRequest::OwnerErased { person, principal, key } => self.owner_erased(person, principal, key, txn),
             ControlRequest::Give { grant, principal, key } => self.give(grant, principal, key, txn),
             ControlRequest::Take { grant, principal, key } => self.take(grant, principal, key, txn),
-            ControlRequest::AcceptDiff {
-                proposal,
-                content,
-                principal,
-                key,
-            } => self.accept_diff(*proposal, content, principal, key, txn),
             ControlRequest::AskDecision {
                 asked,
                 record,

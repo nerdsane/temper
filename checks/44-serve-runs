@@ -54,10 +54,11 @@ log=$work/run/out/node.log
 
 # Tenant, issuer, tenant, issuer, two apps; a move with no bundle, a bundle, a move, a read and its $metadata; an agent's move and read,
 # another tenant's person, the platform and no credential; a read; a note, a person with no grant refused a move only a
-# role permits, an owner giving that role and the person's move; after kill -9 a read, a move and a read; two notes, the
+# role permits, an owner refused making an owner of someone with no identity record, an owner giving that role and the
+# person's move; after kill -9 a read, a move and a read; two notes, the
 # same person's move under the same grant, the owner taking it, and the person's move refused; and the app with no
 # verdict: its bundle, and a move.
-want="200 200 200 200 200 200 422 200 200 200 200 403 403 404 403 401 200 200 403 200 200 200 200 200 200 200 200 200 403 503 422 "
+want="200 200 200 200 200 200 422 200 200 200 200 403 403 404 403 401 200 200 403 422 200 200 200 200 200 200 200 200 200 403 503 422 "
 said="$(sed -n 's/^\([0-9][0-9][0-9]\) .*/\1/p' "$work/printed" | tr '\n' ' ')"
 [ "$said" = "$want" ] || wrong "the answers came to $said, and should be $want"
 [ "$(grep -c '"says":"written over real http"' "$work/printed")" = 3 ] || wrong "a record did not read back, before and after kill -9"

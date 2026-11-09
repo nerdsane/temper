@@ -120,6 +120,7 @@ call ann GET "$record"
 # ---- a role is a grant on the app's control actor's log, which its owner gives by naming a subject ----
 call ann POST "$second/App.write" "$(body '{"says":"only a closer closes this"}')"
 call cara POST "$second/App.close" "$(body '{}')"
+call ann POST "/apps/$app/grants" "$(body '{"subject":"subject-who-never-signed-in","ownership":true}')"
 call ann POST "/apps/$app/grants" "$(body '{"subject":"subject-cara","role":"closer"}')"
 sleep 1
 call cara POST "$second/App.close" "$(body '{}')"
