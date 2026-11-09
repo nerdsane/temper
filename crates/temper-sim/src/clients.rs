@@ -136,7 +136,12 @@ impl<A: Asks, S> Clients<A, S> {
         self.finishing = true;
     }
 
-    /// No client is waiting to hear, and none has more to ask of what it was told to ask again.
+    /// The run is no longer done when the clients settle, so it can go on with them at rest.
+    pub const fn go_on(&mut self) {
+        self.finishing = false;
+    }
+
+    /// No client is waiting to hear, and nothing it was told to ask again is left.
     #[must_use]
     pub fn settled(&self) -> bool {
         self.again.is_empty() && self.clients.iter().all(Option::is_none)
@@ -188,6 +193,9 @@ impl<A: Asks, S> Clients<A, S> {
         let at = (0..self.clients.len())
             .map(|at| (start + at) % self.clients.len())
             .find(|at| self.clients[*at].is_none())?;
+        // An ask a client is making now gets its repeat from that client.
+        let asked_by = &self.asked_by;
+        self.again.retain(|request| !asked_by.contains_key(&request.body));
         if !self.again.is_empty() {
             let request = self.again.remove(rng.choose(self.again.len()));
             return Some(self.begin(at, request));

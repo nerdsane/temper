@@ -253,19 +253,25 @@ impl Shown {
                 }
             }
             Sighting::Restored {
-                node, actor, writes, ..
+                node,
+                actor,
+                epoch,
+                writes,
             } => {
                 // What a crash cut off went no further.
                 self.running.remove(&(node, actor.to_owned()));
                 let restored = owned(writes);
-                // What this restore does not hold is gone, and no caller was told of it, or the property that
-                // judged this restore has just said so. A later commit can fill its position under the same name,
-                // and that is another write, which a repeat of the request that made this one has no claim on.
-                for ((of, _), made) in self.made_for.range_mut((actor.to_owned(), Vec::new())..) {
-                    if of != actor {
-                        break;
+                // What the newest holder's restore does not hold is gone, and no caller was told of it, or the
+                // property that judged this restore has just said so. A later commit can fill its position under
+                // the same name, and that is another write, which a repeat of the request that made this one has
+                // no claim on. An older holder's restore says nothing of what a newer one has since made.
+                if self.owner_epochs.get(actor).is_none_or(|latest| epoch >= *latest) {
+                    for ((of, _), made) in self.made_for.range_mut((actor.to_owned(), Vec::new())..) {
+                        if of != actor {
+                            break;
+                        }
+                        made.retain(|write| restored.contains(write));
                     }
-                    made.retain(|write| restored.contains(write));
                 }
                 self.restored.entry(actor.to_owned()).or_default().extend(restored);
             }
