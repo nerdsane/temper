@@ -1,0 +1,89 @@
+# Used as a user: a real tool of a small business's size
+
+An agent building a tool on Temper from outside, from `docs/FIRST-RUN.md`, `docs/first-run/spec.qnt` and `tools/first-run/run.sh`, and reading code only after something failed. The tool is Spoke and Chain, a bicycle repair shop invented for this, `user-big-app/shop.qnt`: customers, parts, mechanics, jobs and invoices; a unique email on a customer and a unique SKU on a part; a job's accept sending a message to its part, its bench one to a mechanic, an invoice one to its customer; a quote that lapses after seven days and an invoice that falls due after its terms, both timers; an invoice charged to a card gateway outside; a manager's role for a write-off; six rules, one across jobs and invoices. Smaller apps on the way to it are beside it (`a-part`, `b-customer-part`, `c-three`, `d-four`, `e-five`), with `coord.qnt` for rules across two records and `module.qnt` for a module.
+
+Everything below is real: a SeaweedFS bucket in docker (`chrislusf/seaweedfs@sha256:ccad23e1...`, as `tools/first-run/run.sh` has it), keys made in files for each run and never printed, the real `temper-admission` with its pinned solvers, the real `temper-serve` on a real disk, and real HTTP from curl and Python in other processes. The first admission ran on `workspace-temper-v2-10`; everything else on `workspace-temper-v2-7`, at a load of 20 to 150 on 16 threads all the while, so every time here is that machine's. The scripts are in `user-big-app/`: `lib.sh` (bucket, keys, node, calls), `run1.sh` (tenant, issuer, app, admission, node, deploy, then a `drive*.sh`), `admit.sh` and `admit5.sh` (generator and admission, timed), `gateway.py` (the card gateway), `tap.py` and `tapread.py` (a recorder between the node and its bucket). Findings are by their number in `docs/DST-FINDINGS.md`.
+
+## How a person learns to write an app
+
+What's in `docs/` shows one record with no rule, no message, no timer and no outside call: `docs/first-run/spec.qnt`. Nothing in `docs/` says how to write a second record, a unique key, a message, a timer, an outside call, a role or a module. `docs/AUTHORING-PILOT.md` says what its sessions were given: the library's text in `crates/temper-quint/src/library.rs` and an app under `checks/explorer/gate_apps/`. So this app was written from those two, which is reading the crates. **Docs: a person has no guide past one record.**
+
+The part of a spec between `// temper:generated begin` and `end` has to be written by the generator. The only way to run it is `checks/authoring-pilot/fill.rs`, compiled by hand with `rustc` against a target directory, as `checks/authoring-pilot/admit` does; its own comment says it stands where `temper-bundle` will. Nothing in `docs/` says this either.
+
+## The stages, timed
+
+| Stage | What ran | Took | Commit |
+|---|---|---|---|
+| Build | `cargo build -p temper-serve -p temper-admission -p temper-check -p temper-ir`, then `fill.rs` by `rustc` | 157 s, warm | 11c17197 |
+| Generator | `fill` on each app | 0.14 to 2.5 s | 11c17197 |
+| Parse, explorer, proof, admission | `temper-admission --bundle <filled spec> --store <dir>`, `shop-no-rules` (35 moves, no rule) | 10.45 s, 3.58 s and 4.27 s on three runs | 58fe5099 |
+| The same, on newest main | every app | refused in 3 to 14 s before reading the bundle, **finding 64** | 11c17197 |
+| Node start | `temper-serve ... --app <prefix> <hash> <store>/<hash>` | 1.3 to 3.7 s when it started; 1 to 5 tries, **finding 62** | 58fe5099 |
+| Serving | a move, a read | most 0.06 to 0.4 s; about one in ten 2.1 to 2.5 s, **finding 62** | 58fe5099 |
+
+## What was tried
+
+### Admission on 1aaa8c75
+
+```
+$ temper-admission --bundle s/shop.qnt --store st
+admission: will not run: the proof checker is not the one this release's key names
+```
+
+Exit 1 in 4.9 s, for any bundle. Another user reached it first: finding 57, fixed at c858e3447.
+
+### Admission, app by app, at 58fe5099
+
+| App | Generator read | Admission said | Fair? |
+|---|---|---|---|
+| `a-part`: one record, one rule | moves=5 rules=1 | refused: `stock_never_below_zero rejected-not-yet-proven`; `explored to depth 4: 375 states, 15000 moves tried; cvc5 0 z3 0 checker 0; ran out of states per rule` | The rule is `stock >= 0` over a `take` whose guard holds `stock >= count`. The search ran out, and the prover was never asked (cvc5 0, z3 0). Nothing says what to do. SPEC 0.3's S-VERIFY-03 now says such a rule goes on to the prover |
+| `b-customer-part`: two records, two rules | moves=10 rules=2 | both `rejected-not-yet-proven`, cvc5 0 z3 0, ran out of states | as above |
+| `c-three`: three records, three rules | moves=15 rules=3 | `bench_is_never_overfull proven` (depth 11, 153 states, cvc5 8098 z3 9650 checker 301); the other two `rejected-not-yet-proven`, prover never asked | The rule the search finished was proved |
+| `d-four`: four records, four rules | moves=26 rules=4 | all four `rejected-not-yet-proven`; three `explored to depth 1: 135 states` | A fourth record took `bench_is_never_overfull` from proven to not proven: its states went to the other records' moves |
+| `coord`: two records; a rule that holds by each alone, one that needs both, one false | moves=5 rules=3 | `holds_by_each_alone rejected-needs-coordination`; `needs_them_to_agree rejected-false` with its run (`open_till`, `shut`, `fill`); `no_two_tills_share_a_sku rejected-false` with its run (two `open_till` with one SKU) | The runs are what a person needs. `rejected-needs-coordination` of a sum of two fields each never below zero says nothing of what to change |
+| `e-five`, the shop as first written, with `milliseconds(t.terms)` as the invoice timer's wait (`e-five.qnt` now holds the fix) | none | refused at parse: `Spec(Refusal { location: Location { line: 577, column: 45 }, reason: DurationNotLiteral, naming: Some(Name("milliseconds")) })` | The line is in the generator's output, not the file the person wrote, and the words are Rust's debug print. A wait written `t.terms`, a field typed `Millis`, is taken |
+| `module`: a part's price from a pure module | none | refused at parse: `ModuleMissing { hash: [0, 0, ... 0] }` | Fair that it's refused: `docs/NOT-WIRED.md` and `docs/AUTHORING-PILOT.md` say a bundle naming a module is refused. But the words are 32 zeros in a debug print, and nothing tells a person how a module's source or hash is given |
+| `shop-no-rules`: the shop with its rules taken out by `strip-rules.py` | moves=35 rules=0 | `admitted cd23a9a9...`, then `eca3e06f...` with the manager's role | A bundle with a rule can't be admitted today at all: `crates/temper-admission/src/gate.rs` stops one whose every rule is proven at `the evolution check against stored records: it has not landed`. So the shop served is the shop without its rules |
+
+### Serving the shop at 58fe5099 (`runs/r2`, `r3`, `r4`, `t1`)
+
+Each run: a tenant and an issuer made by the operator, an app made by its owner, admission into the app's store, the node started again with that bundle, the deploy posted, then the moves. Answers are cut to what matters.
+
+| Asked | Answer | Fair? |
+|---|---|---|
+| Start the node: `temper-serve --listen ... --bucket-endpoint ... --bucket run --bucket-keys ... --node 1 --data ... --root-key ... --platform-issuer ...` | on 1 to 4 tries in 5: `node: stopped: S3 startup conditional-write probe failed: Duplicate("...") was told Failed("deadline elapsed")`, and `Create`, `Replace`, `Stale` the same, each about 2.2 s after it began | No. **Finding 62**: the bucket answered every probe within 10 ms |
+| `POST /tenants`, `/tenants/<t>/issuers`, `/apps`, `/apps/<a>/bundles` | 200 each; the deploy `{"bundle":"cd23a9a9...","position":3,"nodes_confirmed":false}` | Yes; `nodes_confirmed` false is what NOT-WIRED says |
+| `POST .../Customer('asha')/App.sign_up` `{"email":"asha@shop.invalid","name":"Asha"}` | 200 `recorded`, 0.28 s | Yes |
+| `POST .../Invoice('i1')/App.raise_it` with `terms` 3000, whose timer fires `fall_due` (`r3`) | 8 s and 28 s on: position 1, status still `Raised`, `$history` one move, the node's log nothing | No. **Finding 63**: the policy didn't let a person make `fall_due`, so the fire, acting as its armer, was refused, and admission had admitted that |
+| The same with `fall_due` permitted to a person (`r4`) | 8 s on: `Overdue`, `updated` exactly 3000 ms after `created`; `$history` shows `fall_due` | Yes |
+| `POST .../Invoice('i3')/App.fall_due` by hand | 422 `guard`: `Only the clock makes an invoice overdue.`, `caused by TimerFire`, `no_decision_helps` | Yes, in the app's words |
+| The invoice's message to its customer, `DoOwe` | 8 s on, the customer's `owed` is 0 at position 0 | It never left: NOT-WIRED says a node has no Messaging, so no follow-on runs. The move answers 200 `recorded`, and nothing a caller can read says its message went nowhere |
+| `POST .../Invoice('i2')/App.charge`, an outside call to `gateway.py` on 127.0.0.1:18099 | 200 `recorded`; 8 s on, still `Charging`; the gateway heard nothing | As above: NOT-WIRED says no outside effect is carried out. The record stays `Charging` for good, and nothing says why |
+| One idempotency key three times, the third with another body | `recorded`, `replayed`, then 409 `key_conflict`, `another idempotency key would pass` | Yes |
+| `kill -9`, then a start on the same disk and bucket | the part's stock and position as they were; the next move at the next position | Yes |
+| An invoice with `terms` 2000, the node killed at once and started 6 s later | read after the start: `Overdue`, `updated` 2000 ms after `created` | Yes: the timer ran after the restart, at its time |
+| A second version over the deployed one | 422 `{"code":"new_version_not_checked_yet"}` | What NOT-WIRED says. The answer has no `words` and no way on, unlike the other refusals |
+| `GET /status`, `/status/<app>`, as the operator and as the owner | 503 `{"code":"unavailable"}` | No route says whether the node is well |
+| `POST .../Invoice('i1')/App.write_off`, which needs a manager | 403 `not_allowed`: `a holder of the role manager, by a grant would pass. To ask, file a pending decision on a move of write_off on i1.` | Yes, and it says what to do |
+| `POST /apps/<a>/grants` `{"subject":"subject-owner","role":"manager"}`, then the write-off again | 200, then 200 `recorded`, `WrittenOff` | Yes |
+| 30 `take` of one from a part holding 22, on 10 threads | 22 `recorded`, 8 422 `guard`; stock 0 | Yes: none lost, none over |
+| One email under ten ids at once | 1 `recorded`, 9 409 `key_held` | Yes |
+| 200 sign-ups one by one, each its own email | all 200 `recorded`, 1.1 a second, p50 0.19 s, p90 2.43 s, max 6.7 s | Slow: a unique key costs a claim |
+| 200 more on 16 threads | all 200, 1.8 a second, p50 7.4 s, max 20.5 s | Slow |
+| 300 moves on one record, one by one | all 300, 10.1 a second, p50 0.09 s, max 0.24 s | |
+| 40 hires one by one, no unique key | 34 in 0.11 to 0.46 s; 6 in 2.25 to 2.40 s | **Finding 62** |
+| 25 more through `tap.py` | 24 in 0.17 to 0.30 s, one in 2.48 s; every bucket answer within 0.8 s, most within 10 ms; in the slow one the node sent nothing to the bucket for 2.25 s after a 200 it was given | **Finding 62** |
+
+### Newest main, 11c17197
+
+| Asked | Answer | Commit |
+|---|---|---|
+| `admit5.sh shop shop-no-rules coord module c-three`: the new generator, then `temper-admission` | every one `admission: will not run: the proof checker is not the one this release's key names`, exit 1 in 3.2 to 13.6 s. **Finding 64**, fixed in this push | 11c17197 |
+| The key moved to `small-checker-6` and the table's hash, then the same on `shop-no-rules` | `admission: admitted 9572e0c9...`, exit 0 in 10.6 s, verdict `1-1-6-0-3.verdict` | 73ee1a47 |
+| `checks/44-admission-no-modes` on that commit, which holds the key's pair | the pair holds; still red on two lines of another change, c1a38c88a's checking of stored proofs on every core: `admission's library names temper_io::at_once, which is no declared input` and the same of `temper_io::shared`. Not mine to loosen: `ADMISSION_MAY_NAME` in `checks/admission-binary/structure.rs` is a check, so that is Sesh's | 73ee1a47 |
+
+## What doesn't exist yet, tried
+
+- **A rule admitted.** None can be today, proved or not (above).
+- **A message between records, an outside call.** Each move answers 200 and its follow-on goes nowhere (above).
+- **A module.** Refused at parse (above).
