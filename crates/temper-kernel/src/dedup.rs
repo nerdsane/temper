@@ -8,6 +8,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 
 use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
@@ -24,8 +25,7 @@ use crate::log::{feed, put_bytes, put_count, put_text, write};
 
 /// The first time inside the one window dedup and history reads share (S-LOG-10), as of this time.
 pub(crate) fn window_opens(now: &Time) -> Result<Time, MachineError> {
-    let window = Int::from_i128(i128::from(HISTORY_WINDOW.value().0));
-    Ok(Time(add(&subtract(&now.0, &window)?, &Int::from_i128(1))?))
+    Ok(first_inside(now, HISTORY_WINDOW.value().0)?)
 }
 
 /// What a record settled, which an entry keeps so a holder whose view starts past the record can answer.
@@ -48,6 +48,38 @@ pub struct DedupEntry {
     pub time: Time,
     pub settled: Settled,
 }
+
+/*@ verus! { @*/
+
+/// The first time inside a window this long, as of this time.
+fn first_inside(now: &Time, window: u64) -> Result<Time, InputError> /*@ named opens @*/
+/*@
+    requires
+        now.0.is_well(),
+    ensures
+        opens matches Ok(opens) ==> opens.0.is_well() && opens.0.number() == now.0.number() - window as int + 1,
+@*/
+{
+    let back = subtract(&now.0, &Int::of_count(window))?;
+    Ok(Time(add(&back, &Int::of_count(1))?))
+}
+
+/// Whether a move at this time is before this long past a stored time: the commit's own time decides it, and no
+/// clock does.
+fn inside_the_window(stored: &Time, window: u64, now: &Time) -> Result<bool, InputError> /*@ named inside @*/
+/*@
+    requires
+        stored.0.is_well(),
+        now.0.is_well(),
+    ensures
+        inside matches Ok(inside) ==> inside == (stored.0.number() + window as int > now.0.number()),
+@*/
+{
+    let opens = first_inside(now, window)?;
+    Ok(!matches!(stored.0.compared(&opens.0), Ordering::Less))
+}
+
+/*@ } @*/
 
 /// Which answer a receipt is: all the first answer and a repeat differ by.
 #[derive(Clone, Copy)]
@@ -76,7 +108,7 @@ impl DedupEntry {
     /// Whether a move at this time is inside the entry's window. Stored times decide it, and no clock does: past
     /// the window (S-LOG-10) a repeat is treated as new, and may apply again.
     pub(crate) fn answers_at(&self, now: &Time) -> Result<bool, MachineError> {
-        Ok(self.time >= window_opens(now)?)
+        Ok(inside_the_window(&self.time, HISTORY_WINDOW.value().0, now)?)
     }
 
     /// The one answer a commit's key ever gets: the first answer and every repeat are this, a mark aside.

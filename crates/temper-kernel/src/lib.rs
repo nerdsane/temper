@@ -13,6 +13,7 @@ extern crate alloc;
 /*@ use vstd::prelude::*; @*/
 
 pub mod admitted;
+pub mod asked;
 pub mod caller;
 pub mod chain;
 pub mod claims;
@@ -38,6 +39,7 @@ pub mod scope;
 pub mod seal;
 pub mod served;
 pub mod start;
+pub mod status;
 
 use alloc::{string::String, vec::Vec};
 

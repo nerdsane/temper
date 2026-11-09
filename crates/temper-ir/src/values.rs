@@ -634,20 +634,426 @@ impl fmt::Display for OpaqueId {
 
 /*~ verus! { ~*/
 
+/*~
+/// The number these bytes say, the first the most significant.
+pub open spec fn magnitude_of(bytes: Seq<u8>) -> nat
+    decreases bytes.len(),
+{
+    if bytes.len() == 0 {
+        0
+    } else {
+        (magnitude_of(bytes.drop_last()) * 256 + bytes.last()) as nat
+    }
+}
+
+/// No byte in front says nothing.
+pub open spec fn has_no_leading_zero(bytes: Seq<u8>) -> bool {
+    bytes.len() == 0 || bytes[0] != 0
+}
+
+/// What this many bytes hold, the first being the least significant byte.
+pub open spec fn digits_say(digits: Seq<u8>) -> nat
+    decreases digits.len(),
+{
+    if digits.len() == 0 {
+        0
+    } else {
+        (digits[0] + 256 * digits_say(digits.drop_first())) as nat
+    }
+}
+
+/// What the place of this byte, counted from the least significant, is worth.
+pub open spec fn place(at: nat) -> nat
+    decreases at,
+{
+    if at == 0 {
+        1
+    } else {
+        (256 * place((at - 1) as nat)) as nat
+    }
+}
+
+/// One more digit at the far end.
+pub proof fn lemma_digits_grow(digits: Seq<u8>, digit: u8)
+    ensures
+        digits_say(digits.push(digit)) == digits_say(digits) + digit * place(digits.len()),
+    decreases digits.len(),
+{
+    assert(place(0) == 1);
+    if digits.len() == 0 {
+        assert(digits.push(digit).drop_first() =~= Seq::<u8>::empty());
+        assert(digits_say(Seq::<u8>::empty()) == 0);
+        assert(digits.push(digit)[0] == digit);
+        assert(digits_say(digits.push(digit)) == digit + 256 * digits_say(digits.push(digit).drop_first()));
+    } else {
+        let rest = digits.drop_first();
+        assert(digits.push(digit).drop_first() =~= rest.push(digit));
+        assert(digits.push(digit)[0] == digits[0]);
+        lemma_digits_grow(rest, digit);
+        assert(256 * (digit * place(rest.len())) == digit * place(digits.len())) by (nonlinear_arith)
+            requires place(digits.len() as nat) == 256 * place(rest.len() as nat);
+    }
+}
+
+/// How large bytes with no leading zero are: they fill their length, and no more.
+pub proof fn lemma_magnitude_bounds(bytes: Seq<u8>)
+    ensures
+        magnitude_of(bytes) < place(bytes.len()),
+        bytes.len() > 0 && bytes[0] != 0 ==> magnitude_of(bytes) >= place((bytes.len() - 1) as nat),
+    decreases bytes.len(),
+{
+    if bytes.len() > 0 {
+        let shorter = bytes.drop_last();
+        lemma_magnitude_bounds(shorter);
+        let (low, last, whole) = (magnitude_of(shorter), bytes.last() as nat, magnitude_of(bytes));
+        assert(whole < place(bytes.len())) by (nonlinear_arith)
+            requires whole == low * 256 + last, last <= 255, low < place(shorter.len() as nat),
+                place(bytes.len() as nat) == 256 * place(shorter.len() as nat);
+        if bytes.len() == 1 {
+            assert(magnitude_of(shorter) == 0);
+            assert(place(0) == 1);
+            assert(bytes[0] == bytes.last());
+        } else if bytes[0] != 0 {
+            assert(shorter[0] == bytes[0]);
+            assert(whole >= place((bytes.len() - 1) as nat)) by (nonlinear_arith)
+                requires whole == low * 256 + last, low >= place((shorter.len() - 1) as nat),
+                    place((bytes.len() - 1) as nat) == 256 * place((shorter.len() - 1) as nat);
+        }
+    }
+}
+
+/// Bytes with no zero in front say more than nothing, if there are any.
+pub proof fn lemma_a_number_of_bytes_is_not_zero(bytes: Seq<u8>)
+    requires
+        has_no_leading_zero(bytes),
+        bytes.len() > 0,
+    ensures
+        magnitude_of(bytes) > 0,
+{
+    lemma_magnitude_bounds(bytes);
+    lemma_place_is_positive((bytes.len() - 1) as nat);
+}
+
+/// A place is worth something.
+pub proof fn lemma_place_is_positive(at: nat)
+    ensures
+        place(at) >= 1,
+    decreases at,
+{
+    if at > 0 {
+        lemma_place_is_positive((at - 1) as nat);
+    }
+}
+
+/// Of two lists of one length with one prefix, the first byte after it decides.
+pub proof fn lemma_first_difference_decides(one: Seq<u8>, other: Seq<u8>, at: int)
+    requires
+        one.len() == other.len(),
+        0 <= at < one.len(),
+        forall|before: int| 0 <= before < at ==> one[before] == other[before],
+        one[at] < other[at],
+    ensures
+        magnitude_of(one) < magnitude_of(other),
+    decreases one.len(),
+{
+    let (short_one, short_other) = (one.drop_last(), other.drop_last());
+    if at == one.len() - 1 {
+        assert(short_one =~= short_other);
+    } else {
+        lemma_first_difference_decides(short_one, short_other, at);
+        let (low, high) = (magnitude_of(short_one), magnitude_of(short_other));
+        assert(low * 256 + one.last() < high * 256 + other.last()) by (nonlinear_arith)
+            requires low < high, one.last() <= 255;
+    }
+}
+pub proof fn lemma_place_grows(from: nat, to: nat)
+    requires
+        from <= to,
+    ensures
+        place(from) <= place(to),
+    decreases to - from,
+{
+    if from < to {
+        lemma_place_grows(from, (to - 1) as nat);
+    }
+}
+~*/
+
+/// These, with no zero in front.
+pub fn without_leading_zeros(magnitude: &[u8]) -> Vec<u8> /*~ named kept ~*/
+/*~
+    ensures
+        magnitude_of(kept@) == magnitude_of(magnitude@),
+        has_no_leading_zero(kept@),
+~*/
+{
+    let mut kept = Vec::new();
+    for byte in /*~ it: ~*/ magnitude.iter()
+    /*~
+        invariant
+            has_no_leading_zero(kept@),
+            magnitude_of(kept@) == magnitude_of(magnitude@.take(it.index@ as int)),
+    ~*/
+    {
+        /*~ let ghost at = it.index@ as int; ~*/
+        /*~ let ghost before = kept@; ~*/
+        /*~ proof { assert(magnitude@[at] == *byte); } ~*/
+        if *byte != 0 || !kept.is_empty() {
+            kept.push(*byte);
+            /*~
+            proof {
+                let upto = magnitude@.take(at + 1);
+                assert(upto.drop_last() =~= magnitude@.take(at));
+                assert(kept@.drop_last() =~= before);
+                assert(kept@[0] != 0);
+            }
+            ~*/
+        } else {
+            /*~
+            proof {
+                let upto = magnitude@.take(at + 1);
+                assert(upto.drop_last() =~= magnitude@.take(at));
+                assert(upto.last() == 0);
+                assert(magnitude_of(upto) == magnitude_of(upto.drop_last()) * 256);
+                assert(magnitude_of(upto.drop_last()) == 0);
+            }
+            ~*/
+        }
+    }
+    /*~ proof { assert(magnitude@.take(magnitude@.len() as int) =~= magnitude@); } ~*/
+    kept
+}
+
+/// Digits, the first the least significant, as big-endian bytes.
+pub fn most_significant_first(digits: &[u8]) -> Vec<u8> /*~ named bytes ~*/
+/*~ ensures magnitude_of(bytes@) == digits_say(digits@), ~*/
+{
+    let mut bytes = Vec::new();
+    let mut left = digits.len();
+    /*~ proof { assert(digits@.subrange(left as int, digits@.len() as int) =~= Seq::<u8>::empty()); } ~*/
+    while left > 0
+    /*~
+        invariant
+            left <= digits@.len(),
+            magnitude_of(bytes@) == digits_say(digits@.subrange(left as int, digits@.len() as int)),
+        decreases left,
+    ~*/
+    {
+        left = left.wrapping_sub(1);
+        let byte = digits.get(left).copied().unwrap_or(0);
+        /*~ let ghost before = bytes@; ~*/
+        bytes.push(byte);
+        /*~
+        proof {
+            let from = left as int;
+            let rest = digits@.subrange(from, digits@.len() as int);
+            assert(rest.drop_first() =~= digits@.subrange(from + 1, digits@.len() as int));
+            assert(rest[0] == byte);
+            assert(bytes@.drop_last() =~= before);
+        }
+        ~*/
+    }
+    /*~ proof { assert(digits@.subrange(0, digits@.len() as int) =~= digits@); } ~*/
+    bytes
+}
+
+pub fn compare_magnitudes(one: &[u8], two: &[u8]) -> Ordering /*~ named order ~*/
+/*~
+    requires
+        has_no_leading_zero(one@),
+        has_no_leading_zero(two@),
+    ensures
+        order is Less <==> magnitude_of(one@) < magnitude_of(two@),
+        order is Equal <==> magnitude_of(one@) == magnitude_of(two@),
+        order is Greater <==> magnitude_of(one@) > magnitude_of(two@),
+~*/
+{
+    /*~ proof { lemma_magnitude_bounds(one@); lemma_magnitude_bounds(two@); } ~*/
+    if one.len() < two.len() {
+        /*~ proof { lemma_place_grows(one@.len() as nat, (two@.len() - 1) as nat); } ~*/
+        return Ordering::Less;
+    }
+    if one.len() > two.len() {
+        /*~ proof { lemma_place_grows(two@.len() as nat, (one@.len() - 1) as nat); } ~*/
+        return Ordering::Greater;
+    }
+    for at in 0..one.len()
+    /*~
+        invariant
+            one@.len() == two@.len(),
+            forall|before: int| 0 <= before < at ==> one@[before] == two@[before],
+    ~*/
+    {
+        if let (Some(ours), Some(theirs)) = (one.get(at), two.get(at)) {
+            if *ours < *theirs {
+                /*~ proof { lemma_first_difference_decides(one@, two@, at as int); } ~*/
+                return Ordering::Less;
+            }
+            if *ours > *theirs {
+                /*~ proof { lemma_first_difference_decides(two@, one@, at as int); } ~*/
+                return Ordering::Greater;
+            }
+        }
+    }
+    /*~ proof { assert(one@ =~= two@); } ~*/
+    Ordering::Equal
+}
+
 impl Int {
     /*~
     /// Is this below zero?
     pub closed spec fn below_zero(&self) -> bool {
         self.negative
     }
+
+    /// Its magnitude's bytes.
+    pub closed spec fn magnitude_is(&self) -> Seq<u8> {
+        self.magnitude@
+    }
+
+    /// The one form each number has: no zero byte in front, and zero is not below zero.
+    pub closed spec fn is_well(&self) -> bool {
+        &&& has_no_leading_zero(self.magnitude@)
+        &&& self.negative ==> self.magnitude@.len() > 0
+    }
+
+    /// The number this is.
+    pub closed spec fn number(&self) -> int {
+        if self.negative { -(magnitude_of(self.magnitude@) as int) } else { magnitude_of(self.magnitude@) as int }
+    }
+
+    pub proof fn sign_and_magnitude_say_the_number_of_any(&self)
+        ensures
+            self.number() == (if self.below_zero() { -(magnitude_of(self.magnitude_is()) as int) } else { magnitude_of(self.magnitude_is()) as int }),
+    {
+    }
+
+    pub proof fn sign_and_magnitude_say_the_number(&self)
+        requires
+            self.is_well(),
+        ensures
+            has_no_leading_zero(self.magnitude_is()),
+            self.number() == (if self.below_zero() { -(magnitude_of(self.magnitude_is()) as int) } else { magnitude_of(self.magnitude_is()) as int }),
+    {
+    }
     ~*/
+
+    /// The same number.
+    pub fn copied(&self) -> Self /*~ named copy ~*/
+    /*~
+        ensures
+            copy.number() == self.number(),
+            self.is_well() ==> copy.is_well(),
+    ~*/ {
+        let copy = Self {
+            negative: self.negative,
+            magnitude: self.magnitude.clone(),
+        };
+        /*~ proof { assert(copy.magnitude@ =~= self.magnitude@); } ~*/
+        copy
+    }
+
+    /// The number this count is.
+    pub fn of_count(value: u64) -> Self /*~ named made ~*/
+    /*~
+        ensures
+            made.is_well(),
+            made.number() == value as int,
+    ~*/ {
+        let mut digits = Vec::new();
+        let mut rest = value;
+        /*~ proof { assert(place(0) == 1); assert(digits_say(digits@) == 0); assert(rest * 1 == rest) by (nonlinear_arith); } ~*/
+        while rest != 0
+        /*~
+            invariant
+                digits_say(digits@) + rest * place(digits@.len() as nat) == value as int,
+            decreases rest,
+        ~*/
+        {
+            /*~ let ghost before = digits@; ~*/
+            /*~ let ghost was = rest; ~*/
+            let above = rest >> u8::BITS;
+            let low = rest.wrapping_sub(above << u8::BITS);
+            /*~
+            proof {
+                assert(u8::BITS == 8);
+                assert(above == rest / 256) by (bit_vector) requires above == rest >> 8u64;
+                assert(above << 8u64 <= rest) by (bit_vector) requires above == rest >> 8u64;
+                assert(low == rest % 256) by (bit_vector)
+                    requires above == rest >> 8u64, low == rest - (above << 8u64), above << 8u64 <= rest;
+            }
+            ~*/
+            let digit = u8::try_from(low).ok().unwrap_or(0);
+            digits.push(digit);
+            rest = above;
+            /*~
+            proof {
+                lemma_digits_grow(before, digit);
+                let worth = place(before.len() as nat);
+                assert(digit as int == was as int % 256);
+                assert(was as int == rest as int * 256 + digit as int);
+                assert(place(digits@.len() as nat) == 256 * worth);
+                assert(was as int * worth == digit as int * worth + rest as int * (256 * worth)) by (nonlinear_arith)
+                    requires was as int == rest as int * 256 + digit as int;
+            }
+            ~*/
+        }
+        /*~ proof { assert(0 * place(digits@.len() as nat) == 0) by (nonlinear_arith); } ~*/
+        let bytes = most_significant_first(digits.as_slice());
+        Self::of_sign_and_magnitude(false, without_leading_zeros(bytes.as_slice()))
+    }
+
+    /// Which of two numbers is the larger.
+    pub fn compared(&self, other: &Self) -> Ordering /*~ named order ~*/
+    /*~
+        requires
+            self.is_well(),
+            other.is_well(),
+        ensures
+            order is Less <==> self.number() < other.number(),
+            order is Equal <==> self.number() == other.number(),
+            order is Greater <==> self.number() > other.number(),
+    ~*/ {
+        /*~
+        proof {
+            lemma_magnitude_bounds(self.magnitude@);
+            lemma_magnitude_bounds(other.magnitude@);
+            if self.negative {
+                lemma_a_number_of_bytes_is_not_zero(self.magnitude@);
+            }
+            if other.negative {
+                lemma_a_number_of_bytes_is_not_zero(other.magnitude@);
+            }
+        }
+        ~*/
+        match (self.negative, other.negative) {
+            (false, true) => Ordering::Greater,
+            (true, false) => Ordering::Less,
+            (false, false) => compare_magnitudes(self.magnitude.as_slice(), other.magnitude.as_slice()),
+            (true, true) => compare_magnitudes(other.magnitude.as_slice(), self.magnitude.as_slice()),
+        }
+    }
+
+    /// The number of this sign and these bytes, in its one form: a zero is never below zero.
+    pub fn of_sign_and_magnitude(negative: bool, magnitude: Vec<u8>) -> Self /*~ named made ~*/
+    /*~
+        requires
+            has_no_leading_zero(magnitude@),
+        ensures
+            made.is_well(),
+            made.number() == (if negative { -(magnitude_of(magnitude@) as int) } else { magnitude_of(magnitude@) as int }),
+    ~*/ {
+        let negative = negative && !magnitude.is_empty();
+        Self { negative, magnitude }
+    }
 
     pub fn is_negative(&self) -> bool /*~ named below ~*/
     /*~ ensures below == self.below_zero(), ~*/ {
         self.negative
     }
 
-    pub fn magnitude(&self) -> &[u8] {
+    pub fn magnitude(&self) -> &[u8] /*~ named bytes ~*/
+    /*~ ensures bytes@ == self.magnitude_is(), ~*/ {
         self.magnitude.as_slice()
     }
 }
@@ -768,22 +1174,7 @@ fn decimal_base() -> u16 {
 /// By the numbers' order, so that a set or a map of integers keeps it.
 impl Ord for Int {
     fn cmp(&self, other: &Self) -> Ordering {
-        // With no leading zero byte, a longer magnitude is the larger, and then the first byte that differs says.
-        let by_magnitude = |one: &[u8], two: &[u8]| {
-            if one == two {
-                Ordering::Equal
-            } else if (one.len(), one) < (two.len(), two) {
-                Ordering::Less
-            } else {
-                Ordering::Greater
-            }
-        };
-        match (self.negative, other.negative) {
-            (false, true) => Ordering::Greater,
-            (true, false) => Ordering::Less,
-            (false, false) => by_magnitude(&self.magnitude, &other.magnitude),
-            (true, true) => by_magnitude(&other.magnitude, &self.magnitude),
-        }
+        self.compared(other)
     }
 }
 
@@ -928,15 +1319,19 @@ pub open spec fn values_are_ordered() -> bool {
     &&& vstd::std_specs::btree::key_obeys_cmp_spec::<Value>()
 }
 
+/// This place holds the first entry under this name, which is the one a lookup reads. What a map holds is sorted with
+/// each key once, and its view doesn't say so, so what's read is the first.
+pub open spec fn first_under<V>(entries: Seq<(Name, V)>, name: Name, place: int) -> bool {
+    &&& 0 <= place < entries.len()
+    &&& entries[place].0@ == name@
+    &&& forall|before: int| 0 <= before < place ==> (#[trigger] entries[before]).0@ != name@
+}
+
 /// These fields hold a value of this field's type under its name.
 pub open spec fn field_is_held(values: Seq<(Name, Value)>, field: (Name, Type), below: nat) -> bool
     decreases below + 1, 0nat,
 {
-    exists|place: int| {
-        &&& 0 <= place < values.len()
-        &&& (#[trigger] values[place]).0@ == field.0@
-        &&& has_type(values[place].1, field.1, below)
-    }
+    exists|place: int| #[trigger] first_under(values, field.0, place) && has_type(values[place].1, field.1, below)
 }
 
 /// This value is of this type, as `Value::conforms_to` reads it with this many levels.
@@ -970,8 +1365,7 @@ pub open spec fn has_type(value: Value, expected: Type, levels: nat) -> bool
                     &&& has_type(entries@[at].1, *value_type, below)
                 },
             Type::Sum(variants) => value matches Value::Sum { variant, payload } && exists|place: int| {
-                &&& 0 <= place < variants@.len()
-                &&& (#[trigger] variants@[place]).0@ == variant@
+                &&& #[trigger] first_under(variants@, variant, place)
                 &&& match (variants@[place].1, payload) {
                     (None, None) => true,
                     (Some(payload_type), Some(held)) => has_type(*held, payload_type, below),
@@ -983,26 +1377,142 @@ pub open spec fn has_type(value: Value, expected: Type, levels: nat) -> bool
 }
 ~*/
 
+/*~
+proof fn lemma_one_first_place<V>(entries: Seq<(Name, V)>, name: Name, one: int, other: int)
+    requires
+        first_under(entries, name, one),
+        first_under(entries, name, other),
+    ensures
+        one == other,
+{
+    if one < other {
+        assert(entries[one].0@ == name@);
+    } else if other < one {
+        assert(entries[other].0@ == name@);
+    }
+}
+
+proof fn lemma_a_record_holds_its_fields(value: Value, expected: Type, levels: nat, at: int)
+    requires
+        has_type(value, expected, levels),
+        value is Record,
+        expected is Record,
+        0 <= at < expected->Record_0@.len(),
+    ensures
+        field_is_held(value->Record_0@, expected->Record_0@[at], (levels - 1) as nat),
+{
+}
+
+proof fn lemma_a_list_holds_its_type(value: Value, expected: Type, levels: nat, at: int)
+    requires
+        has_type(value, expected, levels),
+        value is List,
+        expected is List,
+        0 <= at < value->List_0@.len(),
+    ensures
+        has_type(value->List_0@[at], *(expected->List_0), (levels - 1) as nat),
+{
+}
+
+proof fn lemma_a_set_holds_its_type(value: Value, expected: Type, levels: nat, at: int)
+    requires
+        has_type(value, expected, levels),
+        value is Set,
+        expected is Set,
+        0 <= at < value->Set_0@.len(),
+    ensures
+        has_type(value->Set_0@[at], *(expected->Set_0), (levels - 1) as nat),
+{
+}
+
+proof fn lemma_a_map_holds_its_type(value: Value, expected: Type, levels: nat, at: int)
+    requires
+        has_type(value, expected, levels),
+        value is Map,
+        expected is Map,
+        0 <= at < value->Map_0@.len(),
+    ensures
+        has_type(value->Map_0@[at].0, *(expected->Map_0), (levels - 1) as nat),
+        has_type(value->Map_0@[at].1, *(expected->Map_1), (levels - 1) as nat),
+{
+}
+
+/// A sum is of its type by what the one place of its variant says, and in no other way.
+proof fn lemma_a_variant_has_one_place(
+    variant: Name,
+    payload: Option<Box<Value>>,
+    variants: SortedMap<Name, Option<Type>>,
+    levels: nat,
+    place: int,
+)
+    requires
+        levels > 0,
+        first_under(variants@, variant, place),
+    ensures
+        has_type(Value::Sum { variant, payload }, Type::Sum(variants), levels) == match (variants@[place].1, payload) {
+            (None, None) => true,
+            (Some(payload_type), Some(held)) => has_type(*held, payload_type, (levels - 1) as nat),
+            _ => false,
+        },
+{
+    let below = (levels - 1) as nat;
+    let says = match (variants@[place].1, payload) {
+        (None, None) => true,
+        (Some(payload_type), Some(held)) => has_type(*held, payload_type, below),
+        _ => false,
+    };
+    if has_type(Value::Sum { variant, payload }, Type::Sum(variants), levels) {
+        let other = choose|other: int| {
+            &&& #[trigger] first_under(variants@, variant, other)
+            &&& match (variants@[other].1, payload) {
+                (None, None) => true,
+                (Some(payload_type), Some(held)) => has_type(*held, payload_type, below),
+                _ => false,
+            }
+        };
+        lemma_one_first_place(variants@, variant, other, place);
+        assert(says);
+    }
+    if says {
+        let value = Value::Sum { variant, payload };
+        let expected = Type::Sum(variants);
+        assert(first_under(expected->Sum_0@, value->variant, place));
+        assert(has_type(value, expected, levels));
+    }
+}
+~*/
+
 /// What this map holds at this name, if it holds anything there.
 fn named_in<'a, V>(map: &'a SortedMap<Name, V>, name: &Name) -> Option<&'a V> /*~ named found ~*/
 /*~
     ensures
-        found matches Some(value) ==> exists|place: int| {
-            &&& 0 <= place < map@.len()
-            &&& (#[trigger] map@[place]).0@ == name@
-            &&& map@[place].1 == *value
-        },
+        found matches Some(value) ==> exists|place: int| #[trigger] first_under(map@, *name, place) && map@[place].1 == *value,
+        found is None ==> forall|place: int| !#[trigger] first_under(map@, *name, place),
 ~*/
 {
     let entries = map.entries();
     for entry in /*~ it: ~*/ entries.iter()
-    /*~ invariant entries@ == map@, ~*/
+    /*~
+        invariant
+            entries@ == map@,
+            forall|before: int| 0 <= before < it.index@ ==> (#[trigger] map@[before]).0@ != name@,
+    ~*/
     {
         /*~ proof { assert(map@[it.index@ as int] == *entry); } ~*/
         if entry.0.same(name) {
+            /*~ proof { assert(first_under(map@, *name, it.index@ as int)); } ~*/
             return Some(&entry.1);
         }
     }
+    /*~
+    proof {
+        assert forall|place: int| !#[trigger] first_under(map@, *name, place) by {
+            if first_under(map@, *name, place) {
+                assert(map@[place].0@ == name@);
+            }
+        }
+    }
+    ~*/
     None
 }
 
@@ -1015,6 +1525,7 @@ impl Value {
             values_are_ordered(),
         ensures
             fits == Ok::<bool, LimitReached>(true) ==> has_type(*self, *expected, depth.levels()),
+            fits == Ok::<bool, LimitReached>(false) ==> !has_type(*self, *expected, depth.levels()),
         decreases
             depth.levels(),
     ~*/ {
@@ -1060,6 +1571,9 @@ impl Value {
                 for entry in /*~ it: ~*/ entries.iter()
                 /*~
                     invariant
+                        *self == Value::Record(*values),
+                        *expected == Type::Record(*fields),
+                        values@.len() == fields@.len(),
                         values_are_ordered(),
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
@@ -1069,19 +1583,44 @@ impl Value {
                 {
                     /*~ proof { assert(fields@[it.index@ as int] == *entry); } ~*/
                     let Some(value) = named_in(values, &entry.0) else {
+                        /*~
+                        proof {
+                            if has_type(*self, *expected, levels) {
+                                lemma_a_record_holds_its_fields(*self, *expected, levels, it.index@ as int);
+                                let place = choose|place: int| {
+                                    &&& #[trigger] first_under(values@, entry.0, place)
+                                    &&& has_type(values@[place].1, entry.1, (levels - 1) as nat)
+                                };
+                                assert(first_under(values@, entry.0, place));
+                            }
+                        }
+                        ~*/
                         return Ok(false);
                     };
+                    /*~
+                    let ghost place = choose|place: int| {
+                        &&& #[trigger] first_under(values@, entry.0, place)
+                        &&& values@[place].1 == *value
+                    };
+                    ~*/
                     if !value.conforms_to(&entry.1, below.child())? {
+                        /*~
+                        proof {
+                            if has_type(*self, *expected, levels) {
+                                lemma_a_record_holds_its_fields(*self, *expected, levels, it.index@ as int);
+                                let other = choose|other: int| {
+                                    &&& #[trigger] first_under(values@, entry.0, other)
+                                    &&& has_type(values@[other].1, entry.1, (levels - 1) as nat)
+                                };
+                                lemma_one_first_place(values@, entry.0, other, place);
+                            }
+                        }
+                        ~*/
                         return Ok(false);
                     }
                     /*~
                     proof {
-                        let place = choose|place: int| {
-                            &&& 0 <= place < values@.len()
-                            &&& (#[trigger] values@[place]).0@ == entry.0@
-                            &&& values@[place].1 == *value
-                        };
-                        assert(values@[place].0@ == fields@[it.index@ as int].0@);
+                        assert(first_under(values@, fields@[it.index@ as int].0, place));
                         assert(field_is_held(values@, fields@[it.index@ as int], below.levels()));
                     }
                     ~*/
@@ -1105,6 +1644,10 @@ impl Value {
                 for value in /*~ it: ~*/ values.iter()
                 /*~
                     invariant
+                        *self is List,
+                        self->List_0 == *values,
+                        *expected is List,
+                        expected->List_0 == *item,
                         values_are_ordered(),
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
@@ -1113,6 +1656,13 @@ impl Value {
                 {
                     /*~ proof { assert(values@[it.index@ as int] == *value); } ~*/
                     if !value.conforms_to(item, below.child())? {
+                        /*~
+                        proof {
+                            if has_type(*self, *expected, levels) {
+                                lemma_a_list_holds_its_type(*self, *expected, levels, it.index@ as int);
+                            }
+                        }
+                        ~*/
                         return Ok(false);
                     }
                 }
@@ -1127,6 +1677,10 @@ impl Value {
                 for value in /*~ it: ~*/ items.iter()
                 /*~
                     invariant
+                        *self is Set,
+                        self->Set_0 == *values,
+                        *expected is Set,
+                        expected->Set_0 == *item,
                         values_are_ordered(),
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
@@ -1136,6 +1690,13 @@ impl Value {
                 {
                     /*~ proof { assert(values@[it.index@ as int] == *value); } ~*/
                     if !value.conforms_to(item, below.child())? {
+                        /*~
+                        proof {
+                            if has_type(*self, *expected, levels) {
+                                lemma_a_set_holds_its_type(*self, *expected, levels, it.index@ as int);
+                            }
+                        }
+                        ~*/
                         return Ok(false);
                     }
                 }
@@ -1150,6 +1711,11 @@ impl Value {
                 for entry in /*~ it: ~*/ held.iter()
                 /*~
                     invariant
+                        *self is Map,
+                        self->Map_0 == *entries,
+                        *expected is Map,
+                        expected->Map_0 == *key_type,
+                        expected->Map_1 == *value_type,
                         values_are_ordered(),
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
@@ -1164,6 +1730,13 @@ impl Value {
                     if !entry.0.conforms_to(key_type, below.child())?
                         || !entry.1.conforms_to(value_type, below.child())?
                     {
+                        /*~
+                        proof {
+                            if has_type(*self, *expected, levels) {
+                                lemma_a_map_holds_its_type(*self, *expected, levels, it.index@ as int);
+                            }
+                        }
+                        ~*/
                         return Ok(false);
                     }
                 }
@@ -1178,23 +1751,24 @@ impl Value {
                 /*~
                 let ghost place = if let Some(held) = found {
                     choose|place: int| {
-                        &&& 0 <= place < variants@.len()
-                        &&& (#[trigger] variants@[place]).0@ == variant@
+                        &&& #[trigger] first_under(variants@, *variant, place)
                         &&& variants@[place].1 == *held
                     }
                 } else {
                     0int
                 };
+                proof {
+                    if found is Some {
+                        lemma_a_variant_has_one_place(*variant, *payload, *variants, levels, place);
+                    } else if has_type(*self, *expected, levels) {
+                        let other = choose|other: int| #[trigger] first_under(variants@, *variant, other);
+                        assert(first_under(variants@, *variant, other));
+                    }
+                }
                 ~*/
                 match (found, payload) {
-                    (Some(None), None) => {
-                        /*~ proof { assert(variants@[place].0@ == variant@); assert(has_type(*self, *expected, levels)); } ~*/
-                        Ok(true)
-                    }
-                    (Some(Some(payload_type)), Some(value)) => {
-                        /*~ proof { assert(variants@[place].0@ == variant@); } ~*/
-                        value.conforms_to(payload_type, below.child())
-                    }
+                    (Some(None), None) => Ok(true),
+                    (Some(Some(payload_type)), Some(value)) => value.conforms_to(payload_type, below.child()),
                     (None, _) | (Some(None), Some(_)) | (Some(Some(_)), None) => Ok(false),
                 }
             }
