@@ -310,6 +310,9 @@ pub fn step(table: &TransitionTable, actor: &ActorRecords, one: &Move) -> StepOu
         }
         Ok(Decided::Refused(refusal)) => return refused(one, refusal),
         // A time the calendar can't say is the move's and no effect's.
+        Err(StepError::EffectCannotApply { .. }) if now_is_off_the_calendar(&mut side) => {
+            return refused(one, Refusal::CouldNotRun(StepError::TimeOffTheCalendar));
+        }
         Err(StepError::EffectCannotApply { effect }) => return refused(one, Refusal::EffectCannotApply { effect }),
         Err(why) => return refused(one, Refusal::CouldNotRun(why)),
     };
