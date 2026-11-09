@@ -363,7 +363,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** d638a821.
 - **Wrong:** S-IR-05's default says a read on an invalid id is absent with its code before any store is asked, so it never reads as an outage, and a first move naming one is refused with a typed reason. An empty id was told to come back later. The route keeps a record's id as text (`record_of` in `crates/temper-api/src/route.rs`) and names an actor by it, and the kernel's `names_an_invalid_id` answers only a read that reaches a machine. Where the 503 came from was not looked into.
 - **Where:** our code.
-- **Fixed:** open.
+- **Fixed:** this push, for a move and a read: the API refuses what is no id before it asks any store, a read as `404 no_such_record` and a move as `400 invalid_id`, as `any_id_names_one_actor` holds and as a real node answered `Order('')` in `docs/used-as-a-user/wire-reads.md`. `an_id_is_held_at_its_route` expects `undeclared_route` for both, which is another reading of the same default: whoever takes its red should take it against this.
 
 ## 59. A record id within its limit can't be stored on a real disk, and the store retries it without end
 
@@ -371,7 +371,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** d638a821.
 - **Wrong:** an actor's directory under `--data` is named by its whole name, here 73 bytes before the id, and a real disk refuses a name past 255 bytes. So an id past about 182 bytes in that app could never be written, while `RECORD_ID` allows 1024. The node logged `the store gave up on <actor>: File name too long (os error 36)` 270 times for the 255-byte id and 539 for the 300-byte one, for one request each: an error that can't go away was retried as if it could, and the caller heard nothing.
 - **Where:** the pinned runtime's naming of an actor's files (`vendor/temperd`), with `RECORD_ID` in `crates/temper-ir/src/limits.rs`.
-- **Fixed:** open.
+- **Fixed:** this push, for an actor's name: it holds at most 96 bytes of an id as it is (`ID_IN_AN_ACTORS_NAME`), and past that, or where the id can't stand in a name, its digest, so a name stays well inside 255 bytes. A real node took and read back an order with a 300-byte id, `docs/used-as-a-user/wire-reads.md`. The store retrying a name the disk refuses was not looked into, and nothing reaches it now through an id.
 
 ## 60. A node with no verdict for an app that has records started its actors again and again
 
