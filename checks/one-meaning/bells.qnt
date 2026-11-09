@@ -9,6 +9,7 @@ module bell_record {
   type Row = { status: Status, rings: int, struck: int }
   type Msg = NoMsgs
   type Ask = NoAsks
+  type StrikeIn = { by: int }
 
   pure val record: RecordDecl = { name: "Bell", status: "status" }
   pure val moves: List[MoveDecl[Status]] = [
@@ -36,9 +37,9 @@ module bell_record {
     next: { ...t, status: Ringing, rings: t.rings + 1 },
     follow: [],
   }
-  pure def strike_guard(t: Row, i: NoInput, c: Ctx): bool = require(by_message(c), "Only a ringer strikes a bell.")
-  pure def strike_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
-    next: { ...t, struck: t.struck + 1 },
+  pure def strike_guard(t: Row, i: StrikeIn, c: Ctx): bool = require(by_message(c), "Only a ringer strikes a bell.")
+  pure def strike_apply(t: Row, i: StrikeIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
+    next: { ...t, struck: t.struck + i.by },
     follow: [],
   }
 
@@ -57,7 +58,7 @@ module ringer_record {
   type RingerId = Id
   type Status = Idle | Pulling
   type Row = { status: Status, told_no: int, heard: int }
-  type Msg = DoStrike(NoInput)
+  type Msg = DoStrike({ by: int })
   type Ask = AskTheHour({ place: str })
   type PullIn = { bell: bell_record::BellId }
 
@@ -81,7 +82,7 @@ module ringer_record {
     follow: [
       SendToRecord({
         to: i.bell,
-        msg: DoStrike(Nothing),
+        msg: DoStrike({ by: 1 }),
         paths: { applied: None, failed: None, unknown: None, refused: Some("refused") },
       }),
     ],
