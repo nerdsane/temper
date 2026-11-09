@@ -47,3 +47,7 @@ Each waits on something not on the machine's path, and goes in `docs/NOT-WIRED.m
 The kernel gave up a value by a message of its own, with the slot under an input key it made and matched by name. `Planned::GiveUp` is at the commit below with nothing making it yet, so a commit that gives up a value still holds that message. This ran on a build workspace, through `ws-run`.
 
 scenario=a_value_given_up_goes_by_the_kernels_own_follow_on seed=0 commit=98a2ae7195a727d52ce58695182eae2e085d9272 assertion=transition 199: the commit at 1 gave up one value and holds [Message { action: Name("kernel_commit"), to: Id { record: Name("Account"), id: OpaqueId(registry-Account-email) }, input: {Name("slot"): Text(8a1b078c061dc4d9acf67a6c42938524f6770e25208ccf1b7e0a3f76e6bb07cf)}, paths: OutcomePaths { applied: None, failed: None, unknown: None, refused: None } }]
+
+The scenario as it now stands draws the seed's faults once the give-up is in its commit. So it took a new red: at the commit below the kernel leaves a message of no kind of its own in the give-up's place. The commit after this line puts the give-up back byte for byte.
+
+scenario=a_value_given_up_goes_by_the_kernels_own_follow_on seed=0 commit=784d2306d2b83d06855364f865d8f8e96003ce36 assertion=transition 199: the commit at 1 gave up one value and holds [Message { action: Name("Account"), to: Id { record: Name("Account"), id: OpaqueId(registry-Account-email, 22) }, input: {}, paths: OutcomePaths { applied: None, failed: None, unknown: None, refused: None } }]
