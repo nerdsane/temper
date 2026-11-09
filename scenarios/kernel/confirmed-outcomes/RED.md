@@ -49,3 +49,48 @@ A frame that arrives twice, finding 20 of `docs/DST-FINDINGS.md`. The code exist
 
 scenario=a_copied_frame_changes_no_answer seed=0 commit=fd6565594af55f9fc8454300ad9806d11614238a assertion=the copy comes after the record: transition 118: move 2 was told Some(Refused { reason: NoSuchRecord, reflects: Reflects { actor: "twice", position: None } }), and twice's log holds it at position 1
 scenario=a_copied_frame_changes_no_answer seed=1 commit=fd6565594af55f9fc8454300ad9806d11614238a assertion=the copy comes after the record: transition 118: move 2 was told Some(Refused { reason: NoSuchRecord, reflects: Reflects { actor: "twice", position: None } }), and twice's log holds it at position 1
+
+## After the DST audit
+
+The audit of these scenarios found that they could not find much of what they are for, so all of them changed, and every line above is for a file that no longer stands.
+
+- `truth.rs` no longer leaves out a frame that arrives twice. S-COMMIT-02's default says a frame is one try and runs once, so that fault stays on.
+- Each scenario that ran with faults off now goes on under the seed's faults after its script, on the actors the script asked of, and reads them in the last look. `unreadable_commit_row_fails_the_request` alone stays off: a stored file holding a row its owner never committed ends a run as the harness's audit failure, and damage to a disk has its own place.
+- `Truth` holds fires and folds now, on every restore and view. A fire takes who it acts as and what it carries from the commit that armed it, and what a read found is what later restores' commits stored, with what none stored read as its declared default. `value_in` no longer reads a fire as the move before it.
+- `replay_folds_under_the_seeds_faults` is new, and is S-COMMIT-05's run from the seed: timers armed, and the second bundle deployed at a point the seed picks. Only it draws timers from the seed. The others leave them out, as a fire that can't commit on a full disk starts again with no time passing, which ends a run as `a drive was still going` (seed 2 of this scenario, run 5). That is a real defect, not a scenario's, in how a timer retries, and it needs the owner of S-WORK-02 and S-WORK-03.
+- Reads go wrong under a handler at moments the seed picks, as it starts, recoveries among them, and only under its own polls: what the runtime does beside a handler ends a run with a bare `disk I/O error` if its reads fail, so that part isn't drawn. An order written long enough is what makes a handler read from the disk at all.
+- A move that began after a receipt on its order is never told not found, and a create on it never commits.
+- Each kind of effect a move declares is refused by name: a set, a spawn, a timer's argument, a timer's wait that can't evaluate, and a wait past what the seam holds.
+- A failure's code is checked: a write past the message limit is the runtime's, a commit on a full disk and a read that goes wrong the store's. A request no machine can read is told `Runtime` here and is told `Store` today, which claims what the kernel doesn't know.
+- `confirmed_moves_survive_losing_any_node_and_its_disk` loses the node that ran a move the moment a caller hears it is confirmed, one time in three, so an answer that came before the bucket has nothing left to stand on.
+
+These four are first failures, from a run of the scenarios on code without what they ask for: at this commit a frame that arrives twice runs twice, which main has fixed since, and a handler's failure is always the store's, which it hasn't. Each is on its own subject.
+
+scenario=failures_hold_a_code_and_a_fixed_sentence seed=0 commit=bc7bf72c9d10002b9424f9a0cb6b7ce6840ce651 assertion=transition 91: a request no machine can read is a failure of Runtime, and its caller was told Store: the store could not answer
+scenario=outcomes_tell_the_truth_under_faults seed=52 commit=bc7bf72c9d10002b9424f9a0cb6b7ce6840ce651 assertion=seed 55, transition 2626: move 1000185 was told Some(Failed { code: Runtime, reflects: Reflects { actor: "o2", position: None } }), and o2's log holds it at position 0
+scenario=answers_name_their_actor_and_position seed=7 commit=bc7bf72c9d10002b9424f9a0cb6b7ce6840ce651 assertion=transition 1191: move 1000051 was told Some(Failed { code: Runtime, reflects: Reflects { actor: "one", position: None } }), and one's log holds it at position 3
+scenario=effect_that_cannot_apply_is_refused_by_name seed=14 commit=bc7bf72c9d10002b9424f9a0cb6b7ce6840ce651 assertion=transition 2065: move 1000106 was told Some(Failed { code: Runtime, reflects: Reflects { actor: "tally", position: None } }), and tally's log holds it at position 15
+
+The rest of the code was already there, so these are the second kind of red, which say less. Each commit below takes behaviour out on purpose and a later one puts it back byte for byte, and each line fails on what that scenario is about, past its first answer. At this commit a blocked reply is told failed, a read whose handler failed is told absent, a timer the seam can't hold is not named, the fold passes over a row that does not read and gives no declared value, and a fire runs as the platform. Some fail on `Truth`'s rule, since the script runs under it now.
+
+scenario=failed_read_is_never_absent_or_a_create seed=1 commit=bdecb23e84d84c6d32184ed13dc4f9b78ce1cf29 assertion=an I/O error: transition 108: a read of big began after a receipt on its order and was told Some(Absent { reflects: Reflects { actor: "big", position: None } })
+scenario=blocked_reply_is_unknown_never_failed seed=1 commit=bdecb23e84d84c6d32184ed13dc4f9b78ce1cf29 assertion=the next owner dies: transition 173: a handler on late may have run and its caller was told Some(Failed { code: Runtime, reflects: Reflects { actor: "late", position: None } })
+scenario=unreadable_commit_row_fails_the_request seed=1 commit=bdecb23e84d84c6d32184ed13dc4f9b78ce1cf29 assertion=transition 295: on node 1 a read of a log with a bad row was told found, last Some(15), reflecting Reflects { actor: "damaged", position: Some(14) }
+scenario=missing_value_reads_one_way_under_a_newer_bundle seed=1 commit=bdecb23e84d84c6d32184ed13dc4f9b78ce1cf29 assertion=transition 178: on node 2 the priority of stored reads as None, and its declared initial value is 7
+scenario=armed_work_takes_what_its_commit_stored seed=1 commit=bdecb23e84d84c6d32184ed13dc4f9b78ce1cf29 assertion=transition 219: the fire at 3 of armed ran as Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None, agent_kind: None }, and the commit that armed it at 1 stored Principal { kind: AgentForPerson, id: OpaqueId("agent-1"), acting_for: Some(OpaqueId("person-1")), agent_kind: None }
+scenario=effect_that_cannot_apply_is_refused_by_name seed=1 commit=bdecb23e84d84c6d32184ed13dc4f9b78ce1cf29 assertion=transition 134: a move whose effect on far cannot apply was told Some(Refused { reason: WrongStatus, reflects: Reflects { actor: "tally", position: Some(1) } })
+
+Replay says a stored move's end again from the bundle now serving (L2-080), S-COMMIT-05's planted defect. `replay_folds_under_the_seeds_faults` missed this on six seeds of six until what the first bundle shipped met the second bundle's machine on every seed, so its line is from the commit after.
+
+scenario=replay_folds_what_was_stored_under_a_newer_bundle seed=1 commit=a101653cdd19bff002c4accaeef870f2ed0ec0c5 assertion=transition 325: on node 2 a record shipped under the first bundle reads, last Some(3) at Reflects { actor: "shipped", position: Some(2) }, status Some(Sum { variant: Name("Planned"), payload: None })
+scenario=replay_folds_under_the_seeds_faults seed=0 commit=340826174e19302e73e5e6ccc5587f9de4bd9912 assertion=seed 0, transition 3876: a read of kept at 1 said Name("status") is Some(Sum { variant: Name("Planned"), payload: None }), and its commit stored Sum { variant: Name("Shipped"), payload: None }
+
+A reply leaves before the bucket holds what it reflects, S-LOG-02's planted defect, with the trace check, the assertion library and the harness's audit switched off, so that what fails is each scenario's own rule. `confirmed_moves_survive_losing_any_node_and_its_disk` passed 400 seeds this way before it lost holders as they answered. It now fails on eight of eight, seven on a receipt and one on what a read said, so `Truth`'s read rule fires too.
+
+scenario=confirmed_moves_survive_losing_any_node_and_its_disk seed=0 commit=a867e5ddcd36673f4a55565e3da3c84934b064dd assertion=seed 0, transition 1090: o1 restored at epoch 4 without move 1000067, whose receipt is Receipt { actor: "o1", position: 4 }
+scenario=confirmed_moves_survive_losing_any_node_and_its_disk seed=1 commit=a867e5ddcd36673f4a55565e3da3c84934b064dd assertion=seed 1, transition 1959: o1 restored at epoch 7 without what a read said of position 1: Some(1000130)
+scenario=receipts_and_reads_wait_for_the_bucket seed=1 commit=a867e5ddcd36673f4a55565e3da3c84934b064dd assertion=the file lands: transition 109: with the file on its way, 2 callers heard an answer
+
+Reads alone released before the bucket have no line. The mutant the audit used, a read's reply at sequence zero, keeps no answer back from the holder's check, so no reply leaves early under it: `confirmed_moves_survive_losing_any_node_and_its_disk` passes it, and `receipts_and_reads_wait_for_the_bucket` failed it only by finding a handler still open. It doesn't show what it was taken to show.
+
+Each scenario's green must come after these lines. A `dst` run that passes at a commit whose parent does not hold this section would take that commit as green and find no red before it. All of these ran on a build workspace, through `ws-run`.

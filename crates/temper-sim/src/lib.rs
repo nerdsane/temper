@@ -2043,7 +2043,7 @@ impl<M: MakesMachine> Sim<M> {
         // The trace check speaks first: whatever else this step broke, what it did is judged.
         self.check_trace(&seen, before, &outputs)
             .map_err(|message| self.failure(message))?;
-        let _ = ran;
+        ran.map_err(|message| self.failure(message))?;
         self.note_damage(&seen).map_err(|message| self.failure(message))?;
         self.note_refusals();
         if rolls_own {
@@ -2094,7 +2094,7 @@ impl<M: MakesMachine> Sim<M> {
             if let ProtocolStep::ReadEpochRecord { read, found, .. } = step {
                 self.epoch_reads.insert(*read, *found);
             }
-            let _ = self.protocol.take_step(step);
+            self.protocol.take_step(step).map_err(|illegal| illegal.to_string())?;
             self.plant_after(step)?;
         }
         Ok(())
@@ -2133,7 +2133,7 @@ impl<M: MakesMachine> Sim<M> {
         };
         // The pinned runtime does not keep its facts once a disk has been damaged, and the known-failing
         // list holds how such a run fails.
-        let judged = false;
+        let judged = !self.fired.contains_key(&FaultKind::DiskCorrupted);
         // The library decides first, and a scenario still hears what the library judged: a backend it
         // holds must hear the same run, and what the scenario says of it comes second.
         for event in events {
