@@ -8,7 +8,7 @@
 //! here is hand over a hash and some bytes, and those bytes reach the call only if they are what that hash names. The hash
 //! is what a verdict named, a verdict is a record only admission writes (C-15), and admission is what compiled them.
 //!
-//! The engine's own check still runs, and it is what refuses a wrong engine: `temper_module_engine::ENGINE_PIN` is written into
+//! The engine's own check still runs, and it is what refuses a wrong engine: `temper_wasm::ENGINE_PIN` is written into
 //! what admission compiles and compared here, and so are the instruction count, the deadline and the WebAssembly features
 //! the code was compiled for. `checks/49-one-unsafe-call` holds this file and its manifest as they are, and fails on
 //! `unsafe` anywhere else.
