@@ -15,8 +15,9 @@ pub mod values;
 use temper_ir::kinds::App;
 use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{
-    Bytes, Count, DepthLeft, MODULE_CALL_DEADLINE, MODULE_CALL_TABLE_CEILING, MODULE_DEADLINE_TICK,
-    MODULE_DEBUG_BYTES_PER_CALL, MODULE_DEBUG_MESSAGE_BYTES, MODULE_DEBUG_MESSAGES_PER_CALL, Milliseconds, RECURSION,
+    Bytes, Count, DepthLeft, MODULE_CALL_DEADLINE, MODULE_CALL_MEMORY_CEILING, MODULE_CALL_TABLE_CEILING,
+    MODULE_DEADLINE_TICK, MODULE_DEBUG_BYTES_PER_CALL, MODULE_DEBUG_MESSAGE_BYTES, MODULE_DEBUG_MESSAGES_PER_CALL,
+    Milliseconds, RECURSION,
 };
 use temper_ir::values::{Type, Value};
 use temper_kernel::module_call::{CallLimits, DeclaredInputs};
@@ -53,7 +54,8 @@ pub enum FailedCall {
     OverMemory,
     /// It reached the real-time deadline, the one stop known to work on a loop of `memory.fill`.
     PastDeadline,
-    /// It answered, and the answer is not of the contract's type, so it is never used.
+    /// It answered, and the answer is not of its interface's type or the contract's, or holds more than may cross into
+    /// the host, so it is never used.
     AnswerDidNotDecode,
     /// The component has no such call, or its call does not take these inputs: what admission refuses, kept out of a
     /// node's way all the same, or an input the interface can't carry.
@@ -265,6 +267,7 @@ impl LoadedModule {
         store.limiter(|state| &mut state.held);
         store.epoch_deadline_trap();
         store.set_epoch_deadline(deadline_in_ticks());
+        store.set_hostcall_fuel(most_an_answer_holds());
         let ran = store
             .set_fuel(instructions)
             .map_err(|_| FailedCall::CouldNotCall)
@@ -288,8 +291,14 @@ impl LoadedModule {
             .ok_or(FailedCall::CouldNotCall)?;
         let input = values::to_val(inputs.value(), DepthLeft::of(RECURSION)).map_err(|_| FailedCall::CouldNotCall)?;
         let mut answer = [Val::Bool(false)];
-        call.call(&mut *store, &[input], &mut answer)
-            .map_err(|error| failure(store, &error))?;
+        let before = store.get_fuel().map_err(|_| FailedCall::CouldNotCall)?;
+        call.call(&mut *store, &[input], &mut answer).map_err(|error| {
+            match (failure(store, &error), store.get_fuel().map(|left| left < before)) {
+                // The engine refused what the module returned, once it had run.
+                (FailedCall::CouldNotCall, Ok(true)) => FailedCall::AnswerDidNotDecode,
+                (failed, _) => failed,
+            }
+        })?;
         let [answer] = &answer;
         values::answer_of(answer, &self.answer).map_err(|_| FailedCall::AnswerDidNotDecode)
     }
@@ -306,6 +315,14 @@ fn failure(store: &Store<CallState>, error: &wasmtime::Error) -> FailedCall {
         Some(_) => FailedCall::Trapped,
         None => FailedCall::CouldNotCall,
     }
+}
+
+/// What an answer may bring into the host, whatever its bundle gives the module: the memory ceiling, in the engine's own
+/// count of what it allocates here. That is 32 bytes a value, so a list of bools costs far more here than in the module,
+/// and left to the engine's default one call could hold gigabytes of a node's memory for a few instructions.
+fn most_an_answer_holds() -> usize {
+    let Bytes(ceiling) = MODULE_CALL_MEMORY_CEILING.value();
+    usize::try_from(ceiling).unwrap_or(usize::MAX)
 }
 
 /// The deadline as the ticks a node's `main` counts.
