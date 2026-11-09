@@ -293,6 +293,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** 1365ff13, on this unit's checkout until it lands.
 
+## 56. A caller the policy refused heard a record's state, a guard's sentence and how far its log was
+
+- **Scenario:** `a_stranger_hears_one_answer_to_a_move`, `a_stranger_hears_one_answer_to_a_read`, `a_used_key_tells_a_stranger_nothing`, `a_statement_of_a_record_not_there_holds_nothing` and `a_nodes_door_asks_policy_first`, each seed 1, and the rest in `scenarios/policy/policy-first/RED.md`.
+- **Found at:** 52a72530, on main's ed6e6ea9.
+- **Wrong:** `MoveMachine::decide` ran the step before it asked the policy. A caller with no permit heard `record_exists`, `no_such_record`, `wrong_status`, a guard with its sentence, `record_moved` and a key's conflict; a read told anyone that a record wasn't there, and how far its log had come, and so did a refused move's outcome, `POST /api/authorize` and a keyless write. A forbid that read the record named itself only where it held, to callers it stopped nothing of. A node's door held no policy door, so a first move the policy refused claimed its actor.
+- **Where:** our code.
+- **Fixed:** in the push that adds this line: policy decides first (Sesh, decision 99). The raw reply of a refused move keeps the position it was decided on, which a node's checks read, and what a caller hears (`write_outcome`) says none. Still open: a record past the policy's limit on values answers an engine error where a small one is refused, whoever asks.
+
+
 ## 55. A 409 on a timer's entry left an armed timer with nothing to wake it
 
 - **Scenario:** `a_409_on_a_timers_entry_loses_no_timer` seed 0.
@@ -331,6 +340,22 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** A platform log held any text with something in it as an issuer, an audience, a readable name, a certificate or a sealed subject, so a URL holding a credential or a query went in, and it held anything beside a key's parts and an app's id in any form it read. A control actor journaled any text as a bundle or a parent, and a verdict's text as why it refused. So a secret a caller sent there reached the log as text, against S-DOOR-09 and C-03, and `checks/44-secret-type` had been loosened to let it.
 - **Where:** our code, `crates/temper-kernel/src/platform.rs` and `control.rs`.
 - **Fixed:** this push. Those logs' commits hold only a `Fact`, each part read by its own type first (`crates/temper-kernel/src/facts.rs`), and the check holds that again.
+
+## 56. A create-app's first answer and its repeat differed
+
+- **Scenario:** `one_request_delivered_twice_is_one_move` seeds 0, 1 and 2, with `marks_say_who_makes_an_app` and the rest of `scenarios/read/first-path` answering 503 on the same seeds.
+- **Found at:** 266147ac on the branch `work/grants-and-owners-red`, a commit that did not reach main. The seeds may have moved since.
+- **Wrong:** a repeat of a create-app read what it made from the commit, and had been told to say where the app's actors are. Its first delivery wrote its answer by hand and left that out, so the two answers differed, and the route that tells a new app's control actor its first owner had no name to send to.
+- **Where:** our code.
+- **Fixed:** c900235f, on that branch: the first answer says it too.
+
+## 57. Admission refused every bundle: this release's key named a checker that no longer ran
+
+- **Scenario:** none: this is the admission program itself, which the simulator doesn't run. Used as a user, `temper-admission --bundle docs/first-run/spec.qnt --store <dir>` with its pinned tools, `docs/used-as-a-user/user-breaker.md`.
+- **Found at:** 1aaa8c75.
+- **Wrong:** it said `admission: will not run: the proof checker is not the one this release's key names`, of every bundle, `docs/first-run/spec.qnt` among them, so no new app could be served on main. `checks/44-serve-runs` and `tools/first-run/run.sh` stop here too. The checker moved to `small-checker-4` (074c4c924) and `small-checker-5` (7cf0dd7fb) with new rules, while `THIS_RELEASE` stayed at 3 and the table's old hash. FIRST-RUN's run at 9f228485 has neither move. `checks/44-admission-no-modes` holds the pair, but `checks/admission-binary/fixtures.rs` adds what it finds to a check already red on another line, and the gate that runs it was hours behind.
+- **Where:** our code: `PROOF_CHECKER_VERSION` in `crates/temper-ir/src/limits.rs` and `PROOF_CHECKER_TABLE` in `crates/temper-ir/src/verdict_record.rs`.
+- **Fixed:** this push: the key names `small-checker-5` and its table, and `CHECKER_RELEASES` has the new row. The next rule added to the table stops admission again until its author moves the key with it.
 
 # Part 2: bugs in the DST harness itself
 

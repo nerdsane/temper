@@ -22,7 +22,7 @@ sys.setrecursionlimit(100000)
 def limit(name):
     """A limit's value, read from the one file that defines it (C-04), or no translation at all."""
     limits = (Path(__file__).resolve().parents[4] / "crates/temper-ir/src/limits.rs").read_text()
-    found = re.search(rf'pub const {name}: Limit<\w+> = Limit::new\(\s*"[^"]*",\s*\w+\(([\d_]+)\)', limits)
+    found = re.search(rf'pub (?:/\*~ exec ~\*/ )?const {name}: Limit<\w+> = Limit::new\(\s*"[^"]*",\s*\w+\(([\d_]+)\)', limits)
     if found is None:
         raise SystemExit(f"limits.rs holds no plain number for {name}, so the reader has no limit to keep to")
     return int(found.group(1).replace("_", ""))
