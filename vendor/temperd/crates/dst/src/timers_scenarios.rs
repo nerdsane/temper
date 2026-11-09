@@ -277,6 +277,7 @@ fn tuning(seed: u64) -> ExecTuning {
         scanner: true,
         wake_limit: Some(limit(pick(&mut rng, &[1, 2, 1_000]))),
         seam: false,
+        start_after_snapshot: false,
     }
 }
 

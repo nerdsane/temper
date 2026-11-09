@@ -67,7 +67,7 @@ impl ExploreStep for Wide {
         }
     }
 
-    fn pending(&self, _: &Vec<Row>, _: &mut Vec<PendingRow<Move>>) {}
+    fn pending(&self, _: &Instance<Self::Value>, _: &Vec<Row>, _: &mut Vec<PendingRow<Move>>) {}
 
     fn step(&self, state: &Vec<Row>, one_move: &Move, taken: &mut Taken) -> Option<Vec<Row>> {
         let mut next = state.clone();

@@ -35,7 +35,7 @@ use crate::platform::{
     CLUSTER_LOG, IssuerAudience, PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, a_position, app_in,
     field, field_in, is_set, tenant_in,
 };
-use crate::presented::{Presented, presented_in};
+use crate::presentation::{Presented, presented_in};
 use crate::seal::{KeyMaterial, Nonce, keyed_digest, seal};
 
 const AUTHORIZATION: &str = "authorization";
@@ -209,7 +209,7 @@ impl TenantsNamed {
 /// What verifying goes on from, between one ask and the next.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Reading {
-    presented: Presented,
+    shown: Presented,
     named: TenantsNamed,
     app: Option<AppId>,
     now_ms: u64,
@@ -324,18 +324,18 @@ impl CallerDoor {
         let Some(authorization) = authorizations.first() else {
             return Self::anonymously(&named);
         };
-        let Some(presented) = presented_in(authorization) else {
+        let Some(shown) = presented_in(authorization) else {
             return refused(CallerRefusal::Malformed);
         };
         let body = platform_read(
             PlatformAction::ResolveIssuer,
             alloc::vec![
-                (String::from(field::ISSUER), Value::Text(presented.issuer.clone())),
-                (String::from(field::AUDIENCE), Value::Text(presented.audience.clone())),
+                (String::from(field::ISSUER), Value::Text(shown.issuer.clone())),
+                (String::from(field::AUDIENCE), Value::Text(shown.audience.clone())),
             ],
         );
         let reading = Reading {
-            presented,
+            shown,
             named,
             app: arrival.app,
             now_ms,
@@ -399,13 +399,10 @@ impl CallerDoor {
         let body = platform_read(
             PlatformAction::ReadBinding,
             alloc::vec![
-                (
-                    String::from(field::ISSUER),
-                    Value::Text(reading.presented.issuer.clone())
-                ),
+                (String::from(field::ISSUER), Value::Text(reading.shown.issuer.clone())),
                 (
                     String::from(field::AUDIENCE),
-                    Value::Text(reading.presented.audience.clone())
+                    Value::Text(reading.shown.audience.clone())
                 ),
             ],
         );
@@ -435,10 +432,10 @@ impl CallerDoor {
     /// What is wrong with what was presented, under these keys and for where it would act. The signature comes
     /// before anything else it says, so nothing it says counts until then.
     fn refusal_under(reading: &Reading, keys: &Value, acts_in: ActsIn) -> Option<CallerRefusal> {
-        if !reading.presented.passes_under(keys) {
+        if !reading.shown.passes_under(keys) {
             return Some(CallerRefusal::BadSignature);
         }
-        if reading.presented.is_past_at(reading.now_ms) {
+        if reading.shown.is_past_at(reading.now_ms) {
             return Some(CallerRefusal::Expired);
         }
         reading
@@ -489,7 +486,7 @@ impl CallerDoor {
 
     /// Asks who the person is at this many erasures: the first time of the first id, which holds the count.
     fn ask_standing(&self, reading: Reading, bound: Bound, generation: u64) -> Verifying {
-        let id = self.person_id(bound.tenant, &reading.presented, generation);
+        let id = self.person_id(bound.tenant, &reading.shown, generation);
         let body = platform_read(
             PlatformAction::ReadStanding,
             alloc::vec![(String::from(field::USER), Value::User(id))],
@@ -527,14 +524,14 @@ impl CallerDoor {
     /// Who this makes the caller. With no mark that its binding signs people in, or with a client id, it is an
     /// agent, whatever it claims, acting for its subject (S-AUTH-08).
     fn found(&self, reading: Reading, bound: Bound, generation: u64) -> Verifying {
-        let presented = reading.presented;
-        let person = self.person_id(bound.tenant, &presented, generation);
-        let agent = presented.client_id.as_ref().or(if bound.signs_people_in {
+        let shown = reading.shown;
+        let person = self.person_id(bound.tenant, &shown, generation);
+        let agent = shown.client_id.as_ref().or(if bound.signs_people_in {
             None
         } else {
-            Some(&presented.audience)
+            Some(&shown.audience)
         });
-        let agent_kind = agent.and(presented.agent_kind.as_ref()).and_then(|claimed| {
+        let agent_kind = agent.and(shown.agent_kind.as_ref()).and_then(|claimed| {
             bound
                 .agent_kinds
                 .iter()
@@ -544,15 +541,15 @@ impl CallerDoor {
         let principal = match agent {
             None => Principal::verified(CallerKind::Person, person.clone(), None),
             Some(program) => Principal::verified_agent(
-                self.agent_id(bound.tenant, &presented.issuer, program),
+                self.agent_id(bound.tenant, &shown.issuer, program),
                 person.clone(),
                 agent_kind.clone(),
             ),
         };
-        let first = self.person_id(bound.tenant, &presented, 0);
+        let first = self.person_id(bound.tenant, &shown, 0);
         let pair = IssuerAudience {
-            issuer: presented.issuer.clone(),
-            audience: presented.audience,
+            issuer: shown.issuer.clone(),
+            audience: shown.audience,
         };
         Verifying::Done(Verification::Verified(Box::new(VerifiedCaller {
             principal,
@@ -566,19 +563,19 @@ impl CallerDoor {
                 id: person,
                 first,
                 generation,
-                issuer: presented.issuer,
-                subject: presented.subject,
+                issuer: shown.issuer,
+                subject: shown.subject,
             }),
         })))
     }
 
     /// The person's id at this many erasures: a keyed digest of issuer and subject, in lower-case letters and
     /// digits (S-AUTH-01).
-    fn person_id(&self, tenant: TenantId, presented: &Presented, generation: u64) -> OpaqueId {
+    fn person_id(&self, tenant: TenantId, shown: &Presented, generation: u64) -> OpaqueId {
         let mut framed = Vec::new();
         put_text(PERSON_DIGEST, &mut framed);
-        put_text(&presented.issuer, &mut framed);
-        put_bytes(&presented.subject, &mut framed);
+        put_text(&shown.issuer, &mut framed);
+        put_bytes(&shown.subject, &mut framed);
         generation.encode(&mut framed);
         OpaqueId::new(keyed_digest(&self.identity_key_of(tenant), &framed).hex())
     }
