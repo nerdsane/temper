@@ -119,7 +119,10 @@ const MUST_BE_ENCODED: [(&str, &str); 2] = [("enum", "Value"), ("struct", "App")
 const LIBRARY_FILE: &str = "crates/temper-quint/src/library.rs";
 /// Each version's digest of the library, oldest first. A row never changes: the library changes only with a new
 /// `IR_VERSION`, so a bundle's hash holds it, and that version adds its own row and its own theorems below.
-const LIBRARY_BY_VERSION: [(u64, &str); 1] = [(1, "0e63731888669f6d151c2703478cc07c42baace3746a83b93b3941339db958bc")];
+const LIBRARY_BY_VERSION: [(u64, &str); 2] = [
+    (1, "0e63731888669f6d151c2703478cc07c42baace3746a83b93b3941339db958bc"),
+    (2, "LIBRARY_TWO"),
+];
 /// What a signature's line starts with.
 const SIGNATURES: [&str; 6] = ["fn ", "pub fn ", "pub(crate) fn ", "const fn ", "pub const fn ", ") -> "];
 
@@ -187,12 +190,12 @@ fn library_is_pinned(root: &Path, built: &Path) -> Result<Vec<String>, String> {
     let Some(found) = said.split_whitespace().next().filter(|_| digest.status.success()) else {
         return Err(format!("sha256sum gave no digest: {said}"));
     };
-    let held = LIBRARY_BY_VERSION.iter().find(|row| row.0 == 1).map(|row| row.1);
+    let held = LIBRARY_BY_VERSION.iter().find(|row| row.0 == 2).map(|row| row.1);
     Ok(if held == Some(found) {
         Vec::new()
     } else {
         vec![format!(
-            "the library's digest is {found} and version 1 pins {held:?}: a library that changes under one version changes outside a bundle's hash, so a new library takes a new IR_VERSION and a new row"
+            "the library's digest is {found} and version 2 pins {held:?}: a library that changes under one version changes outside a bundle's hash, so a new library takes a new IR_ENCODING_NUMBER and a new row here"
         )]
     })
 }
@@ -1421,30 +1424,32 @@ pub mod encoding_theorems {
 
     proof fn pins_of_Who()
         ensures
-            forall|one: Who| #[trigger] one.encoded() == match one { Who::Caller(p0) => seq![0u8] + (p0.encoded()), Who::Group(p0) => seq![1u8] + (p0.encoded()), Who::Role(p0) => seq![2u8] + (p0.encoded()), Who::ImportedApp(p0) => seq![3u8] + (p0.encoded()) },
-            forall|one: Who, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Who::Caller(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Who::Group(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Who::Role(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Who::ImportedApp(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
-            forall|one: Who, other: Who| #[trigger] one.same_as(&other) == match (one, other) { (Who::Caller(p0), Who::Caller(p0_b)) => p0.same_as(&p0_b), (Who::Group(p0), Who::Group(p0_b)) => p0.same_as(&p0_b), (Who::Role(p0), Who::Role(p0_b)) => p0.same_as(&p0_b), (Who::ImportedApp(p0), Who::ImportedApp(p0_b)) => p0.same_as(&p0_b), _ => false },
+            forall|one: Who| #[trigger] one.encoded() == match one { Who::Caller(p0) => seq![0u8] + (p0.encoded()), Who::Group(p0) => seq![1u8] + (p0.encoded()), Who::Role(p0) => seq![2u8] + (p0.encoded()), Who::ImportedApp(p0) => seq![3u8] + (p0.encoded()), Who::Owners => seq![4u8] },
+            forall|one: Who, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Who::Caller(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Who::Group(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Who::Role(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Who::ImportedApp(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Who::Owners => true }),
+            forall|one: Who, other: Who| #[trigger] one.same_as(&other) == match (one, other) { (Who::Caller(p0), Who::Caller(p0_b)) => p0.same_as(&p0_b), (Who::Group(p0), Who::Group(p0_b)) => p0.same_as(&p0_b), (Who::Role(p0), Who::Role(p0_b)) => p0.same_as(&p0_b), (Who::ImportedApp(p0), Who::ImportedApp(p0_b)) => p0.same_as(&p0_b), (Who::Owners, Who::Owners) => true, _ => false },
     {
-        assert forall|one: Who| #[trigger] one.encoded() == match one { Who::Caller(p0) => seq![0u8] + (p0.encoded()), Who::Group(p0) => seq![1u8] + (p0.encoded()), Who::Role(p0) => seq![2u8] + (p0.encoded()), Who::ImportedApp(p0) => seq![3u8] + (p0.encoded()) } by {
+        assert forall|one: Who| #[trigger] one.encoded() == match one { Who::Caller(p0) => seq![0u8] + (p0.encoded()), Who::Group(p0) => seq![1u8] + (p0.encoded()), Who::Role(p0) => seq![2u8] + (p0.encoded()), Who::ImportedApp(p0) => seq![3u8] + (p0.encoded()), Who::Owners => seq![4u8] } by {
             match one {
                 Who::Caller(p0) => { lemma_fields1(p0); }
                 Who::Group(p0) => { lemma_fields1(p0); }
                 Who::Role(p0) => { lemma_fields1(p0); }
                 Who::ImportedApp(p0) => { lemma_fields1(p0); }
+                Who::Owners => {  }
             }
         }
     }
 
     proof fn pins_of_What()
         ensures
-            forall|one: What| #[trigger] one.encoded() == match one { What::Moves { record, actions } => seq![0u8] + (record.encoded() + actions.encoded()), What::Reads { record, fields } => seq![1u8] + (record.encoded() + fields.encoded()) },
-            forall|one: What, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { What::Moves { record, actions } => levels > 1 && record.is_value((levels - 2) as nat) && actions.is_value((levels - 2) as nat), What::Reads { record, fields } => levels > 1 && record.is_value((levels - 2) as nat) && fields.is_value((levels - 2) as nat) }),
-            forall|one: What, other: What| #[trigger] one.same_as(&other) == match (one, other) { (What::Moves { record, actions }, What::Moves { record: record_b, actions: actions_b }) => record.same_as(&record_b) && actions.same_as(&actions_b), (What::Reads { record, fields }, What::Reads { record: record_b, fields: fields_b }) => record.same_as(&record_b) && fields.same_as(&fields_b), _ => false },
+            forall|one: What| #[trigger] one.encoded() == match one { What::Moves { record, actions } => seq![0u8] + (record.encoded() + actions.encoded()), What::Reads { record, fields } => seq![1u8] + (record.encoded() + fields.encoded()), What::ReadsOfApp(p0) => seq![2u8] + (p0.encoded()) },
+            forall|one: What, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { What::Moves { record, actions } => levels > 1 && record.is_value((levels - 2) as nat) && actions.is_value((levels - 2) as nat), What::Reads { record, fields } => levels > 1 && record.is_value((levels - 2) as nat) && fields.is_value((levels - 2) as nat), What::ReadsOfApp(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
+            forall|one: What, other: What| #[trigger] one.same_as(&other) == match (one, other) { (What::Moves { record, actions }, What::Moves { record: record_b, actions: actions_b }) => record.same_as(&record_b) && actions.same_as(&actions_b), (What::Reads { record, fields }, What::Reads { record: record_b, fields: fields_b }) => record.same_as(&record_b) && fields.same_as(&fields_b), (What::ReadsOfApp(p0), What::ReadsOfApp(p0_b)) => p0.same_as(&p0_b), _ => false },
     {
-        assert forall|one: What| #[trigger] one.encoded() == match one { What::Moves { record, actions } => seq![0u8] + (record.encoded() + actions.encoded()), What::Reads { record, fields } => seq![1u8] + (record.encoded() + fields.encoded()) } by {
+        assert forall|one: What| #[trigger] one.encoded() == match one { What::Moves { record, actions } => seq![0u8] + (record.encoded() + actions.encoded()), What::Reads { record, fields } => seq![1u8] + (record.encoded() + fields.encoded()), What::ReadsOfApp(p0) => seq![2u8] + (p0.encoded()) } by {
             match one {
                 What::Moves { record, actions } => { lemma_fields2(record, actions); }
                 What::Reads { record, fields } => { lemma_fields2(record, fields); }
+                What::ReadsOfApp(p0) => { lemma_fields1(p0); }
             }
         }
     }
@@ -1511,6 +1516,22 @@ pub mod encoding_theorems {
                 CalendarPart::Minute => {}
                 CalendarPart::Second => {}
                 CalendarPart::Weekday => {}
+            }
+        }
+    }
+
+    proof fn pins_of_AppPart()
+        ensures
+            forall|one: AppPart| #[trigger] one.encoded() == match one { AppPart::Grants => seq![0u8], AppPart::EventStream => seq![1u8], AppPart::PendingWork => seq![2u8], AppPart::VaultKeys => seq![3u8] },
+            forall|one: AppPart, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: AppPart, other: AppPart| #[trigger] one.same_as(&other) == (one == other),
+    {
+        assert forall|one: AppPart| #[trigger] one.encoded() == match one { AppPart::Grants => seq![0u8], AppPart::EventStream => seq![1u8], AppPart::PendingWork => seq![2u8], AppPart::VaultKeys => seq![3u8] } by {
+            match one {
+                AppPart::Grants => {}
+                AppPart::EventStream => {}
+                AppPart::PendingWork => {}
+                AppPart::VaultKeys => {}
             }
         }
     }

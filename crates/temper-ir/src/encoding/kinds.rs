@@ -16,9 +16,7 @@ use crate::kinds::door::{
 use crate::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, UnaryOp};
 use crate::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use crate::kinds::module::{Constraint, ModuleContract, ModuleForm};
-use crate::kinds::policy::{
-    ActionRef, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
-};
+use crate::kinds::policy::{, ActionRef, AppPart, Decision, Grantable, GroupRef, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who};
 use crate::kinds::principal::{CallerKind, Cause};
 use crate::kinds::record::{AlternateId, Field, Record, ShortLived, Stamp, Superstate, ThirdParty};
 use crate::kinds::rule::{HelperFact, ProofStep, Rule, RuleForm};
@@ -2467,6 +2465,7 @@ impl Canonical for Who {
     //@         Who::Group(p0) => seq![1u8] + fields1(p0),
     //@         Who::Role(p0) => seq![2u8] + fields1(p0),
     //@         Who::ImportedApp(p0) => seq![3u8] + fields1(p0),
+    //@         Who::Owners => seq![4u8],
     //@     }
     //@ }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
@@ -2475,6 +2474,7 @@ impl Canonical for Who {
     //@         Who::Group(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@         Who::Role(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@         Who::ImportedApp(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
+    //@         Who::Owners => true,
     //@     }
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool {
@@ -2483,6 +2483,7 @@ impl Canonical for Who {
     //@         (Who::Group(p0), Who::Group(p0_b)) => p0.same_as(&p0_b),
     //@         (Who::Role(p0), Who::Role(p0_b)) => p0.same_as(&p0_b),
     //@         (Who::ImportedApp(p0), Who::ImportedApp(p0_b)) => p0.same_as(&p0_b),
+    //@         (Who::Owners, Who::Owners) => true,
     //@         _ => false,
     //@     }
     //@ }
@@ -2509,6 +2510,9 @@ impl Canonical for Who {
                 out.push(b'\x03');
                 //@ proof { lemma_fields1(*p0); }
                 p0.encode(out, below.child())?;
+            }
+            Who::Owners => {
+                out.push(b'\x04');
             }
         }
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
@@ -2569,6 +2573,7 @@ impl Canonical for Who {
                 //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
                 Ok((Who::ImportedApp(got_p0), next))
             }
+            b'\x04' => Ok((Who::Owners, n0)),
             _ => Err(InputError::Malformed {
                 reading: "a statement's subject",
             }),
@@ -2581,18 +2586,21 @@ impl Canonical for What {
     //@     match *self {
     //@         What::Moves { record, actions } => seq![0u8] + fields2(record, actions),
     //@         What::Reads { record, fields } => seq![1u8] + fields2(record, fields),
+    //@         What::ReadsOfApp(p0) => seq![2u8] + fields1(p0),
     //@     }
     //@ }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && match *self {
     //@         What::Moves { record, actions } => levels > 1 && record.is_value((levels - 2) as nat) && actions.is_value((levels - 2) as nat),
     //@         What::Reads { record, fields } => levels > 1 && record.is_value((levels - 2) as nat) && fields.is_value((levels - 2) as nat),
+    //@         What::ReadsOfApp(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@     }
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
     //@         (What::Moves { record, actions }, What::Moves { record: record_b, actions: actions_b }) => record.same_as(&record_b) && actions.same_as(&actions_b),
     //@         (What::Reads { record, fields }, What::Reads { record: record_b, fields: fields_b }) => record.same_as(&record_b) && fields.same_as(&fields_b),
+    //@         (What::ReadsOfApp(p0), What::ReadsOfApp(p0_b)) => p0.same_as(&p0_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2607,6 +2615,11 @@ impl Canonical for What {
             What::Reads { record, fields } => {
                 out.push(b'\x01');
                 write2(record, fields, out, below.child())?;
+            }
+            What::ReadsOfApp(p0) => {
+                out.push(b'\x02');
+                //@ proof { lemma_fields1(*p0); }
+                p0.encode(out, below.child())?;
             }
         }
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
@@ -2640,6 +2653,18 @@ impl Canonical for What {
                     },
                     next,
                 ))
+            }
+            b'\x02' => {
+                //@ proof {
+                //@     assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded()) && value is ReadsOfApp
+                //@         implies holds_at(input@, n0 as int, value->ReadsOfApp_0.encoded())
+                //@             && fields1(value->ReadsOfApp_0) == value->ReadsOfApp_0.encoded() by {
+                //@         lemma_fields1(value->ReadsOfApp_0);
+                //@     }
+                //@ }
+                let (got_p0, next) = AppPart::decode(input, n0, below.child())?;
+                //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((What::ReadsOfApp(got_p0), next))
             }
             _ => Err(InputError::Malformed {
                 reading: "a statement's object",
@@ -2900,6 +2925,41 @@ impl Canonical for CalendarPart {
             _ => {
                 return Err(InputError::Malformed {
                     reading: "a calendar part",
+                });
+            }
+        };
+        Ok((value, next))
+    }
+}
+
+impl Canonical for AppPart {
+    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { AppPart::Grants => 0u8, AppPart::EventStream => 1u8, AppPart::PendingWork => 2u8, AppPart::VaultKeys => 3u8 }] }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
+
+    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
+        out.push(match self {
+            AppPart::Grants => b'\x00',
+            AppPart::EventStream => b'\x01',
+            AppPart::PendingWork => b'\x02',
+            AppPart::VaultKeys => b'\x03',
+        });
+        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
+        Ok(())
+    }
+
+    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        //@ broadcast use lemma_holds_at_tag;
+        let (tag, next) = read_byte(input, at)?;
+        //@ proof { lemma_byte_form(input@, at as int); }
+        let value = match tag {
+            b'\x00' => AppPart::Grants,
+            b'\x01' => AppPart::EventStream,
+            b'\x02' => AppPart::PendingWork,
+            b'\x03' => AppPart::VaultKeys,
+            _ => {
+                return Err(InputError::Malformed {
+                    reading: "a part of what the kernel keeps for an app",
                 });
             }
         };
