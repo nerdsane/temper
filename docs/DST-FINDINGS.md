@@ -170,7 +170,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** not recorded. It showed on the platform machine's first run, written up in 028b845d.
 - **Wrong:** a platform request is not a move on its own actor, so 855f8714 doesn't cover it. An answer could come from another tenant's log, which gave a false "a deleted tenant's binding was read". A relay in `fault_list` hit the same thing, in 12a1b097.
 - **Where:** the simulator.
-- **Fixed:** on `work/first-path`, not yet on main: a request that names its actor whole is never re-aimed. Before it, `two_tenants_race_for_one_pair` seeds 108 and 134 saw one tenant's binding request committed in another tenant's log. 028b845d worked around it: the workload reads an answer only from the log it asked.
+- **Fixed:** in the first-path push: a request that names its actor whole is never re-aimed. Before it, `two_tenants_race_for_one_pair` seeds 108 and 134 saw one tenant's binding request committed in another tenant's log. 028b845d worked around it: the workload reads an answer only from the log it asked.
 
 ## 16. A timer storm's third node had nobody looking after it
 
