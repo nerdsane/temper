@@ -93,7 +93,7 @@ pub(crate) fn params_digest(record: &OpaqueId, input: &[(String, Value)]) -> Res
     let mut ordered: Vec<_> = input.iter().collect();
     ordered.sort_by(|one, two| one.0.cmp(&two.0));
     let mut fed = Vec::new();
-    let _ = record;
+    put_text(record.as_str(), &mut fed);
     put_count(ordered.len(), &mut fed);
     for (key, value) in ordered {
         put_text(key, &mut fed);
