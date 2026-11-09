@@ -407,13 +407,16 @@ fn what_the_faults_did<M: MakesMachine>(sim: &Sim<M>, shown: &mut Shown) {
     shown.elapsed_ms = sim.world().elapsed_ms();
 }
 
+/// What a scenario looks at last, with the clients settled.
+type LastLook<M, A, R> = fn(u64, &mut Sim<M>, &mut Clients<A, Promises<R>>) -> Result<(), Failure>;
+
 /// One seed: clients ask under its faults for as long as its steps last, the faults end, every ask is made once more
 /// through the real path, and each must be answered. Then whatever a scenario looks at last.
 fn one_seed<M, A, R>(
     seed: u64,
     run: RunShape,
     asks: A,
-    last_look: fn(u64, &mut Sim<M>, &mut Clients<A, Promises<R>>) -> Result<(), Failure>,
+    last_look: LastLook<M, A, R>,
     total: &mut Shown,
 ) -> Result<String, Ending>
 where
@@ -474,7 +477,7 @@ fn failed_at_boot(seed: u64, failure: &Failure) -> Ending {
 pub fn look<M, A, R>(
     seed: u64,
     run: fn() -> (RunShape, A),
-    last_look: fn(u64, &mut Sim<M>, &mut Clients<A, Promises<R>>) -> Result<(), Failure>,
+    last_look: LastLook<M, A, R>,
     enough: fn(&Shown) -> Result<(), String>,
 ) -> Ending
 where
