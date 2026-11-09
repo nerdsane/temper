@@ -7,6 +7,7 @@
 //! another that took it. When the disk has room again, the actor serves.
 use super::starting::{Heard, Orders, Run, move_of, scripted};
 use crate::Ending;
+use temper_kernel::outcome::WriteOutcome;
 use temper_kernel::start::{StartFailure, StartStatus};
 use temper_sim::{Failure, Options, Step};
 
@@ -60,7 +61,13 @@ fn script(run: &mut Script) -> Result<(), Failure> {
 
     run.pass(FULL_FOR_MS)?;
     run.sim.apply(Step::FillDisk(FULL_NODE, None), &mut run.heard)?;
-    run.committed(FULL_NODE, ON_THE_FULL_DISK, "Note")?;
+    let ended = run.ask(FULL_NODE, ON_THE_FULL_DISK, &body)?;
+    if !matches!(ended.write_outcome(), Some(WriteOutcome::Committed { .. })) {
+        return run.fail(format!(
+            "{ON_THE_FULL_DISK}'s first move with room on the disk was told {:?}",
+            ended.write_outcome()
+        ));
+    }
     if !run.is_ready(ON_THE_FULL_DISK) {
         return run.fail(format!(
             "{ON_THE_FULL_DISK} serves again with room on the disk and no node reports it ready: {:?}",
