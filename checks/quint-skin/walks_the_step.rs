@@ -551,6 +551,7 @@ fn planned_said(follow_ons: &[Planned<Value>]) -> Vec<String> {
             Planned::OutsideCall { destination, .. } => format!("call {}", plain(destination.as_str())),
             Planned::ModuleCall { module, .. } => format!("run {}", plain(module.as_str())),
             Planned::Grant { gives, .. } => format!("grant {gives}"),
+            Planned::GiveUp { .. } => "give up".to_string(),
         })
         .collect()
 }
