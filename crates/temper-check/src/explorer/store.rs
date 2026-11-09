@@ -367,7 +367,7 @@ impl StateStore {
 }
 
 /// Do these hold the same bytes?
-fn same_bytes(one: &[u8], other: &[u8]) -> bool /*@ named same @*/
+pub(super) fn same_bytes(one: &[u8], other: &[u8]) -> bool /*@ named same @*/
 /*@ ensures same ==> one@ == other@, @*/
 {
     if one.len() != other.len() {
