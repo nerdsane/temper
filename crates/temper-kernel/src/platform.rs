@@ -51,7 +51,7 @@ use crate::policy::MakesDoors;
 pub use crate::presentation::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
 use crate::served::{HeldBundle, ServedMachine};
-use crate::start::{NothingStored, ReadAnswer, StartFailure};
+use crate::start::{NothingStored, ReadAnswer, StartFailure, StartRead};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
 /// The actor the cluster's platform log is the log of.
@@ -1503,6 +1503,8 @@ pub struct PlatformMachine {
     running: Option<RunningScope>,
     /// What this holder's start read through its door came to.
     read_at_start: Result<ReadAnswer, StartFailure>,
+    /// What that start read through its transaction, which its node reports.
+    read_by_start: StartRead,
     apps: ServedMachine,
 }
 
@@ -1511,6 +1513,7 @@ impl Default for PlatformMachine {
         Self {
             running: None,
             read_at_start: Ok(ReadAnswer::Absent),
+            read_by_start: StartRead::default(),
             apps: ServedMachine::empty(),
         }
     }
@@ -1606,6 +1609,14 @@ impl ActorMachine for PlatformMachine {
             Ok(Err(_)) => Ok(ReadAnswer::Refused),
         };
         Ok(())
+    }
+
+    fn started_on(&mut self, read: StartRead) {
+        self.read_by_start = read;
+    }
+
+    fn read_by_start(&self) -> StartRead {
+        self.read_by_start
     }
 
     fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
