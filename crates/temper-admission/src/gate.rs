@@ -6,7 +6,7 @@ use temper_check::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
 use temper_check::checker::hash::sha256;
 use temper_check::loader::{BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::Ceilings;
-use temper_check::raising::no_move_raises;
+use temper_check::loader_checks::raising::no_move_raises;
 use temper_ir::encoding::to_ir_bytes;
 use temper_ir::kinds::App;
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;

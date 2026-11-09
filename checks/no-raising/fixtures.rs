@@ -9,7 +9,7 @@ use temper_admission::gate::{verdict_on, verdict_with};
 use temper_admission::solvers::Tools;
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
-use temper_check::raising::{Power, Raises, no_move_raises};
+use temper_check::loader_checks::raising::{Power, Raises, no_move_raises};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::FollowOn;
 use temper_ir::kinds::expr::Expr;
