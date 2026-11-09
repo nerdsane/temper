@@ -360,18 +360,18 @@ This record starts from what was written down by 9 November, so some details are
 ## 58. An empty record id read as an outage
 
 - **Scenario:** `what_is_no_id_is_no_outage` seed 0, through the production API. Used as a user first, `docs/used-as-a-user/user-first-time.md`: `POST /apps/<id>/tdata/Loan('')/App.lend` and `GET /apps/<id>/tdata/Loan('')` on a real `temper-serve`, 503 each, at d638a821 and again at 18c715b1.
-- **Found at:** d638a821.
+- **Found at:** d638a821. Also at 8fafb5b8, `docs/used-as-a-user/user-breaker.md`: `Tally('')/App.open` 503 `unavailable`, and an id of 5,000 bytes, past `RECORD_ID`'s 1,024, 503 `unavailable` in 100 ms where S-IR-05 wants a typed refusal.
 - **Wrong:** S-IR-05's default says a read on an invalid id is absent with its code before any store is asked, so it never reads as an outage, and a first move naming one is refused with a typed reason. An empty id was told to come back later. The route kept a record's id as text (`record_of` in `crates/temper-api/src/route.rs`), and the API made it an `OpaqueId` by `new`, which gives an invalid one no bytes, so the request the kernel got did not read.
 - **Where:** our code.
 - **Fixed:** this push: the route parses the id with `OpaqueId::parse`, so what is no id is an undeclared route, and no store is asked. `an_id_is_held_at_its_route`, on the local branch `work/uft-red`, also asks that a read of an id at `RECORD_ID`'s limit answers `no_such_record`, and it answers 503 in the simulator too, red at 1406620b: that waits on finding 59.
 
 ## 59. A record id within its limit can't be stored on a real disk, and the store retries it without end
 
-- **Scenario:** none: the simulated disk takes a file name of any length (finding 61). Used as a user on a real `temper-serve`: `Loan('<id>')/App.lend` with ids of 150 and 180 bytes answered 200, and with 255 and 300 bytes no answer within curl's 120 s.
+- **Scenario:** `a_long_id_is_kept_as_a_short_one`, seeds 0 to 3 at 8f8ea759, once the simulated disk refused a name past 255 bytes (finding 61): the id of 183 bytes, whose actor's name is 255, made its tag and kept it through its holder's death, and the id of 184 bytes was told 503 `unknown`. Found first by use, as below, so DST reproduced this and did not find it. Used as a user on a real `temper-serve`: `Loan('<id>')/App.lend` with ids of 150 and 180 bytes answered 200, and with 255 and 300 bytes no answer within curl's 120 s.
 - **Found at:** d638a821.
 - **Wrong:** an actor's directory under `--data` is named by its whole name, here 73 bytes before the id, and a real disk refuses a name past 255 bytes. So an id past about 182 bytes in that app could never be written, while `RECORD_ID` allows 1024. The node logged `the store gave up on <actor>: File name too long (os error 36)` 270 times for the 255-byte id and 539 for the 300-byte one, for one request each: an error that can't go away was retried as if it could, and the caller heard nothing.
 - **Where:** the pinned runtime's naming of an actor's files (`vendor/temperd`), with `RECORD_ID` in `crates/temper-ir/src/limits.rs`.
-- **Fixed:** this push, for an actor's name: it holds at most 96 bytes of an id as it is (`ID_IN_AN_ACTORS_NAME`), and past that, or where the id can't stand in a name, its digest, so a name stays well inside 255 bytes. A real node took and read back an order with a 300-byte id, `docs/used-as-a-user/wire-reads.md`. The store retrying a name the disk refuses was not looked into, and nothing reaches it now through an id.
+- **Fixed:** in the push that adds this line, for the disk: `local_segment` in `vendor/temperd/crates/storage/src/local.rs` names an actor's directory by a digest of its name when its segment is past 255 bytes, and keeps every shorter one as it was. With it the scenario passes, ids of 183, 184, 255, 510 and 800 bytes, and six more near 800 under the seed's faults. Still open: S3 takes a key of at most 1,024 bytes, and an actor's stored files are keyed by its whole segment, about 104 bytes past its id in that app, so an id past about 920 bytes there can't be stored in a real bucket, while `RECORD_ID` allows 1,024; the simulated bucket now refuses such a key as S3 does, and a scratch run at d0945927 told an id of 1,024 bytes 503 `unknown` (finding 78). No scenario on main asks for one. And a store that meets an error that can't go away still tries again as if it could. And in wire-reads' push, for an actor's name: it holds at most 96 bytes of an id as it is (`ID_IN_AN_ACTORS_NAME`), and past that, or where the id can't stand in a name, its digest, so a name stays well inside 255 bytes. A real node took and read back an order with a 300-byte id, `docs/used-as-a-user/wire-reads.md`. The store retrying a name the disk refuses was not looked into, and nothing reaches it now through an id.
 
 ## 60. A node with no verdict for an app that has records started its actors again and again
 
@@ -383,7 +383,7 @@ This record starts from what was written down by 9 November, so some details are
 ## 62. A node gave up on its bucket's answers after 2 seconds while the bucket had answered in milliseconds
 
 - **Scenario:** none: it is between a real node's socket and its core, which the simulator stands in for. Used as a user, `docs/used-as-a-user/user-big-app.md`, with `user-big-app/tap.py` between `temper-serve` and a real SeaweedFS bucket, logging each request and answer by time. `checks/44-serve-runs` failed on it too, from 30bd3500d on. `vendor/temperd/crates/runtime/tests/node_listing.rs` holds it now, on real threads and loopback HTTP: not DST.
-- **Found at:** 58fe5099, on `workspace-temper-v2-7` with a load of 20 to 120 on 16 threads. It came in at 30bd3500d, which brought in `Node::has_files`: 26e1ae07, before it, never failed so. It failed as often at a load of 16 to 25 on a laptop, 6 starts in 7, so it was never load.
+- **Found at:** 58fe5099, on `workspace-temper-v2-7` with a load of 20 to 120 on 16 threads. Also at 8fafb5b8 on `workspace-temper-v2-4`, load 80 to 110, `docs/used-as-a-user/user-breaker.md`: every start, at first, after `kill -9`, after SIGTERM and after a bucket's pause, stopped 0 to 8 times before one held, and one restart stopped on 8 tries in a row; a second node's lives stopped the same way. It came in at 30bd3500d, which brought in `Node::has_files`: 26e1ae07, before it, never failed so. It failed as often at a load of 16 to 25 on a laptop, 6 starts in 7, so it was never load.
 - **Wrong:** a node's start stopped on 1 to 4 tries in 5, with `S3 startup conditional-write probe failed: Stale("...") was told Failed("deadline elapsed")` (and `Create`, `Duplicate`, `Replace`) about 2.2 s after it began, though the tap shows the bucket answered each of the four probe writes within 10 ms; the lease read that follows `Stale` never went out. Once up, about one move in ten took 2.1 to 2.5 s where the rest took 0.1 to 0.4 s: in the one the tap caught, the node sent nothing to the bucket for 2.25 s after a 200 it had been given, then went on. 2.25 s is `REQUEST_MS` (2000) and `RETRY_MS` (250) in `vendor/temperd/crates/ownership/src/lib.rs`. So an answer that came back was not seen by the core before its deadline.
 - **Why:** `Node::has_files` ran on a current-thread runtime of its own over the node's one bucket client. `temper-serve`'s first asks list the cluster log's files while the start probes are out, and a door lists on every ask after. A connection a listing opened was driven only while a listing ran, so a node call that then took it from the shared pool had its answer arrive on a socket nobody read until its deadline. Instrumented, the probe's call was handed to its task and began, and never returned.
 - **Where:** the pinned runtime, `vendor/temperd/crates/runtime/src/node.rs`.
@@ -399,7 +399,7 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 64. Admission refused every bundle again: the checker's table moved and the key did not
 
-- **Scenario:** none: this is the admission program itself, which the simulator doesn't run. Used as a user, `docs/used-as-a-user/user-big-app.md`.
+- **Scenario:** none: this is the admission program itself, which the simulator doesn't run. Used as a user, `docs/used-as-a-user/user-big-app.md`, and on its own in `docs/used-as-a-user/user-breaker.md`, whose fix (8fafb5b8) was the same four lines. Two branches each named their checker `small-checker-5`: 57's fix (c858e3447) at its own base, and 7cf0dd7fb with the new rows, and the merge kept one hash.
 - **Found at:** ca3fe1f43, the first main commit holding the new rows; seen at 11c17197.
 - **Wrong:** `admission: will not run: the proof checker is not the one this release's key names`, of every bundle, in 3 to 14 s. The rows `int_geq_scaled`, `int_eq_scaled` and `ite-neg-branch` reached the table, so its hash went from `fe9f90dd...` to `363e1314...`, while `this_checker()` stayed `small-checker-5` and `PROOF_CHECKER_TABLE` stayed `fe9f90dd...`. Finding 57 again, as its last line said it would be.
 - **Where:** our code: `crates/temper-check/src/checker/table.rs`, `PROOF_CHECKER_VERSION` in `crates/temper-ir/src/limits.rs` and `PROOF_CHECKER_TABLE` in `crates/temper-ir/src/verdict_record.rs`.
@@ -468,7 +468,32 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, the decisions route in `crates/temper-api`. Not looked into further.
 - **Fixed:** open.
 
-## 76. A child a move made could be reached by no request, and a conflict over its value named no one
+## 78. An id S-IR-05 calls valid can't reach a record through the route
+
+- **Scenario:** a scratch scenario through the production API on real nodes, `scratch_odd_ids` seed 0 at d0945927, a commit off main above fc46a3f0 in the local worktree `dst-fix-coverage-probe`. Not on main, and no scenario on main asks this: every id the route-driven scenarios give is letters, digits, `-` and `_`.
+- **Found at:** d0945927.
+- **Wrong:** S-IR-05's default says a record id is opaque, and `café 日本語`, `customer:one/two` and `a'b` stay valid. A first move of `Tag('a%27b')`, `Tag('caf%C3%A9%20%E6%97%A5%E6%9C%AC%E8%AA%9E')`, `Tag('customer%3Aone%2Ftwo')` and `Tag('asha%40shop.invalid')` each answered 404 `undeclared_route`, while `Tag('plain')` answered 200. The route names a record's actor `<Set>-<id>` (`name_at_the_door`) and `ActorId::new` takes only letters, digits, `-` and `_`, so `actor_of` gives nothing and the route reads as no route. An app whose ids are emails, or hold a space, a colon or a quote, can make no record.
+- **Also shown, the same run:** an id of 1,024 bytes, `RECORD_ID`'s bound, answered 503 `unknown`, as finding 59's open part says: its actor's keys pass S3's 1,024 bytes, which the simulated bucket now refuses as S3 does.
+- **Where:** our code: `crates/temper-api/src/route.rs` (`actor_of`), `crates/temper-kernel/src/claims.rs` (`name_at_the_door`), `crates/temper-ir/src/scope.rs` (`ActorId::new`).
+- **Fixed:** in wire-reads' push, the same one as finding 82: `name_at_the_door` names an actor by an id that can't stand in a name, or one past 96 bytes (`ID_IN_AN_ACTORS_NAME`), by its digest, and the door, a conflict and a send all name it there, so `any_id_names_one_actor` moves and reads `café 日本語`, `customer:one/two`, `a'b`, `dot.in.it`, 200 bytes and 1,024 bytes through the route. Still the lead's: a rule for an actor already named by an id that now goes by its digest, one starting with `_` or past 96 bytes. None is known to exist.
+
+## 79. 1,024 connections that send nothing shut every other caller out for 30 s, with no answer
+
+- **Scenario:** none: it is the listener's real sockets, `crates/temper-io/src/listen.rs`, which the simulator doesn't run. Used as a user, `docs/used-as-a-user/user-breaker.md`, `user-breaker/e_idle.py`.
+- **Found at:** 8fafb5b8, whose `temper-serve` is main's b57684ea, on `workspace-temper-v2-4`.
+- **Wrong:** with 1,023 connections open and silent, other callers' reads answered 200. With 1,024, which is `REQUESTS_AT_ONCE`, or 1,100, every other caller's connection was closed with nothing written: `ConnectionResetError` or `RemoteDisconnected`, 4 of 4 tries at 1 s and again at 21 s. At 33 s the node had closed all 1,024, past `REQUEST_READ_WITHIN`'s 30 s, and calls answered 200 again. So one client on a bad network that leaves sockets open, or one that opens 1,024 every 30 s, keeps a node from everyone, and a caller can't tell a full node from a dead one. `take_connections` drops a connection past the cap at accept with no answer, and a connection that has sent no byte holds its place as long as one halfway through a request.
+- **Where:** our code: `take_connections` in `crates/temper-io/src/listen.rs`, with `REQUESTS_AT_ONCE` and `REQUEST_READ_WITHIN` in `crates/temper-ir/src/limits.rs`.
+- **Fixed:** open. What a node owes a caller past its cap, and how long a silent connection may hold a place, are S-DOOR-06's and its limits', not a user's to change.
+
+## 80. An idempotency key past its limit is answered as no key
+
+- **Scenario:** none yet. The simulator can reach it through the production API.
+- **Found at:** 11c17197 and again at 8fafb5b8, used as a user, `docs/used-as-a-user/user-breaker.md`.
+- **Wrong:** a move with an `Idempotency-Key` of 300 bytes or of 8 KB answered 400 `{"code":"no_idempotency_key"}`, the same as a move with none. The limit is 255 bytes (`IDEMPOTENCY_KEY`), and nothing in `docs/` names it. `key_of` in `crates/temper-api/src/lib.rs` gives no key for an empty one, a second header and one past the limit alike, and the route answers all three as missing, so a client that sent a key is told it sent none. Nothing was done.
+- **Where:** our code, `key_of` and its caller in `crates/temper-api/src/lib.rs`.
+- **Fixed:** open.
+
+## 82. A child a move made could be reached by no request, and a conflict over its value named no one
 
 - **Scenario:** `a_child_is_reached_by_its_id`, `any_id_names_one_actor`, `a_conflict_names_the_child_that_holds_a_value` and `a_message_reaches_a_child_of_another_group`, seed 1 each, with `a_repeat_must_ask_what_its_first_asked`, `a_read_finds_only_the_record_it_names`, `a_commit_holds_each_follow_on_as_declared` and `a_read_is_decided_for_who_asks` once their ids said SPEC's form. Their lines are in the `RED.md` beside each.
 - **Found at:** 0dfb80024 and 740f69ba1, on the branch `work/wire-reads`.
@@ -508,7 +533,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** d638a821.
 - **Wrong:** a real file system refuses a name past 255 bytes with `File name too long`, and `simdisk` takes any name, so no scenario can reach what a long record id does to a node.
 - **Where:** the simulator's disk, `vendor/temperd/crates/simdisk`.
-- **Fixed:** open.
+- **Fixed:** 8f8ea759. The disk refuses a part of a path past 255 bytes, in a write, a directory's making and SQLite's open, with what the OS says, and the simulated bucket refuses a key past 1,024 bytes, as S3 does.
 
 ## 67. The simulator's driver ran no handler between a node's turn and its work
 
@@ -699,6 +724,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** at the ceiling a node starts more than 8 of an app's overdue fires a second, so B-10's pace turns an overdue timer away and, as e2f2b16b says, lets a waiting message go first. The vendored turn audit, `vendor/temperd/crates/dst/src/timers_audit.rs` `turns`, still holds that a message and a due timer take turns, so it fails the run. Nothing was lost and nothing starved: the timer runs at its next look.
 - **Where:** the simulator, in the vendored harness's audit, which e2f2b16b didn't change.
 - **Fixed:** open, for Sesh, since a fix changes what a check accepts. On branch `scratch/pace-audit`, 1bb6f546: the core says for itself when the pace let a message by (`View::let_by_pace`), and the audit allows that turn and no other. 03525ac9 plants a starved timer with no pace behind it (`plants/S-WORK-03/messages-always-go-ahead-of-a-due-timer.patch`), which the audit must still fail. The scenario's load stays as it is.
+
+## 81. The simulator's door counted another actor's files as its own
+
+- **Scenario:** `a_door_lists_its_own_actors_files_alone` seed 0.
+- **Found at:** 4812b81e, by an audit of the simulated outside world against the real one.
+- **Wrong:** `Sim::call` answered a door's listing from `Cluster::stored_keys`, which read every key under `actors/<actor>` with no slash and took any that parsed as a file, whoever's it was. A real node's door (`Node::has_files`, `vendor/temperd/crates/runtime/src/node.rs`) asks the bucket for one page under `actors/<actor>/e`. So beside `alone-next`, which has files, a read of `alone`, which has none, went to the actor and claimed it in the simulator, where a real node answers it absent with no claim (S-CLUSTER-02). `Sim::stored_files`, which scenarios read as the truth of what the bucket holds, and `rot_stored_files` read the same way, so a scenario could count, or rot, a neighbour's files as an actor's own.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs` and `vendor/temperd/crates/dst/src/lib.rs`.
+- **Fixed:** this push. Each reads under the actor's own folder, and the door's listing is one page under `names::list_prefix`, as the real door asks. Still open: the listing takes no fault from the seed but a partition, and `fail_listings` is a script's stand-in, until the node's core asks the listing itself (one-executor).
 
 # Not sorted
 

@@ -8,6 +8,7 @@ mod a_binding_lists_its_agents_kinds;
 mod a_child_is_reached_by_its_id;
 mod a_conflict_names_the_child_that_holds_a_value;
 mod a_kind_comes_from_its_credential_alone;
+mod a_long_id_is_kept_as_a_short_one;
 mod a_message_reaches_a_child_of_another_group;
 mod a_move_reads_what_its_app_declares;
 mod a_path_names_its_actions_record;
@@ -68,6 +69,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_kind_comes_from_its_credential_alone",
         run: a_kind_comes_from_its_credential_alone::run,
+    },
+    Entry {
+        name: "a_long_id_is_kept_as_a_short_one",
+        run: a_long_id_is_kept_as_a_short_one::run,
     },
     Entry {
         name: "a_program_id_that_is_no_text_is_no_person",

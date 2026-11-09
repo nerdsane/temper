@@ -158,6 +158,15 @@ The same with main merged in, at the commit below.
 
 scenario=a_repeat_is_read_as_it_was_sent seed=1 commit=d753e4da4f1ffd5ae935de4f3e5b1caf9787af19 assertion=text where the later bundle says a number should have named says and WrongType, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"place\", reason: Missing }","refused_by":{"kind":"input","action":"write","key":"place","problem":"missing"},"would_pass":{"kind":"input_its_schema_takes"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the input of write at place: it was left out; input its schema takes would pass. No decision would change this."}
 
+## A long id
+
+`a_long_id_is_kept_as_a_short_one` ran through `temper-v2 dst` on workspace 5 at the commit below, the first where the simulated disk refuses a part of a path past 255 bytes as a real disk does (DST findings 61), and failed on its own assertion on seeds 0 to 3. On each, the id of 183 bytes, whose actor's name is 255, made its tag, was found made, and was found made again once its holder had died; the id of 184 bytes was told 503 `unknown`, as a real node told a caller nothing for an id that long (DST findings 59).
+
+scenario=a_long_id_is_kept_as_a_short_one seed=0 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
+scenario=a_long_id_is_kept_as_a_short_one seed=1 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
+scenario=a_long_id_is_kept_as_a_short_one seed=2 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
+scenario=a_long_id_is_kept_as_a_short_one seed=3 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
+
 ## A child reached by its id
 
 A real Quint app of orders with lines, at a commit where the step wrote a child's id as `<length>:<parent><own>`, which no code read back, and the door refused `Line('o1.l1')` as an undeclared route. The invariant on every row reads an id from the right as SPEC's default writes it, so each of these stops at the first line an order's move made.
