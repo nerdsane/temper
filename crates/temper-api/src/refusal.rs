@@ -116,5 +116,7 @@ pub fn of_move(reason: &RefusedFor) -> ApiAnswer {
         RefusedFor::NoKey => refused(Status::Malformed, "no_idempotency_key"),
         RefusedFor::KeyConflict => refused(Status::Conflict, "key_conflict"),
         RefusedFor::RecordMoved => refused(Status::MovedPast, "record_moved"),
+        RefusedFor::PolicyRefused => refused(Status::NotAllowed, "not_allowed"),
+        RefusedFor::EngineError { .. } => refused(Status::Unavailable, "unavailable"),
     }
 }
