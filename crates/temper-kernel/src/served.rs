@@ -249,7 +249,7 @@ impl ActorMachine for ServedMachine {
         &mut self,
         row: Option<&[u8]>,
         given: &NodeBundles,
-        doors: &impl MakesDoors,
+        _doors: &impl MakesDoors,
         running: Option<&RunningScope>,
     ) -> Result<(), MachineError> {
         let Some(actor) = (match running {

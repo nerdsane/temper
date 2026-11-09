@@ -1989,7 +1989,7 @@ impl MoveMachine {
             converted.push(WrittenRecord {
                 record: record.clone(),
                 id: id.clone(),
-                fields: fields.into_iter().collect(),
+                fields: fields.iter().map(|(name, value)| (name.clone(), value.clone())).collect(),
             });
         }
         Ok(converted)
