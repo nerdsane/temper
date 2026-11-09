@@ -108,17 +108,20 @@ fn script(run: &mut Script<'_, OwnKeys>) -> Result<(), Failure> {
     })?;
 
     // One commit's follow-ons, and a repeat of it, which leaves nothing more behind.
+    // The message above may have ended and taken a position by now, so this commit's is the one its reply names.
     let all = body_of(&plain("Everything", ONE, "all-of-it"));
-    run.expect(
-        "a commit with three follow-ons",
-        (1, ONE),
-        &all,
-        &MoveReply::Applied { position: 2 },
-    )?;
-    run.expect("a repeat of it", (2, ONE), &all, &MoveReply::Replayed { position: 2 })?;
+    let position = match run.ask(1, ONE, &all)? {
+        MoveReply::Applied { position } if position > 1 => position,
+        other => {
+            return Err(run.failed(format!(
+                "a commit with three follow-ons, from node 1: {ONE} answered {other:?}, and must apply after 1"
+            )));
+        }
+    };
+    run.expect("a repeat of it", (2, ONE), &all, &MoveReply::Replayed { position })?;
     let log = run.log(ONE)?;
     let kept = log
-        .commit_at(2)
+        .commit_at(position)
         .map(|commit| commit.follow_on_keys.clone())
         .unwrap_or_default();
     let different: BTreeSet<_> = kept.iter().collect();

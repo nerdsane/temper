@@ -117,6 +117,22 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the promise, not the code. The code does what the model's `Request` and S-1(c) say.
 - **Fixed:** not fixed. A default on S-COMMIT-03 reads a refusal as answering only its own attempt, as of the position it names, and that waits on Sesh. So a receipt settles a key and a refusal does not, while a caller has another attempt out. Nothing holds a client to any way of retrying.
 
+## 23. A message's end with no declared path was a commit nothing could read
+
+- **Scenario:** `a_fire_is_checked_at_the_position_it_fills` seed 0, then `a_kernel_commit_holds_its_time_due_and_bundle` seed 0.
+- **Found at:** fad2c9b5, on the way to main, and then ff398ef2.
+- **Wrong:** a message whose sender declares no path for how it ended was journaled under the message's cause and the kernel's action, which no app declares, so a commit under a move's cause named no move. Made a bookkeeping commit, it then named its cause twice, in `caused_by` as well as its kernel cause.
+- **Where:** our code, `crates/temper-kernel/src/commit/delivery.rs`.
+- **Fixed:** 625316a3, as a bookkeeping commit about the move that sent the message, with the message's place in its `message_outcome`.
+
+## 34. A commit's row read its message outcome and its outside effects in the other order from how it wrote them
+
+- **Scenario:** `effect_key_is_stored_and_kept_on_every_attempt` seed 0, with 12 others of `every_asked_effect_reaches_the_door`'s unit and every scenario here, on the way to main.
+- **Found at:** 45f65740, a merge of main's outside effects into delivery that was never pushed.
+- **Wrong:** `CommitRecord::to_row` wrote the effects and then the outcome, and `from_row` read the outcome first, so a row with either read as "Malformed { reading: \"a byte\" }" and the log stopped there.
+- **Where:** our code, `crates/temper-kernel/src/commit.rs`.
+- **Fixed:** a167780b, reading them in the order they are written.
+
 ## 22. A rule that compared two rows whole refused every move once the clock had moved
 
 - **Scenario:** `a_quint_rule_compares_rows_by_their_fields` seed 1. First seen in 6 of 280 runs of private ports through the same path, on 3 apps, whose ids are in `work/`.
@@ -151,6 +167,23 @@ This record starts from what was written down by 9 November, so some details are
 - **Why nothing caught it:** `checks/49-policy-typed`'s one case of it compares two equal times, so the answer is zero either way.
 - **Where:** our code.
 - **Fixed:** in the commit that adds this entry. Cedar reads the later less the earlier.
+
+## 40. A claim that reached another actor ran there
+
+- **Scenario:** `each_value_stays_with_one_record_under_faults`, seeds 782, 799, 813, 839 and 848, among 14 of 1000.
+- **Found at:** 3f671143.
+- **Wrong:** a claim that reached a record's actor took the slot in that record's log, so a value's hold sat where its registry could not see it. A granted move had the same way in, against S-COMMIT-04's "committed in the actor its id names". That one was read from the code, and no run was seen failing on it. The Takeover fault's re-aiming (finding 15) is what sent them there, and a real caller's routing would not.
+- **Where:** our code: `MoveMachine::handle`.
+- **Fixed:** 80be6785, where each runs only on the actor it names.
+
+## 41. After the faults, some actors stay unreachable with a node lost for good
+
+- **Scenario:** `each_value_stays_with_one_record_under_faults` with its reads retried across nodes, as written in that unit's issue to its scenario writer, seeds 94 and 119 of 300.
+- **Found at:** bca5a991, on a scratch copy of the scenario.
+- **Wrong:** with one node lost for good, some actors answer every read with `NeverRan(BudgetUsed)` or `NeverRan(Refused(ShuttingDown))` for over 3,000 simulated seconds, through repeated `Sim::quiet`, with no new claim of the actor, while other actors on the same nodes answer. It may be a node stuck shutting down with work outstanding, which `Cluster::stopped` does not count, so nothing revives it. That is not confirmed.
+- **Where:** not settled: the pinned runtime or the simulator.
+- **Fixed:** open.
+
 ## 32. A copy that outlasted the boots a node keeps ran as a frame never read
 
 - **Scenario:** `a_copy_outlasts_the_boots_a_node_remembers`, every seed tried, at 46c4f525.
@@ -177,6 +210,30 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** a control actor's start read its log and nothing else, so an app whose bundle can't be loaded stood as `Ready`, and what stands for its status said nothing of it.
 - **Where:** our code, `ServedMachine::recovered`.
 - **Fixed:** 5ee99345. The control actor's start loads what its node holds of the bundle first, so the failure stays that app's and shows as its status.
+
+## 40. A disk that failed was reported as a corrupt record
+
+- **Scenario:** `a_read_of_nothing_claims_nothing` seed 0, `ready_means_recovered` seed 1, `a_full_store_reports_failed_and_delays_no_one` seed 0, `a_start_that_panics_stays_in_its_app` seed 0.
+- **Found at:** d6cd195c.
+- **Wrong:** `NodeStarts::store_failed` called anything that was not out of room `CorruptRecord`, so a healthy actor on a disk that failed reported its record corrupt. By the same rule `StartFailure::of_hook` called every error it did not know a panic, a cancelled hook and a store's error among them. That second part was read in the code and not seen failing on its own.
+- **Where:** our code, with what it read from the pinned runtime.
+- **Fixed:** this push. The runtime now says of a stored file that does not read, and of a hook that panicked. Only the first is `CorruptRecord` and only the second `Panicked`. Anything else is `StoreCannotWrite` or `RecoveryFailed`, which say nothing of what the actor holds.
+
+## 41. A door claimed an actor for anything a node's own machine ran
+
+- **Scenario:** `the_door_answers_under_the_apps_own_bundle` seed 0, `a_read_of_no_platform_log_claims_nothing` seed 0.
+- **Found at:** d6cd195c.
+- **Wrong:** `at_the_door` asked `M::machine()` with no scope and no bundle. A `ServedMachine` then had nothing to say and a `PlatformMachine` said nothing of a log's request, so a read of an actor with no files claimed it and stored a first snapshot, against S-CLUSTER-02's default, on every machine a node runs. On a host with two apps it could also have answered from the wrong app's table.
+- **Where:** our code.
+- **Fixed:** this push. The door tells the machine its scope and its app's bundle as a start does, and a platform log answers for itself.
+
+## 45. A move that claims failed behind the door, and a message there left for an actor no door reads
+
+- **Scenario:** `a_value_is_claimed_under_the_name_the_door_gives_its_actor` seed 1, and `a_message_reaches_the_name_the_door_gives_its_receiver` seed 1.
+- **Found at:** 18bdfa73, after a probe of a stricter check on every move showed a Quint app's first move answering 503 for a name it did not expect.
+- **Wrong:** the door names a record's actor `<Set>-<id>`, and the machine took an actor's name for its record's id. So behind the door, a granted move failed its check of which actor it was for, and every move that gives a value of a unique key ended unknown. A conflict read the holder by its actor's name, found nothing, and named no one. A value given up was never released, since the release named the sender by its record's id and the hold named it by its actor's. A message went to its receiver's id, on an actor the door never reads, so what it moved or made was out of every caller's reach, and its answer came back to a third name, so the sender journaled it unknown. No scenario ran any of this: the scenarios of claims and messages each name an actor by its record's id.
+- **Where:** our code: `MoveMachine::handle`, `MoveMachine::claims_needed`, `Pending::copy_from`, and `ClaimedMove::heard`.
+- **Fixed:** in the commit before this entry. `claims::name_at_the_door` is the one place that says what the door calls an actor, and the route calls it. A granted move is held to either of an actor's two names, a claim and a copy of a message go by the name the actor's start was told, a message from an actor the door named goes to what the door would ask, and a conflict reads and names the record by its id.
 
 # Part 2: bugs in the DST harness itself
 
@@ -303,11 +360,36 @@ This record starts from what was written down by 9 November, so some details are
 - **Not shown:** how often a gate meets it. If the runs are independent, about 0.7 runs of that kind fall in 200 seeds, so about half of all gates would, on an estimate and not a count. It passed on gates before 29baab93 and may do so again when a schedule moves.
 - **Fixed:** in the push that holds this line: the scenario looks at 16 runs for each seed, with the same assertions, under a new red. All 200 seeds pass at fe229fce, each twice. On the rate counted above that is about one gate in 200, an estimate.
 
+## 43. The timers' heavy scenario's floors fail by chance on a run of seeds
+
+- **Scenario:** `timers_fire_once_under_heavy_load` seeds 835 and 962 at ff96bf73, and seeds 567, 705 and 868 at c66f35bb.
+- **Found at:** 1,000 seeds at ff96bf73. Which seeds it meets moves with the schedule.
+- **Wrong:** a look runs at most 3 seeds and fails if they fall short of a floor per run, and the floors were set over 200 seeds. Nothing is missing from any log. Counted at c66f35bb over seeds 0 to 1,002, `answered` has a median of 463 a run and a floor of 280, and its worst three in a row come to 788 against the 840 they need. Seed 567 fell short on fires alone, 134 of 141, and seed 868 on receipts and fires.
+- **Where:** the scenario.
+- **Shown:** those counts, replayed through a look's rule, fail on exactly the seeds and floors the real run did. Replayed with a look of at most 4 seeds, 2 of 1,000 still fail, and with at most 5, none. A probe with `MOST_SEEDS` at 5, every floor as it stands and a 40-minute watch passed 1,000 of 1,000 through `temper-v2 dst` at c66f35bb.
+- **Fixed:** open. Either way it is an edit to a scenario that lets it allow more, so it needs a new red and Sesh's ruling.
+
+## 44. An image read in one run changed what the next run wrote to disk
+
+- **Scenario:** none of v2's: each of its scenarios runs in a process of its own. temperd's own `a_seed_reproduces_the_same_run` and `a_saved_schedule_replays_exactly_after_a_json_round_trip`, and the same pair for the execution, messaging and timer storms, under `vendor/temperd/scripts/run_tests.py`.
+- **Found at:** a9623912, by an audit of temperd's own tests. 109c8e2c brought it in: `a_seed_reproduces_the_same_run` passes on its parent, 700285c8, and fails on it.
+- **Wrong:** the memo of images read, added to make a sweep cheaper, outlived its run. A second run of a seed in one process, or a replay of it, wrote other bytes to its disks. Its trace and its notices were the same, so nothing that compares those saw it. The likely reason is that a read through a database draws on SQLite's one random generator, so a run that found an image already read drew less and wrote other salts. A new run forgetting the memo is the only change that made all eight pass. A run in a fresh process was never touched: at a9623912 with no fix, seeds 0, 7 and 41 of the first storm, three fresh processes each, gave the same disks every time.
+- **Where:** the simulator, in the harness.
+- **Fixed:** 50f08cb0.
+
 # Not sorted
+
+## 42. The simulator's node under the seam served before its first snapshot
+
+- **Scenario:** `ready_means_recovered` seed 0, and every scenario of `scenarios/kernel/start-path`, each by a line saying `is reported ready on node <n> under epoch <e> with no first snapshot stored`.
+- **Found at:** d6cd195c.
+- **Wrong:** `start_after_snapshot: !sim.options.seam` ran a holder's start hook, and then callers' handlers, with its first snapshot still on its way, for any machine on the seam. No node of ours asks for that: S-CLUSTER-03 says the first snapshot comes first. So a run with the seam on never saw what a real machine's start does.
+- **Where:** the simulator.
+- **Fixed:** this push. A machine says what it starts on, `ActorMachine::STARTS_ON_ITS_FIRST_SNAPSHOT`, and all of ours say so. S-LOG-06's kit keeps its sample machine, which does not, since `kit_restore_starts_from_a_first_snapshot` stages that window on purpose. It passes both before and after.
 
 ## Not sure
 
-- **Nodes stopped of their own accord under heavy load, with no fault left**, on a shape of `timers_fire_once_under_heavy_load` that did not land (twice the tickets, 5 seconds idle, every ask made again), seeds 8 and 9 at 9ddc2246 on `scratch/heavy-try`, both on a lease of 3 seconds. Seed 9 had 97 stops: 46 `lease expired`, 43 `S3 startup conditional-write probe failed`, and the rest near them. After the faults ended it still had boots and crashes, and callers were waiting 24,000 steps later. Bucket steps were 61% of all steps. Part of this has a cause. A skew is the machine's and no fault's end ends it, and a skew can pass a lease of 3 seconds. On seed 20 of the landed shape, with no faults left and nothing asking, nodes stopped about once a minute until the clocks were put right, then once in 15 minutes, so that scenario now has them agree (`Sim::clocks_agree`). The rest has none yet. On that seed, 60 looks by 16 clients still made 34 stops in 3 minutes. A bucket request waits for a random pick among those outstanding while time moves per transition, so the simulated bucket slows as load grows, which a real one may not, and a node gives up on a lease or a startup probe after a fifth of its lease. So this could be a real overload collapse or the simulator's clock, and nobody has told them apart.
+- **Nodes stopped of their own accord under heavy load, with no fault left**, on a shape of `timers_fire_once_under_heavy_load` that did not land (twice the tickets, 5 seconds idle, every ask made again), seeds 8 and 9 at 9ddc2246 on `scratch/heavy-try`, both on a lease of 3 seconds. Seed 9 had 97 stops: 46 `lease expired`, 43 `S3 startup conditional-write probe failed`, and the rest near them. After the faults ended it still had boots and crashes, and callers were waiting 24,000 steps later. Bucket steps were 61% of all steps. Part of this has a cause. A skew is the machine's and no fault's end ends it, and a skew can pass a lease of 3 seconds. On seed 20 of the landed shape, with no faults left and nothing asking, nodes stopped about once a minute until the clocks were put right, then once in 15 minutes, so that scenario now has them agree (`Sim::clocks_agree`). The rest has none yet. On that seed, 60 looks by 16 clients still made 34 stops in 3 minutes. A bucket request waits for a random pick among those outstanding while time moves per transition, so the simulated bucket slows as load grows, which a real one may not, and a node gives up on a lease or a startup probe after a fifth of its lease. So this could be a real overload collapse or the simulator's clock, and nobody has told them apart. Measured at c66f35bb over seeds 0 to 199 of the landed shape, with a probe that keeps time from moving while a bucket request waits once the faults have ended: stops after the faults fell from 2,061 to 39 on a lease of 3 seconds, from 48 to 5 on 10, and from 20 to 8 on 20. So in this scenario nearly all of them are the simulator's clock. That says nothing of what a real bucket does under this load, so a real collapse is not ruled out. It can fail a seed: `timers_fire_once_under_heavy_load` seed 995 at ff96bf73, on a lease of 3 seconds, said `load-0-3`'s Expire came only once a look asked. The scanner's wakes for it went out at 351, 396, 457, 577, 818 and 1,300 seconds, the runtime's backoff reaching 10 minutes, and node 2, which each was routed to, stopped about 3 seconds after each of the six. The same seed passes twice on a 40-minute watch, run in full. On a 60-minute watch its last arming ended 35.2 minutes after the clients stopped, and `load-0-3` fired at 26.4. The seed does not fail at c66f35bb, since the schedule moved, and it can come back when one moves again.
 - **`one_handler_at_a_time`**, every seed from 0 to 199, first listed at fd857a42. A stalled node and its replacement each ran the same actor. No code changed: 3d5a9abc changed the promise to one handler per node. So the code or the promise may have been wrong, and the record doesn't say which.
 - **`replaced_holder_work_stays_invisible`**, every seed from 0 to 199, first listed at fd857a42. A replaced holder's write was visible after a restore. No code changed here either: 3d5a9abc changed the promise to allow it until the next owner's first snapshot. Same doubt.
 - **`answered_writes_are_in_every_later_restore`**, seeds 119, 163 and 170 at 257e97c6, "node not booted". Fixed in the simulator at c6ceb303. That commit calls it the simulator's mistake, and the report from the same work says the wrong assumption is in the scenario.
@@ -315,6 +397,6 @@ This record starts from what was written down by 9 November, so some details are
 - **`kit_point_in_time_read_and_actor_from_image`**, seeds 0 and 1 at 9b336fa on branch `unit/host-conformance-kit`, failing trace check G-RECHECK. Never diagnosed. The author guessed the trace check doesn't see a write to the bucket. It passed on 3 seeds at 1fa6436 with no record of why.
 - **`kit_failed_timer_run_commits_nothing`**, seed 0 at 9b336fa, failing trace check S-COMMIT-01. Seed 6 at c80210b failed the same check in `kit_late_write_is_in_the_first_snapshot`, `kit_timer_is_delivered_while_set`, `kit_membership_and_placement` and `kit_send_to_another_apps_actor`. Never diagnosed: the author said it could be the scenario, the trace check or the pinned copy.
 - **`audit_split_owner_stays`**, 20 of 20 seeds, an auditor's scratch scenario at f2d01c76, not committed. An elected scanner that reaches the bucket but not its peers keeps its record, so timers on the other nodes' unloaded actors don't run until the split ends. The auditor called it a limit and not a regression.
-- **`timers_fire_after_every_node_restarts`**, seed 58 and seed 34 on the timer branch's schedules, seed 838 on main at 095d54a9, and **`lost_nodes_timers_fire_with_nothing_asking`**, seed 179 on the timer branch, seed 1386 on main at 095d54a9. "Had not fired", with the fire in the log. Traced on seed 58: the fire commits, the next timer run starts in the same step and holds the database, a crash lands inside that run, and nothing brings the actor back, so `Watching` in `tickets.rs` never reads the row. About 1 run in 400. Seeds 0 to 199 miss it on today's schedule, and it can come back when a schedule moves. It came back: `lost_nodes_timers_fire_with_nothing_asking` seed 184, on the gate at 29baab93 and again at 229d3186, said node 1 lost `l2` and no other node fired it. Traced at 229d3186: node 3 takes `l2` by its wake entry at 60474 ms and commits the fire at 60924 ms, and `CrashInWork` lands on node 3 at 74704 ms. Every read of `l2` from the fire until the end of the run gets nothing, and asked at the end its log holds the request and one fire, with one delivery, so the fire happened and the watch could not see it. Not shown on this seed: what held the database between the fire and the crash. Since the push that holds this line, that scenario and `timer_out_of_retries_ends_in_a_journaled_give_up` read what no view saw from the real log, as `timers_fire_after_every_node_restarts` already did, so a view that can't be read fails none of them. `actor_that_cannot_run_delays_only_its_own_timers` and `timer_fires_on_an_unloaded_actor` still read `first_fire_ms` from views, with no crash in their faults to my reading, and `log_with_a_live_arming_has_its_timer` needs a view, since only one shows the timer beside the arming.
+- **`timers_fire_after_every_node_restarts`**, seed 58 and seed 34 on the timer branch's schedules, seed 838 on main at 095d54a9, and **`lost_nodes_timers_fire_with_nothing_asking`**, seed 179 on the timer branch, seed 1386 on main at 095d54a9. "Had not fired", with the fire in the log. Traced on seed 58: the fire commits, the next timer run starts in the same step and holds the database, a crash lands inside that run, and nothing brings the actor back, so `Watching` in `tickets.rs` never reads the row. About 1 run in 400. Seeds 0 to 199 miss it on today's schedule, and it can come back when a schedule moves. It came back: `lost_nodes_timers_fire_with_nothing_asking` seed 184, on the gate at 29baab93 and again at 229d3186, said node 1 lost `l2` and no other node fired it. Traced at 229d3186: node 3 takes `l2` by its wake entry at 60474 ms and commits the fire at 60924 ms, and `CrashInWork` lands on node 3 at 74704 ms. Every read of `l2` from the fire until the end of the run gets nothing, and asked at the end its log holds the request and one fire, with one delivery, so the fire happened and the watch could not see it. Not shown on this seed: what held the database between the fire and the crash. Since the push that holds this line, that scenario and `timer_out_of_retries_ends_in_a_journaled_give_up` read what no view saw from the real log, as `timers_fire_after_every_node_restarts` already did, so a view that can't be read fails none of them. `actor_that_cannot_run_delays_only_its_own_timers` and `timer_fires_on_an_unloaded_actor` still read `first_fire_ms` from views, with no crash in their faults to my reading, and `log_with_a_live_arming_has_its_timer` needs a view, since only one shows the timer beside the arming. It came back again: seeds 184 and 865 at ff96bf73, and 567 and 822 at c66f35bb, each with one fire in the log, from before anything asked. On seed 184 at ff96bf73, `l1` on the same node shows the window: reads got nothing from its fire's commit at 61,368 ms until a later run that wrote nothing at 74,704 ms, and then read both rows. A probe reading the fire from the log, as `timers_fire_after_every_node_restarts` does, passed 1,000 of 1,000 at c66f35bb. It is an edit to a scenario, so it needs a new red.
 - **`a_restore_holds_every_answered_write`**, in `a_fire_is_one_append_of_the_whole_move` seed 106 and `a_delivery_fires_only_a_live_due_arming` seed 131 on the timer branch, and in `commit_holds_the_whole_move` seed 165 and `kernel_commit_is_one_append_as_the_platform` seed 64 on main at 52a52618. Traced on the first: a copied frame ran one request twice, the first run's check let go, and the second run's write, not yet in the bucket, was counted as answered, because what a request made is kept by request and not by run. So a false alarm in the assertion library. Not seen since main's d58fcf1e runs a frame once.
 - **`audit_stopped_drain`**, an auditor's scratch scenario at f2d01c76, seed not recorded, not committed. A drained node with its process up swallows wakes too, and this also fails with the wake looped back as the runtime came. The auditor didn't count it, because a real drain ends when the process exits, and the report still lists it as open.

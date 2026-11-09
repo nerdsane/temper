@@ -4,7 +4,8 @@
 //! [`Api::heard`] for an actor's reply and [`Api::admitted`] for the install gate's verdict.
 //!
 //! The routes are `POST /tenants` and `POST /tenants/<id>/issuers`, under the platform's credential alone, and
-//! `POST /apps`, `POST /apps/<id>/bundles` and `POST /apps/<id>/tdata/<Set>('<id>')/App.<Action>`, never under it.
+//! `POST /apps`, `POST /apps/<id>/bundles`, `POST /apps/<id>/decisions` and
+//! `POST /apps/<id>/tdata/<Set>('<id>')/App.<Action>`, never under it.
 //! `GET /apps/<id>/tdata/<Set>('<id>')` reads one record. Anything else is a typed refusal. A move's answer is its
 //! receipt or its typed outcome and holds no record data, and a read's holds only what the read door minted for its
 //! caller, which this crate can't make: it has only the bytes that came back (S-READ-01).
@@ -34,18 +35,20 @@ use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::caller::{
     ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_read,
 };
+use temper_kernel::claims::{ClaimedMove, TaskStep};
 use temper_kernel::commit::{MoveReply, MoveRequest, PlatformPosition};
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest};
 use temper_kernel::outcome::{
-    CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, read_outcome, write_outcome,
+    CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, heard_refusal, read_outcome, write_outcome,
 };
 use temper_kernel::platform::{
     CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, app_value, field, is_a_key_set, tenant_value,
 };
+use temper_kernel::refusal::Asked;
 use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes};
 
 use crate::json::{as_value, parse, quoted, written};
-use crate::refusal::{Status, answer, of_caller, of_move, of_platform, refused, refused_for, unavailable};
+use crate::refusal::{Status, answer, of_caller, of_move, of_platform, of_read, refused, refused_for, unavailable};
 use crate::route::{Route, route_of};
 
 /// The header a write's key comes in (S-COMMIT-03).
@@ -88,11 +91,13 @@ pub struct ApiAnswer {
     pub body: Vec<u8>,
 }
 
-/// One thing to ask of one actor on the way to an answer, sent as these bytes to the actor by this name.
+/// One thing to ask of one actor on the way to an answer, sent as these bytes to the actor by this name, once this long
+/// has passed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asking {
     pub actor: String,
     pub body: Vec<u8>,
+    pub wait_ms: u64,
     at: Box<At>,
 }
 
@@ -133,6 +138,11 @@ enum Job {
         app: AppId,
         key: String,
         bundle: Vec<u8>,
+    },
+    AskDecision {
+        app: AppId,
+        asked: Asked,
+        record: OpaqueId,
     },
     Move {
         app: AppId,
@@ -224,10 +234,13 @@ enum At {
         moving: Box<Moving>,
         actors: String,
     },
-    Moving {
-        actor: String,
-        bundle: String,
+    Moving(Box<MoveTask>),
+    AppToAsk {
+        principal: Principal,
+        asked: Asked,
+        record: OpaqueId,
     },
+    AskedDecision,
     AppToRead {
         reading: Box<Reading>,
     },
@@ -239,6 +252,17 @@ enum At {
         actor: String,
         bundle: String,
     },
+}
+
+/// A move on its actor, as the node-local task that claims what it has to first and then commits it (S-COMMIT-04).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MoveTask {
+    task: ClaimedMove,
+    /// What every actor of its app is called under.
+    actors: String,
+    /// What its caller's receipt names.
+    actor: String,
+    bundle: String,
 }
 
 /// A read on its way to its actor, which is where the door decides it.
@@ -266,6 +290,7 @@ fn asking(actor: String, body: Vec<u8>, at: At) -> Turn {
     Turn::Ask(Asking {
         actor,
         body,
+        wait_ms: 0,
         at: Box::new(at),
     })
 }
@@ -377,6 +402,29 @@ fn input_of(body: &[u8]) -> Option<Vec<(String, Value)>> {
         .into_iter()
         .map(|(name, value)| Some((name, as_value(value)?)))
         .collect()
+}
+
+/// What an ask names: a move of one action or a read of one record type, and one record. Nothing else is an ask.
+fn ask_of(body: &[u8]) -> Option<(Asked, OpaqueId)> {
+    let (mut asked, mut record) = (None, None);
+    for (key, value) in fields_of(body)? {
+        let text = some_text(value)?;
+        match (key.as_str(), &asked, &record) {
+            ("action", None, _) => {
+                asked = Some(Asked::Move {
+                    action: Name::parse(&text).ok()?,
+                })
+            }
+            ("read", None, _) => {
+                asked = Some(Asked::Read {
+                    record: Name::parse(&text).ok()?,
+                })
+            }
+            ("record", _, None) => record = Some(OpaqueId::new(text)),
+            _ => return None,
+        }
+    }
+    Some((asked?, record?))
 }
 
 fn text_of(fact: &std::collections::BTreeMap<Name, Value>, word: &str) -> Option<String> {
@@ -497,6 +545,10 @@ impl Api {
                     key,
                     bundle: body.to_vec(),
                 }
+            }
+            Route::AskDecision { app } => {
+                let (asked, record) = ask_of(body)?;
+                Job::AskDecision { app, asked, record }
             }
             Route::Move {
                 app,
@@ -638,11 +690,18 @@ impl Api {
                 let at = At::AppToMove {
                     moving: Box::new(moving),
                 };
-                let read = platform_read(PlatformAction::ReadApp, vec![(field::APP.to_owned(), app_value(app))]);
-                let Some(body) = read else {
-                    return done(unavailable());
+                Self::read_app(log, app, at)
+            }
+            Job::AskDecision { app, asked, record } => {
+                let Some(log) = caller.tenant_log().map(str::to_owned) else {
+                    return not_allowed();
                 };
-                asking(log, body, at)
+                let at = At::AppToAsk {
+                    principal: caller.principal,
+                    asked,
+                    record,
+                };
+                Self::read_app(log, app, at)
             }
             Job::Read {
                 app,
@@ -662,13 +721,18 @@ impl Api {
                 let at = At::AppToRead {
                     reading: Box::new(reading),
                 };
-                let read = platform_read(PlatformAction::ReadApp, vec![(field::APP.to_owned(), app_value(app))]);
-                let Some(body) = read else {
-                    return done(unavailable());
-                };
-                asking(log, body, at)
+                Self::read_app(log, app, at)
             }
         }
+    }
+
+    /// Asks the caller's tenant's log about this app, which it holds only if the tenant made it.
+    fn read_app(log: String, app: AppId, at: At) -> Turn {
+        let read = platform_read(PlatformAction::ReadApp, vec![(field::APP.to_owned(), app_value(app))]);
+        let Some(body) = read else {
+            return done(unavailable());
+        };
+        asking(log, body, at)
     }
 
     fn ask_log(log: &str, asked: &PlatformRequest, at: At) -> Turn {
@@ -707,8 +771,16 @@ impl Api {
             At::Deploying { proposing } => Self::heard_deploy(control_reply(reply), proposing),
             At::DeployAnswer { proposing } => Self::heard_deploy_answer(control_reply(reply), &proposing),
             At::AppToMove { moving } => Self::heard_app_to_move(platform_reply(reply), moving),
-            At::PointerOfMove { moving, actors } => Self::heard_pointer_of_move(control_reply(reply), moving, &actors),
-            At::Moving { actor, bundle } => Self::heard_move(reply, &actor, &bundle),
+            At::PointerOfMove { moving, actors } => {
+                Self::heard_pointer_of_move(control_reply(reply), moving, &actors, now_ms)
+            }
+            At::Moving(moving) => Self::heard_of_task(reply, *moving),
+            At::AppToAsk {
+                principal,
+                asked,
+                record,
+            } => Self::heard_app_to_ask(platform_reply(reply), principal, asked, record),
+            At::AskedDecision => Self::heard_ask(control_reply(reply)),
             At::AppToRead { reading } => Self::heard_app_to_read(platform_reply(reply), reading),
             At::PointerOfRead { reading, actors } => {
                 Self::heard_pointer_of_read(control_reply(reply), *reading, &actors)
@@ -950,15 +1022,21 @@ impl Api {
         )
     }
 
-    /// The caller's tenant holds this app, and its log says what its actors are called.
-    fn heard_app_to_move(reply: Option<PlatformReply>, moving: Box<Moving>) -> Turn {
+    /// What the caller's tenant's log says this app's actors are called, or what the caller hears if it says otherwise.
+    fn actors_in(reply: Option<PlatformReply>) -> Result<String, Turn> {
         let fact = match reply {
             Some(PlatformReply::Found { fact, .. }) => fact,
-            Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
-            Some(PlatformReply::Applied { .. }) | None => return done(unavailable()),
+            Some(PlatformReply::Refused { reason, .. }) => return Err(done(of_platform(&reason))),
+            Some(PlatformReply::Applied { .. }) | None => return Err(done(unavailable())),
         };
-        let Some(actors) = text_of(&fact, field::ACTORS) else {
-            return done(unavailable());
+        text_of(&fact, field::ACTORS).ok_or_else(|| done(unavailable()))
+    }
+
+    /// The caller's tenant holds this app, and its log says what its actors are called.
+    fn heard_app_to_move(reply: Option<PlatformReply>, moving: Box<Moving>) -> Turn {
+        let actors = match Self::actors_in(reply) {
+            Ok(actors) => actors,
+            Err(said) => return said,
         };
         let at = At::PointerOfMove {
             moving,
@@ -967,15 +1045,39 @@ impl Api {
         Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &ControlRequest::Pointer, at)
     }
 
+    /// The caller's own ask goes to the app's control actor, which holds pending decisions (S-POLICY-06).
+    fn heard_app_to_ask(reply: Option<PlatformReply>, principal: Principal, asked: Asked, record: OpaqueId) -> Turn {
+        let actors = match Self::actors_in(reply) {
+            Ok(actors) => actors,
+            Err(said) => return said,
+        };
+        let ask = ControlRequest::AskDecision {
+            asked,
+            record,
+            principal,
+        };
+        Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &ask, At::AskedDecision)
+    }
+
+    fn heard_ask(reply: Option<ControlReply>) -> Turn {
+        match reply {
+            Some(ControlReply::DecisionWaits { decision }) => {
+                done(answer(Status::Done, &[("decision", decision.to_string())]))
+            }
+            Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
+            Some(_) | None => done(unavailable()),
+        }
+    }
+
     /// With no deploy yet, no move has anything to run under.
-    fn heard_pointer_of_move(reply: Option<ControlReply>, moving: Box<Moving>, actors: &str) -> Turn {
+    fn heard_pointer_of_move(reply: Option<ControlReply>, moving: Box<Moving>, actors: &str, now_ms: u64) -> Turn {
         let Some(ControlReply::Pointer { bundle, position }) = reply else {
             return done(unavailable());
         };
         if position == 0 {
             return done(refused(Status::Refused, "no_bundle"));
         }
-        let actor = format!("{actors}{}", moving.actor.as_str());
+        let bare = moving.actor.clone();
         let Moving {
             principal,
             read,
@@ -994,9 +1096,48 @@ impl Api {
             trace_context: Vec::new(),
             platform_positions: read,
         };
-        match asked.to_bytes() {
-            Ok(body) => asking(actor.clone(), body, At::Moving { actor, bundle }),
-            Err(_) => done(unavailable()),
+        // A clock's reading tells one attempt from this node's others, which is all an attempt's number is for.
+        let Ok((task, first)) = ClaimedMove::start(bare.as_str(), asked, now_ms) else {
+            return done(unavailable());
+        };
+        let moving = MoveTask {
+            task,
+            actors: actors.to_owned(),
+            actor: format!("{actors}{}", bare.as_str()),
+            bundle,
+        };
+        Self::next_of_task(first, moving)
+    }
+
+    /// The task hears how what it asked ended. A reply it can't read is what any caller hears of such a reply.
+    fn heard_of_task(reply: Option<&[u8]>, mut moving: MoveTask) -> Turn {
+        let step = match reply {
+            Some(bytes) => match moving.task.heard(bytes) {
+                Ok(step) => step,
+                Err(_) => return Self::heard_move(reply, &moving.actor, &moving.bundle),
+            },
+            None => moving.task.not_heard(),
+        };
+        // A refusal the actor itself said, as it said it: that reply holds what its caller reads (S-POLICY-06).
+        if let (TaskStep::Answer(said @ MoveReply::Refused { .. }), Some(bytes)) = (&step, reply)
+            && MoveReply::from_bytes(bytes).as_ref() == Ok(said)
+        {
+            return Self::heard_move(reply, &moving.actor, &moving.bundle);
+        }
+        Self::next_of_task(step, moving)
+    }
+
+    /// What the task does next: asks an actor of this app, or ends, and that answers the caller.
+    fn next_of_task(step: TaskStep, moving: MoveTask) -> Turn {
+        match step {
+            TaskStep::Ask { actor, body, after_ms } => Turn::Ask(Asking {
+                actor: format!("{}{actor}", moving.actors),
+                body,
+                wait_ms: after_ms,
+                at: Box::new(At::Moving(Box::new(moving))),
+            }),
+            TaskStep::Answer(reply) => Self::heard_move(Some(&reply.to_bytes(None)), &moving.actor, &moving.bundle),
+            TaskStep::NoAnswer => Self::heard_move(None, &moving.actor, &moving.bundle),
         }
     }
 
@@ -1064,7 +1205,7 @@ impl Api {
             ReadOutcome::Failed {
                 code: FailureCode::ReadRefused,
                 ..
-            } => refused(Status::NotAllowed, "not_allowed"),
+            } => of_read(heard_refusal(ended).as_ref()),
             ReadOutcome::Failed { .. } => unavailable(),
         })
     }
@@ -1090,7 +1231,7 @@ impl Api {
                     ],
                 )
             }
-            WriteOutcome::Refused { reason, .. } => of_move(&reason),
+            WriteOutcome::Refused { reason, .. } => of_move(&reason, heard_refusal(ended).as_ref()),
             WriteOutcome::Failed { .. } => unavailable(),
             WriteOutcome::Unknown { .. } => refused(Status::Unavailable, "unknown"),
         })

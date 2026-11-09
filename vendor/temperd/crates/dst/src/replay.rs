@@ -579,11 +579,18 @@ pub fn read_image(image: Vec<u8>) -> Result<ActorState> {
 }
 thread_local! {
     /// A file landing has the audit and the trace check each rebuild the same image and read it through
-    /// a new database. Reading is a pure function of the bytes, so this only ever repeats an answer. A
-    /// failure is not kept. The size limit keeps long soaks small.
+    /// a new database. Its answer is a pure function of the bytes, so within a run this only ever repeats
+    /// one. A failure is not kept. The size limit keeps long soaks small.
     static READ: RefCell<BTreeMap<Vec<u8>, (ActorState, u64)>> = const { RefCell::new(BTreeMap::new()) };
 }
 const READ_IMAGES: usize = 64;
+
+/// A new run reads its images anew. Reading through a database can draw on SQLite's one random generator,
+/// so a run that found an image an earlier run had read would draw less, every log it wrote after that
+/// would have other salts, and two runs of one seed in a process would differ on disk.
+pub(crate) fn forget_images_read() {
+    READ.with_borrow_mut(BTreeMap::clear);
+}
 
 /// The image's state, and the commit number stored with it in `_temperd_meta`.
 fn read_image_at(image: Vec<u8>) -> Result<(ActorState, u64)> {

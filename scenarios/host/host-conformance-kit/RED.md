@@ -2,20 +2,34 @@
 
 S-LOG-06's kit. Each failure below is the line `temper-v2 dst` printed on a clean tree at the commit it names. Seeds run under the condition `Condition::of_seed` draws: seed mod 6 gives torn reads and writes (0), crashes mid-append (1), faults through recovery (2), a full disk (3), a slow store (4) and a slow network (5).
 
-## Out of main until they pass as written
+## Out of main
 
-Three scenarios stay out of main's list and tree for now, each at the commit its lines below name, because each fails as written on main with S-TENANT-01 and C-10 in, and no change outside a scenario can make it pass:
+One scenario stays out of main's list and tree, at the commits its lines below name:
 
-- `kit_send_to_another_apps_actor`: its machine sends to `app-two/inbox`, and the host's `Txn::send` takes a bare name under the sender's own scope, so that name can't be served. S-LOG-06 asks for a send to another app's actor and the seam has no way to write one.
-- `kit_list_reads_one_page`: `fill` writes `row/` keys with no `pair/`, in a run whose other actors write both, which the C-10 library reads as half a commit.
-- `kit_failed_timer_run_commits_nothing`: `done` asks only that the timer ran, so a run can end with its setting's commit in and its answer not back, which then reads as nothing tested. It fails this way on seeds under the gate's count.
+- `kit_send_to_another_apps_actor`: its machine sends to `app-two/inbox`, and the host's `Txn::send` takes a bare name under the sender's own scope, so that name can't be served. S-LOG-06's default line gives it to `messages-between-apps` (S-WORK-06), which settles how that send is written and brings the scenario back with a new red. `promises/held.txt` holds the row for it, and its lines stay here for the seeds they name.
 
-## Two scenarios that fail one seed each, as written
+## Four fixes, and their reds
 
-Both are on main, since neither seed is one the gate runs. At 38eaa5f0, on 1000 seeds run twice, the other 37 of the 39 on main pass. Neither failure is the host's, and neither can be cured outside the scenario:
+Each of these failed as written, and in the scenario, not the host, so none of the old lines for the first three can count: their files changed, or came back. Their new lines are in the section after this one.
 
-- `kit_point_in_time_read_and_actor_from_image`, seed 818: "the stored files gave no database as of 16582 ms". The load before it uses `add 1`, `add 2` and `add 3` on other actors, and `Asks::answered` is keyed by the number alone, so when the scenario's own `add 1`, `add 2` and `add 3` on its actor are not answered, `ask_once` hands back the load's answers. So nothing was stored by the time it asks about. `ask_once` should forget a number's old answer where it forgets `ended`, or the scenario's numbers should sit above the load's.
-- `kit_membership_and_placement`, seed 974: "node 2 still counts 1 as a member past its lease". Node 1 renews with its clock crept ahead by 26666 ms under a 20000 ms lease, and dies, so its record runs 46666 ms from then. `LEASE_PASSED_MS` is 25000, past the longest lease and not past a clock's creep on top of it.
+- `kit_failed_timer_run_commits_nothing`: back in the tree. `done` asks that the timer's setting was answered and that a run succeeded, since a run could end with the setting committed and its answer not back, which read as nothing tested.
+- `kit_list_reads_one_page`: back in the tree. It asks `fill_both`, which writes each row with its pair. `fill` wrote `row/` with no `pair/`, in a run whose other actors write both, and the C-10 library read that as half a commit. `kit_reads_keep_their_page_cache` still uses `fill`.
+- `kit_membership_and_placement`: passes `RECORD_PASSED_MS` and not `LEASE_PASSED_MS`. A node that renews with its clock crept ahead has a record running 46666 ms under a 20000 ms lease (seed 974). The assertion stays as it was, and the creep stays on.
+- `kit_point_in_time_read_and_actor_from_image`: `ask_once` in `kit.rs` forgets a number's old answer where it forgets `ended`, so the load's `add 1` can't answer the scenario's (seed 818). This scenario's own file doesn't change, so its lines below stand and it needs no new red.
+
+## The fixed scenarios' first failures
+
+The first failure of each fixed scenario, on the kit as it now stands. The pinned copy and the host keep these facts, so each line is against a patch with its fact removed, which stands in for red and is also its plant. Each stand-in is one commit and the commit after it takes it back, so together they change nothing. The runs are `temper-v2 dst <name> --seeds 6` on a clean tree on a workspace.
+
+| Commit | Without |
+| --- | --- |
+| 824e576d | a page of a large prefix, in the pinned copy: a page is the whole prefix |
+| 0fe9713b | a lost node leaving the members, in the host: a lease that ran out still counts |
+| c478f0bc | all or nothing for a due timer, in the pinned copy: a run that returned an error still commits what it wrote |
+
+scenario=kit_list_reads_one_page seed=1 commit=824e576d604725913fbb522df1ea9954fc04a7c3 assertion=under CrashesMidAppend: a page of at most 100 gave 5000 rows
+scenario=kit_membership_and_placement seed=1 commit=0fe9713b4dc51f39a58f824c92e832b80a80e52a assertion=under CrashesMidAppend: node 2 still counts 1 as a member past its lease: [1, 2, 3]
+scenario=kit_failed_timer_run_commits_nothing seed=1 commit=c478f0bc8259d6bb514ad01b3f535fe39e8a0f7e assertion=transition 16008: under CrashesMidAppend: failing-timer on node 2 holds what a timer's failed run wrote
 
 ## The kit as it stands
 
