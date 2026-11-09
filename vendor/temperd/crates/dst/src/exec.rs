@@ -822,9 +822,7 @@ impl<A: Actor> Cluster<A> {
     }
     // ---- What a journal looks at ----
 
-    /// The actor this future is for.
-    #[must_use]
-    pub fn task_actor(&self, node: u64, work: u64) -> Option<String> {
+    pub(super) fn task_actor(&self, node: u64, work: u64) -> Option<String> {
         Some(self.nodes.get(&node)?.exec.tasks.get(&work)?.actor.clone())
     }
     /// It runs or is about to, with neither its thread held nor an outside call to wait on.
@@ -1596,7 +1594,6 @@ impl<A: Actor> Cluster<A> {
                             actor.clone(),
                             activation.epoch,
                             slot.clone(),
-                            h.board.clone(),
                         )));
                         h.exec.tasks.insert(
                             work,
@@ -1810,12 +1807,7 @@ impl<A: Actor> Cluster<A> {
             h.exec.report(work, Done::Ended { work });
             return Ok(());
         }
-        let ctx = Ctx::handler(
-            actor.clone(),
-            activation.epoch,
-            slot.clone(),
-            h.board.clone(),
-        );
+        let ctx = Ctx::handler(actor.clone(), activation.epoch, slot.clone());
         let future = Box::pin(run::start(instance, message.body, ctx));
         h.exec.tasks.insert(
             work,
@@ -1932,12 +1924,7 @@ impl<A: Actor> Cluster<A> {
                 let future = Box::pin(run::fire(
                     instance,
                     row.clone(),
-                    Ctx::handler(
-                        actor.clone(),
-                        activation.epoch,
-                        slot.clone(),
-                        h.board.clone(),
-                    ),
+                    Ctx::handler(actor.clone(), activation.epoch, slot.clone()),
                 ));
                 h.exec.tasks.insert(
                     work,

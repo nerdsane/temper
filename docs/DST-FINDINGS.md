@@ -195,7 +195,7 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 21. A node that woke in quiet with its lease gone stayed stopped
 
-- **Scenario:** `moves_run_under_the_hash_their_position_named` seeds 10, 31 and 32 of 40, at 6ea10c0b on the branch `unit/deploy-one-node`. What each said isn't on record.
+- **Scenario:** `moves_run_under_the_hash_their_position_named` seeds 10, 31 and 32 of 40, at 6ea10c0b on the branch `unit/deploy-one-node`, with its machine then on it. What each said isn't on record.
 - **Found at:** 6ea10c0b.
 - **Wrong:** `Sim::quiet` says every node ends up serving. It resumed its stalled nodes, replaced the ones that had stopped and let time pass. A node resumed with its lease long gone looked at its lease only during that time and stopped, and nothing replaced it, so it was down for what a scenario did after quiet.
 - **Where:** the simulator.

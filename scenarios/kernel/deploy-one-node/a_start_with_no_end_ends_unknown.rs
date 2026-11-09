@@ -4,8 +4,8 @@
 //! The node dies at every point of a proposal, its admission's end and its deploy, one point per run, while
 //! another app's moves run beside them. A proposal whose admission began and never ended ends unknown and is
 //! refused, and a deploy of it is refused. Whatever the point, the pointer names the old hash, or the new one if
-//! its deploy committed, and nothing else; a move on either app commits under what its pointer names; and the app
-//! is not stuck, since a new proposal can go all the way (L2-194, L2-069).
+//! its deploy committed, and nothing else, so a deploy is not lost at a restart; moves on both apps still commit; and
+//! the app is not stuck, since a new proposal can go all the way to the log (L2-194, L2-069).
 use super::deploying::{
     APP, FIRST, NODE, NoMore, PAST_ANY_LEASE_MS, Run, SECOND, THIRD, a_person, control_body, control_of, ended,
     move_body, on_one_node, order, other_order, verdict,
@@ -107,7 +107,7 @@ fn dies_at(run: &mut Run<NoMore>, after: usize) -> Result<bool, Failure> {
             ));
         }
     }
-    run.runs_under(&order("kept"), &head)?;
+    run.commits("Touch", &order("kept"))?;
     run.runs_under(&other_order("beside"), FIRST)?;
 
     // A start with no end ends unknown, and the proposal is refused.
@@ -147,7 +147,7 @@ fn dies_at(run: &mut Run<NoMore>, after: usize) -> Result<bool, Failure> {
     // The app is not stuck.
     let next = if head == SECOND { THIRD } else { SECOND };
     run.deployed(APP, next, &head)?;
-    run.runs_under(&order("kept"), next)?;
+    run.pointer_names(APP, next)?;
     Ok(true)
 }
 

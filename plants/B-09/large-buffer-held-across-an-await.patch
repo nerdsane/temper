@@ -5,7 +5,7 @@ diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
 index 807372b..7f40e6f 100644
 --- a/crates/temper-host/src/lib.rs
 +++ b/crates/temper-host/src/lib.rs
-@@ -108,9 +108,11 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
+@@ -64,9 +64,11 @@ impl<M: ActorMachine + Default + Send + 'static> Actor for Hosted<M> {
          Ok(Self(machine))
      }
      async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {

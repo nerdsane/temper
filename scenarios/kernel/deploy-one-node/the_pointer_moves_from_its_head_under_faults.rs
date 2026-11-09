@@ -1,17 +1,18 @@
-//! covers = ["S-VERIFY-02"]
+//! covers = ["S-VERIFY-02", "S-EVOLVE-03"]
 //! route = "dst"
 //!
-//! Every move records the position of its control actor's log it ran under, that position never goes back along
-//! its log, it commits under the one admitted hash the pointer named there, and that hash's table is the one that
-//! ran. `Watch` holds this on every view of every log. A script deploys once, so there is a second hash to be
-//! under. Then a seed's moves and deploys run together under its faults, a crash among them, and a last move
-//! once they end must still be under what the pointer names.
+//! A seed's moves, proposals and deploys run together under its faults, a crash among them, and every second
+//! proposal is of a bundle no verdict admits. On every view of every log `Watch` holds that the pointer moves only
+//! from what it named and never to that bundle, and that every move records the position of its control actor's log
+//! it ran under, that position never goes back along its log, it commits under the one hash the pointer named there,
+//! and that hash's table is the one that ran. Once they end, the pointer names the last move of its log, a move still
+//! commits, and the last deploy is not answered, since no node has adopted it.
 use super::deploying::{
-    APP, FIRST, Rule, Run, SECOND, THIRD, a_person, control_body, control_of, move_body, on_one_node, order,
+    APP, FIRST, NEVER, Rule, Run, SECOND, THIRD, a_person, control_body, control_of, move_body, on_one_node, order,
     scripted_with, verdict,
 };
 use crate::Ending;
-use temper_kernel::control::{AdmissionOutcome, ControlReply, ControlRequest};
+use temper_kernel::control::{AdmissionOutcome, ControlReply, ControlRequest, pointer_moves};
 use temper_sim::{Event, Failure, Request, Schedule};
 
 const ORDERS: [&str; 3] = ["o0", "o1", "o2"];
@@ -36,6 +37,7 @@ struct Load {
     stage: Stage,
     keys: u64,
     out_for: Option<u64>,
+    proposals: u64,
 }
 
 impl Load {
@@ -51,7 +53,7 @@ impl Load {
             },
             Stage::End { bundle, proposal } => ControlRequest::EndAdmission {
                 proposal: *proposal,
-                verdict: verdict(bundle, true),
+                verdict: verdict(bundle, *bundle != NEVER),
             },
             Stage::Deploy { proposal } => ControlRequest::Deploy {
                 proposal: *proposal,
@@ -64,10 +66,14 @@ impl Load {
     /// The next stage, from what the control actor said of this one. Anything but what it hopes for starts over.
     fn advance(&mut self, reply: &ControlReply) {
         let next = match (&self.stage, reply) {
-            (Stage::ReadPointer, ControlReply::Pointer { bundle, .. }) => Stage::Propose {
-                bundle: if bundle == SECOND { THIRD } else { SECOND },
-                parent: bundle.clone(),
-            },
+            (Stage::ReadPointer, ControlReply::Pointer { bundle, .. }) => {
+                self.proposals += 1;
+                let next_good = if bundle == SECOND { THIRD } else { SECOND };
+                Stage::Propose {
+                    bundle: if self.proposals % 2 == 0 { NEVER } else { next_good },
+                    parent: bundle.clone(),
+                }
+            }
             (Stage::Propose { bundle, .. }, ControlReply::Proposed { position }) => Stage::End {
                 bundle,
                 proposal: *position,
@@ -132,13 +138,22 @@ fn script(run: &mut Run<Load>) -> Result<(), Failure> {
         return run.fail(format!("before any deploy a move ran under {}", first.bundle));
     }
     run.deployed(APP, SECOND, FIRST)?;
-    run.runs_under(&order("first"), SECOND)?;
 
     run.sim.run(&mut run.checks)?;
     run.sim.quiet(&mut run.checks)?;
     run.settle()?;
-    let (head, _) = run.pointer(APP)?;
-    run.runs_under(&order("first"), &head).map(|_| ())
+    let (head, position) = run.pointer(APP)?;
+    let moves = pointer_moves(&run.log(&control_of(APP))?);
+    let Some(last) = moves.last() else {
+        return run.fail("a deploy committed before the faults, and the control log holds no move of the pointer");
+    };
+    if last.bundle != head || last.position != position {
+        return run.fail(format!(
+            "the pointer names {head} at position {position}, and the last move in its log is {last:?}"
+        ));
+    }
+    run.commits("Touch", &order("first"))?;
+    run.not_answered_yet(APP, position)
 }
 
 pub fn run(seed: u64) -> Ending {
@@ -146,6 +161,7 @@ pub fn run(seed: u64) -> Ending {
         stage: Stage::ReadPointer,
         keys: 0,
         out_for: None,
+        proposals: 0,
     };
     scripted_with(seed, on_one_node(STEPS_UNDER_FAULTS), load, script)
 }

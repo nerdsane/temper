@@ -1,14 +1,14 @@
-//! What the scenarios of a deploy on one node share (S-VERIFY-02, S-EVOLVE-03): a small real app with several
+//! What the scenarios of an app's control actor share (S-VERIFY-02, S-EVOLVE-03): a small real app with several
 //! bundles, the one real machine serving it, a caller, and the rule every scenario holds on every log.
 //!
 //! An order is an actor of its own. Each bundle's `Open` and `Touch` write that bundle's own name into the order,
-//! so a commit shows which table ran as well as which hash it names. `FIRST` is what an app serves before anything
-//! is deployed, and two apps of one tenant run here, each with its own control actor.
+//! so a commit shows which table ran as well as which hash it names. `FIRST` is what an app serves, and two apps of
+//! one tenant run here, each with its own control actor. No node reads the pointer yet, so a deploy moves it and
+//! every order goes on under `FIRST`, which the rule below still holds them to: position 0 named it.
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, Sources, Target};
-use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
@@ -33,8 +33,6 @@ pub const SECOND: &str = "bundle-second";
 pub const THIRD: &str = "bundle-third";
 /// A bundle whose verdicts here refuse it. This host holds its table, so a defect can reach it.
 pub const NEVER: &str = "bundle-never-admitted";
-/// `SECOND`'s moves, with a converter from `FIRST` for what every order holds.
-pub const CONVERTING: &str = "bundle-converting";
 /// A bundle this host holds no compiled form of.
 pub const UNCOMPILED: &str = "bundle-uncompiled";
 
@@ -43,9 +41,6 @@ pub const NODE: u64 = 1;
 pub const APP: u128 = 1;
 pub const OTHER_APP: u128 = 2;
 const TENANT: u128 = 7;
-/// What a converter makes of an order's label, and what it reads before any.
-pub const CONVERTED: &str = "converted";
-pub const PLAIN: &str = "plain";
 /// Past the longest lease a seed can draw.
 pub const PAST_ANY_LEASE_MS: u64 = 25_000;
 /// How long a script lets a thing it waits for take, in steps of a second.
@@ -108,7 +103,7 @@ fn set(called: &str, value: Expr) -> Effect {
 }
 
 /// An app whose moves say they ran under this bundle.
-pub fn app(bundle: &str, converters: Vec<Converter>) -> App {
+pub fn app(bundle: &str) -> App {
     let open = Type::Sum([(name("Open"), None)].into());
     let served = || set("served_by", Expr::Literal(text(bundle)));
     let moved = |called: &str, sources, mut effects: Vec<Effect>| {
@@ -148,7 +143,6 @@ pub fn app(bundle: &str, converters: Vec<Converter>) -> App {
             fields: vec![
                 field("status", open, None),
                 field("served_by", Type::Text, None),
-                field("label", Type::Text, Some(text(PLAIN))),
             ],
             status: name("status"),
             status_sentences: BTreeMap::new(),
@@ -167,7 +161,7 @@ pub fn app(bundle: &str, converters: Vec<Converter>) -> App {
         imports: vec![],
         doors: vec![],
         module_contracts: vec![],
-        converters,
+        converters: vec![],
         limits: vec![],
     }
 }
@@ -177,7 +171,7 @@ pub fn app(bundle: &str, converters: Vec<Converter>) -> App {
 pub struct Bundles;
 impl MoveTable for Bundles {
     fn table() -> TransitionTable {
-        TransitionTable::new(app(FIRST, vec![]))
+        TransitionTable::new(app(FIRST))
     }
     fn serving() -> Serving {
         Serving {
@@ -186,17 +180,7 @@ impl MoveTable for Bundles {
         }
     }
     fn table_of(bundle: &str) -> Option<TransitionTable> {
-        let converter = Converter {
-            record: name("Order"),
-            from_version: FIRST.as_bytes().to_vec(),
-            fields: [(name("label"), Expr::Literal(text(CONVERTED)))].into(),
-        };
-        let found = match bundle {
-            FIRST | SECOND | THIRD | NEVER => app(bundle, vec![]),
-            CONVERTING => app(bundle, vec![converter]),
-            _ => return None,
-        };
-        Some(TransitionTable::new(found))
+        matches!(bundle, FIRST | SECOND | THIRD | NEVER).then(|| TransitionTable::new(app(bundle)))
     }
 }
 
@@ -227,8 +211,7 @@ pub fn verdict(bundle: &str, admits: bool) -> String {
     };
     format!(
         "temper-verdict\nbundle {bundle}\nkernel {}\nverifier {}\nproof-checker {}\nreviewer {}\nbudget {}\n{refused}\
-         tool z3 4.13.0 0000000000000000000000000000000000000000000000000000000000000000\n\
-         trusted-base rustc\nnot-yet-proven the step function\nend\n",
+         tool z3 4.13.0 0000000000000000000000000000000000000000000000000000000000000000\ntrusted-base rustc\nnot-yet-proven the-step\nend\n",
         versions.kernel, versions.verifier, versions.proof_checker, versions.reviewer, versions.calibration
     )
 }
@@ -280,21 +263,8 @@ pub fn served_by(commit: &CommitRecord) -> Option<&str> {
     }
 }
 
-/// The label a commit left on an order, if it left an order.
-pub fn label_of(commit: &CommitRecord) -> Option<&str> {
-    let order = commit.written.iter().find(|one| one.record == name("Order"))?;
-    match order.fields.get(&name("label")) {
-        Some(Value::Text(label)) => Some(label),
-        _ => None,
-    }
-}
-
 /// What a scenario holds beyond what every scenario does.
 pub trait Rule {
-    /// A view of an order's log, which may have grown since the last.
-    fn view(&mut self, _actor: &str, _commits: &[CommitRecord]) -> Result<(), String> {
-        Ok(())
-    }
     fn heard(&mut self, _event: &Event) -> Result<(), String> {
         Ok(())
     }
@@ -320,10 +290,6 @@ pub struct Ended {
 /// What happened since a script last cleared this.
 #[derive(Debug, Default)]
 pub struct Tally {
-    /// Handlers started, by actor.
-    pub started: BTreeMap<String, u64>,
-    pub restores: Vec<String>,
-    pub unloads: Vec<String>,
     /// Every call that ended, in order.
     pub ended: Vec<Ended>,
 }
@@ -385,7 +351,6 @@ impl<R: Rule> Watch<R> {
                 ));
             }
         }
-        self.rule.view(actor, &commits)?;
         Ok(true)
     }
 
@@ -425,9 +390,6 @@ impl<R: Rule> Scenario for Watch<R> {
             Event::Finished { actor, .. } | Event::Restored { actor, .. } => {
                 self.unread.insert(actor.clone());
             }
-            Event::Started { actor, .. } => *self.tally.started.entry(actor.clone()).or_default() += 1,
-            Event::RestoreBegan { actor, .. } => self.tally.restores.push(actor.clone()),
-            Event::Unloaded { actor, .. } => self.tally.unloads.push(actor.clone()),
             Event::Answered { actor, body, reply, .. } => self.tally.ended.push(Ended {
                 actor: actor.clone(),
                 body: body.clone(),
@@ -693,27 +655,20 @@ impl<R: Rule> Run<R> {
         }
     }
 
-    /// Waits for the barrier to answer this deploy.
-    pub fn answered(&mut self, app: u128, deploy: u64) -> Result<String, Failure> {
-        for _ in 0..MOST_SECONDS {
-            match self.control(app, &ControlRequest::AnswerOf { deploy })? {
-                ControlReply::Answered { bundle, .. } => return Ok(bundle),
-                ControlReply::Waiting { .. } => self.pass(A_SECOND_MS)?,
-                other => return self.fail(format!("a committed deploy's answer was asked for: {other:?}")),
-            }
-        }
-        self.fail(format!("the deploy at position {deploy} was never answered"))
-    }
-
-    /// A whole deploy of this bundle, from this parent, as far as its answer. Comes back with its position.
+    /// A deploy of this bundle from this parent, admitted and in the log. Comes back with its position.
     pub fn deployed(&mut self, app: u128, bundle: &str, parent: &str) -> Result<u64, Failure> {
         let proposal = self.admitted(app, bundle, parent)?;
-        let position = self.deploy(app, proposal)?;
-        let answered = self.answered(app, position)?;
-        if answered != bundle {
-            return self.fail(format!("a deploy of {bundle} was answered as a deploy of {answered}"));
+        self.deploy(app, proposal)
+    }
+
+    /// This deploy is not answered, since no node has adopted it: an answer says every node has (S-EVOLVE-03).
+    pub fn not_answered_yet(&mut self, app: u128, deploy: u64) -> Result<(), Failure> {
+        match self.control(app, &ControlRequest::AnswerOf { deploy })? {
+            ControlReply::Waiting { position } if position == deploy => Ok(()),
+            other => self.fail(format!(
+                "no node has adopted the deploy at position {deploy}, and its answer was asked for: {other:?}"
+            )),
         }
-        Ok(position)
     }
 
     /// What the pointer names now, and the position that named it.

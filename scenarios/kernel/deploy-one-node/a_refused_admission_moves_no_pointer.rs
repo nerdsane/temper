@@ -97,6 +97,7 @@ fn script(run: &mut Run<NoMore>) -> Result<(), Failure> {
 
     // The other app's pointer is its own: deploying here moves nothing there, and refusals there move nothing here.
     run.deployed(APP, SECOND, FIRST)?;
+    run.pointer_names(APP, SECOND)?;
     run.pointer_names(OTHER_APP, FIRST)?;
     run.runs_under(&other_order("elsewhere"), FIRST)?;
     let fields = run.read(&other_order("elsewhere"))?;

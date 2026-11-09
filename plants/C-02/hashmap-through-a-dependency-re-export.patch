@@ -10,7 +10,7 @@ index 807372b..cb517f0 100644
  
 +pub use std::collections::HashMap;
 +
- pub mod pointers;
+ pub mod scope;
 diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
 index b423363..5278253 100644
 --- a/crates/temper-sim/src/lib.rs
