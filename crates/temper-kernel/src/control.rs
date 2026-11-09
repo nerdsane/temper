@@ -127,7 +127,8 @@ pub enum ControlRequest {
     AnswerOf { deploy: u64 },
     /// What the pointer names now.
     Pointer,
-    /// Each grant this log holds, for a node to decide under (S-POLICY-04). No route builds this one, and it writes nothing.
+    /// Each grant this log holds, for a node to decide under (S-POLICY-04) and for who reads an app's whole sheet
+    /// (S-POLICY-08). It writes nothing.
     Grants,
     /// The platform records this person as an owner of an app that has none (S-POLICY-09): the person a create-app
     /// commit names, or the one the tenant asks for once the last owner is erased.
