@@ -166,7 +166,10 @@ impl Node {
                 panic!("the store gave up on {actor}: {reason}")
             }
             Event::Stopped(reason) => panic!("the node stopped: {reason}"),
-            Event::HandedOff(_) | Event::Deliver { .. } | Event::DeliveryEnded { .. } => {}
+            Event::HandedOff(_)
+            | Event::Deliver { .. }
+            | Event::DeliveryEnded { .. }
+            | Event::Confirmed { .. } => {}
         }
     }
     fn pump(&mut self, how_long: Duration) {
