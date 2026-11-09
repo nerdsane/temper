@@ -67,7 +67,7 @@ said="$(sed -n 's/^\([0-9][0-9][0-9]\) .*/\1/p' "$work/printed" | tr '\n' ' ')"
 [ "$said" = "$want" ] || wrong "the answers came to $said, and should be $want"
 [ "$(grep -c '"says":"written over real http"' "$work/printed")" = 3 ] || wrong "a record did not read back, before and after kill -9"
 grep -q '"says":"amended by a later life"' "$work/printed" || wrong "a later life's move did not read back"
-# A role's first move, given by the owner, goes through the node's door (DST finding 65).
+# A role's first move, given by the owner, goes through the node's door (DST finding 70).
 grep -A1 -F "Note('fifth')/App.write  # as cara" "$work/printed" | grep -q '^200 ' ||
     wrong "a person given a role was refused that role's first move"
 # A caller with no permit hears one answer, whatever the record has come to (Sesh, decision 99): the same bytes but the
@@ -84,6 +84,8 @@ for word in record_exists no_such_record wrong_status; do
 done
 grep -A1 'metadata  # as ann' "$work/printed" | grep -q '"Note"\|Name="Note"' || wrong "an app's description does not name its record"
 grep -q '^admission: admitted ' "$work/printed" || wrong "admission did not admit a bundle with no rules"
+grep -q '"nodes_confirmed":true' "$work/printed" || wrong "a running node took up a deploy, and its answer did not say so"
+[ "$(grep -c 'listening on' "$log")" = 2 ] || wrong "a node restarted to learn an app"
 grep -q 'said Refused { reason: PolicyRefused }' "$log" || wrong "the agent's move was not the policy door's to refuse"
 [ "$(grep -c 'no verdict lets this node load' "$log")" = 2 ] || wrong "a node loaded an app with no verdict"
 grep -q 'code":"admission_unknown"' "$work/printed" || wrong "an app with no verdict was not told so"
