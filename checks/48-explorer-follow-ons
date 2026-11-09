@@ -3,12 +3,18 @@
 # on small apps through the real step (checks/explorer): every timer fire, intent and message is a separate
 # later move that any other allowed move may precede, and the explorer, Stateright and TLC reach one state
 # set on each. A rule that holds only when follow-ons land first must be found false, a state in between
-# must be stored, and may_go_next must say what it should on every small list of rows. What waits on the
-# corpus, the obligation builder and the kernel's delivery, it prints as not yet.
+# must be stored, and may_go_next must say what it should on every small list of rows. Admission must read a false
+# send as false on the path it runs, and no proof of a rule a stale follow-on breaks may stand. What waits on the
+# corpus and on the policy sheet, it prints as not yet.
 # covers = ["S-WORK-12"]
 # route = "proven"
 set -uo pipefail
 # Exit 1 means a promise is broken, so whatever can't even start has to say something else.
+tools="${TEMPER_V2_SOLVERS:-}"
+if [ -z "$tools" ]; then
+    echo "explorer-follow-ons: TEMPER_V2_SOLVERS does not say where the solver tools are" >&2
+    exit 2
+fi
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 scratch="$(mktemp -d)" || exit 2
 trap 'rm -rf "$scratch"' EXIT
@@ -19,4 +25,4 @@ mkdir -p "$program" || exit 2
 cp -r checks/explorer/Cargo.lock checks/explorer/src "$program" || exit 2
 sed "s|\.\./\.\./crates|$PWD/crates|" checks/explorer/Cargo.toml >"$program/Cargo.toml" || exit 2
 cargo build -q --release --offline --manifest-path "$program/Cargo.toml" || exit 2
-"$CARGO_TARGET_DIR/release/explorer-check" follow-ons "$scratch"
+"$CARGO_TARGET_DIR/release/explorer-check" follow-ons "$tools" "$scratch"
