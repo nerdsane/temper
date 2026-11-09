@@ -210,7 +210,9 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     fn note_coverage(&mut self, state: &S::State) {
         offered_moves(self.step, self.instance, state, &mut self.offered);
         for one_move in &self.offered {
-            if self.step.step(state, one_move, &mut self.taken).is_some()
+            let went = self.step.step(state, one_move, &mut self.taken).is_some();
+            if !self.taken.take_refused_action()
+                && went
                 && let Some(enabled) = self.enabled.get_mut(self.step.action_of(one_move))
             {
                 *enabled = true;
@@ -1349,6 +1351,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 }
                 self.tried = self.tried.saturating_add(1);
                 let next = self.step.step(&state, one_move, &mut self.taken);
+                let refused_action = self.taken.take_refused_action();
                 // Read here too, as one level can keep any number of these, each holding a run of its whole depth.
                 if self.taken.take_refused_send()
                     && self.note_refused_send(&state, index, ordinal_of(ordinal), one_move)
@@ -1358,7 +1361,13 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 }
                 if let Some(next) = next {
                     self.generated = self.generated.saturating_add(1);
-                    if let Some(enabled) = self.enabled.get_mut(self.step.action_of(one_move)) {
+                    // Past the actions, so it marks none: a move refused and journaled enabled nothing.
+                    let action = if refused_action {
+                        usize::MAX
+                    } else {
+                        self.step.action_of(one_move)
+                    };
+                    if let Some(enabled) = self.enabled.get_mut(action) {
                         *enabled = true;
                     }
                     self.canonicalize(&next);
