@@ -141,7 +141,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** in the commit that adds this entry. It reads `Principal::person()`, as the step does.
 
-## 29. How long ago something was read below zero in a policy statement
+## 33. How long ago something was read below zero in a policy statement
 
 - **Scenario:** `a_condition_decides_what_it_says` seeds 1 and 2. An audit of the policy engine found the same bug by a scratch scenario.
 - **Found at:** bcd9c2d2, in the second round of wrong changes in `docs/DST-STRENGTH.md`.
