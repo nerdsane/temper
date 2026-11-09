@@ -1021,10 +1021,20 @@ fn build_stamp_and_try(
         ("a", work.join("tree-a"), work.join("target-a")),
         ("b", work.join("deeper/tree-b"), work.join("target-b")),
     ];
-    for (_, tree, target) in &places {
+    for (_, tree, _) in &places {
         copy_tree(root, tree)?;
-        build(tree, target, &programs)?;
     }
+    let builds = thread::scope(|scope| {
+        let running: Vec<_> = places
+            .iter()
+            .map(|(_, tree, target)| scope.spawn(|| build(tree, target, &programs)))
+            .collect();
+        running
+            .into_iter()
+            .map(|one| one.join().map_err(|_| "a build panicked".to_string())?)
+            .collect::<Vec<_>>()
+    });
+    builds.into_iter().collect::<Result<Vec<()>>>()?;
     let out = fresh_dir(&work.join("out"))?;
     let mut built = Vec::new();
     for (package, program) in programs {
