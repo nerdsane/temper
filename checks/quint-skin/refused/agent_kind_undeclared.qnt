@@ -9,7 +9,7 @@ module thing_record {
   type Ask = NoAsks
   pure val record: RecordDecl = { name: "Thing", status: "status" }
   pure val moves: List[MoveDecl[Status]] = [{ name: "go", from: Statuses([On]) }]
-  pure def go_guard(t: Row, i: NoInput, c: Ctx): bool = require(agent_kind_is(c, "helpr"), "It holds.") // here
+  pure def go_guard(t: Row, i: NoInput, c: Ctx): bool = require(agent_kind_is(c, "helpr"), "It holds.") // here 65 naming helpr
   pure def go_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: t, follow: [] }
 }
 

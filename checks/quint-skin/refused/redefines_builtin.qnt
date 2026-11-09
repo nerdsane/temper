@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  pure def size(x: int): int = x // here
+  pure def size(x: int): int = x // here 3 naming size
 }
 
 module app {
