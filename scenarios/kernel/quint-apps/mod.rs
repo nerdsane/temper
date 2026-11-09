@@ -22,6 +22,7 @@ mod a_quint_repeat_gets_its_first_receipt;
 mod a_quint_rule_compares_rows_by_their_fields;
 mod a_quint_shop_runs_under_faults;
 mod a_quint_timer_fires_on_its_own;
+mod a_stored_bundle_runs_what_the_loader_made;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
@@ -71,5 +72,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_quint_shop_runs_under_faults",
         run: a_quint_shop_runs_under_faults::run,
+    },
+    Entry {
+        name: "a_stored_bundle_runs_what_the_loader_made",
+        run: a_stored_bundle_runs_what_the_loader_made::run,
     },
 ];
