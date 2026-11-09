@@ -133,7 +133,7 @@ impl ActorMachine for ServedMachine {
     }
 
     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
-        if is_control_actor(running) {
+        if is_control_actor(running) && self.moves.is_some() {
             // What an app stands as is what its control actor's start came to, so a bundle that can't be loaded shows.
             if let Some(moves) = &mut self.moves {
                 moves.load_bundle(running)?;
