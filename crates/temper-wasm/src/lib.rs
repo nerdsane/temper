@@ -12,7 +12,6 @@
 pub mod imports;
 pub mod values;
 
-use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
 use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{
@@ -299,6 +298,3 @@ fn deadline_in_ticks() -> u64 {
     let (Milliseconds(deadline), Milliseconds(tick)) = (MODULE_CALL_DEADLINE.value(), MODULE_DEADLINE_TICK.value());
     deadline.checked_div(tick).unwrap_or(0)
 }
-
-/// A limit a value went past on its way across the interface.
-pub type DepthReached = LimitReached;
