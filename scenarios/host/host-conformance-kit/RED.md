@@ -58,7 +58,7 @@ scenario=kit_point_in_time_read_and_actor_from_image seed=1 commit=2c9d42ea003a7
 
 ## Open, for the lead or Sesh: what "under a condition" says
 
-A line that says `under CrashesMidAppend` names the condition of the seed's run. It does not say the scenario's own fact was asserted with that fault on. `settle`, `pass`, `drive` and `drive_holding` draw no fault, and `Condition::met` counts a fault anywhere in the run, usually on the load's actors. Only a slow store, a slow network, lost syncs and skew carry into those windows. The builder measured this for the `in_rounds` scenarios and read it from the code for the other scripted ones, and I did not run it again. The soak does run these faults with the library and the trace check on.
+A line that says `under CrashesMidAppend` names the condition of the seed's run. It does not say the scenario's own fact was asserted with that fault on. `settle`, `pass`, `drive` and `drive_holding` draw no fault, and `Condition::met` counts a fault anywhere in the run, usually on the load's actors. Only a slow store, a slow network, lost syncs and skew carry into those windows. The builder measured this for the `in_rounds` scenarios and read it from the code for the other scripted ones. That measure has not been run again here. The soak does run these faults with the library and the trace check on.
 
 S-LOG-06 asks for the same answers under these conditions, and `AGENTS.md` asks for faults kept on during recovery. So one of two things is owed, and neither is decided: what follows each staged window runs on the seed's schedule, with `run_until` in place of `pass` and `settle` (new reds), or Sesh accepts staged windows plus the soak as the reading, and this section says so.
 
