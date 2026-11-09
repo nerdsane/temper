@@ -66,11 +66,12 @@ const POLICY: &[Rule] = &[
     NoSuppression,
     NoPanic,
 ];
-/// The module host: it decides nothing a move reads, and asks wasmtime, the one engine it may call (S-MODULE-05).
+/// The module host: it decides nothing a move reads, and asks wasmtime, the one engine it may call (S-MODULE-05), whose
+/// failures are this error type.
 const MODULE_HOST: &[Rule] = &[
     NoTests,
     NoWorld(&[]),
-    ListedReach(&["wasmtime", "wasmtime_environ", "wasmtime_internal_core"]),
+    ListedReach(&["anyhow", "wasmtime"]),
     NoSuppression,
     NoPanic,
 ];
