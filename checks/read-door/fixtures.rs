@@ -71,7 +71,7 @@ fn id(text: &str) -> OpaqueId {
 }
 
 fn text(value: &str) -> Expr {
-    Expr::Literal(Value::Text(value.to_owned()))
+    Expr::Literal(Value::Text(value.to_owned().into()))
 }
 
 fn field(called: &str, ty: Type) -> Field {
@@ -91,13 +91,13 @@ fn field(called: &str, ty: Type) -> Field {
 
 fn record_type(called: &str, parent: Option<&str>, more: Vec<Field>) -> Record {
     let live: BTreeMap<Name, Option<Type>> = [(name(LIVE), None)].into();
-    let mut fields = vec![field(STATUS, Type::Sum(live))];
+    let mut fields = vec![field(STATUS, Type::Sum(live.into()))];
     fields.extend(more);
     Record {
         name: name(called),
         fields,
         status: name(STATUS),
-        status_sentences: BTreeMap::new(),
+        status_sentences: BTreeMap::new().into(),
         superstates: vec![],
         alternate_ids: vec![],
         parent: parent.map(name),
@@ -159,7 +159,7 @@ fn the_lines_price_is_cheap() -> Require {
     };
     Require {
         condition: Expr::Binary(BinaryOp::Equal, Box::new(price), Box::new(text("cheap"))),
-        sentence: Sentence(CHEAP_ONLY.to_owned()),
+        sentence: Sentence(CHEAP_ONLY.to_owned().into()),
     }
 }
 

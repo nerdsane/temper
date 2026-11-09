@@ -176,6 +176,61 @@ const ANSWERS_WITH_NO_OPTION: &str = r#"(component
     (func (export "call") (param "input" s64) (result s64)
         (canon lift (core func $i "call"))))"#;
 
+/// Answers text that is not UTF-8.
+const ANSWERS_BAD_TEXT: &str = r#"(component
+    (core module $m
+        (memory (export "memory") 1)
+        (data (i32.const 64) "\ff\fe")
+        (func (export "call") (param i64) (result i32)
+            (i32.store8 (i32.const 0) (i32.const 1))
+            (i32.store (i32.const 4) (i32.const 64))
+            (i32.store (i32.const 8) (i32.const 2))
+            (i32.const 0)))
+    (core instance $i (instantiate $m))
+    (func (export "call") (param "input" s64) (result (option string))
+        (canon lift (core func $i "call") (memory (core memory $i "memory")))))"#;
+
+/// Answers a list that lies past the end of its memory.
+const ANSWERS_A_LIST_OUT_OF_BOUNDS: &str = r#"(component
+    (core module $m
+        (memory (export "memory") 1)
+        (func (export "call") (param i64) (result i32)
+            (i32.store8 (i32.const 0) (i32.const 1))
+            (i32.store (i32.const 4) (i32.const 1048576))
+            (i32.store (i32.const 8) (i32.const 1))
+            (i32.const 0)))
+    (core instance $i (instantiate $m))
+    (func (export "call") (param "input" s64) (result (option (list bool)))
+        (canon lift (core func $i "call") (memory (core memory $i "memory")))))"#;
+
+/// Answers an `option` that is neither of its two cases.
+const ANSWERS_NO_CASE_OF_ITS_OPTION: &str = r#"(component
+    (core module $m
+        (memory (export "memory") 1)
+        (func (export "call") (param i64) (result i32)
+            (i32.store8 (i32.const 0) (i32.const 7))
+            (i32.const 0)))
+    (core instance $i (instantiate $m))
+    (func (export "call") (param "input" s64) (result (option s64))
+        (canon lift (core func $i "call") (memory (core memory $i "memory")))))"#;
+
+/// `call: func(input: s64) -> option<list<bool>>`, which answers a list as long as its input, in a memory at the ceiling.
+fn answers_a_list_as_long_as_asked() -> String {
+    let Bytes(ceiling) = MODULE_CALL_MEMORY_CEILING.value();
+    r#"(component
+        (core module $m
+            (memory (export "memory") PAGES)
+            (func (export "call") (param $input i64) (result i32)
+                (i32.store8 (i32.const 0) (i32.const 1))
+                (i32.store (i32.const 4) (i32.const 64))
+                (i32.store (i32.const 8) (i32.wrap_i64 (local.get $input)))
+                (i32.const 0)))
+        (core instance $i (instantiate $m))
+        (func (export "call") (param "input" s64) (result (option (list bool)))
+            (canon lift (core func $i "call") (memory (core memory $i "memory")))))"#
+        .replace("PAGES", &(ceiling / ONE_PAGE).to_string())
+}
+
 /// Exports nothing a kernel can call.
 const NO_CALL: &str = "(component)";
 
@@ -454,6 +509,9 @@ fn failures_are_contained(host: &ModuleHost, broken: &mut Vec<String>) -> Result
         ("a table grown without end", grows_a_table_for_ever(), vec![], FailedCall::OverMemory),
         ("a trap after start", answering(1, "", "(block (result i64) unreachable)"), vec![], FailedCall::Trapped),
         ("an answer with no option", ANSWERS_WITH_NO_OPTION.to_owned(), vec![], FailedCall::AnswerDidNotDecode),
+        ("an answer of bad text", ANSWERS_BAD_TEXT.to_owned(), vec![], FailedCall::AnswerDidNotDecode),
+        ("an answer out of bounds", ANSWERS_A_LIST_OUT_OF_BOUNDS.to_owned(), vec![], FailedCall::AnswerDidNotDecode),
+        ("an answer of no case", ANSWERS_NO_CASE_OF_ITS_OPTION.to_owned(), vec![], FailedCall::AnswerDidNotDecode),
         ("no call to make", NO_CALL.to_owned(), vec![], FailedCall::CouldNotCall),
     ];
     for (what, text, limits, wanted) in cases {
@@ -494,6 +552,22 @@ fn failures_are_contained(host: &ModuleHost, broken: &mut Vec<String>) -> Result
     let heard = call_with(&nothing, &ints, 1)?.ended;
     if heard != Ok(None) {
         broken.push(format!("a module that gives no answer: {heard:?}"));
+    }
+
+    // A long list of small values costs the host far more than it held in the module, and it is stopped by the same
+    // ceiling, though a few instructions made it and the module is inside its memory limit.
+    let wants_a_list = int_contract(Type::List(Box::new(Type::Bool)));
+    let lister = load(host, &wants_a_list, &answers_a_list_as_long_as_asked(), vec![])?;
+    let heard = call_with(&lister, &wants_a_list, 1024)?.ended;
+    if heard != Ok(Some(Value::List(vec![Value::Bool(false); 1024]))) {
+        broken.push(format!("a short list: {heard:?}"));
+    }
+    let Bytes(ceiling) = MODULE_CALL_MEMORY_CEILING.value();
+    let too_long = i64::try_from(ceiling / 16).unwrap_or(i64::MAX);
+    let heard = call_with(&lister, &wants_a_list, too_long)?.ended;
+    if heard != Err(FailedCall::AnswerDidNotDecode) {
+        let what = heard.map(|answer| answer.map(|_| "an answer"));
+        broken.push(format!("a list of {too_long} bools from one module's memory: {what:?}"));
     }
     Ok(())
 }
