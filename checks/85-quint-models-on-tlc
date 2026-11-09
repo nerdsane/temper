@@ -145,10 +145,11 @@ def compile_model(quint, model, scratch):
     """One model compiled offline, in a folder and a network namespace of its own."""
     work = tempfile.mkdtemp(dir=scratch)
     source = (QUINT_DIR / f"{model}.qnt").resolve()
+    # Apalache's server writes its log into the folder it starts in, and a folder of its own into the temporary directory.
     try:
         out = subprocess.run(
             ["unshare", "-rn", sys.executable, "-I", "-c", LOOPBACK_UP, quint, "compile", "--target", "tlaplus", str(source)],
-            cwd=work, capture_output=True, text=True, timeout=LIMIT_SECONDS,
+            cwd=work, capture_output=True, text=True, timeout=LIMIT_SECONDS, env=dict(os.environ, TMPDIR=work),
         )
     except subprocess.TimeoutExpired:
         stop(2, f"compiling {model} stopped at {LIMIT_SECONDS} s: no result")
@@ -205,7 +206,7 @@ def write_compiled():
     say(f"wrote {len(MODELS)} compiled modules, {len(EXTENDED)} extended modules and {COMPILED}")
 
 
-def tlc_run(model, settings, workers, heap, scratch):
+def tlc_run(model, settings, workers, heap, scratch, final):
     """One TLC run of a checked-in module, as run.sh makes one. Returns what TLC found, how far, its depth and its times."""
     deadlock, constants, invariant = MODELS[model]
     constants, temporal, removed = list(constants), "", "none"
@@ -232,15 +233,16 @@ def tlc_run(model, settings, workers, heap, scratch):
     (run / f"{model}.cfg").write_text("\n".join(config) + "\n")
     command = ["tlc", "-workers", str(workers), "-noGenerateSpecTE", "-metadir", str(run / "states")]
     command += [] if deadlock else ["-deadlock"]
-    # By default TLC checks a temporal property again and again while it searches, as time passes, so the work it does hangs on
-    # the machine's speed. Here it checks once, on the whole graph. The loop it prints for a violation can still differ from run
-    # to run, so results.txt pins only which property breaks.
-    command += ["-lncheck", "final"] if temporal else []
+    # By default TLC checks a temporal property again and again while it searches, as time passes. For a complete pass that is
+    # work done over, so a pass checks it once, on the whole graph. A run that must break it keeps the default, which breaks it
+    # long before the whole graph is in. The loop it prints differs from run to run either way, so results.txt doesn't pin it.
+    command += ["-lncheck", "final"] if temporal and final else []
     command += ["-config", f"{model}.cfg", f"{model}.tla"]
     started = time.monotonic()
+    # TLC leaves a folder in the temporary directory each time it runs, so that is the run's own, which goes with it.
     with open(run / "tlc.out", "w") as log:
         tlc = subprocess.Popen(command, cwd=run, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                               env=dict(os.environ, JAVA_TOOL_OPTIONS=heap))
+                               env=dict(os.environ, JAVA_TOOL_OPTIONS=f"{heap} -Djava.io.tmpdir={run}"))
         timer = threading.Timer(LIMIT_SECONDS, tlc.kill)
         timer.start()
         # Waited for here, not by subprocess, so that this run's own CPU time can be told.
@@ -326,10 +328,11 @@ def main():
                 return compile_model(tool[0], model, scratch)
 
         compiles = {model: lanes.submit(compile_in_turn, model) for model in MODELS} if tool else {}
-        # Rows that must find something run on one worker, so TLC's search is breadth-first exactly and its trace the shortest.
-        # A complete search counts the same on any number, takes the longest, and goes first.
+        # A row whose trace is pinned runs on one worker, so TLC's search is breadth-first exactly and its trace the shortest. A
+        # complete search counts the same on any number of workers, takes the longest, and goes first.
         order = sorted(rows, key=lambda row: row[2] != "nothing")
-        futures = {id(row): lanes.submit(tlc_run, row[0], row[1], workers if row[2] == "nothing" else 1, heap, scratch)
+        futures = {id(row): lanes.submit(tlc_run, row[0], row[1], 1 if row[3] is not None and row[2] != "nothing" else workers,
+                                         heap, scratch, row[2] == "nothing")
                    for row in order}
         runs = [(row, futures[id(row)]) for row in rows]
         moved, counts, unsettled, tlc_cpu = [], [], [], 0.0
