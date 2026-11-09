@@ -62,7 +62,7 @@ impl ExploreStep for Doors {
         }
     }
 
-    fn pending(&self, state: &Vec<Door>, rows: &mut Vec<PendingRow<Move>>) {
+    fn pending(&self, _: &Instance<Self::Value>, state: &Vec<Door>, rows: &mut Vec<PendingRow<Move>>) {
         for (slot, _) in state.iter().enumerate().filter(|(_, door)| door.queued) {
             rows.push(PendingRow {
                 follow_on: FollowOn::Queued {

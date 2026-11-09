@@ -889,6 +889,12 @@ impl<A: Actor> Cluster<A> {
             .collect();
         Ok(replay::rebuild_state(&files)?.map(|state| state.log))
     }
+    /// The bucket's copy of this actor's change files rots, and its owner record stays. Says how many files did.
+    pub fn rot_stored_files(&mut self, actor: &str) -> usize {
+        let prefix = actor_prefix(actor);
+        self.bucket
+            .rot(&prefix, |key| replay::parse_file_key(key).is_some())
+    }
     /// Every object in the bucket under this prefix, as stored.
     pub fn stored_objects<'a>(
         &'a self,

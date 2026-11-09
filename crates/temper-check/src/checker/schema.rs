@@ -8,7 +8,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use temper_ir::limits::{DepthLeft, RECURSION};
-use temper_step::terms::{BOOL, FALSE, INT, Node, Op, SortNode, TRUE, TermId, Terms};
+use temper_step::terms::{BOOL, FALSE, INT, Node, Op, SortNode, TRUE, TermId, Terms, id_at};
 
 use super::text::{Sexp, read_sexps};
 use super::{Arg, Why};
@@ -199,7 +199,7 @@ fn read_vars<'r>(var_sexps: &[Sexp<'r>]) -> Result<Vec<(&'r str, Kind)>, Why> /*
     @*/
     {
         /*@ let ghost was = vars@; proof { lemma_sexps_step(var_sexps@, at as int); } @*/
-        let Sexp::List(items) = &var_sexps[at] else {
+        let Some(Sexp::List(items)) = var_sexps.get(at) else {
             return Err(Why::Malformed);
         };
         let [Sexp::Word(name), Sexp::Word(kind)] = items.as_slice() else {
@@ -331,7 +331,7 @@ fn match_shape<'r>(
             if items.is_empty() {
                 return Err(Why::Malformed);
             }
-            let Sexp::Word(head) = &items[0] else {
+            let Some(Sexp::Word(head)) = items.as_slice().first() else {
                 return Err(Why::Malformed);
             };
             if *head == "singleton_elim" {
@@ -391,10 +391,13 @@ fn match_shape<'r>(
                     assert(items@[n + 1] == shape_sexps[n]);
                 }
                 @*/
+                let Some(shape) = items.as_slice().get(at.saturating_add(1)) else {
+                    return Err(Why::Malformed);
+                };
                 match_shape(
                     terms,
-                    &items[at.saturating_add(1)],
-                    args[at],
+                    shape,
+                    id_at(args, at),
                     vars,
                     /*@ Ghost(vs), @*/ below.child(),
                 )?;
@@ -530,7 +533,7 @@ fn build<'r>(
             if items.is_empty() {
                 return Err(Why::Malformed);
             }
-            let Sexp::Word(head) = &items[0] else {
+            let Some(Sexp::Word(head)) = items.as_slice().first() else {
                 return Err(Why::Malformed);
             };
             if *head == "singleton_elim" {
@@ -599,14 +602,17 @@ fn build<'r>(
                     lemma_matching_grows(start, mid, vars.bound@);
                 }
                 @*/
-                let spreads = match &items[at] {
+                let Some(shape) = items.as_slice().get(at) else {
+                    return Err(Why::Malformed);
+                };
+                let spreads = match shape {
                     Sexp::Word(word) => {
                         matches!(vars.kinds.get(word), Some(Kind::List))
                     }
                     Sexp::Quoted(_) | Sexp::List(_) => false,
                 };
                 if spreads {
-                    let Sexp::Word(word) = &items[at] else {
+                    let Sexp::Word(word) = shape else {
                         return Err(Why::Malformed);
                     };
                     let Some(list) = vars.bound.get(word) else {
@@ -630,7 +636,7 @@ fn build<'r>(
                     }
                     @*/
                 } else {
-                    let one = build(terms, &items[at], vars, /*@ Ghost(vs), @*/ below.child())?;
+                    let one = build(terms, shape, vars, /*@ Ghost(vs), @*/ below.child())?;
                     args.push(one);
                     /*@
                     proof {
@@ -934,10 +940,13 @@ fn match_list<'r>(
             assert(ts[n] == terms.tm(items@[n]));
         }
         @*/
+        let Some(shape) = shapes.get(at) else {
+            return Err(Why::Malformed);
+        };
         match match_shape(
             terms,
-            &shapes[at],
-            items[at],
+            shape,
+            id_at(items, at),
             vars,
             /*@ Ghost(vs), @*/ terms.depth(),
         ) {
@@ -1015,7 +1024,10 @@ pub fn apply_row<'r>(
     @*/
     {
         /*@ let ghost n = at as int; let ghost was = read.kinds@; proof { assert(vs[n] == (listed@[n].0, row_kind(listed@[n].1))); } @*/
-        let (name, kind) = listed[at];
+        let Some(entry) = listed.as_slice().get(at) else {
+            return Err(Why::Malformed);
+        };
+        let (name, kind) = *entry;
         if read.kinds.insert(name, kind).is_some() {
             return Err(Why::Malformed);
         }
@@ -1081,7 +1093,7 @@ pub fn apply_row<'r>(
     @*/
     {
         /*@ let ghost was = given@; @*/
-        let Arg::Term(arg) = &given_args[at_arg] else {
+        let Some(Arg::Term(arg)) = given_args.get(at_arg) else {
             return Err(Why::ArgumentsDoNotFit);
         };
         /*@ proof { assert(given_args@[at_arg as int] == Arg::Term(*arg)); assert(start.holds(*arg)); } @*/
@@ -1139,7 +1151,10 @@ pub fn apply_row<'r>(
     @*/
     {
         /*@ proof { assert(vs[at_kind as int] == (listed@[at_kind as int].0, row_kind(listed@[at_kind as int].1))); } @*/
-        let (name, _) = listed[at_kind];
+        let Some(entry) = listed.as_slice().get(at_kind) else {
+            return Err(Why::Malformed);
+        };
+        let (name, _) = *entry;
         if !read.bound.contains_key(&name) {
             return Err(Why::Malformed);
         }
