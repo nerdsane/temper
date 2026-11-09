@@ -924,8 +924,8 @@ pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
     } else {
         println!(
             "judged elsewhere: B-04's instructions per generated state beside Stateright's. This machine has no \
-             hardware counter, so the laptop judges them hourly, by `checks/48-explorer-search instructions`, and \
-             its result is in run/corpus-latest"
+             hardware counter, so `checks/48-explorer-search` judges them by valgrind, where it is installed, and the \
+             laptop hourly, by `checks/48-explorer-search instructions`, whose result is in run/corpus-latest"
         );
     }
     println!(
