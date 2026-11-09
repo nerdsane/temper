@@ -76,7 +76,7 @@ pub closed spec fn gone_on_from<S: ExploreStep>(
     &&& forall|one_move: S::Move| #[trigger] step.app_moves_at(instance, state).contains(one_move)
         ==> gives_only_stored(step, renamings, store, state, one_move)
     &&& forall|row: PendingRow<S::Move>|
-        #[trigger] step.pending_at(state).contains(row) && may_go(step.pending_at(state), row)
+        #[trigger] step.pending_at(instance, state).contains(row) && may_go(step.pending_at(instance, state), row)
         ==> exists|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
             && gives_only_stored(step, renamings, store, state, one_move)
 }
@@ -104,7 +104,7 @@ pub open spec fn notes_each_way_on<S: ExploreStep>(
     &&& forall|one_move: S::Move| #[trigger] step.app_moves_at(instance, state).contains(one_move)
         ==> says_it_is_enabled(step, enabled, state, one_move)
     &&& forall|row: PendingRow<S::Move>|
-        #[trigger] step.pending_at(state).contains(row) && may_go(step.pending_at(state), row)
+        #[trigger] step.pending_at(instance, state).contains(row) && may_go(step.pending_at(instance, state), row)
         ==> exists|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
             && says_it_is_enabled(step, enabled, state, one_move)
 }
@@ -149,7 +149,7 @@ pub proof fn saying_stays<S: ExploreStep>(
         assert(says_it_is_enabled(step, before, state, one_move));
     }
     assert forall|row: PendingRow<S::Move>|
-        #[trigger] step.pending_at(state).contains(row) && may_go(step.pending_at(state), row)
+        #[trigger] step.pending_at(instance, state).contains(row) && may_go(step.pending_at(instance, state), row)
         implies exists|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
             && says_it_is_enabled(step, after, state, one_move) by {
         let one_move = choose|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
@@ -207,7 +207,7 @@ pub proof fn saying_by_these_moves<S: ExploreStep>(
         assert(says_it_is_enabled(step, enabled, state, moves[at]));
     }
     assert forall|row: PendingRow<S::Move>|
-        #[trigger] step.pending_at(state).contains(row) && may_go(step.pending_at(state), row)
+        #[trigger] step.pending_at(instance, state).contains(row) && may_go(step.pending_at(instance, state), row)
         implies exists|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
             && says_it_is_enabled(step, enabled, state, one_move) by {
         let at = choose|at: int| 0 <= at < moves.len()
@@ -386,8 +386,8 @@ pub proof fn one_more_move_is_stored<S: ExploreStep>(
         assert(gives_only_stored(step, renamings, store, read, other_move));
     } else {
         let row = choose|row: PendingRow<S::Move>| {
-            &&& step.pending_at(read).contains(row)
-            &&& may_go(step.pending_at(read), row)
+            &&& step.pending_at(instance, read).contains(row)
+            &&& may_go(step.pending_at(instance, read), row)
             &&& #[trigger] call_ensures(S::Move::clone, (&row.delivers,), other_move)
         };
         let copy = choose|copy: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), copy)
@@ -605,7 +605,7 @@ pub proof fn gone_on_stays<S: ExploreStep>(
         }
     }
     assert forall|row: PendingRow<S::Move>|
-        #[trigger] step.pending_at(state).contains(row) && may_go(step.pending_at(state), row)
+        #[trigger] step.pending_at(instance, state).contains(row) && may_go(step.pending_at(instance, state), row)
         implies exists|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
             && gives_only_stored(step, renamings, after, state, one_move) by {
         let one_move = choose|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
@@ -868,7 +868,7 @@ pub proof fn gone_on_by_these_moves<S: ExploreStep>(
         assert(gives_only_stored(step, renamings, store, state, moves[place]));
     }
     assert forall|row: PendingRow<S::Move>|
-        #[trigger] step.pending_at(state).contains(row) && may_go(step.pending_at(state), row)
+        #[trigger] step.pending_at(instance, state).contains(row) && may_go(step.pending_at(instance, state), row)
         implies exists|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
             && gives_only_stored(step, renamings, store, state, one_move) by {
         let place = choose|place: int| 0 <= place < moves.len()

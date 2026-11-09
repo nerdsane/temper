@@ -46,7 +46,7 @@ pub fn search_liveness<S: ExploreStep>(
 fn rows_of<S: ExploreStep>(walk: &Walk<'_, S>, index: u32) -> Result<Vec<PendingRow<S::Move>>, Defect> {
     let state = walk.decode(index)?;
     let mut rows = Vec::new();
-    walk.step.pending(&state, &mut rows);
+    walk.step.pending(walk.instance, &state, &mut rows);
     Ok(rows)
 }
 
@@ -418,8 +418,8 @@ pub open spec fn never_answers_along<S: ExploreStep>(
         &&& step.encoded(round.last(), renaming) == step.encoded(entry, renaming)
     }
     &&& rows.len() == round.len() + 1
-    &&& rows[0]@ == step.pending_at(entry)
-    &&& forall|at: int| 0 <= at < round.len() ==> (#[trigger] rows[at + 1])@ == step.pending_at(round[at])
+    &&& rows[0]@ == step.pending_at(instance, entry)
+    &&& forall|at: int| 0 <= at < round.len() ==> (#[trigger] rows[at + 1])@ == step.pending_at(instance, round[at])
     &&& is_fair(rows)
 }
 @*/
@@ -513,22 +513,22 @@ pub(super) fn run_that_never_answers<S: ExploreStep>(
 
     let mut rows: Vec<Vec<PendingRow<S::Move>>> = Vec::new();
     let mut at_entry = Vec::new();
-    step.pending(entry, &mut at_entry);
-    /*@ proof { assert(at_entry@ =~= step.pending_at(*entry)); } @*/
+    step.pending(instance, entry, &mut at_entry);
+    /*@ proof { assert(at_entry@ =~= step.pending_at(*instance, *entry)); } @*/
     rows.push(at_entry);
     for state in /*@ it: @*/ round.iter()
     /*@
         invariant
             rows@.len() == it.index@ + 1,
-            rows@[0]@ == step.pending_at(*entry),
-            forall|at: int| 0 <= at < it.index@ ==> (#[trigger] rows@[at + 1])@ == step.pending_at(round@[at]),
+            rows@[0]@ == step.pending_at(*instance, *entry),
+            forall|at: int| 0 <= at < it.index@ ==> (#[trigger] rows@[at + 1])@ == step.pending_at(*instance, round@[at]),
     @*/
     {
         let mut at_state = Vec::new();
-        step.pending(state, &mut at_state);
+        step.pending(instance, state, &mut at_state);
         /*@
         proof {
-            assert(at_state@ =~= step.pending_at(*state));
+            assert(at_state@ =~= step.pending_at(*instance, *state));
             assert(round@[it.index@ as int] == *state);
         }
         @*/
