@@ -12,8 +12,9 @@ scenario=the_last_owner_stays seed=1 commit=05d936244c65f391f02636557c1ffcc3cf91
 scenario=a_role_called_owner_is_no_owner seed=1 commit=05d936244c65f391f02636557c1ffcc3cf91aa97 assertion=app AppId(225764889088785048229505637188269353069) was made, and its tenant's log told its control actor nothing
 scenario=after_the_last_owner_is_erased_the_platform_names_the_next seed=1 commit=05d936244c65f391f02636557c1ffcc3cf91aa97 assertion=the tenant's log told the control actor nothing of its first owner
 scenario=owners_hold_under_faults seed=1 commit=05d936244c65f391f02636557c1ffcc3cf91aa97 assertion=app AppId(225764889088785048229505637188269353069) was made, and its tenant's log told its control actor nothing
-scenario=a_grant_comes_by_its_follow_on seed=1 commit=25bb893599ba5f42e05c60d0f708a07555be4b4a assertion=a move's follow-on gave Principal { kind: Person, id: OpaqueId(486997d2bcf30ed68f4724de6d0186405e6235fbf43c8fb1d043bd01508a7304), acting_for: None, agent_kind: None } Group(GroupRef(Name("members"))), and the control actor's log gives it 0 times, and must once: it holds ["RecordOwner"]
 scenario=a_role_on_the_log_decides_a_move seed=1 commit=12288e1bdfc9ad52a7bb2830328338289852f316 assertion=the log holds no grant of the role: Principal { kind: Person, id: OpaqueId(486997d2bcf30ed68f4724de6d0186405e6235fbf43c8fb1d043bd01508a7304), acting_for: None, agent_kind: None } asked for Edit, and it answered Applied { position: 1 }
+
+`a_grant_comes_by_its_follow_on` is left out of this tree for now: main's `FollowOn::Grant` took a box, so its file no longer compiles, and it needs its writer's edit and a new red. Its file and its first red are on the branch `work/grants-and-owners-red`, at 0e878c23.
 
 ## What these scenarios read the entry as
 

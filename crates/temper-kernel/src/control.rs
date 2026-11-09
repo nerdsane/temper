@@ -20,11 +20,6 @@
 //! erased, and nothing else makes one: a role or group an app calls owner is another grant, which no rule here reads
 //! (S-POLICY-09). An erased owner's id is the pseudonym the door never gives out again (S-AUTH-01), so its row stays and
 //! no one acts as it. What a tenant's log says of an app's owners reaches this log by [`owner_news`].
-//!
-//! An app's own action gives or takes a grant only by the library's follow-on (S-IR-04), which reaches this actor as a
-//! message from the actor that made the move, under the key that move's commit stored, so however often it is delivered
-//! it is one move (S-WORK-05). Its action's move is what policy permitted and admission proved (S-POLICY-03), so a follow-on
-//! needs no owner, except to change the owners or the approver (S-POLICY-09, S-POLICY-10).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -42,9 +37,8 @@ use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 
 use crate::admitted::{Load, decide_load};
 use crate::commit::{
-    CommitKey, CommitRecord, MessageCopy, MessageEnded, MoveRequest, RefusedFor, Serving, WrittenRecord,
-    append_control_message, append_control_move, commit_time_after, commits_of_the_tail, every_commit, kernel_request,
-    platform_principal, read_that_did_not_answer,
+    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_control_move, commit_time_after,
+    commits_of_the_tail, every_commit, kernel_request, platform_principal, read_that_did_not_answer,
 };
 use crate::dedup::{fingerprint, params_digest};
 use crate::log::{
@@ -663,8 +657,6 @@ const KEY_OF_MODULE: &str = "key_of_module";
 const KEY_FOR_DESTINATION: &str = "key_for_destination";
 const OWNERSHIP: &str = "ownership";
 const APPROVER: &str = "approver";
-/// What a refused follow-on says it could not write.
-const A_GRANT: &str = "grant";
 /// What holds a pending decision in the log.
 const PENDING_DECISION: &str = "PendingDecision";
 const ASK_DECISION: &str = "AskDecision";
@@ -850,18 +842,6 @@ fn fields_of(
 fn grant_fields(grant: &GrantAsked) -> Result<BTreeMap<Name, Value>, MachineError> {
     let holder = Value::User(grant.holder.clone());
     fields_of(holder, &grant.gives, (&grant.scope, &grant.expiry, &grant.budget))
-}
-
-/// The move a grant's follow-on asks of its app's control actor (S-IR-04): the name of a give or a take, and what its
-/// row holds, as the commit that left it holds them.
-pub(crate) fn grant_message(
-    gives: bool,
-    holder: &Value,
-    what: &Grantable,
-    reach: Reach<'_>,
-) -> Result<(Name, BTreeMap<Name, Value>), MachineError> {
-    let action = name(if gives { GIVE } else { TAKE })?;
-    Ok((action, fields_of(holder.clone(), what, reach)?))
 }
 
 /// What the rows of a control actor's log say of who holds what.
@@ -1563,74 +1543,6 @@ impl<'a> Control<'a> {
         self.grant_move(&request, fields, txn)
     }
 
-    /// What this log makes of a grant's follow-on, on the terms that hold for whoever made the move that left it.
-    fn decide_message(&self, asked: &MoveRequest) -> Result<BTreeMap<Name, Value>, ControlRefusal> {
-        let mut fields = BTreeMap::new();
-        for (word, value) in &asked.input {
-            fields.insert(Name::parse(word).map_err(|_| ControlRefusal::BadGrant)?, value.clone());
-        }
-        let word = |word: &str| Name::parse(word).ok().and_then(|word| fields.get(&word).cloned());
-        let (Some(holder), Some(gives)) = (user_of(&fields, HOLDER), gives_in(&fields)) else {
-            return Err(ControlRefusal::BadGrant);
-        };
-        let grant = GrantAsked {
-            holder,
-            gives,
-            scope: word(SCOPE),
-            expiry: word(EXPIRY),
-            budget: word(USES),
-        };
-        let changes_who_decides = matches!(grant.gives, Grantable::Ownership | Grantable::Approver);
-        if changes_who_decides && !self.is_owner(&asked.principal) {
-            return Err(ControlRefusal::NotAnOwner);
-        }
-        let takes = asked.action.as_str() == TAKE;
-        let refused = if takes {
-            self.refuses_taking(&grant)
-        } else {
-            self.refuses_giving(&grant)
-        };
-        if let Some(reason) = refused {
-            return Err(reason);
-        }
-        if takes {
-            fields.insert(name(TAKEN).map_err(|_| ControlRefusal::BadGrant)?, Value::Bool(true));
-        }
-        Ok(fields)
-    }
-
-    /// A copy of a grant's follow-on reaches this log (S-WORK-05). A key this log holds is answered from what its commit
-    /// says, a copy past its bound is dropped unanswered, and anything else is decided here, once, as one commit, which
-    /// writes the grant's row or holds that key and why it was refused. Its answer goes back to the actor that left it.
-    fn receive(&self, copy: &MessageCopy, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        let last_time = self.log.commits.last().map(|last| &last.commit_time);
-        let now = commit_time_after(last_time, txn.now());
-        if copy.too_late_at(&now)? {
-            return Ok(Vec::new());
-        }
-        let made = self.log.commits.iter().find(|one| one.key == *copy.key());
-        let ended = if let Some(made) = made {
-            made.refused.clone()
-        } else {
-            let position = self.log.next_position;
-            let written = match self.decide_message(copy.request()) {
-                Ok(fields) => Ok(alloc::vec![WrittenRecord {
-                    record: name(GRANT)?,
-                    id: OpaqueId::parse(&position.to_string())?,
-                    fields,
-                }]),
-                Err(reason) => Err(refused_message(reason)?),
-            };
-            let refused = written.as_ref().err().cloned();
-            let at = (&self.head, position, now);
-            append_control_message(copy.request(), copy.key().clone(), at, written, txn)?;
-            refused
-        };
-        let ended = ended.map_or(MessageEnded::Applied, |reason| MessageEnded::Refused { reason });
-        copy.answer(ended, txn)?;
-        Ok(Vec::new())
-    }
-
     /// A current owner says yes to this proposal's permission diff, naming the content it allows, which commits only
     /// if that content is still what would take effect (S-POLICY-05, S-POLICY-09).
     fn accept_diff(
@@ -1783,26 +1695,6 @@ impl<'a> Control<'a> {
     }
 }
 
-/// What a commit says of a grant's follow-on this log refused, and what its sender's path hears (S-WORK-05).
-fn refused_message(reason: ControlRefusal) -> Result<RefusedFor, MachineError> {
-    Ok(match reason {
-        ControlRefusal::NotAnOwner => RefusedFor::PolicyRefused,
-        ControlRefusal::Caller
-        | ControlRefusal::NoSuchProposal
-        | ControlRefusal::NotAdmitted
-        | ControlRefusal::NotCompiled
-        | ControlRefusal::LastOwner
-        | ControlRefusal::HasOwners
-        | ControlRefusal::Erased
-        | ControlRefusal::NoSuchGrant
-        | ControlRefusal::BadGrant
-        | ControlRefusal::NotThatContent
-        | ControlRefusal::NoKey
-        | ControlRefusal::KeyConflict => RefusedFor::EffectCannotApply { effect: name(A_GRANT)? },
-        ControlRefusal::CouldNotRun { why } => RefusedFor::CouldNotRun { why },
-    })
-}
-
 /// What a node holds for an app, as its control actor reads it.
 #[derive(Clone, Debug)]
 pub(crate) struct NodeHolds {
@@ -1847,10 +1739,6 @@ pub(crate) fn read_of_its_log(txn: &mut impl Txn) -> Result<Result<ReadAnswer, S
 
 /// One request of a control actor.
 pub(crate) fn run_control(holds: &NodeHolds, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-    if request.first() == Some(&b'd') {
-        let copy = MessageCopy::from_bytes(request)?;
-        return Control::over(holds, txn)?.receive(&copy, txn);
-    }
     let asked = ControlRequest::from_bytes(request)?;
     let control = Control::over(holds, txn)?;
     control.run(control.log.next_position, &asked, txn)?.to_bytes()

@@ -15,9 +15,6 @@
 //! is one more delivery, which returns nothing, and the sender journals it in the one commit that takes the path it
 //! declared for that end.
 //!
-//! A grant's follow-on is a message too (S-IR-04): to its app's control actor, whichever record left it, which decides
-//! it against its own log ([`control`](crate::control)), and it ends like any other, on the path its action declared.
-//!
 //! What other units build on this: a message's receiver is the id it names, since no message yet reaches a child of
 //! another actor's group, and a message to another app and a module are not delivered here (S-WORK-06, S-MODULE-11),
 //! so their follow-ons wait in their commit. An outside call goes by [`effects`](crate::effects).
@@ -29,7 +26,6 @@ use alloc::vec::Vec;
 
 use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
-use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::limits::{EFFECT_WAKE_AFTER, MESSAGE_COPY_WAIT, MESSAGE_RESEND_BOUND, message_ends_unknown_after};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
@@ -41,7 +37,6 @@ use super::{
     MoveReply, MoveRequest, Stored, kernel_request, seam_ms, set_wake,
 };
 use crate::claims::{ClaimFact, given_up, name_to_send_to};
-use crate::control::{CONTROL_ACTOR, grant_message};
 use crate::dedup::{Settled, outcome_key};
 use crate::log::{Reader, put_bytes, put_text, read_value, write_value};
 use crate::{MachineError, Txn};
@@ -57,10 +52,7 @@ pub(super) fn leaves_work(follow_ons: &[Planned<Value>]) -> bool {
 }
 
 const fn is_work(follow_on: &Planned<Value>) -> bool {
-    matches!(
-        follow_on,
-        Planned::Intent { .. } | Planned::Message { .. } | Planned::Grant { .. }
-    )
+    matches!(follow_on, Planned::Intent { .. } | Planned::Message { .. })
 }
 
 /// One intent or message a commit left, with what its commit says of it, until it ends.
@@ -83,28 +75,21 @@ pub(in crate::commit) struct Pending {
 }
 
 impl Pending {
-    /// The bare name of the actor a message goes to. Its id names it, and a grant's goes to its app's control actor.
+    /// The bare name of the actor a message goes to. Its id names it.
     fn receiver(&self) -> Option<&str> {
-        match &self.follow_on {
-            Planned::Message {
-                to: Value::Id { id, .. },
-                ..
-            } => Some(id.as_str()),
-            Planned::Grant { .. } => Some(CONTROL_ACTOR),
-            _ => None,
+        if let Planned::Message {
+            to: Value::Id { id, .. },
+            ..
+        } = &self.follow_on
+        {
+            Some(id.as_str())
+        } else {
+            None
         }
     }
 
     const fn is_message(&self) -> bool {
-        matches!(self.follow_on, Planned::Message { .. } | Planned::Grant { .. })
-    }
-
-    /// What it declared for each way it can end, if it is a message.
-    const fn paths(&self) -> Option<&OutcomePaths> {
-        match &self.follow_on {
-            Planned::Message { paths, .. } | Planned::Grant { paths, .. } => Some(paths),
-            _ => None,
-        }
+        matches!(self.follow_on, Planned::Message { .. })
     }
 
     /// A move this work makes, as the identity its commit stored (S-AUTH-07).
@@ -123,34 +108,19 @@ impl Pending {
         }
     }
 
-    /// The move this message asks of its receiver, if it names an actor.
-    fn asks(&self) -> Result<Option<MoveRequest>, MachineError> {
-        let Some(to) = self.receiver() else {
-            return Ok(None);
-        };
-        Ok(match &self.follow_on {
-            Planned::Message { action, input, .. } => {
-                Some(self.move_of(action.clone(), OpaqueId::new(String::from(to)), input))
-            }
-            Planned::Grant {
-                gives,
-                holder,
-                what,
-                scope,
-                expiry,
-                budget,
+    /// A copy of this message as this actor sends it, and the record it goes to, unless it is past its bound or names no
+    /// actor.
+    fn copy_from(&self, from: &str, now_ms: u64) -> Result<Option<(&Value, Vec<u8>)>, MachineError> {
+        let (
+            Some(to),
+            Planned::Message {
+                action,
+                input,
+                to: record,
                 ..
-            } => {
-                let (action, input) = grant_message(*gives, holder, what, (scope, expiry, budget))?;
-                Some(self.move_of(action, OpaqueId::new(String::from(to)), &input))
-            }
-            _ => None,
-        })
-    }
-
-    /// A copy of this message as this actor sends it, unless it is past its bound or names no actor.
-    fn copy_from(&self, from: &str, now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
-        let Some(request) = self.asks()? else {
+            },
+        ) = (self.receiver(), &self.follow_on)
+        else {
             return Ok(None);
         };
         if now_ms >= ms_of(&self.at)?.saturating_add(MESSAGE_RESEND_BOUND.value().0) {
@@ -163,14 +133,14 @@ impl Pending {
             key: self.key.clone(),
             at: self.at.clone(),
             control_position: self.control_position,
-            request,
+            request: self.move_of(action.clone(), OpaqueId::new(String::from(to)), input),
         };
-        Ok(Some(copy.to_bytes()?))
+        Ok(Some((record, copy.to_bytes()?)))
     }
 }
 
 /// One copy of a message on its way to its receiver.
-pub(crate) struct Copy {
+struct Copy {
     /// The bare name of the actor that sent it, which its answer comes back to.
     from: String,
     sent_at: u64,
@@ -197,7 +167,7 @@ impl Copy {
         Ok(out)
     }
 
-    pub(crate) fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+    fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
         let b'd' = reader.byte()? else {
             return Err(InputError::Malformed {
@@ -227,38 +197,6 @@ impl Copy {
             control_position,
             request,
         })
-    }
-}
-
-impl Copy {
-    /// The move it asks of its receiver.
-    pub(crate) const fn request(&self) -> &MoveRequest {
-        &self.request
-    }
-
-    /// The key its sender's commit stored for it.
-    pub(crate) const fn key(&self) -> &CommitKey {
-        &self.key
-    }
-
-    /// Is it past its bound, at this time of its receiver's log? Its receiver drops it unanswered.
-    pub(crate) fn too_late_at(&self, now: &Time) -> Result<bool, MachineError> {
-        Ok(ms_of(now)? >= ms_of(&self.at)?.saturating_add(MESSAGE_RESEND_BOUND.value().0))
-    }
-
-    /// Goes back to its sender as how it ended.
-    pub(crate) fn answer(&self, ended: MessageEnded, txn: &mut impl Txn) -> Result<(), MachineError> {
-        let outcome = MessageOutcome {
-            sent_at: self.sent_at,
-            step: self.step,
-            ended,
-        };
-        let answer = Answer {
-            key: self.key.clone(),
-            outcome,
-        };
-        txn.send(&self.from, self.sent_at, answer.to_bytes()?);
-        Ok(())
     }
 }
 
@@ -402,18 +340,13 @@ impl MoveMachine {
     /// first record is called, and its answer comes back to the name this actor's start was told, if it was.
     fn copy_of(&self, message: &Pending, me: &str, now_ms: u64) -> Result<Option<(String, Vec<u8>)>, MachineError> {
         let from = self.own_name.as_deref().unwrap_or(me);
-        let Some(body) = message.copy_from(from, now_ms)? else {
+        let Some((to, body)) = message.copy_from(from, now_ms)? else {
             return Ok(None);
         };
-        let to = match &message.follow_on {
-            Planned::Message {
-                to: Value::Id { record, id },
-                ..
-            } => name_to_send_to(from, me, self.table.app(), record, id),
-            Planned::Grant { .. } => String::from(CONTROL_ACTOR),
-            _ => return Ok(None),
+        let Value::Id { record, id } = to else {
+            return Ok(None);
         };
-        Ok(Some((to, body)))
+        Ok(Some((name_to_send_to(from, me, self.table.app(), record, id), body)))
     }
 
     /// One run of the wake-up with work pending, as this file's head says. What comes back for what is left is one wake
@@ -496,7 +429,7 @@ impl MoveMachine {
         ended: MessageEnded,
         txn: &mut impl Txn,
     ) -> Result<(), MachineError> {
-        let Some(paths) = message.paths() else {
+        let Planned::Message { paths, .. } = &message.follow_on else {
             return Err(MachineError(String::from("only a message ends as a message")));
         };
         let path = match &ended {
@@ -540,7 +473,8 @@ impl MoveMachine {
         let copy = Copy::from_bytes(bytes)?;
         let log = LogSoFar::read(self.table.app(), txn)?;
         let now = log.commit_time(txn.now());
-        if copy.too_late_at(&now)? || self.serving.control_position < copy.control_position {
+        let too_late = ms_of(&now)? >= ms_of(&copy.at)?.saturating_add(MESSAGE_RESEND_BOUND.value().0);
+        if too_late || self.serving.control_position < copy.control_position {
             return Ok(Vec::new());
         }
         let ended = match log.answering(&copy.key, &now)? {
@@ -571,7 +505,13 @@ impl MoveMachine {
                 }
             },
         };
-        copy.answer(ended, txn)?;
+        let outcome = MessageOutcome {
+            sent_at: copy.sent_at,
+            step: copy.step,
+            ended,
+        };
+        let answer = Answer { key: copy.key, outcome };
+        txn.send(&copy.from, copy.sent_at, answer.to_bytes()?);
         Ok(Vec::new())
     }
 
