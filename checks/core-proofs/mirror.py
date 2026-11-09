@@ -12,6 +12,7 @@ they read the two again, and every definition of the Lean a rule's code answers 
 A line of mirror.txt is one of:
 
     <hash> <lean file>:<def>[,<def>...] <= <rust names, comma-separated>
+    <hash> @<a whole file> <= <rust names, comma-separated>
     none <lean file>:<def> <why no code answers to it>
 
 A Rust name is one of `lean.rs`, or of `terms.rs` when it starts `t:`. Every item of `lean.rs` must be on a line, so
@@ -125,8 +126,11 @@ def main():
 
     written = []
     for pin, where, rust, number in pairs:
-        file, names = where.split(":")
-        text = [one_lean(file, name, number) for name in names.split(",") if name != "-"]
+        if where.startswith("@"):
+            text = [(ROOT / where[1:]).read_text()]
+        else:
+            file, names = where.split(":")
+            text = [one_lean(file, name, number) for name in names.split(",")]
         for name in rust.split(","):
             items = terms if name.startswith("t:") else mirror
             plain = name.removeprefix("t:")

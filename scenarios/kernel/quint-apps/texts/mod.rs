@@ -1,0 +1,61 @@
+//! The sample apps' texts, each const byte for byte its `.qnt` file, as `checks/49-quint-sample-texts` holds: a
+//! scenario takes nothing from the OS at run time, so the text is compiled in, and Quint's own tools read the file.
+use super::running::Sample;
+
+mod counter;
+mod fuses;
+mod parcels;
+mod registry;
+mod shelves;
+mod shop;
+mod shop_charge;
+mod shop_score;
+
+/// A carrier's parcels: records, a child type, guards, a timer that arms itself again, intents, a rule on one record
+/// and a rule across moves.
+pub const PARCELS: Sample = Sample {
+    path: "parcels.qnt",
+    text: parcels::TEXT,
+    modules: &[],
+    leaves_its_marked_part: false,
+};
+
+/// The counter `checks/44-admission-no-modes` runs through admission.
+pub const COUNTER: Sample = Sample {
+    path: "counter.qnt",
+    text: counter::TEXT,
+    modules: &[],
+    leaves_its_marked_part: true,
+};
+
+/// The app `checks/49-kernel-generic` keeps in the shape a corpus app takes.
+pub const REGISTRY: Sample = Sample {
+    path: "registry.qnt",
+    text: registry::TEXT,
+    modules: &[],
+    leaves_its_marked_part: true,
+};
+
+/// The app that uses every form the Temper library lists, with the two modules it names.
+pub const SHOP: Sample = Sample {
+    path: "shop.qnt",
+    text: shop::TEXT,
+    modules: &[("score.rs", shop_score::TEXT), ("charge.rs", shop_charge::TEXT)],
+    leaves_its_marked_part: false,
+};
+
+/// Fuses whose first timer's every delivery fails when the second is too far off for a host to set.
+pub const FUSES: Sample = Sample {
+    path: "fuses.qnt",
+    text: fuses::TEXT,
+    modules: &[],
+    leaves_its_marked_part: false,
+};
+
+/// Shelves whose guard and rule across moves compare a row whole.
+pub const SHELVES: Sample = Sample {
+    path: "shelves.qnt",
+    text: shelves::TEXT,
+    modules: &[],
+    leaves_its_marked_part: false,
+};

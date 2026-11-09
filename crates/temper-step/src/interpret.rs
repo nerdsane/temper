@@ -400,6 +400,29 @@ spec fn arms_after<S: ValueSide>(
     }
 }
 
+/// The record type of this table, if this is a table.
+spec fn table_named(one: Expr) -> Option<Name> {
+    if one is Table {
+        Some(one->Table_0)
+    } else if one is NextTable {
+        Some(one->NextTable_0)
+    } else {
+        None
+    }
+}
+
+/// The record type of the table this operation looks an id up in, if it looks one up in a table: `child_id` starts from
+/// its parent's id, and a table is keyed by its own type's.
+spec fn table_looked_up(op: BinaryOp, one: Expr) -> Option<Name> {
+    if op is Get {
+        table_named(one)
+    } else if op is Contains && one is Unary && one->Unary_0 is Keys {
+        table_named(*one->Unary_1)
+    } else {
+        None
+    }
+}
+
 /// What an expression means on this move, reading what this frame reads, with this many levels left: what the
 /// one step gives for it, over whatever it runs over (S-VERIFY-05). Past those levels it means nothing, and
 /// the step stops. `and`, `or`, `implies`, `if` and a match are the side's choice of what their branches mean, so
@@ -469,7 +492,14 @@ pub closed spec fn means<S: ValueSide>(
                             means::<S>(answers, *two, frame, below)
                         };
                         match second {
-                            Some(second) => binary_means::<S>(answers, op, first, second),
+                            // A table is keyed by ids of its own type, whatever made this one.
+                            Some(second) => match table_looked_up(op, *one) {
+                                Some(record) => match answers(Asked::IdOf(record, second)) {
+                                    Some(second) => binary_means::<S>(answers, op, first, second),
+                                    None => None,
+                                },
+                                None => binary_means::<S>(answers, op, first, second),
+                            },
                             None => None,
                         }
                     },
@@ -621,6 +651,95 @@ impl<'a, T> Frame<'a, T> {
     }
 }
 
+/// The record type of this table, if this is a table.
+fn record_of_table(table: &Expr) -> Option<&Name> /*@ named found @*/
+/*@
+    ensures
+        found matches Some(record) ==> table_named(*table) == Some(*record),
+        found is None ==> table_named(*table) is None,
+@*/
+{
+    match table {
+        Expr::Table(record) | Expr::NextTable(record) => Some(record),
+        Expr::This
+        | Expr::Literal(_)
+        | Expr::Bound(_)
+        | Expr::Input(_)
+        | Expr::Context(_)
+        | Expr::CausedBy(_)
+        | Expr::CallerIs(_)
+        | Expr::AgentKindIs(_)
+        | Expr::Field { .. }
+        | Expr::Stamp { .. }
+        | Expr::Unary(..)
+        | Expr::Binary(..)
+        | Expr::Many(..)
+        | Expr::If { .. }
+        | Expr::MakeRecord(_)
+        | Expr::With { .. }
+        | Expr::MakeMap(_)
+        | Expr::Put { .. }
+        | Expr::Variant { .. }
+        | Expr::Match { .. }
+        | Expr::Bind { .. }
+        | Expr::Fold { .. }
+        | Expr::Format { .. }
+        | Expr::CronNext { .. }
+        | Expr::Digest(_)
+        | Expr::Calendar { .. } => None,
+    }
+}
+
+/// The record type of the table these are the keys of, if they are.
+fn record_of_keys(keys: &Expr) -> Option<&Name> /*@ named found @*/
+/*@
+    ensures
+        found matches Some(record) ==> table_looked_up(BinaryOp::Contains, *keys) == Some(*record),
+        found is None ==> table_looked_up(BinaryOp::Contains, *keys) is None,
+@*/
+{
+    match keys {
+        Expr::Unary(UnaryOp::Keys, table) => record_of_table(table),
+        Expr::Unary(
+            UnaryOp::Not
+            | UnaryOp::Negate
+            | UnaryOp::Size
+            | UnaryOp::Length
+            | UnaryOp::Head
+            | UnaryOp::Tail
+            | UnaryOp::PersonOf,
+            _,
+        )
+        | Expr::This
+        | Expr::Literal(_)
+        | Expr::Bound(_)
+        | Expr::Input(_)
+        | Expr::Context(_)
+        | Expr::CausedBy(_)
+        | Expr::CallerIs(_)
+        | Expr::AgentKindIs(_)
+        | Expr::Field { .. }
+        | Expr::Stamp { .. }
+        | Expr::Binary(..)
+        | Expr::Many(..)
+        | Expr::If { .. }
+        | Expr::MakeRecord(_)
+        | Expr::With { .. }
+        | Expr::MakeMap(_)
+        | Expr::Put { .. }
+        | Expr::Variant { .. }
+        | Expr::Match { .. }
+        | Expr::Bind { .. }
+        | Expr::Fold { .. }
+        | Expr::Format { .. }
+        | Expr::CronNext { .. }
+        | Expr::Digest(_)
+        | Expr::Calendar { .. }
+        | Expr::Table(_)
+        | Expr::NextTable(_) => None,
+    }
+}
+
 fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, depth: DepthLeft) -> Step<S::Term> /*@ named made @*/
 /*@
     requires
@@ -744,6 +863,24 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             )?;
             binary(side, BinaryOp::Implies, &first, &second)
         }
+        Expr::Binary(BinaryOp::Get, one, two) => {
+            let first = eval(side, one, frame, below.child())?;
+            let second = eval(side, two, frame, below.child())?;
+            let second = match record_of_table(one) {
+                Some(record) => side.id_of(record, &second)?,
+                None => second,
+            };
+            binary(side, BinaryOp::Get, &first, &second)
+        }
+        Expr::Binary(BinaryOp::Contains, one, two) => {
+            let first = eval(side, one, frame, below.child())?;
+            let second = eval(side, two, frame, below.child())?;
+            let second = match record_of_keys(one) {
+                Some(record) => side.id_of(record, &second)?,
+                None => second,
+            };
+            binary(side, BinaryOp::Contains, &first, &second)
+        }
         Expr::Binary(
             op @ (BinaryOp::Iff
             | BinaryOp::Equal
@@ -759,15 +896,13 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             | BinaryOp::GreaterOrEqual
             | BinaryOp::TimePlus
             | BinaryOp::TimeBetween
-            | BinaryOp::Contains
             | BinaryOp::Union
             | BinaryOp::Intersection
             | BinaryOp::Difference
             | BinaryOp::IsSubset
             | BinaryOp::Append
             | BinaryOp::Concat
-            | BinaryOp::At
-            | BinaryOp::Get),
+            | BinaryOp::At),
             one,
             two,
         ) => {
@@ -1932,6 +2067,19 @@ pub fn connective_parts(expr: &Expr) -> Option<Vec<(&Expr, bool)>> {
 }
 
 // ---- what the explorer reads of an app ----
+
+/// Does this read the commit's time anywhere?
+#[must_use]
+pub fn reads_commit_time(expr: &Expr) -> bool {
+    let mut pending = alloc::vec![expr];
+    while let Some(current) = pending.pop() {
+        if matches!(current, Expr::Context(Context::Now)) {
+            return true;
+        }
+        pending.extend(current.parts());
+    }
+    false
+}
 
 /// Each literal this expression compares something with, for what a search tries as an input (S-VERIFY-04).
 pub fn compared_literals(expr: &Expr) -> Vec<&Value> {
