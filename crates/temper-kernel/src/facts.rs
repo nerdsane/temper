@@ -70,10 +70,10 @@ pub(crate) struct CallerKey(OpaqueId);
 impl CallerKey {
     pub(crate) fn parse(text: &str) -> Option<Self> {
         let bytes = u64::try_from(text.len()).ok()?;
-        if bytes > IDEMPOTENCY_KEY.value().0 || text.is_empty() {
+        if bytes > IDEMPOTENCY_KEY.value().0 || text.trim().is_empty() {
             return None;
         }
-        Some(Self(OpaqueId::new(String::from(text))))
+        OpaqueId::parse(text).ok().map(Self)
     }
 
     pub(crate) fn text(&self) -> String {
