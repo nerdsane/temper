@@ -64,7 +64,8 @@ Bugs fixed that this tree lacked: S3's 409 and a due timer starved by a queue th
 
 Each is in the merges' commits or the ones right after them, and none changes what a test asserts:
 
-- `crates/temperd`, `crates/testing` and the runtime's new tests give an actor a `Given` of `()`, and `Ctx::handler` and `Ctx::hook` an epoch, which this tree's `Actor` and `Ctx` take.
+- `crates/temperd`, `crates/testing` and the runtime's new tests give an actor a `Given` of `()`, pass it to each handler, `on_timer` and `on_give_up`, and give `Ctx::handler` and `Ctx::hook` an epoch and a node's board, which this tree's `Actor` and `Ctx` take. Where `Dispatch` makes a stand-in `Ctx` to swap in for a moment, its board is a fresh one, since nothing reads it before the real one is put back.
+- `Ctx` holds upstream's run time and shared value beside this tree's board, so `Ctx::handler` and `Ctx::hook` take all three.
 - `crates/messaging/src/core/tests.rs`: upstream's wake tests sent one frame twice and named an entry of no actor. Here a frame runs once and a wake's entry must name its actor, so each frame gets its own sequence and each entry names its actor, by `actor_segment`.
 - `NEVER_TAKEN`, an exact list in each storm: four probes are now taken, so they leave their lists. `crates/testing/tests/storm.rs`: "timers: a rollback deleted the entry it took". `crates/testing/tests/release_storm.rs`: "timers: a wake came before the node had a lease". `crates/dst/tests/wakes_storm.rs`: "messaging: pick chose this node" and "timers: a scanner lost its record".
 - `crates/runtime/tests/messaging.rs`: `a_wake_crosses_the_network_to_the_node_the_record_names` waits on `fired(9)`, what the test actor's one `on_timer` here counts. The merge left the actor with two `on_timer`s, and this tree's counts a fire apart from a handler's start.
