@@ -147,7 +147,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** 801f9157, the first gate on main.
 - **Wrong:** a frame that arrives twice runs a relay twice, and each run sends its own copy. The audit kept only the last run to send each message, so it failed a released send because the second run's reply was still waiting. The runtime did nothing wrong.
 - **Where:** the simulator, in the harness's audit.
-- **Fixed:** a0cf4622.
+- **Fixed:** a0cf4622. Since d58fcf1e a frame no longer runs a relay twice, so nothing tried reaches this now: with the old audit put back, 100 seeds each of `rare_steps_are_judged`, `a_log_replays_as_the_run_did` and `answers_hold_under_heavy_load` all pass.
 
 ## 13. A script's lost node could be gone for good
 
