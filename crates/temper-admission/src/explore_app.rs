@@ -434,12 +434,11 @@ impl<V> Default for ByBytes<V> {
 
 fn hash_of(bytes: &[u8]) -> usize {
     let mut hash: u64 = u64::try_from(bytes.len()).unwrap_or(0);
-    let mut chunks = bytes.chunks_exact(8);
-    for chunk in &mut chunks {
-        let word = chunk.try_into().map_or(0, u64::from_le_bytes);
-        hash = (hash.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    let (words, rest) = bytes.as_chunks::<8>();
+    for word in words {
+        hash = (hash.rotate_left(5) ^ u64::from_le_bytes(*word)).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
-    for byte in chunks.remainder() {
+    for byte in rest {
         hash = (hash.rotate_left(5) ^ u64::from(*byte)).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
     usize::try_from(hash ^ (hash >> 29)).unwrap_or(0)
@@ -447,11 +446,7 @@ fn hash_of(bytes: &[u8]) -> usize {
 
 impl<V> ByBytes<V> {
     fn get(&self, key: &[u8]) -> Option<&V> {
-        let count = self.buckets.len();
-        if count == 0 {
-            return None;
-        }
-        let bucket = self.buckets.get(hash_of(key) % count)?;
+        let bucket = self.buckets.get(hash_of(key).checked_rem(self.buckets.len())?)?;
         bucket
             .iter()
             .find(|(held, _)| held.as_ref() == key)
@@ -469,14 +464,14 @@ impl<V> ByBytes<V> {
             let mut buckets: Vec<Vec<(Box<[u8]>, V)>> = Vec::new();
             buckets.resize_with(wider, Vec::new);
             for (held, value) in core::mem::take(&mut self.buckets).into_iter().flatten() {
-                if let Some(bucket) = buckets.get_mut(hash_of(&held) % wider) {
+                if let Some(bucket) = hash_of(&held).checked_rem(wider).and_then(|at| buckets.get_mut(at)) {
                     bucket.push((held, value));
                 }
             }
             self.buckets = buckets;
         }
-        let count = self.buckets.len().max(1);
-        if let Some(bucket) = self.buckets.get_mut(hash_of(key) % count) {
+        let at = hash_of(key).checked_rem(self.buckets.len());
+        if let Some(bucket) = at.and_then(|at| self.buckets.get_mut(at)) {
             bucket.push((key.into(), value));
             self.held = self.held.saturating_add(1);
         }
@@ -1459,11 +1454,10 @@ impl AppOnTheStep {
     /// What a move leaves of records. Most moves come to rows a search has seen on records it has seen, so this is
     /// worked out once for each.
     fn records_after(&self, records: &Part<Records>, moved: &Arc<Applied>) -> Part<Records> {
-        let numbers = [records.number(&self.met), moved.number];
         let mut key = [0_u8; 16];
-        for (place, number) in key.chunks_exact_mut(8).zip(numbers) {
-            place.copy_from_slice(&number.to_le_bytes());
-        }
+        let (first, second) = key.split_at_mut(8);
+        first.copy_from_slice(&records.number(&self.met).to_le_bytes());
+        second.copy_from_slice(&moved.number.to_le_bytes());
         let shard = hash_of(&key) % RUN_SHARDS;
         let shard = self.after_records.get(shard);
         if let Some(kept) = shard.and_then(|shard| shard.lock().ok())
