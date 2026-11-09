@@ -278,9 +278,11 @@ Verus can say there are no others.
 ## What's not done
 
 - **Verus's mirror of Lean is compared by reading.** `lean.rs` says what Lean says only as far as a reader who holds
-  the two side by side can tell, and nothing mechanical ties them yet. The cases in `both/` run the Rust, which Verus
-  holds to `lean.rs`, against Lean's own checker on 342 edges, which is what catches a mirror that says something else
-  where a case reaches it.
+  the two side by side can tell. Nothing proves they agree, and two things hold them together. `checks/core-proofs/mirror.py`
+  pins each pair's text in `mirror.txt`, so neither side moves without someone saying they read the two again, and it
+  fails on a definition of the Lean a rule's code answers to with no pair and no reason. That forces the reading and
+  doesn't do it. And the cases in `both/` run the Rust, which Verus holds to `lean.rs`, against Lean's own checker on
+  342 edges, which is what catches a mirror that says something else where a case reaches it.
 - **The gate runs these only where it has Lean.** `checks/49-lean-checker` runs `check.sh`, and a machine with
   no Lean can't pass it. So `checks/43-small-checker` also holds the Rust checker to every case here, with no
   Lean, though only `check.sh` holds the two to each other.

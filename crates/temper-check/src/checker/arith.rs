@@ -1022,7 +1022,7 @@ proof fn lemma_says_one(terms: Terms, poly: Map<Vec<TermId>, i128>, q: Poly, q2:
 @*/
 
 /// These atoms and those, in order, each list being in order already.
-fn merged_atoms(left: &[TermId], right: &[TermId] /*@ Ghost(terms): Ghost<Terms>, @*/) -> Vec<TermId> /*@ named out @*/
+fn merged_atoms(left: &[TermId], /*@ Ghost(terms): Ghost<Terms>, @*/ right: &[TermId]) -> Vec<TermId> /*@ named out @*/
 /*@
     requires
         terms.all_held(left@),
@@ -1396,7 +1396,7 @@ fn multiply(
                 assert(er[r] == (terms.tms(right_atoms@), *right_coefficient as int));
             }
             @*/
-            let atoms = merged_atoms(left_atoms.as_slice(), right_atoms.as_slice() /*@ Ghost(terms), @*/);
+            let atoms = merged_atoms(left_atoms.as_slice(), /*@ Ghost(terms), @*/ right_atoms.as_slice());
             let Some(coefficient) = left_coefficient.checked_mul(*right_coefficient) else {
                 return Err(Why::NumberTooLarge);
             };
@@ -1492,11 +1492,11 @@ fn normal_form(terms: &Terms, term: TermId, limit: Limit<Count>, depth: DepthLef
         | Node::Quantified { .. }
         | Node::Purified { .. }
         | Node::Witness { .. } => {
-            return atom_of(polynomial, term, limit /*@ Ghost(*terms), @*/);
+            return atom_of(polynomial, term, /*@ Ghost(*terms), @*/ limit);
         }
     };
     if !matches!(op, Op::Add | Op::Sub | Op::Mul | Op::Neg) {
-        return atom_of(polynomial, term, limit /*@ Ghost(*terms), @*/);
+        return atom_of(polynomial, term, /*@ Ghost(*terms), @*/ limit);
     }
     let below = depth.deeper()?;
     /*@ let ghost ts = terms.tms(args@); @*/
@@ -1735,7 +1735,7 @@ fn normal_form(terms: &Terms, term: TermId, limit: Limit<Count>, depth: DepthLef
 fn atom_of(
     mut polynomial: Polynomial,
     term: TermId,
-    limit: Limit<Count>, /*@ Ghost(terms): Ghost<Terms>, @*/
+    /*@ Ghost(terms): Ghost<Terms>, @*/ limit: Limit<Count>,
 ) -> Result<Polynomial, Why> /*@ named out @*/
 /*@
     requires

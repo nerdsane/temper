@@ -51,6 +51,11 @@ if ! diff "$pins" "$said" >&2; then
     exit 1
 fi
 
+# ---- what Verus reads of Lean ----
+# A proof here is of what `lean.rs` says, and that it says what Lean says is someone reading the two. This holds each
+# pair to the text last read together, so neither moves unread, and it fails on a Lean definition with no pair.
+python3 -I checks/core-proofs/mirror.py check || exit 1
+
 # ---- the proofs ----
 mkdir -p "$scratch/crates" "$scratch/built" || exit 2
 for crate in "${core[@]}"; do
