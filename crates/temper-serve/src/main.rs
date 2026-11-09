@@ -13,6 +13,7 @@
 
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use temper_api::http::{Framing, frame, framed};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, Turn};
@@ -250,7 +251,7 @@ struct Shell {
     api: Api,
     node: Node<Hosted<PlatformMachine>>,
     apps: Vec<NamedApp>,
-    vault: Option<Vault<RootKey>>,
+    vault: Option<Arc<Vault<RootKey>>>,
     /// What makes each request's nonce its own: a digest of the root key's file, this boot, and how many came before it.
     seed: KeyBytes,
     boot: u64,
@@ -323,9 +324,10 @@ impl Shell {
         else {
             return false;
         };
-        changes
-            .iter()
-            .all(|change| run_here(Box::pin(vault.carry_out(change, value))).is_ok())
+        changes.into_iter().all(|change| {
+            let (vault, value) = (Arc::clone(vault), value.to_vec());
+            run_here(Box::pin(async move { vault.carry_out(&change, &value).await })).is_ok()
+        })
     }
 
     /// What admission, a program of its own, wrote of this bundle in this app's store: the verdict that lets it load if
@@ -349,7 +351,12 @@ fn may_seal(asked: &[u8]) -> bool {
 /// The vault this node keeps on the operator's store, if it was told of one: under the root key, in the bucket's name.
 /// Its randomness is a digest of the root key's file, this node, this boot and how many came before it, since a program
 /// of ours reads no other source, and only who holds the root can work it out.
-fn vault_of(settings: &Settings, seed: KeyBytes, node: u64, boot: u64) -> Result<Option<Vault<RootKey>>, WillNotServe> {
+fn vault_of(
+    settings: &Settings,
+    seed: KeyBytes,
+    node: u64,
+    boot: u64,
+) -> Result<Option<Arc<Vault<RootKey>>>, WillNotServe> {
     let Some(store) = &settings.vault_store else {
         return Ok(None);
     };
@@ -374,7 +381,7 @@ fn vault_of(settings: &Settings, seed: KeyBytes, node: u64, boot: u64) -> Result
     });
     let vault = Vault::new(Client::on_this_host(), store, table, draw)
         .map_err(|_| WillNotServe::Malformed("--vault-store is no URL the one parse takes"))?;
-    Ok(Some(vault))
+    Ok(Some(Arc::new(vault)))
 }
 
 /// Whether this ask is of a move's: none of what else an actor is asked, by the forms those are in.
