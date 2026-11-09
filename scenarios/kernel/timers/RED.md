@@ -18,7 +18,7 @@ scenario=log_with_a_live_arming_has_its_timer seed=0 commit=48885c9263a8b6675e7b
 scenario=timer_out_of_retries_ends_in_a_journaled_give_up seed=0 commit=48885c9263a8b6675e7b21ad09e85fbad9b4fd4b assertion=transition 58366: 1 deliveries of doomed's timer failed, and in 14978043 ms no view of its log held a give-up
 scenario=actor_that_cannot_run_delays_only_its_own_timers seed=0 commit=48885c9263a8b6675e7b21ad09e85fbad9b4fd4b assertion=transition 1499: h1 was due at 30000 ms beside an actor the machine can't run, and at 330000 ms had not fired
 
-`armings_end_under_every_fault` is left out of this tree until it can pass. It holds every log to the longest view any node has held of it, and a tail no one was answered for can be lost with its node, so a longer view of a lost branch outlives the real log and its arming reads as live for good. On seeds 0, 4, 176, 177, 188, 194 and 197 of the first 200 the real log leaves no arming live, each having fired long before anything asked. Its text is at 48885c9.
+`armings_end_under_every_fault` was left out of the tree for a time, since it held every log to the longest view any node had held of it, and a tail no one was answered for can be lost with its node, so a longer view of a lost branch outlived the real log and its arming read as live for good. Its text was at 48885c9, and it is back below, on the real log.
 
 The six that stay, and the one that holds the machine to what a delivery may fire, run again at the commit below, once main had changed the scenarios crate's list again. There the machine's fire checks nothing of its arming, a timer out of retries has its row deleted with nothing recorded, and a wake for an actor another node owns reaches nobody. Each failed on its own assertion.
 
