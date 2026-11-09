@@ -54,9 +54,10 @@ fn the_callers() -> Vec<(Principal, Ends, Ends)> {
         (agent(None), Ends::Guarded, Ends::Guarded),
         (bare_agent(), Ends::Guarded, Ends::Guarded),
         (person(), Ends::Guarded, Ends::Applied),
-        (an_app(), Ends::Guarded, Ends::Guarded),
-        (the_platform(), Ends::Guarded, Ends::Guarded),
-        (no_one(), Ends::Guarded, Ends::Guarded),
+        // No statement lets these make either move, so they hear the policy and nothing of a guard (Sesh, decision 99).
+        (an_app(), Ends::PolicyRefused, Ends::PolicyRefused),
+        (the_platform(), Ends::PolicyRefused, Ends::PolicyRefused),
+        (no_one(), Ends::PolicyRefused, Ends::PolicyRefused),
     ]
 }
 
