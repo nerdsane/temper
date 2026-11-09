@@ -156,6 +156,7 @@ fn main() -> ExitCode {
         Some("core-build") => structure::core_build_cmd(),
         Some("crate-graph") => structure::crate_graph_cmd(),
         Some("no-escapes") => structure::no_escapes_cmd(),
+        Some("one-unsafe-call") => structure::one_unsafe_call_cmd(),
         Some("determinism") => determinism::determinism_cmd(),
         Some("ledger-check") => ledger::check_cmd(),
         Some("ids") => ledger::ids_cmd(rest),
