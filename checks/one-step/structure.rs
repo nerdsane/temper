@@ -665,8 +665,11 @@ fn who_calls_the_skin(ws: &Workspace) -> Result<Vec<String>> {
 /// What can hold a wait, or wait, as it sits in `core`.
 const WAITING_THINGS: [&str; 5] = ["::future::", "::task::", "::pin::", "::sync::atomic::", "::hint::spin_loop"];
 /// The transaction as SPEC's section 0 lists it: `now`, `epoch`, get, put, delete, list, send, set timer and
-/// cancel timer.
-const TXN_ITEMS: [&str; 9] = ["now", "epoch", "get", "put", "delete", "list", "send", "set_timer", "cancel_timer"];
+/// cancel timer. And what its own store's last failure came to, by the runtime's type, the one thing more: Sesh, decision
+/// 115, "the questions one, two, four, yes", to "let a move ask why its storage failed", whose type goes with it by
+/// decision 117.
+const TXN_ITEMS: [&str; 10] =
+    ["now", "epoch", "get", "put", "delete", "list", "send", "set_timer", "cancel_timer", "store_said"];
 
 fn no_waits(built: &Path) -> Result<Vec<String>> {
     let ws = workspace()?;
