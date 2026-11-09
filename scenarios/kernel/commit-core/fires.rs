@@ -61,14 +61,14 @@ fn lapse_line() -> Expr {
     Expr::Binary(
         BinaryOp::ChildId,
         Box::new(Expr::This),
-        Box::new(Expr::Literal(Value::Text("lapse".to_owned()))),
+        Box::new(Expr::Literal(Value::Text("lapse".into()))),
     )
 }
 
 fn arm(timer: &str) -> FollowOn {
     FollowOn::ArmTimer {
         timer: name(timer),
-        input: BTreeMap::new(),
+        input: Default::default(),
     }
 }
 
@@ -110,13 +110,13 @@ fn actions_that_fire() -> Vec<Action> {
     let tell = FollowOn::Message {
         action: name("Told"),
         to: Expr::Literal(shipment()),
-        input: BTreeMap::new(),
+        input: Default::default(),
         paths: OutcomePaths::default(),
     };
     let settle = FollowOn::Intent {
         action: name("Settled"),
         on: Target::This,
-        input: BTreeMap::new(),
+        input: Default::default(),
     };
     let seen = Expr::Field {
         of: Box::new(Expr::This),
@@ -236,7 +236,7 @@ pub fn left_by_the_fire(action: &Name, at: &Time) -> Vec<Planned<Value>> {
         Planned::ArmTimer {
             timer: name("reminder"),
             at: Value::Time(orders::time_of(orders::millis(at) + REMINDS_IN_MS)),
-            input: BTreeMap::new(),
+            input: Default::default(),
         },
         Planned::CancelTimer {
             timer: name("deadline"),
@@ -244,13 +244,13 @@ pub fn left_by_the_fire(action: &Name, at: &Time) -> Vec<Planned<Value>> {
         Planned::Message {
             action: name("Told"),
             to: shipment(),
-            input: BTreeMap::new(),
+            input: Default::default(),
             paths: OutcomePaths::default(),
         },
         Planned::Intent {
             action: name("Settled"),
             on: None,
-            input: BTreeMap::new(),
+            input: Default::default(),
         },
     ]
 }

@@ -92,7 +92,7 @@ impl LogRule for NoRuleBroken {
         let key = format!("work-{}", self.next_key);
         let account = ACCOUNTS[rng.choose(ACCOUNTS.len())];
         let amount = ("amount", int(AMOUNTS[rng.choose(AMOUNTS.len())]));
-        let part = ("part", Value::Text(PARTS[rng.choose(PARTS.len())].to_owned()));
+        let part = ("part", Value::Text(PARTS[rng.choose(PARTS.len())].into()));
         let request = match rng.choose(6) {
             0 => move_of("Open", account, &key, vec![]),
             1 | 2 => move_of("Deposit", account, &key, vec![amount]),
@@ -132,7 +132,7 @@ fn amount(value: i128) -> Vec<(&'static str, Value)> {
 }
 
 fn post(value: i128, part: &str) -> Vec<(&'static str, Value)> {
-    vec![("amount", int(value)), ("part", Value::Text(part.to_owned()))]
+    vec![("amount", int(value)), ("part", Value::Text(part.into()))]
 }
 
 fn script(run: &mut Run) -> Result<(), Failure> {

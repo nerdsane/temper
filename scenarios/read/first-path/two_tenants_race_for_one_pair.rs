@@ -37,7 +37,7 @@ fn binding_of<'a>(commits: &'a [CommitRecord], issuer: &Issuer, audience: &str) 
 fn says(fields: &std::collections::BTreeMap<temper_ir::values::Name, Value>, word: &str, text: &str) -> bool {
     fields
         .iter()
-        .any(|(name, value)| name.as_str() == word && *value == Value::Text(text.to_owned()))
+        .any(|(name, value)| name.as_str() == word && *value == Value::Text(text.into()))
 }
 
 /// That the cluster's log holds a claim of this pair for this tenant at the position this binding's commit names.

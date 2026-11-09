@@ -2,15 +2,17 @@ check: same_key_another_write_is_a_typed_conflict
 why: S-COMMIT-03: a repeat is compared without its action (L2-059), so a committed key reused for a different action gets the first receipt and not a typed conflict.
 
 diff --git a/crates/temper-kernel/src/dedup.rs b/crates/temper-kernel/src/dedup.rs
-index 3d993512..6d8b5628 100644
+index 5f086eb2..149a33cc 100644
 --- a/crates/temper-kernel/src/dedup.rs
 +++ b/crates/temper-kernel/src/dedup.rs
-@@ -104,7 +104,6 @@ pub(crate) fn params_digest(record: &OpaqueId, input: &[(String, Value)]) -> Res
+@@ -109,9 +109,8 @@ fn feed(bytes: &[u8], fed: &mut Vec<u8>) {
+ }
  
  /// What a repeat is compared by: the action, the digest of the params and the principal.
 -pub(crate) fn fingerprint(action: &Name, params: &[u8], principal: &Principal) -> Result<Vec<u8>, MachineError> {
 +pub(crate) fn fingerprint(_action: &Name, params: &[u8], principal: &Principal) -> Result<Vec<u8>, MachineError> {
      let mut fed = Vec::new();
--    put_text(action.as_str(), &mut fed);
-     put_bytes(params, &mut fed);
-     write_value(&Value::Principal(principal.clone()), &mut fed)?;
+-    write(action, &mut fed)?;
+     put_bytes(params, &mut fed)?;
+     write(principal, &mut fed)?;
+     Ok(sha256(&fed).0.to_vec())

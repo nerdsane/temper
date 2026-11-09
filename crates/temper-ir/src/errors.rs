@@ -5,6 +5,9 @@
 //! showing one can't be read as code. `checks/45-app-input` refuses what would panic instead.
 
 use crate::limits::{Reason, Unit};
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 /*~ verus! { ~*/
 
@@ -29,6 +32,7 @@ pub enum InputError {
 }
 
 /*~ } ~*/
+//@ } // verus!
 
 impl From<LimitReached> for InputError {
     fn from(reached: LimitReached) -> Self {

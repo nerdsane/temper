@@ -7,7 +7,7 @@ diff --git a/crates/temper-check/Cargo.toml b/crates/temper-check/Cargo.toml
 +++ b/crates/temper-check/Cargo.toml
 @@ -14,2 +14,2 @@
 -temper-quint = { path = "../temper-quint" }
-+temper-quint = { path = "../temper-quint", package = "temper-wasm" }
++temper-quint = { path = "../temper-quint", package = "temper-serve" }
  temper-step = { path = "../temper-step" }
 diff --git a/crates/temper-quint/Cargo.toml b/crates/temper-quint/Cargo.toml
 index d7bdc05..00a1359 100644
@@ -16,5 +16,5 @@ index d7bdc05..00a1359 100644
 @@ -1,3 +1,3 @@
  [package]
 -name = "temper-quint"
-+name = "temper-wasm"
++name = "temper-serve"
  version = "0.1.0"

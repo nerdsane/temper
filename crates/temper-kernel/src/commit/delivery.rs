@@ -24,7 +24,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use temper_ir::encoding::Canonical;
+use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::limits::{EFFECT_WAKE_AFTER, MESSAGE_COPY_WAIT, MESSAGE_RESEND_BOUND, message_ends_unknown_after};
@@ -157,13 +157,13 @@ struct Copy {
 impl Copy {
     fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'd'];
-        put_text(&self.from, &mut out);
-        self.sent_at.encode(&mut out);
-        self.step.encode(&mut out);
-        self.key.put(&mut out);
+        put_text(&self.from, &mut out)?;
+        write_u64(self.sent_at, &mut out);
+        write_u64(self.step, &mut out);
+        self.key.put(&mut out)?;
         write_value(&Value::Time(self.at.clone()), &mut out)?;
-        self.control_position.encode(&mut out);
-        put_bytes(&self.request.to_bytes()?, &mut out);
+        write_u64(self.control_position, &mut out);
+        put_bytes(&self.request.to_bytes()?, &mut out)?;
         Ok(out)
     }
 
@@ -207,11 +207,11 @@ struct Answer {
 }
 
 impl Answer {
-    fn to_bytes(&self) -> Vec<u8> {
+    fn to_bytes(&self) -> Result<Vec<u8>, InputError> {
         let mut out = alloc::vec![b'o'];
-        self.key.put(&mut out);
-        self.outcome.put(&mut out);
-        out
+        self.key.put(&mut out)?;
+        self.outcome.put(&mut out)?;
+        Ok(out)
     }
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
@@ -442,7 +442,7 @@ impl MoveMachine {
             step: message.step,
             ended,
         };
-        let key = outcome_key(&message.key);
+        let key = outcome_key(&message.key)?;
         let position = log.next_position;
         if let Some(path) = path {
             let no_input = BTreeMap::new();
@@ -511,7 +511,7 @@ impl MoveMachine {
             ended,
         };
         let answer = Answer { key: copy.key, outcome };
-        txn.send(&copy.from, copy.sent_at, answer.to_bytes());
+        txn.send(&copy.from, copy.sent_at, answer.to_bytes()?);
         Ok(Vec::new())
     }
 
