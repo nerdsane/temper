@@ -17,8 +17,8 @@ use temper_ir::errors::LimitReached;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Sources, Target};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
-    Destination, Door, DoorMark, Endpoint, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Reach, Route,
-    SHIPPED_VERIFIERS,
+    Destination, Door, DoorMark, Endpoint, KeyHandle, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Reach,
+    Route,
 };
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::message::AppMessage;
@@ -148,8 +148,6 @@ pub enum Problem {
     HostNotFixed,
     /// A destination's path prefix is not a plain absolute path.
     PathPrefixNotFixed,
-    /// A route names a verifier the kernel does not ship.
-    VerifierNotShipped(Name),
     /// A route's path is not a plain absolute path.
     RoutePathNotPlain,
     /// Two routes share one path, so what reaches it could run under either's verifier and action. This names
@@ -1415,7 +1413,7 @@ fn check_doors(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
     for door in &app.doors {
         match door {
             Door::Route(route) => check_route(app, route)?,
-            Door::KeyHandle(_) => {}
+            Door::KeyHandle(handle) => check_key_handle(app, handle)?,
             Door::Destination(destination) => check_destination(destination, ceilings)?,
             Door::Mark(mark) => check_door_mark(app, mark)?,
         }
@@ -1513,17 +1511,25 @@ fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
         &route.name,
         Problem::RoutePathNotPlain,
     )?;
-    refuse_if(
-        !SHIPPED_VERIFIERS.contains(&route.verifier.name.as_str()),
-        kind,
-        &route.name,
-        Problem::VerifierNotShipped(route.verifier.name.clone()),
-    )?;
     match app.door(&route.verifier.key) {
         None => refuse(kind, &route.name, Problem::Undeclared(route.verifier.key.clone())),
         Some(Door::KeyHandle(_)) => Ok(()),
         Some(Door::Route(_) | Door::Destination(_) | Door::Mark(_)) => {
             refuse(kind, &route.name, Problem::WrongKindOfDoor(route.verifier.key.clone()))
+        }
+    }
+}
+
+/// The destination a key goes to is one this bundle declares (S-DOOR-10).
+fn check_key_handle(app: &App, handle: &KeyHandle) -> Result<(), LoaderRefusal> {
+    let Some(destination) = handle.place.destination() else {
+        return Ok(());
+    };
+    match app.door(destination) {
+        None => refuse(Kind::Door, &handle.name, Problem::Undeclared(destination.clone())),
+        Some(Door::Destination(_)) => Ok(()),
+        Some(Door::Route(_) | Door::KeyHandle(_) | Door::Mark(_)) => {
+            refuse(Kind::Door, &handle.name, Problem::WrongKindOfDoor(destination.clone()))
         }
     }
 }

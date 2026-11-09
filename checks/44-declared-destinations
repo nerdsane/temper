@@ -171,7 +171,7 @@ use std::task::{Context, Poll, Waker};
 use temper_egress::client::{Client, Method};
 use temper_egress::door::{EffectDescriptor, EgressDoor, Outcome, Refused, RefusedFor};
 use temper_io::net::{Network, Pending, Protection, Stream};
-use temper_ir::kinds::door::{Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, Verifier};
+use temper_ir::kinds::door::{Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, Verifier, VerifierKind};
 use temper_ir::limits::Milliseconds;
 use temper_ir::values::Name;
 use temper_kernel::deploy::destination_naming_own_api;
@@ -283,7 +283,7 @@ fn doors() -> Vec<Door> {
             name: name("inbound"),
             path: "/in".into(),
             verifier: Verifier {
-                name: name("signed"),
+                kind: VerifierKind::RequestSignature,
                 key: name("secret"),
             },
             action: name("take"),

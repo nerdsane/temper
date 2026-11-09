@@ -22,6 +22,7 @@ use temper_check::explorer::{Budget, explore_app};
 use temper_ir::limits::{
     BYTES_PER_EXPLORED_STATE, Bytes, CHECKER_STEPS_PER_RULE, CHECKER_STEPS_WHOLE_APP, CVC5_UNITS_PER_RULE,
     CVC5_UNITS_PER_START, CVC5_UNITS_WHOLE_APP, Count, EXPLORED_STATES_PER_RULE, EXPLORED_STATES_WHOLE_APP,
+    REAL_APP_SECOND_STEP_WITHIN,
     Z3_UNITS_PER_RULE, Z3_UNITS_PER_START, Z3_UNITS_WHOLE_APP,
 };
 use temper_ir::verdict_record::THIS_RELEASE;
@@ -273,11 +274,17 @@ fn the_numbers_stand_for_under_six_seconds(log: &mut Log) -> Result<(), String> 
         second += row.share_ms;
     }
     // Under a second until decision 100: "if budget is BOUT HOW LONG CHECKER CAN RUN - YOU CAN relax it but checker
-    // still needs to be fast". Under three until decision 109, "all yes", which put proof's rows at 5 times. The six is
-    // arithmetic on these shares, and not his: he sets B-04's seconds from real apps once the speed work lands.
+    // still needs to be fast", and under three until decision 109, "all yes", which put proof's rows at 5 times. This is
+    // arithmetic on the calibration's rates, which are a fixture's. What a real app's
+    // second step takes can only be measured, which `explorer-check gate-times` does on the laptop, where those apps are,
+    // and B-04's limit in seconds is set from that (decision 109).
     log.check(
         second < 6000,
-        format!("the shares of each unit come to {second} ms, so an app's budget stands for under six seconds"),
+        format!(
+            "the shares of each unit come to {second} ms at the calibration's rates, which are a fixture's. A real app is \
+             not held to that here: it is measured on the laptop, where every one has stayed under B-04's {} s",
+            REAL_APP_SECOND_STEP_WITHIN.value().0 / 1000
+        ),
     );
     log.check(
         BYTES_PER_EXPLORED_STATE.value().0 <= 12_700,

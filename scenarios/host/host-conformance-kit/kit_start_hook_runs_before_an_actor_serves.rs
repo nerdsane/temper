@@ -28,8 +28,8 @@ struct Hooks {
     pointer_set: bool,
     /// What a hook read of the pointer for `MEMBER` once it had been set.
     pointer_read: Option<Option<Vec<u8>>>,
-    /// Handlers that ran on a holder after another's.
-    handlers: u64,
+    /// Handlers that ran on a holder after the first, the holders the first snapshot's clause is about.
+    later_handlers: u64,
     member_answered: bool,
 }
 impl Scenario for Hooks {
@@ -68,12 +68,14 @@ impl Scenario for Hooks {
                     }
                     Some(true) => {}
                 }
-                if *epoch > 1 && !self.snapshots.contains(&(actor.clone(), *epoch)) {
-                    return Err(format!(
-                        "a handler started for {actor} at epoch {epoch} on node {node} with no first snapshot stored"
-                    ));
+                if *epoch > 1 {
+                    if !self.snapshots.contains(&(actor.clone(), *epoch)) {
+                        return Err(format!(
+                            "a handler started for {actor} at epoch {epoch} on node {node} with no first snapshot stored"
+                        ));
+                    }
+                    self.later_handlers += 1;
                 }
-                self.handlers += 1;
             }
             Event::Answered { actor, body, .. } => {
                 self.pointer_set |= actor == CONTROL && body == POINTER;
@@ -84,7 +86,7 @@ impl Scenario for Hooks {
         Ok(())
     }
     fn done(&self, _: &World<'_>) -> bool {
-        self.handlers > 0
+        self.later_handlers > 0
     }
 }
 
@@ -112,13 +114,16 @@ fn script(sim: &mut Sim<KitActor>, condition: Condition, checks: &mut Hooks) -> 
     }
     checks.load = Some(Writes::new());
     run_through(sim, condition, checks)?;
+    if checks.later_handlers == 0 {
+        return Ok(Err("no holder after the first served: nothing tested".to_owned()));
+    }
     Ok(Ok(()))
 }
 
 pub fn run(seed: u64) -> Ending {
     let condition = Condition::of_seed(seed);
     let mut checks = Hooks::default();
-    let mut sim = start::<KitActor>(seed, condition, condition.options(8_000));
+    let mut sim = start::<KitActor>(seed, condition, condition.options(40_000));
     let (failure, fact) = match script(&mut sim, condition, &mut checks) {
         Ok(fact) => (None, fact),
         Err(failure) => (Some(failure), Ok(())),
