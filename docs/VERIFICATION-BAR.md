@@ -6,7 +6,8 @@ multi core. And obviously they need to be correct first and then fast". He named
 checker, and Stateright and TLC, "the typescript version" (`tla-ts`), for the explorer.
 
 **Where it stands: not met.** On accuracy nothing here found a wrong answer from ours. On speed ours wins some rows on one
-core and loses others, and it has no multi-core search yet, so it loses every many-core row.
+core and loses others. At 8 threads, with `explorer-speed`'s many-core search, which is not on main yet, ours wins `registry:8`
+and loses `shop` and `calls` to Stateright and tpp.
 
 This file holds public results only. The private ports were measured on the laptop, by app id and counts, and those stay
 under `work/`. Every number here is from a run on the laptop, under `nice -n 5`, on a machine other agents were loading, so
@@ -30,7 +31,7 @@ Each row is one search under one rule across records, all reaching the same numb
 `shop` runs through the real step, with the rule read by the real interpreter, and `registry` and `calls` are step functions
 written by hand. TLC, tpp and tla-ts read a TLA+ module of their own, and `shop` is read from `shop_exact.tla`.
 Stateright drives the same step through the same `offered_moves`. `hand` is Stateright on a model written for it. Ours has no
-many-core search yet, so that column is empty, which is a loss on every row.
+many-core search on main, so its 8-thread cells are empty here, and the next table measures `explorer-speed`'s.
 
 | Shape | States | Ours | ours, renaming | Stateright | hand | tpp | tla-ts | TLC |
 |---|---|---|---|---|---|---|---|---|
@@ -47,12 +48,34 @@ Those are the build that landed with this file, one after the other within minut
 at 69 MB against Stateright's 42 MB, TLC's 381 MB and tpp's 23 MB, and ours on `calls:3:3` at 606 MB against 154 MB, 2,331 MB and
 512 MB.
 
+Many cores, `explorer-speed`'s search at d3dd7393b, which is that branch's and not yet main's, beside Stateright on the same step, at
+one and at 8 threads, in the same minutes on the laptop at a load of about 5 rising to 30: the least of 3 runs, every one reaching the
+states above.
+
+| Shape | Ours, 1 | Ours, 8 | Stateright, 1 | Stateright, 8 | At 8 |
+|---|---|---|---|---|---|
+| `registry:8` | 0.23 s | 0.07 s | 0.32 s | 0.19 s | ours wins, 2.5 times |
+| `shop:3:3` | 1.32 s | 0.43 s | 1.34 s | 0.34 s | ours loses by 26% |
+| `shop:4:2` | 7.06 s | 2.28 s | 5.99 s | 1.79 s | ours loses by 27% |
+| `calls:3:3` | 8.07 s | 1.84 s | 2.83 s | 1.05 s | ours loses, 1.75 times |
+
+tpp at 8 workers, from the table above and so another hour, is faster still on every `shop` and `calls` row. The workspaces have no
+hardware counter and `bar` reads one, so these ran on the laptop.
+
 Ours with the renaming shortcut, which is what admission runs, reaches fewer states: 3,486 of `shop:3:3`, 9,400 of `shop:4:2`
 and 49,970 of `calls:3:3`. On `registry:8` it can't rename 8 records within its limit, so it reaches them all. No other tool here
 ran with symmetry, so that column compares no like with like, and it gave the same answer as ours without it on every rule that
-finished on both. On `calls` ours also builds and replays a run for each refused send it keeps, 233,497 of them on `calls:3:2`,
-which no other tool does. On `calls:3:2` the search's own code is 53% of its instructions, against 33% on `registry:8`, and that
-cost was not separated further.
+finished on both.
+
+`calls` is where ours loses most to Stateright, and most of that is work no other tool does: a report keeps a run for each refused send,
+790,560 of them on `calls:3:3`, and shows each real by replaying every move of it through the step. A scratch build with that loop
+skipped took 3,244 instructions per generated state against Stateright's 5,359, and 3.2 s against 4.4 s in the same minutes, so the
+search itself is not what loses there. The loop stays, as a report's run must be real. What changed is that each run now reads what it
+shares with the last one instead of working it out again, 1.67 levels a run instead of 9: 14,807 instructions per generated state to
+9,781. The replay of every move is as it was, and the Verus proof of it is unchanged. A scratch build held each run to one worked out
+from nothing, on at least 15,948 runs of the search suite and 9,311 of the follow-ons, and none differed. The wall times in the table
+above are from before that; on the build after it, in the same minutes on the loaded laptop, ours took 6.8 to 10.9 s and Stateright
+3.3 to 5.8 s on one core.
 
 Read by row, on one core and with no renaming:
 
@@ -66,12 +89,13 @@ Read by row, on one core and with no renaming:
 
 | Shape | Ours, instructions per generated state | Stateright on the same step | Ours, bytes of heap per state |
 |---|---|---|---|
-| `registry:8` | 4,308 | 5,279 | 84 |
-| `shop:3:3` | 18,629 | 20,440 | 921 |
-| `shop:4:2` | 20,140 | 21,443 | 1,113 |
-| `calls:3:3` | 14,807 | 5,359 | 440 |
+| `registry:8` | 4,463 | 5,425 | 84 |
+| `shop:3:3` | 19,470 | 21,414 | 921 |
+| `shop:4:2` | 21,046 | 22,473 | 1,113 |
+| `calls:3:3` | 9,781 | 5,577 | 496 |
 
-Stateright on the same step is the same step, so it gains by what follows as much as ours does.
+Stateright on the same step is the same step, so it gains by what follows as much as ours does. Those counts are of the build that
+lands the run each refused send shares with the last, on main of 9 November at about 17:45 UTC.
 
 ### D64, a model of a log and its failover
 
@@ -156,6 +180,14 @@ of its own, so the tables hash the same on every run and the locks are `temper_i
 The step reads the move and the records of its own actor and nothing else, and each move of a search has one time and one
 principal, so what it said it says again, and that is the one thing that makes a real move cheap. It runs no second meaning:
 the step still decides each first time, and `same_states.rs` holds each saved refusal to the step.
+
+What these tables are worth, measured: with the step from before them grafted onto today's main, the same states cost 164,773
+instructions per generated state on `shop:3:3` and 155,127 on `shop:3:2`, 8 to 9 times what they cost now. With names and text owned
+instead of shared, `shop:3:3` costs 30,786 and `shop:4:2` 33,648, about 1.65 times. Two checks read what such a table is.
+`checks/45-app-input` and `checks/48-scope` read `Name` and `Text` as plain values, by item and by what each holds, by Sesh's "3 yes"
+(decision 112), and `checks/48-scope` skips its holder rule for `crates/temper-admission/src/explore_app.rs` alone, with its static
+rule still reading that file, by his "1 2 3 all yes" (decision 113), as `Name` sits in a table of one search's, which goes when the
+search does.
 
 ## The proof checker
 
