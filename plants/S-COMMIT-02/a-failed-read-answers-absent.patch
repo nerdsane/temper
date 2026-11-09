@@ -2,17 +2,17 @@ check: failed_read_is_never_absent_or_a_create
 why: S-COMMIT-02: the entry's defect (L2-001): a store read error maps to Absent, so a read of a record that exists answers that it does not.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index e6e39ebc..358fd502 100644
+index 7ff8cba8..b1e11ae2 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -1946,7 +1946,9 @@ impl MoveMachine {
-     /// a fold that read every row, so no error is ever said as absent (S-COMMIT-02). A record leaves only through the
-     /// one door, decided for this caller on the value this fold holds (S-READ-01).
+@@ -2383,7 +2383,9 @@ impl MoveMachine {
+     /// one door, decided for this caller on the value this fold holds (S-READ-01), and what a caller it refused reads
+     /// comes from what decided that and what the app declares (S-POLICY-06).
      fn run_read(&self, request: &ReadRequest, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
 -        let log = LogSoFar::read(self.table.app(), txn)?;
 +        let Ok(log) = LogSoFar::read(self.table.app(), txn) else {
-+            return ReadReply::Absent { position: None }.to_bytes();
++            return ReadReply::Absent { position: None }.to_bytes(None);
 +        };
-         let reply = match log.stored(&request.record, &request.id) {
-             Some(stored) => {
-                 let now = log.commit_time(txn.now());
+         let now = log.commit_time(txn.now());
+         let at = ReadAt {
+             cause: Cause::Request,
