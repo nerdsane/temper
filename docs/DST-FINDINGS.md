@@ -405,6 +405,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `crates/temper-check/src/checker/table.rs`, `PROOF_CHECKER_VERSION` in `crates/temper-ir/src/limits.rs` and `PROOF_CHECKER_TABLE` in `crates/temper-ir/src/verdict_record.rs`.
 - **Fixed:** this push: the key names `small-checker-6` and the table's new hash, and `CHECKER_RELEASES` has the row. What keeps it from coming back is `checks/44-admission-no-modes`, which holds the pair, if the gate runs it before a table change lands.
 
+## 65. A request no machine can read was told the store had failed
+
+- **Scenario:** `failures_hold_a_code_and_a_fixed_sentence` seeds 1 and 2 at d7b834e5 and again at 330587d7, seed 0 at bc7bf72c, all on `work/confirmed-outcomes-audit`.
+- **Found at:** bc7bf72c on `work/confirmed-outcomes-audit`.
+- **Wrong:** every failure of a handler reached its caller as `Failed { code: Store }`, since a handler's error says only that it failed. So bytes no machine can read, which the store never saw, were told `the store could not answer`, which claims more than the kernel knows (S-COMMIT-02).
+- **Where:** our code, `MoveMachine::handle` and `write_outcome` in `crates/temper-kernel`.
+- **Fixed:** 7f281cfe on `work/confirmed-outcomes-audit`. A machine that can't read a caller's write, read or page of history replies so, having run nothing, and its caller hears the runtime's failure, as when no handler ran. A handler's own failure stays the store's, as a failed read or a full disk is. Seeds 0 to 2 at 7f281cfe got past that assertion, and then failed on the scenario's own disk step.
+
 # Part 2: bugs in the DST harness itself
 
 ## 61. The simulated disk takes a file name of any length
