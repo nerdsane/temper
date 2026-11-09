@@ -2,12 +2,12 @@
 
 Who an app's owners are (S-POLICY-09), with real credentials through the real door to a real tenant's log, then the app's real control actor on real nodes, all through the simulator. Each line was printed by `temper-v2 dst <name> --seed 1` through `ws-run`, and seeds 2 and 3 fail on the same assertion. At this commit `temper_kernel::control` holds the real types and signatures with the work not done: `owner_news`, `owners_in`, `authority_in` and `accepted_diffs` come back empty, and `RecordOwner`, `OwnerErased`, `Give`, `Take` and `AcceptDiff` are refused every time. So each scenario stops at its first need for an owner: the tenant's log has told the app's control actor nothing. What each asserts after that has not run.
 
-scenario=an_install_names_its_first_owner seed=1 commit=4f6326d95f2d322b02ffc2213aff969790161beb assertion=app AppId(225764889088785048229505637188269353069) was made, and its tenant's log told its control actor nothing
-scenario=only_a_current_owner_changes_the_owners seed=1 commit=4f6326d95f2d322b02ffc2213aff969790161beb assertion=app AppId(225764889088785048229505637188269353069) was made, and its tenant's log told its control actor nothing
-scenario=the_last_owner_stays seed=1 commit=4f6326d95f2d322b02ffc2213aff969790161beb assertion=app AppId(225764889088785048229505637188269353069) was made, and its tenant's log told its control actor nothing
-scenario=a_role_called_owner_is_no_owner seed=1 commit=4f6326d95f2d322b02ffc2213aff969790161beb assertion=app AppId(225764889088785048229505637188269353069) was made, and its tenant's log told its control actor nothing
-scenario=after_the_last_owner_is_erased_the_platform_names_the_next seed=1 commit=4f6326d95f2d322b02ffc2213aff969790161beb assertion=the tenant's log told the control actor nothing of its first owner
-scenario=owners_hold_under_faults seed=1 commit=4f6326d95f2d322b02ffc2213aff969790161beb assertion=app AppId(225764889088785048229505637188269353069) was made, and its tenant's log told its control actor nothing
+scenario=an_install_names_its_first_owner seed=1 commit=05d936244c65f391f02636557c1ffcc3cf91aa97 assertion=app AppId(225764889088785048229505637188269353069) was made, and its tenant's log told its control actor nothing
+scenario=only_a_current_owner_changes_the_owners seed=1 commit=05d936244c65f391f02636557c1ffcc3cf91aa97 assertion=app AppId(225764889088785048229505637188269353069) was made, and its tenant's log told its control actor nothing
+scenario=the_last_owner_stays seed=1 commit=05d936244c65f391f02636557c1ffcc3cf91aa97 assertion=app AppId(225764889088785048229505637188269353069) was made, and its tenant's log told its control actor nothing
+scenario=a_role_called_owner_is_no_owner seed=1 commit=05d936244c65f391f02636557c1ffcc3cf91aa97 assertion=app AppId(225764889088785048229505637188269353069) was made, and its tenant's log told its control actor nothing
+scenario=after_the_last_owner_is_erased_the_platform_names_the_next seed=1 commit=05d936244c65f391f02636557c1ffcc3cf91aa97 assertion=the tenant's log told the control actor nothing of its first owner
+scenario=owners_hold_under_faults seed=1 commit=05d936244c65f391f02636557c1ffcc3cf91aa97 assertion=app AppId(225764889088785048229505637188269353069) was made, and its tenant's log told its control actor nothing
 
 ## What these scenarios read the entry as
 
