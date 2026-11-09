@@ -72,7 +72,7 @@ fn record(called: &str, statuses: &[&str]) -> Record {
             sentence: None,
         }],
         status: name("status"),
-        status_sentences: BTreeMap::new(),
+        status_sentences: Default::default(),
         superstates: vec![],
         alternate_ids: vec![],
         parent: None,
@@ -104,7 +104,7 @@ fn tell(called: &str, sink: &str) -> FollowOn {
             record: name("Sink"),
             id: OpaqueId::new(sink.to_owned()),
         }),
-        input: BTreeMap::new(),
+        input: Default::default(),
         paths: OutcomePaths::default(),
     }
 }
@@ -168,7 +168,7 @@ fn app() -> App {
             vec![],
             vec![FollowOn::ArmTimer {
                 timer: name("beyond"),
-                input: BTreeMap::new(),
+                input: Default::default(),
             }],
         ),
         action(
@@ -179,7 +179,7 @@ fn app() -> App {
             vec![FollowOn::Intent {
                 action: name("Jam"),
                 on: Target::This,
-                input: BTreeMap::new(),
+                input: Default::default(),
             }],
         ),
         action("Note", "Sink", from(SINK), vec![], vec![]),
