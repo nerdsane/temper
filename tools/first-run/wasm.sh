@@ -8,9 +8,9 @@ set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 built=${CARGO_TARGET_DIR:-$root/target}/debug
 base=$1 endpoint=$2 bucket=$3 bucket_keys=$4 write_bundle=$5 pinned=$6
-# Admission's pinned tools, where a workspace keeps them, with the toolchain's own rustc, Verus's own directory and the
-# pinned module compiler.
-tools=$pinned:${TEMPER_V2_SOLVERS:-$HOME/opt/solvers}:$(dirname "$(rustup which rustc)"):$(dirname "$(readlink -f "$(command -v verus)")"):$PATH
+# Admission's pinned tools, where a workspace keeps them, with the toolchain's own rustc, Verus's own directory, the
+# pinned module compiler, and the seed program built beside admission from this tree.
+tools=$pinned:${TEMPER_V2_SOLVERS:-$HOME/opt/solvers}:$(dirname "$(rustup which rustc)"):$(dirname "$(readlink -f "$(command -v verus)")"):$built:$PATH
 token="python3 -I $root/tools/first-run/token.py"
 port=${FIRST_RUN_PORT:-18097}
 url=http://127.0.0.1:$port

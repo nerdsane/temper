@@ -19,6 +19,7 @@ work="$(mktemp -d)" || exit 2
 bucket=temper-wasm-check-$$
 trap 'docker rm -f "$bucket" >/dev/null 2>&1; rm -rf "$work"' EXIT
 cargo build -q --locked -p temper-serve -p temper-admission -p temper-check -p temper-ir || exit 2
+cargo build -q --locked -p temper-sim --bin temper-seeds || exit 2
 target="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)"
 # Exit 1 means a promise is broken, so a build that fails has to say something else.
 rustc --edition 2024 --cap-lints allow -o "$work/write-the-bundle" -L "dependency=$target/deps" \
