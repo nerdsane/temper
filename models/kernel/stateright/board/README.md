@@ -53,7 +53,7 @@ It follows `Pointers` in `temper_host::pointers`, with `ControlRequest` and `Han
 
 ## How the code is tied
 
-The steps are named for `temper_host::pointers`, `ControlRequest` and `HandlerTxn`'s `OnNode`, and `crates/temper-host/src/pointers.rs` names `open_work_is_read_after_the_row_moves` and `each_ask_remembers_what_it_is_from_before` where it keeps them. `checks/models-of-the-rest/ties.txt` names the scenario that holds the program to each rule that has one. No check walks this model against the code, so a rule here can drift from it without failing anything but those scenarios.
+The steps are named for `temper_host::pointers`, `ControlRequest` and `HandlerTxn`'s `OnNode`, and `crates/temper-host/src/pointers.rs` names `open_work_is_read_after_the_row_moves` and `each_ask_remembers_what_it_is_from_before` where it keeps them. `checks/models-of-the-rest/ties.txt` names the scenario that holds the program to each rule that has one. `models/board-tie` walks this model's control steps against the real control actor, so `only_an_admitted_bundle_deploys`, `a_deploy_commits_only_from_its_parent` and `a_start_with_no_end_ends_unknown` can't drift from `control.rs`. Nothing walks the rest, so a rule of the row or the drain can drift from the code without failing anything but those scenarios.
 
 F-1 and F-2 are fixed in the code: the row moves on one turn and what is open is read on the next, and an ask's reply says what it is from before. The simulator's driver now runs a node's handlers between a turn and its work, so `a_handler_between_a_turn_and_its_row_is_in_the_drain` goes red on F-1. No scenario holds F-2, since a second ask out takes a first ask's reply held for 30 s.
 
