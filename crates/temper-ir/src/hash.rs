@@ -23,13 +23,11 @@ const START: [u32; 8] = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ];
 
-/// One block's worth of padding: a one bit and then zeros. Its length is the block's.
-const PADDING: [u8; 64] = [
-    0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-];
+/// A block's length.
+const BLOCK_BYTES: usize = 64;
+
+/// What ends a message: a one bit.
+const ONE_BIT: u8 = 0x80;
 
 /// What a hash is written in.
 const HEX_DIGITS: [char; 16] = [
@@ -96,23 +94,26 @@ pub fn bundle_hash(bundle: &[u8]) -> String {
 
 /// The SHA-256 of these bytes.
 pub fn sha256(bytes: &[u8]) -> Hash {
-    let mut message = bytes.to_vec();
+    let (blocks, rest) = bytes.as_chunks::<BLOCK_BYTES>();
+    let mut state = START;
+    for block in blocks {
+        state = one_block(state, block);
+    }
+    // What's left, a one bit, then zeros up to where the length still fits in the last block, which may be the next.
     let bits = u64::try_from(bytes.len())
         .unwrap_or(u64::MAX)
         .wrapping_mul(u64::from(u8::BITS));
-    // A one bit, then zeros up to where the length still fits in the last block.
-    let room = PADDING.len().saturating_sub(size_of::<u64>());
-    let used = bytes.as_chunks::<{ PADDING.len() }>().1.len().saturating_add(1);
-    let zeros = if used <= room {
-        room.saturating_sub(used)
-    } else {
-        PADDING.len().saturating_add(room).saturating_sub(used)
-    };
-    message.extend(PADDING.iter().take(zeros.saturating_add(1)));
-    message.extend(bits.to_be_bytes());
-
-    let mut state = START;
-    for block in message.as_chunks::<{ PADDING.len() }>().0 {
+    let mut last = [[0u8; BLOCK_BYTES]; 2];
+    for (place, byte) in last.as_flattened_mut().iter_mut().zip(rest.iter().chain(&[ONE_BIT])) {
+        *place = *byte;
+    }
+    let room = BLOCK_BYTES.saturating_sub(size_of::<u64>());
+    let blocks_left = if rest.len() < room { 1 } else { last.len() };
+    if let Some(block) = last.get_mut(blocks_left.saturating_sub(1)) {
+        let (_, length) = block.split_at_mut(room);
+        length.copy_from_slice(&bits.to_be_bytes());
+    }
+    for block in last.iter().take(blocks_left) {
         state = one_block(state, block);
     }
     let mut hash = [0u8; HASH_BYTES];
@@ -122,36 +123,26 @@ pub fn sha256(bytes: &[u8]) -> Hash {
     Hash(hash)
 }
 
-fn one_block(state: [u32; START.len()], block: &[u8; PADDING.len()]) -> [u32; START.len()] {
-    let mut schedule: Vec<u32> = Vec::new();
-    for word in block.as_chunks::<{ size_of::<u32>() }>().0 {
-        schedule.push(u32::from_be_bytes(*word));
+fn one_block(state: [u32; START.len()], block: &[u8; BLOCK_BYTES]) -> [u32; START.len()] {
+    // The last 16 words of the schedule, the word a round takes being the first of them.
+    let mut last = [0u32; 16];
+    for (place, word) in last.iter_mut().zip(block.as_chunks::<{ size_of::<u32>() }>().0) {
+        *place = u32::from_be_bytes(*word);
     }
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
-    for (round, constant) in ROUNDS.iter().enumerate() {
-        let scheduled = match schedule.get(round) {
-            Some(word) => *word,
-            // The word 16, 15, 7 and 2 places back, by where they sit in the last 16.
-            None => {
-                let word = match schedule.as_slice() {
-                    [.., w16, w15, _, _, _, _, _, _, _, w7, _, _, _, _, w2, _] => {
-                        let small0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
-                        let small1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
-                        w16.wrapping_add(small0).wrapping_add(*w7).wrapping_add(small1)
-                    }
-                    _ => 0,
-                };
-                schedule.push(word);
-                word
-            }
-        };
+    for constant in &ROUNDS {
+        let [w16, w15, w14, w13, w12, w11, w10, w9, w8, w7, w6, w5, w4, w3, w2, w1] = last;
+        let small0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
+        let small1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
+        let next = w16.wrapping_add(small0).wrapping_add(w7).wrapping_add(small1);
+        last = [w15, w14, w13, w12, w11, w10, w9, w8, w7, w6, w5, w4, w3, w2, w1, next];
         let big1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
         let choice = (e & f) ^ (!e & g);
         let first = h
             .wrapping_add(big1)
             .wrapping_add(choice)
             .wrapping_add(*constant)
-            .wrapping_add(scheduled);
+            .wrapping_add(w16);
         let big0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
         let majority = (a & b) ^ (a & c) ^ (b & c);
         let second = big0.wrapping_add(majority);

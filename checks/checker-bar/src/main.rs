@@ -3,6 +3,7 @@
 //! - `stamp <in> <out>`: fills each proof's `(proves ?)` with its question's hash.
 //! - `run <pack> [threads] [repeats]`: checks every case, says how many it accepted, and the least time.
 //! - `one <question file> <proof file>`: one case as one process, for what a whole process costs.
+//! - `sha <file>..`: each file's SHA-256 as the checker takes it, to hold it to another program's.
 //!
 //! A pack is `=== <name>`, a question, a line `--- `, a proof, and so on. Its text may hold a private app's question,
 //! so what this prints is only counts and a name the pack gave, and a pack of a private app stays where it was made.
@@ -130,6 +131,11 @@ fn main() {
                     println!("refused at command {}: {:?}", refusal.command, refusal.why);
                     std::process::exit(1);
                 }
+            }
+        }
+        ["sha", files @ ..] => {
+            for file in files {
+                println!("{}  {file}", temper_ir::hash::sha256(&fs::read(file).expect("the file")).hex());
             }
         }
         _ => {

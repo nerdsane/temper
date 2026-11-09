@@ -12,6 +12,7 @@ publish = false
 
 [dependencies]
 temper-check = { path = "../../crates/temper-check" }
+temper-ir = { path = "../../crates/temper-ir" }
 temper-step = { path = "../../crates/temper-step" }
 
 [profile.release]
