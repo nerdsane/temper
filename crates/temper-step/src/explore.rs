@@ -193,7 +193,6 @@ pub struct Renaming {
 /*@ verus! { @*/
 
 impl Renaming {
-    /// Leaves every slot where it is.
     /*@
     /// This renaming sends each of this many slots to itself: it renames nothing.
     pub closed spec fn renames_nothing(&self, slots: nat) -> bool {
@@ -203,6 +202,7 @@ impl Renaming {
     }
     @*/
 
+    /// Leaves every slot where it is.
     pub fn identity(slots: usize) -> Self /*@ named same @*/
     /*@ ensures same.renames_nothing(slots as nat), @*/ {
         let mut forward = Vec::new();
