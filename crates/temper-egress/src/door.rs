@@ -13,7 +13,7 @@
 use core::net::IpAddr;
 
 use temper_ir::kinds::action::OutcomePaths;
-use temper_ir::kinds::door::{self, Destination, Door, Endpoint, Reach};
+use temper_ir::kinds::door::{self, Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach};
 use temper_ir::limits::{Count, DESTINATION_DEADLINE_CEILING, REDIRECTS_A_CALL_FOLLOWS, REPLY_THROUGH_THE_DOOR};
 use temper_ir::values::{Int, Name, Value};
 
@@ -21,6 +21,7 @@ use crate::client::{
     Addresses, Bounds, Client, ClientError, ConnectRefused, Method, ParseRefused, Reply, Request, Scheme, Target,
 };
 use crate::secret::Secret;
+use crate::secret::door::send_with_key;
 
 /// What each hop of a call may cost and reach. Each step gets the most a destination may declare: holding a
 /// whole call to its own deadline is S-WORK-07's.
@@ -99,8 +100,11 @@ pub enum RefusedFor {
     PrivateAddress(IpAddr),
     /// The client's one connect check refused (S-DOOR-01).
     Connect(ConnectRefused),
-    /// A header no request may carry, such as one that could be read as more than one.
+    /// A header no request may carry, such as one that could be read as more than one, or a key its declared place
+    /// can't hold.
     Header,
+    /// The bundle binds this key to no such destination, so no call to it carries the key (S-DOOR-10).
+    KeyNotBound,
 }
 
 impl RefusedFor {
@@ -124,6 +128,7 @@ impl RefusedFor {
             Self::Connect(ConnectRefused::NotADestination(_)) => "not_a_destination",
             Self::Connect(ConnectRefused::ReachedAnother { .. }) => "reached_another",
             Self::Header => "header",
+            Self::KeyNotBound => "key_not_bound",
         }
     }
 }
@@ -170,9 +175,37 @@ impl EgressDoor {
     /// The door's one call function: a committed effect's call, or a calling module's. One refusal ends
     /// this call and nothing else.
     pub async fn call(&self, descriptor: &EffectDescriptor<'_>) -> Outcome {
+        self.walked(descriptor, None).await
+    }
+
+    /// The door's one call function with a key: the key goes where its handle declares, only to a destination it is
+    /// bound to, on every hop that stays there (S-DOOR-10). What comes back holds nothing of the key, in any common
+    /// encoding, whatever the far side sent (S-DOOR-02).
+    pub async fn call_with_key(&self, descriptor: &EffectDescriptor<'_>, key: &Secret) -> Outcome {
+        self.walked(descriptor, Some(key)).await
+    }
+
+    /// Where this key goes on a call to this destination, if the bundle binds it to that destination.
+    fn place_of(&self, key: &Secret, destination: &Name) -> Result<&KeyPlace, RefusedFor> {
+        let handle = self.destinations.iter().find(|door| door.name() == Some(key.handle()));
+        match handle {
+            Some(Door::KeyHandle(KeyHandle { place, .. })) if place.destination() == Some(destination) => Ok(place),
+            Some(Door::KeyHandle(_) | Door::Route(_) | Door::Destination(_) | Door::Mark(_)) | None => {
+                Err(RefusedFor::KeyNotBound)
+            }
+        }
+    }
+
+    /// One call, hop by hop, each hop checked before anything leaves.
+    async fn walked(&self, descriptor: &EffectDescriptor<'_>, key: Option<&Secret>) -> Outcome {
         let endpoint = match self.endpoint(descriptor.destination) {
             Ok(endpoint) => endpoint,
             Err(cause) => return refused(0, cause),
+        };
+        let keyed = match key.map(|key| self.place_of(key, descriptor.destination).map(|place| (place, key))) {
+            Some(Ok(keyed)) => Some(keyed),
+            Some(Err(cause)) => return refused(0, cause),
+            None => None,
         };
         let own = match first_target(endpoint, descriptor.path_and_query) {
             Ok(own) => own,
@@ -192,7 +225,11 @@ impl EgressDoor {
                 headers: &headers,
                 body,
             };
-            let reply = match self.client.send(&request, APP_BOUNDS).await {
+            let reply = match keyed {
+                Some((place, key)) => send_with_key(&self.client, &request, place, key, APP_BOUNDS).await,
+                None => self.client.send(&request, APP_BOUNDS).await,
+            };
+            let reply = match reply {
                 Ok(reply) => reply,
                 Err(error) => return ended_by(hop, error),
             };
@@ -209,13 +246,6 @@ impl EgressDoor {
                 Err(parse) => return refused(hop, RefusedFor::NoParse(parse)),
             };
         }
-    }
-
-    /// The door's one call function with a key: the key goes where its handle declares, only to a destination it is
-    /// bound to, on every hop that stays there (S-DOOR-10). What comes back holds nothing of the key, in any common
-    /// encoding, whatever the far side sent (S-DOOR-02). Not built: it refuses every request.
-    pub async fn call_with_key(&self, _descriptor: &EffectDescriptor<'_>, _key: &Secret) -> Outcome {
-        refused(0, RefusedFor::NotDeclared)
     }
 
     /// What a destination's name reaches. Only a destination's name counts, as the bundle declares it.
@@ -316,7 +346,7 @@ fn against(from: &str, location: &str) -> String {
     format!("{directory}{location}")
 }
 
-fn written(scheme: Scheme, host: &str, port: u16, path_and_query: &str) -> String {
+pub(crate) fn written(scheme: Scheme, host: &str, port: u16, path_and_query: &str) -> String {
     let scheme = scheme_word(scheme);
     if host.contains(':') {
         format!("{scheme}://[{host}]:{port}{path_and_query}")

@@ -8,16 +8,30 @@
 //!
 //! Nothing moves here on a caller's word: each change takes a [`Journaled`], which only a commit that names it gives
 //! (S-LOG-04), and that commit holds the key's name and never the value.
-//!
-//! Not built: every body refuses what it is asked. The vault unit's builder fills them in.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
-use temper_kernel::keys::{KeyTable, KeyWrapper, VaultKey};
-use temper_kernel::outside::Journaled;
+use temper_ir::errors::InputError;
+use temper_ir::limits::{REPLY_THROUGH_THE_DOOR, VAULT_STORE_STEP};
+use temper_kernel::keys::{KeyId, KeyTable, KeyTableError, KeyWrapper, ObjectStep, VaultKey};
+use temper_kernel::outside::{Journaled, OutsideChange};
+use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes, open};
 
-use crate::client::{Client, ClientError, ParseRefused, Target};
+use crate::client::{Addresses, Bounds, Client, ClientError, Method, ParseRefused, Request, Target};
+use crate::door::written;
 use crate::secret::Secret;
+use crate::secret::vault::{send_sealed, unsealed};
+
+/// The store is an operator's endpoint, which may sit on the cluster's own network (S-DOOR-01).
+const STORE_BOUNDS: Bounds = Bounds {
+    reply: REPLY_THROUGH_THE_DOOR,
+    step: VAULT_STORE_STEP,
+    addresses: Addresses::Any,
+};
+/// A store that holds nothing at a name says so with this.
+const NOT_FOUND: u16 = 404;
+/// A store that kept what it held already, since a make writes only if nothing is there, says so with this.
+const ALREADY_THERE: u16 = 412;
 
 /// Why the vault did not do what it was asked. It holds no text from what it read, and no value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,36 +75,181 @@ impl<W: KeyWrapper> Vault<W> {
     /// The target on the store that holds this key's sealed value at this version, which is the position of the
     /// commit that sealed it.
     pub fn object_of(&self, key: &VaultKey, version: u64) -> String {
-        format!("{}vault/{}/{version}", self.store.path_and_query(), key.text())
+        self.path_of(&format!("vault/{}/{version}", key.text()))
     }
 
     /// Stores the key a journaled move made ([`temper_kernel::outside::OutsideChange::KeyMade`]). Running it again
-    /// leaves the key as it was.
-    pub async fn make_key(&self, _made: &Journaled) -> Result<(), VaultFailed> {
-        self.not_built()
+    /// leaves the key as it was, or what it sealed would no longer open.
+    pub async fn make_key(&self, made: &Journaled) -> Result<(), VaultFailed> {
+        let OutsideChange::KeyMade { key } = made.change() else {
+            return Err(VaultFailed::NotWhatWasJournaled);
+        };
+        if self.get(&self.path_of(&self.table.object_of(key))).await?.is_some() {
+            return Ok(());
+        }
+        let plain = KeyMaterial::from_bytes(self.drawn_key());
+        let step = self.table.make(made, &plain, &self.drawn_nonce()).map_err(from_table)?;
+        self.moved(&step, &[("if-none-match", "*")]).await
     }
 
     /// Destroys the key a journaled move destroyed ([`temper_kernel::outside::OutsideChange::KeyDestroyed`]), by the
     /// steps of [`KeyTable::destroy`], after which nothing it sealed opens.
-    pub async fn destroy_key(&self, _destroyed: &Journaled) -> Result<(), VaultFailed> {
-        self.not_built()
+    pub async fn destroy_key(&self, destroyed: &Journaled) -> Result<(), VaultFailed> {
+        for step in self.table.destroy(destroyed).map_err(from_table)? {
+            self.moved(&step, &[]).await?;
+        }
+        Ok(())
     }
 
     /// Seals this value under the key a journaled move names
     /// ([`temper_kernel::outside::OutsideChange::VaultSealed`]), at that commit's position, with a nonce of its own.
-    pub async fn write(&self, _sealed: &Journaled, _value: &Secret) -> Result<(), VaultFailed> {
-        self.not_built()
+    pub async fn write(&self, sealed: &Journaled, value: &Secret) -> Result<(), VaultFailed> {
+        let OutsideChange::VaultSealed { key } = sealed.change() else {
+            return Err(VaultFailed::NotWhatWasJournaled);
+        };
+        let version = sealed.position();
+        let data_key = self.data_key(&key.data_key()).await?;
+        let target = self.target(&self.object_of(key, version))?;
+        let request = Request {
+            method: Method::Put,
+            target: &target,
+            headers: &[],
+            body: &[],
+        };
+        let nonce = self.drawn_nonce();
+        let bound = bound_to(key, version);
+        let sealing = (&data_key, &nonce, bound.as_slice());
+        let reply = send_sealed(&self.client, &request, value, sealing, STORE_BOUNDS).await;
+        answered(reply.map_err(VaultFailed::Store)?.status)
     }
 
     /// The value sealed under exactly this key at this version, with no fallback to any other (S-DOOR-03), under its
     /// handle, which is the key's name.
-    pub async fn read(&self, _key: &VaultKey, _version: u64) -> Result<Secret, VaultFailed> {
-        self.not_built()
+    pub async fn read(&self, key: &VaultKey, version: u64) -> Result<Secret, VaultFailed> {
+        let Some(object) = self.get(&self.object_of(key, version)).await? else {
+            return Err(VaultFailed::NoSuchValue);
+        };
+        let data_key = self.data_key(&key.data_key()).await?;
+        let (nonce, sealed) = object
+            .split_first_chunk::<{ size_of::<NonceBytes>() }>()
+            .ok_or(VaultFailed::DoesNotOpen)?;
+        let plain = open(&data_key, &Nonce(*nonce), &bound_to(key, version), sealed).ok_or(VaultFailed::DoesNotOpen)?;
+        Ok(unsealed(key.name().clone(), plain))
     }
 
-    /// What every body answers until it is built, with what it will work from.
-    fn not_built<T>(&self) -> Result<T, VaultFailed> {
-        let (_client, _table, _draw) = (&self.client, &self.table, &self.draw);
-        Err(VaultFailed::NoSuchValue)
+    /// The key this id names, as what the store holds of it opens under this cluster's wrapper. A key that is gone
+    /// opens nothing.
+    async fn data_key(&self, key: &KeyId) -> Result<KeyMaterial, VaultFailed> {
+        let object = self.get(&self.path_of(&self.table.object_of(key))).await?;
+        let object = object.ok_or(VaultFailed::DoesNotOpen)?;
+        self.table.open(key, &object).map_err(from_table)
+    }
+
+    /// This object's path on the store, under the store's own.
+    fn path_of(&self, object: &str) -> String {
+        format!("{}/{object}", self.store.path_and_query().trim_end_matches('/'))
+    }
+
+    /// This path on the store, through the one parse.
+    fn target(&self, path: &str) -> Result<Target, VaultFailed> {
+        let whole = written(self.store.scheme(), self.store.host(), self.store.port(), path);
+        Target::parse(&whole).map_err(|_| misread("the name of an object on a store"))
+    }
+
+    /// What the store holds at this path, if anything.
+    async fn get(&self, path: &str) -> Result<Option<Vec<u8>>, VaultFailed> {
+        let target = self.target(path)?;
+        let reply = self.send(Method::Get, &target, &[], &[]).await?;
+        if reply.status == NOT_FOUND {
+            return Ok(None);
+        }
+        answered(reply.status)?;
+        Ok(Some(reply.body))
+    }
+
+    /// Does this one thing to the store.
+    async fn moved(&self, step: &ObjectStep, headers: &[(&str, &str)]) -> Result<(), VaultFailed> {
+        let (method, object, body) = match step {
+            ObjectStep::Write { object, bytes } => (Method::Put, object, bytes.as_slice()),
+            ObjectStep::Delete { object } => (Method::Delete, object, [].as_slice()),
+        };
+        let target = self.target(&self.path_of(object))?;
+        let reply = self.send(method, &target, headers, body).await?;
+        match reply.status {
+            NOT_FOUND if method == Method::Delete => Ok(()),
+            ALREADY_THERE => Ok(()),
+            status => answered(status),
+        }
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        target: &Target,
+        headers: &[(&str, &str)],
+        body: &[u8],
+    ) -> Result<crate::client::Reply, VaultFailed> {
+        let request = Request {
+            method,
+            target,
+            headers,
+            body,
+        };
+        self.client
+            .send(&request, STORE_BOUNDS)
+            .await
+            .map_err(VaultFailed::Store)
+    }
+
+    /// Fills these bytes from the shell's randomness.
+    fn drawn_into(&self, bytes: &mut [u8]) {
+        let mut draw = self.draw.lock().unwrap_or_else(PoisonError::into_inner);
+        for part in bytes.chunks_mut(size_of::<u64>()) {
+            let drawn = draw().to_be_bytes();
+            for (to, from) in part.iter_mut().zip(drawn) {
+                *to = from;
+            }
+        }
+    }
+
+    fn drawn_key(&self) -> KeyBytes {
+        let mut bytes = KeyBytes::default();
+        self.drawn_into(&mut bytes);
+        bytes
+    }
+
+    fn drawn_nonce(&self) -> Nonce {
+        let mut bytes = NonceBytes::default();
+        self.drawn_into(&mut bytes);
+        Nonce(bytes)
+    }
+}
+
+/// What a value is sealed to: its tenant, app, scope and name, which are its key's text, and its version, so a value
+/// moved to another of any of them does not open.
+fn bound_to(key: &VaultKey, version: u64) -> Vec<u8> {
+    let mut bound = key.text().into_bytes();
+    bound.extend_from_slice(&version.to_be_bytes());
+    bound
+}
+
+fn misread(reading: &'static str) -> VaultFailed {
+    VaultFailed::Store(ClientError::Reply(InputError::Malformed { reading }))
+}
+
+/// A store's answer that says it did what it was asked, or says what it did is not known.
+fn answered(status: u16) -> Result<(), VaultFailed> {
+    if status / 100 == 2 {
+        Ok(())
+    } else {
+        Err(misread("a store's answer"))
+    }
+}
+
+fn from_table(failed: KeyTableError) -> VaultFailed {
+    match failed {
+        KeyTableError::NotWhatWasJournaled => VaultFailed::NotWhatWasJournaled,
+        KeyTableError::DoesNotOpen => VaultFailed::DoesNotOpen,
+        KeyTableError::WrapperFailed => misread("what a key's wrapper did"),
     }
 }

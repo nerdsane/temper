@@ -634,8 +634,9 @@ struct Facts {
     last_time: Option<Time>,
     /// The last of each fact its commits wrote.
     records: BTreeMap<(Name, OpaqueId), Fields>,
-    /// The vault's keys sealed here, each whole, so a name in one app or for one user says nothing of another's.
-    vault: BTreeSet<VaultKey>,
+    /// The vault's keys sealed here, each whole, so a name in one app or for one user says nothing of another's, and
+    /// each at its version: the position of the commit that last sealed it.
+    vault: BTreeMap<VaultKey, u64>,
     /// The keys each app's create move made, by the app's id.
     app_keys: BTreeMap<OpaqueId, Vec<KeyId>>,
     /// The commit each key made, which is what an earlier delivery of a request finds.
@@ -661,7 +662,7 @@ impl Facts {
             let mut made = Vec::new();
             for journaled in commit.outside_changes()? {
                 if let OutsideChange::VaultSealed { key } = journaled.change() {
-                    facts.vault.insert(key.clone());
+                    facts.vault.insert(key.clone(), journaled.position());
                 }
                 if let OutsideChange::KeyMade { key } = journaled.change() {
                     made.push(key.clone());
@@ -908,6 +909,11 @@ pub(crate) fn a_position(value: &Value) -> Result<u64, PlatformRefusal> {
     }
     let shifted = |total: u64, byte: &u8| total.wrapping_shl(u8::BITS) | u64::from(*byte);
     Ok(number.magnitude().iter().fold(0, shifted))
+}
+
+/// A log's position as a fact holds it.
+fn position_value(position: u64) -> Value {
+    Value::Int(Int::from_i128(i128::from(position)))
 }
 
 /// What one decision on this log comes to.
@@ -1258,17 +1264,11 @@ impl Asked<'_> {
         ])?))
     }
 
-    /// The vault key a move names, with the input's handle: a handle in a live app, scoped to one user of it if
-    /// the input names one (S-DOOR-03). Its scope comes from the data key the app's create move made from the
-    /// app's own handle, so the id in the input finds that key and never becomes a scope.
-    fn vault_key(&self) -> Result<(VaultKey, &Value), PlatformRefusal> {
-        let (app, user, handle) = match taken(self.request, [field::APP, field::USER, field::HANDLE]) {
-            Ok([app, user, handle]) => (app, Some(a_user(user)?), handle),
-            Err(_) => {
-                let [app, handle] = taken(self.request, [field::APP, field::HANDLE])?;
-                (app, None, handle)
-            }
-        };
+    /// The vault key these inputs name: a handle in a live app, scoped to one user of it if they name one (S-DOOR-03).
+    /// Its scope comes from the data key the app's create move made from the app's own handle, so the id in the input
+    /// finds that key and never becomes a scope.
+    fn vault_key_named(&self, app: &Value, user: Option<&Value>, handle: &Value) -> Result<VaultKey, PlatformRefusal> {
+        let user = user.map(a_user).transpose()?;
         let name = Name::parse(some_text(handle)?).map_err(|_| bad_input("a vault's handle is a declared name"))?;
         let (id, _) = self.live_app(app)?;
         let mut made = self.facts.app_keys.get(&id).into_iter().flatten();
@@ -1276,11 +1276,22 @@ impl Asked<'_> {
             Some(user) => VaultKey::of_user(data_key, user.clone(), name.clone()),
             None => VaultKey::of_app(data_key, name.clone()),
         });
-        Ok((key.ok_or(PlatformRefusal::NoSuch)?, handle))
+        key.ok_or(PlatformRefusal::NoSuch)
     }
 
+    /// The vault key a move that takes nothing else names, with the input's handle.
+    fn vault_key(&self) -> Result<(VaultKey, &Value), PlatformRefusal> {
+        let ([app, handle], [user]) = taken_and_maybe(self.request, [field::APP, field::HANDLE], [field::USER])?;
+        Ok((self.vault_key_named(app, user, handle)?, handle))
+    }
+
+    /// The platform's record of an entry, which compares against nothing, so it can only name a key that has none yet
+    /// and can't go over a written one (S-DOOR-03).
     fn record_vault_entry(&self) -> Result<Decided, PlatformRefusal> {
         let (key, _) = self.vault_key()?;
+        if let Some(current) = self.facts.vault.get(&key) {
+            return Err(PlatformRefusal::StaleVersion { current: *current });
+        }
         Ok(Decided::moved(vec![journaled(&OutsideChange::VaultSealed { key })?]))
     }
 
@@ -1288,18 +1299,35 @@ impl Asked<'_> {
     /// from a user's to the app's.
     fn read_vault_entry(&self) -> Result<Decided, PlatformRefusal> {
         let (key, handle) = self.vault_key()?;
-        if !self.facts.vault.contains(&key) {
+        let Some(version) = self.facts.vault.get(&key) else {
             return Err(PlatformRefusal::NoSuch);
-        }
-        Ok(Decided::Found(fields_of([(field::HANDLE, handle.clone())])?))
+        };
+        Ok(Decided::Found(fields_of([
+            (field::HANDLE, handle.clone()),
+            (field::VERSION, position_value(*version)),
+        ])?))
     }
 
     /// A write of a vault key by compare-and-set (S-DOOR-03): it commits [`OutsideChange::VaultSealed`] only if the
     /// key's version is what the input's [`field::EXPECTED`] says, and says the new version as [`field::VERSION`]. A
-    /// key at another version is [`PlatformRefusal::StaleVersion`], and the input holds no value. Not built: it
-    /// refuses every request.
-    const fn write_vault_key(&self) -> Result<Decided, PlatformRefusal> {
-        Err(PlatformRefusal::NotAllowed)
+    /// key at another version is [`PlatformRefusal::StaleVersion`], and the input holds no value.
+    fn write_vault_key(&self) -> Result<Decided, PlatformRefusal> {
+        let ([app, handle, expected], [user]) = taken_and_maybe(
+            self.request,
+            [field::APP, field::HANDLE, field::EXPECTED],
+            [field::USER],
+        )?;
+        let expected = a_position(expected)?;
+        let key = self.vault_key_named(app, user, handle)?;
+        let current = self.facts.vault.get(&key).copied().unwrap_or(0);
+        if current != expected {
+            return Err(PlatformRefusal::StaleVersion { current });
+        }
+        Ok(Decided::Moved {
+            writes: vec![journaled(&OutsideChange::VaultSealed { key })?],
+            also_read: None,
+            made: fields_of([(field::VERSION, position_value(self.facts.next_position))])?,
+        })
     }
 
     /// Draws an app's id, before its first bundle, for the person behind this caller, who no input can name.
@@ -1504,6 +1532,11 @@ impl Asked<'_> {
 
 /// What a commit's move made, as its first delivery answered.
 fn made_by(action: PlatformAction, commit: &CommitRecord) -> Fields {
+    if action == PlatformAction::WriteVaultKey {
+        // A write's version is its commit's own position, which no field of it holds.
+        let version = word_name(field::VERSION).map(|name| (name, position_value(commit.position)));
+        return version.into_iter().collect();
+    }
     let wanted: &[&str] = if action == PlatformAction::CreateTenant {
         &[field::TENANT, field::LOG]
     } else if action == PlatformAction::CreateApp {

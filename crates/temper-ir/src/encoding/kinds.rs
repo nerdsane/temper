@@ -2581,18 +2581,30 @@ impl Canonical for KeyPlace {
     //@     match *self {
     //@         KeyPlace::Header(p0) => seq![0u8] + fields1(p0),
     //@         KeyPlace::QueryParameter(p0) => seq![1u8] + fields1(p0),
+    //@         KeyPlace::HeaderOf { destination, header, prefix } => seq![2u8] + fields3(destination, header, prefix),
+    //@         KeyPlace::BasicPasswordOf { destination, user } => seq![3u8] + fields2(destination, user),
+    //@         KeyPlace::JsonFieldOf { destination, field } => seq![4u8] + fields2(destination, field),
+    //@         KeyPlace::FormFieldOf { destination, field } => seq![5u8] + fields2(destination, field),
     //@     }
     //@ }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && match *self {
     //@         KeyPlace::Header(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@         KeyPlace::QueryParameter(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
+    //@         KeyPlace::HeaderOf { destination, header, prefix } => levels > 1 && destination.is_value((levels - 2) as nat) && header.is_value((levels - 2) as nat) && prefix.is_value((levels - 2) as nat),
+    //@         KeyPlace::BasicPasswordOf { destination, user } => levels > 1 && destination.is_value((levels - 2) as nat) && user.is_value((levels - 2) as nat),
+    //@         KeyPlace::JsonFieldOf { destination, field } => levels > 1 && destination.is_value((levels - 2) as nat) && field.is_value((levels - 2) as nat),
+    //@         KeyPlace::FormFieldOf { destination, field } => levels > 1 && destination.is_value((levels - 2) as nat) && field.is_value((levels - 2) as nat),
     //@     }
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
     //@         (KeyPlace::Header(p0), KeyPlace::Header(p0_b)) => p0.same_as(&p0_b),
     //@         (KeyPlace::QueryParameter(p0), KeyPlace::QueryParameter(p0_b)) => p0.same_as(&p0_b),
+    //@         (KeyPlace::HeaderOf { destination, header, prefix }, KeyPlace::HeaderOf { destination: destination_b, header: header_b, prefix: prefix_b }) => destination.same_as(&destination_b) && header.same_as(&header_b) && prefix.same_as(&prefix_b),
+    //@         (KeyPlace::BasicPasswordOf { destination, user }, KeyPlace::BasicPasswordOf { destination: destination_b, user: user_b }) => destination.same_as(&destination_b) && user.same_as(&user_b),
+    //@         (KeyPlace::JsonFieldOf { destination, field }, KeyPlace::JsonFieldOf { destination: destination_b, field: field_b }) => destination.same_as(&destination_b) && field.same_as(&field_b),
+    //@         (KeyPlace::FormFieldOf { destination, field }, KeyPlace::FormFieldOf { destination: destination_b, field: field_b }) => destination.same_as(&destination_b) && field.same_as(&field_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2609,6 +2621,26 @@ impl Canonical for KeyPlace {
                 out.push(b'\x01');
                 //@ proof { lemma_fields1(*p0); }
                 p0.encode(out, below.child())?;
+            }
+            KeyPlace::HeaderOf {
+                destination,
+                header,
+                prefix,
+            } => {
+                out.push(b'\x02');
+                write3(destination, header, prefix, out, below.child())?;
+            }
+            KeyPlace::BasicPasswordOf { destination, user } => {
+                out.push(b'\x03');
+                write2(destination, user, out, below.child())?;
+            }
+            KeyPlace::JsonFieldOf { destination, field } => {
+                out.push(b'\x04');
+                write2(destination, field, out, below.child())?;
+            }
+            KeyPlace::FormFieldOf { destination, field } => {
+                out.push(b'\x05');
+                write2(destination, field, out, below.child())?;
             }
         }
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
@@ -2644,6 +2676,52 @@ impl Canonical for KeyPlace {
                 let (got_p0, next) = Text::decode(input, n0, below.child())?;
                 //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
                 Ok((KeyPlace::QueryParameter(got_p0), next))
+            }
+            b'\x02' => {
+                let ((got_destination, got_header, got_prefix), next) =
+                    read3::<Name, Text, Text>(input, n0, below.child())?;
+                //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((
+                    KeyPlace::HeaderOf {
+                        destination: got_destination,
+                        header: got_header,
+                        prefix: got_prefix,
+                    },
+                    next,
+                ))
+            }
+            b'\x03' => {
+                let ((got_destination, got_user), next) = read2::<Name, Text>(input, n0, below.child())?;
+                //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((
+                    KeyPlace::BasicPasswordOf {
+                        destination: got_destination,
+                        user: got_user,
+                    },
+                    next,
+                ))
+            }
+            b'\x04' => {
+                let ((got_destination, got_field), next) = read2::<Name, Text>(input, n0, below.child())?;
+                //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((
+                    KeyPlace::JsonFieldOf {
+                        destination: got_destination,
+                        field: got_field,
+                    },
+                    next,
+                ))
+            }
+            b'\x05' => {
+                let ((got_destination, got_field), next) = read2::<Name, Text>(input, n0, below.child())?;
+                //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((
+                    KeyPlace::FormFieldOf {
+                        destination: got_destination,
+                        field: got_field,
+                    },
+                    next,
+                ))
             }
             _ => Err(InputError::Malformed {
                 reading: "a key's place",
