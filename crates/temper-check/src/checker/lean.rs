@@ -1787,7 +1787,6 @@ pub open spec fn lemma_step(lemmas: Map<String, Seq<Tm>>, args: Seq<Arg>) -> Opt
 }
 
 /// Lean's `Rule.conclude` for the rows written by hand, with `stepConclusion` for `cong` and `.lemma` for `lemma`.
-/// `arith_poly_norm` is not here: `README.md` says why.
 pub open spec fn computed_conclude(
     rule: Computed,
     sig: Sig,
@@ -1822,7 +1821,7 @@ pub open spec fn computed_conclude(
         Computed::ArithSumUb => arith_sum_ub(ps),
         Computed::ArithMultPos => arith_mult(true, args),
         Computed::ArithMultNeg => arith_mult(false, args),
-        Computed::ArithPolyNorm => None,
+        Computed::ArithPolyNorm => arith_poly_norm(sig, args),
         Computed::ArithPolyNormRel => arith_poly_norm_rel(sig, ps, args),
         Computed::IntTightUb => int_tight(true, ps),
         Computed::IntTightLb => int_tight(false, ps),
@@ -1855,6 +1854,141 @@ pub open spec fn premises_of(s: State, numbers: Seq<nat>) -> Option<Seq<Tm>>
             (Some(p), Some(ps)) => Some(seq![p] + ps),
             _ => None,
         }
+    }
+}
+
+// ---- Checker/Rules/Arithmetic.lean: the normal form ----
+
+/// Lean's `Polynomial`: its monomials, each a list of atoms in any order, with their coefficients.
+pub type Poly = Seq<(Seq<Tm>, int)>;
+
+/// Lean's `List.isPerm`.
+pub open spec fn is_perm(a: Seq<Tm>, b: Seq<Tm>) -> bool {
+    a.to_multiset() == b.to_multiset()
+}
+
+/// Lean's `addMonomial`.
+pub open spec fn add_monomial(p: Poly, a: Seq<Tm>, k: int) -> Poly
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        seq![(a, k)]
+    } else if is_perm(a, p[0].0) {
+        seq![(p[0].0, p[0].1 + k)] + p.drop_first()
+    } else {
+        seq![p[0]] + add_monomial(p.drop_first(), a, k)
+    }
+}
+
+/// Lean's `Polynomial.add`, whose `foldl` runs along `q`.
+pub open spec fn poly_add(p: Poly, q: Poly) -> Poly
+    decreases q.len(),
+{
+    if q.len() == 0 {
+        p
+    } else {
+        poly_add(add_monomial(p, q[0].0, q[0].1), q.drop_first())
+    }
+}
+
+/// Lean's `Polynomial.scale`.
+pub open spec fn poly_scale(k: int, p: Poly) -> Poly {
+    p.map_values(|t: (Seq<Tm>, int)| (t.0, k * t.1))
+}
+
+/// Lean's `Polynomial.addProduct`, whose `foldl` runs along `q`.
+pub open spec fn add_product(acc: Poly, a: Seq<Tm>, k: int, q: Poly) -> Poly
+    decreases q.len(),
+{
+    if q.len() == 0 {
+        acc
+    } else {
+        add_product(add_monomial(acc, a + q[0].0, k * q[0].1), a, k, q.drop_first())
+    }
+}
+
+/// Lean's `Polynomial.mul`, whose `foldl` runs along `p` from `acc`.
+pub open spec fn mul_from(acc: Poly, p: Poly, q: Poly) -> Poly
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        acc
+    } else {
+        mul_from(add_product(acc, p[0].0, p[0].1, q), p.drop_first(), q)
+    }
+}
+
+/// Lean's `Polynomial.mul`.
+pub open spec fn poly_mul(p: Poly, q: Poly) -> Poly {
+    mul_from(seq![], p, q)
+}
+
+/// Lean's `Polynomial.isZero`.
+pub open spec fn poly_is_zero(p: Poly) -> bool {
+    forall|i: int| 0 <= i < p.len() ==> #[trigger] p[i].1 == 0
+}
+
+/// A term as one monomial of itself.
+pub open spec fn poly_atom(t: Tm) -> Poly {
+    seq![(seq![t], 1int)]
+}
+
+/// Lean's `normalForm`, with `differenceForm` and `onlyForm` written out.
+pub open spec fn normal_form(t: Tm) -> Poly
+    decreases t,
+{
+    match t {
+        Tm::Int(n) => seq![(Seq::<Tm>::empty(), n)],
+        Tm::App(Head::Op(Op::Add), ts) => sum_form(ts),
+        Tm::App(Head::Op(Op::Mul), ts) => product_form(ts),
+        Tm::App(Head::Op(Op::Sub), ts) => {
+            if ts.len() == 2 {
+                poly_add(normal_form(ts[0]), poly_scale(-1, normal_form(ts[1])))
+            } else {
+                poly_atom(t)
+            }
+        }
+        Tm::App(Head::Op(Op::Neg), ts) => {
+            if ts.len() == 1 {
+                poly_scale(-1, normal_form(ts[0]))
+            } else {
+                poly_atom(t)
+            }
+        }
+        _ => poly_atom(t),
+    }
+}
+
+/// Lean's `sumForm`.
+pub open spec fn sum_form(ts: Seq<Tm>) -> Poly
+    decreases ts,
+{
+    if ts.len() == 0 {
+        seq![]
+    } else {
+        poly_add(normal_form(ts[0]), sum_form(ts.drop_first()))
+    }
+}
+
+/// Lean's `productForm`.
+pub open spec fn product_form(ts: Seq<Tm>) -> Poly
+    decreases ts,
+{
+    if ts.len() == 0 {
+        seq![(Seq::<Tm>::empty(), 1int)]
+    } else {
+        poly_mul(normal_form(ts[0]), product_form(ts.drop_first()))
+    }
+}
+
+/// Lean's `arithPolyNorm`.
+pub open spec fn arith_poly_norm(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && sort_of(sig, eq_left(args[0])) == Some(INT)
+        && sort_of(sig, eq_right(args[0])) == Some(INT)
+        && poly_is_zero(poly_add(normal_form(eq_left(args[0])), poly_scale(-1, normal_form(eq_right(args[0]))))) {
+        Some(args[0])
+    } else {
+        None
     }
 }
 @*/
