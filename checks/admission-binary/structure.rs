@@ -414,7 +414,18 @@ impl Graph {
         for node in metadata.get("resolve").get("nodes").arr() {
             let id = node.get("id").str().unwrap_or_default().to_string();
             let deps = node.get("deps").arr().iter();
-            depends.insert(id, deps.filter_map(|dep| dep.get("pkg").str().map(String::from)).collect());
+            let deps = deps.filter_map(|dep| dep.get("pkg").str().map(String::from));
+            // cargo's graph lists what a weak feature might bring, as wasmtime's `wasmtime-cranelift?/component-model`
+            // does, though nothing builds it. Sesh, on this edit for when `temper-serve` links modules: "all yes". What
+            // that node's own features turn on still counts.
+            let features = node.get("features").arr();
+            let compiler_on = features.iter().any(|one| matches!(one.str(), Some("cranelift" | "winch")));
+            let name_of = |of: &String| packages.get(of).map_or("", |(name, _): &(String, _)| name.as_str());
+            let is_wasmtime = name_of(&id) == "wasmtime";
+            let brought = |dep: &String| matches!(name_of(dep), "wasmtime-internal-cranelift" | "wasmtime-internal-winch");
+            let deps = deps.filter(|dep| compiler_on || !is_wasmtime || !brought(dep));
+            let deps: Vec<String> = deps.collect();
+            depends.insert(id, deps);
         }
         if packages.is_empty() || depends.is_empty() {
             return Err("cargo's graph holds nothing, so this read nothing".to_string());

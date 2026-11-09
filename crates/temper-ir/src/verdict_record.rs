@@ -301,6 +301,9 @@ pub struct VerdictRecord {
     pub stored: Option<Vec<u8>>,
     /// What the review step made of the bundle's modules (S-VERIFY-08).
     pub review: ModuleReviews,
+    /// What this verdict lets a node run of each module, by the hash of what admission compiled, so a node loads nothing
+    /// else (C-15). Each is `<the module's name> <that hash, in hex>`.
+    pub modules: Vec<String>,
 }
 
 /// `value` from `<word> <value>`.
@@ -375,6 +378,7 @@ impl VerdictRecord {
             ("step-not-run", &basis.steps_not_run),
             ("sheet", &self.sheet),
             ("published", &self.published),
+            ("module", &self.modules),
         ];
         for (word, values) in lists {
             for value in values {
@@ -436,6 +440,7 @@ impl VerdictRecord {
             published: Vec::new(),
             stored: None,
             review: ModuleReviews::default(),
+            modules: Vec::new(),
         };
         let mut whole = false;
         for line in lines {
@@ -473,6 +478,7 @@ impl VerdictRecord {
                 "step-not-run" => basis.steps_not_run.push(value.to_string()),
                 "sheet" => record.sheet.push(value.to_string()),
                 "published" => record.published.push(value.to_string()),
+                "module" => record.modules.push(value.to_string()),
                 "stored" => record.stored = Some(bytes_of_hex(value)?),
                 "review-answer" => record.review.answers.push(StoredReview::read(value)?),
                 "review-refused" => record.review.refused = Some(ReviewRefusal::read(value)?),

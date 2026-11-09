@@ -181,6 +181,7 @@ fn verdicts_name_the_hash(spec: &str, other_spec: &str, broken: &mut Vec<String>
         published: Vec::new(),
         stored: None,
         review: temper_ir::verdict_record::ModuleReviews::default(),
+        modules: Vec::new(),
     };
     let records = [admitting];
     if !matches!(decide_load(&one, &THIS_RELEASE, &records), Load::Serve { .. }) {

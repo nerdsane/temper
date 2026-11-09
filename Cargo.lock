@@ -3274,6 +3274,7 @@ dependencies = [
  "temper-policy",
  "temper-sim",
  "temper-step",
+ "temper-wasm",
 ]
 
 [[package]]
@@ -3290,6 +3291,7 @@ dependencies = [
  "temper-io",
  "temper-ir",
  "temper-kernel",
+ "temper-wasm",
  "temperd-runtime",
  "temperd-s3",
 ]
@@ -3304,6 +3306,7 @@ dependencies = [
  "temper-ir",
  "temper-kernel",
  "temper-step",
+ "temper-wasm",
  "temperd-dst",
  "temperd-execution",
  "temperd-messaging",
