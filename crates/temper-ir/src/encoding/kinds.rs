@@ -10,9 +10,7 @@ use crate::encoding::{Canonical, read_byte, spent};
 use crate::errors::InputError;
 use crate::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
 use crate::kinds::converter::Converter;
-use crate::kinds::door::{
-    Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder, Verifier,
-};
+use crate::kinds::door::{Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder, Verifier};
 use crate::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, UnaryOp};
 use crate::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use crate::kinds::module::{Constraint, ModuleContract, ModuleForm};
@@ -1971,6 +1969,7 @@ impl Canonical for RuleForm {
     //@         RuleForm::CrossRecord { holds } => seq![1u8] + fields1(holds),
     //@         RuleForm::Liveness { when, leads_to } => seq![2u8] + fields2(when, leads_to),
     //@         RuleForm::Step { record, holds } => seq![3u8] + fields2(record, holds),
+    //@         RuleForm::Policy { who, what, decides } => seq![4u8] + fields3(who, what, decides),
     //@     }
     //@ }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
@@ -1979,6 +1978,7 @@ impl Canonical for RuleForm {
     //@         RuleForm::CrossRecord { holds } => levels > 0 && holds.is_value((levels - 1) as nat),
     //@         RuleForm::Liveness { when, leads_to } => levels > 1 && when.is_value((levels - 2) as nat) && leads_to.is_value((levels - 2) as nat),
     //@         RuleForm::Step { record, holds } => levels > 1 && record.is_value((levels - 2) as nat) && holds.is_value((levels - 2) as nat),
+    //@         RuleForm::Policy { who, what, decides } => levels > 1 && who.is_value((levels - 2) as nat) && what.is_value((levels - 2) as nat) && decides.is_value((levels - 2) as nat),
     //@     }
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool {
@@ -1987,6 +1987,7 @@ impl Canonical for RuleForm {
     //@         (RuleForm::CrossRecord { holds }, RuleForm::CrossRecord { holds: holds_b }) => holds.same_as(&holds_b),
     //@         (RuleForm::Liveness { when, leads_to }, RuleForm::Liveness { when: when_b, leads_to: leads_to_b }) => when.same_as(&when_b) && leads_to.same_as(&leads_to_b),
     //@         (RuleForm::Step { record, holds }, RuleForm::Step { record: record_b, holds: holds_b }) => record.same_as(&record_b) && holds.same_as(&holds_b),
+    //@         (RuleForm::Policy { who, what, decides }, RuleForm::Policy { who: who_b, what: what_b, decides: decides_b }) => who.same_as(&who_b) && what.same_as(&what_b) && decides.same_as(&decides_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2010,6 +2011,10 @@ impl Canonical for RuleForm {
             RuleForm::Step { record, holds } => {
                 out.push(b'\x03');
                 write2(record, holds, out, below.child())?;
+            }
+            RuleForm::Policy { who, what, decides } => {
+                out.push(b'\x04');
+                write3(who, what, decides, out, below.child())?;
             }
         }
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
@@ -2063,6 +2068,18 @@ impl Canonical for RuleForm {
                     RuleForm::Step {
                         record: got_record,
                         holds: got_holds,
+                    },
+                    next,
+                ))
+            }
+            b'\x04' => {
+                let ((got_who, got_what, got_decides), next) = read3::<Who, What, Decision>(input, n0, below.child())?;
+                //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((
+                    RuleForm::Policy {
+                        who: got_who,
+                        what: got_what,
+                        decides: got_decides,
                     },
                     next,
                 ))
@@ -2148,12 +2165,85 @@ impl Canonical for TimerWhen {
     }
 }
 
+impl Canonical for DoorMark {
+    //@ open spec fn encoded(&self) -> Seq<u8> {
+    //@     match *self {
+    //@         DoorMark::KeepsTextForm { record, field } => seq![0u8] + fields2(record, field),
+    //@         DoorMark::ShortLivedReply { of, mark } => seq![1u8] + fields2(of, mark),
+    //@     }
+    //@ }
+    //@ open spec fn is_value(&self, levels: nat) -> bool {
+    //@     levels > 0 && match *self {
+    //@         DoorMark::KeepsTextForm { record, field } => levels > 1 && record.is_value((levels - 2) as nat) && field.is_value((levels - 2) as nat),
+    //@         DoorMark::ShortLivedReply { of, mark } => levels > 1 && of.is_value((levels - 2) as nat) && mark.is_value((levels - 2) as nat),
+    //@     }
+    //@ }
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
+    //@     match (*self, *other) {
+    //@         (DoorMark::KeepsTextForm { record, field }, DoorMark::KeepsTextForm { record: record_b, field: field_b }) => record.same_as(&record_b) && field.same_as(&field_b),
+    //@         (DoorMark::ShortLivedReply { of, mark }, DoorMark::ShortLivedReply { of: of_b, mark: mark_b }) => of.same_as(&of_b) && mark.same_as(&mark_b),
+    //@         _ => false,
+    //@     }
+    //@ }
+
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        let below = spent(depth.deeper())?;
+        match self {
+            DoorMark::KeepsTextForm { record, field } => {
+                out.push(b'\x00');
+                write2(record, field, out, below.child())?;
+            }
+            DoorMark::ShortLivedReply { of, mark } => {
+                out.push(b'\x01');
+                write2(of, mark, out, below.child())?;
+            }
+        }
+        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
+        Ok(())
+    }
+
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        //@ broadcast use lemma_holds_at_both, lemma_holds_at_tag;
+        let below = spent(depth.deeper())?;
+        let (tag, n0) = read_byte(input, at)?;
+        //@ proof { lemma_byte_form(input@, at as int); }
+        match tag {
+            b'\x00' => {
+                let ((got_record, got_field), next) = read2::<Name, Name>(input, n0, below.child())?;
+                //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((
+                    DoorMark::KeepsTextForm {
+                        record: got_record,
+                        field: got_field,
+                    },
+                    next,
+                ))
+            }
+            b'\x01' => {
+                let ((got_of, got_mark), next) = read2::<Name, ShortLived>(input, n0, below.child())?;
+                //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((
+                    DoorMark::ShortLivedReply {
+                        of: got_of,
+                        mark: got_mark,
+                    },
+                    next,
+                ))
+            }
+            _ => Err(InputError::Malformed {
+                reading: "a door's mark",
+            }),
+        }
+    }
+}
+
 impl Canonical for Door {
     //@ open spec fn encoded(&self) -> Seq<u8> {
     //@     match *self {
     //@         Door::Route(p0) => seq![0u8] + fields1(p0),
     //@         Door::KeyHandle(p0) => seq![1u8] + fields1(p0),
     //@         Door::Destination(p0) => seq![2u8] + fields1(p0),
+    //@         Door::Mark(p0) => seq![3u8] + fields1(p0),
     //@     }
     //@ }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
@@ -2161,6 +2251,7 @@ impl Canonical for Door {
     //@         Door::Route(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@         Door::KeyHandle(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@         Door::Destination(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
+    //@         Door::Mark(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@     }
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool {
@@ -2168,6 +2259,7 @@ impl Canonical for Door {
     //@         (Door::Route(p0), Door::Route(p0_b)) => p0.same_as(&p0_b),
     //@         (Door::KeyHandle(p0), Door::KeyHandle(p0_b)) => p0.same_as(&p0_b),
     //@         (Door::Destination(p0), Door::Destination(p0_b)) => p0.same_as(&p0_b),
+    //@         (Door::Mark(p0), Door::Mark(p0_b)) => p0.same_as(&p0_b),
     //@         _ => false,
     //@     }
     //@ }
@@ -2187,6 +2279,11 @@ impl Canonical for Door {
             }
             Door::Destination(p0) => {
                 out.push(b'\x02');
+                //@ proof { lemma_fields1(*p0); }
+                p0.encode(out, below.child())?;
+            }
+            Door::Mark(p0) => {
+                out.push(b'\x03');
                 //@ proof { lemma_fields1(*p0); }
                 p0.encode(out, below.child())?;
             }
@@ -2236,6 +2333,18 @@ impl Canonical for Door {
                 let (got_p0, next) = Destination::decode(input, n0, below.child())?;
                 //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
                 Ok((Door::Destination(got_p0), next))
+            }
+            b'\x03' => {
+                //@ proof {
+                //@     assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded()) && value is Mark
+                //@         implies holds_at(input@, n0 as int, value->Mark_0.encoded())
+                //@             && fields1(value->Mark_0) == value->Mark_0.encoded() by {
+                //@         lemma_fields1(value->Mark_0);
+                //@     }
+                //@ }
+                let (got_p0, next) = DoorMark::decode(input, n0, below.child())?;
+                //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((Door::Mark(got_p0), next))
             }
             _ => Err(InputError::Malformed { reading: "a door" }),
         }

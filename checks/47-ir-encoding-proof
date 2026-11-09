@@ -122,7 +122,7 @@ const LIBRARY_FILE: &str = "crates/temper-quint/src/library.rs";
 /// Where the number `IR_VERSION` holds is written.
 const LIMITS_FILE: &str = "crates/temper-ir/src/limits.rs";
 /// The version the theorems below state the forms of, with a row of its own in `LIBRARY_BY_VERSION`.
-const STATED_VERSION: u64 = 2;
+const STATED_VERSION: u64 = 3;
 const LIBRARY_BY_VERSION: [(u64, &str); 2] = [
     (1, "0e63731888669f6d151c2703478cc07c42baace3746a83b93b3941339db958bc"),
     (2, "361caee90841ae370c858c9a0980d54bbe1b7fbf12106ffdc439fb0edafba048"),
@@ -581,7 +581,7 @@ pub mod encoding_theorems {
         }
     }
 
-    // ---- what version 2 is ----
+    // ---- what this version is ----
     //
     // `STATED_VERSION` above says which this is, and the crate's number is held to it there, since no proof can
     // read a limit. A form written here can't change while the version stands: a new form takes a new number, and a
@@ -1359,16 +1359,17 @@ pub mod encoding_theorems {
 
     proof fn pins_of_RuleForm()
         ensures
-            forall|one: RuleForm| #[trigger] one.encoded() == match one { RuleForm::SingleRecord { record, holds } => seq![0u8] + (record.encoded() + holds.encoded()), RuleForm::CrossRecord { holds } => seq![1u8] + (holds.encoded()), RuleForm::Liveness { when, leads_to } => seq![2u8] + (when.encoded() + leads_to.encoded()), RuleForm::Step { record, holds } => seq![3u8] + (record.encoded() + holds.encoded()) },
-            forall|one: RuleForm, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { RuleForm::SingleRecord { record, holds } => levels > 1 && record.is_value((levels - 2) as nat) && holds.is_value((levels - 2) as nat), RuleForm::CrossRecord { holds } => levels > 0 && holds.is_value((levels - 1) as nat), RuleForm::Liveness { when, leads_to } => levels > 1 && when.is_value((levels - 2) as nat) && leads_to.is_value((levels - 2) as nat), RuleForm::Step { record, holds } => levels > 1 && record.is_value((levels - 2) as nat) && holds.is_value((levels - 2) as nat) }),
-            forall|one: RuleForm, other: RuleForm| #[trigger] one.same_as(&other) == match (one, other) { (RuleForm::SingleRecord { record, holds }, RuleForm::SingleRecord { record: record_b, holds: holds_b }) => record.same_as(&record_b) && holds.same_as(&holds_b), (RuleForm::CrossRecord { holds }, RuleForm::CrossRecord { holds: holds_b }) => holds.same_as(&holds_b), (RuleForm::Liveness { when, leads_to }, RuleForm::Liveness { when: when_b, leads_to: leads_to_b }) => when.same_as(&when_b) && leads_to.same_as(&leads_to_b), (RuleForm::Step { record, holds }, RuleForm::Step { record: record_b, holds: holds_b }) => record.same_as(&record_b) && holds.same_as(&holds_b), _ => false },
+            forall|one: RuleForm| #[trigger] one.encoded() == match one { RuleForm::SingleRecord { record, holds } => seq![0u8] + (record.encoded() + holds.encoded()), RuleForm::CrossRecord { holds } => seq![1u8] + (holds.encoded()), RuleForm::Liveness { when, leads_to } => seq![2u8] + (when.encoded() + leads_to.encoded()), RuleForm::Step { record, holds } => seq![3u8] + (record.encoded() + holds.encoded()), RuleForm::Policy { who, what, decides } => seq![4u8] + (who.encoded() + what.encoded() + decides.encoded()) },
+            forall|one: RuleForm, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { RuleForm::SingleRecord { record, holds } => levels > 1 && record.is_value((levels - 2) as nat) && holds.is_value((levels - 2) as nat), RuleForm::CrossRecord { holds } => levels > 0 && holds.is_value((levels - 1) as nat), RuleForm::Liveness { when, leads_to } => levels > 1 && when.is_value((levels - 2) as nat) && leads_to.is_value((levels - 2) as nat), RuleForm::Step { record, holds } => levels > 1 && record.is_value((levels - 2) as nat) && holds.is_value((levels - 2) as nat), RuleForm::Policy { who, what, decides } => levels > 1 && who.is_value((levels - 2) as nat) && what.is_value((levels - 2) as nat) && decides.is_value((levels - 2) as nat) }),
+            forall|one: RuleForm, other: RuleForm| #[trigger] one.same_as(&other) == match (one, other) { (RuleForm::SingleRecord { record, holds }, RuleForm::SingleRecord { record: record_b, holds: holds_b }) => record.same_as(&record_b) && holds.same_as(&holds_b), (RuleForm::CrossRecord { holds }, RuleForm::CrossRecord { holds: holds_b }) => holds.same_as(&holds_b), (RuleForm::Liveness { when, leads_to }, RuleForm::Liveness { when: when_b, leads_to: leads_to_b }) => when.same_as(&when_b) && leads_to.same_as(&leads_to_b), (RuleForm::Step { record, holds }, RuleForm::Step { record: record_b, holds: holds_b }) => record.same_as(&record_b) && holds.same_as(&holds_b), (RuleForm::Policy { who, what, decides }, RuleForm::Policy { who: who_b, what: what_b, decides: decides_b }) => who.same_as(&who_b) && what.same_as(&what_b) && decides.same_as(&decides_b), _ => false },
     {
-        assert forall|one: RuleForm| #[trigger] one.encoded() == match one { RuleForm::SingleRecord { record, holds } => seq![0u8] + (record.encoded() + holds.encoded()), RuleForm::CrossRecord { holds } => seq![1u8] + (holds.encoded()), RuleForm::Liveness { when, leads_to } => seq![2u8] + (when.encoded() + leads_to.encoded()), RuleForm::Step { record, holds } => seq![3u8] + (record.encoded() + holds.encoded()) } by {
+        assert forall|one: RuleForm| #[trigger] one.encoded() == match one { RuleForm::SingleRecord { record, holds } => seq![0u8] + (record.encoded() + holds.encoded()), RuleForm::CrossRecord { holds } => seq![1u8] + (holds.encoded()), RuleForm::Liveness { when, leads_to } => seq![2u8] + (when.encoded() + leads_to.encoded()), RuleForm::Step { record, holds } => seq![3u8] + (record.encoded() + holds.encoded()), RuleForm::Policy { who, what, decides } => seq![4u8] + (who.encoded() + what.encoded() + decides.encoded()) } by {
             match one {
                 RuleForm::SingleRecord { record, holds } => { lemma_fields2(record, holds); }
                 RuleForm::CrossRecord { holds } => { lemma_fields1(holds); }
                 RuleForm::Liveness { when, leads_to } => { lemma_fields2(when, leads_to); }
                 RuleForm::Step { record, holds } => { lemma_fields2(record, holds); }
+                RuleForm::Policy { who, what, decides } => { lemma_fields3(who, what, decides); }
             }
         }
     }
@@ -1387,17 +1388,32 @@ pub mod encoding_theorems {
         }
     }
 
+    proof fn pins_of_DoorMark()
+        ensures
+            forall|one: DoorMark| #[trigger] one.encoded() == match one { DoorMark::KeepsTextForm { record, field } => seq![0u8] + (record.encoded() + field.encoded()), DoorMark::ShortLivedReply { of, mark } => seq![1u8] + (of.encoded() + mark.encoded()) },
+            forall|one: DoorMark, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { DoorMark::KeepsTextForm { record, field } => levels > 1 && record.is_value((levels - 2) as nat) && field.is_value((levels - 2) as nat), DoorMark::ShortLivedReply { of, mark } => levels > 1 && of.is_value((levels - 2) as nat) && mark.is_value((levels - 2) as nat) }),
+            forall|one: DoorMark, other: DoorMark| #[trigger] one.same_as(&other) == match (one, other) { (DoorMark::KeepsTextForm { record, field }, DoorMark::KeepsTextForm { record: record_b, field: field_b }) => record.same_as(&record_b) && field.same_as(&field_b), (DoorMark::ShortLivedReply { of, mark }, DoorMark::ShortLivedReply { of: of_b, mark: mark_b }) => of.same_as(&of_b) && mark.same_as(&mark_b), _ => false },
+    {
+        assert forall|one: DoorMark| #[trigger] one.encoded() == match one { DoorMark::KeepsTextForm { record, field } => seq![0u8] + (record.encoded() + field.encoded()), DoorMark::ShortLivedReply { of, mark } => seq![1u8] + (of.encoded() + mark.encoded()) } by {
+            match one {
+                DoorMark::KeepsTextForm { record, field } => { lemma_fields2(record, field); }
+                DoorMark::ShortLivedReply { of, mark } => { lemma_fields2(of, mark); }
+            }
+        }
+    }
+
     proof fn pins_of_Door()
         ensures
-            forall|one: Door| #[trigger] one.encoded() == match one { Door::Route(p0) => seq![0u8] + (p0.encoded()), Door::KeyHandle(p0) => seq![1u8] + (p0.encoded()), Door::Destination(p0) => seq![2u8] + (p0.encoded()) },
-            forall|one: Door, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Door::Route(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Door::KeyHandle(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Door::Destination(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
-            forall|one: Door, other: Door| #[trigger] one.same_as(&other) == match (one, other) { (Door::Route(p0), Door::Route(p0_b)) => p0.same_as(&p0_b), (Door::KeyHandle(p0), Door::KeyHandle(p0_b)) => p0.same_as(&p0_b), (Door::Destination(p0), Door::Destination(p0_b)) => p0.same_as(&p0_b), _ => false },
+            forall|one: Door| #[trigger] one.encoded() == match one { Door::Route(p0) => seq![0u8] + (p0.encoded()), Door::KeyHandle(p0) => seq![1u8] + (p0.encoded()), Door::Destination(p0) => seq![2u8] + (p0.encoded()), Door::Mark(p0) => seq![3u8] + (p0.encoded()) },
+            forall|one: Door, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Door::Route(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Door::KeyHandle(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Door::Destination(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Door::Mark(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
+            forall|one: Door, other: Door| #[trigger] one.same_as(&other) == match (one, other) { (Door::Route(p0), Door::Route(p0_b)) => p0.same_as(&p0_b), (Door::KeyHandle(p0), Door::KeyHandle(p0_b)) => p0.same_as(&p0_b), (Door::Destination(p0), Door::Destination(p0_b)) => p0.same_as(&p0_b), (Door::Mark(p0), Door::Mark(p0_b)) => p0.same_as(&p0_b), _ => false },
     {
-        assert forall|one: Door| #[trigger] one.encoded() == match one { Door::Route(p0) => seq![0u8] + (p0.encoded()), Door::KeyHandle(p0) => seq![1u8] + (p0.encoded()), Door::Destination(p0) => seq![2u8] + (p0.encoded()) } by {
+        assert forall|one: Door| #[trigger] one.encoded() == match one { Door::Route(p0) => seq![0u8] + (p0.encoded()), Door::KeyHandle(p0) => seq![1u8] + (p0.encoded()), Door::Destination(p0) => seq![2u8] + (p0.encoded()), Door::Mark(p0) => seq![3u8] + (p0.encoded()) } by {
             match one {
                 Door::Route(p0) => { lemma_fields1(p0); }
                 Door::KeyHandle(p0) => { lemma_fields1(p0); }
                 Door::Destination(p0) => { lemma_fields1(p0); }
+                Door::Mark(p0) => { lemma_fields1(p0); }
             }
         }
     }
