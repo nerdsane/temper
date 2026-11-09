@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# What a handler sends, on the serving program itself, as a real process on a real bucket and real disk, by
+# tools/first-run/errands.sh: a move's message reaches a record of another actor through a node's Messaging, its end comes back as
+# the sender's next move, a timer comes due with nothing asking, and each of those holds across a kill -9, as a caller reads
+# them back over HTTP. The simulator holds the same app under faults, in a_quint_message_reaches_another_actor, and it can't say
+# what this program starts, so without this no check would see a node that drops what its handlers send.
+# The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
+# to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["C-14"]
+# route = "structure"
+set -uo pipefail
+image=docker.io/chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+for tool in docker curl openssl python3 rustup; do
+    command -v "$tool" >/dev/null || { echo "serve-messages: $tool is not here, so this can't run"; exit 2; }
+done
+docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null ||
+    { echo "serve-messages: the bucket's image can't be had, so this can't run"; exit 2; }
+work="$(mktemp -d)" || exit 2
+bucket=temper-messages-check-$$
+trap 'docker rm -f "$bucket" >/dev/null 2>&1; rm -rf "$work"' EXIT
+cargo build -q --locked -p temper-serve -p temper-admission || exit 2
+
+broken=0
+wrong() { echo "serve-messages: $1"; broken=1; }
+
+mkdir -p "$work/data" "$work/secrets"
+(umask 077
+    { openssl rand -hex 12; openssl rand -hex 24; } >"$work/secrets/keys"
+    { read -r access; read -r secret; } <"$work/secrets/keys"
+    printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
+        "$access" "$secret" >"$work/secrets/s3.json"
+    printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf")
+port=$((20000 + RANDOM % 20000))
+docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
+    -v "$work/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
+    -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null || { echo "serve-messages: the bucket did not start"; exit 2; }
+endpoint=http://127.0.0.1:$port
+s3() { curl -s --config "$work/secrets/curl.conf" -o /dev/null -w '%{http_code}' "$@"; }
+echo ready >"$work/ready"
+for _ in $(seq 1 60); do
+    s3 -X PUT "$endpoint/run" >/dev/null
+    [ "$(s3 -T "$work/ready" "$endpoint/run/ready")" = 200 ] && break
+    sleep 1
+done
+[ "$(s3 -X DELETE "$endpoint/run/ready")" = 204 ] || { echo "serve-messages: the bucket did not come up"; exit 2; }
+
+FIRST_RUN_PORT=$((40000 + RANDOM % 20000)) tools/first-run/errands.sh "$work/run" "$endpoint" run "$work/secrets/keys" \
+    >"$work/printed" 2>&1
+ended=$?
+[ "$ended" = 0 ] || wrong "the run ended $ended"
+printed() { grep -q "$1" "$work/printed"; }
+printed '^admission: admitted ' || wrong "admission did not admit a bundle with no rules"
+printed '^never held ' && wrong "$(grep '^never held ' "$work/printed" | head -1)"
+[ "$(grep -c '"status":"Landed"' "$work/printed")" -ge 2 ] || wrong "a message's end did not come back, before and after kill -9"
+printed '"taken":2' || wrong "a desk did not take each errand's message once"
+printed '"tidied":true' || wrong "a timer did not fire with nothing asking"
+grep -q '^4[0-9][0-9] {"code":"[a-z_]*"' <(grep -A1 "App.take  # as ann" "$work/printed") || wrong "a person's own ask of a move only a message makes was not refused"
+
+if [ "$broken" = 0 ]; then
+    echo "serve-messages: ok"
+else
+    cut -c1-200 "$work/printed" | tail -n 30
+fi
+exit "$broken"

@@ -1,7 +1,8 @@
 //! `temper-serve`: one real node on a real bucket and real disk, answering the routes over plain HTTP.
 //!
 //! It starts as `temper-serve --node <number> --listen <address> --bucket-endpoint <url> --bucket <name>
-//! --bucket-keys <file> --data <directory> --root-key <file> --platform-issuer <file>`, with `--stores <directory>`,
+//! --bucket-keys <file> --data <directory> --root-key <file> --platform-issuer <file> --messaging <address>
+//! --node-authority <file> --node-certificate <file> --node-key <file>`, with `--stores <directory>`,
 //! `--vault-store <url>` and any number of `--app <app's key prefix> <bundle's hash> <verdicts directory>` if told.
 //!
 //! It decides nothing: [`temper_api`] says what a request asks, the node's actors say what comes of it, and a verdict
@@ -49,7 +50,7 @@ use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport};
 use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
-    Asked, Confirmed, Latest, Node, NodeSettings, Standing as NodeStanding, file_under, run_here,
+    Asked, Confirmed, Latest, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, file_under, run_here,
 };
 use temperd_s3::PlainSettings;
 
@@ -125,6 +126,10 @@ struct Settings {
     data: String,
     root_key: String,
     platform_issuer: String,
+    messaging: String,
+    node_authority: String,
+    node_certificate: String,
+    node_key: String,
     /// Where admission keeps each app's store, by the app's key prefix.
     stores: Option<String>,
     /// The operator's store that holds the key table and the vault's sealed values. A node told of none keeps neither,
@@ -148,6 +153,10 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
             "--data" => settings.data = next("--data takes a directory")?,
             "--root-key" => settings.root_key = next("--root-key takes a file")?,
             "--platform-issuer" => settings.platform_issuer = next("--platform-issuer takes a file")?,
+            "--messaging" => settings.messaging = next("--messaging takes an address")?,
+            "--node-authority" => settings.node_authority = next("--node-authority takes a file")?,
+            "--node-certificate" => settings.node_certificate = next("--node-certificate takes a file")?,
+            "--node-key" => settings.node_key = next("--node-key takes a file")?,
             "--stores" => settings.stores = Some(next("--stores takes a directory")?),
             "--vault-store" => settings.vault_store = Some(next("--vault-store takes a URL")?),
             "--app" => settings.apps.push(NamedApp {
@@ -174,6 +183,10 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
         &settings.data,
         &settings.root_key,
         &settings.platform_issuer,
+        &settings.messaging,
+        &settings.node_authority,
+        &settings.node_certificate,
+        &settings.node_key,
     ];
     if told.iter().any(|setting| setting.is_empty()) {
         return Err(WillNotServe::Usage(
@@ -850,6 +863,12 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         .map_err(|_| WillNotServe::Usage("--node takes a number"))?;
     let bucket_keys = bucket_keys_of(&read("the bucket's keys", &settings.bucket_keys)?)?;
     let issuer = configured_issuer_of(&read("the platform issuer", &settings.platform_issuer)?)?;
+    let messaging = NodeMessaging {
+        listen: settings.messaging.clone(),
+        authority: read("the node's authority", &settings.node_authority)?.into_bytes(),
+        certificate: read("the node's certificate", &settings.node_certificate)?.into_bytes(),
+        key: read("the node's key", &settings.node_key)?.into_bytes(),
+    };
     let mut api = Api::new(KeyMaterial::from_bytes(seed));
     let host = ModuleHost::new().map_err(|_| WillNotServe::Node)?;
     let (bundles, followed, outside_work) = bundles_of(&settings.apps, &settings.overdue_fires, &mut api, &host)?;
@@ -874,6 +893,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             bucket_name: settings.bucket.clone(),
             bucket_keys,
             scan_ms: WAKE_SCAN_EVERY.value().0,
+            messaging,
         },
         given,
     )
@@ -905,7 +925,8 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let jitter = sha256(&[seed.as_slice(), boot.to_be_bytes().as_slice()].concat()).0;
     outside::start(
         &shell.node,
-        (outside_work, app_of),
+        outside_work,
+        app_of,
         host.deadline_clock(),
         jitter,
         hear_grants,
@@ -981,27 +1002,19 @@ mod outside {
         node: ThisNode,
         doors: Vec<Door>,
         door: EgressDoor,
-        /// Every app's modules on this node, each reached only through its app's handle.
-        modules: Arc<ScopedMap<AppModules>>,
-        app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
+        modules: ModulesHere,
         /// What makes each draw of jitter its own: a digest of the root key's file and this boot.
         seed: KeyBytes,
         draws: AtomicU64,
     }
 
     impl OnThisHost {
-        fn of(
-            node: ThisNode,
-            doors: &[Door],
-            (modules, app_of): (Arc<ScopedMap<AppModules>>, fn(&str) -> Option<ScopeHandle<AppScope>>),
-            seed: KeyBytes,
-        ) -> Self {
+        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, seed: KeyBytes) -> Self {
             Self {
                 node,
                 door: EgressDoor::new(Client::on_this_host(), doors, &[]),
                 doors: doors.to_vec(),
                 modules,
-                app_of,
                 seed,
                 draws: AtomicU64::new(0),
             }
@@ -1016,12 +1029,7 @@ mod outside {
 
     impl Clone for OnThisHost {
         fn clone(&self) -> Self {
-            Self::of(
-                self.node.clone(),
-                &self.doors,
-                (Arc::clone(&self.modules), self.app_of),
-                self.drawn(),
-            )
+            Self::of(self.node.clone(), &self.doors, self.modules.clone(), self.drawn())
         }
     }
 
@@ -1060,18 +1068,27 @@ mod outside {
 
         /// A call reaches the modules of its actor's own app, or none, and fails as one that could not be made.
         fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value) -> Running<'a> {
-            let (modules, app, module, input) = (
-                Arc::clone(&self.modules),
-                (self.app_of)(actor),
-                module.clone(),
-                input.clone(),
-            );
-            Box::pin(on_a_thread(move || {
-                match app.as_ref().and_then(|app| modules.get(app)) {
-                    Some(held) => held.run(&module, &input),
-                    None => (ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0)),
-                }
-            }))
+            let (modules, module, input) = (self.modules.clone(), module.clone(), input.clone());
+            let actor = actor.to_owned();
+            Box::pin(on_a_thread(move || modules.run(&actor, &module, &input)))
+        }
+    }
+
+    /// Every app's modules on this node, each reached only through its app's handle, and what says which app an actor's
+    /// name is of, from the one door that reads a name.
+    #[derive(Clone)]
+    struct ModulesHere {
+        held: Arc<ScopedMap<AppModules>>,
+        app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
+    }
+
+    impl ModulesHere {
+        /// A call of a module of this actor's own app, or of none, which fails as a call that could not be made.
+        fn run(&self, actor: &str, module: &Name, input: &Value) -> (ModuleEnded, Count) {
+            match (self.app_of)(actor).and_then(|app| self.held.get(&app)) {
+                Some(modules) => modules.run(module, input),
+                None => (ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0)),
+            }
         }
     }
 
@@ -1090,17 +1107,18 @@ mod outside {
         pub modules: AppModules,
     }
 
-    /// Starts this node's outside work: each app here and what says which app an actor is of, the clock its module calls'
+    /// Starts this node's outside work: each app here, what says which app an actor is of, the clock its module calls'
     /// deadlines count, a seed of jitter, and what else hears of each commit, since a node tells one reader. An app that
     /// declares no destination and no module can ask nothing, so its commits cost nothing here.
     pub fn start(
         node: &ThisNode,
-        (apps, app_of): (Vec<AppHeld>, fn(&str) -> Option<ScopeHandle<AppScope>>),
+        apps: Vec<AppHeld>,
+        app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
         clock: DeadlineClock,
         seed: KeyBytes,
         mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
     ) -> Result<(), WillNotServe> {
-        let mut held = ScopedMap::default();
+        let mut held = ScopedMap::new();
         let mut asking = Vec::new();
         for app in apps {
             if !app.modules.is_empty() || app.doors.iter().any(|door| matches!(door, Door::Destination(..))) {
@@ -1108,17 +1126,15 @@ mod outside {
             }
             held.insert(&app.app, app.modules);
         }
-        let modules = Arc::new(held);
+        let modules = ModulesHere {
+            held: Arc::new(held),
+            app_of,
+        };
         let mut works: Vec<AppsWork> = asking
             .into_iter()
             .map(|(prefix, doors)| AppsWork {
                 control: format!("{prefix}{CONTROL_ACTOR}"),
-                work: NodeWork::new(OnThisHost::of(
-                    node.clone(),
-                    &doors,
-                    (Arc::clone(&modules), app_of),
-                    seed,
-                )),
+                work: NodeWork::new(OnThisHost::of(node.clone(), &doors, modules.clone(), seed)),
                 prefix,
             })
             .collect();
