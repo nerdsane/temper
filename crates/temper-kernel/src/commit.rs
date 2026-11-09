@@ -34,7 +34,7 @@
 //! no count (S-WORK-09).
 
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -943,8 +943,6 @@ struct LogSoFar {
     last_time: Option<Time>,
     /// The timers its commits left armed.
     timers: BTreeMap<Name, ArmedTimer>,
-    /// Every timer any of its commits has armed, live or not.
-    ever_armed: BTreeSet<Name>,
     /// The dedup index: each key's last commit (S-COMMIT-03).
     seen: BTreeMap<CommitKey, DedupEntry>,
     /// The position of the last commit that wrote each record, which an If-Match reads (S-READ-03).
@@ -1055,7 +1053,6 @@ impl LogSoFar {
                             key,
                         },
                     );
-                    self.ever_armed.insert((*timer).clone());
                 }
                 TimerChange::Cancel { timer } => {
                     self.timers.remove(*timer);
@@ -1243,7 +1240,7 @@ fn fire_retries() -> u32 {
 
 /// The key of the fire of this timer armed at this position: one position of this log and one timer, so no two
 /// armings share it and no retry works it out again.
-fn fire_key(armed_at: u64, timer: &Name) -> String {
+pub fn fire_key(armed_at: u64, timer: &Name) -> String {
     format!("fire/{armed_at}/{}", timer.as_str())
 }
 
@@ -1637,23 +1634,21 @@ impl ActorMachine for MoveMachine {
 
     /// A timer's payload is the move it fires, and the row that move commits spends the timer's arming. It
     /// fires only under G-LIVE and G-DUE, read here in the transaction of its own commit, so it may come any
-    /// number of times and each arming fires once (S-WORK-02). A timer the log never armed has no arming to
-    /// check, which no commit can leave set: only a fixture that hands a move through the seam does that.
+    /// number of times and each arming fires once (S-WORK-02). A delivery the log holds no live arming for, one
+    /// no commit ever armed included, finds nothing to fire and writes nothing.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
         let request = MoveRequest::from_bytes(&timer.payload)?;
         let fired = Name::parse(&timer.name)?;
         let log = LogSoFar::read(self.table.app(), txn)?;
-        if log.ever_armed.contains(&fired) {
-            let Some(armed) = log.live_arming(&fired, &request) else {
-                return Ok(());
-            };
-            // Commit time is what the due check reads, and this clock may have stepped back since the host
-            // read it, so the row goes back to its due time and nothing fires yet.
-            if log.commit_time(txn.now()) < armed.due {
-                let deadline_ms = seam_ms(&armed.due)
-                    .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
-                return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
-            }
+        let Some(armed) = log.live_arming(&fired, &request) else {
+            return Ok(());
+        };
+        // Commit time is what the due check reads, and this clock may have stepped back since the host
+        // read it, so the row goes back to its due time and nothing fires yet.
+        if log.commit_time(txn.now()) < armed.due {
+            let deadline_ms = seam_ms(&armed.due)
+                .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
+            return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
         }
         self.commit_move(log.next_position, log, &request, Cause::TimerFire, Some(&fired), txn)?;
         Ok(())
