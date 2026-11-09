@@ -39,8 +39,11 @@ pub enum Exploration {
     FoundARun,
     /// No such run within its printed bounds. This is "explored to depth N", and it proves nothing.
     NoRunWithinItsBounds,
-    /// It did not run, or did not finish.
-    DidNotFinish,
+    /// A budget stopped it with no run found. That says nothing of the rule, so the proof goes on after it, and
+    /// the verdict prints that budget as one of its bounds.
+    StoppedOnABudget,
+    /// It did not run, or it ended on a defect of its own, so it gave nothing a verdict can stand on.
+    DidNotRun,
 }
 
 /// What a liveness proof assumes happens.
@@ -118,8 +121,10 @@ pub fn verdict_of(facts: &Facts) -> Verdict /*@ named verdict @*/
         // The checker is the only judge: nothing else makes a rule proven. So no "unknown", no bare
         // "unsat", no unsupported construct and no exhausted budget can.
         (verdict is Proven) ==> (facts.proof is Accepted),
-        // The explorer goes first, and finding nothing is required before any claim.
-        (verdict is Proven || verdict is RuntimeEnforced) ==> (facts.exploration is NoRunWithinItsBounds),
+        // The explorer goes first, and finding nothing, whether its search finished or stopped on a budget, is
+        // required before any claim.
+        (verdict is Proven || verdict is RuntimeEnforced)
+            ==> (facts.exploration is NoRunWithinItsBounds || facts.exploration is StoppedOnABudget),
         // A run means the rule is false, and the refusal says so.
         (facts.exploration is FoundARun) ==> (verdict == Verdict::Rejected(RefusedAs::False)),
         // A liveness proof may assume only what the kernel does by itself.
@@ -132,11 +137,15 @@ pub fn verdict_of(facts: &Facts) -> Verdict /*@ named verdict @*/
         // says what would fix it.
         (facts.reach is AcrossActorsUncovered && !(facts.proof is Accepted) && !(facts.exploration is FoundARun))
             ==> (verdict == Verdict::Rejected(RefusedAs::NeedsCoordination)),
-        // And a proof that does all it should is worth what it says.
-        (facts.proof is Accepted && facts.exploration is NoRunWithinItsBounds
+        // And a proof that does all it should is worth what it says. A search that stopped on a budget found no
+        // run and says nothing of the rule, so the proof goes on after it.
+        (facts.proof is Accepted
+            && (facts.exploration is NoRunWithinItsBounds || facts.exploration is StoppedOnABudget)
             && (facts.kind is Safety || facts.assumes is OnlyWhatTheKernelDoes)) ==> (verdict is Proven),
-        // A safety rule inside one actor, explored and unproven, is checked on every move instead.
-        (facts.kind is Safety && facts.reach is OneActor && facts.exploration is NoRunWithinItsBounds)
+        // A safety rule inside one actor, explored and unproven, is checked on every move instead, whether its
+        // search finished or stopped on a budget.
+        (facts.kind is Safety && facts.reach is OneActor
+            && (facts.exploration is NoRunWithinItsBounds || facts.exploration is StoppedOnABudget))
             ==> (verdict is Proven || verdict is RuntimeEnforced),
 @*/
 {
@@ -144,7 +153,11 @@ pub fn verdict_of(facts: &Facts) -> Verdict /*@ named verdict @*/
         return Verdict::Rejected(RefusedAs::False);
     }
     let accepted = matches!(facts.proof, ProofOutcome::Accepted(_));
-    let explored = matches!(facts.exploration, Exploration::NoRunWithinItsBounds);
+    // A search that stopped on a budget found no run, as one that finished found none, and says no more of the rule.
+    let explored = matches!(
+        facts.exploration,
+        Exploration::NoRunWithinItsBounds | Exploration::StoppedOnABudget
+    );
     let assumes_only_the_kernel = match facts.kind {
         RuleKind::Safety => true,
         RuleKind::Liveness => matches!(facts.assumes, Assumes::OnlyWhatTheKernelDoes),

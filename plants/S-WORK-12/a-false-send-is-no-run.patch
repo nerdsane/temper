@@ -2,10 +2,10 @@ check: 48-explorer-follow-ons
 why: S-WORK-12: a search that ended on a false send reads as no run within its bounds, so a rule it settled goes on to ask a solver.
 
 diff --git a/crates/temper-admission/src/rules.rs b/crates/temper-admission/src/rules.rs
-index 9b8870821..706843689 100644
+index f608f6abe..4d8275b35 100644
 --- a/crates/temper-admission/src/rules.rs
 +++ b/crates/temper-admission/src/rules.rs
-@@ -96,8 +96,8 @@ fn exploration_of_rule<M>(rule: &Rule, ending: &Ending<M>) -> Exploration {
+@@ -97,8 +97,8 @@ fn exploration_of_rule<M>(rule: &Rule, ending: &Ending<M>) -> Exploration {
  
  fn exploration_of<M>(ending: &Ending<M>) -> Exploration {
      match ending {
@@ -13,6 +13,6 @@ index 9b8870821..706843689 100644
 -        Ending::Exhausted | Ending::HitDepthBound => Exploration::NoRunWithinItsBounds,
 +        Ending::Broken(_) | Ending::NeverAnswered(_) => Exploration::FoundARun,
 +        Ending::SendRefused(_) | Ending::Exhausted | Ending::HitDepthBound => Exploration::NoRunWithinItsBounds,
-         Ending::RanOutOfBudget(_) | Ending::AssignmentsPastBudget { .. } | Ending::CheckerDefect(_) => {
-             Exploration::DidNotFinish
-         }
+         Ending::RanOutOfBudget(_) | Ending::AssignmentsPastBudget { .. } => Exploration::StoppedOnABudget,
+         Ending::CheckerDefect(_) => Exploration::DidNotRun,
+     }

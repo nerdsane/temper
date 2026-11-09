@@ -171,20 +171,33 @@ fn names_a_solver_keeps_are_renamed(log: &mut Log) -> Result<(), String> {
     Ok(())
 }
 
-/// A rule the search can't finish says so, by the budget, and it is not proven however easy its proof.
+/// A rule the search can't finish says so, by the budget. A search that stopped found no run and says nothing of the
+/// rule, so its proof goes on after it, and the verdict prints what stopped the search as one of its bounds.
 fn a_search_past_its_budget_says_so(tools: &Tools, log: &mut Log) -> Result<(), String> {
     let judged = judge(COUNTER, tools)?;
     let rule = judged.rules.first().ok_or("the counter has a rule")?;
     log.check(
-        rule.verdict.outcome == RuleOutcome::RejectedNotYetProven
-            && rule.ran_out.as_deref() == Some(&BudgetKind::StatesPerRule.to_string()),
+        rule.ran_out.as_deref() == Some(&BudgetKind::StatesPerRule.to_string()),
+        format!("a count with no bound runs out of a rule's states and says so: {:?}", rule.ran_out),
+    );
+    log.check(
+        rule.verdict.outcome == RuleOutcome::Proven && judged.asked == 1 && rule.spent.steps > 0,
         format!(
-            "a count with no bound runs out of a rule's states and says so: {} {:?}",
+            "and its proof goes on after it, which the checker accepts: {}, {} asked, {:?}",
             rule.verdict.outcome.word(),
-            rule.ran_out
+            judged.asked,
+            rule.spent
         ),
     );
-    log.check(judged.asked == 0, "and no solver is asked, since a search cut off leaves nothing a proof can admit");
+    let record = verdict_with(spec_of(COUNTER)?.as_bytes(), Vec::new(), tools);
+    log.check(
+        record.rules.iter().any(|one| one.rule == rule.verdict.rule && one.outcome == RuleOutcome::Proven)
+            && record.basis.bounds.iter().any(|bound| {
+                bound.starts_with(&format!("{} explored to depth", rule.verdict.rule))
+                    && bound.ends_with(&format!("ran out of {}", BudgetKind::StatesPerRule))
+            }),
+        format!("the gate's record has it proven, with what stopped its search as a bound: {:?}", record.basis.bounds),
+    );
     let app = app_of(COUNTER)?;
     let proofs: Vec<RuleQuestions> = questions_of(&app, Asking::OnePerRule)
         .into_iter()
@@ -197,7 +210,7 @@ fn a_search_past_its_budget_says_so(tools: &Tools, log: &mut Log) -> Result<(), 
             .rules
             .iter()
             .all(|rule| matches!(rule.outcome, ProofOutcome::Accepted(_))),
-        "though a proof of it exists, so what stopped it is the search's budget",
+        "the same proof as asked alone, so what stopped the search was its budget and not the rule",
     );
     let narrow = Budget {
         states_per_rule: Count(4),
@@ -213,12 +226,37 @@ fn a_search_past_its_budget_says_so(tools: &Tools, log: &mut Log) -> Result<(), 
     )
     .map_err(|failure| format!("{failure:?}"))?;
     log.check(
-        judged.rules.iter().all(|rule| rule.ran_out.is_some()),
+        judged.rules.iter().all(|rule| rule.ran_out.is_some()) && !judged.rules.is_empty(),
         "a search stopped short names what stopped it, on an app whose rule is true",
     );
     log.check(
-        !judged.rules.iter().any(|rule| rule.verdict.outcome == RuleOutcome::Proven),
-        "and nothing a search cut off is called proven",
+        judged.rules.iter().all(|rule| rule.verdict.outcome == RuleOutcome::Proven)
+            && judged.asked == judged.rules.len() as u64,
+        format!(
+            "and each rule a search cut off is proven by its proof, which goes on after it: {:?}",
+            judged.rules.iter().map(|rule| rule.verdict.outcome.word()).collect::<Vec<_>>()
+        ),
+    );
+    let no_proof = ProofBudget {
+        cvc5_per_rule: Count(0),
+        cvc5_per_app: Count(0),
+        z3_per_rule: Count(0),
+        z3_per_app: Count(0),
+        steps_per_rule: Count(0),
+        steps_per_app: Count(0),
+    };
+    let judged = judge_rules_under(&app_of(ALL_PROVEN)?, tools, &mut ProofStore::default(), &narrow, &no_proof)
+        .map_err(|failure| format!("{failure:?}"))?;
+    log.check(
+        judged.rules.iter().all(|rule| {
+            rule.verdict.outcome == RuleOutcome::RuntimeEnforced
+                && rule.ran_out.as_deref().is_some_and(|said| said.contains(", and its proof "))
+        }) && !judged.rules.is_empty(),
+        format!(
+            "but with no proof the checker accepts, a search cut off proves nothing: a rule inside one record is checked \
+             on every move, and its bounds name both budgets: {:?}",
+            judged.rules.iter().map(|rule| (rule.verdict.outcome.word(), &rule.ran_out)).collect::<Vec<_>>()
+        ),
     );
     Ok(())
 }
