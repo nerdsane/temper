@@ -106,6 +106,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-kernel`.
 - **Fixed:** open. No scenario on main holds it, since one would fail.
 
+## 21. A rule that compared two rows whole refused every move once the clock had moved
+
+- **Scenario:** `a_quint_rule_compares_rows_by_their_fields` seed 1. First seen in 6 of 280 runs of private ports through the same path, on 3 apps, whose ids are in `work/`.
+- **Found at:** 581e7bcf for the public scenario. What first said so was `scenarios/kernel/quint-apps/watching.rs`, comparing a refusal with the one step.
+- **Wrong:** a step rule such as `a.status == Retired implies a == { ...b, status: Retired }` is true to Quint, whose rows hold only what `Row` declares. A row in the kernel also holds `created` and `updated`, and the move sets `updated`, so the equality read false as soon as a commit's time differed from the last, and the move was refused as `RuleBroken`. A grep finds such a rule in 12 of the private ports, so a real app could never make those moves.
+- **Where:** our code, `temper-quint`'s lowering of `==` and `!=`.
+- **Fixed:** the commit after the one that lists this. `==` and `!=` on a record-shaped value compare the fields its type declares, and a comparison of anything else is unchanged.
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1

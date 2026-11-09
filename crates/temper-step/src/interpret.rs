@@ -172,6 +172,91 @@ impl<'a, T> Frame<'a, T> {
     }
 }
 
+/// The record type of this table, if this is a table.
+fn record_of_table(table: &Expr) -> Option<&Name> {
+    match table {
+        Expr::Table(record) | Expr::NextTable(record) => Some(record),
+        Expr::This
+        | Expr::Literal(_)
+        | Expr::Bound(_)
+        | Expr::Input(_)
+        | Expr::Context(_)
+        | Expr::CausedBy(_)
+        | Expr::CallerIs(_)
+        | Expr::AgentKindIs(_)
+        | Expr::Field { .. }
+        | Expr::Stamp { .. }
+        | Expr::Unary(..)
+        | Expr::Binary(..)
+        | Expr::Many(..)
+        | Expr::If { .. }
+        | Expr::MakeRecord(_)
+        | Expr::With { .. }
+        | Expr::MakeMap(_)
+        | Expr::Put { .. }
+        | Expr::Variant { .. }
+        | Expr::Match { .. }
+        | Expr::Bind { .. }
+        | Expr::Fold { .. }
+        | Expr::Format { .. }
+        | Expr::CronNext { .. }
+        | Expr::Digest(_)
+        | Expr::Calendar { .. } => None,
+    }
+}
+
+/// The record type of the table these are the keys of, if they are.
+fn record_of_keys(keys: &Expr) -> Option<&Name> {
+    match keys {
+        Expr::Unary(UnaryOp::Keys, table) => record_of_table(table),
+        Expr::Unary(
+            UnaryOp::Not
+            | UnaryOp::Negate
+            | UnaryOp::Size
+            | UnaryOp::Length
+            | UnaryOp::Head
+            | UnaryOp::Tail
+            | UnaryOp::PersonOf,
+            _,
+        )
+        | Expr::This
+        | Expr::Literal(_)
+        | Expr::Bound(_)
+        | Expr::Input(_)
+        | Expr::Context(_)
+        | Expr::CausedBy(_)
+        | Expr::CallerIs(_)
+        | Expr::AgentKindIs(_)
+        | Expr::Field { .. }
+        | Expr::Stamp { .. }
+        | Expr::Binary(..)
+        | Expr::Many(..)
+        | Expr::If { .. }
+        | Expr::MakeRecord(_)
+        | Expr::With { .. }
+        | Expr::MakeMap(_)
+        | Expr::Put { .. }
+        | Expr::Variant { .. }
+        | Expr::Match { .. }
+        | Expr::Bind { .. }
+        | Expr::Fold { .. }
+        | Expr::Format { .. }
+        | Expr::CronNext { .. }
+        | Expr::Digest(_)
+        | Expr::Calendar { .. }
+        | Expr::Table(_)
+        | Expr::NextTable(_) => None,
+    }
+}
+
+/// An id a table is asked about, as an id of the table's own type: `child_id` starts from its parent's.
+fn keyed_as<S: ValueSide>(side: &mut S, table: Option<&Name>, id: S::Term) -> Step<S::Term> {
+    match table {
+        Some(record) => side.id_of(record, &id),
+        None => Ok(id),
+    }
+}
+
 fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, depth: DepthLeft) -> Step<S::Term>
 /*@
     requires
@@ -272,6 +357,18 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             )?;
             binary(side, BinaryOp::Implies, &first, &second)
         }
+        Expr::Binary(BinaryOp::Get, one, two) => {
+            let first = eval(side, one, frame, below.child())?;
+            let second = eval(side, two, frame, below.child())?;
+            let second = keyed_as(side, record_of_table(one), second)?;
+            binary(side, BinaryOp::Get, &first, &second)
+        }
+        Expr::Binary(BinaryOp::Contains, one, two) => {
+            let first = eval(side, one, frame, below.child())?;
+            let second = eval(side, two, frame, below.child())?;
+            let second = keyed_as(side, record_of_keys(one), second)?;
+            binary(side, BinaryOp::Contains, &first, &second)
+        }
         Expr::Binary(
             op @ (BinaryOp::Iff
             | BinaryOp::Equal
@@ -287,15 +384,13 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             | BinaryOp::GreaterOrEqual
             | BinaryOp::TimePlus
             | BinaryOp::TimeBetween
-            | BinaryOp::Contains
             | BinaryOp::Union
             | BinaryOp::Intersection
             | BinaryOp::Difference
             | BinaryOp::IsSubset
             | BinaryOp::Append
             | BinaryOp::Concat
-            | BinaryOp::At
-            | BinaryOp::Get),
+            | BinaryOp::At),
             one,
             two,
         ) => {

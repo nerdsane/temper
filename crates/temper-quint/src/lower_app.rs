@@ -270,6 +270,15 @@ impl<'p, 'a> Reading<'p, 'a> {
             let mut table = String::from(module.name);
             table.push_str("_rows");
             self.lowering.tables.insert(table, record.clone());
+            if let Some(TypeDeclared::Alias { aliased, .. }) = module.types.get("Row").copied()
+                && let TypeKind::Record(row) = &aliased.kind
+            {
+                let mut fields = Vec::new();
+                for field in &row.fields {
+                    fields.push(self.lowering.wire(index, field.label.text, field.label.span)?);
+                }
+                self.lowering.row_fields.insert(record.clone(), fields);
+            }
             self.lowering.records.insert(index, record);
             let Some(moves) = moves_of(module) else {
                 return self.not_literal(index, module.module.span, "moves");
