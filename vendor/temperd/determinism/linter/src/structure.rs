@@ -40,7 +40,8 @@ const KERNEL: &[Rule] = &[
     NoSuppression,
     NoPanic,
 ];
-/// The same, for the crate that seals, and what RustCrypto's AEAD names in the types it hands back.
+/// The same, for the crate that seals and checks signatures, and what RustCrypto's AEAD and ES256 name in the types
+/// they hand back.
 const KERNEL_THAT_SEALS: &[Rule] = &[
     NoTests,
     NoWorld(&[]),
@@ -50,10 +51,24 @@ const KERNEL_THAT_SEALS: &[Rule] = &[
         "chacha20poly1305",
         "cipher",
         "crypto_common",
+        "ecdsa",
+        "elliptic_curve",
         "hybrid_array",
         "inout",
+        "p256",
+        "sec1",
+        "signature",
         "typenum",
     ]),
+    NoSuppression,
+    NoPanic,
+];
+/// The crate that runs an app's modules: it decides, and asks wasmtime, which returns its errors as `anyhow`'s and says
+/// what stopped a module by this one type.
+const MODULE_HOST: &[Rule] = &[
+    NoTests,
+    NoWorld(&[]),
+    ListedReach(&["anyhow", "wasmtime", "wasmtime_environ::trap_encoding::Trap"]),
     NoSuppression,
     NoPanic,
 ];
@@ -64,6 +79,19 @@ const POLICY: &[Rule] = &[
     NoWorld(&[]),
     ListedReach(&["cedar_policy_core", "smol_str::SmolStr"]),
     NoSuppression,
+    NoPanic,
+];
+/// The one crate with one `unsafe` call (Sesh: one small crate may use `unsafe` to load precompiled modules), which reaches
+/// that call and what it takes and gives back. It has no `NoSuppression`, since its one call stands behind one `#[expect]`
+/// and every other crate's `forbid` can't be lowered. `checks/49-one-unsafe-call` holds its code token by token instead.
+const MODULE_LOAD: &[Rule] = &[
+    NoTests,
+    NoWorld(&[]),
+    ListedReach(&[
+        "anyhow::Error",
+        "wasmtime::runtime::component::component::Component",
+        "wasmtime::engine::Engine",
+    ]),
     NoPanic,
 ];
 /// The crate that decides, and alone touches the operating system or the network.
@@ -97,6 +125,15 @@ const HOST: &[Rule] = &[
         "temperd_ownership::actor_prefix",
         "temperd_ownership::Now",
     ]),
+    NoSuppression,
+    NoPanic,
+];
+/// The serving program: it decides nothing, goes out through the I/O crate, and runs a node by what the runtime's
+/// own node part offers a program, on plain settings.
+const SERVE: &[Rule] = &[
+    NoTests,
+    NoWorld(&[IO_FAILURE_KIND]),
+    ListedReach(&[IO_CRATE, "temperd_runtime::node", "temperd_s3::PlainSettings"]),
     NoSuppression,
     NoPanic,
 ];
@@ -196,9 +233,10 @@ static CRATES: &[(&str, &[Rule])] = &[
     ("temper-quint-parser", KERNEL),
     ("temper-host", HOST),
     ("temper-api", KERNEL),
-    ("temper-wasm", KERNEL),
+    ("temper-wasm", MODULE_HOST),
+    ("temper-module-load", MODULE_LOAD),
     ("temper-policy", POLICY),
-    ("temper-serve", KERNEL),
+    ("temper-serve", SERVE),
     ("temper-admission", ADMISSION),
     ("temper-bundle", THROUGH_IO),
     ("temper-egress", THROUGH_IO),

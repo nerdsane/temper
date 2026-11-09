@@ -13,5 +13,6 @@ workspace = true
 temper-egress = { path = "../temper-egress" }
 temper-ir = { path = "../temper-ir" }
 temper-kernel = { path = "../temper-kernel" }
+temper-policy = { path = "../temper-policy" }
 temperd-execution = { path = "../../vendor/temperd/crates/execution" }
 temperd-ownership = { path = "../../vendor/temperd/crates/ownership" }

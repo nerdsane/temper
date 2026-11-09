@@ -1,6 +1,6 @@
-//! S-VERIFY-04, as far as it goes before admission exists: the search, its renaming shortcut, its bounds,
-//! its report, its replay, its fairness and its budgets, on small step functions of its own and, through
-//! `on_the_step`, on small apps through the real step.
+//! S-VERIFY-04, as far as this check reads it: the search, its renaming shortcut, its bounds, its report, its replay,
+//! its fairness and its budgets, on small step functions of its own and, through `on_the_step`, on small apps through
+//! the real step. Admission's second step runs this same search first on every rule, and `gate_checks` holds that.
 
 use temper_check::explorer::bounds::{input_candidates, instance_for, renamings};
 use temper_check::explorer::liveness::search_liveness;
@@ -67,6 +67,7 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     a_refused_send_spends_what_it_keeps(log);
     a_refused_send_spends_only_the_start_it_keeps(log);
     each_budget_is_refused_by_name(log);
+    a_search_cut_at_its_depth_is_no_pass(log);
     an_action_past_its_budget_runs_nothing(log);
     no_search_stops_at_a_silent_cap(log);
     // B-04 counts this one in executed instructions, since Stateright counts no unit of ours and the two
@@ -82,8 +83,11 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     println!(
         "not yet, so S-VERIFY-04 is not met in full: the corpus's apps through the one step here, since those are private \
          and run on the laptop only, the corpus budgets calibrated on the reference machine, the known answers of the language trial, of v1's two checkers and of id inputs, written \
-         in Quint, the Verus and Lean proofs of the search (C-12), and the shell that runs many searches. Apps through \
-         the one step run one commit time and one principal, with no kernel-run actor, policy, Quarantine or move on \
+         in Quint, what C-12 has left to prove of the search (checks/49-lean-explorer holds its Lean proof for any step \
+         function, and checks/49-core-proofs prints how far the proof of its Rust has come), the small checker reading \
+         the one fairness predicate, since only the explorer calls run_is_fair and a liveness rule has no question yet, \
+         Jev's search off the admission path with its replayable seed, a counterexample to a proven rule kept as a \
+         regression scenario, and the shell that runs many searches. Apps through the one step run one commit time and one principal, with no kernel-run actor, policy, Quarantine or move on \
          pending work. The one-order shortcut waits on corpus measurements, as S-VERIFY-04 says, so it is not built"
     );
     Ok(())
@@ -178,6 +182,7 @@ fn the_bounds_come_from_the_rule(log: &mut Log) {
             kind: RuleKind::Safety,
             mentions: vec![0, 1],
             compares: vec![1],
+            at_least: 0,
         }],
     };
     let both = instance_for(&two_types, &two_types.rules[0]);
@@ -218,6 +223,7 @@ fn the_bounds_come_from_the_rule(log: &mut Log) {
             kind: RuleKind::Safety,
             mentions: vec![0],
             compares: vec![],
+            at_least: 0,
         }],
     };
     let reached = instance_for(&connected, &connected.rules[0]);
@@ -810,6 +816,64 @@ fn each_budget_is_refused_by_name(log: &mut Log) {
         format!(
             "a liveness search whose states and edges reach {bytes_each} bytes per state is refused, naming that budget: {}",
             report.ending_line()
+        ),
+    );
+}
+
+/// A search cut at its depth bound says so, a liveness search as a safety search does: it can't clear what it did not
+/// reach. An app's budget names the depth each of its searches runs under, its sends' among them.
+fn a_search_cut_at_its_depth_is_no_pass(log: &mut Log) {
+    let one_level = Levels(1);
+    let facts = Approvals.facts();
+    let limits = SearchLimits {
+        max_depth: one_level,
+        ..no_limits()
+    };
+    for (index, rule) in facts.rules.iter().enumerate() {
+        let instance = instance_for(&facts, rule);
+        let report = search_liveness(&Approvals, &instance, index, &limits).report;
+        log.check(
+            report.ending == Ending::HitDepthBound && report.depth_reached == 1,
+            format!(
+                "{}: a liveness search stopped at depth 1 says it hit its bound: {}",
+                rule.name,
+                report.ending_line()
+            ),
+        );
+    }
+    let shallow = Budget {
+        max_depth: one_level,
+        states_per_rule: Count(u64::MAX),
+        states_per_app: Count(u64::MAX),
+        bytes_per_state: BYTES_PER_EXPLORED_STATE.value(),
+    };
+    let report = explore_app(&Approvals, &shallow);
+    log.check(
+        !report.rules.is_empty()
+            && report
+                .rules
+                .iter()
+                .all(|rule| rule.ending == Ending::HitDepthBound && rule.bounds.max_depth == one_level),
+        format!(
+            "approvals: every search of an app stops at the depth its budget names, and prints it: {:?}",
+            report.rules.iter().map(|rule| rule.ending_line()).collect::<Vec<_>>()
+        ),
+    );
+    let on_another_type = crate::fixtures::pairs::Pairs {
+        rules: vec![RuleFacts {
+            name: "says_nothing_of_the_sends".to_string(),
+            kind: RuleKind::Safety,
+            mentions: vec![4],
+            compares: vec![],
+            at_least: 0,
+        }],
+    };
+    let report = explore_app(&on_another_type, &shallow);
+    log.check(
+        report.sends.len() == 2 && report.sends.iter().all(|send| send.bounds.max_depth == one_level),
+        format!(
+            "pairs: so does each search of sends: {:?}",
+            report.sends.iter().map(|send| send.ending_line()).collect::<Vec<_>>()
         ),
     );
 }

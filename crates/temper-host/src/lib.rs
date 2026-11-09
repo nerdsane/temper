@@ -6,16 +6,39 @@ pub mod door;
 pub mod node;
 pub mod scope;
 
+use temper_ir::limits::{OVERDUE_FROM, OVERDUE_RATE_SPAN};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
+use temperd_execution::FirePace;
 use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
+use temper_kernel::overdue::OverduePace;
 use temper_kernel::scope::{InputError, RunningScope};
 use temper_kernel::served::NodeBundles;
+use temper_kernel::start::{StartFailure, StartRead, StoreSaid, said_at_start};
+use temperd_execution::FailureKind;
 
 use crate::scope::{name_under, running_scope};
 
 pub mod node_task;
+
+/// What the kernel hears of what the runtime says a failure of a store came to.
+pub const fn store_said(kind: Option<FailureKind>) -> StoreSaid {
+    match kind {
+        Some(FailureKind::FileUnreadable) => StoreSaid::FileUnreadable,
+        Some(FailureKind::DiskRefused) => StoreSaid::DiskRefused,
+        Some(FailureKind::Other) | None => StoreSaid::Other,
+    }
+}
+
+/// What a start that could not go on says as its error: the word for what its store said, if that says anything, and
+/// otherwise why it stopped.
+fn start_error(why: MachineError, store: StoreSaid) -> String {
+    match store {
+        StoreSaid::Other => why.0,
+        StoreSaid::FileUnreadable | StoreSaid::DiskRefused => StartFailure::of_store(store).word().to_owned(),
+    }
+}
 
 /// A machine as the runtime sees it, made by what `M` says.
 pub struct Hosted<M: temper_kernel::MakesMachine>(M::Machine);
@@ -45,6 +68,9 @@ impl Txn for HandlerTxn<'_> {
     }
     fn epoch(&self) -> u64 {
         self.ctx.epoch()
+    }
+    fn store_said(&self) -> StoreSaid {
+        store_said(self.ctx.store_failure())
     }
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
         self.ctx.get(key).map_err(MachineError)
@@ -77,6 +103,69 @@ impl Txn for HandlerTxn<'_> {
     }
 }
 
+/// The transaction a start runs in: it reads what a move's does, counts what it read, and writes nothing, which a start
+/// hook's refuses anyway (S-CLUSTER-02, S-CLUSTER-06).
+struct StartTxn<'a, 'b> {
+    txn: &'a mut HandlerTxn<'b>,
+    read: StartRead,
+}
+
+/// What a start that tries to write hears.
+fn a_start_writes_nothing() -> MachineError {
+    MachineError("a start writes nothing".to_owned())
+}
+
+impl Txn for StartTxn<'_, '_> {
+    fn now(&self) -> u64 {
+        self.txn.now()
+    }
+    fn epoch(&self) -> u64 {
+        self.txn.epoch()
+    }
+    fn store_said(&self) -> StoreSaid {
+        self.txn.store_said()
+    }
+    fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
+        let row = self.txn.get(key)?;
+        self.read.read_row(row.as_ref().map_or(0, Vec::len));
+        Ok(row)
+    }
+    fn put(&mut self, _key: &[u8], _value: &[u8]) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
+    fn delete(&mut self, _key: &[u8]) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
+    fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
+        let rows = self.txn.list(prefix, start, most)?;
+        for (key, value) in &rows {
+            self.read.read_row(key.len().saturating_add(value.len()));
+        }
+        Ok(rows)
+    }
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
+    fn set_timer(&mut self, _name: &str, _deadline: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
+    fn cancel_timer(&mut self, _name: &str) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
+}
+
+/// Tells a machine what its node holds of its app, before it decides anything. A start and a door each do this, so what
+/// a door says of an actor is what that actor's own machine would.
+pub(crate) fn told_what_it_serves(
+    machine: &mut impl ActorMachine,
+    given: &NodeBundles,
+    running: &Result<RunningScope, InputError>,
+) {
+    if let Ok(RunningScope::Actor(actor)) = running {
+        let app = actor.app();
+        machine.serves(given.held(&app));
+        machine.keeps_overdue_to(OverduePace::of(&app, given.overdue_of(&app)));
+    }
+}
+
 impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     /// What this node's program started it with.
     type Given = NodeBundles;
@@ -85,20 +174,40 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         let mut machine = M::machine();
         let mut txn = HandlerTxn::new(ctx);
         machine.runs_in(txn.scope.clone()).map_err(|e| e.0)?;
-        if let Ok(RunningScope::Actor(actor)) = &txn.scope {
-            machine.serves(given.held(&actor.app()));
+        told_what_it_serves(&mut machine, given, &txn.scope);
+        if let Ok(running) = &txn.scope {
+            machine.answers_through(&temper_policy::CedarDoors, running);
         }
-        machine.start(&mut txn).map_err(|e| e.0)?;
         let running = txn.scope.clone().ok();
+        let mut starting = StartTxn {
+            txn: &mut txn,
+            read: StartRead::default(),
+        };
         machine
-            .recovered(running.as_ref(), &mut txn)
+            .start(&mut starting)
+            .map_err(|why| start_error(why, starting.store_said()))?;
+        machine
+            .recovered(running.as_ref(), &mut starting)
             .map_err(|why| why.word().to_owned())?;
+        let read = starting.read;
+        machine.started_on(read);
         Ok(Self(machine))
+    }
+    /// What the operator states for its app, counted for the whole app on this node (B-10). A platform log is in no app,
+    /// and takes its turn as it comes.
+    fn fire_pace(&self) -> Option<FirePace> {
+        self.0.overdue_pace().map(|pace| FirePace {
+            group: pace.group().to_owned(),
+            overdue_after_ms: OVERDUE_FROM.value().0,
+            most_in_a_span: pace.stated().fires_a_second().0,
+            span_ms: OVERDUE_RATE_SPAN.value().0,
+            at_once: pace.stated().at_once().0,
+        })
     }
     /// What this start's read through the read door came to, which is what its node reports it by.
     fn said_at_start(&self) -> Vec<u8> {
         match self.0.read_at_start() {
-            Ok(read) => vec![read.said()],
+            Ok(read) => said_at_start(read, self.0.read_by_start()),
             Err(why) => why.word().as_bytes().to_vec(),
         }
     }

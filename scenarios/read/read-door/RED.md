@@ -1,0 +1,10 @@
+# Red
+
+A read decided for who asks (S-READ-01, S-AUTH-11), at a commit that takes its behaviour out: an engine error on a read gives every field. The next commit but one puts it back.
+
+scenario=a_read_is_decided_for_who_asks seed=1 commit=d2dd0d4b79b3abab41765c2afd59c8ab6ce95e79 assertion=transition 145: erin's read of the book heard Found { fields: {Name("barred"): Text("barred"), Name("broken"): Text("broken"), Name("created"): Time(Time(Int { negative: false, magnitude: [] })), Name("for_a_kind"): Text("for_a_kind"), Name("for_agents"): Text("for_agents"), Name("for_apps"): Text("for_apps"), Name("owner"): User(OpaqueId("ann")), Name("status"): Sum { variant: Name("Live"), payload: None }, Name("updated"): Time(Time(Int { negative: false, magnitude: [11, 184] })), Name("while_asked"): Text("while_asked"), Name("while_now"): Text("while_now")}, reflects: Reflects { actor: "book-1", position: Some(2) } }
+
+These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
+
+scenario=a_read_is_decided_for_who_asks seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: BookOpen must apply, and it answered Ok(Refused { reason: NoKey })
+scenario=reads_and_guards_go_through_the_door seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 92: ann's read of a Order heard Absent { reflects: Reflects { actor: "order-1", position: None } }, and must hear Some({"created", "owner", "secret", "status", "title", "updated"})

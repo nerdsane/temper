@@ -27,7 +27,7 @@ fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
         "Note",
         ORDER,
         MOVED_ON,
-        vec![("text", temper_ir::values::Value::Text("moved on".to_owned()))],
+        vec![("text", temper_ir::values::Value::Text("moved on".into()))],
     );
     run.committed(1, ORDER, &moved_on)?;
 

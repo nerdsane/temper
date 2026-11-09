@@ -20,7 +20,8 @@ use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_step::rule_checks::Reads;
 
-use crate::policy::{Authority, PolicyDoor, ReadAnswer, ReadRequest, RequestResource};
+use crate::commit::CommitRecord;
+use crate::policy::{Authority, DecidedBy, PolicyDoor, ReadAnswer, ReadRequest, RequestResource};
 
 /// What a machine asks its read decisions of, and the grants it reads.
 #[derive(Debug)]
@@ -118,6 +119,88 @@ impl AuthorizedRead {
     pub const fn fields(&self) -> &BTreeMap<Name, Value> {
         &self.fields
     }
+
+    /// What this decision lets through of its record as this commit left it, which is what a page of history holds
+    /// (S-READ-05): nothing, if the commit comes after the position this was decided at or wrote no such record, and
+    /// otherwise only the fields this decision let through.
+    pub(crate) fn as_left_by(&self, commit: &CommitRecord) -> Option<BTreeMap<Name, Value>> {
+        if commit.position > self.position {
+            return None;
+        }
+        let mut written = commit.written.iter();
+        let left = written.find(|one| one.record == self.record && one.id == self.id)?;
+        let mut fields = left.fields.clone();
+        fields.retain(|field, _| self.fields.contains_key(field));
+        Some(fields)
+    }
+}
+
+/// What decided a read the door refused this caller, which is all its refusal may say of it (S-POLICY-06).
+pub(crate) fn decided_read(stored: StoredRecord, caller: &Principal, at: ReadAt<'_>, under: &UnderPolicy) -> DecidedBy {
+    let resource = RequestResource {
+        record: stored.record,
+        id: stored.id,
+        fields: stored.fields,
+    };
+    let asked = ReadRequest::for_record(caller, at.cause, at.now.clone(), resource, &under.authority);
+    under.door.read_decided_by(&asked)
+}
+
+/// What the door makes of a read of a record its actor's log doesn't hold.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ReadOfNothing {
+    /// This caller may read such a record, so it may hear that it isn't there.
+    MayHear,
+    /// This caller may not, and hears what it would of a record it may not read.
+    Refused,
+    /// The policy could not decide, which withholds everything (S-AUTH-11).
+    Undecided,
+}
+
+fn request_of_nothing(
+    record: &Name,
+    id: &OpaqueId,
+    caller: &Principal,
+    at: ReadAt<'_>,
+    under: &UnderPolicy,
+) -> ReadRequest {
+    let resource = RequestResource {
+        record: record.clone(),
+        id: id.clone(),
+        fields: BTreeMap::new(),
+    };
+    ReadRequest::for_record(caller, at.cause, at.now.clone(), resource, &under.authority)
+}
+
+/// May this caller hear that this record isn't there? It is asked of the policy first, as a read of a record that is
+/// there, so what a caller it refuses hears says nothing of which it is, or of how far its log has come. A machine under
+/// no door has no statements to ask, as in [`AuthorizedRead::mint`].
+pub(crate) fn read_of_nothing(
+    (record, id): (&Name, &OpaqueId),
+    caller: &Principal,
+    at: ReadAt<'_>,
+    under: Option<&UnderPolicy>,
+) -> ReadOfNothing {
+    let Some(under) = under else {
+        return ReadOfNothing::MayHear;
+    };
+    let asked = request_of_nothing(record, id, caller, at, under);
+    match under.door.of_nothing().readable(&asked) {
+        ReadAnswer::Fields(readable) if readable.is_empty() => ReadOfNothing::Refused,
+        ReadAnswer::Fields(_) => ReadOfNothing::MayHear,
+        ReadAnswer::EngineError { .. } => ReadOfNothing::Undecided,
+    }
+}
+
+/// What decided a read of a record that isn't there, which is all its refusal may say of it (S-POLICY-06).
+pub(crate) fn decided_read_of_nothing(
+    (record, id): (&Name, &OpaqueId),
+    caller: &Principal,
+    at: ReadAt<'_>,
+    under: &UnderPolicy,
+) -> DecidedBy {
+    let asked = request_of_nothing(record, id, caller, at, under);
+    under.door.of_nothing().read_decided_by(&asked)
 }
 
 /// What the door says of a guard's reads.

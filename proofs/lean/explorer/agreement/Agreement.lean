@@ -116,7 +116,7 @@ def runLine (line : String) : String :=
       let sys := plain states starts edges
       let bounds : Bounds := ⟨depth, maxStates, .perRule, bytesPerState⟩
       let report := explore sys (store Nat 1) (fun state => bad.contains state) bounds id noRenaming
-      showReport (fun state => s!"[{state}]") report (report.neverEnabled sys (· % 3) actions)
+      showReport (fun state => s!"[{state}]") report (report.neverEnabledExpanded sys (· % 3) actions)
     | _ => "not a system"
   | "S" :: rest =>
     match rest.map String.toNat! with
@@ -129,7 +129,7 @@ def runLine (line : String) : String :=
       let bounds : Bounds := ⟨depth, maxStates, .perRule, noBytesBudget⟩
       let isBad state := bad[holding state]! == 1
       let report := explore sys (store (List Nat) 3) isBad bounds sorted kit
-      showReport (fun state => s!"{state}") report (report.neverEnabled sys (· % 3) actions)
+      showReport (fun state => s!"{state}") report (report.neverEnabledExpanded sys (· % 3) actions)
     | _ => "not a system"
   | _ => "not a system"
 

@@ -50,6 +50,7 @@ impl ExploreStep for Climb {
             kind: RuleKind::Safety,
             mentions: vec![at],
             compares: vec![],
+            at_least: 0,
         };
         AppFacts {
             record_types: (0..self.tops.len()).map(|at| format!("Type{at}")).collect(),

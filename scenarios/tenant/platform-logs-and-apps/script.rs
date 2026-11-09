@@ -59,7 +59,7 @@ pub fn name(text: &str) -> Name {
     }
 }
 pub fn text(text: &str) -> Value {
-    Value::Text(text.to_owned())
+    Value::Text(text.into())
 }
 pub fn user(id: &str) -> Value {
     Value::User(OpaqueId::new(id.to_owned()))
@@ -131,7 +131,7 @@ const POINTS: [(&str, &str); 3] = [
 pub fn keys(version: u64) -> Value {
     let at = usize::try_from(version).unwrap_or(0) % POINTS.len();
     let (x, y) = POINTS[at];
-    Value::List(vec![Value::Record(BTreeMap::from([
+    Value::List(vec![Value::Record(temper_ir::sorted::SortedMap::from([
         (name("kid"), text(&format!("k{version}"))),
         (name("crv"), text("P-256")),
         (name("x"), text(x)),
@@ -828,7 +828,7 @@ impl Script {
         };
         let tenant = TenantMade {
             id,
-            log: log.clone(),
+            log: log.to_string(),
             made_at: made.position,
             people: pair("people", "records"),
             managing: pair("control", "apps"),

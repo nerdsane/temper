@@ -158,7 +158,11 @@ fn most_assignments<F: ExploreStep>(fixture: &F, instance: &Instance<F::Value>) 
             .map(|(_, input)| instance.values_of(*input).len() as u64)
             .product::<u64>()
     };
-    (0..facts.actions.len()).map(of_action).max().unwrap_or(1)
+    (0..facts.actions.len())
+        .filter(|action| fixture.action_runs_in(*action, instance))
+        .map(of_action)
+        .max()
+        .unwrap_or(1)
 }
 
 /// What every state and move says is reachable: `(actions never enabled, branches never taken)`.
@@ -363,7 +367,7 @@ pub fn compare<F: Twin + Drivable>(fixture: F, tlc: &Tlc, log: &mut Log) -> Resu
                 );
                 log.check(
                     reaches_what_it_claims(&fixture, &instance, &searched),
-                    format!("{at} ({shortcut:?}): what it says it never reached is exactly true of what it stored"),
+                    format!("{at} ({shortcut:?}): what it says it never reached is exactly true of what it expanded"),
                 );
                 match &searched.report.ending {
                     Ending::Broken(run) => {
@@ -412,14 +416,16 @@ pub fn compare<F: Twin + Drivable>(fixture: F, tlc: &Tlc, log: &mut Log) -> Resu
     compare_liveness(fixture, tlc, log)
 }
 
-/// What a report says it never reached, read from the states it claims with none of the search's code.
+/// What a report says it never reached, read from the states it says it expanded with none of the search's code.
+/// (Sesh, 9 November, "1 3 4 5 6 - yes", to turning the coverage pass off: it reads those, no longer all it claims.)
 fn reaches_what_it_claims<F: ExploreStep>(
     fixture: &F,
     instance: &Instance<F::Value>,
     searched: &Searched<F::Move>,
 ) -> bool {
-    let states = claimed_states(searched);
-    let states: Vec<F::State> = states.iter().filter_map(|bytes| fixture.decode(bytes)).collect();
+    let states: Vec<F::State> = (0..searched.report.expanded as u32)
+        .filter_map(|index| fixture.decode(searched.store.state(index)?))
+        .collect();
     never_reached(fixture, instance, &states)
         == (
             searched.report.never_enabled.clone(),
@@ -441,15 +447,23 @@ fn check_coverage_claim<F: Drivable>(
         all_tried,
         states,
     } = level_sizes(fixture, instance);
-    // Exactly what those states reach, with nothing of the search's in it.
+    // Exactly what the states it expanded reach, with nothing of the search's in it, and each line says how many.
     let reaches = |report: &Report<F::Move>| {
-        let claimed = states.get(..report.states as usize).unwrap_or_default();
-        never_reached(fixture, instance, claimed) == (report.never_enabled.clone(), report.never_taken.clone())
+        let expanded = states.get(..report.expanded as usize).unwrap_or_default();
+        let over = format!(
+            "(only over the {} of {} states it expanded)\n",
+            report.expanded, report.states
+        );
+        let printed = report.to_string();
+        never_reached(fixture, instance, expanded) == (report.never_enabled.clone(), report.never_taken.clone())
+            && printed.matches(&over).count() == 2
     };
+    // It went on from every level before the last one it finished, and from none of that.
+    let before_the_last = |finished: usize| finished.checked_sub(1).map_or(0, |level| sizes[level] as u64);
     let total = sizes.last().copied().unwrap_or(0) as u64;
     log.check(
-        total == full.states,
-        format!("{at}: a plain walk finds the same {total} states"),
+        total == full.states && full.expanded == full.states,
+        format!("{at}: a plain walk finds the same {total} states, and with nothing left it expanded them all"),
     );
     log.check(
         all_tried == full.tried,
@@ -463,6 +477,7 @@ fn check_coverage_claim<F: Drivable>(
         };
         let report = search(fixture, instance, None, Shortcut::None, &limits).report;
         let holds = report.states == sizes[depth] as u64
+            && report.expanded == before_the_last(depth)
             && report.depth_reached == depth as u64
             && (report.ending == Ending::HitDepthBound || sizes.len() == depth);
         if !holds || !reaches(&report) {
@@ -490,9 +505,10 @@ fn check_coverage_claim<F: Drivable>(
         let fits = |level: &usize| tried[*level] <= states_at_most && sizes[*level] as u64 <= states_at_most;
         let finished = (0..sizes.len()).rev().find(fits).unwrap_or(0);
         let holds = if states_at_most < most {
-            report.states == 0 && matches!(report.ending, Ending::AssignmentsPastBudget { .. })
+            report.states == 0 && report.expanded == 0 && matches!(report.ending, Ending::AssignmentsPastBudget { .. })
         } else {
             report.states == sizes[finished] as u64
+                && report.expanded == before_the_last(finished)
                 && report.depth_reached == finished as u64
                 && report.ending == Ending::RanOutOfBudget(BudgetKind::StatesPerRule)
         };

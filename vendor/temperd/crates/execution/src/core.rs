@@ -4,8 +4,8 @@
 //!
 //! One slot per actor, with one `run` field, so one handler per actor on this node.
 use crate::{
-    Config, Firing, LibraryRun, Message, MessageId, Outcome, Outgoing, RefuseReason, RunResult,
-    TimerChange, TimerReport,
+    Config, FirePace, Firing, LibraryRun, Message, MessageId, Outcome, Outgoing, RefuseReason,
+    RunResult, TimerChange, TimerReport,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use temperd_ownership::{Activation, Now};
@@ -48,9 +48,16 @@ pub enum Event {
     HookFailed(Activation),
     /// Keep this actor loaded, however long it is idle, until it is let go.
     Pin(String),
+    /// Stop keeping this actor loaded: its idle time starts now.
+    Unpin(String),
     /// Let this actor go as soon as it has nothing to do, whatever its idle time.
     LetGo(String),
     // From the executor. Each names its work.
+    /// How this activation's overdue timers are kept to a pace, said just before it is built.
+    Paced {
+        activation: Activation,
+        pace: Option<FirePace>,
+    },
     Built {
         work: u64,
         activation: Activation,
@@ -218,7 +225,6 @@ pub enum Effect {
     WakeRefused(String),
     /// Ownership says this node owns the actor, so a wake belongs there.
     WakeMoved {
-        address: String,
         actor: String,
         node: u64,
     },
@@ -272,6 +278,8 @@ struct Running {
     turn_before: Turn,
     /// None for a run with no caller.
     message: Option<MessageId>,
+    /// The group whose overdue run this is.
+    paced: Option<String>,
     deadline_ms: Option<u64>,
     /// The handler has returned, and the commit waits for the bucket to confirm its entry.
     holding_entry: bool,
@@ -294,6 +302,8 @@ struct Running {
 #[derive(Debug)]
 struct Ticket {
     message: Option<MessageId>,
+    /// The group whose overdue run this stands on, which counts it until the ticket goes.
+    paced: Option<String>,
     outcome: Outcome,
     sends: Vec<Outgoing>,
     retire: Vec<String>,
@@ -329,6 +339,10 @@ struct Slot {
     woken: bool,
     /// A timer may be due. The transaction chooses the row, so this is only a hint.
     timer_due: bool,
+    /// The soonest deadline in its table, as of its last load or commit.
+    earliest_ms: Option<u64>,
+    /// How its overdue timers are kept to a pace.
+    pace: Option<FirePace>,
     /// A failed firing's retry run comes before anything else.
     retry: Option<Firing>,
     reconcile: bool,
@@ -361,6 +375,8 @@ impl Slot {
             log_resettable: false,
             woken: false,
             timer_due: false,
+            earliest_ms: None,
+            pace: None,
             retry: None,
             reconcile: false,
             cleanups: VecDeque::new(),
@@ -372,6 +388,8 @@ impl Slot {
     /// Nothing about timers carries over to another activation.
     fn forget_timers(&mut self) {
         self.timer_due = false;
+        self.earliest_ms = None;
+        self.pace = None;
         self.retry = None;
         self.reconcile = false;
         self.cleanups.clear();
@@ -482,10 +500,13 @@ impl Execution {
 pub struct Execution {
     config: Config,
     admitting: bool,
-    /// With the seam on, a node that has not had its lease yet holds what comes in until it has.
+    /// With the seam on, or a node's own configuration, a node that has not had its lease yet holds what comes in until
+    /// it has.
     booting: bool,
     shutting_down: bool,
     actors: BTreeMap<String, Slot>,
+    /// Where each group stands with its overdue runs.
+    paces: pace::Paces,
     /// Actors waiting to load, oldest first.
     queue: VecDeque<String>,
     /// How many of them are waiting for room.
@@ -506,9 +527,10 @@ impl Execution {
         Self {
             config,
             admitting: false,
-            booting: config.seam,
+            booting: config.seam || config.waits_for_its_lease,
             shutting_down: false,
             actors: BTreeMap::new(),
+            paces: pace::Paces::new(),
             queue: VecDeque::new(),
             room_waiting: 0,
             owners: BTreeMap::new(),
@@ -547,6 +569,18 @@ impl Execution {
     #[must_use]
     pub fn holds(&self, actor: &str) -> bool {
         self.actors.contains_key(actor)
+    }
+    /// Why this node takes no new work, if it takes none. `receive` tells a message this, and a wake's
+    /// sender has to hear it from whoever hands the wake over, because a wake's load answers nobody.
+    #[must_use]
+    pub fn refusal(&self) -> Option<RefuseReason> {
+        if self.admitting || self.booting {
+            None
+        } else if self.shutting_down {
+            Some(RefuseReason::ShuttingDown)
+        } else {
+            Some(RefuseReason::Fenced)
+        }
     }
     /// A message for one more actor would load with no wait for room, at the cost of unloading an
     /// idle actor if it has to. A node that admits nothing says so too, because `receive` refuses
@@ -639,6 +673,9 @@ impl Execution {
                 }
             }
         }
+        if let Some(at) = self.paces.next_look_ms() {
+            due(at);
+        }
         soonest.map(|at| at.saturating_sub(now.mono_ms))
     }
     /// A piece of work for the engine to track, so a reload waits for it.
@@ -714,6 +751,13 @@ impl Execution {
                     s.pinned = true;
                 }
             }
+            Event::Unpin(actor) => {
+                if let Some(s) = self.actors.get_mut(&actor).filter(|s| s.pinned) {
+                    s.pinned = false;
+                    s.idle_since_ms = now_ms;
+                    self.timer_for(now_ms, &actor);
+                }
+            }
             Event::LetGo(actor) => {
                 if let Some(s) = self.actors.get_mut(&actor) {
                     s.pinned = false;
@@ -756,6 +800,13 @@ impl Execution {
                 }
             }
             Event::Gone(a) => self.gone(now_ms, &a),
+            Event::Paced { activation, pace } => {
+                if let Some(s) = self.actors.get_mut(&activation.actor)
+                    && s.holds(&activation)
+                {
+                    s.pace = pace;
+                }
+            }
             Event::Built {
                 work,
                 activation,
@@ -834,13 +885,8 @@ impl Execution {
     // ---- Receiving ----
 
     fn receive(&mut self, now_ms: u64, m: Message) {
-        if !self.admitting && !self.booting {
+        if let Some(reason) = self.refusal() {
             self.reached.hit(Probe::RefusedNotAdmitting);
-            let reason = if self.shutting_down {
-                RefuseReason::ShuttingDown
-            } else {
-                RefuseReason::Fenced
-            };
             self.refuse(m.id, reason);
             return;
         }
@@ -1054,7 +1100,6 @@ impl Execution {
                 self.out.push(Effect::WakeMoved {
                     actor: actor.to_owned(),
                     node,
-                    address: address.clone(),
                 });
             }
             self.refuse_mailbox(actor, &RefuseReason::Moved { node, address });
@@ -1093,6 +1138,7 @@ impl Execution {
             s.building = None;
             s.stage = Stage::Ready;
             s.idle_since_ms = now_ms;
+            s.earliest_ms = change.earliest_ms;
             s.timer_due |= change.earliest_ms.is_some_and(|e| e <= self.wall_ms);
         }
         self.out.push(Effect::Loaded {
@@ -1169,6 +1215,29 @@ impl Execution {
                 (false, true) => RunKind::Timer,
             },
         };
+        // An overdue timer takes its turn at its group's pace, and whatever else waits goes on. It is not
+        // due again until the next look at the timers, so it can unload as an idle actor does.
+        let mut kind = kind;
+        let mut paced = None;
+        if kind == RunKind::Timer
+            && let Some(pace) = &s.pace
+        {
+            let late_ms = s
+                .earliest_ms
+                .map_or(0, |at| self.wall_ms.saturating_sub(at));
+            match self.paces.turn(pace, late_ms, now_ms) {
+                pace::Turn::OnTime => {}
+                pace::Turn::Go => paced = Some(pace.group.clone()),
+                pace::Turn::Wait if s.mailbox.is_empty() => {
+                    s.timer_due = false;
+                    return;
+                }
+                pace::Turn::Wait => {
+                    s.timer_due = false;
+                    kind = RunKind::Message;
+                }
+            }
+        }
         let message = if kind == RunKind::Message {
             s.mailbox.pop_front()
         } else {
@@ -1194,6 +1263,7 @@ impl Execution {
             kind: kind.clone(),
             turn_before,
             message: message.as_ref().map(|m| m.id),
+            paced,
             deadline_ms: message
                 .as_ref()
                 .and_then(|m| m.limit_ms)
@@ -1352,7 +1422,11 @@ impl Execution {
         });
         if run.nothing {
             s.last_turn = run.turn_before;
+            if let Some(group) = &run.paced {
+                self.paces.ended(group);
+            }
             if let Some(change) = change {
+                s.earliest_ms = change.earliest_ms;
                 self.out.push(Effect::Observed {
                     activation,
                     change,
@@ -1365,6 +1439,7 @@ impl Execution {
         }
         if let Some(change) = change {
             // The next run starts in this step, so the turn rule has to see this deadline now.
+            s.earliest_ms = change.earliest_ms;
             s.timer_due |= change.earliest_ms.is_some_and(|e| e <= self.wall_ms);
             self.out.push(Effect::TimersCommitted {
                 activation: activation.clone(),
@@ -1377,6 +1452,7 @@ impl Execution {
             ticket,
             Ticket {
                 message,
+                paced: run.paced,
                 outcome: Outcome::Ok(reply),
                 sends,
                 retire: retire.clone(),
@@ -1476,6 +1552,9 @@ impl Execution {
             return;
         };
         let Some(run) = s.run.take() else { return };
+        if let Some(group) = &run.paced {
+            self.paces.ended(group);
+        }
         let Some(activation) = s.activation.clone() else {
             return;
         };
@@ -1498,6 +1577,7 @@ impl Execution {
                     ticket,
                     Ticket {
                         message: run.message,
+                        paced: None,
                         outcome: Outcome::HandlerError(run.failed.unwrap_or_default()),
                         sends: vec![],
                         retire: vec![],
@@ -1544,7 +1624,10 @@ impl Execution {
         let mut retire = vec![];
         for id in tickets {
             if let Some(t) = s.tickets.remove(&id) {
-                if self.config.seam {
+                if let Some(group) = &t.paced {
+                    self.paces.ended(group);
+                }
+                if self.config.seam || self.config.tell_commits {
                     out.push(Effect::Confirmed {
                         activation: a.clone(),
                         seq: t.seq,
@@ -1607,6 +1690,9 @@ impl Execution {
             self.reached.hit(Probe::FenceCancelledHook);
         }
         for t in tickets.into_values() {
+            if let Some(group) = &t.paced {
+                self.paces.ended(group);
+            }
             if let Some(message) = t.message {
                 self.out.push(Effect::Reply {
                     message,
@@ -1615,6 +1701,9 @@ impl Execution {
             }
         }
         if let Some(run) = run {
+            if let Some(group) = &run.paced {
+                self.paces.ended(group);
+            }
             if let Some(message) = run.message {
                 self.out.push(Effect::Reply {
                     message,
@@ -1768,6 +1857,7 @@ impl Execution {
     // ---- Timers ----
 
     fn timer(&mut self, now_ms: u64) {
+        self.paces.looked(now_ms);
         let names: Vec<String> = self.actors.keys().cloned().collect();
         for actor in names {
             self.timer_for(now_ms, &actor);
@@ -1852,6 +1942,7 @@ impl Execution {
     }
 }
 
+mod pace;
 mod validate;
 
 #[cfg(test)]

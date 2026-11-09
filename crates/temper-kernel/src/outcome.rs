@@ -14,15 +14,18 @@ use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use temper_ir::encoding::Canonical;
+use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::Principal;
 use temper_ir::values::{Name, OpaqueId, Value};
 
 use crate::MachineError;
 use crate::commit::{MoveReply, RefusedFor};
-use crate::log::{Reader, put_position, put_text, read_position, read_value, write_value};
+use crate::log::{Reader, put_position, read_position, read_value, write, write_value};
 use crate::read::{AuthorizedRead, Minted};
+use crate::refusal::{TypedRefusal, put_told, read_told};
+
+/*@ data { @*/
 
 /// What failed, and all an answer says of it. What else is known of it goes only to telemetry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +37,8 @@ pub enum FailureCode {
     /// The policy decided, and this caller may read nothing of this record (S-READ-01).
     ReadRefused,
 }
+
+/*@ } @*/
 
 impl FailureCode {
     /// The one sentence an answer gives for this code.
@@ -47,6 +52,8 @@ impl FailureCode {
         }
     }
 }
+
+/*@ data { @*/
 
 /// A committed move's receipt: the actor and the position of its log the move filled.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,81 +112,169 @@ pub enum CallEnded<'a> {
     MayHaveRun,
 }
 
+/*@ } @*/
+
 /// What the caller of a write to this actor hears. Committed comes only from a reply that says so, refused and
 /// failed only when nothing of the move committed, and whatever else a handler may have done is unknown.
 pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
-    let reflects = |position| Reflects {
+    let heard = match ended {
+        CallEnded::Replied(reply) => Some(MoveReply::reflecting(reply).map(as_its_caller_hears)),
+        CallEnded::HandlerFailed | CallEnded::NeverRan | CallEnded::MayHaveRun => None,
+    };
+    outcome_of_write(actor, ended, heard)
+}
+
+/// A reply as its caller hears it. A caller the policy stopped hears what the policy says, and nothing of how far the log
+/// has come (Sesh, decision 99). The reply keeps that, for what checks a node.
+fn as_its_caller_hears((reply, position): (MoveReply, Option<u64>)) -> (MoveReply, Option<u64>) {
+    let stopped = matches!(&reply, MoveReply::Refused { reason } if !reason.says_how_far_its_log_is());
+    (reply, position.filter(|_| !stopped))
+}
+
+/*@ verus! { @*/
+
+/*@
+/// What a write's caller may hear of how its call ended (S-COMMIT-02): what it read of the reply, if it had one.
+pub open spec fn write_is_told<E>(
+    actor: Seq<char>,
+    ended: CallEnded<'_>,
+    heard: Option<Result<(MoveReply, Option<u64>), E>>,
+    told: WriteOutcome,
+) -> bool {
+    match (ended, heard) {
+        (CallEnded::Replied(_), Some(Ok((reply, position)))) => match reply {
+            MoveReply::Applied { position: filled } | MoveReply::Replayed { position: filled } =>
+                told matches WriteOutcome::Committed { receipt } && receipt.actor@ == actor && receipt.position == filled,
+            MoveReply::Refused { reason: RefusedFor::EngineError { .. } } =>
+                told matches WriteOutcome::Failed { code, reflects } && code == FailureCode::PolicyEngine
+                    && reflects.actor@ == actor && reflects.position == position,
+            MoveReply::Refused { reason } =>
+                told matches WriteOutcome::Refused { reason: said, reflects } && said == reason
+                    && reflects.actor@ == actor && reflects.position == position,
+        },
+        // A handler ran, and what it did can't be read from this.
+        (CallEnded::Replied(_), _) => told matches WriteOutcome::Unknown { reflects } && reflects.actor@ == actor && reflects.position is None,
+        (CallEnded::HandlerFailed, _) => told matches WriteOutcome::Failed { code, reflects } && code == FailureCode::Store
+            && reflects.actor@ == actor && reflects.position is None,
+        (CallEnded::NeverRan, _) => told matches WriteOutcome::Failed { code, reflects } && code == FailureCode::Runtime
+            && reflects.actor@ == actor && reflects.position is None,
+        (CallEnded::MayHaveRun, _) => told matches WriteOutcome::Unknown { reflects } && reflects.actor@ == actor && reflects.position is None,
+    }
+}
+@*/
+
+fn reflecting(actor: &str, position: Option<u64>) -> Reflects /*@ named made @*/
+/*@ ensures made.actor@ == actor@, made.position == position, @*/
+{
+    Reflects {
         actor: actor.to_string(),
         position,
-    };
+    }
+}
+
+/// What the caller of a write hears, from how its call ended and what a reply, if there was one, reads as.
+fn outcome_of_write<E>(
+    actor: &str,
+    ended: CallEnded<'_>,
+    heard: Option<Result<(MoveReply, Option<u64>), E>>,
+) -> WriteOutcome /*@ named told @*/
+/*@ ensures write_is_told(actor@, ended, heard, told), @*/
+{
     match ended {
-        CallEnded::Replied(reply) => match MoveReply::reflecting(reply) {
-            Ok((MoveReply::Applied { position } | MoveReply::Replayed { position }, _)) => WriteOutcome::Committed {
-                receipt: Receipt {
-                    actor: actor.to_string(),
-                    position,
-                },
-            },
+        CallEnded::Replied(_) => match heard {
+            Some(Ok((MoveReply::Applied { position } | MoveReply::Replayed { position }, _))) => {
+                WriteOutcome::Committed {
+                    receipt: Receipt {
+                        actor: actor.to_string(),
+                        position,
+                    },
+                }
+            }
             // The policy could not decide, which says nothing of the move and is no refusal (S-AUTH-11).
-            Ok((
+            Some(Ok((
                 MoveReply::Refused {
                     reason: RefusedFor::EngineError { .. },
                 },
                 position,
-            )) => WriteOutcome::Failed {
+            ))) => WriteOutcome::Failed {
                 code: FailureCode::PolicyEngine,
-                reflects: reflects(position),
+                reflects: reflecting(actor, position),
             },
-            Ok((MoveReply::Refused { reason }, position)) => WriteOutcome::Refused {
+            Some(Ok((MoveReply::Refused { reason }, position))) => WriteOutcome::Refused {
                 reason,
-                reflects: reflects(position),
+                reflects: reflecting(actor, position),
             },
             // A handler ran, and what it did can't be read from this.
-            Err(_) => WriteOutcome::Unknown {
-                reflects: reflects(None),
+            Some(Err(_)) | None => WriteOutcome::Unknown {
+                reflects: reflecting(actor, None),
             },
         },
         CallEnded::HandlerFailed => WriteOutcome::Failed {
             code: FailureCode::Store,
-            reflects: reflects(None),
+            reflects: reflecting(actor, None),
         },
         CallEnded::NeverRan => WriteOutcome::Failed {
             code: FailureCode::Runtime,
-            reflects: reflects(None),
+            reflects: reflecting(actor, None),
         },
         CallEnded::MayHaveRun => WriteOutcome::Unknown {
-            reflects: reflects(None),
+            reflects: reflecting(actor, None),
         },
     }
 }
+
+/*@ } @*/
 
 /// What the caller of a read of this actor hears. A read changes nothing, so anything but a reply that says
 /// found or absent is failed, and absent is never said for any of those. A refused read names no position, since how
 /// far a record's log has come is something of that record.
 pub fn read_outcome(actor: &str, ended: CallEnded<'_>) -> ReadOutcome {
-    let reflects = |position| Reflects {
-        actor: actor.to_string(),
-        position,
-    };
     let failed = |code| ReadOutcome::Failed {
         code,
-        reflects: reflects(None),
+        reflects: reflecting(actor, None),
     };
     match ended {
         CallEnded::Replied(reply) => match HeardRead::from_bytes(reply) {
-            Ok(HeardRead::Found { fields, position }) => ReadOutcome::Found {
+            Ok(HeardRead::Found { fields, position, .. }) => ReadOutcome::Found {
                 fields,
-                reflects: reflects(Some(position)),
+                reflects: reflecting(actor, Some(position)),
             },
-            Ok(HeardRead::Absent { position }) => ReadOutcome::Absent {
-                reflects: reflects(position),
+            Ok(HeardRead::Absent { position, .. }) => ReadOutcome::Absent {
+                reflects: reflecting(actor, position),
             },
-            Ok(HeardRead::Refused) => failed(FailureCode::ReadRefused),
+            Ok(HeardRead::Refused { .. }) => failed(FailureCode::ReadRefused),
             Ok(HeardRead::Undecided) => failed(FailureCode::PolicyEngine),
             Err(_) => failed(FailureCode::Runtime),
         },
         CallEnded::HandlerFailed => failed(FailureCode::Store),
         CallEnded::NeverRan | CallEnded::MayHaveRun => failed(FailureCode::Runtime),
+    }
+}
+
+/// What a refused caller reads of this call (S-POLICY-06), if a move or a read was refused. A policy that could not
+/// decide refused nothing (S-AUTH-11), and neither did a call that did not end in a reply.
+pub fn heard_refusal(ended: CallEnded<'_>) -> Option<TypedRefusal> {
+    let CallEnded::Replied(reply) = ended else {
+        return None;
+    };
+    match HeardRead::from_bytes(reply) {
+        Ok(HeardRead::Refused { told }) => told,
+        _ => MoveReply::told_in(reply).ok().flatten(),
+    }
+}
+
+/// The chain head a receipt or a read names, at the position it reflects, if it names one (S-LOG-07). A refusal and a
+/// refused read name none, and neither does a log that holds nothing yet.
+pub fn chain_head_named(ended: CallEnded<'_>) -> Option<Vec<u8>> {
+    let CallEnded::Replied(reply) = ended else {
+        return None;
+    };
+    if let Ok(head) = MoveReply::head_named(reply) {
+        return head;
+    }
+    match HeardRead::from_bytes(reply) {
+        Ok(HeardRead::Found { chain_head, .. } | HeardRead::Absent { chain_head, .. }) => chain_head,
+        Ok(HeardRead::Refused { .. } | HeardRead::Undecided) | Err(_) => None,
     }
 }
 
@@ -206,22 +301,31 @@ impl ReadReply {
         }
     }
 
-    pub(crate) fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
+    /// Its form, with what a refused caller reads, if it was refused.
+    pub(crate) fn to_bytes(&self, told: Option<&TypedRefusal>) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
         match self {
             Self::Found(read) => {
                 out.push(b'f');
-                read.position().encode(&mut out);
-                write_value(&Value::Record(read.fields().clone()), &mut out)?;
+                write_u64(read.position(), &mut out);
+                write_value(&Value::Record(read.fields().clone().into()), &mut out)?;
             }
             Self::Absent { position } => {
                 out.push(b'n');
                 put_position(*position, &mut out);
             }
-            Self::Refused => out.push(b'x'),
+            Self::Refused => {
+                out.push(b'x');
+                put_told(told, &mut out)?;
+            }
             Self::Undecided => out.push(b'u'),
         }
         Ok(out)
+    }
+
+    /// Does this reply say how far its log has come? A refused read names no position, so it names no chain head either.
+    pub(crate) const fn says_where_it_reads(&self) -> bool {
+        matches!(self, Self::Found(_) | Self::Absent { .. })
     }
 }
 
@@ -230,12 +334,25 @@ enum HeardRead {
     Found {
         fields: BTreeMap<Name, Value>,
         position: u64,
+        chain_head: Option<Vec<u8>>,
     },
     Absent {
         position: Option<u64>,
+        chain_head: Option<Vec<u8>>,
     },
-    Refused,
+    Refused {
+        told: Option<TypedRefusal>,
+    },
     Undecided,
+}
+
+/// The chain head that ends a reply saying how far a log has come, if the reply has one and the log holds anything.
+fn head_at_end(reader: &mut Reader<'_>) -> Result<Option<Vec<u8>>, MachineError> {
+    if reader.finished().is_ok() {
+        return Ok(None);
+    }
+    let head = reader.bytes()?;
+    Ok((!head.is_empty()).then_some(head))
 }
 
 impl HeardRead {
@@ -248,12 +365,19 @@ impl HeardRead {
                 let Value::Record(fields) = read_value(&mut reader)? else {
                     return Err(malformed("a found record's fields"));
                 };
-                Self::Found { fields, position }
+                Self::Found {
+                    fields: fields.into_entries().into_iter().collect(),
+                    position,
+                    chain_head: head_at_end(&mut reader)?,
+                }
             }
             b'n' => Self::Absent {
                 position: read_position(&mut reader)?,
+                chain_head: head_at_end(&mut reader)?,
             },
-            b'x' => Self::Refused,
+            b'x' => Self::Refused {
+                told: read_told(&mut reader)?,
+            },
             b'u' => Self::Undecided,
             _ => return Err(malformed("a read's reply")),
         };
@@ -274,9 +398,9 @@ pub struct ReadRequest {
 impl ReadRequest {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'r'];
-        put_text(self.record.as_str(), &mut out);
-        put_text(self.id.as_str(), &mut out);
-        write_value(&Value::Principal(self.principal.clone()), &mut out)?;
+        write(&self.record, &mut out)?;
+        write(&self.id, &mut out)?;
+        write(&self.principal, &mut out)?;
         Ok(out)
     }
 
@@ -288,9 +412,7 @@ impl ReadRequest {
         };
         let record = reader.name()?;
         let id = reader.id()?;
-        let Value::Principal(principal) = read_value(&mut reader)? else {
-            return Err(malformed("a read request's principal"));
-        };
+        let principal = reader.read()?;
         reader.finished()?;
         Ok(Self { record, id, principal })
     }

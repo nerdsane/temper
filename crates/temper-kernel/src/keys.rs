@@ -17,7 +17,7 @@
 //! `checks/49-one-log-schema` stands in with.
 
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::mem::size_of;
@@ -83,11 +83,11 @@ pub(crate) fn bytes_of_hex(text: &str) -> Option<Vec<u8>> {
 }
 
 fn opaque_of_hex(text: &str) -> Option<OpaqueId> {
-    Some(OpaqueId::new(String::from_utf8(bytes_of_hex(text)?).ok()?))
+    OpaqueId::parse(&String::from_utf8(bytes_of_hex(text)?).ok()?).ok()
 }
 
 fn hex_of_opaque(opaque: &OpaqueId) -> String {
-    hex_of(opaque.as_str().as_bytes())
+    hex_of(opaque.to_string().as_bytes())
 }
 
 /// Whether this text is a tenant's key prefix, and whether it is an app's: what [`ScopeHandle`] writes.
@@ -111,6 +111,11 @@ impl KeyId {
             scope: tenant.tenant_key_prefix(),
             kind: KeyKind::Tenant(key),
         }
+    }
+
+    /// What every name in this key's scope starts with, as the handle it was made from wrote it.
+    pub fn scope_prefix(&self) -> &str {
+        &self.scope
     }
 
     /// An app's data key.
@@ -236,6 +241,19 @@ impl VaultKey {
     /// A key scoped to one user of the app this data key is of.
     pub fn of_user(app: &KeyId, user: OpaqueId, name: Name) -> Option<Self> {
         Self::in_app(app, Some(user), name)
+    }
+
+    /// The app's data key, which seals this key's value (S-DOOR-03).
+    pub fn data_key(&self) -> KeyId {
+        KeyId {
+            scope: self.prefix.clone(),
+            kind: KeyKind::App,
+        }
+    }
+
+    /// The name it goes by, which is the only thing anything but the vault and the door ever holds of it.
+    pub const fn name(&self) -> &Name {
+        &self.name
     }
 
     /// The one text this key has, which the log holds. A user's id goes in hex, as in a [`KeyId`], so no value

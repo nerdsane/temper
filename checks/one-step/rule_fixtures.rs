@@ -20,6 +20,10 @@
 //!
 //! The script builds this file against the real crates and runs it.
 
+#[path = "../one-door/under_the_door.rs"]
+mod under_the_door;
+
+use under_the_door::under_the_door;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 
@@ -143,7 +147,7 @@ fn record(record: &str, parent: Option<&str>, statuses: &[&str], fields: Vec<Fie
         superstates: Vec::new(),
         alternate_ids: Vec::new(),
         parent: parent.map(name),
-        status_sentences: BTreeMap::new(),
+        status_sentences: Default::default(),
     }
 }
 
@@ -200,7 +204,7 @@ fn spawn_entry(part: &str, amount: &str) -> Effect {
 fn rule(rule: &str, form: RuleForm) -> Rule {
     Rule {
         name: name(rule),
-        sentence: Sentence(format!("the sentence of {rule}")),
+        sentence: Sentence(format!("the sentence of {rule}").into()),
         form,
         helper_facts: Vec::new(),
         proof_steps: Vec::new(),
@@ -368,7 +372,7 @@ fn accounts() -> App {
                 &[("held", Type::Int)],
                 vec![Require {
                     condition: binary(BinaryOp::NotEqual, input("held"), number(77)),
-                    sentence: Sentence("never hold 77".to_string()),
+                    sentence: Sentence("never hold 77".to_string().into()),
                 }],
                 vec![set("held", input("held"))],
             ),
@@ -689,7 +693,7 @@ fn run_breach(table: &TransitionTable, breach: &Breach, broken: &mut Vec<String>
             StepOutcome::Refused(refused) => {
                 let wanted = Refusal::RuleBroken {
                     rule: name(breach.rule),
-                    sentence: Sentence(format!("the sentence of {}", breach.rule)),
+                    sentence: Sentence(format!("the sentence of {}", breach.rule).into()),
                 };
                 if refused.refusal != wanted {
                     broken.push(format!(
@@ -802,8 +806,11 @@ fn rows_holding(held: &Held) -> Result<Rows, MachineError> {
         refused: None,
         fired: None,
         caused_by: None,
+        message_outcome: None,
+        claims: Vec::new(),
         asked_effects: Vec::new(),
         effect_journal: Vec::new(),
+        previous_hash: Vec::new(),
     };
     rows.put(&log_key(0), &seed.to_row()?)?;
     Ok(rows)
@@ -860,8 +867,11 @@ fn arm_a_fire(cause: Cause, rows: &mut Rows) -> Result<(), MachineError> {
         refused: None,
         fired: None,
         caused_by: None,
+        message_outcome: None,
+        claims: Vec::new(),
         asked_effects: Vec::new(),
         effect_journal: Vec::new(),
+        previous_hash: Vec::new(),
     };
     rows.put(&log_key(position), &arming.to_row()?)
 }
@@ -923,7 +933,7 @@ fn written_by(moved: &Moved) -> Vec<WrittenRecord> {
 fn broke(rule: &str) -> RefusedFor {
     RefusedFor::RuleBroken {
         rule: name(rule),
-        sentence: Sentence(format!("the sentence of {rule}")),
+        sentence: Sentence(format!("the sentence of {rule}").into()),
     }
 }
 
@@ -945,7 +955,7 @@ fn refused_on_the_machine(
     let before = rows_holding(&(breach.actor)())?;
     let breaking = request_of(breach, &breach.breaks);
     let keeping = request_of(breach, &breach.keeps);
-    let mut machine = MoveMachine::new(table.clone(), serving());
+    let mut machine = under_the_door(table.clone(), serving());
     let refused = MoveReply::Refused { reason: wanted.clone() };
     let action = breach.action;
     let rule = breach.rule;
@@ -983,8 +993,11 @@ fn refused_on_the_machine(
                 refused: Some(wanted.clone()),
                 fired: (cause == Cause::TimerFire).then(|| name(FIRE)),
                 caused_by: (cause == Cause::TimerFire).then(|| next.saturating_sub(1)),
+                message_outcome: None,
+                claims: Vec::new(),
                 asked_effects: Vec::new(),
                 effect_journal: Vec::new(),
+                previous_hash: journaled.previous_hash.clone(),
             };
             if journaled != wanted_row {
                 broken.push(format!("{action}'s refused move under {cause:?} journaled {journaled:?}"));
@@ -1017,7 +1030,7 @@ fn refused_on_the_machine(
 /// what the ones before it landed, so the group's rule reads a child a move spawned and a child a move changed.
 fn moves_in_a_row(table: &TransitionTable, cause: Cause, broken: &mut Vec<String>) -> Result<(), MachineError> {
     const OVER_THE_LIMIT: Option<&str> = Some("entries_within_limit");
-    let entry = |part: &str, amount| vec![("part", Value::Text(part.to_string())), ("amount", int(amount))];
+    let entry = |part: &str, amount| vec![("part", Value::Text(part.to_string().into())), ("amount", int(amount))];
     let moves = [
         ("Open", vec![("limit", int(100))], None),
         ("AddEntry", entry("first", 60), None),
@@ -1027,7 +1040,7 @@ fn moves_in_a_row(table: &TransitionTable, cause: Cause, broken: &mut Vec<String
         ("AddEntry", entry("second", 60), None),
         ("ChangeEntry", entry("first", 41), OVER_THE_LIMIT),
     ];
-    let mut machine = MoveMachine::new(table.clone(), serving());
+    let mut machine = under_the_door(table.clone(), serving());
     let mut rows = Rows::default();
     // What the actor holds by the step alone, one move's records after another's, with no row in it.
     let mut held: Held = Vec::new();
@@ -1084,7 +1097,7 @@ fn with_a_first_entry_of(amount: i128) -> Held {
         &table,
         "AddEntry",
         "acct",
-        &[("part", Value::Text("first".to_string())), ("amount", int(amount))],
+        &[("part", Value::Text("first".to_string().into())), ("amount", int(amount))],
         Cause::Request,
     );
     let mut held = an_account();
@@ -1113,7 +1126,7 @@ fn a_thing() -> Held {
 
 fn each_rule_breach(broken: &mut Vec<String>) {
     let table = TransitionTable::new(accounts());
-    let text = |part: &str| Value::Text(part.to_string());
+    let text = |part: &str| Value::Text(part.to_string().into());
     let breaches = [
         Breach {
             rule: "balance_within_limit",
@@ -1291,11 +1304,11 @@ fn checks_read_the_next_record(broken: &mut Vec<String>) {
     let one = the_move(&table, "CappedDeposit", "acct", &[("amount", int(1_000_000))], Cause::Request);
     let next = applied(&table, &records_of(&an_account()), &one, broken);
     let fields = next.record(&name("Account"), &account_id());
-    let balance = fields.and_then(|fields| fields.get(&name("balance")));
+    let balance = fields.as_ref().and_then(|fields| fields.get(&name("balance")));
     if balance != Some(&int(20)) {
         broken.push(format!("a capped deposit left the balance at {balance:?}, and 20 is what it computes"));
     }
-    let updated = fields.and_then(|fields| fields.get(&name("updated")));
+    let updated = fields.as_ref().and_then(|fields| fields.get(&name("updated")));
     if updated != Some(&Value::Time(Time(Int::from_i128(NOW)))) {
         broken.push(format!("a move left its record's updated time at {updated:?}"));
     }
@@ -1315,7 +1328,7 @@ fn what_is_not_a_check(broken: &mut Vec<String>) {
     }
     let hold = the_move(&table, "Hold", "acct", &[("held", int(77))], Cause::TimerFire);
     let wanted = Refusal::Guard {
-        sentence: Sentence("never hold 77".to_string()),
+        sentence: Sentence("never hold 77".to_string().into()),
     };
     match step(&table, &records_of(&an_account()), &hold) {
         StepOutcome::Refused(refused) if refused.refusal == wanted => {}
@@ -1393,7 +1406,7 @@ fn a_view_reaches_no_commit_row(broken: &mut Vec<String>) {
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
     };
-    let mut machine = MoveMachine::new(TransitionTable::new(accounts()), serving());
+    let mut machine = under_the_door(TransitionTable::new(accounts()), serving());
     match deliver(&mut machine, &open, Cause::Request, &mut rows) {
         Ok(MoveReply::Applied { position: 0 }) => {}
         other => broken.push(format!("the first move beside a view answered {other:?}")),

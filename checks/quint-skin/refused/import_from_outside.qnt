@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  import rules.* from "./rules" // here
+  import rules.* from "./rules" // here 3 naming rules
 }
 
 module app {

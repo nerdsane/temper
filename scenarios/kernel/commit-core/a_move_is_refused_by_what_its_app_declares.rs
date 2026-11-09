@@ -135,7 +135,7 @@ impl LogRule for OnlyWhatItDeclares {
         let amount = ("amount", int(AMOUNTS[rng.choose(AMOUNTS.len())]));
         let keys = match action {
             "Deposit" | "Withdraw" => vec![amount],
-            "Post" => vec![amount, ("part", Value::Text(PARTS[rng.choose(PARTS.len())].to_owned()))],
+            "Post" => vec![amount, ("part", Value::Text(PARTS[rng.choose(PARTS.len())].into()))],
             _ => vec![],
         };
         Some(request_of(&self.send(move_of(action, account, &key, keys))))
@@ -170,7 +170,7 @@ fn refused_for(run: &mut Run, action: &str, keys: Vec<(&str, Value)>, wanted: &R
 
 fn guard(sentence: &str) -> RefusedFor {
     RefusedFor::Guard {
-        sentence: temper_ir::kinds::Sentence(sentence.to_owned()),
+        sentence: temper_ir::kinds::Sentence(sentence.into()),
     }
 }
 
@@ -211,7 +211,7 @@ fn script(run: &mut Run) -> Result<(), Failure> {
     run.moved(1, &fresh)?;
 
     // A child that is not there can't be set, and one that is can't be made again.
-    let part = ("part", Value::Text("p".to_owned()));
+    let part = ("part", Value::Text("p".into()));
     let void_it = |key: &str| {
         let part = part.clone();
         move_of("Void", "children", key, vec![part])

@@ -68,10 +68,12 @@ fn app() -> App {
         server(
             "stated",
             Type::Text,
-            ServerSource::Spec(Value::Text("as the spec says".to_owned())),
+            ServerSource::Spec(Value::Text("as the spec says".into())),
         ),
     ]);
     app.actions.push(sign);
+    // Under a real default deny these moves need their permits. Who may move is not what this scenario asks.
+    app.policy = books::everyone_moves(&app.actions);
     app
 }
 
@@ -144,7 +146,7 @@ impl FromTheKernelAlone {
         holds("signed_by", Value::Principal(request.principal.clone()))?;
         holds("signed_for", Value::User(person))?;
         holds("signed_at", Value::Time(commit.commit_time.clone()))?;
-        holds("stated", Value::Text("as the spec says".to_owned()))
+        holds("stated", Value::Text("as the spec says".into()))
     }
 }
 
@@ -224,7 +226,7 @@ fn script(run: &mut Run) -> Result<(), Failure> {
         ],
         "ServerDerived",
     )?;
-    refused(run, vec![("amount", Value::Text("one".to_owned()))], "WrongType")?;
+    refused(run, vec![("amount", Value::Text("one".into()))], "WrongType")?;
     refused(run, vec![amount(), amount()], "Repeated")?;
     refused(run, vec![], "Missing")?;
     // What the kernel gives is the verified caller's, each time.

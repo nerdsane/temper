@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  pure val mine = 1 // here
+  pure val mine = 1 // here 3 naming mine
 }
 
 module app {

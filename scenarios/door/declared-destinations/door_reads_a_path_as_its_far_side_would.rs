@@ -108,9 +108,9 @@ fn endpoint(called: &str, host: &str) -> Door {
         at_most_once: false,
         reach: Reach::Endpoint(Endpoint {
             scheme: Scheme::Http,
-            host: host.to_owned(),
+            host: host.into(),
             port: 80,
-            path_prefix: "/v1/".to_owned(),
+            path_prefix: "/v1/".into(),
             streamed: None,
         }),
     })

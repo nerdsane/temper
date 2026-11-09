@@ -12,6 +12,7 @@ mod a_platform_move_takes_only_what_it_says;
 mod a_rotated_key_stays_rotated;
 mod another_move_under_a_key_is_no_second_delivery;
 mod caller_text_moves_no_key;
+mod caller_text_stops_at_its_type;
 mod every_row_of_the_table_is_held;
 mod every_view_of_a_platform_log_holds_its_rules;
 mod ids_are_the_kernels_and_never_come_back;
@@ -26,6 +27,10 @@ mod two_holders_of_one_position_draw_two_ids;
 mod who_may_do_what_is_one_closed_table;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "caller_text_stops_at_its_type",
+        run: caller_text_stops_at_its_type::run,
+    },
     Entry {
         name: "every_view_of_a_platform_log_holds_its_rules",
         run: every_view_of_a_platform_log_holds_its_rules::run,

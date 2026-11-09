@@ -20,6 +20,7 @@ use temper_ir::limits::POLICY_WORK;
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
 use temper_ir::values::{Name, OpaqueId, Type, Value};
 use temper_kernel::MakesMachine;
+use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{MoveMachine, MoveRequest};
 use temper_kernel::policy::{Authority, HeldGrant, REQUEST_KEYS};
 use temper_policy::machine_for;
@@ -170,7 +171,7 @@ fn shadowing() -> BTreeMap<Name, Type> {
 }
 
 fn text(value: &str) -> Value {
-    Value::Text(value.to_owned())
+    Value::Text(value.into())
 }
 
 /// What a caller sets a shadowing value to: what would change a decision if anything read it as authority.
@@ -231,13 +232,13 @@ pub fn field(called: &str, ty: Type) -> Field {
 /// A record type with one status, its owner and these fields.
 pub fn record_type(called: &str, fields: impl IntoIterator<Item = Field>) -> Record {
     let live: BTreeMap<Name, Option<Type>> = [(name(LIVE), None)].into();
-    let mut all = vec![field("status", Type::Sum(live)), field("owner", Type::User)];
+    let mut all = vec![field("status", Type::Sum(live.into())), field("owner", Type::User)];
     all.extend(fields);
     Record {
         name: name(called),
         fields: all,
         status: name("status"),
-        status_sentences: BTreeMap::new(),
+        status_sentences: Default::default(),
         superstates: vec![],
         alternate_ids: vec![],
         parent: None,
@@ -444,9 +445,9 @@ impl MakesMachine for TwinApp {
 /// A record of a type, by its id.
 pub type Named<'a> = (&'a str, &'a str);
 
-/// The actor a record lives in.
+/// The actor a record lives in, by the name the door gives it.
 pub fn actor_of((record, record_id): Named<'_>) -> String {
-    format!("{}-{record_id}", record.to_ascii_lowercase())
+    name_at_the_door(&name(record), record_id)
 }
 
 /// A request of this action by this caller on this record. The judge gives each ask of it a key of its own.

@@ -1,14 +1,14 @@
 check: 41-crate-graph
 why: a kernel crate links a crate under vendor/ that is not the pinned runtime.
 
-diff --git a/crates/temper-api/Cargo.toml b/crates/temper-api/Cargo.toml
+diff --git a/crates/temper-bundle/Cargo.toml b/crates/temper-bundle/Cargo.toml
 new file mode 100644
-index 0000000..21fe828
+index 00000000..87a89b6f
 --- /dev/null
-+++ b/crates/temper-api/Cargo.toml
++++ b/crates/temper-bundle/Cargo.toml
 @@ -0,0 +1,12 @@
 +[package]
-+name = "temper-api"
++name = "temper-bundle"
 +version = "0.1.0"
 +edition.workspace = true
 +license.workspace = true
@@ -19,16 +19,16 @@ index 0000000..21fe828
 +
 +[dependencies]
 +anything = { path = "../../vendor/anything" }
-diff --git a/crates/temper-api/src/lib.rs b/crates/temper-api/src/lib.rs
+diff --git a/crates/temper-bundle/src/lib.rs b/crates/temper-bundle/src/lib.rs
 new file mode 100644
-index 0000000..b845aeb
+index 00000000..b845aebe
 --- /dev/null
-+++ b/crates/temper-api/src/lib.rs
++++ b/crates/temper-bundle/src/lib.rs
 @@ -0,0 +1 @@
 +//! A planted crate.
 diff --git a/vendor/anything/Cargo.toml b/vendor/anything/Cargo.toml
 new file mode 100644
-index 0000000..dcbd0d8
+index 00000000..dcbd0d85
 --- /dev/null
 +++ b/vendor/anything/Cargo.toml
 @@ -0,0 +1,6 @@
@@ -40,7 +40,7 @@ index 0000000..dcbd0d8
 +[workspace]
 diff --git a/vendor/anything/src/lib.rs b/vendor/anything/src/lib.rs
 new file mode 100644
-index 0000000..3a825e9
+index 00000000..3a825e97
 --- /dev/null
 +++ b/vendor/anything/src/lib.rs
 @@ -0,0 +1 @@

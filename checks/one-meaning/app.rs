@@ -47,7 +47,7 @@ fn set(items: &[i128]) -> Value {
 }
 
 fn text(value: &str) -> Value {
-    Value::Text(value.to_owned())
+    Value::Text(value.to_owned().into())
 }
 
 fn sum(variant: &str, payload: Option<Value>) -> Value {
@@ -268,7 +268,7 @@ fn applying() -> Vec<(&'static str, Expr)> {
         (
             "format",
             Expr::Format {
-                template: "{} of {} at {} with {} and {}".to_owned(),
+                template: "{} of {} at {} with {} and {}".to_owned().into(),
                 values: vec![field("n"), field("text"), field("at"), field("flag"), field("sum")],
             },
         ),
@@ -360,14 +360,14 @@ fn stopping() -> Vec<(&'static str, Expr)> {
         (
             "stop_format",
             Expr::Format {
-                template: "{}".to_owned(),
+                template: "{}".to_owned().into(),
                 values: vec![],
             },
         ),
         (
             "stop_format_too_many",
             Expr::Format {
-                template: "".to_owned(),
+                template: "".to_owned().into(),
                 values: vec![field("n")],
             },
         ),
@@ -409,7 +409,7 @@ fn record(called: &str, parent: Option<&str>, fields: Vec<Field>) -> Record {
         name: name(called),
         fields,
         status: name("status"),
-        status_sentences: BTreeMap::new(),
+        status_sentences: BTreeMap::new().into(),
         superstates: Vec::new(),
         alternate_ids: Vec::new(),
         parent: parent.map(name),
@@ -486,7 +486,7 @@ fn following() -> Vec<(&'static str, FollowOn)> {
             FollowOn::Intent {
                 action: name("add"),
                 on: Target::This,
-                input: input_of_one(),
+                input: input_of_one().into(),
             },
         ),
         (
@@ -497,7 +497,7 @@ fn following() -> Vec<(&'static str, FollowOn)> {
                     record: name(CHILD),
                     id: binary(BinaryOp::ChildId, Expr::This, lit(text("kept"))),
                 },
-                input: input_of_one(),
+                input: input_of_one().into(),
             },
         ),
         (
@@ -508,7 +508,7 @@ fn following() -> Vec<(&'static str, FollowOn)> {
                     record: name(RECORD),
                     id: OpaqueId::new("another".to_owned()),
                 }),
-                input: input_of_one(),
+                input: input_of_one().into(),
                 paths: paths(),
             },
         ),
@@ -518,7 +518,7 @@ fn following() -> Vec<(&'static str, FollowOn)> {
                 alias: name("partner"),
                 action: name("hear"),
                 foreign_id: Some(field("text")),
-                input: input_of_one(),
+                input: input_of_one().into(),
                 paths: paths(),
             }),
         ),
@@ -526,7 +526,7 @@ fn following() -> Vec<(&'static str, FollowOn)> {
             "arm_timer",
             FollowOn::ArmTimer {
                 timer: name("later"),
-                input: input_of_one(),
+                input: input_of_one().into(),
             },
         ),
         ("cancel_timer", FollowOn::CancelTimer { timer: name("later") }),
@@ -548,7 +548,7 @@ fn following() -> Vec<(&'static str, FollowOn)> {
         ),
         (
             "grant",
-            FollowOn::Grant(GrantChange {
+            FollowOn::Grant(Box::new(GrantChange {
                 gives: true,
                 holder: field("text"),
                 what: Grantable::Ownership,
@@ -556,7 +556,7 @@ fn following() -> Vec<(&'static str, FollowOn)> {
                 expiry: Some(field("at")),
                 budget: None,
                 paths: paths(),
-            }),
+            })),
         ),
     ]
 }
@@ -575,7 +575,7 @@ pub fn the_app() -> App {
         plain("list", int_list.clone()),
         plain("set", Type::Set(Box::new(Type::Int))),
         plain("map", Type::Map(Box::new(Type::Text), Box::new(Type::Int))),
-        plain("sum", Type::Sum(BTreeMap::new())),
+        plain("sum", Type::Sum(BTreeMap::new().into())),
         plain("out", Type::Bool),
     ];
     let mut actions = vec![action(
@@ -630,7 +630,7 @@ pub fn the_app() -> App {
     actions.push(Action {
         guard: vec![Require {
             condition: lit(Value::Bool(false)),
-            sentence: Sentence("no".to_owned()),
+            sentence: Sentence("no".to_owned().into()),
         }],
         ..action("guard_refuses", from_open(), Vec::new())
     });
@@ -664,7 +664,7 @@ pub fn the_app() -> App {
     ));
     let rule = |called: &str, form| Rule {
         name: name(called),
-        sentence: Sentence(format!("the sentence of {called}")),
+        sentence: Sentence(format!("the sentence of {called}").into()),
         form,
         helper_facts: Vec::new(),
         proof_steps: Vec::new(),
@@ -739,8 +739,8 @@ pub fn the_app() -> App {
                 name: name("each_day"),
                 record: name(RECORD),
                 when: TimerWhen::Cron {
-                    schedule: "0 0 * * *".to_owned(),
-                    zone: "UTC".to_owned(),
+                    schedule: "0 0 * * *".to_owned().into(),
+                    zone: "UTC".to_owned().into(),
                 },
                 fires: name("add"),
             },

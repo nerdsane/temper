@@ -1,0 +1,33 @@
+# B-15's ratchet: for each app and skin, what the sessions came to, from `sessions.py sum`. A row's numbers only improve: a run
+# that does better moves it here, and a run that does worse leaves it and, past the margin, says so for Sesh. It is never red.
+#
+# `tries` is the median over the sessions of how many tries it took to pass, and a session that used up its 12 tries counts as
+# 13. `<app>` is the description alone, passing means `admission: admitted`, and those are the bundles `checks/83-authoring-pilot`
+# holds. `<app>+rules` is the description with what must always hold, and passing means every rule's verdict admits it and it
+# stops at the step that has not landed. The `toml` rows are the v1 baseline, written the same way.
+#
+# What goes to Sesh, of an app's Quint row against a run's, in `report`: a rise of more than this many tries in the median,
+margin 2
+# any fall in the percent of sessions that passed,
+margin_passed 0
+# a rise of more than this many refusal classes,
+margin_classes 2
+# and any fall in the percent of moves with no module, where the run has a passing session to read it from.
+margin_no_module 0
+# Over this many sessions of each app in each skin: a run of fewer says nothing of a rise.
+sessions_per_app 3
+#
+# A row with no session passed at the cap of 13, `orders+rules` and `leave+rules`, can't get worse in tries or in sessions passed,
+# so only its refusal classes can show a rise. `orders` is at the cap too, and its one passing session is what can fall.
+pages+rules quint sessions=3 passed=3 tries=4 spread=4-4 classes=3 no_module_percent=100 names=ApplyNotAMove,FollowOnNotLiteral,UnknownName
+pages+rules toml sessions=3 passed=3 tries=5 spread=4-7 classes=3 no_module_percent=100 names=cascade:L1,cascade:L2,parse_toml
+orders+rules quint sessions=3 passed=0 tries=13 spread=13-13 classes=8 no_module_percent=none names=FieldOfNoRecord,LabelsDiffer,Parse:Unexpected,UnknownModule,UnknownName,UnknownType,rule:ran_out_of_states_per_rule,rule:rejected-not-yet-proven
+orders+rules toml sessions=3 passed=3 tries=2 spread=1-2 classes=1 no_module_percent=100 names=parse_toml
+leave+rules quint sessions=3 passed=0 tries=13 spread=13-13 classes=10 no_module_percent=none names=BareId,MoveValueNotLiteral,Parse:QualifiedWherePlain,UnknownName,UnknownType,loader:OutsideItsActor,loader:Undeclared,rule:ran_out_of_states_per_rule,rule:rejected-needs-coordination,rule:rejected-not-yet-proven
+leave+rules toml sessions=3 passed=3 tries=5 spread=5-10 classes=3 no_module_percent=100 names=composite,other,parse_toml
+pages quint sessions=3 passed=3 tries=4 spread=4-4 classes=4 no_module_percent=100 names=ApplyNotAMove,FollowOnNotLiteral,LabelsDiffer,UnknownName
+pages toml sessions=3 passed=3 tries=5 spread=5-6 classes=3 no_module_percent=100 names=cascade:L1,cascade:L2,parse_toml
+orders quint sessions=3 passed=1 tries=13 spread=8-13 classes=7 no_module_percent=100 names=FieldOfNoRecord,ImportForm,LabelsDiffer,Parse:QualifiedWherePlain,Parse:Unexpected,UnknownName,UnknownType
+orders toml sessions=3 passed=3 tries=2 spread=2-2 classes=2 no_module_percent=100 names=invalid_policy,parse_toml
+leave quint sessions=3 passed=3 tries=6 spread=6-6 classes=7 no_module_percent=100 names=ImportForm,LabelsDiffer,MoveValueNotLiteral,Parse:QualifiedWherePlain,Parse:Unexpected,UnknownName,UnknownType
+leave toml sessions=3 passed=3 tries=6 spread=6-6 classes=3 no_module_percent=100 names=composite,other,parse_toml

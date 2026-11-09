@@ -1,7 +1,7 @@
 //! The program behind `checks/48-explorer-search`, `checks/48-explorer-follow-ons` and
 //! `checks/82-proof-budget`.
 //!
-//! `search <scratch>` holds S-VERIFY-04 and `follow-ons <scratch>` holds S-WORK-12, each on small step
+//! `search <scratch>` holds S-VERIFY-04 and `follow-ons <solvers> <scratch>` holds S-WORK-12, each on small step
 //! functions of its own and on small apps through the real step, checked against Stateright and TLC on the
 //! same instance. `proof-budget <solvers>
 //! <scratch>` holds B-04, and `calibrate <solvers> <scratch>` prints what B-04's numbers were worked out
@@ -13,6 +13,7 @@
 
 mod apps;
 mod b04;
+mod bar;
 mod budget;
 mod compare;
 mod fixtures;
@@ -21,7 +22,9 @@ mod gate_checks;
 mod gate_times;
 mod lean_agreement;
 mod on_the_step;
+mod proof_bar;
 mod reference;
+mod same_states;
 mod search_checks;
 mod tlc;
 
@@ -44,15 +47,26 @@ fn main() -> ExitCode {
     };
     let outcome = match args[..] {
         ["search", scratch] => search_checks::run(&tools(scratch), &mut log),
-        ["follow-ons", scratch] => follow_ons::run(&tools(scratch), &mut log),
+        ["follow-ons", solvers, scratch] => follow_ons::run(&tools(scratch), solvers, scratch, &mut log),
         ["instructions", _] => budget::compare_instructions(&mut log),
         ["proof-budget", solvers, scratch] => b04::run(solvers, scratch, &mut log),
         ["calibrate", solvers, scratch] => b04::calibrate(solvers, scratch),
         ["lean-agreement", _] => lean_agreement::run(&mut log),
         ["gate-times", solvers, out, how, ref apps @ ..] => gate_times::run(solvers, out, how, apps),
+        ["bar", shape, rule, tool, threads] => threads
+            .parse()
+            .map_err(|_| "a number of threads".to_string())
+            .and_then(|threads| bar::run(shape, rule, tool, threads)),
+        ["bar-cfg", shape, rule] => bar::run(shape, rule, "cfg", 1),
+        ["bar-phases", shape, rule, how] => bar::phases(shape, rule, how == "renaming"),
+        ["bar-app", path, most] => most
+            .parse()
+            .map_err(|_| "a number of moves".to_string())
+            .and_then(|most| bar::app_rules(path, most)),
+        ["proof-bar", solvers, scratch, out, ref paths @ ..] => proof_bar::run(solvers, scratch, out, paths),
         _ => Err(
-            "usage: explorer-check <search|follow-ons|instructions|lean-agreement> <scratch> | \
-             <proof-budget|calibrate> <solvers> <scratch> | gate-times <solvers> <out> <names|counts> <app>.."
+            "usage: explorer-check <search|instructions|lean-agreement> <scratch> | \
+             <follow-ons|proof-budget|calibrate> <solvers> <scratch> | gate-times <solvers> <out> <names|counts> <app>.."
                 .to_string(),
         ),
     };

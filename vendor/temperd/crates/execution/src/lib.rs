@@ -25,13 +25,29 @@ pub const READ_POINTER: &[u8] = b"temperd:read-pointer";
 pub const POINTER_KEY: &[u8] = b"pointer";
 
 pub use temperd_storage::db::{GAVE_UP_PREFIX, GiveUp as GiveUpRecord};
+pub use temperd_storage::failure::{Failure, FailureKind};
 pub use temperd_timers::TimerChange;
+pub use temperd_timers::names::parse_entry_key;
 
 /// One setting of one timer, which a failed firing's retry run has to find again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Firing {
     pub name: String,
     pub generation: u64,
+}
+
+/// How a node keeps an actor's overdue timers to a pace, as the actor's instance says when it starts. Actors
+/// that say the same group share one pace on a node, which asks nothing of any other node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FirePace {
+    pub group: String,
+    /// A timer this long past its deadline is overdue. One sooner is on time, and takes no turn.
+    pub overdue_after_ms: u64,
+    /// The most overdue runs this group starts in any one span.
+    pub most_in_a_span: u64,
+    pub span_ms: u64,
+    /// The most overdue runs of this group started and not yet confirmed or ended.
+    pub at_once: u64,
 }
 
 /// A run on the handler slot with no author code.
@@ -148,6 +164,25 @@ pub struct Config {
     /// An activation's hook runs only once its first snapshot is in the bucket and a check begun after that
     /// found it still the owner. Off, its hook runs as soon as its database is ready.
     pub start_after_snapshot: bool,
+    /// Each confirmed commit told as it happens, on a node with no seam, for what runs off any handler there.
+    pub tell_commits: bool,
+    /// A node that has not had its lease yet holds what comes in until it has. The seam does this as well. Off, a node
+    /// with no seam refuses it, for its sender to try again.
+    pub waits_for_its_lease: bool,
+}
+
+impl Config {
+    /// What a node's program runs on. `temperd_runtime::node` starts a node on this, and a simulator's run of a node
+    /// reads it, so what is checked is what runs.
+    #[must_use]
+    pub fn of_a_node() -> Self {
+        Self {
+            start_after_snapshot: true,
+            tell_commits: true,
+            waits_for_its_lease: true,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for Config {
@@ -168,6 +203,8 @@ impl Default for Config {
             timers: temperd_timers::Config::default(),
             seam: false,
             start_after_snapshot: false,
+            tell_commits: false,
+            waits_for_its_lease: false,
         }
     }
 }

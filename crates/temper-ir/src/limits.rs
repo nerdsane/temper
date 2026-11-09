@@ -9,9 +9,13 @@
 //! is none of these. An invented limit is removed, never turned into a setting.
 //!
 //! A number SPEC calls stated is added here, with its reason, by the unit that builds its promise. A
-//! relation SPEC states between two of them is a `const _: () = assert!(...)` here, so it fails the build.
+//! relation SPEC states between two of them is a `const _: [(); 1]` here, an array of one only if it holds, so it fails
+//! the build and reaches no panic.
 
 use crate::errors::LimitReached;
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 /*~ verus! { ~*/
 
@@ -26,11 +30,15 @@ pub enum Unit {
 
 /*~ verus! { ~*/
 
+//@ } // verus!
+
 /// An amount in one unit, which only a limit in that unit can be asked about.
 pub trait Amount: Copy + PartialOrd {
     fn unit() -> Unit;
     fn get(self) -> u64;
 }
+
+//@ verus! {
 
 /// A number of bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -50,6 +58,8 @@ pub struct Levels(pub u64);
 
 /*~ } ~*/
 
+//@ } // verus!
+
 macro_rules! amount {
     ($name:ident) => {
         impl Amount for $name {
@@ -67,6 +77,8 @@ amount!(Bytes);
 amount!(Milliseconds);
 amount!(Count);
 amount!(Levels);
+
+//@ verus! {
 
 /// Why a limit is what it is. A number with none of these reasons is an invented limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +99,8 @@ pub struct Limit<A> {
     reason: Reason,
 }
 
+//@ } // verus!
+
 impl<A: Amount> Limit<A> {
     /// The amount, if this limit allows it, or else the typed refusal to show.
     pub fn within(&self, amount: A) -> Result<A, LimitReached> {
@@ -105,6 +119,8 @@ impl<A: Amount> Limit<A> {
 
 /*~ } ~*/
 
+/*~ verus! { ~*/
+
 impl<A: Amount> Limit<A> {
     /// Only an amount has a unit, so `Limit<u64>` can't be made.
     const fn new(resource: &'static str, value: A, reason: Reason) -> Self {
@@ -114,7 +130,11 @@ impl<A: Amount> Limit<A> {
             reason,
         }
     }
+}
 
+/*~ } ~*/
+
+impl<A: Amount> Limit<A> {
     pub const fn resource(&self) -> &'static str {
         self.resource
     }
@@ -128,13 +148,57 @@ impl<A: Amount> Limit<A> {
     }
 }
 
+/// How long a record id may be (S-IR-05). A role record's id may be a subject, which OpenID Connect holds to 255 bytes,
+/// and a child's id is its parent's and a part, so a subject has room for a chain of parts under it.
+pub const RECORD_ID: Limit<Bytes> = Limit::new(
+    "a record id's length",
+    Bytes(1024),
+    Reason::Spec("S-IR-05: a record id fits the longest subject a role id may equal, and its children's parts"),
+);
+
+//@ verus! {
+
+//@ /// `RECORD_ID`, where a proof can read it.
+//@ pub open spec fn record_id_most() -> nat { 1024 }
+
+/// Does this many bytes fit `RECORD_ID`? A proof can't read a `Limit`'s value, so this says it in a form a
+/// proof can read, and `checks/48-typed-ids` holds the two to one number.
+pub const fn fits_a_record_id(length: usize) -> Option<usize>
+//@ ensures result is Some == (length <= record_id_most()),
+{
+    match length {
+        0x0..=0x400 => Some(length),
+        _ => None,
+    }
+}
+
+//@ } // verus!
+
+/*~ verus! { ~*/
+
 /// How deep kernel code may recurse on what an app gave it. A deep input once overflowed the stack and
 /// took every tenant on the node with it (L2-180).
-pub const RECURSION: Limit<Levels> = Limit::new(
+pub /*~ exec ~*/ const RECURSION: Limit<Levels> = Limit::new(
     "recursion on app input",
     Levels(128),
     Reason::Resource("a thread's default 2 MiB stack, at up to 16 KiB a level"),
 );
+
+/*~ } ~*/
+
+/// How deep a value's one form may go as it is written or read. A list and each value in it spend a level each, so
+/// what `RECURSION` lets a value nest takes twice its levels here, and a value the step can read has a form.
+pub const FORM_DEPTH: Limit<Levels> = Limit::new(
+    "recursion on a value's one form",
+    Levels(256),
+    Reason::Spec("S-IR-03: a value the step can read has its one form, at two levels to each level it nests"),
+);
+
+const _: [(); 1] = [(); if FORM_DEPTH.value().0 == RECURSION.value().0.saturating_mul(2) {
+    1
+} else {
+    0
+}];
 
 /// How many characters a number written as text may have. Reading one costs the square of its length.
 pub const DECIMAL_DIGITS: Limit<Count> = Limit::new(
@@ -193,6 +257,86 @@ pub const PRESENTED_BYTES: Limit<Bytes> = Limit::new(
     Reason::Attack("a credential made long so that reading it costs more than refusing it should"),
 );
 
+/// How long a request's body may be. It is read whole before anything else it says counts, by a door that doesn't yet
+/// know who sent it (S-DOOR-06).
+pub const REQUEST_BODY: Limit<Bytes> = Limit::new(
+    "a request's body",
+    Bytes(4_194_304),
+    Reason::Attack("a body sent long so that reading it holds a node's memory"),
+);
+
+/// How many proposals one request makes of a bundle whose admission ended unknown, its control actor's holder having
+/// gone before its end came (S-VERIFY-01).
+pub const PROPOSALS_OF_ONE_REQUEST: Limit<Count> = Limit::new(
+    "proposals one request makes of its bundle",
+    Count(4),
+    Reason::Resource("each runs a whole admission and adds two commits to the control log"),
+);
+
+/// How many rows one page of a list may hold. A `$top` past it is refused and never cut down to it, since a caller
+/// who asked for more should hear it did not get it (S-READ-03).
+pub const PAGE_ROWS: Limit<Count> = Limit::new(
+    "rows in one page of a list",
+    Count(1_000),
+    Reason::Resource("a page is one answer's work on one index actor, and it grows with the rows it returns"),
+);
+
+/// How many comparisons one `$filter` may hold (S-READ-03, S-READ-04).
+pub const FILTER_TERMS: Limit<Count> = Limit::new(
+    "comparisons in one filter of a list",
+    Count(16),
+    Reason::Attack("a filter written long so that its walk of an index never ends"),
+);
+
+/// How many levels one `$expand` may go down (S-READ-03, S-READ-04).
+pub const EXPAND_LEVELS: Limit<Levels> = Limit::new(
+    "levels of one $expand",
+    Levels(2),
+    Reason::Resource("each level reads a read decision for each row of the level above"),
+);
+
+/// How many items an `$expand` may ask for of one row (S-READ-03, S-READ-04).
+pub const EXPAND_ITEMS: Limit<Count> = Limit::new(
+    "items one $expand holds of one row",
+    Count(100),
+    Reason::Resource("repeated items repeat the read of each, so depth alone bounds nothing"),
+);
+
+/// How many moves one `POST /api/authorize` may ask about (S-READ-03, S-READ-02).
+pub const MOVES_ONE_AUTHORIZE_ASKS: Limit<Count> = Limit::new(
+    "moves one request to authorize asks about",
+    Count(64),
+    Reason::Resource("each is one ask of one actor, and the request answers them all before it ends"),
+);
+
+/// How long a request's head may be, read before anything else it says counts (S-DOOR-06).
+pub const REQUEST_HEAD: Limit<Bytes> = Limit::new(
+    "a request's head",
+    Bytes(65_536),
+    Reason::Attack("headers sent long so that reading them holds a node's memory"),
+);
+
+/// How long a listener gives a whole request to arrive, from its first byte on (S-DOOR-06).
+pub const REQUEST_READ_WITHIN: Limit<Milliseconds> = Limit::new(
+    "the time a listener waits for a whole request",
+    Milliseconds(30_000),
+    Reason::Attack("a request sent a byte at a time so that it holds its connection for good"),
+);
+
+/// How long a listener gives its answer to leave, each write of it (S-DOOR-06).
+pub const REQUEST_ANSWER_WITHIN: Limit<Milliseconds> = Limit::new(
+    "the time a listener waits for an answer to leave",
+    Milliseconds(30_000),
+    Reason::Attack("a caller that stops reading so that its answer holds its connection for good"),
+);
+
+/// How many requests a listener takes at once (S-DOOR-06). Past it a connection is closed and costs only itself.
+pub const REQUESTS_AT_ONCE: Limit<Count> = Limit::new(
+    "requests a listener takes at once",
+    Count(1_024),
+    Reason::Resource("a thread each, which a node's memory holds this many of"),
+);
+
 /// How many keys one issuer's set may hold: its current key and those on their way in or out (S-AUTH-02). Every
 /// verification looks in the set, and every fold of its log reads it.
 pub const ISSUER_KEYS: Limit<Count> = Limit::new(
@@ -200,6 +344,80 @@ pub const ISSUER_KEYS: Limit<Count> = Limit::new(
     Count(16),
     Reason::Attack("a key set made long so that every verification, and every fold of its log, costs more"),
 );
+
+/// The most memory one module call may hold, whatever its bundle declares (S-MODULE-09).
+pub const MODULE_CALL_MEMORY_CEILING: Limit<Bytes> = Limit::new(
+    "bytes of memory one module call holds",
+    Bytes(67_108_864),
+    Reason::Attack("a module that allocates without end, until the node running it runs out of memory"),
+);
+
+/// The most instructions one module call may run, whatever its bundle declares, in the engine's deterministic units
+/// (S-MODULE-09).
+pub const MODULE_CALL_INSTRUCTIONS_CEILING: Limit<Count> = Limit::new(
+    "instructions one module call runs",
+    Count(1_000_000_000),
+    Reason::Attack("a module that loops without end, holding its call's slot on a node for ever"),
+);
+
+/// The most bytes a module call's inputs may come to, encoded. Past this the call does not start, and the refusal
+/// names the input that went past it (S-MODULE-04).
+pub const MODULE_CALL_INPUT_CEILING: Limit<Bytes> = Limit::new(
+    "encoded bytes of one module call's inputs",
+    Bytes(16_777_216),
+    Reason::Attack("a record or a reply so large that copying it in takes a module's memory before its first line"),
+);
+
+/// The most door calls one run of a calling module may make, whatever its bundle declares (S-MODULE-09).
+pub const MODULE_RUN_CALLS_CEILING: Limit<Count> = Limit::new(
+    "door calls one run of a calling module makes",
+    Count(10_000),
+    Reason::Attack("a calling module that pages for ever, each call journaled, until its actor's log fills"),
+);
+
+/// The most table elements one module call may hold, which its memory limit does not count (S-MODULE-09).
+pub const MODULE_CALL_TABLE_CEILING: Limit<Count> = Limit::new(
+    "table elements one module call holds",
+    Count(65_536),
+    Reason::Attack("a module that grows its tables around its memory limit, until the node runs out of memory"),
+);
+
+/// The most bytes one debug message may hold, checked before any byte is copied (S-MODULE-09).
+pub const MODULE_DEBUG_MESSAGE_BYTES: Limit<Bytes> = Limit::new(
+    "bytes of a single message to the debug function",
+    Bytes(4_096),
+    Reason::Spec("S-MODULE-09: a per-message byte cap checked before any byte is copied"),
+);
+
+/// The most bytes of debug messages one module call may leave (S-MODULE-09).
+pub const MODULE_DEBUG_BYTES_PER_CALL: Limit<Bytes> = Limit::new(
+    "bytes of debug messages from one call",
+    Bytes(65_536),
+    Reason::Spec("S-MODULE-09: per-call caps on a module's debug messages, its total bytes here"),
+);
+
+/// How many debug messages one module call may leave (S-MODULE-09).
+pub const MODULE_DEBUG_MESSAGES_PER_CALL: Limit<Count> = Limit::new(
+    "debug messages from one call",
+    Count(256),
+    Reason::Spec("S-MODULE-09: per-call caps on a module's debug messages, their count here"),
+);
+
+/// How long one module call may run on a node's clock, past which it ends failed (S-MODULE-09).
+pub const MODULE_CALL_DEADLINE: Limit<Milliseconds> = Limit::new(
+    "a module call's real-time deadline",
+    Milliseconds(5_000),
+    Reason::Attack("a loop of memory.fill, which the engine charges one instruction however many bytes it touches"),
+);
+
+/// How often a node tells its module calls that time has passed, which is as closely as a deadline is kept.
+pub const MODULE_DEADLINE_TICK: Limit<Milliseconds> = Limit::new(
+    "time between the ticks a module call's deadline counts",
+    Milliseconds(10),
+    Reason::Resource("a node's clock woken a hundred times a second, which costs nothing beside a module's own work"),
+);
+
+//@ verus! {
 
 /*~ verus! { ~*/
 
@@ -213,6 +431,9 @@ pub struct DepthLeft {
 }
 
 impl DepthLeft {
+    //@ /// How many levels are left.
+    //@ pub closed spec fn left(&self) -> nat { self.left as nat }
+
     /*~
     /// How many levels are left, which is what a recursive function's proof of termination decreases.
     pub closed spec fn levels(&self) -> nat {
@@ -222,6 +443,9 @@ impl DepthLeft {
 
     /// Spends one level, and gives what is below it, or the typed refusal once no level is left.
     pub fn deeper(self) -> Result<Below, LimitReached> /*~ named spent ~*/
+    //@ ensures
+    //@     result matches Ok(below) ==> self.left() > 0 && below.left() == self.left() - 1,
+    //@     self.left() > 0 ==> result is Ok,
     /*~
         ensures
             match spent {
@@ -230,7 +454,10 @@ impl DepthLeft {
             },
     ~*/ {
         match self.left.checked_sub(1) {
-            Some(left) => Ok(Below(Self { left, ..self })),
+            Some(left) => Ok(Below(Self {
+                limit: self.limit,
+                left,
+            })),
             None => Err(LimitReached {
                 resource: self.limit.resource,
                 unit: Unit::Levels,
@@ -247,6 +474,9 @@ impl DepthLeft {
 pub struct Below(DepthLeft);
 
 impl Below {
+    //@ /// How many levels each child gets.
+    //@ pub closed spec fn left(&self) -> nat { self.0.left() }
+
     /*~
     /// How many levels each of its children has.
     pub closed spec fn levels(&self) -> nat {
@@ -256,6 +486,7 @@ impl Below {
 
     /// One child's levels.
     pub const fn child(&self) -> DepthLeft /*~ named one ~*/
+    //@ ensures result.left() == self.left(),
     /*~
         ensures
             one.levels() == self.levels(),
@@ -266,6 +497,8 @@ impl Below {
         }
     }
 }
+
+//@ } // verus!
 
 impl DepthLeft {
     /// All of a limit's levels, for the outermost call.
@@ -313,6 +546,13 @@ pub const DESTINATION_DEADLINE_CEILING: Limit<Milliseconds> = Limit::new(
     Reason::Resource("how long one outside attempt may hold its slot on a node"),
 );
 
+/// How long each step of a call to the store that holds the vault may wait. What it was in the middle of runs again.
+pub const VAULT_STORE_STEP: Limit<Milliseconds> = Limit::new(
+    "a step of a call to the vault's store",
+    Milliseconds(30_000),
+    Reason::Resource("how long one call to the operator's store may hold what asked it"),
+);
+
 /// How many redirects one call through the door follows. Past this, the call is refused (S-DOOR-08).
 pub const REDIRECTS_A_CALL_FOLLOWS: Limit<Count> = Limit::new(
     "redirects one call through the door follows",
@@ -341,6 +581,15 @@ pub const RECORDS_A_RULE_COMPARES: Limit<Count> = Limit::new(
     Reason::Spec("S-VERIFY-04: 3 when the rule compares records of one type"),
 );
 
+/// The most records of a type a number in a rule asks one search for. A rule that compares a count with a number takes
+/// one more record than that number to break, and past this no search could reach it inside a rule's budget, so the rule
+/// keeps the records it names and goes to its proof.
+pub const RECORDS_A_COUNT_TAKES: Limit<Count> = Limit::new(
+    "records of a type a number in a rule asks one search for",
+    Count(8),
+    Reason::Attack("a count compared with a number no search can reach, to have admission build that many"),
+);
+
 /// How many records of a type one search holds, when only messages connect it to what the rule names.
 pub const RECORDS_MESSAGES_CONNECT: Limit<Count> = Limit::new(
     "records of a type connected by messages to what a rule names, in one search",
@@ -355,6 +604,30 @@ pub const BYTES_PER_EXPLORED_STATE: Limit<Bytes> = Limit::new(
     Reason::Spec("B-04: bytes per explored state below v1's 12.7 KB"),
 );
 
+/// How many things of one kind a search keeps of its own working before it forgets them and starts again: what it read,
+/// and what a rule or the step said. Forgetting one costs only the time to work it out again, so this is only what a
+/// search may hold of the machine it runs on.
+pub const WORKING_A_SEARCH_KEEPS: Limit<Count> = Limit::new(
+    "things of one kind a search keeps of its own working",
+    Count(1_048_576),
+    Reason::Resource("memory on the machine a search runs on, at some hundred bytes each"),
+);
+
+/// How many tables a search splits what the step said into, so that its threads rarely wait for each other.
+pub const WORKING_SHARDS: Limit<Count> = Limit::new(
+    "tables holding a search's working",
+    Count(32),
+    Reason::Resource("threads on the machine a search runs on, of which this is about as many"),
+);
+
+/// How many decimal digits a position of a log is written in, in its row's key: as many as a `u64` can have, so that
+/// every key has one length and a store lists them in the order of their positions.
+pub const POSITION_DIGITS: Limit<Count> = Limit::new(
+    "decimal digits of a log's position in its row's key",
+    Count(20),
+    Reason::Resource("the decimal digits of the largest position a u64 holds"),
+);
+
 /// How many renamings of a state the search tries to find its one canonical form. It takes as many as
 /// the types' records can be ordered in, three records in each of three types here. A rule that needs
 /// more leaves the types past this unrenamed, which only costs states, and its report prints which.
@@ -364,22 +637,30 @@ pub const RENAMINGS_PER_STATE: Limit<Count> = Limit::new(
     Reason::Attack("a rule naming many record types, to make its renamings the product of their factorials"),
 );
 
+/*~ verus! { ~*/
+
 /// How many terms a polynomial may have while the checker normalizes one. Each product of sums multiplies
 /// what it holds, so without this a short proof text could ask for more terms than the machine has room.
-pub const POLYNOMIAL_TERMS: Limit<Count> = Limit::new(
+pub /*~ exec ~*/ const POLYNOMIAL_TERMS: Limit<Count> = Limit::new(
     "terms of one polynomial in a proof step",
     Count(4096),
     Reason::Attack("a proof whose products of sums grow a polynomial exponentially"),
 );
 
+/*~ } ~*/
+
+/*~ verus! { ~*/
+
 /// How many nodes one term of a proof may have, written out in full. The arena shares what repeats, so a
 /// few lines of `let` can name a term whose full form has more nodes than there are atoms, and a walk over
 /// a term costs its full form.
-pub const TERM_NODES: Limit<Count> = Limit::new(
+pub /*~ exec ~*/ const TERM_NODES: Limit<Count> = Limit::new(
     "nodes of one term in a proof, written out in full",
     Count(1_048_576),
     Reason::Attack("a proof that shares a term with itself until walking it would never end"),
 );
+
+/*~ } ~*/
 
 /// How much work cvc5 may spend on one question, in its own deterministic resource count and never a clock.
 pub const CVC5_WORK: Limit<Count> = Limit::new(
@@ -388,9 +669,20 @@ pub const CVC5_WORK: Limit<Count> = Limit::new(
     Reason::Attack("a question built to keep a solver working forever, which would hold the install gate"),
 );
 
-// B-04's budgets, calibrated once on the reference machine so that an app's stands for under a second.
-// `proofs/budget/calibration.txt` holds what they were worked out from, and `checks/82-proof-budget` holds
-// them to it. Raising one needs Sesh's approval.
+/// What the second step of a real app may take, on the laptop, loaded, where those apps are. Only `explorer-check
+/// gate-times` reads it off the clock, to say how many went past it, and nothing decides by it, as a budget is never a time.
+/// A budget's rates are a fixture's: this is what they come to on real apps.
+pub const REAL_APP_SECOND_STEP_WITHIN: Limit<Milliseconds> = Limit::new(
+    "a real app's second step, on the laptop",
+    Milliseconds(5_000),
+    Reason::Spec("B-04: a limit in seconds set from real apps once the speed work lands (decision 109)"),
+);
+
+// B-04's budgets, calibrated once on the reference machine so that an app's stands for under three seconds at a fixture's
+// rates, of which proof's stand for under one. `proofs/budget/calibration.txt` holds what they were worked out from, and
+// `checks/82-proof-budget` holds them to it. Raising one needs Sesh's approval, which he gave for those that only limit
+// how long the search and the checker run: "if budget is BOUT HOW LONG CHECKER CAN RUN - YOU CAN relax it but checker
+// still needs to be fast" (decision 100).
 
 /// What one rule's proofs may cost in cvc5's own resource count.
 pub const CVC5_UNITS_PER_RULE: Limit<Count> = Limit::new(
@@ -455,10 +747,11 @@ pub const EXPLORED_STATES_PER_RULE: Limit<Count> = Limit::new(
     Reason::Spec("B-04: explored states, per rule"),
 );
 
-/// How many states all of an app's searches may explore.
+/// How many states all of an app's searches may explore: a whole rule's budget for each of 48 rules, as the largest
+/// real app holds 47, so that no rule of one loses its search to the rules before it.
 pub const EXPLORED_STATES_WHOLE_APP: Limit<Count> = Limit::new(
     "explored states over a whole app",
-    Count(60_000),
+    Count(720_000),
     Reason::Spec("B-04: explored states, per app"),
 );
 
@@ -466,7 +759,7 @@ pub const EXPLORED_STATES_WHOLE_APP: Limit<Count> = Limit::new(
 /// since the numbers it names are, and it moves with them.
 pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
     "calibration version of these budgets",
-    Count(2),
+    Count(3),
     Reason::Spec("B-04: a verdict's key names the calibration it was worked out under"),
 );
 
@@ -475,7 +768,7 @@ pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
 /// accepts, and `small-checker-` with this number is what the checker calls itself.
 pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     "version of the proof checker",
-    Count(3),
+    Count(5),
     Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
 );
 
@@ -484,7 +777,7 @@ pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(4),
+    Count(6),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 
@@ -500,6 +793,73 @@ pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
     "resource units of a question that asks to run out",
     Count(5),
     Reason::Resource("less than any question costs a solver, so that its budget always runs out"),
+);
+
+/// How many attempts a move that needs claims gets as its position keeps moving, before it is refused with a typed
+/// retryable outcome. Each is authorized afresh and keeps the request's key and caller.
+pub const MOVE_ATTEMPTS: Limit<Count> = Limit::new(
+    "attempts of a move that needs claims",
+    Count(5),
+    Reason::Spec("S-COMMIT-04: a busy record's move ends in a 503 its caller retries, and no task runs for good"),
+);
+
+/// How long a claim waits before its holder actor asks its claiming actor whether it can still commit, and then how
+/// long between asks. A task has this long to finish, and one cut short only runs again.
+pub const CLAIM_CHECK_AFTER: Limit<Milliseconds> = Limit::new(
+    "time from a claim to its holder asking about it",
+    Milliseconds(60_000),
+    Reason::Spec("S-COMMIT-04: a move's task ends well before its claim is asked about, and one cut short runs again"),
+);
+
+/// How far apart two nodes' clocks may be, the one thing a message's at most once rests on.
+pub const ALLOWED_CLOCK_SKEW: Limit<Milliseconds> = Limit::new(
+    "skew allowed between two nodes' clocks",
+    Milliseconds(30_000),
+    Reason::Spec("S-WORK-05: a sender journals unknown only twice this past its message's bound"),
+);
+
+/// How long after its commit a message may be sent, sent again or taken by its receiver.
+pub const MESSAGE_RESEND_BOUND: Limit<Milliseconds> = Limit::new(
+    "time from a message's commit to its last send",
+    Milliseconds(604_800_000),
+    Reason::Spec("S-WORK-05: a week outlasts an outage of its receiver, and ends well inside the 30-day dedup window"),
+);
+const _: [(); 1] = [(); if MESSAGE_RESEND_BOUND.value().0 > ALLOWED_CLOCK_SKEW.value().0.saturating_mul(2) {
+    1
+} else {
+    0
+}];
+const _: [(); 1] = [(); if message_ends_unknown_after().0 < HISTORY_WINDOW.value().0 {
+    1
+} else {
+    0
+}];
+
+/// How long after its commit a pending message's sender journals unknown: past the bound and twice the skew, when no
+/// receiver can still decide a copy (S-WORK-05).
+pub const fn message_ends_unknown_after() -> Milliseconds {
+    Milliseconds(
+        MESSAGE_RESEND_BOUND
+            .value()
+            .0
+            .saturating_add(ALLOWED_CLOCK_SKEW.value().0.saturating_mul(2)),
+    )
+}
+
+/// How long a sender waits for an answer before it sends a message again. A copy's answer takes a commit on each side,
+/// and a message's first copy is one the host keeps trying for 20 s, so a shorter wait mostly sends copies the first
+/// answer is about to end, and a week of a receiver's outage costs a send per wait.
+pub const MESSAGE_COPY_WAIT: Limit<Milliseconds> = Limit::new(
+    "wait between two copies of a message",
+    Milliseconds(30_000),
+    Reason::Resource("a commit on each side of a message, each with its bucket write and ownership check"),
+);
+
+/// How many commits an owner's read of a range returns at once (S-LOG-07).
+pub const CHAIN_RANGE_COMMITS: Limit<Count> = Limit::new(
+    "commits in one owner's read of a range",
+    Count(150),
+    Reason::Resource("a reply stays one message's size, and the next range starts where this one stops"),
 );
 
 /// How long a caller's idempotency key may be. A longer one is refused like a missing one (S-COMMIT-03).
@@ -523,6 +883,13 @@ pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-LOG-10: the one 30-day history window, which dedup shares"),
 );
 
+/// The most moves one page of a record's history holds, however many its caller asks for.
+pub const HISTORY_PAGE: Limit<Count> = Limit::new(
+    "the moves one page of a record's history holds",
+    Count(128),
+    Reason::Attack("a page asked for without end, so that one read copies a whole log into one reply"),
+);
+
 /// How long the kernel waits before its first resend of an effect. Each next wait is twice the last.
 pub const EFFECT_FIRST_RESEND_WAIT: Limit<Milliseconds> = Limit::new(
     "the wait before an effect's first resend",
@@ -539,13 +906,13 @@ pub const EFFECT_LONGEST_WAIT: Limit<Milliseconds> = Limit::new(
 
 /// How long after its commit an effect may begin an attempt, three days, well inside the dedup window, so no attempt
 /// outlives v2's record of its key, and with its waits that is some 25 attempts.
-pub const EFFECT_RETRY_SPAN: Limit<Milliseconds> = Limit::new(
+pub const EFFECT_RETRY_WINDOW: Limit<Milliseconds> = Limit::new(
     "how long after its commit an effect's attempts may begin",
     Milliseconds(259_200_000),
     Reason::Spec("S-WORK-07: retries stop at a stated bound inside the dedup window, and then the effect ends unknown"),
 );
 
-const _: [(); 1] = [(); if EFFECT_RETRY_SPAN.value().0 < HISTORY_WINDOW.value().0 {
+const _: [(); 1] = [(); if EFFECT_RETRY_WINDOW.value().0 < HISTORY_WINDOW.value().0 {
     1
 } else {
     0
@@ -567,6 +934,13 @@ pub const EFFECT_JOURNAL_ASKS: Limit<Count> = Limit::new(
     Reason::Resource("what a node cut off from its actor's holder spends before that attempt ends unknown"),
 );
 
+/// How long a node waits to ask an app's control actor again what its log holds of the app's grants.
+pub const GRANTS_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
+    "a wait to ask an app's control actor again what its log holds of its grants",
+    Milliseconds(10_000),
+    Reason::Spec("S-POLICY-04: as long as a change may take to reach a node while no barrier brings it"),
+);
+
 /// How long a node waits to ask the cluster's log again when what it asked at boot came to nothing.
 pub const BOOT_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
     "a wait to ask the cluster's log again at boot",
@@ -574,11 +948,12 @@ pub const BOOT_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-CLUSTER-02: a first start that met a node's own recovery still records its issuer"),
 );
 
-/// How long a node waits for a reply to what it asked at boot before it asks again. A late reply still counts.
-pub const BOOT_ASK_LASTS: Limit<Milliseconds> = Limit::new(
-    "a wait for a reply from the cluster's log at boot",
-    Milliseconds(30_000),
-    Reason::Spec("S-CLUSTER-02: a call can end in no reply, and a first start must still end"),
+/// How much of a request one read of its connection takes. It bounds no request, which [`REQUEST_HEAD`] and
+/// [`REQUEST_BODY`] do, only what one read holds at once.
+pub const A_READ_OF_A_REQUEST: Limit<Bytes> = Limit::new(
+    "one read of a request's connection",
+    Bytes(4_096),
+    Reason::Spec("S-DOOR-06: a request arrives whole however it comes, and a read holds no more than this of it"),
 );
 
 /// How many times a timer's delivery that could not run is tried again before the host gives up on it. With the host's
@@ -588,3 +963,66 @@ pub const TIMER_DELIVERY_RETRIES: Limit<Count> = Limit::new(
     Count(8),
     Reason::Spec("S-WORK-03: a passing fault ends in a later fire, and only an actor that can't run gives up"),
 );
+
+/// How many of an app's overdue fires a node has out at once, from the start of each to its confirmed commit, unless the
+/// operator states another number for that app.
+pub const OVERDUE_FIRES_AT_ONCE: Limit<Count> = Limit::new(
+    "an app's overdue fires out at once on one node",
+    Count(8),
+    Reason::Spec("B-10: v1's stated cap, since 1,610 timers fired at once at boot left 861 events unwritten"),
+);
+
+/// How many of an app's overdue fires a node starts in any one second, unless the operator states another number for that
+/// app. A node of three then takes a backlog as fast as the runtime's scan wakes one.
+pub const OVERDUE_FIRES_A_SECOND: Limit<Count> = Limit::new(
+    "an app's overdue fires started in one second on one node",
+    Count(8),
+    Reason::Spec("B-10: an outage's backlog goes at a stated rate, and the app's other moves stay within B-03"),
+);
+
+/// The span a stated overdue rate is counted over.
+pub const OVERDUE_RATE_SPAN: Limit<Milliseconds> = Limit::new(
+    "the span an overdue rate is counted over",
+    Milliseconds(1_000),
+    Reason::Spec("B-10: the overdue rate is stated in fires per second"),
+);
+
+/// How long past its due time a timer's fire counts as overdue. A fire this soon is one a healthy node delivered on time.
+pub const OVERDUE_FROM: Limit<Milliseconds> = Limit::new(
+    "how late a timer's fire is before it counts as overdue",
+    Milliseconds(1_000),
+    Reason::Spec("B-10: only what an outage left overdue goes at the stated rate, far inside the lateness budget"),
+);
+
+/// How often the elected scanner lists what is due and wakes the actors that hold it, which is what an unloaded actor's
+/// timer waits for.
+pub const WAKE_SCAN_EVERY: Limit<Milliseconds> = Limit::new(
+    "the time between two scans for what is due",
+    Milliseconds(60_000),
+    Reason::Spec("B-10: an unloaded actor's timer lateness is set with the scan period as a typed limit"),
+);
+
+/// How many commits of its log an actor's start reads at most, and how often a commit says where they begin. It is what
+/// the cost of a start is built from, so it is small; a row the size of a position is all it costs a log, once in this
+/// many commits.
+pub const LOG_TAIL_COMMITS: Limit<Count> = Limit::new(
+    "commits an actor's start reads of its log",
+    Count(32),
+    Reason::Spec("S-CLUSTER-06: a start reads its log since its latest snapshot and never its history"),
+);
+
+/// The stated idle period: how long an actor with no request, due timer or pending work stays loaded before its node
+/// unloads it. It is the runtime's own default, five minutes, which outlasts the gap between a person's clicks, so a
+/// session stays warm, and is short enough that a sleeping app holds nothing soon after its last call.
+pub const ACTOR_IDLE_PERIOD: Limit<Milliseconds> = Limit::new(
+    "how long an idle actor stays loaded",
+    Milliseconds(300_000),
+    Reason::Spec("B-07: an actor with nothing to do for the stated idle period keeps nothing in memory"),
+);
+
+// An actor with a message pending wakes for it well inside its idle period, so its node never unloads it (S-CLUSTER-06).
+const _: [(); 1] = [(); if MESSAGE_COPY_WAIT.value().0 < ACTOR_IDLE_PERIOD.value().0 {
+    1
+} else {
+    0
+}];

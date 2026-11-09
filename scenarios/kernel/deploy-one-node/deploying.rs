@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, Sources, Target};
 use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
+use temper_ir::kinds::policy::{ActionRef, Decision, Policy, ReadFields, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::InputSchema;
@@ -23,19 +23,20 @@ use temper_kernel::control::{
 };
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{CallEnded, ReadOutcome, ReadRequest, read_outcome};
+use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, ServedMachine};
 use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 
 use crate::Ending;
 
 /// What an app serves before anything is deployed.
-pub const FIRST: &str = "bundle-first";
-pub const SECOND: &str = "bundle-second";
-pub const THIRD: &str = "bundle-third";
+pub const FIRST: &str = "e38146216231136647cbf1da85df830a3d89a8af4165054ff5b6e82e0826404f";
+pub const SECOND: &str = "cc4c87747cbd4a3f1ac366c7937cbd35f8fbce09f871bec25141a4653b01a921";
+pub const THIRD: &str = "8f03d30573f750b112f9a12688af03e2d93c4db89a8488b716fb3d7b38f761d6";
 /// A bundle whose verdicts here refuse it. A node has its modules compiled, so a defect can reach it.
-pub const NEVER: &str = "bundle-never-admitted";
+pub const NEVER: &str = "22abdd7eee757c23c99e8ca25989fe0f352a9125409bd9a40a6ae695fe40c7c2";
 /// A bundle a node here holds no compiled form of.
-pub const UNCOMPILED: &str = "bundle-uncompiled";
+pub const UNCOMPILED: &str = "3a567805406446dc37520874950ef1512e587c82874f72622675e0a8ed152581";
 
 /// The one node these scenarios run.
 pub const NODE: u64 = 1;
@@ -92,7 +93,7 @@ fn field(called: &str, ty: Type, initial: Option<Value>) -> Field {
 }
 
 fn text(value: &str) -> Value {
-    Value::Text(value.to_owned())
+    Value::Text(value.into())
 }
 
 fn set(called: &str, value: Expr) -> Effect {
@@ -143,7 +144,7 @@ pub fn app(bundle: &str) -> App {
             name: name("Order"),
             fields: vec![field("status", open, None), field("served_by", Type::Text, None)],
             status: name("status"),
-            status_sentences: BTreeMap::new(),
+            status_sentences: Default::default(),
             superstates: vec![],
             alternate_ids: vec![],
             parent: None,
@@ -151,7 +152,19 @@ pub fn app(bundle: &str) -> App {
         policy: Policy {
             groups: vec![],
             roles: vec![],
-            statements: vec![statement(CallerKind::Person), statement(CallerKind::AgentForPerson)],
+            statements: vec![
+                statement(CallerKind::Person),
+                statement(CallerKind::AgentForPerson),
+                Statement {
+                    decision: Decision::Permit,
+                    who: Who::Caller(CallerKind::Person),
+                    what: What::Reads {
+                        record: RecordRef(name("Order")),
+                        fields: ReadFields::All,
+                    },
+                    condition: None,
+                },
+            ],
         },
         actions,
         rules: vec![],
@@ -209,10 +222,19 @@ pub fn verdict(bundle: &str, admits: bool) -> String {
     )
 }
 
+/// The id of the record an actor of this name holds, which is the name past its scope: the scope is the kernel's, and no
+/// part of an id.
+fn id_held_by(actor: &str) -> OpaqueId {
+    match mint_running(actor) {
+        Ok(RunningScope::Actor(actor)) => OpaqueId::new(actor.scope().actor().as_str().to_owned()),
+        Ok(RunningScope::PlatformLog(_)) | Err(_) => OpaqueId::new(actor.to_owned()),
+    }
+}
+
 pub fn move_of(action: &str, actor: &str, key: &str) -> MoveRequest {
     MoveRequest {
         action: name(action),
-        record: OpaqueId::new(actor.to_owned()),
+        record: id_held_by(actor),
         input: vec![],
         principal: a_person(),
         key: key.to_owned(),
@@ -234,7 +256,7 @@ pub fn control_body(request: &ControlRequest) -> Vec<u8> {
 pub fn read_body(actor: &str) -> Vec<u8> {
     ReadRequest {
         record: name("Order"),
-        id: OpaqueId::new(actor.to_owned()),
+        id: id_held_by(actor),
         principal: a_person(),
     }
     .to_bytes()

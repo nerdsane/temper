@@ -7,7 +7,7 @@
 //! lowers. `IR_VERSION` versions it, so it can't change outside a bundle's hash (S-IR-03).
 
 /// The file, as Quint reads it.
-pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 4 of it, the IR encoding's version (S-IR-03).
+pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 6 of it, the IR encoding's version (S-IR-03).
 //
 // An app is one file, importing this with `import temper.* from "./temper"` and nothing else but the modules of that file
 // (S-IR-01). It holds one module per record type, each declaring `record`, and last one module for the app's declarations and
@@ -279,7 +279,13 @@ module temper {
   type PublishedDecl = { move: str, shape: str, personal: List[str] }
   type ImportDecl = { alias: str, app: str, published: List[PublishedDecl] }
 
-  type KeyPlace = InHeader(str) | InQuery(str)
+  type KeyPlace =
+    | InHeader(str)
+    | InQuery(str)
+    | HeaderOf({ destination: str, header: str, prefix: str })
+    | BasicPasswordOf({ destination: str, user: str })
+    | JsonFieldOf({ destination: str, field: str })
+    | FormFieldOf({ destination: str, field: str })
   type UrlScheme = PlainHttp | SecureHttp
   type StreamForm = DeltasInServerSentEvents | DeltasInNewlineJson
   type Reach =
@@ -289,6 +295,7 @@ module temper {
     name: str, deadline: Millis, honours_keys: bool, may_carry_personal_data: bool, keeps_keys_for: Opt[Millis],
     status_query: Opt[str], at_most_once: bool, reach: Reach,
   }
+  /// A route's verifier is a word of the kernel's closed set, which is `hmac`, and no name its app declares.
   type DoorDecl =
     | RouteDoor({ name: str, path: str, verifier: str, key: str, move: str })
     | KeyDoor({ name: str, place: KeyPlace })

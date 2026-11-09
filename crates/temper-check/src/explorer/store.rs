@@ -74,6 +74,23 @@ pub(super) fn filled<T: Clone>(value: T, count: usize) -> Result<Vec<T>, Defect>
     Ok(made)
 }
 
+/// A copy of these.
+pub(super) fn copied(these: &[bool]) -> Vec<bool> /*@ named copy @*/
+/*@ ensures copy@ == these@, @*/
+{
+    let mut copy = Vec::new();
+    for one in /*@ it: @*/ these.iter()
+    /*@ invariant copy@ == these@.take(it.index@ as int), @*/
+    {
+        /*@ proof { assert(these@[it.index@ as int] == *one); } @*/
+        /*@ let ghost at = it.index@ as int; @*/
+        copy.push(*one);
+        /*@ proof { assert(copy@ =~= these@.take(at + 1)); } @*/
+    }
+    /*@ proof { assert(these@.take(these@.len() as int) =~= these@); } @*/
+    copy
+}
+
 /*@ } @*/
 
 /// A word at a time, as a program reads memory: a state is compared in full, so this need not be strong.
@@ -157,6 +174,20 @@ impl StateStore {
 
 impl StateStore {
     /// How many states it holds.
+    /// A store with nothing in it.
+    pub(super) fn empty() -> Self /*@ named store @*/
+    /*@
+        ensures
+            store.held() == 0,
+            store.well(),
+    @*/ {
+        Self {
+            bytes: Vec::new(),
+            entries: Vec::new(),
+            table: Vec::new(),
+        }
+    }
+
     pub fn len(&self) -> u32 /*@ named count @*/
     /*@ ensures count == (if self.held() <= u32::MAX { self.held() as int } else { u32::MAX as int }), @*/ {
         u32::try_from(self.entries.len()).ok().unwrap_or(u32::MAX)

@@ -1026,8 +1026,10 @@ pub fn execution_tour(c: &mut Cluster, seed: u64) -> Result {
     c.step(Step::UseEngine(ExecTuning {
         scanner: false,
         wake_limit: None,
+        scan_ms: None,
         seam: false,
         start_after_snapshot: false,
+        waits_for_its_lease: false,
         mailbox_limit: 2,
         loaded_limit: 2,
         loading_limit: 1,

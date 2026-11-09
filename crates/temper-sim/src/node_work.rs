@@ -10,6 +10,7 @@ use std::task::{Context, Waker};
 
 use temper_egress::client::Client;
 use temper_egress::door::EgressDoor;
+use temper_egress::effects::{DoorCall, DoorCalling};
 use temper_host::node_task::{AskFailed, Asking, NodeSeam, NodeWork, Waiting};
 use temper_ir::limits::Milliseconds;
 use temperd_dst::Schedule;
@@ -20,6 +21,8 @@ use crate::OutsideWork;
 struct Desk {
     next_ticket: u64,
     asked: Vec<Ask>,
+    /// What this node's work has said to keep loaded or not, in order.
+    kept: Vec<(String, bool)>,
     answers: BTreeMap<u64, Result<Vec<u8>, AskFailed>>,
     now_ms: u64,
     random: Schedule,
@@ -33,11 +36,14 @@ pub(crate) struct Ask {
 }
 
 #[derive(Clone)]
-struct Seam(Arc<Mutex<Desk>>);
+struct Seam {
+    desk: Arc<Mutex<Desk>>,
+    door: Arc<EgressDoor>,
+}
 
 impl Seam {
     fn desk(&self) -> MutexGuard<'_, Desk> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.desk.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -73,16 +79,25 @@ impl NodeSeam for Seam {
         }))
     }
 
+    fn keep_loaded(&self, actor: &str, keep: bool) {
+        self.desk().kept.push((actor.to_owned(), keep));
+    }
+
     fn random(&self) -> u64 {
         let mut desk = self.desk();
         desk.random.choose(usize::MAX) as u64
+    }
+
+    /// The run's network holds no thread, so a call goes on here, under the seed's schedule.
+    fn send(&self, call: DoorCall) -> DoorCalling<'_> {
+        Box::pin(async move { call.through(&self.door).await })
     }
 }
 
 /// One node's work, for as long as that node stays up.
 struct OnNode {
     seam: Seam,
-    work: NodeWork,
+    work: NodeWork<Seam>,
 }
 
 /// Every node's outside work in a run.
@@ -109,17 +124,20 @@ impl NodesWork {
 
     fn on_node(&mut self, node: u64, seed: u64, outside: &OutsideWork) -> &mut OnNode {
         self.on.entry(node).or_insert_with(|| {
-            let seam = Seam(Arc::new(Mutex::new(Desk {
-                next_ticket: 0,
-                asked: vec![],
-                answers: BTreeMap::new(),
-                now_ms: 0,
-                random: Schedule::stream(seed.wrapping_add(node), "effects"),
-            })));
             let client = Client::over(Box::new(outside.world.clone()));
-            let door = Arc::new(EgressDoor::new(client, &outside.doors, &[]));
+            let seam = Seam {
+                desk: Arc::new(Mutex::new(Desk {
+                    next_ticket: 0,
+                    asked: vec![],
+                    kept: vec![],
+                    answers: BTreeMap::new(),
+                    now_ms: 0,
+                    random: Schedule::stream(seed.wrapping_add(node), "effects"),
+                })),
+                door: Arc::new(EgressDoor::new(client, &outside.doors, &[])),
+            };
             OnNode {
-                work: NodeWork::new(Arc::new(seam.clone()), door),
+                work: NodeWork::new(seam.clone()),
                 seam,
             }
         })
@@ -138,6 +156,13 @@ impl NodesWork {
         on.seam.desk().now_ms = now_ms;
         on.work.turn(&mut Context::from_waker(Waker::noop()));
         std::mem::take(&mut on.seam.desk().asked)
+    }
+
+    /// What this node's work has said to keep loaded or not, since it was last asked.
+    pub(crate) fn kept(&mut self, node: u64) -> Vec<(String, bool)> {
+        self.on
+            .get_mut(&node)
+            .map_or_else(Vec::new, |on| std::mem::take(&mut on.seam.desk().kept))
     }
 
     /// This ask has become this call.

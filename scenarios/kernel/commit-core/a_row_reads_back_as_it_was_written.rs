@@ -52,7 +52,7 @@ fn every_kind() -> Vec<(&'static str, Type, Value)> {
         (
             "text",
             Type::Text,
-            Value::Text("words \u{e9} \u{1f600}, and a comma".to_owned()),
+            Value::Text("words \u{e9} \u{1f600}, and a comma".into()),
         ),
         ("when", Type::Time, Value::Time(Time(big(1_700_000_000_123)))),
         ("wait", Type::Milliseconds, Value::Milliseconds(big(86_400_000))),
@@ -66,11 +66,14 @@ fn every_kind() -> Vec<(&'static str, Type, Value)> {
         ),
         (
             "both",
-            Type::Record(record_type),
-            Value::Record(BTreeMap::from([
-                (name("number"), Value::Int(big(9))),
-                (name("word"), Value::Text("nine".to_owned())),
-            ])),
+            Type::Record(record_type.into()),
+            Value::Record(
+                BTreeMap::from([
+                    (name("number"), Value::Int(big(9))),
+                    (name("word"), Value::Text("nine".into())),
+                ])
+                .into(),
+            ),
         ),
         (
             "list",
@@ -80,22 +83,22 @@ fn every_kind() -> Vec<(&'static str, Type, Value)> {
         (
             "unique",
             Type::Set(Box::new(Type::Text)),
-            Value::Set(BTreeSet::from([
-                Value::Text("a".to_owned()),
-                Value::Text("b".to_owned()),
-            ])),
+            Value::Set(BTreeSet::from([Value::Text("a".into()), Value::Text("b".into())]).into()),
         ),
         (
             "table",
             Type::Map(Box::new(Type::Text), Box::new(Type::Bool)),
-            Value::Map(BTreeMap::from([
-                (Value::Text("on".to_owned()), Value::Bool(true)),
-                (Value::Text("off".to_owned()), Value::Bool(false)),
-            ])),
+            Value::Map(
+                BTreeMap::from([
+                    (Value::Text("on".into()), Value::Bool(true)),
+                    (Value::Text("off".into()), Value::Bool(false)),
+                ])
+                .into(),
+            ),
         ),
         (
             "maybe",
-            Type::Sum(some_or_none),
+            Type::Sum(some_or_none.into()),
             Value::Sum {
                 variant: name("Something"),
                 payload: Some(Box::new(Value::Int(big(5)))),
@@ -161,7 +164,7 @@ fn the_grants() -> Vec<(bool, Grantable)> {
 }
 
 fn its_scope() -> Value {
-    Value::Text("a scope".to_owned())
+    Value::Text("a scope".into())
 }
 
 fn when_it_ends() -> Value {
@@ -185,26 +188,26 @@ fn every_follow_on() -> (Vec<FollowOn>, Vec<Planned<Value>>) {
         FollowOn::Message {
             action: name("Told"),
             to: literal(&the_audit),
-            input: declares(),
+            input: declares().into(),
             paths: paths("One"),
         },
         FollowOn::Intent {
             action: name("Settle"),
             on: Target::This,
-            input: declares(),
+            input: declares().into(),
         },
         FollowOn::ToOtherApp(AppMessage {
             alias: name("elsewhere"),
             action: name("Noted"),
             foreign_id: Some(literal(&foreign)),
-            input: declares(),
+            input: declares().into(),
             paths: paths("Two"),
         }),
         FollowOn::ToOtherApp(AppMessage {
             alias: name("elsewhere"),
             action: name("Begun"),
             foreign_id: None,
-            input: declares(),
+            input: declares().into(),
             paths: paths("Three"),
         }),
         FollowOn::OutsideCall {
@@ -257,7 +260,7 @@ fn every_follow_on() -> (Vec<FollowOn>, Vec<Planned<Value>>) {
     ];
     for (gives, what) in the_grants() {
         let holder = Value::User(id("person-4"));
-        declared.push(FollowOn::Grant(GrantChange {
+        declared.push(FollowOn::Grant(Box::new(GrantChange {
             gives,
             holder: literal(&holder),
             what: what.clone(),
@@ -265,7 +268,7 @@ fn every_follow_on() -> (Vec<FollowOn>, Vec<Planned<Value>>) {
             expiry: Some(literal(&when_it_ends())),
             budget: Some(literal(&input)),
             paths: paths("Six"),
-        }));
+        })));
         planned.push(Planned::Grant {
             gives,
             holder,
@@ -291,6 +294,8 @@ fn app() -> App {
     }
     app.actions
         .push(action("Everything", "Account", from(&["Active"]), effects, follow_ons));
+    // Under a real default deny these moves need their permits. Who may move is not what this scenario asks.
+    app.policy = books::everyone_moves(&app.actions);
     app
 }
 

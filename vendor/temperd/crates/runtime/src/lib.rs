@@ -19,6 +19,7 @@
 //!
 //! See `docs/execution.md`, and `docs/messaging.md` for the transport.
 pub mod net;
+pub mod node;
 pub mod spawn;
 
 use std::collections::BTreeMap;
@@ -32,7 +33,7 @@ use temperd_execution::actor::{Actor, Ctx};
 use temperd_execution::engine::{Done, Engine, Input, Output, Work};
 use temperd_execution::run::{self, Panicked};
 use temperd_execution::{
-    Config, Message, MessageId, Outcome, Outgoing, RefuseReason, RunResult, TimerReport,
+    Config, Failure, Message, MessageId, Outcome, Outgoing, RefuseReason, RunResult, TimerReport,
 };
 use temperd_messaging::core::Counts;
 use temperd_messaging::router::{Input as Routed, Output as RouterOutput, Router};
@@ -116,12 +117,18 @@ pub enum Event {
     StartEnded {
         actor: String,
         epoch: u64,
-        ended: Result<Vec<u8>, String>,
+        ended: Result<Vec<u8>, Failure>,
     },
     /// Storage gave up on this actor here, for this reason.
     StoreFailed {
         actor: String,
-        reason: String,
+        reason: Failure,
+    },
+    /// A commit of this actor, which this node holds under this epoch, passed its ownership check with its files in
+    /// the bucket. Told only with `Config::seam` or `Config::tell_commits`.
+    Confirmed {
+        actor: String,
+        epoch: u64,
     },
     /// A call this node's code made through Messaging has ended.
     Finished {
@@ -235,22 +242,25 @@ impl Brain {
     }
 }
 
-impl<A: Actor> Runtime<A> {
+impl<A: Actor<Given = ()>> Runtime<A> {
+    /// A node of an actor that starts with nothing. An actor that is given something says what with
+    /// `start_with`, so that no node starts it on a default by leaving it out.
     pub fn start(options: Options, bucket: Bucket) -> io::Result<Self> {
-        let engine = Engine::new(
-            options.process,
-            options.address.clone(),
-            options.execution,
-            options.storage,
-        );
-        Self::run(
-            &options,
-            bucket,
-            Brain::Engine(Box::new(engine)),
-            None,
-            Arc::default(),
-        )
+        Self::start_with(options, bucket, Arc::default())
     }
+    /// A node that takes part in Messaging, of an actor that starts with nothing. Its code sends with
+    /// `call`, wherever the actor is. It records nothing, because `Recorded` is a run of the engine
+    /// alone.
+    pub fn start_with_messaging(
+        options: Options,
+        bucket: Bucket,
+        messaging: MessagingOptions,
+    ) -> io::Result<Self> {
+        Self::start_with_given_and_messaging(options, bucket, Arc::default(), messaging)
+    }
+}
+
+impl<A: Actor> Runtime<A> {
     /// A node whose actors' code starts with this, for every activation of it here.
     pub fn start_with(options: Options, bucket: Bucket, given: Arc<A::Given>) -> io::Result<Self> {
         let engine = Engine::new(
@@ -267,11 +277,13 @@ impl<A: Actor> Runtime<A> {
             given,
         )
     }
-    /// A node that takes part in Messaging. Its code sends with `call`, wherever the actor is. It
-    /// records nothing, because `Recorded` is a run of the engine alone.
-    pub fn start_with_messaging(
+    /// A node that takes part in Messaging, whose actors' code starts with this, for every activation
+    /// of it here. Its code sends with `call`, wherever the actor is. It records nothing, because
+    /// `Recorded` is a run of the engine alone.
+    pub fn start_with_given_and_messaging(
         options: Options,
         bucket: Bucket,
+        given: Arc<A::Given>,
         messaging: MessagingOptions,
     ) -> io::Result<Self> {
         let router = Router::new(
@@ -286,7 +298,7 @@ impl<A: Actor> Runtime<A> {
             bucket,
             Brain::Router(Box::new(router)),
             Some(messaging),
-            Arc::default(),
+            given,
         )
     }
     fn run(
@@ -474,8 +486,10 @@ fn core_thread<A: Actor>(
     step(&mut brain, &mut executor, Routed::Engine(Input::Boot));
     // Finding the next timer looks at every actor, so it cannot happen after every message. A
     // steady stream of results must not starve the timers either, so while one lasts the timers
-    // get a look at a fixed rate.
+    // get a look at a fixed rate. A queue that keeps emptying resets that look, so an empty queue
+    // has to take a due timer itself: a message would end any wait for it.
     let mut looked_at_timers_ms = Now::sample().mono_ms;
+    let mut due_step_ms = None;
     loop {
         let now = Now::sample();
         if now.mono_ms.saturating_sub(looked_at_timers_ms) >= BUSY_TIMER_LOOK_MS {
@@ -491,6 +505,13 @@ fn core_thread<A: Actor>(
                 let now = Now::sample();
                 let wait = brain.next_wakeup_ms(now).unwrap_or(IDLE_WAKEUP_MS);
                 looked_at_timers_ms = now.mono_ms;
+                // Once a millisecond at most. A step can leave a wakeup due, as an election that
+                // outlasts its renewal does, and the 1 ms wait below keeps that from spinning.
+                if wait == 0 && due_step_ms != Some(now.mono_ms) {
+                    due_step_ms = Some(now.mono_ms);
+                    step(&mut brain, &mut executor, Routed::Engine(Input::Timer));
+                    continue;
+                }
                 match from_all.recv_timeout(Duration::from_millis(wait.max(1))) {
                     Ok(message) => message,
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -759,8 +780,8 @@ impl<A: Actor> Executor<A> {
             Output::Owner(temperd_ownership::Effect::HandedOff(activation)) => {
                 let _ = self.to_owner.send(Event::HandedOff(activation.actor));
             }
-            // A wake loops back: this node loads the actor itself, and if another node owns it the
-            // router sends it there. The entry stays, so a later scan sends the wake again.
+            // Only a node with no Messaging comes here, and it has nobody to send a wake to, so this
+            // node loads the actor itself. On a node with Messaging, `Router` sends it to the owner.
             Output::Wake { actor, entry } => {
                 let _ = self.to_core.send(Msg::Input(Input::Wake { actor, entry }));
             }
@@ -777,6 +798,12 @@ impl<A: Actor> Executor<A> {
                     reason,
                 });
             }
+            Output::Confirmed { activation, .. } => {
+                let _ = self.to_owner.send(Event::Confirmed {
+                    actor: activation.actor,
+                    epoch: activation.epoch,
+                });
+            }
             Output::Owner(_)
             | Output::Notice(_)
             | Output::Held { .. }
@@ -785,8 +812,7 @@ impl<A: Actor> Executor<A> {
             | Output::WakeMoved { .. }
             | Output::EntryTaken { .. }
             | Output::PointerWanted { .. }
-            | Output::StartHook { .. }
-            | Output::Confirmed { .. } => {}
+            | Output::StartHook { .. } => {}
         }
     }
 
@@ -864,7 +890,7 @@ impl<A: Actor> Executor<A> {
                             &self.to_core,
                             Done::Returned {
                                 work,
-                                result: RunResult::Err(error),
+                                result: RunResult::Err(error.into()),
                                 sends: vec![],
                                 timers: TimerReport::default(),
                             },
@@ -925,7 +951,10 @@ impl<A: Actor> Executor<A> {
                 self.commit.run(move || {
                     let done = match slot.rollback() {
                         Ok(seq) => Done::RolledBack { work, seq },
-                        Err(error) => Done::RollbackFailed { work, error },
+                        Err(error) => Done::RollbackFailed {
+                            work,
+                            error: error.into(),
+                        },
                     };
                     Self::report(&to_core, done);
                 });
@@ -1028,18 +1057,21 @@ impl<A: Actor> Executor<A> {
             let (result, instance) = match hook.await {
                 Ok((Ok(Ok(instance)), Ok(change))) => {
                     let said = instance.said_at_start();
-                    (Ok((change, said)), Some((actor, instance)))
+                    let pace = instance.fire_pace();
+                    (Ok((change, said, pace)), Some((actor, instance)))
                 }
-                Ok((_, Err(error)) | (Ok(Err(error)), _)) => (Err(error), None),
-                Ok((Err(Panicked(error)), _)) => (Err(error), None),
-                Err(_) => (Err("the activation hook was cancelled".to_owned()), None),
+                Ok((_, Err(error))) => (Err(error), None),
+                Ok((Ok(Err(error)), _)) => (Err(error.into()), None),
+                Ok((Err(Panicked(error)), _)) => (Err(run::hook_panicked(&error).into()), None),
+                Err(_) => (Err("the activation hook was cancelled".into()), None),
             };
             let done = match result {
-                Ok((change, said)) => Done::Built {
+                Ok((change, said, pace)) => Done::Built {
                     work,
                     activation,
                     change,
                     said,
+                    pace,
                 },
                 Err(error) => Done::BuildFailed {
                     work,
@@ -1068,7 +1100,7 @@ impl<A: Actor> Executor<A> {
         let slot = match self.local.slot(&actor) {
             Ok(slot) => slot,
             Err(error) => {
-                failed(error, &self.to_core);
+                failed(error.into(), &self.to_core);
                 return;
             }
         };
@@ -1081,7 +1113,8 @@ impl<A: Actor> Executor<A> {
         let name = actor.clone();
         // Taking the lock for `begin` may wait, so this happens on the handler's own thread.
         let handler = spawn::task(&self.handlers(), async move {
-            slot.begin().map_err(Stopped::CouldNotBegin)?;
+            slot.begin()
+                .map_err(|error| Stopped::CouldNotBegin(error.into()))?;
             run::start(instance, body, Ctx::handler(name, epoch, slot))
                 .await
                 .map_err(Stopped::Panicked)
@@ -1139,7 +1172,7 @@ impl<A: Actor> Executor<A> {
         let slot = match self.local.slot(actor) {
             Ok(slot) => slot,
             Err(error) => {
-                failed(error, &self.to_core);
+                failed(error.into(), &self.to_core);
                 return;
             }
         };
@@ -1226,7 +1259,7 @@ fn capture(
     activation: Activation,
     txid: u64,
     snapshot: bool,
-    slot: Result<Arc<Slot>, String>,
+    slot: Result<Arc<Slot>, Failure>,
 ) -> Done {
     let result = slot.and_then(|held| {
         held.release()?;
