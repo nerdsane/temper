@@ -32,7 +32,7 @@ const LOOK_EVERY_MS: u64 = 1_000;
 
 /// The child id the id type's one constructor makes of this parent and part.
 fn child_id(parent: &str, part: &str) -> OpaqueId {
-    OpaqueId::new(format!("{}:{parent}{part}", parent.len()))
+    OpaqueId::new(format!("{parent}.{part}"))
 }
 
 fn amount_field(request: &MoveRequest) -> Option<Value> {

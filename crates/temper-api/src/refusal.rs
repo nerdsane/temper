@@ -9,6 +9,7 @@ use temper_ir::values::Name;
 use temper_kernel::caller::CallerRefusal;
 use temper_kernel::commit::RefusedFor;
 use temper_kernel::control::ControlRefusal;
+use temper_kernel::outcome::FailureCode;
 use temper_kernel::platform::PlatformRefusal;
 use temper_kernel::refusal::{
     Asked, HowToAsk, InputProblem, LetThrough, LimitSetBy, RefusedBy, TypedRefusal, WouldLetThrough,
@@ -110,6 +111,19 @@ pub fn unavailable() -> ApiAnswer {
     refused(Status::Unavailable, "unavailable")
 }
 
+/// What a call failed on, in that code's one sentence and none of what failed: nothing of it committed, so it may be
+/// asked again (S-COMMIT-02).
+pub fn failed(code: FailureCode) -> ApiAnswer {
+    answer(
+        Status::Unavailable,
+        &[
+            ("code", quoted("unavailable")),
+            ("failed", quoted(code.word())),
+            ("words", quoted(code.sentence())),
+        ],
+    )
+}
+
 /// What a caller hears of a credential the door refused.
 pub fn of_caller(refusal: CallerRefusal) -> ApiAnswer {
     let (status, code) = match refusal {
@@ -138,6 +152,7 @@ pub fn of_platform(reason: &PlatformRefusal) -> ApiAnswer {
         PlatformRefusal::PairClaimed => refused(Status::Conflict, "pair_claimed"),
         PlatformRefusal::NoSuch => refused(Status::NotFound, "no_such"),
         PlatformRefusal::Gone => refused(Status::Gone, "gone"),
+        PlatformRefusal::KeyConflict => refused(Status::Conflict, "key_conflict"),
         PlatformRefusal::StaleVersion { .. } => refused(Status::Conflict, "stale_version"),
     }
 }

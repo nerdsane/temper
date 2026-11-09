@@ -245,7 +245,7 @@ pub fn run_scenario(
     verify: impl FnOnce(&mut World<PlatformMachine>, &CallerDoor) -> Result<(Found, Vec<Found>), Stop>,
 ) -> Ending {
     if let Err(why) = policed_app() {
-        return Ending::failed(String::new(), why.clone());
+        return Ending::failed(String::new(), why);
     }
     let mut traces = vec![];
     let went = in_a_world::<PlatformMachine, _>(seed, with_faults(), &mut traces, |world| {
