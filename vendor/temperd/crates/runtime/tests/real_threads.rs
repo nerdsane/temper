@@ -125,7 +125,8 @@ struct Kv {
     build: u64,
 }
 impl Actor for Kv {
-    async fn activate(ctx: &mut Ctx) -> Result<Self, String> {
+    type Given = ();
+    async fn activate(_: &(), ctx: &mut Ctx) -> Result<Self, String> {
         // A first load finds no tables, and `get` copes with that.
         ctx.get(b"hook")?;
         if HOOKS_FAIL.load(Ordering::SeqCst) {
@@ -285,7 +286,6 @@ fn options(node: u64, boot: u64, root: String) -> Options {
         storage: temperd_storage::Config::default(),
         threads: Threads::default(),
         record: false,
-        node_value: std::sync::Arc::new(()),
     }
 }
 

@@ -1,18 +1,19 @@
-//! How a node serves an app from what admission gave it (S-IR-01): the `App` the one loader returned, held once on
-//! the node for every actor of that app and run through the one step by the one [`MoveMachine`]. Nothing here is made
-//! per app, reads a skin or interprets anything.
+//! How a node serves an app from what admission gave it (S-IR-01): the `App` the one loader returned, held by the node
+//! and run through the one step by the one [`MoveMachine`]. Nothing here is made per app, reads a skin or interprets
+//! anything.
 //!
-//! The node's program makes a [`HeldBundle`] of each app it serves and hands the host its [`NodeBundles`]. A host makes
-//! each actor a [`ServedMachine`], which asks through its transaction what its node holds of its app, and the host
-//! answers from the handle it minted from the name the runtime holds the actor under (S-TENANT-01), so no request picks
-//! what serves it. A node that holds no bundle for an app serves that app's actors nothing.
+//! The node's program makes a [`HeldBundle`] of each app it serves and starts its host with their [`NodeBundles`]. For each
+//! actor the host makes a [`ServedMachine`] and tells it what the node holds of that actor's app, by the handle it minted
+//! from the name the runtime holds the actor under (S-TENANT-01), so no request picks what serves it. A node that holds
+//! no bundle for an app serves that app's actors nothing.
 //!
-//! What other units build on this: the bytes admission stores, which `HeldBundle::of` will take through the IR's one
-//! decoder once that lands (S-EVOLVE-08), and the pointer that says which of an app's bundles serves now (S-VERIFY-02).
-//! Until then a node holds one bundle per app.
+//! This is thin, and `docs/NOT-WIRED.md` says how: a node serves what it was started with, one bundle per app, with no
+//! swap and no pointer (S-VERIFY-02), and `HeldBundle::of` takes the `App` itself until the bytes admission stores can be
+//! read through the IR's one decoder (S-EVOLVE-08).
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 
 use temper_ir::kinds::App;
 use temper_step::TransitionTable;
@@ -52,6 +53,13 @@ pub struct NodeBundles {
     held: ScopedMap<HeldBundle>,
 }
 
+impl fmt::Debug for NodeBundles {
+    /// Only that there are some: a scope's state can't be walked.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("NodeBundles")
+    }
+}
+
 impl NodeBundles {
     /// From here on this node serves this app under this bundle.
     pub fn hold(&mut self, app: &ScopeHandle<AppScope>, bundle: HeldBundle) {
@@ -63,8 +71,8 @@ impl NodeBundles {
     }
 }
 
-/// The one real machine for an actor of whichever app its name is in, serving what its node holds of that app. It
-/// decides nothing itself: every request goes to a [`MoveMachine`].
+/// The one real machine for an actor of whichever app its name is in, serving what its node was started with for that
+/// app. It decides nothing itself: every request goes to a [`MoveMachine`].
 #[derive(Debug, Default)]
 pub struct ServedMachine {
     moves: Option<MoveMachine>,
@@ -79,8 +87,11 @@ impl ServedMachine {
 }
 
 impl ActorMachine for ServedMachine {
-    fn start(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.moves = txn.held_bundle().map(HeldBundle::machine);
+    fn serves(&mut self, bundle: Option<&HeldBundle>) {
+        self.moves = bundle.cloned().map(HeldBundle::machine);
+    }
+
+    fn start(&mut self, _txn: &mut impl Txn) -> Result<(), MachineError> {
         self.moves().map(drop)
     }
 

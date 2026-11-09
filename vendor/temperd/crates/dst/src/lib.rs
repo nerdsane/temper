@@ -45,7 +45,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use temper_sdk::determinism::{Clock, Config, scope};
-use temperd_execution::actor::{Actor, NodeValue};
+use temperd_execution::actor::Actor;
 use temperd_execution::engine::{Engine, Input as EngineInput};
 use temperd_messaging::router::{Input as RouterInput, Router};
 use temperd_ownership::store::{Operation, Response};
@@ -429,13 +429,13 @@ impl Runner {
 }
 
 #[derive(Debug)]
-struct Host<A> {
+struct Host<A: Actor> {
     node: Runner,
     local: LocalActors,
     exec: exec::Exec<A>,
     clock: Arc<NodeClock>,
-    /// What this node hands the code of its actors.
-    node_value: NodeValue,
+    /// What this node's program started its actors' code with.
+    given: Arc<A::Given>,
     paused: bool,
     /// The test actor's log as of its last commit here, read from the real database.
     views: BTreeMap<String, Vec<u64>>,
@@ -446,7 +446,7 @@ struct Host<A> {
     /// The log's generation at the capturer's last look, read from its file header.
     log_generation: BTreeMap<String, Vec<u8>>,
 }
-impl<A> Host<A> {
+impl<A: Actor> Host<A> {
     /// Storage wants a capture, and the database it would read is here.
     fn wants_capture(&self, actor: &str) -> bool {
         self.node.wants_capture(actor) && self.local.has(actor)
@@ -482,8 +482,8 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     /// Each node's disk and clock outlive its processes.
     disks: BTreeMap<u64, SimDisk>,
     clocks: BTreeMap<u64, Arc<NodeClock>>,
-    /// What every life of every node hands the code of its actors.
-    node_value: NodeValue,
+    /// What every life of every node's program starts its actors' code with.
+    given: Arc<A::Given>,
     bucket: MemoryBucket,
     /// Each actor's owner record, as it read when the bucket had seen this many changes.
     owners_read: RefCell<BTreeMap<String, (u64, Option<Owner>)>>,
@@ -605,7 +605,7 @@ impl<A: Actor> Cluster<A> {
             nodes: BTreeMap::new(),
             disks: BTreeMap::new(),
             clocks: BTreeMap::new(),
-            node_value: Arc::new(()),
+            given: Arc::default(),
             bucket: MemoryBucket::default(),
             owners_read: RefCell::default(),
             probes_noted: BTreeMap::new(),
@@ -690,9 +690,9 @@ impl<A: Actor> Cluster<A> {
                     .any(|a| !h.node.status(&a.actor).active)
         })
     }
-    /// What every node booted from here on hands the code of its actors.
-    pub fn hand_actors(&mut self, value: NodeValue) {
-        self.node_value = value;
+    /// What every node booted from here on starts its actors' code with.
+    pub fn start_nodes_with(&mut self, given: Arc<A::Given>) {
+        self.given = given;
     }
     /// How many processes this node has had.
     #[must_use]
@@ -1673,7 +1673,7 @@ impl<A: Actor> Cluster<A> {
                 local: LocalActors::new(local, "data", self.config),
                 exec: exec::Exec::default(),
                 clock,
-                node_value: self.node_value.clone(),
+                given: self.given.clone(),
                 paused: false,
                 views: BTreeMap::new(),
                 running: BTreeMap::new(),

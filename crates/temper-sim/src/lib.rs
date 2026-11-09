@@ -981,13 +981,13 @@ impl<M: MakesMachine> Sim<M> {
             log: vec![],
         };
         sim.cluster.record_outputs();
-        // What every node holds comes with no fault of its own: a node's program reads it before it serves.
+        // What every node is started with comes with no fault of its own: its program has it before it serves.
         if let (Some(bundle), Ok(RunningScope::Actor(actor))) =
             (sim.options.bundle.clone(), mint_running(&runtime_name("the-one-app")))
         {
             let mut held = NodeBundles::default();
             held.hold(&actor.app(), bundle);
-            sim.cluster.hand_actors(Arc::new(held));
+            sim.cluster.start_nodes_with(Arc::new(held));
         }
         let lease_ms = [3_000, 10_000, 10_000, 20_000][Schedule::stream(seed, "lease").choose(4)];
         let timing = Timing {

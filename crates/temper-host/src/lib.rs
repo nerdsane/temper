@@ -9,7 +9,7 @@ use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
 use temper_kernel::scope::{InputError, RunningScope};
-use temper_kernel::served::{HeldBundle, NodeBundles};
+use temper_kernel::served::NodeBundles;
 
 use crate::scope::{name_under, running_scope};
 
@@ -68,22 +68,19 @@ impl Txn for HandlerTxn<'_> {
     fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError> {
         self.ctx.cancel_timer(name).map_err(MachineError)
     }
-    /// What the node's program holds of the app this move's handle names. A program that holds no [`NodeBundles`]
-    /// holds no app, and a platform log is of none.
-    fn held_bundle(&self) -> Option<HeldBundle> {
-        let Ok(RunningScope::Actor(actor)) = &self.scope else {
-            return None;
-        };
-        let bundles = self.ctx.node_value().downcast_ref::<NodeBundles>()?;
-        bundles.held(&actor.app()).cloned()
-    }
 }
 
 impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
-    async fn activate(ctx: &mut Ctx) -> Result<Self, String> {
+    /// What this node's program started it with.
+    type Given = NodeBundles;
+
+    async fn activate(given: &NodeBundles, ctx: &mut Ctx) -> Result<Self, String> {
         let mut machine = M::machine();
         let mut txn = HandlerTxn::new(ctx);
         machine.runs_in(txn.scope.clone()).map_err(|e| e.0)?;
+        if let Ok(RunningScope::Actor(actor)) = &txn.scope {
+            machine.serves(given.held(&actor.app()));
+        }
         machine.start(&mut txn).map_err(|e| e.0)?;
         Ok(Self(machine))
     }

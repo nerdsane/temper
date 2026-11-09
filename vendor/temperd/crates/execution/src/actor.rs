@@ -2,16 +2,20 @@
 //!
 //! Bytes go in and bytes come out. The typed `Handler<M>` API goes on top of this later.
 use crate::{Firing, MessageId, Outgoing, TimerChange};
-use std::{any::Any, future::Future, sync::Arc};
+use std::{future::Future, sync::Arc};
 use temperd_storage::{db::Txn, local::Slot};
 
 type Result<T = ()> = std::result::Result<T, String>;
 
 /// An actor's code. An instance belongs to one activation of the actor on this node.
 pub trait Actor: Send + Sized + 'static {
-    /// Build the instance from saved state. The `Ctx` here refuses writes, so a rebuild
-    /// leaves state as it was, and a hook must cope with tables that do not exist yet.
-    fn activate(ctx: &mut Ctx) -> impl Future<Output = Result<Self>> + Send;
+    /// What a node's program starts this actor's code with, for every activation of it on that
+    /// node. The runtime holds it and never reads it, and it lasts as long as the program does.
+    type Given: Default + Send + Sync + 'static;
+    /// Build the instance from what its node was given and from saved state. The `Ctx` here
+    /// refuses writes, so a rebuild leaves state as it was, and a hook must cope with tables that
+    /// do not exist yet.
+    fn activate(given: &Self::Given, ctx: &mut Ctx) -> impl Future<Output = Result<Self>> + Send;
     /// Handle one message. The changes made through `ctx` and the messages sent through it
     /// take effect together, and only if this returns `Ok`.
     fn handle(
@@ -48,10 +52,6 @@ pub struct Timer {
     pub payload: Vec<u8>,
 }
 
-/// What a node's program hands the code of every actor it hosts, as the bucket and the disk are handed to
-/// the runtime. The runtime holds it and never reads it, and it outlasts each activation.
-pub type NodeValue = Arc<dyn Any + Send + Sync>;
-
 /// How a handler reaches its actor's database and other actors.
 ///
 /// Each call locks the database for that call alone. The lock's guard is not `Send`, so a
@@ -73,7 +73,6 @@ pub struct Ctx {
     /// The epoch this node holds the actor under.
     epoch: u64,
     slot: Arc<Slot>,
-    node_value: NodeValue,
     sends: Vec<Outgoing>,
     read_only: bool,
     change: Option<TimerChange>,
@@ -82,17 +81,11 @@ pub struct Ctx {
 impl Ctx {
     /// For a handler, whose transaction the executor has begun.
     #[must_use]
-    pub const fn handler(
-        actor: String,
-        epoch: u64,
-        slot: Arc<Slot>,
-        node_value: NodeValue,
-    ) -> Self {
+    pub const fn handler(actor: String, epoch: u64, slot: Arc<Slot>) -> Self {
         Self {
             actor,
             epoch,
             slot,
-            node_value,
             sends: vec![],
             read_only: false,
             change: None,
@@ -100,12 +93,11 @@ impl Ctx {
     }
     /// For an activation hook, which may read and nothing else.
     #[must_use]
-    pub const fn hook(actor: String, epoch: u64, slot: Arc<Slot>, node_value: NodeValue) -> Self {
+    pub const fn hook(actor: String, epoch: u64, slot: Arc<Slot>) -> Self {
         Self {
             actor,
             epoch,
             slot,
-            node_value,
             sends: vec![],
             read_only: true,
             change: None,
@@ -118,11 +110,6 @@ impl Ctx {
     #[must_use]
     pub const fn epoch(&self) -> u64 {
         self.epoch
-    }
-    /// What this node's program hands the code of its actors.
-    #[must_use]
-    pub fn node_value(&self) -> &NodeValue {
-        &self.node_value
     }
     /// Run one call against the database, with the lock held for the call alone.
     pub fn with<T>(&mut self, f: impl FnOnce(&mut Txn<'_>) -> Result<T>) -> Result<T> {

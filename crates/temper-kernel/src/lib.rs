@@ -61,9 +61,6 @@ pub trait Txn {
     /// `retries` times.
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError>;
     fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError>;
-    /// The bundle this node holds for the app of the actor this runs in, if it holds one: the node part of the
-    /// seam, outside this transaction.
-    fn held_bundle(&self) -> Option<served::HeldBundle>;
 }
 
 /// A timer that has come due. It may come again after a crash, so a run must cope with a repeat.
@@ -98,6 +95,9 @@ pub trait ActorMachine {
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         running.map(drop).map_err(MachineError::from)
     }
+    /// Told, before it starts, what its node was started with for this actor's app, if anything. Most machines were
+    /// made knowing what they serve, and have no use for it.
+    fn serves(&mut self, _bundle: Option<&served::HeldBundle>) {}
     /// Runs before this holder serves anything, with what a restore gave it.
     fn start(&mut self, _txn: &mut impl Txn) -> Result<(), MachineError> {
         Ok(())
