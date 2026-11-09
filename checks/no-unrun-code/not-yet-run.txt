@@ -1,8 +1,3 @@
 # Kernel functions that no check ran when checks/61-no-unrun-code landed, as that check prints them. A
 # line leaves when its function runs in a check or is deleted, and none comes back: C-14 is held in
 # promises/held.txt until this file holds no line but these.
-crates/temper-kernel/src/lib.rs: fn told_on_nothing
-crates/temper-kernel/src/start.rs: fn cancel_timer
-crates/temper-kernel/src/start.rs: fn delete
-crates/temper-kernel/src/start.rs: fn get
-crates/temper-kernel/src/start.rs: fn send
