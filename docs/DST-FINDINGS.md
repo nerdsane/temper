@@ -301,7 +301,6 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** in the push that adds this line: policy decides first (Sesh, decision 99). The raw reply of a refused move keeps the position it was decided on, which a node's checks read, and what a caller hears (`write_outcome`) says none. Still open: a record past the policy's limit on values answers an engine error where a small one is refused, whoever asks.
 
-
 ## 55. A 409 on a timer's entry left an armed timer with nothing to wake it
 
 - **Scenario:** `a_409_on_a_timers_entry_loses_no_timer` seed 0.
@@ -517,7 +516,23 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `PlatformMachine::handle`.
 - **Fixed:** f0593ea2 on the branch `work/platform-logs-and-apps`. A commit's digest covers its input, a log's fold keeps the first commit under a key, its own write again is told that commit's receipt, and every other write under that key is `KeyConflict`, before anything else is looked at. A read writes nothing and stays out of it.
 
+## 88. A move with input its action doesn't take, at another actor's record, was refused as no record there
+
+- **Scenario:** at a24e6008, six quint-app scenarios on 65 seeds, each "`<actor>`: scan was refused for NoSuchRecord on the log at ..., and the step says otherwise", or repoint for the registry. They are `a_quint_move_is_what_the_step_says` seeds 22, 40, 47, 51, 63, 85, 98, 104, 113, 146, 150, 177 and 185, and `a_quint_apps_answers_survive_recovery` seeds 10, 22, 29, 40, 43, 44, 47, 51, 63, 85, 98, 100, 104, 106, 113, 146, 149, 150, 168, 177 and 185. They are also `a_quint_apps_rules_hold_on_every_commit` seeds 3, 5, 11, 16, 40, 47, 66, 80, 84, 101, 113, 129, 179 and 184, `a_quint_repeat_gets_its_first_receipt` seeds 16, 56, 72, 84, 113, 129, 139, 175, 184 and 197, `a_quint_timer_fires_on_its_own` seeds 18, 40, 56, 137, 138 and 182, and `a_quint_registry_runs_under_faults` seed 143.
+- **Found at:** the gate's `60-dst` at a24e6008, 200 seeds, which keeps no reasons. Every seed replayed at a24e6008 with the line above, and the 16 sampled at 309354f8 did the same. A bisect over main's tips from 9cb95458, where all passed, put the first failing tip at e1d1f34c, at 15:59. The tip before it, 644680db, passes on the same seeds. Within that push, e18eae67 is the first commit that fails: of 9 seeds that pass at its parent 093c0efc, 7 fail there.
+- **Wrong:** S-COMMIT-04's hold (e18eae67, finding 46) ran in `MoveMachine::decide` before the request's input was read. That hold says a record is held by the actor its id names, or by the log that wrote it. So a move whose input its action doesn't take, at a record of another actor, was refused `NoSuchRecord`, where the one step reads the input first and refuses it `BadInput`. S-VERIFY-05 holds every refusal to what the step says. A probe at a24e6008 shows each case. One is `parcel-23` asked to scan `8:parcel-1first`, parcel-1's label, with an undeclared `no_such_key`. Another is `tooldefinition-143` asked to repoint `repository-54.no-such-child` with `points_at` a list where it takes text.
+- **Where:** our code, `crates/temper-kernel/src/commit.rs`.
+- **Fixed:** 57f27606, policy first's merge. There `policy_first` reads the input before it asks the door, and the hold comes after both, as in the step. All 65 seeds pass at f69445b1, and the 16 sampled at 57f27606 pass too. Not run: these six scenarios at 200 seeds on main's tip.
+
 # Part 2: bugs in the DST harness itself
+
+## 87. The chain's floor met a seed that drew no fault that brings a holder back
+
+- **Scenario:** `the_chain_stays_whole_across_restarts` seed 36: "no holder came up on a log a caller had a head of: Reached { receipts: 145, repeats: 40, reads: 34, ranges: 34, walks: 298, restores_with_a_head: 0, tails_replaced: 0 }".
+- **Found at:** the gate's `60-dst` at a24e6008, 1 seed of 200. Replayed at a24e6008, 309354f8, 57f27606 and f69445b1, the same each time. The scenario came to main at a524e9bb, so no commit before it can say.
+- **Wrong:** a run has to bring a holder back on a log a caller had a head of before it has said anything of a chain through a recovery, and that floor is right. A probe at f69445b1 shows what the seed drew in its 4,000 steps: 2 stalled holders, 2 delayed, 2 duplicated and 1 reordered message, 1 lost store reply, 1 corrupted upload, 6 full disks and 1 clock skew. There was no crash, takeover, torn write or lost fsync, so no actor was ever restored. Nothing in any chain was wrong. The run simply never met what its floor asks for.
+- **Where:** the scenario, `scenarios/kernel/log-chain/chained.rs`.
+- **Fixed:** in the push that holds this line. A run goes on under the same seed's schedule, faults and all, for at most three more runs of its steps, until a holder has come back on such a log. A seed that met it already goes no further. Every floor and check stands. Both chain scenarios took a new red at fdeb9747, with the chain's line broken for one commit, and seed 36 passes at 56a3ae8f.
 
 ## 73. The simulator's node asks its grants again only on a clock, where a real node asks on each control commit
 
