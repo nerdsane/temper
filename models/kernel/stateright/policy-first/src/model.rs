@@ -276,7 +276,7 @@ impl PolicyFirst {
         let repeat = used.filter(|i| same(&s.log[*i]));
         if !self.has("a_repeat_comes_before_if_match") {
             if let Some(pinned) = r.if_match {
-                if pinned != at.wrapping_sub(1) {
+                if moved_past(at, pinned) {
                     return Answer::IfMatch { at };
                 }
             }
@@ -319,7 +319,7 @@ impl PolicyFirst {
             return Answer::KeyConflict { at };
         }
         if let Some(pinned) = r.if_match {
-            if pinned != at.wrapping_sub(1) {
+            if moved_past(at, pinned) {
                 return Answer::IfMatch { at };
             }
         }
@@ -370,6 +370,12 @@ impl PolicyFirst {
         next.log.push(Row { key: r.key.unwrap_or(0), caller: r.caller, act: r.act, input: r.input, permitted_then });
         next
     }
+}
+
+/// Whether the record has moved past the position a pin names, on a log of `at` commits, each of which writes it: its last
+/// commit is later than the pin. A record no commit has written has moved past nothing (S-READ-03).
+pub fn moved_past(at: u8, pinned: u8) -> bool {
+    at.checked_sub(1).is_some_and(|last| last > pinned)
 }
 
 /// The requests the model can send and its properties ask about.

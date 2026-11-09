@@ -99,7 +99,8 @@ fn who_may_move_hears_why(m: &PolicyFirst, s: &State) -> bool {
     let at = s.log.len() as u8;
     requests().iter().filter(|r| r.key.is_some() && policy_says(s, r) == Some(true) && input_is_good(r) && repeats(s, r).is_none()).all(|r| {
         let used = s.log.iter().any(|row| Some(row.key) == r.key);
-        let pinned_stale = r.if_match.is_some_and(|pinned| pinned != at.wrapping_sub(1));
+        // Its record's last commit is past the pin: a record no commit wrote has moved past nothing (S-READ-03).
+        let pinned_stale = r.if_match.is_some_and(|pinned| at.checked_sub(1).is_some_and(|last| last > pinned));
         let wanted = if used {
             Answer::KeyConflict { at }
         } else if pinned_stale {
