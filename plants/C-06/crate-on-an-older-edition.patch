@@ -1,14 +1,14 @@
 check: 41-crate-graph
 why: a crate on an older edition, where rustc reads some literals differently from any later one.
 
-diff --git a/crates/temper-serve/Cargo.toml b/crates/temper-serve/Cargo.toml
+diff --git a/crates/temper-bundle/Cargo.toml b/crates/temper-bundle/Cargo.toml
 new file mode 100644
-index 00000000..e0566902
+index 00000000..abc747c4
 --- /dev/null
-+++ b/crates/temper-serve/Cargo.toml
++++ b/crates/temper-bundle/Cargo.toml
 @@ -0,0 +1,9 @@
 +[package]
-+name = "temper-serve"
++name = "temper-bundle"
 +version = "0.1.0"
 +edition = "2018"
 +license.workspace = true
@@ -16,10 +16,10 @@ index 00000000..e0566902
 +
 +[lints]
 +workspace = true
-diff --git a/crates/temper-serve/src/lib.rs b/crates/temper-serve/src/lib.rs
+diff --git a/crates/temper-bundle/src/lib.rs b/crates/temper-bundle/src/lib.rs
 new file mode 100644
 index 00000000..b845aebe
 --- /dev/null
-+++ b/crates/temper-serve/src/lib.rs
++++ b/crates/temper-bundle/src/lib.rs
 @@ -0,0 +1 @@
 +//! A planted crate.

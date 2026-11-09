@@ -351,6 +351,26 @@ impl Taken {
         }
     }
 
+    /// A copy of these marks.
+    pub fn copied(&self) -> Self /*@ named copy @*/
+    /*@ ensures copy.same_marks(*self), @*/ {
+        let mut marks = Vec::new();
+        for mark in /*@ it: @*/ self.marks.iter()
+        /*@ invariant marks@ == self.marks@.take(it.index@ as int), @*/
+        {
+            /*@ proof { assert(self.marks@[it.index@ as int] == *mark); } @*/
+            /*@ let ghost at = it.index@ as int; @*/
+            marks.push(*mark);
+            /*@ proof { assert(marks@ =~= self.marks@.take(at + 1)); } @*/
+        }
+        /*@ proof { assert(self.marks@.take(self.marks@.len() as int) =~= self.marks@); } @*/
+        Self {
+            marks,
+            refused_send: self.refused_send,
+            refused_action: self.refused_action,
+        }
+    }
+
     pub fn was_taken(&self, branch: usize) -> bool /*@ named taken @*/
     /*@ ensures taken == self.went_down(branch as int), @*/ {
         self.marks.get(branch).copied().unwrap_or(false)

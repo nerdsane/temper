@@ -43,8 +43,10 @@ usage: temper-v2 <command>
   push [--approved <text>]   check what the commits touch, merge main in, and move main
   gate --watch               the whole check on main's tip, one run at a time; a row counts only here
   status [--json]            the promise ledger as of the last green gate, how the gate stands
-  dst <scenario|a,b|all> [--seeds N] [--seed S] [--twice]
-                             run DST and print each trace hash; --twice checks each seed repeats
+  dst <scenario|a,b|all> [--seeds N] [--seed S] [--twice | --twice-first N]
+                             run DST and print each trace hash; --twice checks each seed repeats;
+                             --twice-first N runs each seed once and repeats only the first N and
+                             each seed RED.md names, and its result says twice=false
   plant <ID|ID/name|all>     apply each planted bug in a worktree kept for plants; its check must fail
   core-build                 the core is no_std, with no features or outside dependencies
   crate-graph                the crate-graph rules, from cargo metadata and the sources

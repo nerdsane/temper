@@ -39,7 +39,7 @@ uses temper-module-load wasmtime
 crate temper-policy kernel
 uses temper-policy cedar-policy-core
 crate temper-io kernel os
-crate temper-serve kernel
+crate temper-serve kernel runtime
 crate temper-admission kernel
 crate temper-bundle kernel
 
