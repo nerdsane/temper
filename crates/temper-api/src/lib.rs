@@ -497,7 +497,7 @@ fn page_answer(page: &HistoryPage, bundle: &str) -> Option<ApiAnswer> {
             ("position", one.position.to_string()),
             ("action", quoted(one.action.as_str())),
             ("time", form(Value::Time(one.time.clone()))?),
-            ("fields", form(Value::Record(one.fields.clone()))?),
+            ("fields", form(Value::Record(one.fields.clone().into()))?),
         ]);
         moves.push(String::from_utf8(parts).ok()?);
     }
