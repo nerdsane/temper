@@ -28,17 +28,19 @@ enum Who {
     Nobody,
 }
 
-/// What the table says of an action: whether it belongs on the cluster's log, and who may ask it. It has no wildcard,
-/// so an action the kernel gains does not build until it has its row here.
-const fn cell(action: PlatformAction) -> (bool, &'static [Who]) {
+/// What the table says of an action: whether the cluster's log takes it, whether a tenant's log does, and who may ask
+/// it. It has no wildcard, so an action the kernel gains does not build until it has its row here.
+const fn cell(action: PlatformAction) -> (bool, bool, &'static [Who]) {
     match action {
         PlatformAction::RecordPlatformIssuer
         | PlatformAction::ReadPlatformIssuer
         | PlatformAction::JoinNode
         | PlatformAction::ReadNode
         | PlatformAction::CreateTenant
+        | PlatformAction::ReadTenants
         | PlatformAction::ClaimPair
-        | PlatformAction::ResolveIssuer => (true, &[Who::Platform]),
+        | PlatformAction::ResolveIssuer => (true, false, &[Who::Platform]),
+        PlatformAction::ReadCommit => (true, true, &[Who::Platform]),
         PlatformAction::BindIssuer
         | PlatformAction::RotateKeys
         | PlatformAction::ReadBinding
@@ -48,12 +50,16 @@ const fn cell(action: PlatformAction) -> (bool, &'static [Who]) {
         | PlatformAction::RecordVaultEntry
         | PlatformAction::ReadVaultEntry
         | PlatformAction::ReadApp
+        | PlatformAction::ReadApps
+        | PlatformAction::ReadAppNamed
         | PlatformAction::RecordImport
         | PlatformAction::DeleteTenant
-        | PlatformAction::ReadStanding => (false, &[Who::Platform]),
-        PlatformAction::CreateApp | PlatformAction::RenameApp => (false, &[Who::Person, Who::Agent]),
-        PlatformAction::DeleteApp => (false, &[Who::Platform, Who::Person, Who::Agent]),
-        PlatformAction::EraseUser => (false, &[Who::Platform, Who::Person]),
+        | PlatformAction::ReadStanding => (false, true, &[Who::Platform]),
+        PlatformAction::CreateApp | PlatformAction::RenameApp | PlatformAction::ReadAppToChange => {
+            (false, true, &[Who::Person, Who::Agent])
+        }
+        PlatformAction::DeleteApp => (false, true, &[Who::Platform, Who::Person, Who::Agent]),
+        PlatformAction::EraseUser | PlatformAction::WriteVaultKey => (false, true, &[Who::Platform, Who::Person]),
     }
 }
 
@@ -128,7 +134,7 @@ fn script(script: &mut Script) -> Result<(), Stop> {
         (anonymous(), Who::Nobody),
     ];
     for action in PlatformAction::ALL {
-        let (of_the_cluster, may_ask) = cell(action);
+        let (on_the_cluster_log, on_a_tenant_log, may_ask) = cell(action);
         for (caller, who) in &callers {
             // On the cluster's log, no binding of it can say anything: only the platform's own credential reads there.
             let on_cluster = if *who == Who::Platform {
@@ -140,9 +146,9 @@ fn script(script: &mut Script) -> Result<(), Stop> {
                 script,
                 CLUSTER_LOG,
                 (caller, on_cluster),
-                (action, of_the_cluster, may_ask),
+                (action, on_the_cluster_log, may_ask),
             )?;
-            holds_for(script, &tenant.log, (caller, *who), (action, !of_the_cluster, may_ask))?;
+            holds_for(script, &tenant.log, (caller, *who), (action, on_a_tenant_log, may_ask))?;
         }
     }
     Ok(())

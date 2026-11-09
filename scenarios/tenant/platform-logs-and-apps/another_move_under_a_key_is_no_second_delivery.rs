@@ -240,16 +240,19 @@ impl Run {
         Ok(())
     }
 
-    /// Whichever node holds this log dies, and the others take it over.
-    fn holder_dies(&mut self, log: &str) -> Result<(), Failure> {
+    /// Whichever node holds this log dies, and the others take it over. A log with no pending work is taken over only
+    /// once it is asked, so a read of this pair's binding has its new holder load it, and its rows can be counted.
+    fn holder_dies(&mut self, log: &str, pair: &IssuerAudience) -> Result<(), Failure> {
         let world = self.sim.world();
         let holder = world.nodes().iter().find(|node| node.ready(log)).map(NodeView::id);
-        let Some(holder) = holder else { return Ok(()) };
-        self.sim.apply(Step::Crash(holder), &mut self.heard)?;
-        let others: Vec<u64> = NODES.into_iter().filter(|node| *node != holder).collect();
-        self.sim.pass(LEASE_PASSED_MS, &others, &mut self.heard)?;
-        self.sim.apply(Step::Boot(holder), &mut self.heard)?;
-        self.sim.drive(&mut self.heard, |_| true, |_| false)?;
+        if let Some(holder) = holder {
+            self.sim.apply(Step::Crash(holder), &mut self.heard)?;
+            let others: Vec<u64> = NODES.into_iter().filter(|node| *node != holder).collect();
+            self.sim.pass(LEASE_PASSED_MS, &others, &mut self.heard)?;
+            self.sim.apply(Step::Boot(holder), &mut self.heard)?;
+            self.sim.drive(&mut self.heard, |_| true, |_| false)?;
+        }
+        self.read_keys(log, pair)?;
         Ok(())
     }
 
@@ -304,7 +307,7 @@ fn tenant(run: &mut Run, pair: &IssuerAudience) -> Result<String, Failure> {
         bind_input(pair, 1, true, false, claimed_at),
     );
     run.committed(&log, &bind)?;
-    Ok(log)
+    Ok(log.to_string())
 }
 
 fn script(run: &mut Run) -> Result<(), Failure> {
@@ -384,7 +387,7 @@ fn script(run: &mut Run) -> Result<(), Failure> {
     run.repeats(&log, "a rotation with its input in another order", &reordered, &rotated)?;
 
     // A new holder reads all of it from the log.
-    run.holder_dies(&log)?;
+    run.holder_dies(&log, &pair)?;
     run.repeats(
         &log,
         "a create delivered again under a new holder",
