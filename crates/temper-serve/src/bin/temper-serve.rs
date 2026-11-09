@@ -1130,12 +1130,14 @@ mod outside {
         seed: KeyBytes,
         mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
     ) -> Result<(), WillNotServe> {
+        // What each app's bundle declares of its doors is copied whole, and nothing here writes one (S-EVOLVE-08).
+        let asking: Vec<(String, Vec<Door>)> = apps
+            .iter()
+            .filter(|app| !app.modules.is_empty() || app.doors.iter().any(|door| matches!(door, Door::Destination(..))))
+            .map(|app| (app.prefix.clone(), app.doors.clone()))
+            .collect();
         let mut held = ScopedMap::new();
-        let mut asking = Vec::new();
         for app in apps {
-            if !app.modules.is_empty() || app.doors.iter().any(|door| matches!(door, Door::Destination(..))) {
-                asking.push((app.prefix, app.doors));
-            }
             held.insert(&app.app, app.modules);
         }
         let modules = ModulesHere {
