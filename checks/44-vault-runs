@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# A person writes a vault key over real HTTP: the real temper-serve, on a real bucket, keeping the key table and the
+# vault's sealed values on a store of its own over the kernel's one client. Bucket, store and node are separate
+# processes. A write takes its version by compare-and-set, an agent and the platform's route are kept out, and the value
+# is in no file the run left and no line the node said, in plain text, hex or base64. No fault runs here, and the
+# simulator is where the faults are (scenarios/door/vault). Exit 1 means a promise is broken, and exit 2 that this could
+# not run.
+# covers = ["S-DOOR-03"]
+# route = "runtime"
+set -u
+image=chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+root=$(pwd)
+command -v docker >/dev/null || { echo "vault-runs: no docker here, so this can't run"; exit 2; }
+docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null ||
+    { echo "vault-runs: the store's image can't be had, so this can't run"; exit 2; }
+cargo build -q --locked -p temper-serve || exit 2
+serve=${CARGO_TARGET_DIR:-target}/debug/temper-serve
+work=$(mktemp -d) || exit 2
+bucket=temper-vault-bucket-$$; store=temper-vault-store-$$
+pid=
+finish() {
+    [ -z "$pid" ] || kill -9 "$pid" 2>/dev/null
+    docker rm -f "$bucket" "$store" >/dev/null 2>&1
+    rm -rf "$work"
+}
+trap finish EXIT
+token="python3 -I $root/tools/first-run/token.py"
+keys=$work/keys
+mkdir -p "$keys" "$work/data" "$work/store" "$work/out" "$work/secrets" "$work/node"
+(umask 077
+    { openssl rand -hex 12; openssl rand -hex 24; } >"$work/secrets/keys"
+    { read -r access; read -r secret; } <"$work/secrets/keys"
+    printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
+        "$access" "$secret" >"$work/secrets/s3.json"
+    printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf"
+    openssl rand -hex 32 >"$keys/root")
+read -r ox oy < <($token key "$keys/operator.pem")
+read -r sx sy < <($token key "$keys/site.pem")
+operator=https://operator.vault-runs.invalid/ site=https://site.vault-runs.invalid/
+printf '%s\nk1\n%s\n%s\n' "$operator" "$ox" "$oy" >"$keys/operator-issuer"
+$token sign "$keys/operator.pem" k1 "$operator" platform operator >"$keys/platform.token"
+$token sign "$keys/site.pem" k1 "$site" records subject-ann >"$keys/ann.token"
+$token sign "$keys/site.pem" k1 "$site" records subject-ann first-run-agent >"$keys/agent.token"
+
+port=$((20000 + RANDOM % 20000)) store_port=$((40000 + RANDOM % 10000)) node_port=$((50000 + RANDOM % 10000))
+docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
+    -v "$work/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
+    -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null || { echo "vault-runs: the bucket did not start"; exit 2; }
+# The store answers unsigned requests, which is all the kernel's client sends (docs/NOT-WIRED.md).
+docker run -d --name "$store" --user "$(id -u):$(id -g)" -p "127.0.0.1:$store_port:8333" -v "$work/store:/data" \
+    "$image" server -dir=/data -s3 -s3.port=8333 -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null ||
+    { echo "vault-runs: the store did not start"; exit 2; }
+echo ready >"$work/ready"
+up() { [ "$(curl -s -o /dev/null -w '%{http_code}' "$@")" = 200 ]; }
+for _ in $(seq 1 90); do
+    curl -s --config "$work/secrets/curl.conf" -o /dev/null -X PUT "http://127.0.0.1:$port/run"
+    up --config "$work/secrets/curl.conf" -T "$work/ready" "http://127.0.0.1:$port/run/ready" && break
+    sleep 1
+done
+for _ in $(seq 1 90); do
+    curl -s -o /dev/null -X PUT "http://127.0.0.1:$store_port/vault"
+    up -T "$work/ready" "http://127.0.0.1:$store_port/vault/ready" && break
+    sleep 1
+done
+up -T "$work/ready" "http://127.0.0.1:$store_port/vault/ready" || { echo "vault-runs: the store did not come up"; exit 2; }
+
+ulimit -n "$(ulimit -Hn)"
+"$serve" --listen ":$node_port" --bucket-endpoint "http://127.0.0.1:$port" --bucket run --bucket-keys "$work/secrets/keys" \
+    --node 1 --data "$work/node" --root-key "$keys/root" --platform-issuer "$keys/operator-issuer" \
+    --vault-store "http://127.0.0.1:$store_port/vault/" >>"$work/out/node.log" 2>&1 &
+pid=$!
+for _ in $(seq 1 900); do
+    grep -q 'listening on' "$work/out/node.log" && break
+    kill -0 "$pid" 2>/dev/null || { echo "vault-runs: the node exited"; tail -n 20 "$work/out/node.log"; exit 2; }
+    sleep 0.2
+done
+grep -q 'listening on' "$work/out/node.log" || { echo "vault-runs: the node did not come up"; exit 2; }
+
+url=http://127.0.0.1:$node_port
+broken=0
+wrong() { echo "vault-runs: $1"; broken=1; }
+n=0
+code=
+call() { # <who> <path> <file holding the body> [header]...
+    local who=$1 path=$2 body=$3
+    shift 3
+    n=$((n + 1))
+    printf 'header = "Authorization: Bearer %s"\n' "$(cat "$keys/$who.token")" >"$keys/curl.conf"
+    local extra=() header
+    for header in "$@"; do extra+=(-H "$header"); done
+    code=$(curl -sS --max-time 120 --config "$keys/curl.conf" -o "$work/out/said" -w '%{http_code}' -X POST \
+        -H "Idempotency-Key: vault-runs-$n" "${extra[@]}" --data-binary "@$body" "$url$path")
+}
+said() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p" "$work/out/said"; }
+body() { printf '%s' "$1" >"$work/out/body"; echo "$work/out/body"; }
+expect() { [ "$code" = "$1" ] || wrong "$2 answered $code, and should answer $1: $(cut -c1-200 "$work/out/said")"; }
+
+call platform /tenants "$(body '{}')"
+expect 200 "a new tenant"
+tenant=$(said tenant)
+call platform "/tenants/$tenant/issuers" "$(body "{\"issuer\":\"$site\",\"audience\":\"records\",\"keys\":[{\"kid\":\"k1\",\"crv\":\"P-256\",\"x\":\"$sx\",\"y\":\"$sy\"}],\"signs_people_in\":true,\"manages_apps\":true,\"agent_kinds\":[\"first-run-agent\"]}")"
+expect 200 "a binding"
+call ann /apps "$(body '{"readable_name":"notes"}')"
+expect 200 "a new app"
+app=$(said app)
+listed() { curl -s "http://127.0.0.1:$store_port/vault?list-type=2" | tr '<' '\n' | sed -n 's/^Key>//p'; }
+listed | grep -q '/keys/.*/app$' || wrong "a new app's data key is not on the store"
+
+canary=canary-$(openssl rand -hex 16)
+printf '%s' "$canary" >"$work/out/value"
+call ann "/apps/$app/vault/api_token" "$work/out/value" "x-temper-vault-version: 0"
+expect 200 "a person's first write"
+version=$(sed -n 's/.*"version":\([0-9]*\).*/\1/p' "$work/out/said")
+[ -n "$version" ] || wrong "a write says no version: $(cut -c1-200 "$work/out/said")"
+listed | grep -q "/app/api_token/$version$" || wrong "a write's sealed value is not on the store at its version"
+call ann "/apps/$app/vault/api_token" "$work/out/value" "x-temper-vault-version: 0"
+expect 409 "a write that compares against an old version"
+call agent "/apps/$app/vault/api_token" "$work/out/value" "x-temper-vault-version: $version"
+expect 403 "an agent's write"
+call platform "/apps/$app/vault/api_token" "$work/out/value" "x-temper-vault-version: $version"
+expect 403 "the platform's write by a person's route"
+call ann "/apps/$app/vault/api_token" "$work/out/value"
+expect 400 "a write that compares against nothing"
+call ann "/apps/$app/vault/api_token" "$work/out/value" "x-temper-vault-version: $version"
+expect 200 "a person's write at the version it read"
+call ann "/apps/$app/vault/of_ann" "$work/out/value" "x-temper-vault-version: 0" "x-temper-vault-user: user-ann"
+expect 200 "a person's write of one user's key"
+listed | grep -q "/user/.*/of_ann/" || wrong "one user's key is not on the store under that user"
+
+hex=$(printf '%s' "$canary" | xxd -p | tr -d '\n')
+b64=$(printf '%s' "$canary" | base64 | tr -d '=\n')
+kill -9 "$pid" 2>/dev/null
+wait "$pid" 2>/dev/null
+pid=
+docker stop -t 1 "$store" "$bucket" >/dev/null 2>&1
+for form in "$canary" "$hex" "$b64"; do
+    for where in "$work/out/node.log" "$work/node" "$work/data" "$work/store"; do
+        found=$(grep -rlaF -- "$form" "$where" 2>/dev/null | wc -l)
+        [ "$found" = 0 ] || wrong "$found file(s) of ${where#"$work"/} hold the value"
+    done
+done
+[ "$broken" = 0 ] && echo "vault-runs: ok"
+exit "$broken"
