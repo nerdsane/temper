@@ -21,8 +21,8 @@ below, as far as it reaches.
   each beside a theorem `<row>_is_sound`, as ports of what `apply.rs` and `arith.rs` do: the polynomial
   normal form with its non-linear products, `evaluate` with `xor`, `(* c d 1)`, and binders over any
   number of variables. `lemma` is a kind of command. `every_rule_is_sound` gathers the table, and a row
-  with no theorem stops it compiling. That a by-hand row says what the Rust code does is not proven: see
-  "What's not done".
+  with no theorem stops it compiling. That a by-hand row says what the Rust code does is proved of `lean.rs`,
+  which says what this does as far as reading the two can tell: see "What Verus proves of the Rust".
 - **A proof the checker accepts means the claim holds** (`accepted_proof_means_the_claim_holds`,
   `accepted_proof_refutes_the_facts`). `checkCommand` does what `Run` in `mod.rs` does: `assume` only a
   fact, `suppose` and `discharge` with a stack of scopes, whose steps can't be named once it closes, and
@@ -98,7 +98,7 @@ below, as far as it reaches.
 
 `checks/49-core-proofs` proves each function named here, as the release build compiles it, against a Verus
 specification that says what Lean says. A Verus specification that mirrors Lean is compared by reading, line by
-line: nothing mechanical ties the two yet. `crates/temper-check/src/checker/lean.rs` holds the mirror of
+line, and `checks/core-proofs/mirror.py` only makes sure that reading happens. `crates/temper-check/src/checker/lean.rs` holds the mirror of
 `Checker/Proof.lean` and `Checker/Rules/`, under the same names, and `crates/temper-step/src/terms.rs` holds the
 mirror of `Checker/Syntax.lean` and `Checker/Sorts.lean`. What a mirror says is pinned in
 `checks/core-proofs/promises.txt`, so changing one needs a new pin.
@@ -157,7 +157,7 @@ Those are claims about this code and that grammar. No proof can say that cvc5 an
 reader does, since neither is modelled. That stays differential testing, over a language kept small enough to test: it
 is what "The Rust reader reads a question as cvc5 and Z3 do" below rests on.
 
-**A run, `Judge` in `mod.rs`.** Each of these does what `checkCommand` does in that case, on Lean's state, which a
+**A run, `Judge` in `judge.rs`.** Each of these does what `checkCommand` does in that case, on Lean's state, which a
 ghost field holds beside the run's (`Judge::mirrors`), each step's name standing for its number:
 
 | Rust | Lean | proved |
@@ -170,9 +170,57 @@ ghost field holds beside the run's (`Judge::mirrors`), each step's name standing
 | `Judge::earned` | how `accepts` asks a run to end: no scope open, on `false` | yes |
 
 So a step's name can't be named once its scope closes, and a proof that doesn't end on `false` outside any scope
-earns no token. Not proved yet: `Run::command`, `Run::rule_conclusion` and `Run::argument`, which read a command's
-text and call these, `Run::term`, `Run::hold_lemma`, which is where a lemma's refutation must have been accepted, and
-`check_within`. All of those read text, and need the reader's proof.
+earns no token.
+
+**A whole proof, `Run` and `run_proof` in `mod.rs`.** `Run` reads each command and calls those, and `ledger.rs` keeps
+what has run as Lean's `runCommands` has it. `run_proof` promises, of a proof it takes:
+
+- the question's text is in the reader's grammar, and the proof's first line names the hash the world gave for it;
+- its facts are the terms that text says (`are_the_facts_of`), and each is plain as `isPlainFact` asks (`plain.rs`);
+- `lean::accepts` holds of the signature and lemmas the run ended with, its facts and the commands it ran, as Lean's
+  `accepts` has them, and that signature is one Lean takes and its facts are Bool-sorted under it, which with the last
+  is what `isQuestion` asks;
+- every step is a row of the table it was given, as that row's text reads (`each_rule_is_a_row`), and every lemma known
+  is one it was told counts.
+
+`check_within` calls it with `RULES`.
+
+| Rust | Lean | proved |
+|---|---|---|
+| `Run::term` | a term a command names, which `.read` asks to exist | yes |
+| `Run::argument`, `Run::arguments` | `args`, with `argumentExists` | yes |
+| `Run::hold_lemma` | adding to `known`: only what `Outside::accepted` said counts | yes, as below |
+| `Run::rule_conclusion` | `premisesOf`, then `stepConclusion` | yes |
+| `Run::step`, `Run::step_stating`, `Run::conclude_step` | `.step` with `checkedConclusion` | yes |
+| `Run::fact_command`, `Run::suppose_command`, `Run::discharge_command` | `.assume`, `.suppose`, `.discharge` | yes |
+| `Run::three_words`, `Run::command` | reading one command, which Lean is handed already read | yes |
+| `row_among` | the row of a name, which is one of the rows given | yes |
+| `run_proof` | `accepts` and `isQuestion` on what was read | yes |
+| `check_within`, `check_traced`, `check` | none: one call each, and they make the `Acceptance` | no: Verus reads no `Hash` |
+| `GivenLemmas`, as `Outside` | none: what a stored lemma is | no: Verus reads no `Hash`, as below |
+| `row_named` | none: one call of `row_among` over `RULES`, for what isn't a run | no: `RULES` is built by calls Verus can't read in a `const` |
+
+A lemma's refutation must have been accepted, and that goes as far as this. `hold_lemma` proves a lemma enters `known`
+only when `Outside::accepted` said so, and `GivenLemmas::accepted` is what says: the question as read has the hash the
+`Acceptance` names, under this checker. That is three lines Verus doesn't read, since it has no `Hash`, and no proof
+ties a hash to the facts it was taken from, which is what a hash is for. An `Acceptance`'s fields are private, so only
+`check_within` makes one, and `proof-gate judge-as-another-checker` and the plant `lemma-any-checker` hold the rest.
+So nothing in Verus says the lemmas in `known` are refuted, which is what Lean's `hknown` asks.
+
+Lean has one signature and one `known` for a whole run, each whole before it starts. A run here reads a lemma's question
+when a step first cites it, and may add a map's sort when it reads a term. `grows.rs` proves that changes nothing: a
+command that checks under a signature checks the same under one grown from it, rule by rule, and `is_key_grows` in
+`terms.rs` shows a key stays a key. So what `accepts` holds of is the signature the run ended with, as Lean has it.
+Lean's `.lemma` is a step of the row `lemma` here, cited by hash where Lean has a place in `known`, and a `let` is no
+command in `lean::Command` because a number is the proof's own: both are compared by reading.
+
+**What a planted bug shows of all this.** `plants/verus.py` hands each plant of `plants/rust.py` in the code Verus
+reads to Verus instead of to the cases. `plants_verus.out` is what it found: of 97, 91 fail their proof, and
+`stated-ignored` no longer builds under Verus since its proof names what it took out. Five pass, each for a reason
+a proof of one direction has: three edit a row's text in the table, which a run takes as given and `check.sh` holds to
+Lean through `Rows.lean`; `list-spread-keeps-identity` only refuses more; and `lemma-any-checker` is in `GivenLemmas`,
+which Verus doesn't read. `no-hash-check` passed too until `run_proof` promised what the first line names. The reader's
+plants are the reader's, and aren't among these.
 
 **The rows written by hand.** Each function promises that if it gives a conclusion, the rule of the same name in
 `lean.rs` gives the same term, and `lean.rs` says what the Lean of that name says:
@@ -243,10 +291,9 @@ asks. A kind is held to its word when a variable is bound: `Array` a map, `Index
 finds in the arena. And every variable a row names must be bound, and named once. No row of the table meets any of
 these as a new refusal. A row's numeral is `0` or `1`, which is all the table holds.
 
-That a row's text is what `read_sexps` reads, and that `row_named` finds the row of that name in `RULES`, aren't
-proved here: the first is the reader's proof, and the second is one line over the table's text.
+What a row's text reads as is the reader's proof, and a run holds each step to it by `row_says` in `ledger.rs`.
 
-**A step, `Judge` in `mod.rs`.** Past the table above: `Judge::premises` is `State.premisesOf`, `Judge::by_computed` is
+**A step, `Judge` in `judge.rs`.** Past the table above: `Judge::premises` is `State.premisesOf`, `Judge::by_computed` is
 `stepConclusion` for a row written by hand and `.lemma` for `lemma`, `Judge::by_row` is `Row.apply` for a row of data,
 and each keeps only what is Bool-sorted, as `checkedConclusion` does.
 

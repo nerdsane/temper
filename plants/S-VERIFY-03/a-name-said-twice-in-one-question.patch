@@ -2,20 +2,20 @@ check: 43-small-checker
 why: S-VERIFY-03: one question may declare a name twice again, which cvc5 and Z3 refuse, so the reader reads a question neither solver does.
 
 diff --git a/crates/temper-check/src/checker/text.rs b/crates/temper-check/src/checker/text.rs
-index c1e1284..1fc4146 100644
+index 55a73e8a..38a24462 100644
 --- a/crates/temper-check/src/checker/text.rs
 +++ b/crates/temper-check/src/checker/text.rs
-@@ -221,11 +221,8 @@ fn refuse_words_a_solver_reads_otherwise(commands: &[Sexp<'_>]) -> Result<(), Wh
- /// One name said once in a question. cvc5 and Z3 refuse the same declaration said again. The arena takes it,
- /// as what a question and a lemma it cites both declare is one declaration, so this is said here.
- fn said_once<'t>(said: &mut BTreeSet<&'t str>, name: &'t str) -> Result<(), Why> {
+@@ -1877,11 +1877,8 @@ fn said_once<'t>(said: &mut BTreeSet<&'t str>, name: &'t str) -> Result<(), Why>
+         once is Ok <==> !old(said)@.contains(name),
+         final(said)@ == old(said)@.insert(name),
+ @*/ {
 -    if said.insert(name) {
 -        Ok(())
 -    } else {
--        Err(Why::Term(temper_step::terms::TermError::DeclaredTwice))
+-        Err(Why::Term(TermError::DeclaredTwice))
 -    }
 +    said.insert(name);
 +    Ok(())
  }
  
- /// A question as the checker holds it: its facts, and the hash that names it (S-VERIFY-04's obligation
+ /// A word's value as an integer literal, if it is one. A number past what the checker's arithmetic holds is
