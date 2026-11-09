@@ -1,8 +1,8 @@
 //! covers = ["S-VERIFY-02", "S-EVOLVE-03"]
 //! route = "dst"
 //!
-//! A seed's moves, proposals and deploys run together under its faults, a crash among them, and every second
-//! proposal is of a bundle no verdict admits. On every view of every log `Watch` holds that the pointer moves only
+//! A seed's moves, proposals and deploys run together under its faults, a crash among them, and every other
+//! proposal, the first among them, is of a bundle no verdict admits. On every view of every log `Watch` holds that the pointer moves only
 //! from what it named and never to that bundle, and that every move records the position of its control actor's log
 //! it ran under, that position never goes back along its log, it commits under the one hash the pointer named there,
 //! and that hash's table is the one that ran. Once they end, the pointer names the last move of its log, a move still
@@ -18,7 +18,7 @@ use temper_sim::{Event, Failure, Request, Schedule};
 const ORDERS: [&str; 3] = ["o0", "o1", "o2"];
 const STEPS_UNDER_FAULTS: usize = 3_000;
 /// One request in this many goes to the control actor, when none of its own is out.
-const CONTROL_ODDS: usize = 8;
+const CONTROL_ODDS: usize = 4;
 /// How many requests pass before one to the control actor that has not ended counts as lost.
 const LOST_AFTER: u64 = 40;
 
@@ -70,7 +70,7 @@ impl Load {
                 self.proposals += 1;
                 let next_good = if bundle == SECOND { THIRD } else { SECOND };
                 Stage::Propose {
-                    bundle: if self.proposals % 2 == 0 { NEVER } else { next_good },
+                    bundle: if self.proposals % 2 == 1 { NEVER } else { next_good },
                     parent: bundle.clone(),
                 }
             }
