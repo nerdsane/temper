@@ -98,7 +98,7 @@ The node was started again told of the app and `46411c69...`, as `tools/first-ru
 | Admission of `shelf-no-rule.qnt` | `admitted 445b391d...`, exit 0 |
 | A move before any deploy, on a node told of the app | 422 `no_bundle` |
 | `POST /apps/<id>/bundles` with `shelf-no-rule.qnt` | 200 `{"bundle":"445b391d...","position":4,"nodes_confirmed":false}` |
-| `lend` of `hammer`, and the same key again | 200 `"mark":"recorded"`, then 200 `"mark":"replayed"`, both at position 0 with `"chain_head":""`. Finding 65 |
+| `lend` of `hammer`, and the same key again | 200 `"mark":"recorded"`, then 200 `"mark":"replayed"`, both at position 0 with `"chain_head":""`. Finding 73 |
 | `GET Loan('hammer')` | 200, its fields, and a chain head: a read names one where a move's answer names none |
 | `renew` three times | 200, 200, then 422 `{"code":"guard","why":"A loan is renewed at most twice.", ... "printed":"(renewals of this < 2)"}` |
 | `saw`: `lend`, `give_back`, `renew` | 200, 200, then 409 `wrong_status`: `a record in Out would pass` |
@@ -111,7 +111,7 @@ The node was started again told of the app and `46411c69...`, as `tools/first-ru
 | Admission of `shelf-no-rule-v2.qnt` | `admitted afd3cb44...` |
 | `POST /apps/<id>/bundles` with it | 422 `new_version_not_checked_yet`. At `d638a821` the same answered 200. A second version of an app with records can't be deployed today |
 | `renew` of `drill`, on the node still told of the first version | 422 `A loan is renewed at most twice.` |
-| The node killed and started told of the second version's hash | `drill` read as before. One more `renew` 200, at position 3, and the next 422 with `A loan is renewed at most three times.`: the node runs the second version, which the app's owner was refused, and each answer names `"bundle":"445b391d..."`, the first. Finding 66 |
+| The node killed and started told of the second version's hash | `drill` read as before. One more `renew` 200, at position 3, and the next 422 with `A loan is renewed at most three times.`: the node runs the second version, which the app's owner was refused, and each answer names `"bundle":"445b391d..."`, the first. Finding 74 |
 | The node killed and started again | `hammer`, `saw` and `drill` read as they were, and `give_back` of `hammer` 200 at position 3 |
 | `GET /status` as platform | 503 `unavailable`, and the node's log says `the door of reports-of-the-nodes could not read what it was asked`. Not wired, as in run 2 |
 | SIGTERM | the node ended within a second |
@@ -143,4 +143,4 @@ Each of these a person needs, and found only in a script, a crate or the library
 
 What works, at `18c715b1`: making a tenant, an issuer and an app; admission refusing an app whose moves break its rule, with the rule named; admitting an app with no rule; deploying it once; moves, with typed refusals that say what would pass (a guard's sentence, a wrong status, a bad input key, a conflict on a repeated key); a repeat of a move answered as a replay; reading a record and its history; `$metadata` and `openapi.json`; and records surviving `kill -9` and restarts on the same disk and bucket.
 
-What doesn't: an app with a rule can't be admitted, even with the rule proven, since the evolution step hasn't landed; a second version of an app with records can't be deployed (`new_version_not_checked_yet`), while a node told of it on its command line serves it anyway (finding 66); records and apps can't be listed; a move's answer names no chain head (finding 65); an empty id read as an outage (finding 58, fixed by this run's push); an id within `RECORD_ID` can't be stored past about 182 bytes, and the node retries it without end (finding 59); a node told of no verdict retries each actor's start hundreds of times (finding 60); `GET /status` isn't wired on a real node; and on a loaded host a node's start often stops at its bucket probe (finding 62).
+What doesn't: an app with a rule can't be admitted, even with the rule proven, since the evolution step hasn't landed; a second version of an app with records can't be deployed (`new_version_not_checked_yet`), while a node told of it on its command line serves it anyway (finding 74); records and apps can't be listed; a move's answer names no chain head (finding 73); an empty id read as an outage (finding 58, fixed by this run's push); an id within `RECORD_ID` can't be stored past about 182 bytes, and the node retries it without end (finding 59); a node told of no verdict retries each actor's start hundreds of times (finding 60); `GET /status` isn't wired on a real node; and on a loaded host a node's start often stops at its bucket probe (finding 62).
