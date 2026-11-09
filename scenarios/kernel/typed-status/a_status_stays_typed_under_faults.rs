@@ -29,7 +29,7 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
         return Err("nothing had moved, and a wait was answered".into());
     };
 
-    let says = || vec![("says".to_owned(), Value::Text("under faults".to_owned()))];
+    let says = || vec![("says".to_owned(), Value::Text("under faults".into()))];
     for at in 0..WORKLOAD {
         let (on, note) = if at % 3 == 0 {
             (&beside, "n4")

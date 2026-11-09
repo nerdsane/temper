@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 
 use temper_ir::hash::sha256;
 use temper_ir::scope::{AppId, TenantId};
+use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, Value};
 use temper_kernel::caller::platform_read;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformRefusal, PlatformReply, app_in, field, tenant_in};
@@ -151,7 +152,7 @@ pub fn first_ask(asked: StatusAsked) -> Turn {
 fn listed<T>(
     fact: &BTreeMap<Name, Value>,
     word: &str,
-    each: impl Fn(&BTreeMap<Name, Value>) -> Option<T>,
+    each: impl Fn(&SortedMap<Name, Value>) -> Option<T>,
 ) -> Option<Vec<T>> {
     let Value::List(lines) = fact.get(&Name::parse(word).ok()?)? else {
         return None;
@@ -165,13 +166,13 @@ fn listed<T>(
         .collect()
 }
 
-fn value_of<'a>(fields: &'a BTreeMap<Name, Value>, word: &str) -> Option<&'a Value> {
+fn value_of<'a>(fields: &'a SortedMap<Name, Value>, word: &str) -> Option<&'a Value> {
     fields.get(&Name::parse(word).ok()?)
 }
 
-fn text_in(fields: &BTreeMap<Name, Value>, word: &str) -> Option<String> {
+fn text_in(fields: &SortedMap<Name, Value>, word: &str) -> Option<String> {
     match value_of(fields, word)? {
-        Value::Text(text) => Some(text.clone()),
+        Value::Text(text) => Some(text.to_string()),
         _ => None,
     }
 }

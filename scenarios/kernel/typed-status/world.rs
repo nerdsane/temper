@@ -353,7 +353,10 @@ impl World {
             key: world.key(),
             action: PlatformAction::RecordPlatformIssuer,
             input: vec![
-                (field::ISSUER.to_owned(), Value::Text(world.platform.name.clone())),
+                (
+                    field::ISSUER.to_owned(),
+                    Value::Text(world.platform.name.clone().into()),
+                ),
                 (field::KEYS.to_owned(), world.platform.keys_value()),
             ],
             principal: Principal::verified(CallerKind::Platform, OpaqueId::new("platform".to_owned()), None),
@@ -847,14 +850,17 @@ impl Issuer {
     /// The one key it publishes, as a platform log holds a key.
     fn keys_value(&self) -> Value {
         let (x, y) = self.point();
-        let text = |value: &str| Value::Text(value.to_owned());
+        let text = |value: &str| Value::Text(value.into());
         let name = |word: &str| Name::parse(word).expect("a key's fields have names");
-        Value::List(vec![Value::Record(BTreeMap::from([
-            (name("kid"), text("k1")),
-            (name("crv"), text("P-256")),
-            (name("x"), text(&x)),
-            (name("y"), text(&y)),
-        ]))])
+        Value::List(vec![Value::Record(
+            BTreeMap::from([
+                (name("kid"), text("k1")),
+                (name("crv"), text("P-256")),
+                (name("x"), text(&x)),
+                (name("y"), text(&y)),
+            ])
+            .into(),
+        )])
     }
 
     /// The one key it publishes, as a request says it.

@@ -504,7 +504,7 @@ fn listed_record<const N: usize>(shown: [(&str, Option<Value>); N]) -> Result<Va
         let value = value.ok_or_else(|| bad_input("a fact without a field it is written with"))?;
         fields.insert(word_name(word)?, value);
     }
-    Ok(Value::Record(fields))
+    Ok(Value::Record(fields.into()))
 }
 
 /// One fact as a commit writes it.
