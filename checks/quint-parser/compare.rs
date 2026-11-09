@@ -17,6 +17,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 use std::{env, fs, panic, thread};
 
@@ -1313,17 +1314,28 @@ fn run(
 
     // Parsing is bounded, and nothing in it grows with what stands before it.
     for (what, text, stopped) in slow_inputs() {
+        let bytes = text.len();
         let started = Instant::now();
-        let read = parse_small(&text, |parsed| parsed.as_ref().err().copied());
-        let took = started.elapsed();
-        println!("{} bytes of {what}: {took:?}", text.len());
-        let Some(refusal) = read else {
-            report(&mut failures, "slow", format!("the parser panicked on {what}"));
-            continue;
+        let (sender, receiver) = mpsc::channel();
+        thread::Builder::new()
+            .stack_size(SMALL_STACK)
+            .spawn(move || sender.send(parse(&text).err()))
+            .expect("a thread");
+        let read = receiver.recv_timeout(SLOW_LIMIT);
+        println!("{bytes} bytes of {what}: {:?}", started.elapsed());
+        let refusal = match read {
+            Ok(refusal) => refusal,
+            // What is this slow may take hours to end, and this program's exit stops it.
+            Err(RecvTimeoutError::Timeout) => {
+                let what = format!("{bytes} bytes of {what} took over {SLOW_LIMIT:?}");
+                report(&mut failures, "slow", what);
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                report(&mut failures, "slow", format!("the parser panicked on {what}"));
+                continue;
+            }
         };
-        if took > SLOW_LIMIT {
-            report(&mut failures, "slow", format!("{} bytes of {what} took {took:?}", text.len()));
-        }
         let by_the_limit = refusal.is_some_and(|error| matches!(error.kind, ParseErrorKind::TooMuchReadingAgain(_)));
         if stopped == Stopped::ByReadingAgainLimit && !by_the_limit {
             let ended = refusal.map_or("it was accepted".to_string(), |error| error.to_string());
