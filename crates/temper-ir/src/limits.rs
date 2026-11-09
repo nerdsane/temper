@@ -263,6 +263,42 @@ pub const PROPOSALS_OF_ONE_REQUEST: Limit<Count> = Limit::new(
     Reason::Resource("each runs a whole admission and adds two commits to the control log"),
 );
 
+/// How many rows one page of a list may hold. A `$top` past it is refused and never cut down to it, since a caller
+/// who asked for more should hear it did not get it (S-READ-03).
+pub const PAGE_ROWS: Limit<Count> = Limit::new(
+    "rows in one page of a list",
+    Count(1_000),
+    Reason::Resource("a page is one answer's work on one index actor, and it grows with the rows it returns"),
+);
+
+/// How many comparisons one `$filter` may hold (S-READ-03, S-READ-04).
+pub const FILTER_TERMS: Limit<Count> = Limit::new(
+    "comparisons in one $filter",
+    Count(16),
+    Reason::Attack("a filter written long so that its walk of an index never ends"),
+);
+
+/// How many levels one `$expand` may go down (S-READ-03, S-READ-04).
+pub const EXPAND_LEVELS: Limit<Levels> = Limit::new(
+    "levels of one $expand",
+    Levels(2),
+    Reason::Resource("each level reads a read decision for each row of the level above"),
+);
+
+/// How many items an `$expand` may ask for of one row (S-READ-03, S-READ-04).
+pub const EXPAND_ITEMS: Limit<Count> = Limit::new(
+    "items one $expand holds of one row",
+    Count(100),
+    Reason::Resource("repeated items repeat the read of each, so depth alone bounds nothing"),
+);
+
+/// How many moves one `POST /api/authorize` may ask about (S-READ-03, S-READ-02).
+pub const MOVES_ONE_AUTHORIZE_ASKS: Limit<Count> = Limit::new(
+    "moves one request to authorize asks about",
+    Count(64),
+    Reason::Resource("each is one ask of one actor, and the request answers them all before it ends"),
+);
+
 /// How long a request's head may be, read before anything else it says counts (S-DOOR-06).
 pub const REQUEST_HEAD: Limit<Bytes> = Limit::new(
     "a request's head",
@@ -858,3 +894,28 @@ pub const TIMER_DELIVERY_RETRIES: Limit<Count> = Limit::new(
     Count(8),
     Reason::Spec("S-WORK-03: a passing fault ends in a later fire, and only an actor that can't run gives up"),
 );
+
+/// How many commits of its log an actor's start reads at most, and how often a commit says where they begin. It is what
+/// the cost of a start is built from, so it is small; a row the size of a position is all it costs a log, once in this
+/// many commits.
+pub const LOG_TAIL_COMMITS: Limit<Count> = Limit::new(
+    "commits an actor's start reads of its log",
+    Count(32),
+    Reason::Spec("S-CLUSTER-06: a start reads its log since its latest snapshot and never its history"),
+);
+
+/// The stated idle period: how long an actor with no request, due timer or pending work stays loaded before its node
+/// unloads it. It is the runtime's own default, five minutes, which outlasts the gap between a person's clicks, so a
+/// session stays warm, and is short enough that a sleeping app holds nothing soon after its last call.
+pub const ACTOR_IDLE_PERIOD: Limit<Milliseconds> = Limit::new(
+    "how long an idle actor stays loaded",
+    Milliseconds(300_000),
+    Reason::Spec("B-07: an actor with nothing to do for the stated idle period keeps nothing in memory"),
+);
+
+// An actor with a message pending wakes for it well inside its idle period, so its node never unloads it (S-CLUSTER-06).
+const _: [(); 1] = [(); if MESSAGE_COPY_WAIT.value().0 < ACTOR_IDLE_PERIOD.value().0 {
+    1
+} else {
+    0
+}];

@@ -39,6 +39,7 @@ use runs::Runs;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::node_task;
+use temper_ir::limits::ACTOR_IDLE_PERIOD;
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::history::{HistoryOutcome, history_outcome};
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, heard_refusal, read_outcome, write_outcome};
@@ -46,7 +47,9 @@ use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::refusal::TypedRefusal;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
-use temper_kernel::start::{AppStatus, Holding, NodeStarts, OperatorConfig, StartReport, StartStatus, app_status_of};
+use temper_kernel::start::{
+    AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, app_status_of,
+};
 use temper_kernel::status::{ActorReport, Placed};
 use temper_kernel::{ActorMachine, MakesMachine, Row};
 pub use temperd_dst::exec::JobKind;
@@ -386,6 +389,9 @@ pub struct Options {
     /// The runtime runs with what the actor machine's seam asks of a node turned on, and the run goes as
     /// S-LOG-06's kit needs. Off, a run is the pinned runtime's as it stands, lapsed leases ending it.
     pub seam: bool,
+    /// Keep count of what the bucket is asked, by the key it is asked of ([`Sim::bucket_work`]), for a run that measures
+    /// a budget.
+    pub count_bucket: bool,
     /// How many ordinary moves come between two draws for a fault, in or out of a recovery, for a workload
     /// that needs more done between them. No kind and no weight changes, and a draw lands as it always did, so
     /// what a run spends on its work is all this moves. None by default.
@@ -416,7 +422,7 @@ impl Default for Options {
                 .filter(|kind| *kind != FaultKind::DiskCorrupted)
                 .collect(),
             stay_dead: vec![],
-            idle_ms: 300_000,
+            idle_ms: ACTOR_IDLE_PERIOD.value().0,
             log_limit_frames: ExecTuning::default().log_limit_frames,
             peer_waiting_limit: None,
             plant: None,
@@ -432,6 +438,7 @@ impl Default for Options {
             operator: OperatorConfig::default(),
             listings_fail: false,
             seam: false,
+            count_bucket: false,
             work_between_faults: 0,
         }
     }
@@ -479,6 +486,44 @@ pub type PlantedSteps = fn(&ProtocolStep) -> Vec<ProtocolStep>;
 pub const LAST_PLANTED_STEP: &str = "the last planted step";
 /// How a run says every step of a plant was allowed.
 pub const PLANTED_STEPS_WENT_THROUGH: &str = "the planted steps all went through";
+
+/// How long an idle actor stays loaded on a node on plain settings, as the runtime has it.
+#[must_use]
+pub fn idle_ms_on_plain_settings() -> u64 {
+    temperd_execution::Config::default().idle_ms
+}
+
+/// What the bucket was asked of one key, or of one prefix's listing, counted at the I/O boundary as each request reaches
+/// it (section 16's deterministic work counters).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BucketWork {
+    pub gets: u64,
+    pub bytes_read: u64,
+    pub lists: u64,
+    pub puts: u64,
+    pub bytes_written: u64,
+    pub deletes: u64,
+}
+
+impl BucketWork {
+    /// Trips to the bucket.
+    #[must_use]
+    pub const fn trips(&self) -> u64 {
+        self.gets + self.lists + self.puts + self.deletes
+    }
+    /// This and another's together.
+    #[must_use]
+    pub const fn and(self, other: Self) -> Self {
+        Self {
+            gets: self.gets + other.gets,
+            bytes_read: self.bytes_read + other.bytes_read,
+            lists: self.lists + other.lists,
+            puts: self.puts + other.puts,
+            bytes_written: self.bytes_written + other.bytes_written,
+            deletes: self.deletes + other.deletes,
+        }
+    }
+}
 
 /// A message a workload wants sent.
 #[derive(Clone, Debug)]
@@ -789,6 +834,11 @@ impl NodeView<'_> {
     pub fn timers(&self, actor: &str) -> Result<Option<Vec<String>>, String> {
         self.cluster.timers(self.id, actor)
     }
+    /// What this actor's latest start here read through its transaction, if it ended ready (S-CLUSTER-06).
+    #[must_use]
+    pub fn read_by_start(&self, actor: &str) -> Option<StartRead> {
+        self.starts?.read_by_start(&runtime_name(actor))
+    }
     /// How this node holds this actor now, and the epoch of its activation here if it has one.
     fn holding(&self, actor: &str) -> (Holding, Option<u64>) {
         let view = self
@@ -1015,6 +1065,8 @@ pub struct Sim<M: MakesMachine> {
     changes: Schedule,
     /// One seed's faults are this many times as likely.
     fault_rate: u32,
+    /// What the bucket has been asked, in a run that counts it.
+    bucket_work: BTreeMap<String, BucketWork>,
     trace: Trace,
     transitions: usize,
     next_call: u64,
@@ -1191,6 +1243,7 @@ impl<M: MakesMachine> Sim<M> {
             start_calls: BTreeMap::new(),
             start_replies: vec![],
             in_start_turn: false,
+            bucket_work: BTreeMap::new(),
             assertions: assertions::Library::ready(assertions::Simulator::default()),
             runs: Runs::default(),
             protocol: Protocol::default(),
@@ -1700,6 +1753,16 @@ impl<M: MakesMachine> Sim<M> {
     #[must_use]
     pub fn linked(&self, from: u64, to: u64) -> bool {
         self.cluster.net.peer_of((from, to)).is_some()
+    }
+    /// What the bucket has been asked so far, by key or listed prefix, in a run that counts it.
+    #[must_use]
+    pub const fn bucket_work(&self) -> &BTreeMap<String, BucketWork> {
+        &self.bucket_work
+    }
+    /// The name this actor's files sit under in the bucket.
+    #[must_use]
+    pub fn bucket_prefix(actor: &str) -> String {
+        format!("{}/", temperd_ownership::actor_prefix(&runtime_name(actor)))
     }
     /// The world as it stands.
     #[must_use]
@@ -2387,6 +2450,15 @@ impl<M: MakesMachine> Sim<M> {
                 if self.cluster.booted(node) && !self.cluster.paused(node) {
                     let asks = self.outside_work.turn(node, self.cluster.elapsed_ms());
                     asked.extend(asks.into_iter().map(|ask| (node, ask)));
+                    for (actor, keep) in self.outside_work.kept(node) {
+                        let actor = runtime_name(&actor);
+                        let step = if keep {
+                            Step::Pin(node, actor)
+                        } else {
+                            Step::Unpin(node, actor)
+                        };
+                        self.take_alone(step, scenario)?;
+                    }
                 }
             }
             if asked.is_empty() {
@@ -2404,6 +2476,33 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
     }
+    /// What this step asks of the bucket, if it is a request reaching it and this run counts them.
+    fn count_bucket_work(&mut self, step: &Step) {
+        let Step::Apply(id) = step else { return };
+        if !self.options.count_bucket {
+            return;
+        }
+        let Some((_, operation, _)) = self.cluster.operations().find(|(other, ..)| other == id) else {
+            return;
+        };
+        let mut work = BucketWork::default();
+        match operation {
+            Operation::Get { key } => {
+                let stored = self.cluster.stored_objects(key).find(|(other, _)| *other == key);
+                work.gets = 1;
+                work.bytes_read = stored.map_or(0, |(_, bytes)| bytes.len() as u64);
+            }
+            Operation::List { .. } => work.lists = 1,
+            Operation::Put { bytes, .. } => {
+                work.puts = 1;
+                work.bytes_written = bytes.len() as u64;
+            }
+            Operation::Delete { .. } => work.deletes = 1,
+        }
+        let key = operation.key().to_owned();
+        let counted = self.bucket_work.entry(key).or_default();
+        *counted = counted.and(work);
+    }
     fn take_alone(&mut self, step: Step, scenario: &mut impl Scenario) -> Result<(), Failure> {
         let step = self.crash_as_planted(step);
         if self.crosses(&step) {
@@ -2420,6 +2519,7 @@ impl<M: MakesMachine> Sim<M> {
         let up: Vec<u64> = up.collect();
         let before = recording::before_step(&step, &self.cluster);
         let transactions = self.runs.before_step(&step, &self.cluster, self.options.plant);
+        self.count_bucket_work(&step);
         let ran = self.cluster.step(step);
         if let Some(work) = &self.options.outside {
             work.world.tell_time(self.cluster.elapsed_ms());

@@ -245,7 +245,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-api/src/lib.rs` and `crates/temper-kernel/src/commit.rs`.
 - **Fixed:** open. Which of the route and the machine reads it is more than a small change, so it's reported here and not fixed.
 
-## 47. A stale ready hid a failed control actor
+## 47. A start's read could answer from what its connection had cached, over a row gone bad on the disk
+
+- **Scenario:** `a_bad_row_fails_its_own_start` seed 3.
+- **Found at:** 540802e3, the first commit where a start reads only the end of its log (S-CLUSTER-06), on the way to main.
+- **Wrong:** the row went bad on the disk while the page that holds it stood in the page cache of the connection a start reads through, left there by the simulator's own look at what a restore gave and, in production, by a restore's check on a short log. So a start reported ready over a row the next reader found bad. It stayed hidden while a start folded the whole log, which read past what the cache could hold.
+- **Where:** the pinned runtime (`vendor/temperd/crates/execution/src/actor.rs`, `crates/storage/src/db.rs`).
+- **Fixed:** in this push. An activation's hook lets go of what its connection has cached before its first read, so it reads the disk.
+
+## 48. A stale ready hid a failed control actor
 
 - **Scenario:** `a_failed_control_actor_fails_its_app` seed 0.
 - **Found at:** cd57ccf9, by an audit's probe, on every seed it ran. On record at fad711fa.
@@ -253,7 +261,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-kernel/src/start.rs`.
 - **Fixed:** open, until the push that makes this scenario pass.
 
-## 48. A read of a control actor with no files claimed it
+## 49. A read of a control actor with no files claimed it
 
 - **Scenario:** `a_read_of_no_control_actor_claims_nothing` seed 0.
 - **Found at:** cd57ccf9, by an audit's probe, on every seed it ran. On record at fad711fa.
@@ -261,7 +269,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-kernel/src/served.rs`.
 - **Fixed:** open, until the push that makes this scenario pass.
 
-## 49. A real node's configuration refused requests as it came back
+## 50. A real node's configuration refused requests as it came back
 
 - **Scenario:** `a_request_before_ready_waits_for_its_answer` seed 0, on `Options::as_a_node_runs`.
 - **Found at:** cd57ccf9, by an audit's probe of a read on 8 seeds with the seam off, which failed on 2. On record at fad711fa, with a read and a move for each of three orders, on all 4 seeds run.
@@ -411,7 +419,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, in the harness.
 - **Fixed:** 50f08cb0.
 
-## 50. The seed's faults could not reach a door's listing
+## 51. The seed's faults could not reach a door's listing
 
 - **Scenario:** `a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there` seed 0.
 - **Found at:** cd57ccf9, by an audit reading `Sim::call`. On record at fad711fa.
