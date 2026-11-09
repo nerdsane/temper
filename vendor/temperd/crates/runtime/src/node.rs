@@ -23,7 +23,7 @@ use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{Now, Process};
 use temperd_s3::{Bucket, PlainSettings};
 use temperd_storage::names::list_prefix;
-use tokio::runtime::{Builder, Runtime as Tokio};
+use tokio::runtime::Handle;
 
 use crate::{Event, MessagingOptions, Options, Runtime, Threads, Tls, spawn};
 
@@ -160,8 +160,10 @@ struct Running<A: Actor> {
     /// What its actors' code starts with, which a door reads as well.
     given: Arc<A::Given>,
     bucket: Bucket,
-    /// What a door's listing waits on, on the thread that asks.
-    listing: Tokio,
+    /// The node's own pool, where a door's listing runs while the thread that asks waits. A runtime of
+    /// its own here, on the same client, left a connection it opened with nobody to drive it once the
+    /// listing was over, and the node's next bucket call that took it never heard back.
+    listing: Handle,
     /// The actors this node has seen a file of. A file stays, so these need no listing.
     with_files: Mutex<BTreeSet<String>>,
 }
@@ -271,6 +273,7 @@ impl<A: Actor> Node<A> {
             given.clone(),
             messaging,
         )?;
+        let listing = runtime.control_handle();
         let events = runtime
             .take_events()
             .ok_or_else(|| io::Error::other("a new node's events were taken"))?;
@@ -287,7 +290,7 @@ impl<A: Actor> Node<A> {
             next: AtomicU64::new(1),
             given,
             bucket,
-            listing: Builder::new_current_thread().enable_all().build()?,
+            listing,
             with_files: Mutex::new(BTreeSet::new()),
         })))
     }
