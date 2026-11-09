@@ -12,8 +12,12 @@ use temper_sim::{Options, Schedule};
 
 const HERE: Named<'static> = (NOTE, "here");
 const THERE: Named<'static> = (NOTE, "there");
-/// Another record of no actor yet, under the id of the one that is here.
+/// Another type's record, under the id of the one that is here. No move runs at its own actor, so no fault that re-aims a
+/// request can make it there, and it is made nowhere.
 const AS_ANOTHER_TYPE: Named<'static> = (ECHO, "here");
+/// An actor of the other type, which a note under its id reaches.
+const OF_ANOTHER_TYPE: Named<'static> = (ECHO, "elsewhere");
+const NOTE_LIKE_IT: Named<'static> = (NOTE, "elsewhere");
 
 /// This move, at the actor of `reached`, which holds no record it names.
 fn at_another_actor(reached: Named<'_>, opening: Asked) -> Asked {
@@ -34,7 +38,7 @@ pub fn run(seed: u64) -> Ending {
         at_another_actor(HERE, open((NOTE, "of-no-actor-here"), &mut rng)),
         at_another_actor(THERE, open((NOTE, "of-no-actor-here"), &mut rng)),
         at_another_actor(HERE, open(AS_ANOTHER_TYPE, &mut rng)),
-        at_another_actor(AS_ANOTHER_TYPE, open(HERE, &mut rng)),
+        at_another_actor(OF_ANOTHER_TYPE, open(NOTE_LIKE_IT, &mut rng)),
     ];
     let walk = shuffled(moves.clone(), &mut rng);
     run_moves::<TwinApp>(seed, Options::default(), &opens, moves, &walk)
