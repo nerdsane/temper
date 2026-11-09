@@ -126,7 +126,7 @@ A first try at `1fd834e6`, main at `11c17197`, stopped where run 1 did: admissio
 | A read and a `lend` of a 1025-byte id | 404 `undeclared_route` each |
 | `GET Loan('hammer')`, and `lend` and `GET` of `plane` | 200 each, as before, the `lend` still with `"chain_head":""` |
 
-`what_is_no_id_is_no_outage` was red at `18c715b1` on seed 0, with `a read of an empty id should have been refused with a typed reason, and got 503 {"code":"unavailable"}`, and passed seeds 0, 1 and 2 twice at `4405175b`, and again at `87aae69c`, main at `bc309b9a` merged in, with `cargo build --workspace` and `cargo fmt --all --check` passing at each.
+`what_is_no_id_is_no_outage` was red at `18c715b1` on seed 0, with `a read of an empty id should have been refused with a typed reason, and got 503 {"code":"unavailable"}`, and passed seeds 0, 1 and 2 twice at `4405175b`, and again at `87aae69c`, `b47b0232` and `d888e871` as main was merged in, with `cargo build --workspace` and `cargo fmt --all --check` passing at each. What landed is `1fc686c4`, `d888e871` with main's `a58951e1` merged in, which changes `crates/temper-kernel/src/module_call.rs` and was not run again.
 
 ## What `docs/` doesn't tell a person
 
