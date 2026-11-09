@@ -50,6 +50,10 @@ A frame that arrives twice, finding 20 of `docs/DST-FINDINGS.md`. The code exist
 scenario=a_copied_frame_changes_no_answer seed=0 commit=fd6565594af55f9fc8454300ad9806d11614238a assertion=the copy comes after the record: transition 118: move 2 was told Some(Refused { reason: NoSuchRecord, reflects: Reflects { actor: "twice", position: None } }), and twice's log holds it at position 1
 scenario=a_copied_frame_changes_no_answer seed=1 commit=fd6565594af55f9fc8454300ad9806d11614238a assertion=the copy comes after the record: transition 118: move 2 was told Some(Refused { reason: NoSuchRecord, reflects: Reflects { actor: "twice", position: None } }), and twice's log holds it at position 1
 
+A caller's attempts under one key, each answering for itself. The code this holds already exists, so this is the second kind of red, and it says less than a first one: the commit below took it away on purpose, with a refused request committing a row that holds its key, the design S-COMMIT-02 and the model's `Request` turn down. Its only code change is that, and the commit after these lines puts it back exactly.
+
+scenario=each_attempt_answers_for_itself seed=0 commit=8214fab7e184f60a7b34e8592036156bf810bea8 assertion=a second attempt finds the record: transition 119: a second attempt once the record is there was told Some(Refused { reason: NoSuchRecord, reflects: Reflects { actor: "attempted", position: Some(1) } })
+scenario=each_attempt_answers_for_itself seed=1 commit=8214fab7e184f60a7b34e8592036156bf810bea8 assertion=a second attempt finds the record: transition 119: a second attempt once the record is there was told Some(Refused { reason: NoSuchRecord, reflects: Reflects { actor: "attempted", position: Some(1) } })
 ## After the DST audit
 
 The audit of these scenarios found that they could not find much of what they are for, so all of them changed, and every line above is for a file that no longer stands.

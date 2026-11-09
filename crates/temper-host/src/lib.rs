@@ -2,6 +2,7 @@
 //! context. The runtime gives one handler at a time, the transaction, the fence and the timers.
 #![forbid(unsafe_code)]
 
+pub mod door;
 pub mod node;
 pub mod scope;
 
@@ -10,6 +11,7 @@ use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
 use temper_kernel::scope::{InputError, RunningScope};
+use temper_kernel::served::NodeBundles;
 
 use crate::scope::{name_under, running_scope};
 
@@ -74,12 +76,29 @@ impl Txn for HandlerTxn<'_> {
 }
 
 impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
-    async fn activate(ctx: &mut Ctx) -> Result<Self, String> {
+    /// What this node's program started it with.
+    type Given = NodeBundles;
+
+    async fn activate(given: &NodeBundles, ctx: &mut Ctx) -> Result<Self, String> {
         let mut machine = M::machine();
         let mut txn = HandlerTxn::new(ctx);
         machine.runs_in(txn.scope.clone()).map_err(|e| e.0)?;
+        if let Ok(RunningScope::Actor(actor)) = &txn.scope {
+            machine.serves(given.held(&actor.app()));
+        }
         machine.start(&mut txn).map_err(|e| e.0)?;
+        let running = txn.scope.clone().ok();
+        machine
+            .recovered(running.as_ref(), &mut txn)
+            .map_err(|why| why.word().to_owned())?;
         Ok(Self(machine))
+    }
+    /// What this start's read through the read door came to, which is what its node reports it by.
+    fn said_at_start(&self) -> Vec<u8> {
+        match self.0.read_at_start() {
+            Ok(read) => vec![read.said()],
+            Err(why) => why.word().as_bytes().to_vec(),
+        }
     }
     async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         self.0.handle(&message, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
