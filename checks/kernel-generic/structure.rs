@@ -188,6 +188,10 @@ const V1_NAMES_EXACTLY: [&str; 3] = ["Deleted", "Owner", "Ref"];
 const NO_APP_DECLARES: [&str; 9] =
     ["ErasedValue", "None", "Some", "blob", "change", "created", "kernel_commit", "kernel_outside_change", "updated"];
 
+/// The one function whose rows are written by a closure's parameter, which no reading of the closure can name. That
+/// line is the only write of its file, and `checks/49-one-log-schema` holds it word for word (Sesh, decision 104).
+const WRITES_WHAT_IT_GIVES: &str = "rows_of";
+
 /// What a call that compares does, by the method's name.
 const COMPARING: [&str; 18] = [
     "eq",
@@ -374,7 +378,8 @@ fn no_evolution() -> Result<Vec<String>> {
     broken.extend(ways_into_the_runtime(&ws, &kernel)?);
     let program = read_mir(&ws, &kernel)?;
     let doors = read_and_write_doors(&program.mirs);
-    let written = locations(&program, &doors.writes);
+    let mut written = locations(&program, &doors.writes);
+    written.extend(location_of(&program, &Origin::Made(WRITES_WHAT_IT_GIVES.to_string())));
     if written.is_empty() {
         return Err("no kernel crate writes anywhere, so this read nothing".to_string());
     }
@@ -525,11 +530,28 @@ fn location_of(program: &Program, origin: &Origin) -> Option<Location> {
             let bodies = program.mirs.iter().flat_map(|mir| &mir.bodies).filter(|body| body.short == *function);
             Some(Location {
                 made_by: Some(function.clone()),
-                texts: bodies.flat_map(|body| body.literals.iter().flat_map(|text| pieces(text))).collect(),
+                texts: bodies.flat_map(|body| texts_of_a_maker(program, body)).collect(),
             })
         }
         Origin::Computed(_) | Origin::Parameter(_) | Origin::Held => None,
     }
+}
+
+/// What a function that makes a location makes it of: its literals, and the text of each constant it hands to a call,
+/// as `log_key` hands `LOG_PREFIX` to what builds its key (Sesh, decision 104).
+fn texts_of_a_maker(program: &Program, body: &Body) -> BTreeSet<String> {
+    let mut texts: BTreeSet<String> = body.literals.iter().flat_map(|text| pieces(text)).collect();
+    for argument in body.calls.iter().flat_map(|call| &call.args) {
+        let mut seen = BTreeSet::new();
+        let mut origins = BTreeSet::new();
+        body.origins(argument, false, &mut seen, &mut origins);
+        for origin in origins {
+            if let Origin::Constant(key) = origin {
+                texts.extend(program.text_of_constant(&key).iter().flat_map(|text| pieces(text)));
+            }
+        }
+    }
+    texts
 }
 
 /// The readable runs of a literal. A format string reaches the MIR with bytes of its own between its pieces.
