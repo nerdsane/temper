@@ -1,12 +1,12 @@
 # Results of the restore-cut model
 
-Run on a the upstream team workspace at commit `96acf22f`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
+Run on a workspace at commit `013c9cc71`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
 
 ## Searches
 
 | Arguments | States | Generated | Depth | Seconds | Properties | Witnesses not reached |
 |---|---:|---:|---:|---:|---|---|
-| `--size=default` | 431,394 | 1,075,388 | 16 | 3.6 | 5 hold | none |
+| `--size=default` | 431,394 | 1,075,388 | 16 | 4.6 | 5 hold | none |
 | `--size=erasure` | 37,106 | 87,566 | 13 | 0.3 | 5 hold | `a_chain_of_move_backs_crosses_three_actors` |
 
 ## Each rule taken out
