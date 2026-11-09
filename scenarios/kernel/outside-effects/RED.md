@@ -4,7 +4,6 @@ S-WORK-07 and S-DOOR-12, on the one real machine through the simulator (`Machine
 
 scenario lines, by `temper-v2 dst <scenario> --seed 0`:
 
-scenario=effect_leaves_only_after_its_commit_is_confirmed seed=0 commit=9487573d5fbe05771af53bc16e013b719d54f7c7 assertion=after 60000 ms: keyed's stand-in did not hear 1 requests for a move that committed
 scenario=effect_key_is_stored_and_kept_on_every_attempt seed=0 commit=9487573d5fbe05771af53bc16e013b719d54f7c7 assertion=after 60000 ms: keyed's stand-in did not hear 1 requests for a move that committed
 scenario=new_holder_journals_a_start_with_no_end_unknown seed=0 commit=9487573d5fbe05771af53bc16e013b719d54f7c7 assertion=after 60000 ms: keyed's stand-in did not hear 1 requests for a move that committed
 scenario=each_answer_takes_its_own_path seed=0 commit=9487573d5fbe05771af53bc16e013b719d54f7c7 assertion=after 300000 ms: keyed's stand-in did not hear 11 requests for a move that committed
