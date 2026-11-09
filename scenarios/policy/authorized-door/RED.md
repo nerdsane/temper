@@ -124,3 +124,7 @@ scenario=a_guard_at_a_nodes_door_says_nothing_to_a_stranger seed=1 commit=4cf00c
 scenario=a_machine_no_one_handed_a_door_reads_nothing seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=transition 175: note-doorless has no door to ask, and a read of it was told 4 fields
 scenario=a_door_is_over_the_bundle_its_actor_loads seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=transition 88: note-loaded on node 1 at position 1: Person moving NoteSeal wrote a record, and no statement permits it
 scenario=a_repeated_statement_still_weighs seed=1 commit=4cf00c11d0e12ce4d0ef72400afa4d86961244fe assertion=transition 74: note-script on node 1: NoteOpen wrote a record past its budget
+
+Main gave `ActorMachine` new methods, so `a_machine_no_one_handed_a_door_reads_nothing` hands them on to its machine, and its line above stops counting. The commit below reads every field under no door again, through `ws-run`, on seed 1. The commit after this line puts the code back byte for byte.
+
+scenario=a_machine_no_one_handed_a_door_reads_nothing seed=1 commit=9008543fd83e9c9649c746f301d03043db94e96a assertion=transition 175: note-doorless has no door to ask, and a read of it was told 4 fields
