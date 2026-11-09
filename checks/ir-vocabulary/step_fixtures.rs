@@ -439,7 +439,7 @@ fn seeded_pair(table: &TransitionTable) -> Result<ActorRecords, String> {
 }
 
 /// What the one part a move wrote holds.
-fn amount_of_the_part_written(moved: &Moved) -> Option<&Value> {
+fn amount_of_the_part_written(moved: &Moved) -> Option<Value> {
     moved.written().iter().find_map(|(of_type, id)| match id {
         Value::Id { id, .. } if *of_type == name("Part") => moved
             .next_records()
@@ -486,7 +486,7 @@ fn effects_read_the_records_before_the_move(broken: &mut Vec<String>) -> Result<
         let moved = run_move(&table, &actor, action_name, "one", &keys)?;
         expect_record(action_name, moved.next_records(), "Pair", "one", &expected, broken);
         let wanted = part.map(int);
-        if amount_of_the_part_written(&moved) != wanted.as_ref() {
+        if amount_of_the_part_written(&moved).as_ref() != wanted.as_ref() {
             broken.push(format!(
                 "{action_name} must leave the part it writes holding {wanted:?}, and it holds {:?}",
                 amount_of_the_part_written(&moved)
@@ -911,7 +911,7 @@ fn child_fields_change_only_through_effects(broken: &mut Vec<String>) -> Result<
     // A spawned child takes the fields its effect gives it, and its type's initial values for the rest.
     let spawned = run_move(&table, &actor, "AddPart", "one", &keys)?;
     let expected = whole_record(&at_rest("Held", 7), NOW, NOW);
-    if part_written(&spawned) != Some(&expected) {
+    if part_written(&spawned).as_ref() != Some(&expected) {
         broken.push(format!(
             "a spawned child's keys named like its fields reach it only through its effect: it must hold \
              {expected:?}, and holds {:?}",
@@ -924,7 +924,7 @@ fn child_fields_change_only_through_effects(broken: &mut Vec<String>) -> Result<
     let held = spawned.next_records().clone();
     let touched = run_move(&table, &held, "TouchPart", "one", &note_keys(9))?;
     let expected = whole_record(&at_rest("Held", 9), NOW, NOW);
-    if part_written(&touched) != Some(&expected) {
+    if part_written(&touched).as_ref() != Some(&expected) {
         broken.push(format!(
             "a set child's keys named like its fields reach it only through its effect: it must hold {expected:?}, \
              and holds {:?}",
