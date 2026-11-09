@@ -82,7 +82,7 @@ use crate::kernel_routes::{KERNEL_ROUTES, VAULT_EXPECTED_HEADER, VAULT_USER_HEAD
 use crate::query::{CHECK_ONLY, EXPAND, ListAsk, Options, PageAsked, SELECT};
 use crate::refusal::{
     Status, answer, by_policy, document, of_caller, of_control, of_move, of_platform, refused, refused_for,
-    refused_naming, telling, unavailable,
+    refused_naming, refused_past, telling, unavailable,
 };
 use crate::route::{Describing, Route, actor_of, route_of};
 pub use crate::status::{NodeAsk, NodeHeard};
@@ -1015,7 +1015,12 @@ impl Api {
         };
         let body_bytes = Bytes(u64::try_from(request.body.len()).unwrap_or(u64::MAX));
         if REQUEST_BODY.within(body_bytes).is_err() {
-            return done(refused(Status::Malformed, "body_past_its_limit"));
+            return done(refused_past(
+                Status::Malformed,
+                "body_past_its_limit",
+                None,
+                REQUEST_BODY,
+            ));
         }
         let options = match Options::read(query) {
             Ok(options) => options,
@@ -1140,7 +1145,12 @@ impl Api {
                 };
                 let asked = Count(u64::try_from(moves.len()).unwrap_or(u64::MAX));
                 if MOVES_ONE_AUTHORIZE_ASKS.within(asked).is_err() {
-                    return Err(refused(Status::Malformed, "too_many_moves"));
+                    return Err(refused_past(
+                        Status::Malformed,
+                        "too_many_moves",
+                        None,
+                        MOVES_ONE_AUTHORIZE_ASKS,
+                    ));
                 }
                 Ok(Read::Job(Job::Authorize { app, moves }))
             }
