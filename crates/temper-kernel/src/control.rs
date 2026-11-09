@@ -33,6 +33,7 @@ use crate::commit::{
 };
 use crate::log::{Reader, put_text, read_value, write_value};
 use crate::scope::RunningScope;
+use crate::start::{ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, OnNode, Txn};
 
 /// What an app's control actor is called, under the app's prefix.
@@ -867,6 +868,14 @@ impl ActorMachine for AppMachine {
         txn.tell_node(&waiting_key(&actor), &[]);
         txn.tell_node(&wants_key(&app), &0_u64.to_be_bytes());
         false
+    }
+
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+        self.moves.recovered(running, txn)
+    }
+
+    fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
+        self.moves.read_at_start()
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {

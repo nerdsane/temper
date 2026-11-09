@@ -1468,7 +1468,10 @@ impl ActorMachine for PlatformMachine {
 
     /// Reads what this log says of the platform issuer, as the platform. A tenant's log refuses, which shows the
     /// read path works as well as any answer (S-CLUSTER-03).
-    fn recovered(&mut self, _running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+        if let Some(app) = self.of_an_app() {
+            return app.recovered(running, txn);
+        }
         let read = PlatformRequest {
             key: key_named(START_READ),
             action: PlatformAction::ReadPlatformIssuer,
@@ -1493,7 +1496,10 @@ impl ActorMachine for PlatformMachine {
     }
 
     fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
-        self.read_at_start
+        match (&self.running, &self.apps) {
+            (Some(RunningScope::Actor(_)), Some(app)) => app.read_at_start(),
+            (_, _) => self.read_at_start,
+        }
     }
 
     /// One delivery of a request: what its first delivery committed, if one did, or else one decision, on this
