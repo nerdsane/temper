@@ -137,7 +137,8 @@ impl ActorMachine for SendsThenFails {
     }
 }
 
-/// An app of one record and one action that makes it, for the kernel's own machine to serve.
+/// An app of one record and one action that opens it, for the kernel's own machine to serve: the first move on a note
+/// makes it, and each later one writes it again.
 #[derive(Debug)]
 struct NoteApp;
 impl MoveTable for NoteApp {
@@ -186,7 +187,7 @@ fn an_app_of_one_note() -> App {
         actions: vec![Action {
             name: name("Write"),
             record: name("Note"),
-            sources: Sources::Absent,
+            sources: Sources::Opening(vec![name("Live")]),
             input: InputSchema { keys: Vec::new() },
             guard: Vec::new(),
             effects: Vec::new(),
@@ -217,11 +218,12 @@ fn an_app_of_one_note() -> App {
     }
 }
 
-/// A move that makes a note of its own.
-fn a_move(number: u64) -> Vec<u8> {
+/// A move on the note this actor holds. A record is committed in the actor its id names, and a move sent to any other
+/// actor is refused there as naming no record (S-COMMIT-04).
+fn a_move(actor: &str, number: u64) -> Vec<u8> {
     let request = MoveRequest {
         action: name("Write"),
-        record: OpaqueId::new(format!("note-{number}")),
+        record: OpaqueId::new(actor.to_owned()),
         input: Vec::new(),
         principal: Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_owned()), None),
         key: format!("key-{number}"),
@@ -475,7 +477,8 @@ fn commit_of_the_reply(_: &[u8], reply: &[u8]) -> Option<String> {
 /// A seed's writes, with hyp's backend listening to the same run.
 struct GuestListening {
     requests: u64,
-    body: fn(u64) -> Vec<u8>,
+    /// The body of a request to this actor, by its number.
+    body: fn(&str, u64) -> Vec<u8>,
     doctor: Doctor,
     /// Says its own failure on every rollback it hears of.
     says_at_a_rollback: bool,
@@ -511,7 +514,7 @@ impl GuestListening {
     fn new() -> Self {
         Self {
             requests: 0,
-            body: |number| number.to_string().into_bytes(),
+            body: |_, number| number.to_string().into_bytes(),
             doctor: as_it_was,
             says_at_a_rollback: false,
             says_of_a_world: false,
@@ -563,9 +566,10 @@ impl GuestListening {
 impl Scenario for GuestListening {
     fn next_request(&mut self, rng: &mut Schedule) -> Option<Request> {
         self.requests += 1;
+        let actor = ACTORS[rng.choose(ACTORS.len())];
         Some(Request {
-            actor: ACTORS[rng.choose(ACTORS.len())].to_owned(),
-            body: (self.body)(self.requests),
+            actor: actor.to_owned(),
+            body: (self.body)(actor, self.requests),
         })
     }
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
