@@ -1,7 +1,7 @@
 //! What a search claims. A claim here is exactly true or the report says it is not (S-VERIFY-04): an
 //! ending never overstates how far the search got, every bound is printed, and so is everything it
-//! never reached. Search gives no verdict, so the only words it has for how far it went are "explored
-//! to depth N" (S-VERIFY-03).
+//! never reached among the states it went on from, each such line saying how many that is. Search gives
+//! no verdict, so the only words it has for how far it went are "explored to depth N" (S-VERIFY-03).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -135,6 +135,9 @@ pub struct Report<M> {
     pub depth_reached: u64,
     /// The states in the levels it finished, each counted once.
     pub states: u64,
+    /// How many of those it went on from, every move of each tried: all of them when it ended with nothing left,
+    /// and short of them by the last level otherwise. What it says it never reached reads these and no others.
+    pub expanded: u64,
     /// How many times a move gave a next state, including the states it had seen.
     pub generated: u64,
     /// How many moves it tried, refused ones included: each assignment of an action's inputs counts as
@@ -144,9 +147,9 @@ pub struct Report<M> {
     /// refused send with its run.
     pub stored_bytes: u64,
     pub bounds: Bounds,
-    /// The actions no state it stored enables.
+    /// The actions no state it expanded enables.
     pub never_enabled: Vec<String>,
-    /// The branches no move it tried went down.
+    /// The branches no move of a state it expanded went down.
     pub never_taken: Vec<String>,
     /// Each run it found where a journal-only send is refused, and for each action whose send claims it
     /// never is, the first run where it is.
@@ -267,8 +270,9 @@ impl<M: Debug> Display for Report<M> {
             bounds.max_states.0,
             bounds.bytes_per_state.0
         )?;
-        writeln!(f, "  actions never enabled: {}", names(&self.never_enabled))?;
-        writeln!(f, "  branches never taken: {}", names(&self.never_taken))?;
+        let over = alloc::format!("only over the {} of {} states it expanded", self.expanded, self.states);
+        writeln!(f, "  actions never enabled: {} ({over})", names(&self.never_enabled))?;
+        writeln!(f, "  branches never taken: {} ({over})", names(&self.never_taken))?;
         for refused in &self.refused_sends {
             match &refused.journal_only {
                 Some(sentence) => writeln!(f, "  journal-only send refused ({sentence}): {:?}", refused.run.moves)?,
