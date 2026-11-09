@@ -21,6 +21,7 @@ accepted  by both  agent every_row_no_solver_reaches
 accepted  by both  agent each_operator_evaluated
 accepted  by both  agent three_truths_cannot_differ
 refused   by both  supposes_all_it_needs: Rust 4 NoRefutation; Lean accepts = false; every command passes in both
+refused   by both  a_binders_name_taken_for_its_variable: Rust 5 SideConditionFails; Lean accepts = false; refused at the same command, 5
 refused   by both  names_a_closed_scopes_step: Rust 3 UnknownStep; Lean accepts = false; refused at the same command, 3
 refused   by both  assumes_what_is_no_fact: Rust 1 AssumptionNotInQuestion; Lean accepts = false; refused at the same command, 1
 refused   by both  states_what_the_rule_does_not_give: Rust 2 ConclusionDiffers; Lean accepts = false; refused at the same command, 2
@@ -792,3 +793,8 @@ signature reads line 342: Lean's isQuestion says true
 signature reads line 343: Lean's isQuestion says true
 signature reads line 344: Lean's isQuestion says true
 signature reads line 345: Lean's isQuestion says true
+signature Unsupported line 349: Lean's reader refuses it, Unsupported
+signature Unsupported line 350: Lean's reader refuses it, Unsupported
+signature Unsupported line 351: Lean's reader refuses it, Unsupported
+signature Unsupported line 352: Lean's reader refuses it, Unsupported
+signature reads line 353: Lean's isQuestion says true

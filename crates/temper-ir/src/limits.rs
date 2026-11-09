@@ -175,6 +175,13 @@ pub const RECURSION: Limit<Levels> = Limit::new(
     Reason::Resource("a thread's default 2 MiB stack, at up to 16 KiB a level"),
 );
 
+/// How many characters a number written as text may have. Reading one costs the square of its length.
+pub const DECIMAL_DIGITS: Limit<Count> = Limit::new(
+    "characters of one number written as text",
+    Count(4096),
+    Reason::Attack("a request whose number has so many digits that reading it holds the node"),
+);
+
 /// How much one move may evaluate over values, counted in the things it touches. A small spec can ask for
 /// far more than its size: a fold that doubles a list or squares an integer takes a node's memory in a few
 /// dozen items.
@@ -286,6 +293,11 @@ impl DepthLeft {
             limit,
             left: limit.value.0,
         }
+    }
+
+    /// All of a limit's levels, for as many outermost calls as there are.
+    pub const fn whole(limit: Limit<Levels>) -> Below {
+        Below(Self::of(limit))
     }
 }
 
@@ -476,7 +488,7 @@ pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(2),
+    Count(3),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 
@@ -492,6 +504,27 @@ pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
     "resource units of a question that asks to run out",
     Count(5),
     Reason::Resource("less than any question costs a solver, so that its budget always runs out"),
+);
+
+/// How long a caller's idempotency key may be. A longer one is refused like a missing one (S-COMMIT-03).
+pub const IDEMPOTENCY_KEY: Limit<Bytes> = Limit::new(
+    "a caller's idempotency key",
+    Bytes(255),
+    Reason::Attack("a key long enough to bloat every commit and dedup entry that keeps it"),
+);
+
+/// How long a key the kernel makes is, whatever went into it: a SHA-256 digest's length.
+pub const KERNEL_DIGEST: Limit<Bytes> = Limit::new(
+    "a key the kernel makes",
+    Bytes(32),
+    Reason::Spec("S-COMMIT-03: follow-on keys are fixed-size digests"),
+);
+
+/// The one window dedup and history reads share.
+pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(
+    "the window a dedup entry and a history read last",
+    Milliseconds(2_592_000_000),
+    Reason::Spec("S-LOG-10: the one 30-day history window, which dedup shares"),
 );
 
 /// How many times a timer's delivery that could not run is tried again before the host gives up on it. With the host's

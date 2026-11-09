@@ -504,6 +504,7 @@ impl Run {
             // A second go after a lost answer finds the first went in.
             Some(
                 MoveReply::Applied { .. }
+                | MoveReply::Replayed { .. }
                 | MoveReply::Refused {
                     reason: MoveRefusedFor::RecordExists,
                 },
@@ -549,6 +550,7 @@ impl Run {
                 // A second go after a lost answer finds the first took the record out of its first status.
                 Some(
                     MoveReply::Applied { .. }
+                    | MoveReply::Replayed { .. }
                     | MoveReply::Refused {
                         reason: MoveRefusedFor::WrongStatus,
                     },

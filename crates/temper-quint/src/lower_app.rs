@@ -11,7 +11,8 @@ use alloc::vec::Vec;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
-    Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder, Verifier,
+    Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
+    Verifier,
 };
 use temper_ir::kinds::expr::{BinaryOp, BindOp, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
@@ -66,11 +67,12 @@ pub struct SpecRead {
 /// The names the forms of a record module take, each read by the form it is.
 const RECORD_FORMS: [&str; 6] = ["record", "moves", "marks", "initial", "timers", "wire_names"];
 /// The names the forms of an app module take.
-const APP_FORMS: [&str; 10] = [
+const APP_FORMS: [&str; 11] = [
     "parents",
     "imports",
     "doors",
     "modules",
+    "short_lived_replies",
     "converters",
     "groups",
     "roles",
@@ -301,8 +303,11 @@ impl<'p, 'a> Reading<'p, 'a> {
         let mut rules = Vec::new();
         let mut timers = Vec::new();
         let record_modules: Vec<usize> = self.lowering.records.keys().copied().collect();
+        let mut text_forms = Vec::new();
         for index in record_modules {
-            records.push(self.read_record(index)?);
+            let record = self.read_record(index)?;
+            text_forms.extend(self.read_text_forms(index, &record.name)?);
+            records.push(record);
             actions.extend(self.read_actions(index)?);
             timers.extend(self.read_timers(index)?);
         }
@@ -317,8 +322,11 @@ impl<'p, 'a> Reading<'p, 'a> {
         for index in authored.iter().copied() {
             rules.extend(self.read_rules(index)?);
         }
-        let doors = self.read_doors(last)?;
+        let mut doors = self.read_doors(last)?;
         let (module_contracts, module_hashes) = self.read_modules(last)?;
+        let replies = self.read_short_lived_replies(last, &doors, &module_contracts)?;
+        doors.extend(text_forms);
+        doors.extend(replies);
         let converters = self.read_converters(last)?;
         let policy = self.read_policy(last)?;
         let limits = self.read_limits(last)?;
@@ -742,6 +750,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                 };
                 let field = self.literal_text(index, payload, "field")?;
                 self.marked_field(index, record, field, span)?.short_lived = Some(short_lived);
+            }
+            "KeepsTextForm" => {
+                let Some(field) = text_of(payload) else {
+                    return self.not_literal(index, span, form);
+                };
+                // It lands among the doors, by `read_text_forms`: here its field must be declared.
+                self.marked_field(index, record, field, span)?;
             }
             "FieldSays" => {
                 let says = Sentence((self.literal_text(index, payload, "says")?.to_string()).into());
@@ -1933,6 +1948,26 @@ impl<'p, 'a> Reading<'p, 'a> {
                     leads_to_outline,
                 })
             }
+            ("policy_rule", [who, what, decide, sentence]) => {
+                let decides = match constructor_of(decide) {
+                    Some(("Permit", None)) => Decision::Permit,
+                    Some(("Forbid", None)) => Decision::Forbid,
+                    _ => return self.not_literal(index, decide.span, "decide"),
+                };
+                let (what, _) = self.read_what(index, what)?;
+                Ok(Rule {
+                    name,
+                    sentence: sentence_of(self, sentence)?,
+                    form: RuleForm::Policy {
+                        who: self.read_who(index, who)?,
+                        what,
+                        decides,
+                    },
+                    helper_facts: Vec::new(),
+                    proof_steps: Vec::new(),
+                    leads_to_outline: Vec::new(),
+                })
+            }
             _ => self.lowering.refuse_named(index, span, Reason::NotARule, form),
         }
     }
@@ -2283,6 +2318,66 @@ impl<'p, 'a> Reading<'p, 'a> {
                 "DestinationDoor" => Door::Destination(self.read_destination(index, payload)?),
                 _ => return self.not_literal(index, item.span, form),
             });
+        }
+        Ok(made)
+    }
+
+    /// Which of this record type's fields keep a text form, each a mark among the app's doors.
+    fn read_text_forms(&self, index: usize, record: &Name) -> Result<Vec<Door>, Refusal> {
+        let marks = self
+            .program()
+            .module(index)
+            .and_then(|module| value_of(module, "marks"));
+        let mut made = Vec::new();
+        for mark in marks.and_then(list_items).unwrap_or_default() {
+            if let Some(("KeepsTextForm", Some(payload))) = constructor_of(mark)
+                && let Some(field) = text_of(payload)
+            {
+                made.push(Door::Mark(DoorMark::KeepsTextForm {
+                    record: record.clone(),
+                    field: self.lowering.wire(index, field, mark.span)?,
+                }));
+            }
+        }
+        Ok(made)
+    }
+
+    /// Which destinations' replies and which modules' answers are short-lived, each by its name.
+    fn read_short_lived_replies(
+        &self,
+        index: usize,
+        doors: &[Door],
+        contracts: &[ModuleContract],
+    ) -> Result<Vec<Door>, Refusal> {
+        let Some(module) = self.program().module(index) else {
+            return Ok(Vec::new());
+        };
+        let Some(replies) = value_of(module, "short_lived_replies") else {
+            return Ok(Vec::new());
+        };
+        let Some(items) = list_items(replies) else {
+            return self.not_literal(index, replies.span, "short_lived_replies");
+        };
+        let mut made = Vec::new();
+        for item in items {
+            let expires_after = match self.literal_option(index, item, "expires_after")? {
+                Some(inner) => Some(Milliseconds(self.literal_millis(index, inner)?)),
+                None => None,
+            };
+            let mark = ShortLived {
+                destroyed_by: self.optional_move(index, item, "destroyed_by")?,
+                expires_after,
+            };
+            let of = self.literal_name(index, item, "of")?;
+            let is_destination = doors
+                .iter()
+                .any(|door| matches!(door, Door::Destination(destination) if destination.name == of));
+            if !is_destination && !contracts.iter().any(|contract| contract.name == of) {
+                return self
+                    .lowering
+                    .refuse_named(index, item.span, Reason::MissingDeclaration, of.as_str());
+            }
+            made.push(Door::Mark(DoorMark::ShortLivedReply { of, mark }));
         }
         Ok(made)
     }

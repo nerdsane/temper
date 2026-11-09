@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # All state the kernel keeps for a tenant or an app is keyed by a scope type and reached through a handle
 # only the kernel mints: a kernel crate keeps no static or shared value keyed by less than its full scope,
-# the scope types carry what they must, nothing but the one door makes a handle, from the name the runtime
-# holds the actor under, and the host mints one for each move, with every read and write through it. It reads
-# every kernel crate's source, and compiles and runs small programs against the real temper-kernel.
+# the scope types carry what they must, a handle comes only from the one door, from the name the runtime holds
+# the actor under, or in a create move from the id that move drew, and the host mints one for each move, whose
+# reads and writes reach only the database that name holds. It reads every kernel crate's source, and compiles
+# and runs small programs against the real temper-kernel.
 # covers = ["S-TENANT-01"]
 # route = "structure"
 set -euo pipefail
@@ -38,9 +39,11 @@ exit 0
 //!
 //! The types themselves, from the tokens: each scope carries what SPEC says, a handle's scope is private,
 //! and the kernel's scope file holds exactly the fns listed here, whole and with their literals. So nothing
-//! but the one door and the two widenings makes a handle, in a `fn` or outside one, nothing re-points one,
-//! the door reads a name as listed and takes no other way through, a `ScopedMap` has only its listed methods
-//! and nothing else reads its entries, and key text keeps its one form and comes only from a handle. The
+//! but the one door, the two widenings and the two mints a create move calls makes a handle, in a `fn` or
+//! outside one, nothing re-points one, the door reads a name as listed and takes no other way through, a
+//! `ScopedMap` has only its listed methods and nothing else reads its entries, and key text keeps its one form
+//! and comes only from a handle. Each mint is named only by its import and its one call, in its create move,
+//! right after that move draws the id, so no value from a request or a record picks a scope. The
 //! door is named only by its import and its one call, which is the whole of the host's `running_scope`, on
 //! the runtime's `Ctx`, that file is one the compiler reads, and only the host's two bucket prefixes hand the
 //! runtime's path builders a name, each from a handle. In a crate that holds the runtime or touches files, no
@@ -50,10 +53,13 @@ exit 0
 //!
 //! The door is on the real path (SPEC, and the model's `mint_scope_handle`). The host's transaction is made
 //! only with the handle minted for its move, from the name the runtime holds the actor under, and a machine
-//! reaches state only through `Txn`, on the one database the runtime holds under that name. A send's bare name
-//! stays under the handle. A handler's `ctx` goes nowhere else, and nothing else in a kernel crate names `Ctx` or
-//! is an `Actor`. An activation stops at a name the door refused unless its machine says it runs in no scope,
-//! which only the platform machine does, for the cluster's own log: that log holds no tenant's or app's state
+//! reaches state only through `Txn`, on the one database the runtime holds under that name. The seam's `send` is
+//! the one send there is, so a bare name stays under the handle and no move names an actor by its runtime name: a
+//! send to another app has to be added here openly. A handler's `ctx` makes its move's transaction, which does
+//! with it only what is listed here, and goes nowhere else, in that file or another of the host's, and nothing
+//! else in a kernel crate names `Ctx` or is an `Actor`. An activation stops at a name the door refused unless its
+//! machine says it runs in no scope, which only the platform machine does, for the cluster's own log: that log
+//! holds no tenant's or app's state
 //! (S-LOG-11), and its name is one the door refuses. No kernel code outside the two scope files builds a scope
 //! from values, which is the Rust form of the model's `scope_handle_from_the_request`.
 //!
@@ -283,6 +289,17 @@ const TXN_FNS: [(&str, &str); 1] = [(
 const SEAM_HEADER: &str = "Txn for HandlerTxn < >";
 /// How the seam sends: under the handle, by name.
 const SEAM_SEND: &str = "if let Ok ( scope ) = & self . scope { self . ctx . send ( name_under ( scope , to ) , id , body ) ; }";
+/// The runtime's send, named nowhere else: it takes any name, another tenant's actor's included.
+const CTX_SEND: &str = "ctx . send";
+/// All a move's transaction does with its `ctx`: this one actor's epoch, database and timers, and the send above.
+const SEAM_CTX: [&str; 8] = ["epoch", "get", "put", "delete", "list_page", "send", "set_timer", "cancel_timer"];
+/// All an activation does through that transaction.
+const THROUGH_TXN_CTX: [&str; 1] = ["forget_give_up"];
+/// How the transaction is made, in the fn `TXN_FNS` lists: a `ctx` and where it stands, counted from its start.
+const TXN_MADE_FROM_CTX: [(&[&str], usize); 2] = [(&[RUNNING_CALL, "(", "ctx", ")"], 2), (&["Self", "{", "ctx", ","], 2)];
+/// `running_scope`'s parameter, and what it reads on it.
+const HOST_FILE_CTX_USES: usize = 2;
+const HOST_CRATE: &str = "temper-host";
 /// An activation tells its machine the handle of its transaction, and goes no further on what the machine says
 /// about a name the door refused, whatever it does with `start`.
 const ACTIVATE_STARTS: &str = "let mut machine = M :: machine ( ) ; let mut txn = HandlerTxn :: new ( ctx ) ; \
@@ -308,6 +325,25 @@ const KEY_READ_BACK_BY: [(&str, &str); 2] = [
     (KEYS_FILE, "destroy_listed"),
     ("crates/temper-kernel/src/outside.rs", "from_written"),
 ];
+/// A create move's mints, which take what they are given: each one, the move that may call it, and that call as it
+/// stands there, right after the draw, so what it names is the id that move drew. As a key's read-back has its list.
+const DRAWN_MINTS: [(&str, &str, &str); 2] = [
+    (
+        "mint_drawn_tenant",
+        "create_tenant",
+        "let drawn = drawn_bits ( fact :: TENANT , & self . log . name ( ) , self . facts . next_position , self . epoch ) ; \
+         let tenant = TenantId :: new ( drawn ) ; let handle = mint_drawn_tenant ( tenant ) ;",
+    ),
+    (
+        "mint_drawn_app",
+        "create_app",
+        "let tenant = self . tenant_handle ( ) ? ; \
+         let drawn = drawn_bits ( fact :: APP , & self . log . name ( ) , self . facts . next_position , self . epoch ) ; \
+         let app = AppId :: new ( drawn ) ; let key = KeyId :: of_app ( & mint_drawn_app ( tenant , app ) ) ;",
+    ),
+];
+/// What the create moves sit in.
+const CREATE_MOVES_HEADER: &str = "Asked < >";
 /// What the runtime builds or reads a path in the bucket with. Only the host's two prefixes below may call one.
 const RUNTIME_PATHS: [&str; 6] = ["actor_prefix", "actor_segment", "list_prefix", "object_key", "owner_key", "parse_key"];
 const HOST_PATH: &str = "actor_prefix";
@@ -337,6 +373,7 @@ fn check(built: &Path) -> Result<Vec<String>> {
         found.extend(leaks(source));
         found.extend(forged_impls(source));
         found.extend(door_uses(source));
+        found.extend(drawn_mint_uses(source));
         found.extend(hand_written_paths(source));
         found.extend(other_names(source));
         found.extend(off_the_real_path(source));
@@ -1029,6 +1066,17 @@ fn off_the_real_path(source: &Source) -> Vec<String> {
             ));
         }
     }
+    // A module of the host can reach its transaction's `ctx` with no `Ctx` in sight.
+    if source.krate == HOST_CRATE && file != HOST_LIB {
+        let allowed = if file == HOST_FILE { HOST_FILE_CTX_USES } else { 0 };
+        let named = tokens.iter().filter(|token| *token == "ctx").count();
+        if named != allowed {
+            found.push(format!(
+                "`ctx` is named {named} times here, and only {HOST_LIB} and {RUNNING_CALL} use a handler's context: a \
+                 module of the host could use its transaction's without naming {HOST_CTX_TYPE}"
+            ));
+        }
+    }
     // A machine runs in no scope only by saying so, and the default says no.
     for function in functions(tokens).iter().filter(|function| function.name == RUNS_IN) {
         let fine = match file {
@@ -1083,21 +1131,38 @@ fn real_path(source: &Source) -> Vec<String> {
     if !of_seam.iter().any(|function| function.name == "send" && function.body == SEAM_SEND) {
         broken.push(format!("the seam's send must be `{SEAM_SEND}`, so that a bare name stays inside its own scope"));
     }
-    // A move's transaction is the only thing a handler's `ctx` makes.
+    let sends = spaced(tokens).matches(CTX_SEND).count();
+    if sends != 1 {
+        broken.push(format!(
+            "`{CTX_SEND}` is named {sends} times, and only the seam's send may name it, as `{SEAM_SEND}`: another could send \
+             to any actor by its runtime name, past the handle, another tenant's included. A send to another app has to \
+             be added to this check openly"
+        ));
+    }
+    // A move's transaction is the only thing a handler's `ctx` makes, and it does only what is listed.
     let blocks = impl_blocks(tokens);
-    let of_the_transaction = |at: usize| {
-        let in_impl = blocks.iter().any(|(header, block)| (header == TXN_HEADER || header == SEAM_HEADER) && block.contains(&at));
-        in_impl || txn.as_ref().is_some_and(|definition| definition.body.contains(&at))
+    let in_impl_of = |headers: &[&str], at: usize| {
+        blocks.iter().any(|(header, block)| headers.contains(&header.as_str()) && block.contains(&at))
     };
     for at in (0..tokens.len()).filter(|&at| tokens[at] == "ctx") {
         let is = |form: &[&str], from: usize| {
             at >= from && tokens.len() >= at - from + form.len() && form.iter().zip(&tokens[at - from..]).all(|(a, b)| a == b)
         };
-        // What a move's transaction holds, reached through that transaction.
-        let through_txn = at >= 2 && word(tokens, at - 2) == "txn" && word(tokens, at - 1) == ".";
-        if !of_the_transaction(at) && !is(&CTX_PARAMETER, 0) && !is(&CTX_TO_TXN, 4) && !through_txn {
+        // A listed method, through what holds it.
+        let calls_on = |holder: &str, methods: &[&str]| {
+            at >= 2
+                && word(tokens, at - 2) == holder
+                && word(tokens, at - 1) == "."
+                && word(tokens, at + 1) == "."
+                && methods.contains(&word(tokens, at + 2))
+                && word(tokens, at + 3) == "("
+        };
+        let of_the_seam = in_impl_of(&[TXN_HEADER, SEAM_HEADER], at) && calls_on("self", &SEAM_CTX);
+        let makes_the_txn = in_impl_of(&[TXN_HEADER], at) && TXN_MADE_FROM_CTX.iter().any(|(form, from)| is(form, *from));
+        if !of_the_seam && !makes_the_txn && !calls_on("txn", &THROUGH_TXN_CTX) && !is(&CTX_PARAMETER, 0) && !is(&CTX_TO_TXN, 4) {
             broken.push(format!(
-                "`ctx` at `{}` : a handler's context makes this move's {TXN} and does nothing else",
+                "`ctx` at `{}` : a handler's context makes this move's {TXN} and does nothing else, and that \
+                 transaction does only {SEAM_CTX:?} with it, and an activation only {THROUGH_TXN_CTX:?} through it",
                 spaced(&tokens[at.saturating_sub(3)..(at + 4).min(tokens.len())])
             ));
         }
@@ -1106,7 +1171,7 @@ fn real_path(source: &Source) -> Vec<String> {
         let is_parameter = at >= 4 && CTX_PARAMETER.iter().zip(&tokens[at - 4..]).all(|(a, b)| a == b);
         let in_import = at_top_level(&spaced(tokens), HOST_RUNTIME_IMPORT)
             && spaced(&tokens[..=at]).ends_with("use temperd_execution :: actor :: { Actor , Ctx");
-        if !is_parameter && !in_import && !of_the_transaction(at) {
+        if !is_parameter && !in_import {
             broken.push(format!(
                 "{HOST_CTX_TYPE} at `{}`: only a parameter named `ctx` holds one, so the rules above can follow it",
                 spaced(&tokens[at.saturating_sub(4)..(at + 2).min(tokens.len())])
@@ -1286,6 +1351,35 @@ fn door_uses(source: &Source) -> Vec<String> {
     found
 }
 
+/// A create move's mint is named only where it is defined, by its one import, and in its one call in that move.
+fn drawn_mint_uses(source: &Source) -> Vec<String> {
+    let tokens = &source.tokens;
+    let functions = functions(tokens);
+    let mut found = Vec::new();
+    for (mint, create, call) in DRAWN_MINTS {
+        let named: Vec<usize> = (0..tokens.len()).filter(|&at| tokens[at] == mint).collect();
+        let fine = match source.file.as_str() {
+            KERNEL_FILE => matches!(named.as_slice(), [at] if word(tokens, at.wrapping_sub(1)) == "fn"),
+            PLATFORM_FILE => {
+                let imports = named.iter().filter(|&&at| is_private_import(tokens, at)).count();
+                let moves = functions.iter().filter(|function| function.header == CREATE_MOVES_HEADER && function.name == create);
+                let calls: usize = moves.map(|function| function.body.matches(call).count()).sum();
+                named.len() == 2 && imports == 1 && calls == 1
+            }
+            _ => named.is_empty(),
+        };
+        if !fine {
+            found.push(format!(
+                "{mint} here: it makes a handle from whatever id it is given, so it is defined in {KERNEL_FILE}, imported \
+                 once by name in {PLATFORM_FILE}, and called once, in {CREATE_MOVES_HEADER}::{create}, as `{call}`. A value \
+                 from a request or a record must not pick a scope. If a path has no running actor to mint from, return \
+                 blocked and say so"
+            ));
+        }
+    }
+    found
+}
+
 fn is_private_import(tokens: &[String], at: usize) -> bool {
     let start = (0..at)
         .rev()
@@ -1430,8 +1524,8 @@ fn scope_types(source: &Source) -> Vec<String> {
     broken
 }
 
-/// A handle's scope is private, and nothing but the door and the two widenings makes one, in a `fn` or
-/// outside one. Every fn here is one of those listed, as it is listed.
+/// A handle's scope is private, and nothing but the door, the two widenings and the two mints a create move
+/// calls makes one, in a `fn` or outside one. Every fn here is one of those listed, as it is listed.
 fn handle_rules(source: &Source) -> Vec<String> {
     let tokens = &source.tokens;
     let definitions = type_definitions(tokens);
@@ -1488,7 +1582,8 @@ fn handle_rules(source: &Source) -> Vec<String> {
         let says = |name: &str| tokens[item.keyword..item.end].iter().any(|token| token == name);
         if says(HANDLE) || says(RUNNING) || says("Self") {
             broken.push(format!(
-                "{} makes a handle outside any fn, and only {DOOR} and the widenings to a handle's app and tenant may",
+                "{} makes a handle outside any fn, and only {DOOR}, the widenings to a handle's app and tenant, and the \
+                 mints a create move calls may",
                 item.name
             ));
         }

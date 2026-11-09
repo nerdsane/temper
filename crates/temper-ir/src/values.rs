@@ -25,9 +25,13 @@ use crate::errors::{InputError, LimitReached};
 use crate::ids::{id_text, name_text};
 //@ use crate::ids::{is_id_text, is_name_text, starts_a_name};
 use crate::kinds::principal::Principal;
-use crate::limits::{Bytes, DepthLeft};
+use crate::limits::{Bytes, Count, DECIMAL_DIGITS, DepthLeft};
 use crate::sorted::{SortedMap, SortedSet};
 //@ use vstd::prelude::*;
+
+/// The library's erased value: what a personal field holds once its owner is erased (S-LOG-08). A
+/// personal field's type has this payload-free variant, and the loader refuses one that does not.
+pub const ERASED_VALUE: &str = "ErasedValue";
 
 //@ verus! {
 
@@ -612,6 +616,70 @@ impl Int {
         bytes
     }
 
+    /// The number in decimal digits, a minus before them if it is below zero.
+    pub fn to_decimal(&self) -> String {
+        let base = decimal_base();
+        let mut digits = Vec::new();
+        let mut left = self.magnitude.clone();
+        while !left.is_empty() {
+            let mut remainder = 0_u8;
+            let mut quotient = Vec::new();
+            for byte in &left {
+                let held = u16::from_be_bytes([remainder, *byte]);
+                let [_, digit] = held.checked_div(base).unwrap_or_default().to_be_bytes();
+                let [_, rest] = held.checked_rem(base).unwrap_or_default().to_be_bytes();
+                quotient.push(digit);
+                remainder = rest;
+            }
+            digits.push(char::from(b'0'.wrapping_add(remainder)));
+            left = quotient.into_iter().skip_while(|byte| *byte == 0).collect();
+        }
+        if digits.is_empty() {
+            digits.push('0');
+        }
+        if self.negative {
+            digits.push('-');
+        }
+        digits.into_iter().rev().collect()
+    }
+
+    /// Reads decimal digits back, in the one form `to_decimal` writes: no plus, no leading zero, no
+    /// negative zero. The work grows with the square of the digits, so the limit comes first.
+    pub fn from_decimal(text: &str) -> Result<Self, InputError> {
+        let refused = InputError::Malformed {
+            reading: "a number in decimal digits",
+        };
+        let length = u64::try_from(text.len()).unwrap_or(u64::MAX);
+        DECIMAL_DIGITS.within(Count(length))?;
+        let (negative, digits) = match text.strip_prefix('-') {
+            Some(digits) => (true, digits),
+            None => (false, text),
+        };
+        let bytes = digits.as_bytes();
+        let is_zero = bytes == b"0";
+        if bytes.is_empty() || (bytes.first() == Some(&b'0') && !is_zero) || (negative && is_zero) {
+            return Err(refused);
+        }
+        let base = decimal_base();
+        let mut magnitude: Vec<u8> = Vec::new();
+        for byte in bytes {
+            if !byte.is_ascii_digit() {
+                return Err(refused);
+            }
+            let mut carry = u16::from(byte.wrapping_sub(b'0'));
+            for held in magnitude.iter_mut().rev() {
+                let [high, low] = u16::from(*held).wrapping_mul(base).wrapping_add(carry).to_be_bytes();
+                *held = low;
+                carry = u16::from(high);
+            }
+            let [_, low] = carry.to_be_bytes();
+            if low != 0 {
+                magnitude.insert(0, low);
+            }
+        }
+        Ok(Self { negative, magnitude })
+    }
+
     /// Reads the store encoding back. Bytes that are not the one form of the number they spell are
     /// refused: an unknown sign, a negative zero or a leading zero byte.
     pub fn from_store_bytes(bytes: &[u8]) -> Result<Self, InputError> {
@@ -634,6 +702,11 @@ impl Int {
             magnitude: magnitude.to_vec(),
         })
     }
+}
+
+/// Ten, for decimal digits, said in what a digit is, since it is no limit.
+fn decimal_base() -> u16 {
+    u16::from(b'9'.wrapping_sub(b'0').wrapping_add(1))
 }
 
 /// By the numbers' order, so that a set or a map of integers keeps it.
@@ -705,8 +778,22 @@ impl Type {
     /// optional type, exactly a payload-free `None` and a `Some` with a payload (S-IR-06). Any other
     /// key has to be given.
     pub fn left_out_value(&self) -> Option<Value> {
-        let Type::Sum(variants) = self else {
-            return None;
+        let variants = match self {
+            Type::Sum(variants) => variants,
+            Type::Bool
+            | Type::Int
+            | Type::Text
+            | Type::Time
+            | Type::Milliseconds
+            | Type::Blob
+            | Type::Record(_)
+            | Type::List(_)
+            | Type::Set(_)
+            | Type::Map(..)
+            | Type::Id(_)
+            | Type::ForeignId(_)
+            | Type::User
+            | Type::Principal => return None,
         };
         let mut in_order = variants.iter();
         let (none, some) = (in_order.next()?, in_order.next()?);
@@ -719,6 +806,12 @@ impl Type {
             variant: none.0.clone(),
             payload: None,
         })
+    }
+
+    /// Can a value of this type be the library's erased value, as a personal field's must (S-LOG-08)?
+    pub fn includes_erased_value(&self) -> bool {
+        matches!(self, Type::Sum(variants)
+            if variants.iter().any(|(name, payload)| name.as_str() == ERASED_VALUE && payload.is_none()))
     }
 
     /// Does a value of this type hold what no caller may give: stored bytes' hash and size, or a

@@ -7,8 +7,9 @@
 
 use alloc::vec::Vec;
 
-use crate::kinds::Sentence;
 use crate::kinds::expr::Expr;
+use crate::kinds::policy::{Decision, What, Who};
+use crate::kinds::{ProofMethod, Sentence};
 use crate::values::Name;
 //@ use vstd::prelude::*;
 
@@ -40,6 +41,48 @@ pub enum RuleForm {
     /// A pure value over one actor's records before and after one move, `record` naming a type of its
     /// entity group.
     Step { record: Name, holds: Expr },
+    /// What the policy itself must decide for this caller on these moves or reads, whatever else its
+    /// statements say (S-VERIFY-10). It reads no record, so no move can change whether it holds.
+    Policy { who: Who, what: What, decides: Decision },
+}
+
+/// The closed set of ways a rule may count records. A rule that counts any other way is refused, with
+/// the suggestion to keep a count by message or read it from an index (S-VERIFY-03). The obligation
+/// builder says which form an expression has.
+///
+/// Each is a function of one type's table that a move changes only through the records it writes. So
+/// each is proved as any rule is, by induction on one move, and at run time a rule that reads one actor's
+/// tables is checked on the next records every move computes (S-VERIFY-06). A rule that counts across
+/// actors has no run-time check, and its verdict says it needs coordination (S-VERIFY-03).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AggregateForm {
+    /// How many records of one type: `table.keys().size()`. A move changes it by what it creates.
+    CountOfRecords,
+    /// How many records of one type meet a condition: `table.keys().filter(...).size()`. A move changes
+    /// it by the records it writes that come to meet the condition or stop meeting it.
+    CountWhere,
+    /// One field added up over the records of one type, from a literal:
+    /// `table.keys().fold(0, (sum, id) => sum + table.get(id).field)`. A move changes it by what it
+    /// writes to that field.
+    SumOfField,
+}
+
+/// Every aggregate form.
+pub const AGGREGATE_FORMS: [AggregateForm; 3] = [
+    AggregateForm::CountOfRecords,
+    AggregateForm::CountWhere,
+    AggregateForm::SumOfField,
+];
+
+impl AggregateForm {
+    /// How this form is proven, and at run time covered. All of them go as a rule goes.
+    pub const fn proof_method(self) -> ProofMethod {
+        match self {
+            AggregateForm::CountOfRecords | AggregateForm::CountWhere | AggregateForm::SumOfField => {
+                ProofMethod::ExploreThenCheckedProof
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

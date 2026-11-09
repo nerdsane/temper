@@ -999,6 +999,7 @@ dependencies = [
 name = "temper-scenarios"
 version = "0.1.0"
 dependencies = [
+ "temper-check",
  "temper-egress",
  "temper-ir",
  "temper-kernel",
@@ -1018,6 +1019,7 @@ dependencies = [
  "temper-io",
  "temper-ir",
  "temper-kernel",
+ "temper-step",
  "temperd-dst",
  "temperd-execution",
  "temperd-messaging",
