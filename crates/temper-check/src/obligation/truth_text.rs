@@ -689,19 +689,17 @@ pub fn number_text(number: i128) -> String /*@ named text @*/
     let mut text = String::new();
     if number < 0 {
         // Its magnitude, which is one past what `i128` holds for the least of them.
-        let below = match number.checked_add(1) {
-            Some(held) => held,
-            None => 0,
+        let Some(below) = number.checked_add(1) else {
+            return text;
         };
-        let magnitude = match 0i128.checked_sub(below) {
-            Some(held) => match u128::try_from(held) {
-                Ok(held) => match held.checked_add(1) {
-                    Some(whole) => whole,
-                    None => 0,
-                },
-                Err(_) => 0,
-            },
-            None => 0,
+        let Some(held) = 0i128.checked_sub(below) else {
+            return text;
+        };
+        let Ok(held) = u128::try_from(held) else {
+            return text;
+        };
+        let Some(magnitude) = held.checked_add(1) else {
+            return text;
         };
         /*@ proof { assert(magnitude as int == -(number as int)); } @*/
         text.push_str("(- ");
@@ -715,9 +713,8 @@ pub fn number_text(number: i128) -> String /*@ named text @*/
         }
         @*/
     } else {
-        let magnitude = match u128::try_from(number) {
-            Ok(held) => held,
-            Err(_) => 0,
+        let Ok(magnitude) = u128::try_from(number) else {
+            return text;
         };
         /*@ proof { assert(magnitude as int == number as int); } @*/
         push_decimal(magnitude, &mut text);
@@ -840,12 +837,14 @@ pub fn arithmetic_text(word: &str, one: &str, two: &str) -> String /*@ named tex
     ensures
         text@ == arithmetic_of(word@, one@, two@),
 @*/ {
-    if let (Some(a), Some(b)) = (literal_number(one), literal_number(two)) {
-        if let Some(answer) = worked_out_of(word, a, b) {
-            return number_text(answer);
-        }
+    let answer = match (literal_number(one), literal_number(two)) {
+        (Some(a), Some(b)) => worked_out_of(word, a, b),
+        _ => None,
+    };
+    match answer {
+        Some(answer) => number_text(answer),
+        None => two_call_text(word, one, two),
     }
-    two_call_text(word, one, two)
 }
 
 /// A comparison of two numbers, as text.

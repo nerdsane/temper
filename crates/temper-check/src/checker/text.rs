@@ -370,29 +370,29 @@ pub open spec fn after_these(these: Seq<Read>, rest: Option<(Seq<Read>, int)>) -
 @*/
 
 /// The piece of a text between these bytes.
-fn piece<'t>(text: &'t str, bytes: &[u8], from: usize, to: usize) -> Result<&'t str, Why> /*@ named found @*/
+fn piece(text: &str, from: usize, to: usize) -> Result<&str, Why> /*@ named found @*/
 /*@
     requires
-        bytes@ == text.spec_bytes(),
-        from <= to <= bytes@.len(),
+        from <= to <= text.spec_bytes().len(),
     ensures
         match found {
-            Ok(held) => holds_bytes(held, bytes@, from as int, to as int),
-            Err(_) => !is_char_boundary(bytes@, from as int) || !is_char_boundary(bytes@, to as int),
+            Ok(held) => holds_bytes(held, text.spec_bytes(), from as int, to as int),
+            Err(_) => !is_char_boundary(text.spec_bytes(), from as int) || !is_char_boundary(text.spec_bytes(), to as int),
         },
 @*/ {
+    /*@ let ghost bytes = text.spec_bytes(); @*/
     /*@ proof { encode_utf8_valid_utf8(text@); } @*/
     if !text.is_char_boundary(from) {
         return Err(Why::Malformed);
     }
     let (_, rest) = text.split_at(from);
     let length = to.saturating_sub(from);
-    /*@ proof { an_edge_stays_an_edge(bytes@, from as int, to as int); } @*/
+    /*@ proof { an_edge_stays_an_edge(bytes, from as int, to as int); } @*/
     if !rest.is_char_boundary(length) {
         return Err(Why::Malformed);
     }
     let (held, _) = rest.split_at(length);
-    /*@ proof { assert(held.spec_bytes() =~= bytes@.subrange(from as int, to as int)); } @*/
+    /*@ proof { assert(held.spec_bytes() =~= bytes.subrange(from as int, to as int)); } @*/
     Ok(held)
 }
 
@@ -859,7 +859,7 @@ fn read_one<'t>(text: &'t str, bytes: &[u8], at: usize, depth: DepthLeft) -> Res
             return Err(Why::Malformed);
         };
         /*@ proof { edge_past_one_byte(bytes@, end as int); is_char_boundary_iff_not_is_continuation_byte(bytes@, end as int); } @*/
-        let quoted = piece(text, bytes, from, end)?;
+        let quoted = piece(text, from, end)?;
         return Ok((Sexp::Quoted(quoted), end.saturating_add(1)));
     }
     if matches!(first, Some(b')')) {
@@ -867,7 +867,7 @@ fn read_one<'t>(text: &'t str, bytes: &[u8], at: usize, depth: DepthLeft) -> Res
     }
     let end = end_of_word(bytes, at);
     /*@ proof { edge_at_the_end_of_a_word(bytes@, at as int); word_end_goes_on(bytes@, at + 1); settled_means_no_blank(bytes@, at as int); } @*/
-    let word = piece(text, bytes, at, end)?;
+    let word = piece(text, at, end)?;
     Ok((Sexp::Word(word), end))
 }
 
