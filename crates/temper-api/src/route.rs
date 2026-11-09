@@ -2,6 +2,7 @@
 //! (S-READ-03). No text from a path goes further than the checks here let it: an app's id is read as one, and a
 //! record's id stays one segment of an actor's name, so a slash or a dot segment reaches no other scope.
 
+use temper_ir::limits::HISTORY_PAGE_MOVES;
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Name, Value};
 use temper_kernel::platform::{app_in, tenant_in};
@@ -14,6 +15,10 @@ const ISSUERS: &str = "issuers";
 const APPS: &str = "apps";
 const BUNDLES: &str = "bundles";
 const RECORDS: &str = "tdata";
+/// What follows a record's segment on its history's route, and what its query may say.
+const HISTORY: &str = "history";
+const AFTER: &str = "after";
+const MOST: &str = "most";
 /// What a bound action's name starts with, on a path whose namespace is the app's.
 const NAMESPACE: &str = "App.";
 
@@ -36,7 +41,7 @@ pub enum Route {
         actor: ActorId,
         action: Name,
     },
-    /// One record, read through its actor.
+    /// One record, read through its actor, or one page of its history.
     Read {
         app: AppId,
         set: Name,
@@ -44,7 +49,16 @@ pub enum Route {
         record: String,
         /// What its actor is called under its app.
         actor: ActorId,
+        page: Option<PageAsked>,
     },
+}
+
+/// What a read of a record's history asks for (S-READ-05).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageAsked {
+    /// Where the last page left off, or none for the first page.
+    pub after: Option<u64>,
+    pub most: u64,
 }
 
 impl Route {
@@ -113,7 +127,7 @@ fn move_route(id_of_app: &str, record_segment: &str, action_segment: &str) -> Op
 }
 
 /// A read's route, whose actor is named as a move's is.
-fn read_route(id_of_app: &str, record_segment: &str) -> Option<Route> {
+fn read_route(id_of_app: &str, record_segment: &str, page: Option<PageAsked>) -> Option<Route> {
     let (set, id) = record_of(&decoded(record_segment)?)?;
     let actor = ActorId::new(&format!("{}-{id}", set.as_str())).ok()?;
     Some(Route::Read {
@@ -121,7 +135,25 @@ fn read_route(id_of_app: &str, record_segment: &str) -> Option<Route> {
         set,
         record: id,
         actor,
+        page,
     })
+}
+
+/// A history's route: its record's read, for the page its query asks. The query says where it starts and how many
+/// moves it takes, each at most once and at least one move, or else this is no route.
+fn history_route(id_of_app: &str, record_segment: &str, last_segment: &str) -> Option<Route> {
+    let (word, query) = last_segment.split_once('?').unwrap_or((last_segment, ""));
+    (word == HISTORY).then_some(())?;
+    let (mut after, mut most) = (None, None);
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        match pair.split_once('=')? {
+            (AFTER, value) if after.is_none() => after = Some(value.parse().ok()?),
+            (MOST, value) if most.is_none() => most = Some(value.parse().ok().filter(|most| *most > 0)?),
+            _ => return None,
+        }
+    }
+    let most = most.unwrap_or(HISTORY_PAGE_MOVES.value().0);
+    read_route(id_of_app, record_segment, Some(PageAsked { after, most }))
 }
 
 /// The route of this method and path, if it is one.
@@ -129,7 +161,8 @@ pub fn route_of(method: &str, path: &str) -> Option<Route> {
     let segments: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
     if method == GET {
         return match segments.as_slice() {
-            [APPS, app, RECORDS, record] => read_route(app, record),
+            [APPS, app, RECORDS, record] => read_route(app, record, None),
+            [APPS, app, RECORDS, record, last] => history_route(app, record, last),
             _ => None,
         };
     }

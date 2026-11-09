@@ -5,9 +5,10 @@
 //!
 //! The routes are `POST /tenants` and `POST /tenants/<id>/issuers`, under the platform's credential alone, and
 //! `POST /apps`, `POST /apps/<id>/bundles` and `POST /apps/<id>/tdata/<Set>('<id>')/App.<Action>`, never under it.
-//! `GET /apps/<id>/tdata/<Set>('<id>')` reads one record. Anything else is a typed refusal. A move's answer is its
-//! receipt or its typed outcome and holds no record data, and a read's holds only what the read door minted for its
-//! caller, which this crate can't make: it has only the bytes that came back (S-READ-01).
+//! `GET /apps/<id>/tdata/<Set>('<id>')` reads one record, and `GET /apps/<id>/tdata/<Set>('<id>')/history`, with
+//! `after` and `most` in its query, one page of its history (S-READ-05). Anything else is a typed refusal. A move's
+//! answer is its receipt or its typed outcome and holds no record data, and a read's holds only what the read door
+//! minted for its caller, which this crate can't make: it has only the bytes that came back (S-READ-01).
 //!
 //! Who a caller is comes from the door alone, `temper_kernel::caller`, and each scope's name comes from the platform
 //! log that holds it, as the handle of its create move wrote it, so no text from a request picks a scope: an id a
@@ -37,6 +38,7 @@ use temper_kernel::caller::{
 use temper_kernel::claims::{ClaimedMove, TaskStep};
 use temper_kernel::commit::{MoveReply, MoveRequest, PlatformPosition};
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest};
+use temper_kernel::history::{HistoryCursor, HistoryOutcome, HistoryPage, HistoryRequest, history_outcome};
 use temper_kernel::outcome::{
     CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, read_outcome, write_outcome,
 };
@@ -45,9 +47,9 @@ use temper_kernel::platform::{
 };
 use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes};
 
-use crate::json::{as_value, parse, quoted, written};
+use crate::json::{as_value, object, parse, quoted, written};
 use crate::refusal::{Status, answer, of_caller, of_move, of_platform, refused, refused_for, unavailable};
-use crate::route::{Route, route_of};
+use crate::route::{PageAsked, Route, route_of};
 
 /// The header a write's key comes in (S-COMMIT-03).
 const IDEMPOTENCY_HEADER: &str = "idempotency-key";
@@ -150,6 +152,7 @@ enum Job {
         actor: ActorId,
         set: Name,
         record: String,
+        page: Option<PageAsked>,
     },
 }
 
@@ -239,6 +242,10 @@ enum At {
         actor: String,
         bundle: String,
     },
+    ReadingHistory {
+        actor: String,
+        bundle: String,
+    },
 }
 
 /// A move on its actor, as the node-local task that claims what it has to first and then commits it (S-COMMIT-04).
@@ -259,6 +266,7 @@ struct Reading {
     actor: ActorId,
     set: Name,
     record: String,
+    page: Option<PageAsked>,
 }
 
 /// A move on its way to its actor.
@@ -431,6 +439,48 @@ fn control_key(key: &str, what: &str, attempt: u64) -> String {
     sha256(&framed).hex()
 }
 
+/// A page of history as its answer says it, or `None` if a value goes deeper than a value may. Each value is written
+/// from the top of that limit, so a move holds what a read of its record could.
+fn page_answer(page: &HistoryPage, bundle: &str) -> Option<ApiAnswer> {
+    let form = |value: Value| {
+        written(
+            &to_json(&value, DepthLeft::of(RECURSION)).ok()?,
+            DepthLeft::of(RECURSION),
+        )
+    };
+    let or_null = |position: Option<u64>| position.map_or_else(|| "null".to_owned(), |position| position.to_string());
+    let mut moves = Vec::new();
+    for one in &page.moves {
+        let parts = object(&[
+            ("position", one.position.to_string()),
+            ("action", quoted(one.action.as_str())),
+            ("time", form(Value::Time(one.time.clone()))?),
+            ("fields", form(Value::Record(one.fields.clone()))?),
+        ]);
+        moves.push(String::from_utf8(parts).ok()?);
+    }
+    let reach = match &page.reach {
+        Some(reach) => String::from_utf8(object(&[
+            ("since", form(Value::Time(reach.since.clone()))?),
+            ("oldest", or_null(reach.oldest)),
+        ]))
+        .ok()?,
+        None => "null".to_owned(),
+    };
+    Some(answer(
+        Status::Done,
+        &[
+            ("actor", quoted(&page.reflects.actor)),
+            ("position", page.reflects.position?.to_string()),
+            ("bundle", quoted(bundle)),
+            ("moves", format!("[{}]", moves.join(","))),
+            ("next", or_null(page.next.map(|next| next.after))),
+            ("reach", reach),
+            ("end_of_window", page.end_of_window.is_some().to_string()),
+        ],
+    ))
+}
+
 /// The API of one cluster. It holds nothing about a request between its turns.
 pub struct Api {
     door: CallerDoor,
@@ -528,6 +578,7 @@ impl Api {
                 set,
                 record,
                 actor,
+                page,
             } => {
                 body.is_empty().then_some(())?;
                 Job::Read {
@@ -535,6 +586,7 @@ impl Api {
                     actor,
                     set,
                     record,
+                    page,
                 }
             }
         })
@@ -661,6 +713,7 @@ impl Api {
                 actor,
                 set,
                 record,
+                page,
             } => {
                 let Some(log) = caller.tenant_log().map(str::to_owned) else {
                     return not_allowed();
@@ -670,6 +723,7 @@ impl Api {
                     actor,
                     set,
                     record,
+                    page,
                 };
                 let at = At::AppToRead {
                     reading: Box::new(reading),
@@ -728,6 +782,7 @@ impl Api {
                 Self::heard_pointer_of_read(control_reply(reply), *reading, &actors)
             }
             At::Reading { actor, bundle } => Self::heard_read(reply, &actor, &bundle),
+            At::ReadingHistory { actor, bundle } => Self::heard_history(reply, &actor, &bundle),
         }
     }
 
@@ -1074,17 +1129,57 @@ impl Api {
         }
         let actor = format!("{actors}{}", reading.actor.as_str());
         let Reading {
-            principal, set, record, ..
-        } = reading;
-        let asked = ReadRequest {
-            record: set,
-            id: OpaqueId::new(record),
             principal,
+            set,
+            record,
+            page,
+            ..
+        } = reading;
+        let id = OpaqueId::new(record);
+        let (body, at) = match page {
+            None => {
+                let asked = ReadRequest {
+                    record: set,
+                    id,
+                    principal,
+                };
+                let at = At::Reading {
+                    actor: actor.clone(),
+                    bundle,
+                };
+                (asked.to_bytes(), at)
+            }
+            Some(PageAsked { after, most }) => {
+                let asked = HistoryRequest {
+                    record: set,
+                    id,
+                    principal,
+                    after: after.map(|after| HistoryCursor { after }),
+                    most,
+                };
+                let at = At::ReadingHistory {
+                    actor: actor.clone(),
+                    bundle,
+                };
+                (asked.to_bytes(), at)
+            }
         };
-        match asked.to_bytes() {
-            Ok(body) => asking(actor.clone(), body, At::Reading { actor, bundle }),
+        match body {
+            Ok(body) => asking(actor, body, at),
             Err(_) => done(unavailable()),
         }
+    }
+
+    /// The page the door let this caller have, or the outcome that says why not. A page that can't be served is
+    /// unavailable and may be asked again, and a page at the window's edge is a page, which says so.
+    fn heard_history(reply: Option<&[u8]>, actor: &str, bundle: &str) -> Turn {
+        let ended = reply.map_or(CallEnded::MayHaveRun, CallEnded::Replied);
+        done(match history_outcome(actor, ended) {
+            HistoryOutcome::Page(page) => page_answer(&page, bundle).unwrap_or_else(unavailable),
+            HistoryOutcome::Absent { .. } => refused(Status::NotFound, "no_such_record"),
+            HistoryOutcome::Refused { .. } => refused(Status::NotAllowed, "not_allowed"),
+            HistoryOutcome::Unavailable { .. } => unavailable(),
+        })
     }
 
     /// What the door let this caller have, at the position it names, or the outcome that says why not.

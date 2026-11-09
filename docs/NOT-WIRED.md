@@ -67,7 +67,6 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | `decide_load`, `verdicts_among`, `VerdictRecord::read`, `IoFailure::is_not_found` | A node loads only an admitted bundle (C-15, held) | the deploy move, `temper-serve/src/verdicts.rs` | deploy-one-node, admission-binary | yes |
 | `destination_naming_own_api` | A deploy refuses a destination naming this API (S-DOOR-07) | the deploy move | deploy-one-node | yes |
 | `CommitRecord::caused_by`, `CommitCause::of_move` | A log row's cause. Only scenarios read it: a page of history holds no cause | none yet | none names it | no |
-| `HistoryRequest::to_bytes`, `history_outcome`, `HISTORY_PAGE_MOVES` | Asks an actor for a page of a record's history, which `MoveMachine::handle` serves through the read door (S-READ-05), and what its caller hears. Only scenarios ask | a history route in `temper-api`, once first-path lands that crate | first-path, then history-reads | no |
 | `offered_moves` | Which moves a record offers | the list and read answers | lists-and-offered-moves | no |
 | `Limit::resource`, `Limit::reason` | A limit's own words. Only checks read them | a typed refusal that names its limit | typed-refusals | no |
 
