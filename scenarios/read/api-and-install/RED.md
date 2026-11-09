@@ -14,3 +14,6 @@ scenario=a_read_takes_what_the_subset_lets_it seed=1 commit=2815d973ef73b23f3da9
 
 scenario=authorize_answers_each_move_and_writes_nothing seed=1 commit=2815d973ef73b23f3da972d3c59d239ba0d67b0d assertion=a parcel to ask about should have gone through, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"kind\", reason: WrongType }","refused_by":{"kind":"input","action":"make","key":"kind","problem":"wrong_type"},"would_pass":{"kind":"input_its_schema_takes"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the input of make at kind: its value is not of the key's type; input its schema takes would pass. No decision would change this."}
 
+A first version's evolution check (S-VERIFY-01, S-EVOLVE-02), at a commit whose gate names that step as not run for every bundle, with no line saying what it compared.
+
+scenario=a_first_version_is_compared_with_nothing_stored seed=1 commit=9002c77b991f569f081bcb00f91e3a2cf0a2f985 assertion=a first version, with nothing stored, should have its evolution check run, and the gate says it did not run: ["the evolution check against stored records", "the vacuity and seed checks"]
