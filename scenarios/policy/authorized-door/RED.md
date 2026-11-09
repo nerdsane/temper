@@ -18,6 +18,12 @@ scenario=no_statement_permits_no_move seed=1 commit=42c05925d2e640180a56e10c44d6
 scenario=an_app_with_no_statements_moves_nothing seed=1 commit=42c05925d2e640180a56e10c44d65ecfdb45e6ca assertion=transition 72: note-script on node 1 at position 0: Person moving NoteOpen wrote a record, and no statement permits it
 scenario=a_fire_no_statement_permits_changes_nothing seed=1 commit=42c05925d2e640180a56e10c44d65ecfdb45e6ca assertion=transition 107: note-fired on node 1 at position 2: Person moving NoteRemind wrote a record, and no statement permits it
 
+Those lines stopped counting too. `Watching` printed its function in its `Debug`, which `checks/47-determinism` refuses, so it now writes `Debug` by hand and leaves the function out, and `must_refuse` now takes only `RefusedFor::PolicyRefused`, since that is on main. `scenarios/kernel/commit-core/books.rs` and other scenarios changed with them, for the same door. Here is what `MachineFrom<T>` does at the commit below, one before the door with main merged in, where its machine still has no door, each failing on the same assertion as before.
+
+scenario=no_statement_permits_no_move seed=1 commit=f037076aa39bcdb280fa3957ea5a3737eeaade3a assertion=transition 132: note-script on node 1 at position 2: Person moving NotePin wrote a record, and no statement permits it
+scenario=an_app_with_no_statements_moves_nothing seed=1 commit=f037076aa39bcdb280fa3957ea5a3737eeaade3a assertion=transition 74: note-script on node 1 at position 0: Person moving NoteOpen wrote a record, and no statement permits it
+scenario=a_fire_no_statement_permits_changes_nothing seed=1 commit=f037076aa39bcdb280fa3957ea5a3737eeaade3a assertion=transition 110: note-fired on node 1 at position 2: Person moving NoteRemind wrote a record, and no statement permits it
+
 These lines hold only while nothing shared changes between them and the first green commit: under `scenarios/` and `crates/temper-scenarios/`, a new file, a `RED.md`, another scenario's own file or a line added to a `main.rs`, a `mod.rs` or a `Cargo.toml` is fine, and anything else, such as `workload.rs` or `orders.rs`, needs a new red.
 
 These say less than each scenario holds. Each stopped at the first move it must refuse, so no later line of a script has run, and no seed reached its faults or its workload. A builder may find a script wrong and can say so.
@@ -25,7 +31,7 @@ These say less than each scenario holds. Each stopped at the first move it must 
 ## What the scenarios need of the machine
 
 - `Sim::<MachineFrom<T>>` reaches the real door with a `T` that gives only `table()` and `serving()`, as every scenario's `MoveTable` does. A core crate can't name Cedar, so what hands a machine its door has to sit outside `temper-kernel`.
-- `must_refuse` takes any `MoveReply::Refused`. `RefusedFor::PolicyRefused` was not on main at the red commit, so a script can't name it. No action here has a guard and each script asks from a status its action takes, so policy is all that should refuse, and a builder must not satisfy a line of a script by another refusal.
+- `must_refuse` takes only `RefusedFor::PolicyRefused`, so no other refusal can satisfy a line of a script. No action here has a guard and each script asks from a status its action takes, so policy is all that should refuse.
 - A fire policy refuses leaves one row holding `fired` and `refused` and writing nothing, which is what the policy engine's branch does for a kernel move.
 
 ## What these do not cover yet

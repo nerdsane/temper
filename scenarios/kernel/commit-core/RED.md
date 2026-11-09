@@ -140,3 +140,23 @@ scenario=a_repeat_must_ask_what_its_first_asked seed=0 commit=245c02bea957d940a0
 The store's failure says the runtime's sentence.
 
 scenario=a_failure_says_its_own_sentence seed=0 commit=245c02bea957d940a0e57e483a6eba54fb28b4db assertion=transition 52: Store says "the runtime could not answer", which names no store
+
+## Under the door
+
+These four add actions to the books' app, and now give those actions `books::everyone_moves`' permits, so they run under a real default deny and each asserts what it did. Editing a scenario needs a new red, so the commit named below took out what each tests, on a tree with no door and main merged in. Each failed on its own assertion. The commit after these lines puts the code back byte for byte.
+
+A time off the calendar is put down to the effect that read it.
+
+scenario=a_time_off_the_calendar_is_no_effects_fault seed=0 commit=f31ef6bdf38cab301895718f9d97637412760852 assertion=transition 105: a move off the calendar was refused for EffectCannotApply { effect: Name("year") }, which is no effect's doing
+
+What the kernel gives an input is the platform's, not the verified caller's.
+
+scenario=an_action_takes_only_its_closed_input seed=0 commit=f31ef6bdf38cab301895718f9d97637412760852 assertion=transition 138: Sign on signed should have committed, and answered Ok(Refused { reason: BadInput { why: "InputRefusal { key: \"for_whom\", reason: NoServerValue }" } })
+
+A blob's size is lost when a row is read.
+
+scenario=a_row_reads_back_as_it_was_written seed=0 commit=f31ef6bdf38cab301895718f9d97637412760852 assertion=transition 88: kinds on node 1, Everything at position 1: its effect wrote Blob(Blob { hash: [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7], size: Bytes(4242) }) on file, and its row holds Some(Blob(Blob { hash: [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7], size: Bytes(0) }))
+
+A fold spends a fire's arming after what its own move armed, so a timer that arms itself fires once.
+
+scenario=a_fire_that_arms_itself_keeps_firing seed=0 commit=f31ef6bdf38cab301895718f9d97637412760852 assertion=transition 349: a timer whose fire arms it, armed 60000 ms ago and due every 2000 ms, has fired 1 times
