@@ -11,13 +11,13 @@ scenario=a_value_given_up_is_released_after_its_move seed=1 commit=615d9063e38a7
 scenario=a_move_whose_position_moved_runs_again seed=1 commit=615d9063e38a742d1afd3151ab9c62e9f52676a6 assertion=transition 94: a rename gives a value of a unique key, and must name its claims before anything else: it answered Some(Ok(Applied { position: 1 }))
 scenario=each_value_stays_with_one_record_under_faults seed=1 commit=615d9063e38a742d1afd3151ab9c62e9f52676a6 assertion=transition 168: acct1 at 0: Register gave acct1 a new email and carries no claim on it
 
-The builder found two of these could not pass on any correct machine, so both were fixed at the last commit before the machine and took a new red there, below, through `ws-run`. Each failed on its own assertion on every seed tried, three and five. The other six did not change, nor did `accounts.rs`.
+The builder found two of these could not pass on any correct machine, so both were fixed at the last commit before the machine and took a new red there, below, through `ws-run`. Each failed on its own assertion on four seeds of four. The other six did not change, nor did `accounts.rs`.
 
 - `only_an_initial_action_makes_a_record` asked the registry's log to be empty after its own first create had claimed a value. It now asks that the moves that could not commit added nothing to that log.
-- `each_value_stays_with_one_record_under_faults` runs without a full disk, as the timers' and the messages' scenarios do and for their reason: a due timer on a full disk spends no retry and runs again with no time passing, so a drive through it never ends, and a claim's wake-up is a due timer. It also read each actor once from node 1, which may be stopped, and then judged an actor no node had loaded as an empty log. It now asks from another node each round, up to eight rounds, until every actor and the registry have answered in one round. It judges the logs only then, so a seed where no round does judges none, before or after its race.
+- `each_value_stays_with_one_record_under_faults` runs without a full disk, as the timers' and the messages' scenarios do and for their reason: a due timer on a full disk spends no retry and runs again with no time passing, so a drive through it never ends, and a claim's wake-up is a due timer. It also read each actor once from node 1, which may be stopped, and then judged an actor no node had loaded as an empty log. It now asks from one node a round, up to eight rounds, with what stopped replaced between rounds, until every actor and the registry have answered in one round, and judges the logs only then.
 
-scenario=only_an_initial_action_makes_a_record seed=1 commit=c0e833683aa3cd10d8b99de315d87440ca28ec52 assertion=transition 52: a create with no id drew none
-scenario=each_value_stays_with_one_record_under_faults seed=1 commit=c0e833683aa3cd10d8b99de315d87440ca28ec52 assertion=transition 168: acct1 at 0: Register gave acct1 a new email and carries no claim on it
+scenario=only_an_initial_action_makes_a_record seed=1 commit=0130875c29b6c95703ee34db8b46e0dc8abd9978 assertion=transition 52: a create with no id drew none
+scenario=each_value_stays_with_one_record_under_faults seed=1 commit=0130875c29b6c95703ee34db8b46e0dc8abd9978 assertion=transition 168: acct1 at 0: Register gave acct1 a new email and carries no claim on it
 
 ## What the builder fills in
 
@@ -36,3 +36,4 @@ Each waits on something not on the machine's path, and goes in `docs/NOT-WIRED.m
 - A value stays held for good if its release message ends unknown unapplied, which takes a message's whole bound.
 - Each attempt of a re-run move is authorized afresh, since no policy reaches the machine.
 - The typed conflict for an id stays `RecordExists` and `ChildExists`, as the scenarios of other units already match them. `RecordExists` names no record, since the caller gave the id, and `ChildExists` names the type.
+- The logs after the faults, on a seed where no round of eight has every actor answer. On the machine that is 18 of seeds 0 to 999: 41, 95, 187, 240, 274, 336, 594, 631, 639, 668, 717, 735, 824, 832, 870, 927, 928 and 996. There an actor with a log, the registry or an account, goes on answering `NeverRan(BudgetUsed)` or `NeverRan(Refused(ShuttingDown))` with every fault over, and why is not known yet. Those seeds judge the logs only at the look that did read them, if any.
