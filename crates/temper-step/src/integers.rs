@@ -745,11 +745,11 @@ fn divide_magnitudes(dividend: &[u8], divisor: &[u8]) -> (Vec<u8>, Vec<u8>) /*@ 
                 assert(two_to((bits + 1) as nat) == 2 * two_to(bits as nat));
             }
             @*/
-            let mut reduced = false;
+            /*@ let ghost mut reduced = false; @*/
             if !matches!(compare_magnitudes(remainder.as_slice(), divisor), Ordering::Less) {
                 remainder = subtract_magnitudes(remainder.as_slice(), divisor);
                 digit = digit.wrapping_add(1);
-                reduced = true;
+                /*@ proof { reduced = true; } @*/
             }
             /*@
             proof {
