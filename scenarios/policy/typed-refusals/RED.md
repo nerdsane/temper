@@ -24,3 +24,7 @@ scenario=a_state_and_a_guard_say_what_would_pass seed=0 commit=81ca37a923498892d
 Main's code as it stood, finding 60: an ask about a move answers what stopped the step, so it says what state a ticket is in to someone no statement lets move it. `docs/DST-STRENGTH.md`, "The door round". Through `ws-run`, on seed 1.
 
 scenario=an_ask_hears_what_its_move_would seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 92: carol may do nothing on a ticket, and an ask about Release when open heard WrongStatus
+
+The same at the commit below, with main merged in, through `ws-run`, on seed 1.
+
+scenario=an_ask_hears_what_its_move_would seed=1 commit=f771d37c5a705c84d040b287e8e217bbd2b61ad8 assertion=transition 92: carol may do nothing on a ticket, and an ask about Release when open heard WrongStatus

@@ -53,3 +53,7 @@ scenario=each_answer_takes_its_own_path seed=0 commit=f38459681d8a00000751fb2192
 `docs/DST-STRENGTH.md`, "The door round": at the commit below an effect's answer asks no door, so what no statement permits writes. The commit after this line puts the code back. Through `ws-run`, on seed 1.
 
 scenario=an_answer_no_statement_permits_writes_nothing seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=transition 137: paying-script on node 1 at position 2: paid wrote a record, and no statement permits it
+
+The same at the commit below, with main merged in, through `ws-run`, on seed 1.
+
+scenario=an_answer_no_statement_permits_writes_nothing seed=1 commit=f771d37c5a705c84d040b287e8e217bbd2b61ad8 assertion=transition 137: paying-script on node 1 at position 2: paid wrote a record, and no statement permits it

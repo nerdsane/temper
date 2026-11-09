@@ -209,3 +209,7 @@ scenario=a_bad_row_fails_its_own_start seed=0 commit=d12ffc164c6d475281dfc4dd76a
 Again beside main as it stood before this landed, since the Rust these scenarios share moved under the reds above: at a commit that takes the behaviour out. The commit after next puts it back.
 
 scenario=a_bad_row_fails_its_own_start seed=0 commit=2de9acf12874aa3942c7bab2c97298db3fc38865 assertion=transition 7122: t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row's row went bad before its start read it, and the nodes say [(2, Failed { why: RecoveryFailed }), (3, Starting), (1, Starting)]
+
+Main's merge changed `starting.rs`, which these share, so the lines above stop counting. The same again at the commit below, which takes out the same code, through `ws-run`, on seed 1. The commit after these lines puts the code back byte for byte.
+
+scenario=a_start_reads_through_its_door seed=1 commit=f771d37c5a705c84d040b287e8e217bbd2b61ad8 assertion=transition 604: r1 on node 1 reports ready on a read that answered Found, and what its log holds answers Refused
