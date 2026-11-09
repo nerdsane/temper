@@ -368,7 +368,7 @@ pub fn json_from_text(text: &[u8], depth: DepthLeft) -> Result<Json, JsonRefusal
 }
 
 /// How much each of a `\u` escape's digits counts for.
-const ESCAPE_DIGITS: [u32; 4] = [0x1000, 0x100, 0x10, 0x1];
+const ESCAPE_DIGITS: [u16; 4] = [0x1000, 0x100, 0x10, 0x1];
 
 /// A text being read, front to back.
 struct TextReader<'a> {
@@ -501,12 +501,13 @@ impl TextReader<'_> {
     }
 
     /// The four digits of a `\u` escape.
-    fn escape_unit(&mut self) -> Result<u32, JsonRefusal> {
-        let mut unit = 0_u32;
+    fn escape_unit(&mut self) -> Result<u16, JsonRefusal> {
+        let mut unit = 0_u16;
         for worth in ESCAPE_DIGITS {
             let digit = self
                 .next_byte()
                 .and_then(|byte| char::from(byte).to_digit(0x10))
+                .and_then(|digit| u16::try_from(digit).ok())
                 .ok_or(JsonRefusal::NotOfItsType)?;
             self.step();
             unit = unit.saturating_add(digit.saturating_mul(worth));
@@ -517,22 +518,16 @@ impl TextReader<'_> {
     /// A `\u` escape past its mark, with its other half if it is one half of a character.
     fn escaped_char(&mut self) -> Result<char, JsonRefusal> {
         let first = self.escape_unit()?;
-        let whole = match first & 0xfc00 {
-            0xd800 => {
-                self.expect(b'\\')?;
-                self.expect(b'u')?;
-                let second = self.escape_unit()?;
-                let low = match second & 0xfc00 {
-                    0xdc00 => second & 0x3ff,
-                    _ => return Err(JsonRefusal::NotOfItsType),
-                };
-                (1_u32 << 0x10)
-                    .saturating_add((first & 0x3ff) << 0xa)
-                    .saturating_add(low)
-            }
-            _ => first,
-        };
-        char::from_u32(whole).ok_or(JsonRefusal::NotOfItsType)
+        if let Some(whole) = char::from_u32(u32::from(first)) {
+            return Ok(whole);
+        }
+        self.expect(b'\\')?;
+        self.expect(b'u')?;
+        let second = self.escape_unit()?;
+        match char::decode_utf16([first, second]).next() {
+            Some(Ok(whole)) => Ok(whole),
+            Some(Err(_)) | None => Err(JsonRefusal::NotOfItsType),
+        }
     }
 
     fn string(&mut self) -> Result<String, JsonRefusal> {
