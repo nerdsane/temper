@@ -172,6 +172,11 @@ fn text_of(val: &Val) -> Result<&str, DidNotCross> {
     Ok(text)
 }
 
+/// An id a module gives back is text from outside, held to the one rule of an id (S-IR-05).
+fn id_of(val: &Val) -> Result<OpaqueId, DidNotCross> {
+    OpaqueId::parse(text_of(val)?).map_err(|_| DidNotCross::NotItsType)
+}
+
 fn items_of(val: &Val) -> Result<&[Val], DidNotCross> {
     let Val::List(items) = val else {
         return Err(DidNotCross::NotItsType);
@@ -272,13 +277,13 @@ pub fn from_val(val: &Val, expected: &Type, depth: DepthLeft) -> Result<Value, D
         }
         Type::Id(record) => Value::Id {
             record: record.clone(),
-            id: OpaqueId::new(text_of(val)?.to_owned()),
+            id: id_of(val)?,
         },
         Type::ForeignId(alias) => Value::ForeignId {
             alias: alias.clone(),
-            id: OpaqueId::new(text_of(val)?.to_owned()),
+            id: id_of(val)?,
         },
-        Type::User => Value::User(OpaqueId::new(text_of(val)?.to_owned())),
+        Type::User => Value::User(id_of(val)?),
     })
 }
 
