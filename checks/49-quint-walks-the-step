@@ -12,6 +12,8 @@
 # can't compute, stay out of it, and so does every move a request can't make, since Quint's wrapper runs requests alone.
 # covers = ["S-VERIFY-05", "S-IR-04"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/quint-skin", "checks/admission-binary", "checks/kernel-generic", "scenarios/kernel/quint-apps/texts", "crate:temper-quint", "crate:temper-ir", "crate:temper-step", "crate:temper-check", "version:quint", "version:node", ".cargo"]
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
