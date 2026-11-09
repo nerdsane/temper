@@ -50,6 +50,32 @@ pub enum Asked {
     MayHaveRun,
 }
 
+/// One value any thread of a program may read, as its last writer left it, and a clone is the same one.
+#[derive(Debug)]
+pub struct Latest<T>(Arc<Mutex<Option<T>>>);
+
+impl<T> Clone for Latest<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T> Default for Latest<T> {
+    fn default() -> Self {
+        Self(Arc::default())
+    }
+}
+
+impl<T: Clone> Latest<T> {
+    #[must_use]
+    pub fn read(&self) -> Option<T> {
+        held(&self.0).clone()
+    }
+    pub fn write(&self, value: T) {
+        *held(&self.0) = Some(value);
+    }
+}
+
 /// What came of one send.
 enum Heard {
     Ended(Outcome),

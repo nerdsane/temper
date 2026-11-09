@@ -107,6 +107,13 @@ struct GrantChanging {
     principal: Principal,
 }
 
+/// Who a grant's route names as its holder: an id, or a subject of the issuer that verified its caller.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum HolderNamed {
+    Id(OpaqueId),
+    Subject(String),
+}
+
 /// What is left of a bounded retry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Attempts {
@@ -228,7 +235,8 @@ enum Job {
     ChangeGrant {
         app: AppId,
         gives: bool,
-        grant: GrantAsked,
+        holder: HolderNamed,
+        grant: (Grantable, Option<Value>),
         key: String,
     },
     Move {
@@ -397,6 +405,14 @@ enum At {
         record: OpaqueId,
     },
     AskedDecision,
+    HolderBySubject {
+        caller: Box<VerifiedCaller>,
+        subject: String,
+        app: AppId,
+        gives: bool,
+        grant: (Grantable, Option<Value>),
+        key: String,
+    },
     AppToChangeGrant {
         change: Box<GrantChanging>,
         log: String,
@@ -803,14 +819,16 @@ fn ask_of(body: &[u8]) -> Option<(Asked, OpaqueId)> {
     Some((asked?, record?))
 }
 
-/// What a grant's route says: who holds it and the one thing it gives, in the words its row holds them by, and when it
-/// ends, if it does. How far it reaches short of the app, and its budget, are not read yet (`docs/NOT-WIRED.md`).
-fn grant_of(body: &[u8]) -> Option<GrantAsked> {
+/// What a grant's route says: who holds it, as an id or a subject, and the one thing it gives, in the words its row holds
+/// them by, and when it ends, if it does. How far it reaches short of the app, and its budget, are not read yet
+/// (`docs/NOT-WIRED.md`).
+fn grant_of(body: &[u8]) -> Option<(HolderNamed, (Grantable, Option<Value>))> {
     let (mut holder, mut gives, mut expiry) = (None, None, None);
     let (mut module, mut destination) = (None, None);
     for (key, value) in fields_of(body)? {
         match (key.as_str(), value) {
-            ("holder", value) if holder.is_none() => holder = Some(OpaqueId::new(some_text(value)?)),
+            ("holder", value) if holder.is_none() => holder = Some(HolderNamed::Id(OpaqueId::new(some_text(value)?))),
+            ("subject", value) if holder.is_none() => holder = Some(HolderNamed::Subject(some_text(value)?)),
             ("expiry", value) if expiry.is_none() => expiry = Some(Value::Time(as_time(as_value(value)?)?)),
             ("group", value) if gives.is_none() => {
                 gives = Some(Grantable::Group(GroupRef(Name::parse(&some_text(value)?).ok()?)));
@@ -840,10 +858,7 @@ fn grant_of(body: &[u8]) -> Option<GrantAsked> {
         (None, Some(key_use)) => key_use,
         _ => return None,
     };
-    Some(GrantAsked {
-        expiry,
-        ..GrantAsked::of(holder?, gives)
-    })
+    Some((holder?, (gives, expiry)))
 }
 
 /// A time a body gives as its count of milliseconds.
@@ -1208,12 +1223,16 @@ impl Api {
                 let (asked, record) = ask_of(body)?;
                 Job::AskDecision { app, asked, record }
             }
-            Route::ChangeGrant { app, gives } => Job::ChangeGrant {
-                app,
-                gives,
-                grant: grant_of(body)?,
-                key,
-            },
+            Route::ChangeGrant { app, gives } => {
+                let (holder, grant) = grant_of(body)?;
+                Job::ChangeGrant {
+                    app,
+                    gives,
+                    holder,
+                    grant,
+                    key,
+                }
+            }
             Route::Move {
                 app,
                 set,
@@ -1427,17 +1446,33 @@ impl Api {
                 };
                 Self::ask_its_log(&caller, app, at)
             }
-            Job::ChangeGrant { app, gives, grant, key } => {
+            Job::ChangeGrant {
+                app,
+                gives,
+                holder,
+                grant,
+                key,
+            } => {
                 let Some(log) = caller.tenant_log().map(str::to_owned) else {
                     return not_allowed();
                 };
-                let change = Box::new(GrantChanging {
-                    gives,
-                    grant,
-                    key,
-                    principal: caller.principal.clone(),
-                });
-                Self::ask_its_log(&caller, app, At::AppToChangeGrant { change, log })
+                match holder {
+                    HolderNamed::Id(holder) => Self::app_to_change_grant(&caller, app, (gives, holder, grant), key),
+                    HolderNamed::Subject(subject) => {
+                        let Some(body) = self.door.ask_of_subject(&caller, &subject) else {
+                            return done(unavailable());
+                        };
+                        let at = At::HolderBySubject {
+                            caller: Box::new(caller),
+                            subject,
+                            app,
+                            gives,
+                            grant,
+                            key,
+                        };
+                        asking(log, body, at)
+                    }
+                }
             }
             Job::Read {
                 app,
@@ -1955,6 +1990,29 @@ impl Api {
             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
             Some(_) | None => done(unavailable()),
         }
+    }
+
+    /// Who holds this grant is known, so the next thing is the app the caller's tenant holds.
+    fn app_to_change_grant(
+        caller: &VerifiedCaller,
+        app: AppId,
+        (gives, holder, (what, expiry)): (bool, OpaqueId, (Grantable, Option<Value>)),
+        key: String,
+    ) -> Turn {
+        let Some(log) = caller.tenant_log().map(str::to_owned) else {
+            return not_allowed();
+        };
+        let grant = GrantAsked {
+            expiry,
+            ..GrantAsked::of(holder, what)
+        };
+        let change = Box::new(GrantChanging {
+            gives,
+            grant,
+            key,
+            principal: caller.principal.clone(),
+        });
+        Self::ask_its_log(caller, app, At::AppToChangeGrant { change, log })
     }
 
     /// The caller's tenant holds this app. An owner is a person, and only the tenant's log can say an id is one, so a grant

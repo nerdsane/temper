@@ -13,6 +13,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Debug;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use temper_ir::kinds::policy::{Policy, Who};
 use temper_ir::limits::GRANTS_ASK_AGAIN;
@@ -68,7 +69,7 @@ pub fn reads_grants(policy: &Policy) -> bool {
 pub struct FollowedGrants {
     control: String,
     held: Box<dyn HeldGrants>,
-    next_ask_ms: u64,
+    next_ask_ms: AtomicU64,
 }
 
 impl FollowedGrants {
@@ -77,8 +78,14 @@ impl FollowedGrants {
         Self {
             control,
             held,
-            next_ask_ms: 0,
+            next_ask_ms: AtomicU64::new(0),
         }
+    }
+
+    /// The same following, for another thread of a node's program. Each keeps its own time to ask.
+    #[must_use]
+    pub fn again(&self) -> Self {
+        Self::of(self.control.clone(), self.held.again())
     }
 
     /// The name the runtime holds that control actor under.
@@ -86,12 +93,18 @@ impl FollowedGrants {
         &self.control
     }
 
-    /// What to ask that control actor now, if it is time to.
-    pub fn next_ask(&mut self, now_ms: u64) -> Option<Vec<u8>> {
-        if now_ms < self.next_ask_ms || !self.held.needed() {
+    /// What to ask that control actor now, if a machine here has needed its answer and it is time to.
+    pub fn next_ask(&self, now_ms: u64) -> Option<Vec<u8>> {
+        if now_ms < self.next_ask_ms.load(Ordering::Relaxed) || !self.held.needed() {
             return None;
         }
-        self.next_ask_ms = now_ms.saturating_add(GRANTS_ASK_AGAIN.value().0);
+        self.next_ask_ms
+            .store(now_ms.saturating_add(GRANTS_ASK_AGAIN.value().0), Ordering::Relaxed);
+        self.ask()
+    }
+
+    /// What to ask that control actor, whatever the time, for a program that has heard its log has moved.
+    pub fn ask(&self) -> Option<Vec<u8>> {
         ControlRequest::Grants.to_bytes().ok()
     }
 

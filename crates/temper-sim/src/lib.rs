@@ -2693,7 +2693,7 @@ impl<M: MakesMachine> Sim<M> {
             if self.cluster.paused(node) {
                 continue;
             }
-            let followed = self.followed.get_mut(&node).into_iter().flatten();
+            let followed = self.followed.get(&node).into_iter().flatten();
             let due = followed.filter_map(|one| Some((one.control().to_owned(), one.next_ask(now_ms)?)));
             for (control, body) in due.collect::<Vec<_>>() {
                 self.next_call += 1;
