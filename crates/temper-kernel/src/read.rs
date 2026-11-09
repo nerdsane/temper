@@ -146,14 +146,11 @@ impl<'a> GuardReads<'a> {
         let mut reads = Self::default();
         let mut left: Vec<&'a Expr> = guard.iter().map(|link| &link.condition).collect();
         while let Some(expr) = left.pop() {
-            match expr {
-                Expr::Table(record) => {
-                    reads.tables.insert(record);
-                }
-                Expr::Field { record, field, .. } => {
-                    reads.fields.entry(record).or_default().insert(field);
-                }
-                _ => {}
+            if let Expr::Table(record) = expr {
+                reads.tables.insert(record);
+            }
+            if let Expr::Field { record, field, .. } = expr {
+                reads.fields.entry(record).or_default().insert(field);
             }
             left.extend(expr.parts());
         }

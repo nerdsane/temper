@@ -132,14 +132,10 @@ impl ActorRecords {
 
     /// The ids of every stored record of this type.
     pub fn ids_of(&self, record: &Name) -> impl Iterator<Item = &OpaqueId> {
-        let rows = match self.tables.get(record) {
-            Some(Value::Map(rows)) => Some(rows),
-            _ => None,
-        };
-        rows.into_iter().flat_map(BTreeMap::keys).filter_map(|key| match key {
-            Value::Id { id, .. } => Some(id),
-            _ => None,
-        })
+        let table = self.tables.get(record).into_iter();
+        let rows = table.flat_map(|table| if let Value::Map(rows) = table { Some(rows) } else { None });
+        rows.flat_map(BTreeMap::keys)
+            .filter_map(|key| if let Value::Id { id, .. } = key { Some(id) } else { None })
     }
 }
 
