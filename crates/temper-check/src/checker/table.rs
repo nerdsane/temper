@@ -822,11 +822,6 @@ pub const RULES: [Row; 151] = [
     ),
 ];
 
-/// The row of this name.
-pub fn row_named(name: &str) -> Option<&'static Row> {
-    row_among(&RULES, name)
-}
-
 /// What the rows say, one line each, for a reader outside this crate: the Lean statement of the rules
 /// is taken from this text (C-12), and a change to any row changes the checker's identity below.
 pub fn table_text() -> alloc::string::String {
