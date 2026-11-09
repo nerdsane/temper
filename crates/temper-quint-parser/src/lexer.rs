@@ -9,7 +9,9 @@ use alloc::vec::Vec;
 
 use crate::error::{ParseError, ParseErrorKind};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/*@ verus! { @*/
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq /*@ , Structural @*/)]
 pub enum TokenKind {
     Module,
     Const,
@@ -101,6 +103,8 @@ pub struct Token {
     /// For an opening bracket, what `group` found.
     pub group: Group,
 }
+
+/*@ } @*/
 
 /// Longer spellings before their prefixes.
 const PUNCTUATION: &[(&str, TokenKind)] = &[
@@ -212,14 +216,140 @@ fn is_word_part(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
+/*@ verus! { @*/
+
 /// Which ends of a comment a search has already found gone from the rest of the file. Each search starts
 /// further on than the last, so after one fails no later one can succeed, and without this a file of
 /// openers that never close costs the square of its length.
-#[derive(Default)]
-struct Ends {
+pub(crate) struct Ends {
     no_newline: bool,
     no_block_end: bool,
 }
+
+/// What reading a file asks of Rust's strings, which a proof can't read. Nothing here promises anything, so no
+/// proof rests on it: what the proofs below say holds whatever these answer.
+pub(crate) trait Letters {
+    /// The next token's kind and length at this offset, with no kind for what is skipped, or nothing if the
+    /// file holds no more there.
+    fn next_token_at(
+        &self,
+        text: &str,
+        at: usize,
+        ends: &mut Ends,
+    ) -> Option<Result<(Option<TokenKind>, usize), ParseErrorKind>>;
+    /// A refusal at this byte of the file.
+    fn refusal(&self, text: &str, offset: usize, kind: ParseErrorKind) -> ParseError;
+}
+
+/*@
+/// A file's tokens end with the one that says it has ended.
+pub(crate) open spec fn ends_with_its_end(tokens: Seq<Token>) -> bool {
+    tokens.len() > 0 && tokens.last().kind == TokenKind::End
+}
+@*/
+
+/// Reads the whole file, or refuses it at its first character that starts no token. Each token moves on through
+/// the file, so this ends, however the letters read.
+pub(crate) fn read_tokens<L: Letters>(letters: &L, text: &str) -> Result<Vec<Token>, ParseError> /*@ named read @*/
+/*@ ensures read matches Ok(tokens) ==> ends_with_its_end(tokens@) && tokens@.len() <= usize::MAX, @*/
+{
+    let mut tokens = Vec::new();
+    let mut at = 0_usize;
+    let mut ends = Ends {
+        no_newline: false,
+        no_block_end: false,
+    };
+    while at < text.len()
+    /*@ decreases usize::MAX - at, @*/
+    {
+        let Some(found) = letters.next_token_at(text, at, &mut ends) else {
+            break;
+        };
+        let (kind, length) = match found {
+            Ok(found) => found,
+            Err(kind) => return Err(letters.refusal(text, at, kind)),
+        };
+        if length == 0 {
+            return Err(letters.refusal(text, at, ParseErrorKind::UnknownCharacter));
+        }
+        if let Some(kind) = kind {
+            tokens.push(Token {
+                kind,
+                start: at,
+                end: at.saturating_add(length),
+                group: Group { close: None, commas: 0 },
+            });
+        }
+        at = at.saturating_add(length);
+    }
+    tokens.push(Token {
+        kind: TokenKind::End,
+        start: text.len(),
+        end: text.len(),
+        group: Group { close: None, commas: 0 },
+    });
+    /*@ proof { assert(tokens@.last().kind == TokenKind::End); } @*/
+    match_brackets(tokens.as_mut_slice());
+    Ok(tokens)
+}
+
+/// Finds each opening bracket's close. A bracket of the wrong kind leaves its opener with no close, and
+/// the parser refuses the file at that bracket on its own.
+fn match_brackets(tokens: &mut [Token])
+/*@
+    requires
+        ends_with_its_end(old(tokens)@),
+    ensures
+        ends_with_its_end(final(tokens)@),
+        final(tokens)@.len() <= usize::MAX,
+@*/
+{
+    let mut open: Vec<usize> = Vec::new();
+    let length = tokens.len();
+    for index in 0..length
+    /*@ invariant ends_with_its_end(tokens@), tokens@.len() == length, @*/
+    {
+        let kind = match tokens.get(index) {
+            Some(token) => token.kind,
+            None => TokenKind::End,
+        };
+        if matches!(
+            kind,
+            TokenKind::LeftBrace | TokenKind::LeftBracket | TokenKind::LeftParen
+        ) {
+            open.push(index);
+        } else if kind == TokenKind::Comma {
+            let opener = match open.last() {
+                Some(opener) => tokens.get_mut(*opener),
+                None => None,
+            };
+            if let Some(group) = opener {
+                group.group.commas = group.group.commas.saturating_add(1);
+            }
+        } else if matches!(
+            kind,
+            TokenKind::RightBrace | TokenKind::RightBracket | TokenKind::RightParen
+        ) {
+            let opener = match open.pop() {
+                Some(opener) => tokens.get_mut(opener),
+                None => None,
+            };
+            if let Some(opener) = opener {
+                let closes = matches!(
+                    (opener.kind, kind),
+                    (TokenKind::LeftBrace, TokenKind::RightBrace)
+                        | (TokenKind::LeftBracket, TokenKind::RightBracket)
+                        | (TokenKind::LeftParen, TokenKind::RightParen)
+                );
+                if closes {
+                    opener.group.close = Some(index);
+                }
+            }
+        }
+    }
+}
+
+/*@ } @*/
 
 /// Where `end` first comes in `rest`, unless it is already known to be gone.
 fn search(rest: &str, end: &str, gone: &mut bool) -> Option<usize> {
@@ -229,36 +359,6 @@ fn search(rest: &str, end: &str, gone: &mut bool) -> Option<usize> {
     let found = rest.find(end);
     *gone = found.is_none();
     found
-}
-
-/// Reads the whole file, or refuses it at its first character that starts no token.
-pub fn read_tokens(text: &str) -> Result<Vec<Token>, ParseError> {
-    let mut tokens = Vec::new();
-    let mut at = 0;
-    let mut ends = Ends::default();
-    while let Some(rest) = text.get(at..).filter(|rest| !rest.is_empty()) {
-        let (kind, length) = match next_token(rest, &mut ends) {
-            Ok(found) => found,
-            Err(kind) => return Err(ParseError::at(text, at, kind)),
-        };
-        if let Some(kind) = kind {
-            tokens.push(Token {
-                kind,
-                start: at,
-                end: at.saturating_add(length),
-                group: Group::default(),
-            });
-        }
-        at = at.saturating_add(length);
-    }
-    tokens.push(Token {
-        kind: TokenKind::End,
-        start: text.len(),
-        end: text.len(),
-        group: Group::default(),
-    });
-    match_brackets(&mut tokens);
-    Ok(tokens)
 }
 
 /// The next token's kind and length, with no kind for what is skipped.
@@ -313,35 +413,21 @@ fn line_length(rest: &str, ends: &mut Ends) -> Option<usize> {
     search(rest, "\n", &mut ends.no_newline).map(|newline| newline.saturating_add(1))
 }
 
-/// Finds each opening bracket's close. A bracket of the wrong kind leaves its opener with no close, and
-/// the parser refuses the file at that bracket on its own.
-fn match_brackets(tokens: &mut [Token]) {
-    let mut open: Vec<usize> = Vec::new();
-    for index in 0..tokens.len() {
-        let kind = tokens.get(index).map_or(TokenKind::End, |token| token.kind);
-        if matches!(
-            kind,
-            TokenKind::LeftBrace | TokenKind::LeftBracket | TokenKind::LeftParen
-        ) {
-            open.push(index);
-        } else if kind == TokenKind::Comma {
-            if let Some(group) = open.last().and_then(|opener| tokens.get_mut(*opener)) {
-                group.group.commas = group.group.commas.saturating_add(1);
-            }
-        } else if matches!(
-            kind,
-            TokenKind::RightBrace | TokenKind::RightBracket | TokenKind::RightParen
-        ) && let Some(opener) = open.pop().and_then(|opener| tokens.get_mut(opener))
-        {
-            let closes = matches!(
-                (opener.kind, kind),
-                (TokenKind::LeftBrace, TokenKind::RightBrace)
-                    | (TokenKind::LeftBracket, TokenKind::RightBracket)
-                    | (TokenKind::LeftParen, TokenKind::RightParen)
-            );
-            if closes {
-                opener.group.close = Some(index);
-            }
-        }
+/// Rust's strings, as `Letters` asks for them.
+pub(crate) struct OfTheFile;
+
+impl Letters for OfTheFile {
+    fn next_token_at(
+        &self,
+        text: &str,
+        at: usize,
+        ends: &mut Ends,
+    ) -> Option<Result<(Option<TokenKind>, usize), ParseErrorKind>> {
+        let rest = text.get(at..).filter(|rest| !rest.is_empty())?;
+        Some(next_token(rest, ends))
+    }
+
+    fn refusal(&self, text: &str, offset: usize, kind: ParseErrorKind) -> ParseError {
+        ParseError::at(text, offset, kind)
     }
 }
