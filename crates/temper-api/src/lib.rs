@@ -38,7 +38,7 @@ use std::collections::BTreeMap;
 
 use temper_ir::encoding::write_u64;
 use temper_ir::hash::{bundle_hash, sha256};
-use temper_ir::json::{Json, to_json};
+use temper_ir::json::{Json, from_json, to_json};
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::Grantable;
 use temper_ir::kinds::principal::Principal;
@@ -47,7 +47,7 @@ use temper_ir::limits::{
     REQUEST_BODY,
 };
 use temper_ir::scope::{ActorId, AppId, TenantId};
-use temper_ir::values::{Int, Name, OpaqueId, Value};
+use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
 use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::asked::{AskedAnswer, AskedMove};
 use temper_kernel::caller::{
@@ -61,7 +61,8 @@ use temper_kernel::outcome::{
     CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, heard_refusal, read_outcome, write_outcome,
 };
 use temper_kernel::platform::{
-    CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, app_in, app_value, field, is_a_key_set, tenant_value,
+    CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, app_in, app_value, field, is_a_key_set,
+    is_a_kind_list, tenant_value,
 };
 use temper_kernel::policy::{Authority, HeldGrant};
 use temper_kernel::refusal::{Asked, TypedRefusal};
@@ -684,18 +685,29 @@ fn some_text(value: Json) -> Option<String> {
     }
 }
 
+/// The kinds a binding lists (S-AUTH-08), if this is a list of them. No app declares what a binding holds, so this is
+/// the type a platform log gives it.
+fn kinds_of(value: &Json) -> Option<Value> {
+    let kinds = Type::List(Box::new(Type::Text));
+    from_json(value, &kinds, DepthLeft::of(RECURSION))
+        .ok()
+        .filter(is_a_kind_list)
+}
+
 /// What a binding's request says, checked as far as a binding is ever refused for what it holds, so what can't be
 /// bound claims nothing (S-AUTH-02).
 fn binding_of(body: &[u8]) -> Option<Binding> {
     let mut issuer = None;
     let mut audience = None;
     let mut keys = None;
+    let mut kinds = None;
     let mut marks = Vec::new();
     for (name, value) in fields_of(body)? {
         match name.as_str() {
             field::ISSUER => issuer = Some(some_text(value)?),
             field::AUDIENCE => audience = Some(some_text(value)?),
             field::KEYS => keys = Some(as_value(value)?),
+            field::AGENT_KINDS => kinds = Some(kinds_of(&value)?),
             field::SIGNS_PEOPLE_IN | field::MANAGES_APPS => match value {
                 Json::Bool(set) => marks.push((name, Value::Bool(set))),
                 Json::Null | Json::Number(_) | Json::Text(_) | Json::Array(_) | Json::Object(_) => return None,
@@ -711,6 +723,7 @@ fn binding_of(body: &[u8]) -> Option<Binding> {
         (field::KEYS.to_owned(), keys),
     ];
     input.extend(marks);
+    input.extend(kinds.map(|kinds| (field::AGENT_KINDS.to_owned(), kinds)));
     Some(Binding {
         issuer,
         audience,
@@ -1829,6 +1842,7 @@ impl Api {
             principal,
             read,
             request,
+            set,
             record,
             action,
             key,
@@ -1859,18 +1873,13 @@ impl Api {
                 Err(_) => done(unavailable()),
             };
         }
-        // A clock's reading tells one attempt from this node's others, which is all an attempt's number is for.
-        let started = if conditions.if_match.is_some() || conditions.pinned.is_some() {
-            let asked = Conditional {
-                request: asked,
-                if_match: conditions.if_match,
-                pinned: conditions.pinned,
-            };
-            ClaimedMove::start_conditional(bare.as_str(), asked, now_ms)
-        } else {
-            ClaimedMove::start(bare.as_str(), asked, now_ms)
+        let asked = Conditional {
+            request: asked,
+            if_match: conditions.if_match,
+            pinned: conditions.pinned,
         };
-        let Ok((task, first)) = started else {
+        // A clock's reading tells one attempt from this node's others, which is all an attempt's number is for.
+        let Ok((task, first)) = ClaimedMove::start_by_route(bare.as_str(), set, asked, now_ms) else {
             return done(unavailable());
         };
         let moving = MoveTask {
