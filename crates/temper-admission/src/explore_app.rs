@@ -766,7 +766,7 @@ pub enum AppMove {
     Request {
         action: Name,
         record: OpaqueId,
-        input: BTreeMap<Name, Value>,
+        input: Input,
     },
     /// The oldest row of this lane like this one.
     Deliver { lane: Lane, row: QueuedRow },
@@ -776,9 +776,13 @@ pub enum AppMove {
     Answer {
         row: AnswerRow,
         path: Option<Name>,
-        input: BTreeMap<Name, Value>,
+        input: Input,
     },
 }
+
+/// One assignment of an action's inputs, shared by every move that carries it: a search offers each state the same
+/// moves, and copies them for each.
+pub type Input = Arc<BTreeMap<Name, Value>>;
 
 /// By what it prints, for what must tell moves apart outside the search.
 impl Hash for AppMove {
@@ -1369,7 +1373,7 @@ struct Offered {
 /// What one action is offered on: its type's slots, and each assignment of its inputs on each of them.
 struct OfferedOfAction {
     records: Vec<OpaqueId>,
-    assignments: Vec<BTreeMap<Name, Value>>,
+    assignments: Vec<Input>,
     moves: Vec<AppMove>,
 }
 
@@ -1880,7 +1884,7 @@ impl AppOnTheStep {
             let assignments = if records.is_empty() {
                 Vec::new()
             } else {
-                self.assignments(instance, action, place)
+                self.assignments(instance, action, place).into_iter().map(Arc::new).collect()
             };
             let mut moves = Vec::new();
             for record in &records {
@@ -2038,7 +2042,7 @@ impl ExploreStep for AppOnTheStep {
                     let delivers = AppMove::Answer {
                         row: row.clone(),
                         path: Some(path.clone()),
-                        input,
+                        input: Arc::new(input),
                     };
                     rows.push(row_of(FollowOn::Answer, 0, delivers));
                 }
@@ -2047,7 +2051,7 @@ impl ExploreStep for AppOnTheStep {
                 let delivers = AppMove::Answer {
                     row: row.clone(),
                     path: None,
-                    input: BTreeMap::new(),
+                    input: Input::default(),
                 };
                 rows.push(row_of(FollowOn::Answer, 0, delivers));
             }
@@ -2190,7 +2194,7 @@ impl ExploreStep for AppOnTheStep {
             AppMove::Request { action, record, input } => AppMove::Request {
                 action: action.clone(),
                 record: renamed_id(record, renaming),
-                input: renamed_input(input, renaming),
+                input: Arc::new(renamed_input(input, renaming)),
             },
             AppMove::Deliver { lane, row } => AppMove::Deliver {
                 lane: Lane {
@@ -2215,7 +2219,7 @@ impl ExploreStep for AppOnTheStep {
             AppMove::Answer { row, path, input } => AppMove::Answer {
                 row: renamed_answer(row, renaming),
                 path: path.clone(),
-                input: renamed_input(input, renaming),
+                input: Arc::new(renamed_input(input, renaming)),
             },
         }
     }
