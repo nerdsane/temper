@@ -9,15 +9,9 @@
 use alloc::format;
 use alloc::string::String;
 
-/// How many bytes the stamp's mark takes.
-const MARK_BYTES: usize = 21;
 /// A mark the release program finds in the linked bytes, spelled nowhere else in a program, then room for a commit,
 /// a tree and a build, each a word of lower-case hex, with a space between.
-static STAMP: [u8; 167] = *b"TEMPER-V2-BUILT-FROM:                                                                                                                                                  ";
-
-/// A commit and a tree are git's hashes, and a build is a SHA-256.
-const COMMIT_DIGITS: usize = 40;
-const BUILD_DIGITS: usize = 64;
+static STAMP: &[u8] = b"TEMPER-V2-BUILT-FROM:                                                                                                                                                  ";
 
 /// What a release wrote into this program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,21 +23,20 @@ pub struct BuiltFrom {
     pub build: &'static str,
 }
 
-fn is_hex(word: &str, digits: usize) -> bool {
-    word.len() == digits
-        && word
-            .bytes()
-            .all(|digit| digit.is_ascii_digit() || (b'a'..=b'f').contains(&digit))
+fn is_hex(word: &str) -> bool {
+    let lower_hex = |digit: u8| digit.is_ascii_hexdigit() && !digit.is_ascii_uppercase();
+    !word.is_empty() && word.bytes().all(lower_hex)
 }
 
 /// What this program was built from, if a release wrote it. The compiler knows the stamp's bytes, and they are not
 /// what runs, so it must not read them at compile time.
 pub fn stamped() -> Option<BuiltFrom> {
-    let stamp: &'static [u8; 167] = core::hint::black_box(&STAMP);
-    let mut words = core::str::from_utf8(stamp.get(MARK_BYTES..)?).ok()?.split(' ');
+    let stamp: &'static [u8] = core::hint::black_box(STAMP);
+    let (_, words) = core::str::from_utf8(stamp).ok()?.split_once(':')?;
+    let mut words = words.split(' ');
     let (commit, content, build) = (words.next()?, words.next()?, words.next()?);
-    let well_formed = is_hex(commit, COMMIT_DIGITS) && is_hex(content, COMMIT_DIGITS) && is_hex(build, BUILD_DIGITS);
-    (well_formed && words.next().is_none()).then_some(BuiltFrom { commit, content, build })
+    let well_formed = is_hex(commit) && is_hex(content) && is_hex(build) && words.next().is_none();
+    well_formed.then_some(BuiltFrom { commit, content, build })
 }
 
 /// How a program says it, in one line.

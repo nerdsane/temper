@@ -128,10 +128,12 @@ const SHIPPED: [(&str, &str); 2] = [
 const REPORTS_ALREADY: &str = "temper-admission";
 const STAMP_MARK: &[u8] = b"TEMPER-V2-BUILT-FROM:";
 const STAMP_ROOM: usize = 146;
-/// What admission must have to judge a bundle, and the bundle `checks/44-admission-no-modes` tries it on.
+/// What admission must have to judge a bundle, and the app `checks/44-admission-no-modes` tries it on.
 const ADMISSION_TOOLS: [&str; 4] = ["cvc5", "z3", "verus", "rustc"];
 const VERUS: &str = "verus-0.2026.10.26/verus-x86-linux/verus";
-const A_BUNDLE: &str = "checks/admission-binary/app.qnt";
+const AN_APP: &str = "checks/admission-binary/app.qnt";
+const WRITE_APP: &str = "checks/release-integrity/write_app.rs";
+const FIRST_STEP: &str = "parse and type-check into canonical IR";
 
 const TOOL_LOCK: &str = "crates/temper-admission/src/tool_lock.rs";
 const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
@@ -945,12 +947,52 @@ fn tools_for_admission(work: &Path) -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// The built program tried as it will ship: admission judges a real bundle, with no environment, in an empty directory.
-fn try_admission(root: &Path, program: &Path, said: &str, work: &Path, broken: &mut Vec<String>) -> Result<()> {
+/// A bundle the loader takes: an app with its marked part from the real generator, built from what this build built.
+fn a_bundle_the_loader_takes(root: &Path, target: &Path, work: &Path) -> Result<PathBuf> {
+    let deps = target.join("release/deps");
+    let newest = fs::read_dir(&deps)
+        .map_err(|e| format!("{}: {e}", deps.display()))?
+        .filter_map(|entry| entry.ok().map(|one| one.path()))
+        .filter(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with("libtemper_check-") && name.ends_with(".rlib")
+        })
+        .max_by_key(|path| fs::metadata(path).and_then(|meta| meta.modified()).ok())
+        .ok_or("this build holds no temper-check")?;
+    let writer = work.join("write_app");
+    ran(
+        Command::new("rustc")
+            .args(["--edition", "2024", "--cap-lints", "allow", "-o"])
+            .arg(&writer)
+            .arg("-L")
+            .arg(format!("dependency={}", deps.display()))
+            .arg("--extern")
+            .arg(format!("temper_check={}", newest.display()))
+            .arg(root.join(WRITE_APP))
+            .current_dir(root),
+        "building what writes the app",
+    )?;
+    let bundle = work.join("bundle.qnt");
+    ran(
+        Command::new(&writer).arg(root.join(AN_APP)).arg(&bundle),
+        "writing the app's marked part",
+    )?;
+    Ok(bundle)
+}
+
+/// The built program tried as it will ship: admission judges a bundle the loader takes, with no environment, in an empty
+/// directory, and comes past the first step.
+fn try_admission(
+    root: &Path,
+    program: &Path,
+    said: &str,
+    target: &Path,
+    work: &Path,
+    broken: &mut Vec<String>,
+) -> Result<()> {
     let tools = tools_for_admission(work)?;
     let empty = fresh_dir(&work.join("empty"))?;
-    let bundle = work.join("bundle.qnt");
-    fs::copy(root.join(A_BUNDLE), &bundle).map_err(|e| format!("{A_BUNDLE}: {e}"))?;
+    let bundle = a_bundle_the_loader_takes(root, target, work)?;
     let store = work.join("store");
     if store.exists() {
         fs::remove_dir_all(&store).map_err(|e| e.to_string())?;
@@ -979,6 +1021,9 @@ fn try_admission(root: &Path, program: &Path, said: &str, work: &Path, broken: &
                 "the release's admission would not run with what this machine holds: {last}"
             ));
         }
+        Some(last) if last.contains(FIRST_STEP) => broken.push(format!(
+            "the release's admission stopped at its first step, so this tried only that: {last}"
+        )),
         Some(last) if last.starts_with("admission: admitted") || last.starts_with("admission: refused") => {}
         other => broken.push(format!("the release's admission gave no verdict: {other:?}")),
     }
@@ -1086,7 +1131,7 @@ fn build_stamp_and_try(
             broken.push(format!("{program} was stamped and does not say so: {told}"));
         }
         if package == REPORTS_ALREADY {
-            try_admission(root, &path, &said, &work, broken)?;
+            try_admission(root, &path, &said, &places[0].2, &work, broken)?;
         }
         built.push(Built {
             program: program.to_string(),
