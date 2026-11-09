@@ -1466,6 +1466,9 @@ impl MoveMachine {
         };
         self.guard_reads(declared, &one, log)?;
         let outcome = step(&self.table, records, &one);
+        if let Some(watch) = &mut self.watch {
+            watch.decided(records, &one, &outcome);
+        }
         match outcome {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
             StepOutcome::Applied(moved) => match timer_changes(moved.follow_ons()) {
