@@ -519,8 +519,10 @@ impl Small for ModuleReview {
             "default" => base,
             // One proposal, so what a crash, a new reviewer and a new verifier do to one admission.
             "one" => Size { proposals: 1, ..base },
-            // Three proposals, two new reviewers: a fix after a fix, and answers stored under three versions.
-            "three" => Size { proposals: 3, reviewer_changes: 2, ..base },
+            // Two new reviewers and no crash: answers stored under three versions.
+            "two-reviewers" => Size { crashes: 0, reviewer_changes: 2, ..base },
+            // Three proposals with a reviewer configured from the start and nothing changing: a fix after a fix.
+            "three" => Size { proposals: 3, crashes: 0, starts: vec![Some(0)], reviewer_changes: 0, verifier_changes: 0, ..base },
             _ => return None,
         };
         for (name, number) in sets {
