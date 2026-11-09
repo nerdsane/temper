@@ -31,6 +31,8 @@ mod kernel_idempotent_retries;
 mod kernel_log_chain;
 #[path = "../../../scenarios/kernel/messages-between-actors/mod.rs"]
 mod kernel_messages_between_actors;
+#[path = "../../../scenarios/kernel/module-node/mod.rs"]
+mod kernel_module_node;
 #[path = "../../../scenarios/kernel/outside-effects/mod.rs"]
 mod kernel_outside_effects;
 #[path = "../../../scenarios/kernel/quint-apps/mod.rs"]
@@ -117,6 +119,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(auth_caller_identity::SCENARIOS)
         .chain(kernel_idempotent_retries::SCENARIOS)
         .chain(kernel_outside_effects::SCENARIOS)
+        .chain(kernel_module_node::SCENARIOS)
         .chain(kernel_timers::SCENARIOS)
         .chain(policy_authorized_door::SCENARIOS)
         .chain(kernel_messages_between_actors::SCENARIOS)

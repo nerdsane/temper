@@ -49,6 +49,16 @@ pub enum LoadRefusal {
     Checks(LoaderRefusal),
 }
 
+impl LoadRefusal {
+    /// What its author writes instead, where the skin says (`temper_quint::Reason::instead`).
+    pub fn instead(&self) -> Option<&'static str> {
+        match self {
+            Self::Spec(refusal) => refusal.reason.instead(),
+            _ => None,
+        }
+    }
+}
+
 /// A bundle the loader took: its one IR, the spec it came from, the hash of each module source the spec names and
 /// of each bundle it follows, and what the sheet shows of its templates.
 #[derive(Clone, Debug, PartialEq, Eq)]
