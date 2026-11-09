@@ -26,6 +26,9 @@ const START: [u32; 8] = [
 /// A block's length.
 const BLOCK_BYTES: usize = 64;
 
+/// The words a block holds.
+const WORDS: usize = BLOCK_BYTES / size_of::<u32>();
+
 /// What ends a message: a one bit.
 const ONE_BIT: u8 = 0x80;
 
@@ -128,42 +131,63 @@ pub fn sha256(bytes: &[u8]) -> Hash {
     Hash(hash)
 }
 
+/// The schedule's next 16 words, from its last 16: each is made from the words 16, 15, 7 and 2 places back.
+fn next_words(words: [u32; WORDS]) -> [u32; WORDS] {
+    let [w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15] = words;
+    let n0 = word_after(w0, w1, w9, w14);
+    let n1 = word_after(w1, w2, w10, w15);
+    let n2 = word_after(w2, w3, w11, n0);
+    let n3 = word_after(w3, w4, w12, n1);
+    let n4 = word_after(w4, w5, w13, n2);
+    let n5 = word_after(w5, w6, w14, n3);
+    let n6 = word_after(w6, w7, w15, n4);
+    let n7 = word_after(w7, w8, n0, n5);
+    let n8 = word_after(w8, w9, n1, n6);
+    let n9 = word_after(w9, w10, n2, n7);
+    let n10 = word_after(w10, w11, n3, n8);
+    let n11 = word_after(w11, w12, n4, n9);
+    let n12 = word_after(w12, w13, n5, n10);
+    let n13 = word_after(w13, w14, n6, n11);
+    let n14 = word_after(w14, w15, n7, n12);
+    let n15 = word_after(w15, n0, n8, n13);
+    [n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15]
+}
+
+/// A word of the schedule, from those 16, 15, 7 and 2 places back.
+fn word_after(w16: u32, w15: u32, w7: u32, w2: u32) -> u32 {
+    let small0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
+    let small1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
+    w16.wrapping_add(small0).wrapping_add(w7).wrapping_add(small1)
+}
+
 fn one_block(state: [u32; START.len()], block: &[u8; BLOCK_BYTES]) -> [u32; START.len()] {
-    let mut schedule = [0u32; ROUNDS.len()];
-    for (place, word) in schedule.iter_mut().zip(block.as_chunks::<{ size_of::<u32>() }>().0) {
+    let mut words = [0u32; WORDS];
+    for (place, word) in words.iter_mut().zip(block.as_chunks::<{ size_of::<u32>() }>().0) {
         *place = u32::from_be_bytes(*word);
     }
-    // Each word past the block's is made from the words 16, 15, 7 and 2 places back.
-    let mut made = BLOCK_BYTES / size_of::<u32>();
-    while let Some((before, after)) = schedule.split_at_mut_checked(made) {
-        let Some(place) = after.first_mut() else { break };
-        if let [.., w16, w15, _, _, _, _, _, _, _, w7, _, _, _, _, w2, _] = *before {
-            let small0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
-            let small1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
-            *place = w16.wrapping_add(small0).wrapping_add(w7).wrapping_add(small1);
-        }
-        made = made.saturating_add(1);
-    }
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
-    for (constant, scheduled) in ROUNDS.iter().zip(schedule) {
-        let big1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-        let choice = (e & f) ^ (!e & g);
-        let first = h
-            .wrapping_add(big1)
-            .wrapping_add(choice)
-            .wrapping_add(*constant)
-            .wrapping_add(scheduled);
-        let big0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-        let majority = (a & b) ^ (a & c) ^ (b & c);
-        let second = big0.wrapping_add(majority);
-        h = g;
-        g = f;
-        f = e;
-        e = d.wrapping_add(first);
-        d = c;
-        c = b;
-        b = a;
-        a = first.wrapping_add(second);
+    for constants in ROUNDS.as_chunks::<WORDS>().0 {
+        for (constant, scheduled) in constants.iter().zip(words) {
+            let big1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let choice = (e & f) ^ (!e & g);
+            let first = h
+                .wrapping_add(big1)
+                .wrapping_add(choice)
+                .wrapping_add(*constant)
+                .wrapping_add(scheduled);
+            let big0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let majority = (a & b) ^ (a & c) ^ (b & c);
+            let second = big0.wrapping_add(majority);
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(first);
+            d = c;
+            c = b;
+            b = a;
+            a = first.wrapping_add(second);
+        }
+        words = next_words(words);
     }
     let [s0, s1, s2, s3, s4, s5, s6, s7] = state;
     [

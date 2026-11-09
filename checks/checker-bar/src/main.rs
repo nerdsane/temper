@@ -3,6 +3,7 @@
 //! - `stamp <in> <out>`: fills each proof's `(proves ?)` with its question's hash.
 //! - `run <pack> [threads] [repeats]`: checks every case, says how many it accepted, and the least time.
 //! - `one <question file> <proof file>`: one case as one process, for what a whole process costs.
+//! - `questions <pack>`: reads every case's question and no proof, for what reading alone costs.
 //! - `sha <file>..`: each file's SHA-256 as the checker takes it, to hold it to another program's.
 //!
 //! A pack is `=== <name>`, a question, a line `--- `, a proof, and so on. Its text may hold a private app's question,
@@ -83,6 +84,16 @@ fn stamp(from: &str, to: &str) {
     fs::write(to, out).expect("the stamped pack");
 }
 
+fn questions(path: &str) {
+    let pack = fs::read_to_string(path).expect("the pack");
+    let cases = cases(&pack);
+    let read = cases
+        .iter()
+        .filter(|case| read_question(&mut Terms::new(), case.question).is_ok())
+        .count();
+    println!("cases={} read={read}", cases.len());
+}
+
 fn run(path: &str, threads: usize, repeats: usize) {
     let began = Instant::now();
     let pack = fs::read_to_string(path).expect("the pack");
@@ -124,6 +135,7 @@ fn main() {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["stamp", from, to] => stamp(from, to),
+        ["questions", path] => questions(path),
         ["run", path] => run(path, 1, 1),
         ["run", path, threads] => run(path, threads.parse().expect("threads"), 1),
         ["run", path, threads, repeats] => run(path, threads.parse().expect("threads"), repeats.parse().expect("repeats")),

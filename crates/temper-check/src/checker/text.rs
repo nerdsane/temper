@@ -42,6 +42,9 @@ use super::hash::{Hash, sha256};
 /// The room a list gets at once, which is what its first item would get anyway.
 const LIST_ROOM: usize = 4;
 
+/// About what a line of a text holds, for how much room its lines get at once.
+const BYTES_PER_COMMAND: usize = 48;
+
 /// One S-expression.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sexp<'a> {
@@ -895,7 +898,7 @@ pub fn read_sexps_by<'t, C: Cut>(cut: &C, top: Limit<Levels>, text: &'t str) -> 
 @*/ {
     /*@ proof { encode_utf8_valid_utf8(text@); is_char_boundary_start_end_of_seq(text.spec_bytes()); } @*/
     let bytes = text.as_bytes();
-    let mut found = Vec::new();
+    let mut found = Vec::with_capacity(bytes.len() / BYTES_PER_COMMAND);
     let mut at = 0;
     /*@ proof { assert(shapes(found@, 0) =~= Seq::<Read>::empty()); all_after_nothing(all_at(bytes@, 0, top.levels())); } @*/
     while at < bytes.len()
@@ -4558,7 +4561,7 @@ impl Reading<'_> {
                             return Err(Why::Unsupported);
                         }
                         self.refuse_hidden_head(head, scope.as_slice())?;
-                        let mut args: Vec<TermId> = Vec::new();
+                        let mut args: Vec<TermId> = Vec::with_capacity(items.len());
                         let mut at: usize = 1;
                         while at < items.len()
                         /*@
