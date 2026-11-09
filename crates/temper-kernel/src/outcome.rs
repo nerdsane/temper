@@ -125,6 +125,8 @@ pub enum CallEnded<'a> {
     MayHaveRun,
 }
 
+/*@ } @*/
+
 impl<'a> CallEnded<'a> {
     /// What its handler replied, if it did.
     #[must_use]
@@ -142,8 +144,6 @@ impl<'a> From<Option<&'a [u8]>> for CallEnded<'a> {
         reply.map_or(Self::MayHaveRun, Self::Replied)
     }
 }
-
-/*@ } @*/
 
 /// What the caller of a write to this actor hears. Committed comes only from a reply that says so, refused and
 /// failed only when nothing of the move committed, and whatever else a handler may have done is unknown.
