@@ -123,3 +123,7 @@ scenario=a_verifier_no_kernel_ships_is_refused seed=0 commit=321957fea3caed5c4b3
 A move's message reaches a record of another actor, and its end comes back to the sender, as a node's program runs one. At the commit below the router drops what a handler sends, as a node with no Messaging did, since `temperd_runtime::node` started the engine alone and its event loop dropped `Event::Deliver`. The next commit but one puts the router back and starts a node with Messaging.
 
 scenario=a_quint_message_reaches_another_actor seed=1 commit=22a1c171acb3cf9713dd285be3c05821fbbbb74d assertion=transition 2018: 3 errands were sent to Desk-d1 and no message landed: the logs hold only {Name("open_desk"), Name("send"), Name("tidy")}
+
+The same, again on main's tree, since `watching.rs`, the judge it shares, changed on main after the line above. The next commit but one puts the router back.
+
+scenario=a_quint_message_reaches_another_actor seed=1 commit=58198536840a98d2bb8e838372405a728bef4cd7 assertion=transition 2018: 3 errands were sent to Desk-d1 and no message landed: the logs hold only {Name("open_desk"), Name("send"), Name("tidy")}
