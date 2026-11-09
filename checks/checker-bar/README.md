@@ -43,6 +43,33 @@ earlier trial wrote as Bend proofs, as questions, with cvc5's proofs through the
 agent's, and a solver's are longer, so `scale30_hand.py` writes the 30-state machine's as an agent would: by the cases
 of the state and the action, one fact each.
 
+## What it said
+
+On this laptop (AMD Ryzen AI 7 PRO 350, 8 cores and 16 threads, under a load of about 25 from other work), on 9 November 2026,
+with Bend 2.0.39. Each is the least of a few runs of a whole process, one core being `taskset`, and instructions in user
+code. It says what these ran on and no more: run it again before reading a number as today's.
+
+| `proofs_3200`: 17,074 cases | one core, ms | instructions | many cores, ms |
+|---|---|---|---|
+| small checker | 535 | 5.81e9 | 83, on 16 threads |
+| BendTT kernel, the proven one | 1,488 | 10.29e9 | 196, 16 files at once |
+| `bend --check-only`, the fast one, not proven | 4,961 | | 1,813, as it runs |
+| `bend --verdict`, both | | | 6,630, as it runs |
+
+Each side's reading of definitions taken off: small checker 310 ms and 2.69e9, BendTT 939 ms and 4.51e9. The third
+reading above, our whole against Bend's theorems alone: 535 ms against 939 ms by the clock, and 5.81e9 against 4.51e9
+instructions, which it loses. Sizes 100, 400 and 1600 say the same.
+
+| Temper's claims, one core | small checker, ms, instructions | BendTT kernel, ms, instructions | `bend --check-only`, ms |
+|---|---|---|---|
+| the account, 3 questions, cvc5's proofs | 3.7, 10.5e6 | 6.0, 10.7e6 | 444 |
+| the order, cvc5's proof | 3.0, 13.1e6 | 4.5, 8.0e6 | 391 |
+| the 30-state machine, cvc5's proof, 18,518 commands | 46.1, 318.6e6 | 24.5, 251.3e6 | 733 |
+| the 30-state machine, an agent's proof, 9,927 commands | 22.4, 196.8e6 | 24.5, 251.3e6 | 733 |
+
+So a solver's proof of the 30-state machine loses to Bend's kernel on one core: Bend's proof is an agent's and comes
+to 900 computations, and cvc5's is twice as long as one an agent would write.
+
 ## Running it
 
 ```sh
