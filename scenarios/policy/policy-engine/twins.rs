@@ -19,15 +19,18 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::limits::POLICY_WORK;
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
 use temper_ir::values::{Name, OpaqueId, Type, Value};
+use temper_kernel::MakesMachine;
 use temper_kernel::commit::{MoveMachine, MoveRequest};
 use temper_kernel::policy::{Authority, HeldGrant, REQUEST_KEYS};
 use temper_policy::machine_for;
 use temper_sim::{Options, Schedule};
 
-use super::judge::{Asked, Ends, Makes, run_moves, shuffled};
+use super::judge::{Asked, Ends, armings, names_of, run_moves, shuffled};
 use crate::Ending;
 
 pub const NOTE: &str = "Note";
+/// The moves of a `Note` a fire may run.
+pub const FIRED: [&str; 2] = ["Settle", "Stamp"];
 pub const SHADOW: &str = "Shadow";
 pub const ECHO: &str = "Echo";
 /// As close to the caller kinds as a type's name can come: their own names.
@@ -380,6 +383,14 @@ pub fn app() -> App {
     let mut records = Vec::new();
     let mut actions = Vec::new();
     let mut statements = Vec::new();
+    let mut timers = Vec::new();
+    for kind in FIRED {
+        let (arming, armed) = armings(&a_move(&action_name(NOTE, kind), NOTE, vec![]));
+        let who = Who::Caller(CallerKind::Person);
+        statements.push(statement(Decision::Permit, who, NOTE, &names_of(&arming), None));
+        actions.extend(arming);
+        timers.extend(armed);
+    }
     for of in types {
         let fields = fields_of(of);
         records.push(record_type(
@@ -406,7 +417,7 @@ pub fn app() -> App {
         records,
         actions,
         rules: vec![],
-        timers: vec![],
+        timers,
         imports: vec![],
         doors: vec![],
         module_contracts: vec![],
@@ -423,7 +434,8 @@ pub fn app() -> App {
 /// The machine of the app of twins, as a host makes one.
 #[derive(Debug)]
 pub struct TwinApp;
-impl Makes for TwinApp {
+impl MakesMachine for TwinApp {
+    type Machine = MoveMachine;
     fn machine() -> MoveMachine {
         machine_for(app(), grants(), POLICY_WORK.value())
     }
@@ -437,9 +449,17 @@ pub fn actor_of((record, record_id): Named<'_>) -> String {
     format!("{}-{record_id}", record.to_ascii_lowercase())
 }
 
-/// A request of this action by this caller on this record.
+/// A request of this action by this caller on this record. The judge gives each ask of it a key of its own.
 pub fn request_of(record_id: &str, action: &str, who: &Principal, input: Vec<(String, Value)>) -> MoveRequest {
-    MoveRequest::new(name(action), id(record_id), input, who.clone())
+    MoveRequest {
+        action: name(action),
+        record: id(record_id),
+        input,
+        principal: who.clone(),
+        key: String::new(),
+        trace_context: vec![],
+        platform_positions: vec![],
+    }
 }
 
 /// The first move on a record, by its owner, with what a caller chose in whatever shadows.

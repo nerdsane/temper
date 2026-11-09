@@ -113,20 +113,6 @@ pub struct MoveRequest {
 }
 
 impl MoveRequest {
-    /// A caller's request, which asks one move and carries nothing else of its own: no key, no trace context and
-    /// no platform log read.
-    pub const fn new(action: Name, record: OpaqueId, input: Vec<(String, Value)>, principal: Principal) -> Self {
-        Self {
-            action,
-            record,
-            input,
-            principal,
-            key: String::new(),
-            trace_context: Vec::new(),
-            platform_positions: Vec::new(),
-        }
-    }
-
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'm'];
         put_text(self.action.as_str(), &mut out);
@@ -1677,14 +1663,13 @@ impl ActorMachine for MoveMachine {
     /// A timer's payload is the move it fires, and the row that move commits spends the timer's arming. It
     /// fires only under G-LIVE and G-DUE, read here in the transaction of its own commit, so it may come any
     /// number of times and each arming fires once (S-WORK-02). A timer the log never armed has no arming to
-    /// check, which no commit can leave set: only a fixture that hands a move through the seam does that, under
-    /// a name no declaration need hold.
+    /// check, which no commit can leave set: only a fixture that hands a move through the seam does that.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
         let request = MoveRequest::from_bytes(&timer.payload)?;
-        let fired = Name::parse(&timer.name).ok();
+        let fired = Name::parse(&timer.name)?;
         let log = LogSoFar::read(self.table.app(), txn)?;
-        if let Some(armed_name) = fired.as_ref().filter(|name| log.ever_armed.contains(*name)) {
-            let Some(armed) = log.live_arming(armed_name, &request) else {
+        if log.ever_armed.contains(&fired) {
+            let Some(armed) = log.live_arming(&fired, &request) else {
                 return Ok(());
             };
             // Commit time is what the due check reads, and this clock may have stepped back since the host
@@ -1695,7 +1680,7 @@ impl ActorMachine for MoveMachine {
                 return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
             }
         }
-        self.commit_move(log.next_position, log, &request, Cause::TimerFire, fired.as_ref(), txn)?;
+        self.commit_move(log.next_position, log, &request, Cause::TimerFire, Some(&fired), txn)?;
         Ok(())
     }
 
