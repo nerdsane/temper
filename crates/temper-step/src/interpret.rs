@@ -1112,3 +1112,81 @@ fn timer_due<S: Evaluates>(
 }
 
 /*@ } @*/
+
+// ---- what the explorer reads of an app ----
+
+/// Each literal this expression compares something with, for what a search tries as an input (S-VERIFY-04).
+pub fn compared_literals(expr: &Expr) -> Vec<&Value> {
+    let mut literals = Vec::new();
+    let mut pending = alloc::vec![expr];
+    while let Some(current) = pending.pop() {
+        if let Expr::Binary(op, one, two) = current
+            && matches!(
+                op,
+                BinaryOp::Equal
+                    | BinaryOp::NotEqual
+                    | BinaryOp::Less
+                    | BinaryOp::LessOrEqual
+                    | BinaryOp::Greater
+                    | BinaryOp::GreaterOrEqual
+            )
+        {
+            for side in [one, two] {
+                if let Expr::Literal(value) = side.as_ref() {
+                    literals.push(value);
+                }
+            }
+        }
+        pending.extend(current.parts());
+    }
+    literals
+}
+
+/// The type of each table this expression goes through by its ids, once for each time it does (S-VERIFY-04).
+pub fn tables_gone_through(expr: &Expr) -> Vec<&Name> {
+    let mut tables = Vec::new();
+    let mut pending = alloc::vec![expr];
+    while let Some(current) = pending.pop() {
+        if let Expr::Unary(UnaryOp::Keys, table) = current
+            && let Expr::Table(record) | Expr::NextTable(record) = table.as_ref()
+        {
+            tables.push(record);
+        }
+        pending.extend(current.parts());
+    }
+    tables
+}
+
+/// The action of each intent and each message this action sends.
+pub fn actions_it_sends_to(action: &Action) -> Vec<&Name> {
+    let sends = action.follow_ons.iter().filter_map(|follow_on| match follow_on {
+        FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } => Some(action),
+        FollowOn::ToOtherApp(_)
+        | FollowOn::ArmTimer { .. }
+        | FollowOn::CancelTimer { .. }
+        | FollowOn::OutsideCall { .. }
+        | FollowOn::ModuleCall { .. }
+        | FollowOn::Grant(_) => None,
+    });
+    sends.collect()
+}
+
+/// The action of each message this action sends to the id in this input key.
+pub fn actions_it_sends_to_input<'a>(action: &'a Action, key: &Name) -> Vec<&'a Name> {
+    let sends = action.follow_ons.iter().filter_map(|follow_on| match follow_on {
+        FollowOn::Message {
+            action,
+            to: Expr::Input(input),
+            ..
+        } if input == key => Some(action),
+        FollowOn::Message { .. }
+        | FollowOn::Intent { .. }
+        | FollowOn::ToOtherApp(_)
+        | FollowOn::ArmTimer { .. }
+        | FollowOn::CancelTimer { .. }
+        | FollowOn::OutsideCall { .. }
+        | FollowOn::ModuleCall { .. }
+        | FollowOn::Grant(_) => None,
+    });
+    sends.collect()
+}

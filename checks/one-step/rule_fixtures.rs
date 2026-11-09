@@ -1343,7 +1343,7 @@ fn is_checked_on_moves<'a>(app: &App, rule: &'a Rule) -> Option<&'a Expr> {
             let first = roots.next();
             roots.all(|root| Some(root) == first).then_some(holds)
         }
-        RuleForm::Liveness { .. } => None,
+        RuleForm::Liveness { .. } | RuleForm::Policy { .. } => None,
     }
 }
 

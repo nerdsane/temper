@@ -2,7 +2,8 @@
 //! `checks/82-proof-budget`.
 //!
 //! `search <scratch>` holds S-VERIFY-04 and `follow-ons <scratch>` holds S-WORK-12, each on small step
-//! functions of its own, checked against Stateright and TLC on the same instance. `proof-budget <solvers>
+//! functions of its own and on small apps through the real step, checked against Stateright and TLC on the
+//! same instance. `proof-budget <solvers>
 //! <scratch>` holds B-04, and `calibrate <solvers> <scratch>` prints what B-04's numbers were worked out
 //! from, by the clock, which is for its one calibration and turns nothing red. `instructions <scratch>` is
 //! B-04's comparison alone, for a machine with a hardware counter to judge what `search` and `proof-budget`
@@ -10,12 +11,14 @@
 //! alone. Each exits 1 when a promise fails and 2 when it can't tell, such as when TLC does not finish or
 //! there is no counter.
 
+mod apps;
 mod b04;
 mod budget;
 mod compare;
 mod fixtures;
 mod follow_ons;
 mod lean_agreement;
+mod on_the_step;
 mod reference;
 mod search_checks;
 mod tlc;
