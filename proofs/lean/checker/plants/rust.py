@@ -129,6 +129,12 @@ PLANTS = [
     ("cnf-or-pos-no-not",A,"    let mut clause = Terms::list_of(&[negated]);\n","    let mut clause = Terms::list_of(&[*disjunction]);\n"),
     ("cnf-or-neg-no-not",A,"    let parts = Terms::list_of(&[*disjunction, negated]);","    let parts = Terms::list_of(&[*disjunction, item]);\n    let _ = negated;"),
     ("without-removes-all",A,"            items.remove(at);\n","            items.clear();\n"),
+    # ---- absorb ----
+    ("absorb-with-no-zero",A,"    if !all_among(&[zero], items.as_slice()) {\n        return Err(Why::SideConditionFails);\n    }\n","    let _ = (&zero, &items);\n"),
+    ("absorb-of-what-is-no-list",A,"    if terms.op_args(list, op)?.is_none() {\n        return Err(Why::SideConditionFails);\n    }\n",""),
+    ("absorb-to-any-item",A,"    } else if zero == TRUE {\n        (Op::Or, FALSE)\n    } else {\n        return Err(Why::SideConditionFails);\n    };\n    if terms.op_args(list, op)","    } else {\n        (Op::Or, FALSE)\n    };\n    if terms.op_args(list, op)"),
+    ("absorb-loses-its-zero",A,"    let (op, identity) = if zero == FALSE {\n        (Op::And, TRUE)\n","    let (op, identity) = if zero == FALSE {\n        (Op::And, FALSE)\n"),
+    ("absorb-nothing-through-an-or",A,"    } else if zero == TRUE {\n        (Op::Or, FALSE)\n","    } else if zero == TRUE && false {\n        (Op::Or, FALSE)\n"),
     ("aci-flatten-drops",A,"        found.append(&mut more);\n        at = at.saturating_add(1);","        found.append(&mut more);\n        at = items.len();"),
     ("symm-loses-not",A,"    let turned = terms.equals(right, left)?;\n    Ok(terms.not(turned)?)","    let turned = terms.equals(right, left)?;\n    Ok(turned)"),
     ("skolem-intro-other",A,"    let of = *of;\n    Ok(terms.equals(*purified, of)?)","    let of = *of;\n    let _ = of;\n    Ok(terms.equals(*purified, *purified)?)"),

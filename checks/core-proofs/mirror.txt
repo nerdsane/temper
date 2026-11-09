@@ -24,7 +24,7 @@ none Substitution.lean:valuesOf what a substitution means, for Lean's soundness 
 50d1a9c9244d0173adfa69f4182d26d0c3a74930c5e51a6142b50fbbac2a5a70 Proof.lean:Frame,State <= Frame,State,state_start
 8bd9d604ee38b2b6c6654786845b030e08dbc2ce32064b196a05b65cc4a8a1f7 Proof.lean:visible,opens,conclude,premisesOf <= lookup,frames_lookup,visible,opens,conclude,premises_of
 41ba51c29ad4ac93cc237eacfec6aca6c8d9dd2986d50dd345fe7ea5e328d9bc Proof.lean:Command,checkCommand,checkedConclusion <= Rule,Command,check_plain,check_command,checked_conclusion
-3b4523d541ba78c2d80c24de1493f320d5ab9e88c858f2945fe43a16b37cd943 Proof.lean:congUnderQuantifier,stepConclusion <= cong_under_quantifier,cong_step,computed_conclude,lemma_step,lemma_conclusion,step_conclusion
+5e88039bbacfaee1968c877f985e1d436002163af06b4193a620e9ee2e1e9f9b Proof.lean:congUnderQuantifier,stepConclusion <= cong_under_quantifier,cong_step,computed_conclude,lemma_step,lemma_conclusion,step_conclusion
 ee45b63cea8ab1468ca9a96e73acc4d7c08f38ee44f5568077525936eb558137 Proof.lean:argumentExists <= argument_exists,arg_tree,arg_trees,args_held,may_run,gives
 7604868079a667058e50c29113cd796edd9a9ff419a9f108ca6b25f3c7bfbf91 Proof.lean:runCommands,accepts <= run_commands,accepts,ends_as_a_proof_must
 none Proof.lean:firstRefused which command a refusal names, which promises nothing
@@ -45,6 +45,7 @@ c1b885aa263250f2baa1424d030b18941e8e981eb7d7b8e2a244337cea8f6068 Rules/Clauses.l
 ea6ab10397518288d1a36e48352671b600e814e6148620decc6276a18a27ed0c Rules/Clauses.lean:readClause,chainStep,chainLeft,chainMResolution <= read_clause,other_than,chain_step,chain_left,chain_ends_in,chain_m_resolution
 ea65a74d763513808c08ae624fc5912dc1d538ac97ddd1bc163ce83550eab447 Rules/Clauses.lean:factoring,reordering <= factoring,erase_dups,reordering
 cc6244381aa68bbb07ca11890824e81608168b0cb62422a3c9ab16c6cd40c71b Rules/Clauses.lean:flattenOr,flattenOrList,flattenAnd,flattenAndList,sameMembers,Term.isApp,sameUnderAci,aciNorm <= flatten,flatten_list,same_under_aci,aci_norm
+1df276376724010d81a696b150c6a9322bc2121c239239a8cf2bd75b70bd0ce3 Rules/Clauses.lean:absorb <= absorb
 e58d5669eabc2b3a7f81277ac370aba4958a61e0589aa66fe4a4f3f5ffcde69b Rules/Equality.lean:symm,endOfChain,trans <= symm,end_of_chain,trans
 99732038968d558de479ff8b0774d4f6b3e46e826f6df030f674e1764e668880 Rules/Equality.lean:rightSides,Head.notForCong,cong,naryCong <= right_sides,not_for_cong,cong,nary_cong
 ccc1aede7dc401201a6c995cb81832208f0ef827096397a0d169fe46e8a207dc Rules/Evaluate.lean:Literal,Literal.toTerm,Literal.asBool?,Literal.asInt?,literalsApplied <= Literal,literal_term,all_true,any_true,sum_of,product_of,literals_applied

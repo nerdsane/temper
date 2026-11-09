@@ -889,6 +889,20 @@ pub open spec fn aci_norm(sig: Sig, args: Seq<Tm>) -> Option<Tm> {
     }
 }
 
+/// Lean's `absorb`.
+pub open spec fn absorb(args: Seq<Tm>) -> Option<Tm> {
+    if args.len() == 1 && is_eq(args[0]) && (
+        (eq_right(args[0]) == Tm::Bool(false) && is_op(eq_left(args[0]), Op::And)
+            && flatten(Op::And, true, eq_left(args[0])).contains(Tm::Bool(false)))
+        || (eq_right(args[0]) == Tm::Bool(true) && is_op(eq_left(args[0]), Op::Or)
+            && flatten(Op::Or, false, eq_left(args[0])).contains(Tm::Bool(true)))
+    ) {
+        Some(args[0])
+    } else {
+        None
+    }
+}
+
 // ---- Checker/Rules/Quantifiers.lean ----
 
 /// `t` is `(forall ..)`.
@@ -1953,6 +1967,7 @@ pub open spec fn computed_conclude(
         Computed::DistinctElim => distinct_elim(args),
         Computed::DistinctValues => distinct_values(sig, args),
         Computed::AciNorm => aci_norm(sig, args),
+        Computed::Absorb => absorb(args),
         Computed::Evaluate => evaluate(args),
         Computed::ArithSumUb => arith_sum_ub(ps),
         Computed::ArithMultPos => arith_mult(true, args),

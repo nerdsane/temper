@@ -72,6 +72,7 @@ pub fn apply_proved(
         Computed::DistinctElim => distinct_elim(terms, args),
         Computed::DistinctValues => distinct_values(terms, args),
         Computed::AciNorm => aci_norm(terms, args),
+        Computed::Absorb => absorb(terms, args),
         Computed::Evaluate => arith::evaluate(terms, args),
         Computed::ArithSumUb => arith::arith_sum_ub(terms, premises),
         Computed::ArithMultPos => arith::arith_multiply(terms, args, true),
@@ -2388,6 +2389,61 @@ fn aci_norm(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named ma
         }
         temper_step::terms::lemma_parts_sorted(before.sig(), Head::Op(Op::Eq), seq![l, r]);
         lemma_formula_side(before, left, right);
+    }
+    @*/
+    Ok(*equality)
+}
+
+/// `absorb`: `false` under an `and`, or `true` under an `or`, through its own nesting, is the whole of it.
+fn absorb(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
+/*@
+    requires
+        old(terms).well(),
+        args_held(*old(terms), args@),
+    ensures
+        gives(*old(terms), *final(terms), made, lean::absorb(arg_trees(*old(terms), args@))),
+@*/ {
+    let [Arg::Term(equality)] = args else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    /*@
+    let ghost before = *terms;
+    proof {
+        assert(args@[0] == Arg::Term(*equality));
+        assert(arg_trees(before, args@)[0] == before.tm(*equality));
+        assert(before.holds(*equality));
+        before.lemma_truths();
+    }
+    @*/
+    let Some((list, zero)) = terms.eq_sides(*equality)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let (op, identity) = if zero == FALSE {
+        (Op::And, TRUE)
+    } else if zero == TRUE {
+        (Op::Or, FALSE)
+    } else {
+        return Err(Why::SideConditionFails);
+    };
+    if terms.op_args(list, op)?.is_none() {
+        return Err(Why::SideConditionFails);
+    }
+    let items = flattened(terms, list, op, identity, terms.depth())?;
+    if !all_among(&[zero], items.as_slice()) {
+        return Err(Why::SideConditionFails);
+    }
+    /*@
+    proof {
+        let side = if op == Op::And { true } else { false };
+        assert(before.tm(identity) == Tm::Bool(side));
+        assert(before.tm(identity)->Bool_0 == side);
+        assert(forall|t: Tm| #[trigger] lean::flatten(op, side, before.tm(list)).contains(t) <==> before.tms(items@).contains(t));
+        let one: Seq<TermId> = seq![zero];
+        assert(items@.contains(zero));
+        let k = choose|k: int| 0 <= k < items@.len() && items@[k] == zero;
+        assert(before.tms(items@)[k] == before.tm(zero));
+        assert(before.tms(items@).contains(before.tm(zero)));
+        assert(lean::flatten(op, side, before.tm(list)).contains(before.tm(zero)));
     }
     @*/
     Ok(*equality)

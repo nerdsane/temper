@@ -339,4 +339,53 @@ theorem aciNorm_is_sound : Sound aciNorm := by
     exact value_eq_of_holds_iff m hEnv hsort h2 (holds_of_sameUnderAci hsame)
   · simp at h
 
+/-- This is cvc5's `absorb` on Booleans: `false` under an `and`, or `true` under an `or`, through its own
+nesting, is the whole of it. -/
+def absorb : RuleFn
+  | _, _, [.eq a .false_] =>
+      if a.isApp .and && (flattenAnd a).contains .false_ then some (.eq a .false_) else none
+  | _, _, [.eq a .true_] =>
+      if a.isApp .or && (flattenOr a).contains .true_ then some (.eq a .true_) else none
+  | _, _, _ => none
+
+theorem absorb_is_sound : Sound absorb := by
+  intro sig premises args c h hs hc m env hEnv hp
+  unfold absorb at h
+  split at h
+  · rename_i a
+    split at h
+    · simp only [Option.some.injEq] at h; subst h
+      rename_i hcond
+      simp only [Bool.and_eq_true, List.contains_iff_mem] at hcond
+      obtain ⟨_, h1, h2⟩ := sortOf_eq_inv hc
+      have hz : sortOf sig (.bool false) = some .bool := by rw [sortOf]
+      rw [hz, Option.some.injEq] at h2
+      subst h2
+      simp only [holds_eq]
+      apply value_eq_of_holds_iff m hEnv h1 hz
+      constructor
+      · intro hold
+        exact absurd ((holds_flattenAnd a).1 hold _ hcond.2) (by simp)
+      · intro hold
+        exact absurd hold (by simp)
+    · simp at h
+  · rename_i a
+    split at h
+    · simp only [Option.some.injEq] at h; subst h
+      rename_i hcond
+      simp only [Bool.and_eq_true, List.contains_iff_mem] at hcond
+      obtain ⟨_, h1, h2⟩ := sortOf_eq_inv hc
+      have hz : sortOf sig (.bool true) = some .bool := by rw [sortOf]
+      rw [hz, Option.some.injEq] at h2
+      subst h2
+      simp only [holds_eq]
+      apply value_eq_of_holds_iff m hEnv h1 hz
+      constructor
+      · intro _
+        simp
+      · intro _
+        exact (holds_flattenOr a).2 ⟨_, hcond.2, by simp⟩
+    · simp at h
+  · simp at h
+
 end Checker

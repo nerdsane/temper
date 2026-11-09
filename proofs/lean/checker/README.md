@@ -15,9 +15,9 @@ theorem: each rests on no more than Lean's three standard axioms, `propext`, `Cl
 what Verus has proved so far, listed under "What Verus proves of the Rust", and past that, the comparison
 below, as far as it reaches.
 
-- **Every rule as Lean states it is sound.** Of the Rust table's 151 rows, 104 are data there and are
+- **Every rule as Lean states it is sound.** Of the Rust table's 152 rows, 104 are data there and are
   generated into `Checker/Rules/Rows.lean` as that same data, each with a theorem `<row>_valid`.
-  `Row.apply_is_sound` proves matching and building right once, for all of them. 46 are written by hand,
+  `Row.apply_is_sound` proves matching and building right once, for all of them. 47 are written by hand,
   each beside a theorem `<row>_is_sound`, as ports of what `apply.rs` and `arith.rs` do: the polynomial
   normal form with its non-linear products, `evaluate` with `xor`, `(* c d 1)`, and binders over any
   number of variables. `lemma` is a kind of command. `every_rule_is_sound` gathers the table, and a row
@@ -61,15 +61,15 @@ below, as far as it reaches.
 - **Stored proofs have gone through both checkers** (`translate/both.py`, results in `both.out`). The
   gate's translator wrote cvc5's proofs into the one proof language, kept in `stored/`, and Lean's kernel
   runs Lean's checker on them, on the very text the Rust checker reads:
-  - 17 solver proofs and 5 agent's proofs, all the manifest accepts, are accepted by both (`Replay/`).
-  - 132 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
+  - 18 solver proofs and 5 agent's proofs, all the manifest accepts, are accepted by both (`Replay/`).
+  - 135 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
     command, but for what "Where the two differ" lists. Of a question it can't read, Lean's side is the
     reader's refusal.
   - 3 proofs citing a real lemma the Rust checker must not hold, under declarations they can't share or as
     another checker's, are refused by it. Lean's reader refuses the first kind too and doesn't model the second.
-  - 344 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
+  - 367 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
     differently, and shapes that a plant in the Rust would otherwise slip past. Each is marked and goes through
-    both. They hold no row's whole behaviour: `plants/rust.py` plants 132 bugs in the Rust, each caught by
+    both. They hold no row's whole behaviour: `plants/rust.py` plants 137 bugs in the Rust, each caught by
     a case or a stored proof, and a bug it doesn't list may still go unseen.
   - 8 whole proofs on a question with no model (`both/whole.txt`), so that a proof reaching `false` is
     seen with a scope open and cut short.
@@ -248,6 +248,7 @@ plants are the reader's, and aren't among these.
 | `distinct-elim` | `distinctElim` | `apply::distinct_elim` | yes |
 | `distinct_values` | `distinctValues` | `apply::distinct_values`, `arith::are_distinct_values` | yes |
 | `aci_norm` | `aciNorm` | `apply::aci_norm`, with `flattened` | yes |
+| `absorb` | `absorb` | `apply::absorb`, with `flattened` | yes |
 | `instantiate` | `instantiate` | `apply::instantiate`, with `Terms::substitute` | yes |
 | `skolemize` | `skolemize` | `apply::skolemize`, with `Terms::substitute` | yes |
 | `skolem_intro` | `skolemIntro` | `apply::skolem_intro` | yes |
@@ -366,7 +367,7 @@ Verus can say there are no others.
   pins each pair's text in `mirror.txt`, so neither side moves without someone saying they read the two again, and it
   fails on a definition of the Lean a rule's code answers to with no pair and no reason. That forces the reading and
   doesn't do it. And the cases in `both/` run the Rust, which Verus holds to `lean.rs`, against Lean's own checker on
-  344 edges, which is what catches a mirror that says something else where a case reaches it.
+  367 edges, which is what catches a mirror that says something else where a case reaches it.
 - **Where `lean.rs` says more than Lean on what no run reaches.** `build_shape` reads a row's `(and)` as `true`, where Lean
   has `.app .and []`, and a row of `Singleton` or `List` has no `Row` in Lean: no row of the table writes either but as
   `Lists.lean` does, and that is read off the table, not proved. `is_key` answers for a sort outside the table where Lean

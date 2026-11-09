@@ -47,6 +47,7 @@ pub enum Computed {
     DistinctElim,
     DistinctValues,
     AciNorm,
+    Absorb,
     Evaluate,
     ArithSumUb,
     ArithMultPos,
@@ -159,7 +160,7 @@ const fn from_premise(name: &'static str, vars: &'static str, premise: &'static 
 }
 
 /// Every rule there is.
-pub const RULES: [Row; 151] = [
+pub const RULES: [Row; 152] = [
     // ---- logic: one premise's shape gives a clause or a fact ----
     rewrite("split", "(F Bool)", "F", "(or F (not F))"),
     schema("eq_resolve", "(F Bool) (G Bool)", "F (= F G)", "", "G"),
@@ -694,6 +695,12 @@ pub const RULES: [Row; 151] = [
         "aci_norm",
         Computed::AciNorm,
         "(= a b) where a and b, flattened through one of and or or and dropping its identity, hold the same items",
+    ),
+    computed(
+        "absorb",
+        Computed::Absorb,
+        "(= t false) where t is an and holding false, or (= t true) where t is an or holding true, through its own \
+         nesting",
     ),
     computed(
         "evaluate",

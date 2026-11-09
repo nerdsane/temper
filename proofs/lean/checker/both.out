@@ -13,6 +13,7 @@ accepted  by both  unique_owner_over_a_map
 accepted  by both  unique_owner_any_number_of_records
 accepted  by both  child_points_at_live_parent
 accepted  by both  someone_is_still_owner
+accepted  by both  either_way_needs_another_value
 accepted  by both  timer_rank_goes_down
 accepted  by both  approval_waits_for_a_person
 accepted  by both  agent no_number_is_both
@@ -62,6 +63,9 @@ refused   by both  a_negative_scale_keeps_at_least: Rust 1 ConclusionDiffers; Le
 refused   by both  a_negative_scale_makes_equal_less_than: Rust 1 ConclusionDiffers; Lean accepts = false; refused at the same command, 1
 refused   by both  adding_what_goes_the_other_way: Rust 3 PremisesDoNotFit; Lean accepts = false; refused at the same command, 3
 refused   by both  an_and_normalised_to_what_it_does_not_hold: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
+refused   by both  an_and_absorbed_with_no_false_in_it: Rust 3 SideConditionFails; Lean accepts = false; refused at the same command, 3
+refused   by both  an_or_absorbed_to_false: Rust 2 SideConditionFails; Lean accepts = false; refused at the same command, 2
+refused   by both  an_and_absorbed_to_what_it_holds: Rust 2 SideConditionFails; Lean accepts = false; refused at the same command, 2
 refused   by both  distinct_with_another_meaning: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
 refused   by both  a_forall_eliminated_to_another_result: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
 refused   by both  a_forall_eliminated_on_no_variable_of_its_own: Rust 1 SideConditionFails; Lean accepts = false; refused at the same command, 1
@@ -496,9 +500,32 @@ no  line 362: rust=refused 1 Term
 ok  line 363: rust=passes
 ok  line 364: rust=passes
 ok  line 365: rust=passes
-no  line 368: rust=refused 4 SideConditionFails
+ok  line 368: rust=passes
 ok  line 369: rust=passes
 ok  line 370: rust=passes
+ok  line 371: rust=passes
+ok  line 372: rust=passes
+ok  line 373: rust=passes
+ok  line 374: rust=passes
+no  line 375: rust=refused 1 SideConditionFails
+no  line 376: rust=refused 1 SideConditionFails
+no  line 377: rust=refused 1 SideConditionFails
+no  line 378: rust=refused 1 SideConditionFails
+no  line 379: rust=refused 1 SideConditionFails
+no  line 380: rust=refused 1 SideConditionFails
+no  line 381: rust=refused 1 SideConditionFails
+no  line 382: rust=refused 1 SideConditionFails
+no  line 383: rust=refused 1 SideConditionFails
+no  line 384: rust=refused 1 SideConditionFails
+no  line 385: rust=refused 1 SideConditionFails
+no  line 386: rust=refused 1 SideConditionFails
+no  line 387: rust=refused 1 SideConditionFails
+no  line 388: rust=refused 1 ArgumentsDoNotFit
+no  line 389: rust=refused 1 ArgumentsDoNotFit
+no  line 390: rust=refused 1 ArgumentsDoNotFit
+no  line 393: rust=refused 4 SideConditionFails
+ok  line 394: rust=passes
+ok  line 395: rust=passes
 whole accepted line 2: rust=accepted
 whole accepted line 3: rust=accepted
 whole accepted line 4: rust=accepted

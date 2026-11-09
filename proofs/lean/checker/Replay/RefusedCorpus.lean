@@ -1221,6 +1221,92 @@ example : firstRefused signature [] facts {} commands = some 0 := by
 
 end AnAndNormalisedToWhatItDoesNotHold
 
+namespace AnAndAbsorbedWithNoFalseInIt
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app .and [t2, t2])
+def t4 : Term := (.app .eq [t3, .false_])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .assume t2,
+  .step .andIntro [0, 0] [] none,
+  .step .absorb [] [t4] none,
+  .step .eqResolve [1, 2] [] (some .false_)]
+
+/-- Rust: refused at command 3, SideConditionFails. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 2 := by
+  decide +kernel
+
+end AnAndAbsorbedWithNoFalseInIt
+
+namespace AnOrAbsorbedToFalse
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app .eq [t2, .false_])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .assume t2,
+  .step .absorb [] [t3] none,
+  .step .eqResolve [0, 1] [] (some .false_)]
+
+/-- Rust: refused at command 2, SideConditionFails. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 1 := by
+  decide +kernel
+
+end AnOrAbsorbedToFalse
+
+namespace AnAndAbsorbedToWhatItHolds
+
+def signature : Signature where
+  sorts := []
+  symbols := [("p", [], .bool), ("q", [], .bool), ("a", [], .int), ("b", [], .int)]
+  datatypes := []
+
+def unreadable : Term := .app .list []
+
+def t0 : Term := (.app (.symbol "p") [])
+def t1 : Term := (.app (.symbol "q") [])
+def t2 : Term := (.app .or [t0, t1])
+def t3 : Term := (.app .and [.false_, t2])
+def t4 : Term := (.app .eq [t3, t2])
+def facts : List Term := [t2]
+def commands : List Command := [
+  .assume t2,
+  .step .absorb [] [t4] none,
+  .step .symm [1] [] none,
+  .step .eqResolve [0, 2] [] none,
+  .step .andElim [3] [(.int (0))] none]
+
+/-- Rust: refused at command 2, SideConditionFails. -/
+example : accepts signature [] facts commands = false := by decide +kernel
+
+example : firstRefused signature [] facts {} commands = some 1 := by
+  decide +kernel
+
+end AnAndAbsorbedToWhatItHolds
+
 namespace DistinctWithAnotherMeaning
 
 def signature : Signature where

@@ -29,6 +29,7 @@ unique_owner_over_a_map               unsat   accepts  safety   uncovered      o
 unique_owner_any_number_of_records    unsat   accepts  safety   uncovered      only-the-kernel  proven
 child_points_at_live_parent           unsat   accepts  safety   uncovered      only-the-kernel  proven
 someone_is_still_owner                unsat   accepts  safety   uncovered      only-the-kernel  proven
+either_way_needs_another_value        unsat   accepts  safety   one-actor      only-the-kernel  proven
 timer_rank_goes_down                  unsat   accepts  liveness one-actor      only-the-kernel  proven
 approval_waits_for_a_person           unsat   accepts  liveness one-actor      someone-acts     rejected:not-yet-proven
 induction_does_not_go_through         sat     none     safety   one-actor      only-the-kernel  runtime-enforced
@@ -86,6 +87,9 @@ refused a_negative_scale_keeps_at_least               two_choices         Conclu
 refused a_negative_scale_makes_equal_less_than        two_choices         ConclusionDiffers
 refused adding_what_goes_the_other_way                two_choices         PremisesDoNotFit
 refused an_and_normalised_to_what_it_does_not_hold    two_choices         SideConditionFails
+refused an_and_absorbed_with_no_false_in_it           two_choices         SideConditionFails
+refused an_or_absorbed_to_false                       two_choices         SideConditionFails
+refused an_and_absorbed_to_what_it_holds              two_choices         SideConditionFails
 refused distinct_with_another_meaning                 two_choices         SideConditionFails
 refused a_forall_eliminated_to_another_result         two_choices         SideConditionFails
 refused a_forall_eliminated_on_no_variable_of_its_own two_choices         SideConditionFails
