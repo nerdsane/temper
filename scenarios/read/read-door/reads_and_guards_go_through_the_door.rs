@@ -66,7 +66,7 @@ impl Door {
                 if reflects.position.is_none() {
                     return Err(format!("{said} found a record at no position"));
                 }
-                if who == CLERK && fields.get(&name(TITLE)) != Some(&Value::Text(THE_TITLE.to_owned())) {
+                if who == CLERK && fields.get(&name(TITLE)) != Some(&Value::Text(THE_TITLE.into())) {
                     return Err(format!("{said} heard another title: {fields:?}"));
                 }
             }

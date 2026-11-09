@@ -63,7 +63,7 @@ fn record(called: &str, parent: Option<&str>, statuses: &[&str], fields: Vec<Fie
         name: name(called),
         fields: all,
         status: name("status"),
-        status_sentences: BTreeMap::new(),
+        status_sentences: Default::default(),
         superstates: vec![],
         alternate_ids: keys,
         parent: parent.map(name),
@@ -162,7 +162,7 @@ pub fn app() -> App {
     let seat = Expr::Binary(
         BinaryOp::ChildId,
         Box::new(Expr::This),
-        Box::new(Expr::Literal(Value::Text("one".to_owned()))),
+        Box::new(Expr::Literal(Value::Text("one".into()))),
     );
     let actions = vec![
         giving_email(
@@ -180,7 +180,7 @@ pub fn app() -> App {
             ],
             vec![FollowOn::ArmTimer {
                 timer: name("expiry"),
-                input: BTreeMap::new(),
+                input: Default::default(),
             }],
         ),
         giving_email("Rename", from(&["Active"]), vec![], vec![]),
@@ -251,7 +251,7 @@ pub fn app() -> App {
 }
 
 fn no_owner() -> Value {
-    Value::Text("owner".to_owned())
+    Value::Text("owner".into())
 }
 
 /// What the accounts' actors serve.
@@ -283,7 +283,7 @@ pub fn move_of(called: &str, record: &str, key: &str, email: Option<&str>) -> Mo
         action: name(called),
         record: OpaqueId::new(record.to_owned()),
         input: email
-            .map(|email| ("email".to_owned(), Value::Text(email.to_owned())))
+            .map(|email| ("email".to_owned(), Value::Text(email.into())))
             .into_iter()
             .collect(),
         principal: person("a-person"),
@@ -315,7 +315,7 @@ pub fn email_written(commit: &CommitRecord, record: &str) -> Option<String> {
     let of_account =
         |one: &&temper_kernel::commit::WrittenRecord| one.record == name("Account") && one.id.as_str() == record;
     match commit.written.iter().find(of_account)?.fields.get(&name("email")) {
-        Some(Value::Text(email)) => Some(email.clone()),
+        Some(Value::Text(email)) => Some(email.as_str().to_owned()),
         _ => None,
     }
 }
@@ -625,7 +625,7 @@ impl Run {
     fn remember(&mut self, request: &MoveRequest) {
         for (_, value) in &request.input {
             if let Value::Text(email) = value {
-                self.checks.emails.insert(email.clone());
+                self.checks.emails.insert(email.as_str().to_owned());
             }
         }
     }

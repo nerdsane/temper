@@ -45,13 +45,13 @@ impl Fold {
             let table = self
                 .tables
                 .entry(written.record.clone())
-                .or_insert_with(|| Value::Map(BTreeMap::new()));
+                .or_insert_with(|| Value::Map(Default::default()));
             if let Value::Map(rows) = table {
                 let id = Value::Id {
                     record: written.record.clone(),
                     id: written.id.clone(),
                 };
-                rows.insert(id, Value::Record(written.fields.clone()));
+                rows.insert(id, Value::Record(written.fields.clone().into()));
             }
         }
         self.last_time = Some(commit.commit_time.clone());
@@ -279,7 +279,7 @@ impl Watching {
                     let Value::Id { id, .. } = id else {
                         return Err(format!("the step wrote a {} under no id", record.as_str()));
                     };
-                    let fields = moved.next_records().record(record, id).cloned().unwrap_or_default();
+                    let fields = moved.next_records().record(record, id).unwrap_or_default();
                     says.push((record.clone(), id.clone(), fields));
                 }
                 if said != says {
@@ -308,7 +308,7 @@ impl Watching {
         for declared in &app.records {
             if app.same_group(&declared.name, record) {
                 all.entry(declared.name.clone())
-                    .or_insert_with(|| Value::Map(BTreeMap::new()));
+                    .or_insert_with(|| Value::Map(Default::default()));
             }
         }
         all
@@ -327,7 +327,7 @@ impl Watching {
             let holds = match check.over() {
                 CheckOver::EachRecordWritten { record } => {
                     commit.written.iter().filter(|one| one.record == *record).all(|one| {
-                        let row = Value::Record(one.fields.clone());
+                        let row = Value::Record(one.fields.clone().into());
                         let id = Value::Id {
                             record: one.record.clone(),
                             id: one.id.clone(),

@@ -44,6 +44,10 @@ scenario=a_quint_app_answers_its_own_tenant seed=1 commit=9e9bc92e64656b5186b672
 - A module's never receiving a raw credential: no module host exists. Every scenario holds that no row and no answer holds a raw credential or a subject.
 - Rules in the app. A rule needs a solver, which the scenarios binary can't reach, so its Quint app states none.
 
+These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
+
+scenario=two_tenants_race_for_one_pair seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=the cluster's first start did not record its platform issuer: Refused { reason: NoSuch, read: [] }
+
 What a refused caller reads, on the routes (S-POLICY-06). At the commit below a refused move answers its code alone, and no route takes an ask:
 
 scenario=a_route_says_what_a_refusal_says seed=1 commit=35a9a2182798cfc4b90adffb58a5ee7268d64f3b assertion=a move from a status its action does not start from should say "refused_by": and says {"code":"wrong_status"}

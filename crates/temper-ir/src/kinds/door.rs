@@ -4,11 +4,10 @@
 //! A destination is a name the bundle declares, and no address reaches the door any other way
 //! (S-DOOR-07), so nothing here is built from a request or a record.
 
-use alloc::string::String;
-
 use crate::kinds::record::ShortLived;
 use crate::limits::Milliseconds;
-use crate::values::Name;
+use crate::values::{Name, Text};
+//@ use vstd::prelude::*;
 
 /// What no bundle's route may start with, since these paths are the platform's (S-AUTH-03).
 pub const RESERVED_ROUTE_PREFIXES: [&str; 1] = ["/platform/"];
@@ -18,6 +17,8 @@ pub const PLATFORM_HOOKS: [&str; 1] = ["GenerateCedarPolicy"];
 
 /// The names of the platform's types, which no bundle may declare (S-AUTH-03).
 pub const PLATFORM_TYPES: [&str; 1] = ["AgentCredential"];
+
+//@ verus! {
 
 /*~ data { ~*/
 
@@ -41,6 +42,7 @@ pub enum DoorMark {
 }
 
 /*~ } ~*/
+//@ } // verus!
 
 /// The verifiers the kernel ships. A route that names any other would be declared and then run by nothing
 /// (S-IR-02).
@@ -58,13 +60,15 @@ impl Door {
     }
 }
 
+//@ verus! {
+
 /*~ data { ~*/
 
 /// An inbound route, which runs one declared action for a caller its verifier accepts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Route {
     pub name: Name,
-    pub path: String,
+    pub path: Text,
     pub verifier: Verifier,
     pub action: Name,
 }
@@ -87,8 +91,8 @@ pub struct KeyHandle {
 /// Where a key goes in a call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyPlace {
-    Header(String),
-    QueryParameter(String),
+    Header(Text),
+    QueryParameter(Text),
 }
 
 /// A declared way out, with what the app declares of its target. Every destination states these marks,
@@ -112,6 +116,7 @@ pub struct Destination {
 }
 
 /*~ } ~*/
+//@ } // verus!
 
 impl Destination {
     /// The "may repeat" label: an effect here may run twice, since the target does not honour its key
@@ -120,6 +125,8 @@ impl Destination {
         !self.honours_keys
     }
 }
+
+//@ verus! {
 
 /*~ data { ~*/
 
@@ -138,9 +145,9 @@ pub enum Reach {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Endpoint {
     pub scheme: Scheme,
-    pub host: String,
+    pub host: Text,
     pub port: u16,
-    pub path_prefix: String,
+    pub path_prefix: Text,
     /// Relays deltas to the client through one decoder (S-DOOR-13).
     pub streamed: Option<StreamDecoder>,
 }
@@ -155,7 +162,7 @@ pub enum Scheme {
 /// prefix. A connection service has no prefix, so there the path stands alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatusQuery {
-    pub path: String,
+    pub path: Text,
 }
 
 /// The closed set of stream decoders (S-DOOR-13).
@@ -166,3 +173,4 @@ pub enum StreamDecoder {
 }
 
 /*~ } ~*/
+//@ } // verus!

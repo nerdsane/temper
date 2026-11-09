@@ -382,7 +382,7 @@ impl Asked {
 
     /// The same move, with this in its input.
     pub fn saying(mut self, key: &str, value: &str) -> Self {
-        self.input.push((key.to_owned(), Value::Text(value.to_owned())));
+        self.input.push((key.to_owned(), Value::Text(value.into())));
         self
     }
 

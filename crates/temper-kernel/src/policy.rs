@@ -141,7 +141,7 @@ impl PolicyRequest {
         let fields = before
             .record(&action.record, &one.record)
             .or_else(|| moved.next_records().record(&action.record, &one.record));
-        Self::on_fields(one, action, fields, authority)
+        Self::on_fields(one, action, fields.as_ref(), authority)
     }
 
     /// The request for one move the step refused, on the fields its record stands at, if it is there, which is all

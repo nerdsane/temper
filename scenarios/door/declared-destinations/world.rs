@@ -101,9 +101,9 @@ fn endpoint(destination: &str, scheme: Scheme, host: &str, port: u16, path_prefi
         at_most_once: false,
         reach: Reach::Endpoint(Endpoint {
             scheme,
-            host: host.to_owned(),
+            host: host.into(),
             port,
-            path_prefix: path_prefix.to_owned(),
+            path_prefix: path_prefix.into(),
             streamed: None,
         }),
     })
@@ -167,7 +167,7 @@ fn app() -> App {
         name: name(RECORD),
         fields: vec![
             field("status", Type::Sum(statuses), status(ASKED)),
-            field("cause", Type::Text, Value::Text(String::new())),
+            field("cause", Type::Text, Value::Text("".into())),
             field("hop", Type::Int, Value::Int(Int::from_i128(0))),
         ],
         status: name("status"),
@@ -645,7 +645,7 @@ fn the_log_holds(log: &[CommitRecord], record: &OpaqueId, refused: &Refused, nex
                 let is = |key: &str, value: Value| written.fields.get(&name(key)) == Some(&value);
                 written.id == *record
                     && is("status", status(REFUSED))
-                    && is("cause", Value::Text(word.to_owned()))
+                    && is("cause", Value::Text(word.into()))
                     && is("hop", Value::Int(Int::from_i128(i128::from(refused.hop))))
             })
     };

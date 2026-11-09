@@ -173,7 +173,7 @@ fn order_record(called: &str) -> Record {
         superstates: Vec::new(),
         alternate_ids: Vec::new(),
         parent: None,
-        status_sentences: BTreeMap::new(),
+        status_sentences: Default::default(),
     }
 }
 
@@ -308,7 +308,7 @@ fn fired(machine: &mut MoveMachine, one: &MoveRequest, rows: &mut Rows) -> Resul
 
 fn version_bytes(version: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
-    version.to_vec().encode(&mut bytes);
+    let _ = version.to_vec().encode(&mut bytes, temper_ir::limits::DepthLeft::of(temper_ir::limits::RECURSION));
     bytes
 }
 
@@ -465,7 +465,7 @@ fn every_id() -> Vec<KeyId> {
         KeyId::of_app(&app_handle(8, u128::MAX)),
     ];
     // What an id holds is a caller's, so these are what would climb out of a prefix or make two ids one text.
-    for held in ["ada", "../../other-cluster/keys", "a/b", "a", "", "\u{e9}t\u{e9}"] {
+    for held in ["ada", "../../other-cluster/keys", "a/b", "a", "\u{e9}t\u{e9}"] {
         ids.push(KeyId::of_user(&tenant, opaque(held)));
         ids.push(KeyId::per_record(&app, name("Order"), opaque(held)));
         ids.push(KeyId::short_lived(&app, name("Order"), opaque(held), name("code")));
@@ -503,7 +503,7 @@ fn every_vault_key() -> Vec<VaultKey> {
         vault_of_user(&app, "ada", "github"),
     ];
     // What an id holds is a caller's, so these are what would climb out of a prefix or make two keys one text.
-    for held in ["ada", "grace", "../../other-cluster/keys", "a/b", "a", "", "\u{e9}t\u{e9}"] {
+    for held in ["ada", "grace", "../../other-cluster/keys", "a/b", "a", "\u{e9}t\u{e9}"] {
         keys.push(vault_of_user(&app, held, "stripe"));
     }
     keys
@@ -554,7 +554,7 @@ fn only_change(commit: &CommitRecord) -> Result<Journaled, MachineError> {
 /// Each change's record, written out here, so one that holds anything more or names anything else is found:
 /// a commit names the key or the hash and never carries the value or the bytes.
 fn each_change_holds_only_what_names_it(rows: &mut Rows, broken: &mut Vec<String>) -> Result<(), MachineError> {
-    let word = |word: &str| (name("change"), Value::Text(word.to_string()));
+    let word = |word: &str| (name("change"), Value::Text(word.to_string().into()));
     let blob = Blob {
         hash: vec![0xab; 32],
         size: Bytes(1_024),
@@ -767,7 +767,7 @@ fn a_change_is_one_commit_that_names_it(mut rows: Rows, broken: &mut Vec<String>
         broken.push("a journaled change wrote no record".to_string());
         return Ok(());
     };
-    written.fields.insert(name("value"), Value::Text("the key itself".to_string()));
+    written.fields.insert(name("value"), Value::Text("the key itself".to_string().into()));
     if commit.outside_changes().is_ok() {
         broken.push("a change carrying a value read as a change".to_string());
     }

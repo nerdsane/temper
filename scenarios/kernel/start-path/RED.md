@@ -114,3 +114,13 @@ scenario=boot_with_a_corrupt_record_and_a_malformed_bundle seed=1 commit=7f1576e
 scenario=a_full_store_reports_failed_and_delays_no_one seed=1 commit=7f1576e9b4e0fddf9f8b130e58358502bc9e8401 assertion=transition 88: Open on beside-it from node 2 was told Some(Failed { code: PolicyEngine, reflects: Reflects { actor: "beside-it", position: None } })
 
 `first_start_records_the_platform_issuer_once`, `no_later_start_adds_a_move` and `a_configured_value_that_differs_is_reported_not_applied` ask only the platform's log, so they passed on seeds 1 to 3 at that commit, with no door to miss. Their own files did not change, so their reds above still count.
+
+These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
+
+scenario=a_configured_value_that_differs_is_reported_not_applied seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: recording the issuer was told Refused { reason: NoSuch, read: [] }
+scenario=no_later_start_adds_a_move seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=a drive was still going after 20000 steps
+
+These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
+
+scenario=a_bad_row_fails_its_own_start seed=0 commit=401efc9e46664ede165883dd05f60e279a2e23fb assertion=transition 78: Open on t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row from node 1 was told Some(Refused { reason: NoKey, reflects: Reflects { actor: "t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row", position: None } })
+scenario=a_read_of_no_platform_log_claims_nothing seed=0 commit=401efc9e46664ede165883dd05f60e279a2e23fb assertion=transition 52: a first move on the cluster's log was told Refused { reason: NoSuch, read: [] }

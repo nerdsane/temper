@@ -72,7 +72,7 @@ fn number(value: i128) -> Value {
 }
 
 fn text(value: &str) -> Value {
-    Value::Text(value.to_string())
+    Value::Text(value.to_string().into())
 }
 
 fn keyed(key: &str, n: i128) -> Vec<(&'static str, Value)> {
@@ -296,7 +296,7 @@ fn the_operators(table: &TransitionTable, broken: &mut Vec<String>) -> BTreeSet<
     let an_app = Principal::verified(CallerKind::App, OpaqueId::new("x".to_string()), None);
     let by_app = sums_move(table, "work_out", &[("whom", sums_id("w"))], 1000, &an_app, Cause::Request);
     match moved(table, &ActorRecords::new(), &by_app) {
-        Err(Refusal::Guard { sentence }) if sentence.0 == "A person or an agent works it out." => {
+        Err(Refusal::Guard { sentence }) if sentence.0 == "A person or an agent works it out.".into() => {
             answered.insert("require");
         }
         other => broken.push(format!("require, on a caller it stops: {:?}", other.map(|_| "a move"))),

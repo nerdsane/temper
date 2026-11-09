@@ -75,7 +75,7 @@ fn from(statuses: &[&str]) -> Sources {
 fn arm(timer: &str) -> FollowOn {
     FollowOn::ArmTimer {
         timer: name(timer),
-        input: BTreeMap::new(),
+        input: Default::default(),
     }
 }
 
@@ -180,7 +180,7 @@ pub fn app() -> App {
             name: name("Ticket"),
             fields: vec![status_field],
             status: name("status"),
-            status_sentences: BTreeMap::new(),
+            status_sentences: Default::default(),
             superstates: vec![],
             alternate_ids: vec![],
             parent: None,

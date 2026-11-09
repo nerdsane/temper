@@ -193,3 +193,15 @@ scenario=a_fire_that_arms_itself_keeps_firing seed=1 commit=af45c51e1437b7eaed0b
 scenario=a_row_reads_back_as_it_was_written seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on kinds should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
 scenario=a_time_off_the_calendar_is_no_effects_fault seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on dated should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
 scenario=an_action_takes_only_its_closed_input seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: Open on signed should have committed, and answered Ok(Refused { reason: EngineError { why: "no host has handed this machine a policy door" } })
+
+These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
+
+scenario=a_commit_holds_each_follow_on_as_declared seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: Open on followed should have committed, and answered Ok(Refused { reason: NoKey })
+scenario=a_commit_stamps_each_record_it_writes_once seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: Open on stamped should have committed, and answered Ok(Refused { reason: NoKey })
+scenario=a_guard_means_what_it_says seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 84: DivideDown by ann must end as Holds, and it answered Refused { reason: NoKey }
+scenario=a_move_is_refused_by_what_its_app_declares seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: Deposit was refused for NoKey, and what stops it is NoSuchRecord
+scenario=a_read_finds_only_the_record_it_names seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: Open on named should have committed, and answered Ok(Refused { reason: NoKey })
+scenario=a_repeat_must_ask_what_its_first_asked seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: Open on keyed should have committed, and answered Ok(Refused { reason: NoKey })
+scenario=a_row_reads_back_as_it_was_written seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: Open on kinds should have committed, and answered Ok(Refused { reason: NoKey })
+scenario=a_rule_refuses_what_would_break_it seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: Open on ruled should have committed, and answered Ok(Refused { reason: NoKey })
+scenario=an_action_takes_only_its_closed_input seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: Open on signed should have committed, and answered Ok(Refused { reason: NoKey })

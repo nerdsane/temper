@@ -164,7 +164,7 @@ fn an_app_of_one_note() -> App {
             name: name("Note"),
             fields: vec![Field {
                 name: name("status"),
-                ty: Type::Sum(BTreeMap::from([(live.clone(), None)])),
+                ty: Type::Sum(BTreeMap::from([(live.clone(), None)]).into()),
                 index: false,
                 server_derived: false,
                 personal_to: None,
@@ -181,7 +181,7 @@ fn an_app_of_one_note() -> App {
             superstates: Vec::new(),
             alternate_ids: Vec::new(),
             parent: None,
-            status_sentences: BTreeMap::new(),
+            status_sentences: Default::default(),
         }],
         actions: vec![Action {
             name: name("Write"),
