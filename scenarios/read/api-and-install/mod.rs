@@ -2,11 +2,12 @@
 use crate::Entry;
 
 mod a_proposal_may_only_check;
-mod a_refusal_says_what_to_do_instead;
 mod a_read_takes_what_the_subset_lets_it;
+mod a_refusal_says_what_to_do_instead;
 mod a_request_says_what_it_was_built_for;
 mod an_app_is_described_from_what_it_serves;
 mod authorize_answers_each_move_and_writes_nothing;
+mod each_log_names_its_head_on_a_receipt;
 mod what_is_outside_the_subset_is_refused_by_name;
 mod world;
 
@@ -34,6 +35,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_read_takes_what_the_subset_lets_it",
         run: a_read_takes_what_the_subset_lets_it::run,
+    },
+    Entry {
+        name: "each_log_names_its_head_on_a_receipt",
+        run: each_log_names_its_head_on_a_receipt::run,
     },
     Entry {
         name: "authorize_answers_each_move_and_writes_nothing",

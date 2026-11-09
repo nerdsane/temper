@@ -77,7 +77,10 @@ fn says_what_instead(answer: &ApiAnswer, suggestion: &str, field: &str, what: &s
     if said.contains(suggestion) && said.contains("counted") {
         return Ok(());
     }
-    Err(format!("{what} should say what to do instead, {suggestion:?}, and got {}", shown(answer)))
+    Err(format!(
+        "{what} should say what to do instead, {suggestion:?}, and got {}",
+        shown(answer)
+    ))
 }
 
 /// A proposal under the seed's faults: refused in the same words, under this field, or an outage that says nothing.
@@ -116,7 +119,11 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
     let request = world.post(&bundles, Some(&cast.ann), &counted);
     let answer = world.http(&request)?;
     if text_at(&answer, "code").as_deref() != Some("refused_by_admission") {
-        return Err(format!("a proposal of a refused count is refused by admission, and got {}", shown(&answer)).into());
+        return Err(format!(
+            "a proposal of a refused count is refused by admission, and got {}",
+            shown(&answer)
+        )
+        .into());
     }
     says_what_instead(&answer, suggestion, "why", "a proposal of a refused count")?;
 

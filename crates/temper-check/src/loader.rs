@@ -49,21 +49,6 @@ pub enum LoadRefusal {
     Checks(LoaderRefusal),
 }
 
-impl LoadRefusal {
-    /// What to do instead, where what refused this has one thing to suggest (S-VERIFY-03).
-    pub const fn suggestion(&self) -> Option<&'static str> {
-        match self {
-            Self::Checks(refused) => refused.problem.suggestion(),
-            Self::NoSpec
-            | Self::SecondSpec { .. }
-            | Self::NotOfABundle { .. }
-            | Self::ModuleNotNamed { .. }
-            | Self::ModuleMissing { .. }
-            | Self::Spec(_) => None,
-        }
-    }
-}
-
 /// A bundle the loader took: its one IR, the spec it came from, the hash of each module source the spec names and
 /// of each bundle it follows, and what the sheet shows of its templates.
 #[derive(Clone, Debug, PartialEq, Eq)]

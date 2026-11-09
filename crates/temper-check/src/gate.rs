@@ -115,20 +115,11 @@ fn judge_loaded(app: &App, rule_step: impl FnOnce(&App) -> Judged) -> Judged {
     rule_step(app)
 }
 
-/// What the first step says of what the loader refused: its typed reason, and what to do instead where that has one thing
-/// to suggest (S-VERIFY-03), which the author hears from the program and through the route alike.
-fn said_of_a_refused_spec(refusal: &LoadRefusal) -> String {
-    match refusal.suggestion() {
-        Some(instead) => format!("{PARSE}: {refusal:?}: instead, {instead}"),
-        None => format!("{PARSE}: {refusal:?}"),
-    }
-}
-
 /// What the gate makes of these bytes, given its rule step.
 pub fn judge(bundle: &[u8], rule_step: impl FnOnce(&App) -> Judged) -> Judged {
     match core::str::from_utf8(bundle).map(load_bytes) {
         Err(_) => Judged::stopped_at(PARSE, NOT_TEXT.to_string()),
-        Ok(Err(refusal)) => Judged::stopped_at(PARSE, said_of_a_refused_spec(&refusal)),
+        Ok(Err(refusal)) => Judged::stopped_at(PARSE, format!("{PARSE}: {refusal:?}")),
         Ok(Ok(admitted)) => {
             let judged = judge_loaded(&admitted.ir, rule_step);
             Judged {
