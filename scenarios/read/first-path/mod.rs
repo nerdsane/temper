@@ -2,6 +2,7 @@
 //! API to real platform logs and a real Quint app's actors, on real nodes, under the seed's faults.
 use crate::Entry;
 
+mod a_path_names_the_record_it_moves;
 mod a_quint_app_answers_its_own_tenant;
 mod a_token_acts_in_its_issuers_tenant_alone;
 mod an_outage_is_no_verdict_on_a_credential;
@@ -11,6 +12,10 @@ mod two_tenants_race_for_one_pair;
 mod world;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_path_names_the_record_it_moves",
+        run: a_path_names_the_record_it_moves::run,
+    },
     Entry {
         name: "read_route_answers_what_the_door_minted",
         run: read_route_answers_what_the_door_minted::run,
