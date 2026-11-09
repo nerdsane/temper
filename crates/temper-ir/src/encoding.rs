@@ -842,7 +842,7 @@ pub fn read_back<T: Canonical>(written: &[u8], from: usize, check: DepthLeft) ->
     //@ let ghost levels = check.left();
     //@ proof {
     //@     assert forall|value: T| value.is_value(levels) && #[trigger] value.encoded() == written@.subrange(from as int, end as int)
-    //@         implies #[trigger] holds_at(written@, from as int, value.encoded()) by {
+    //@         implies holds_at(written@, from as int, value.encoded()) by {
     //@         assert(from + value.encoded().len() == end);
     //@     }
     //@ }
