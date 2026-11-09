@@ -31,6 +31,7 @@ printf '%s\nk1\n%s\n%s\n' "$operator" "$ox" "$oy" >"$keys/operator-issuer"
 $token sign "$keys/operator.pem" k1 "$operator" platform operator >"$keys/platform.token"
 $token sign "$keys/site.pem" k1 "$site" records subject-ann >"$keys/ann.token"
 $token sign "$keys/site.pem" k1 "$site" records subject-ann first-run-agent >"$keys/agent.token"
+$token sign "$keys/site.pem" k1 "$site" records subject-cara >"$keys/cara.token"
 $token sign "$keys/other.pem" k1 "$other" records subject-bea >"$keys/bea.token"
 umask 022
 
@@ -87,6 +88,7 @@ call ann POST /apps "$(body '{"readable_name":"no verdict for this one"}')"
 unadmitted=$(said app)
 unadmitted_prefix="t$(width "$tenant")-a$(width "$unadmitted")-"
 record="/apps/$app/tdata/Note('first')"
+second="/apps/$app/tdata/Note('second')" third="/apps/$app/tdata/Note('third')" fourth="/apps/$app/tdata/Note('fourth')"
 
 # ---- admission, a program of its own, writing to the app's own store ----
 store=$base/stores/$prefix
@@ -115,6 +117,14 @@ call platform POST "$record/App.amend" "$(body '{"says":"the platform may not"}'
 call none POST "$record/App.amend" "$(body '{"says":"no one may not"}')"
 call ann GET "$record"
 
+# ---- a role is a grant on the app's control actor's log, which its owner gives by naming a subject ----
+call ann POST "$second/App.write" "$(body '{"says":"only a closer closes this"}')"
+call cara POST "$second/App.close" "$(body '{}')"
+call ann POST "/apps/$app/grants" "$(body '{"subject":"subject-who-never-signed-in","ownership":true}')"
+call ann POST "/apps/$app/grants" "$(body '{"subject":"subject-cara","role":"closer"}')"
+sleep 1
+call cara POST "$second/App.close" "$(body '{}')"
+
 # ---- the node dies, and comes back on the same disk and bucket ----
 echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
 start_node "${serving[@]}"
@@ -122,6 +132,13 @@ wait_for_life 3
 call ann GET "$record"
 call ann POST "$record/App.amend" "$(body '{"says":"amended by a later life"}')"
 call ann GET "$record"
+# A later life reads the same log, and a role taken is gone.
+call ann POST "$third/App.write" "$(body '{"says":"closed under the grant"}')"
+call ann POST "$fourth/App.write" "$(body '{"says":"not closed once it is taken"}')"
+call cara POST "$third/App.close" "$(body '{}')"
+call ann POST "/apps/$app/grants/take" "$(body '{"subject":"subject-cara","role":"closer"}')"
+sleep 1
+call cara POST "$fourth/App.close" "$(body '{}')"
 # No verdict was written for the second app, so nothing of it is served.
 call ann POST "/apps/$unadmitted/bundles" "$spec"
 call ann POST "/apps/$unadmitted/tdata/Note('first')/App.write" "$(body '{"says":"no bundle runs this"}')"

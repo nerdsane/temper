@@ -9,15 +9,15 @@
 //! The actor beside it, in its app, serves, the seed's faults run past it, and the app, whose control actor is well,
 //! stands ready.
 use super::starting::{
-    BUNDLE, CONTROL_POSITION, Heard, NODES, PAST_ANY_LEASE_MS, Run, actor_of, app, app_prefix, field_of, name,
-    on_the_seam, read_of, scripted, the_agent,
+    BUNDLE, CONTROL_POSITION, Heard, NODES, PAST_ANY_LEASE_MS, Run, actor_of, app, app_prefix, field_of, id_held_by,
+    name, on_the_seam, read_of, scripted, the_agent,
 };
 use crate::Ending;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Effect, Target};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
-use temper_ir::values::{OpaqueId, Type, Value};
+use temper_ir::values::{Type, Value};
 use temper_kernel::commit::{MachineFrom, MoveRequest, MoveTable, Serving};
 use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_VERSION, log_key};
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
@@ -72,7 +72,7 @@ type Script = Run<MachineFrom<LongNotes>>;
 fn note(order: &str, key: &str, bytes: usize) -> Vec<u8> {
     let request = MoveRequest {
         action: name("Note"),
-        record: OpaqueId::new(order.to_owned()),
+        record: id_held_by(order),
         input: vec![("text".to_owned(), Value::Text("x".repeat(bytes).into()))],
         principal: the_agent(),
         key: key.to_owned(),

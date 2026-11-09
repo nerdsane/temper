@@ -41,10 +41,10 @@ use temper_io::shared::{Once, Shared};
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, OutcomePaths, Sources};
-use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::expr::{BinaryOp, Expr, UnaryOp};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::rule::{Rule, RuleForm};
-use temper_ir::limits::{Bytes, DepthLeft, RECURSION, WORKING_A_SEARCH_KEEPS, WORKING_SHARDS};
+use temper_ir::limits::{Bytes, DepthLeft, RECORDS_A_COUNT_TAKES, RECURSION, WORKING_A_SEARCH_KEEPS, WORKING_SHARDS};
 use temper_ir::schema::{InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 
@@ -365,13 +365,6 @@ impl Row {
     }
 }
 
-/// What a row prints is what it holds, as what is worked out from that says nothing more.
-impl Debug for Row {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        self.fields.fmt(f)
-    }
-}
-
 /// Whether this holds an id a renaming would send elsewhere. A value too deep to read is treated as if it did, so that
 /// it takes the way that looks at it.
 fn names_a_record(value: &Value, depth: DepthLeft) -> bool {
@@ -405,7 +398,7 @@ fn names_a_record(value: &Value, depth: DepthLeft) -> bool {
 type Rows = BTreeMap<OpaqueId, Arc<Row>>;
 
 /// What a part of a state writes as, with no renaming and under one.
-trait Writes: Sized + 'static {
+trait Writes: Clone + Sized + 'static {
     fn put(&self, out: &mut Vec<u8>);
     fn put_renamed(&self, met: &Met, renaming: &Renaming, out: &mut Vec<u8>);
     /// The parts of this kind a search has met, by the bytes they write as.
@@ -555,12 +548,14 @@ fn keep_under<V>(shards: &[Shared<ByBytes<V>>], key: &[u8], value: V, most: usiz
 
 /// One part of a state, shared with every state that holds the same one, with the bytes it writes as, worked out once
 /// and kept under each renaming they are asked for. A search makes far more states than it makes parts: most moves
-/// change one part of a state, and most parts come back. A part compares and prints as what it holds, so none of this
+/// change one part of a state, and most parts come back. A part says nothing of its own, so none of this
 /// is any of what a state is.
+#[derive(Clone, Default)]
 struct Part<T> {
     held: Arc<Held<T>>,
 }
 
+#[derive(Clone, Default)]
 struct Held<T> {
     value: T,
     plain: Once<Vec<u8>>,
@@ -573,7 +568,7 @@ struct Held<T> {
 }
 
 impl<T> Held<T> {
-    fn of(value: T) -> Self {
+    fn around(value: T) -> Self {
         Self {
             value,
             plain: Once::default(),
@@ -584,52 +579,18 @@ impl<T> Held<T> {
     }
 }
 
-impl<T: Clone> Clone for Held<T> {
-    fn clone(&self) -> Self {
-        Self::of(self.value.clone())
-    }
-}
-
-impl<T> Clone for Part<T> {
-    fn clone(&self) -> Self {
-        Self {
-            held: Arc::clone(&self.held),
-        }
-    }
-}
-
-impl<T: Default> Default for Part<T> {
-    fn default() -> Self {
-        Self::of(T::default())
-    }
-}
-
-impl<T: Debug> Debug for Part<T> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        self.held.value.fmt(f)
-    }
-}
-
-impl<T: PartialEq> PartialEq for Part<T> {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.held, &other.held) || self.held.value == other.held.value
-    }
-}
-
-impl<T: Eq> Eq for Part<T> {}
-
 impl<T> Deref for Part<T> {
     type Target = T;
 
     fn deref(&self) -> &T {
-        &self.held.value
+        &self.held.as_ref().value
     }
 }
 
 impl<T> Part<T> {
     fn of(value: T) -> Self {
         Self {
-            held: Arc::new(Held::of(value)),
+            held: Arc::new(Held::around(value)),
         }
     }
 }
@@ -706,7 +667,7 @@ type Lanes = BTreeMap<Lane, Vec<QueuedRow>>;
 type Timers = BTreeMap<(Actor, Name), TimerRow>;
 
 /// Every actor's records and all that their commits left pending.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 pub struct AppState {
     records: Part<Records>,
     lanes: Part<Lanes>,
@@ -715,6 +676,28 @@ pub struct AppState {
     answers: Part<Vec<AnswerRow>>,
     /// The rule a generated check refused the last move for.
     broke: Option<u64>,
+}
+
+/// Two states are one if they write the same bytes, which is how the search tells them apart too.
+impl PartialEq for AppState {
+    fn eq(&self, other: &Self) -> bool {
+        let mut bytes = Vec::new();
+        put_state(self, &mut bytes);
+        let mut other_bytes = Vec::new();
+        put_state(other, &mut other_bytes);
+        bytes == other_bytes
+    }
+}
+
+impl Eq for AppState {}
+
+/// What a state prints is what it writes, as only a reference tool that must have some way to print it ever asks.
+impl Debug for AppState {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let mut bytes = Vec::new();
+        put_state(self, &mut bytes);
+        f.debug_tuple("AppState").field(&bytes).finish()
+    }
 }
 
 impl AppState {
@@ -884,6 +867,66 @@ fn type_index(app: &App, record: &Name) -> Option<usize> {
     app.records.iter().position(|declared| declared.name == *record)
 }
 
+/// The tables a count on this side of a comparison goes through: of a set or a list, or a fold, so that it grows with
+/// the records a search holds.
+fn tables_counted(side: &Expr) -> Vec<&Name> {
+    let mut tables = Vec::new();
+    let mut pending = vec![side];
+    while let Some(current) = pending.pop() {
+        if let Expr::Unary(UnaryOp::Size | UnaryOp::Length, counted) = current {
+            tables.extend(tables_gone_through(counted));
+        } else if let Expr::Fold { over, .. } = current {
+            tables.extend(tables_gone_through(over));
+        } else {
+            pending.extend(current.parts());
+        }
+    }
+    tables
+}
+
+/// How many records of each type this expression takes to break, past what it names: a count of them it compares with
+/// a number takes one more than that number, on either side and under any comparison, up to what a search could reach,
+/// and a table it goes through N times at once takes N, one for each thing it can tell apart.
+fn records_it_takes(expr: &Expr) -> Vec<(&Name, usize)> {
+    let mut takes = Vec::new();
+    let mut pending = vec![expr];
+    while let Some(current) = pending.pop() {
+        if let Expr::Binary(
+            BinaryOp::Equal
+            | BinaryOp::NotEqual
+            | BinaryOp::Less
+            | BinaryOp::LessOrEqual
+            | BinaryOp::Greater
+            | BinaryOp::GreaterOrEqual,
+            one,
+            two,
+        ) = current
+        {
+            for (side, other) in [(one, two), (two, one)] {
+                let Expr::Literal(Value::Int(number)) = other.as_ref() else {
+                    continue;
+                };
+                let Ok(number) = number.to_decimal().parse::<usize>() else {
+                    continue;
+                };
+                let records = number.saturating_add(1);
+                if u64::try_from(records).is_ok_and(|records| records <= RECORDS_A_COUNT_TAKES.value().0) {
+                    for table in tables_counted(side) {
+                        takes.push((table, records));
+                    }
+                }
+            }
+        }
+        pending.extend(current.parts());
+    }
+    let gone_through = tables_gone_through(expr);
+    for table in &gone_through {
+        let times = gone_through.iter().filter(|other| *other == table).count();
+        takes.push((*table, times));
+    }
+    takes
+}
+
 /// The types a rule names and those it compares: a type one of its expressions goes through twice, or one it goes
 /// through while it reads one record of that type.
 fn rule_facts(app: &App, rule: &Rule) -> RuleFacts {
@@ -921,11 +964,20 @@ fn rule_facts(app: &App, rule: &Rule) -> RuleFacts {
         places.dedup();
         places
     };
+    let mut at_least = 0;
+    for expr in rule_exprs(rule) {
+        for (table, records) in records_it_takes(expr) {
+            if type_index(app, table).is_some() {
+                at_least = records.max(at_least);
+            }
+        }
+    }
     RuleFacts {
         name: rule.name.as_str().to_string(),
         kind,
         mentions: places(&named),
         compares: places(&compared),
+        at_least,
     }
 }
 
@@ -1398,7 +1450,8 @@ impl AppOnTheStep {
             return Ran::Refused;
         };
         let actor = self.actor_of(&declared.record, record);
-        let mut key = Vec::with_capacity(state.records.plain_bytes().len());
+        let mut key = Vec::new();
+        with_room(&mut key, state.records.plain_bytes().len());
         key.push(cause_tag(cause));
         put_name(action, &mut key);
         put_id(record, &mut key);
@@ -1489,7 +1542,8 @@ impl AppOnTheStep {
     /// What a move leaves pending, worked out once for what was pending before it and what it did. A search makes few
     /// of these for all the states it reaches, since what a move changes of them doesn't depend on the records.
     fn pending_after(&self, state: &AppState, one_move: &AppMove, ran: Option<&Ran>) -> Option<Pending> {
-        let mut key = Vec::with_capacity(state.lanes.plain_bytes().len());
+        let mut key = Vec::new();
+        with_room(&mut key, state.lanes.plain_bytes().len());
         key.extend_from_slice(&state.lanes.number(&self.met).to_le_bytes());
         key.extend_from_slice(&state.timers.number(&self.met).to_le_bytes());
         key.extend_from_slice(&state.answers.number(&self.met).to_le_bytes());
@@ -1677,6 +1731,8 @@ impl AppOnTheStep {
                 answers.push(answer_row(action, record, Cause::Message, paths));
                 answers.sort();
             }
+            // The kernel makes this beside what a step leaves, and no step this walks plans one.
+            Planned::GiveUp { .. } => {}
         }
     }
 
@@ -2153,18 +2209,24 @@ impl AppOnTheStep {
 /// A count, in as few bytes as it needs, seven bits to a byte, the high ones first and each byte but the last with its
 /// top bit set. It has one form, so that one state has one set of bytes, and stored states are the search's memory.
 fn put_count(count: usize, out: &mut Vec<u8>) {
-    let count = place_number(count);
-    if count >> 7 != 0 {
-        put_high_bits(count >> 7, out);
+    let start = out.len();
+    let mut left = place_number(count);
+    out.push(u8::try_from(left & 0x7f).unwrap_or(0));
+    left >>= 7;
+    while left != 0 {
+        out.push(u8::try_from(left & 0x7f).unwrap_or(0) | 0x80);
+        left >>= 7;
     }
-    out.push(u8::try_from(count & 0x7f).unwrap_or(0));
+    if let Some(written) = out.get_mut(start..) {
+        written.reverse();
+    }
 }
 
-fn put_high_bits(bits: u64, out: &mut Vec<u8>) {
-    if bits >> 7 != 0 {
-        put_high_bits(bits >> 7, out);
+/// Room for this many bytes, if there is any: a list with none still grows as it is written.
+fn with_room(out: &mut Vec<u8>, bytes: usize) {
+    if out.try_reserve(bytes).is_err() {
+        out.shrink_to_fit();
     }
-    out.push(u8::try_from(bits & 0x7f).unwrap_or(0) | 0x80);
 }
 
 fn put_piece(piece: &[u8], out: &mut Vec<u8>) {

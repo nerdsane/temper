@@ -38,6 +38,12 @@ TB = "crates/temper-check/src/checker/table.rs"
 GENERATED_ROWS = ("Checker/Rules/Rows.lean", "Checker/RuleTable.lean", "Axioms.lean")
 
 PLANTS = [
+    ("int-eq-not-above",AR,"    if lower >= *value || *value >= upper {","    if *value >= upper {"),
+    ("int-eq-not-below",AR,"    if lower >= *value || *value >= upper {","    if lower >= *value {"),
+    ("ite-neg-branch-any-sides",TB,"        \"(= (not y) x)\",\n        \"c x y\",\n        \"(= (ite c x y) (= c x))\",","        \"(= y x)\",\n        \"c x y\",\n        \"(= (ite c x y) (= c x))\","),
+    ("int-geq-any-variable",AR,"    if *times != *variable || terms.sort_of(*times)? != INT {","    if terms.sort_of(*times)? != INT {"),
+    ("int-geq-bound-too-low",AR,"    if reached < *bound || short >= *bound {","    if short >= *bound {"),
+    ("int-geq-bound-too-high",AR,"    if reached < *bound || short >= *bound {","    if reached < *bound {"),
     ("trans-no-middle",A,"        if left != end {\n            return Err(Why::SideConditionFails);\n        }\n","        let _ = left;\n"),
     ("cong-no-left-check",A,"        if left != id_at(children, place) {\n            return Err(Why::SideConditionFails);\n        }\n","        let _ = (left, place);\n"),
     ("cong-ignores-open-scopes",A,"                    if terms.is_free_in(id_at(vars.as_slice(), at_var), id_at(context.open_assumptions, at_open))? {\n                        return Err(Why::SideConditionFails);\n                    }\n",""),
@@ -157,6 +163,13 @@ PLANTS = [
     ("chain-takes-any-number-of-pivots",A,"    if count == 0 || count != polarities.len() || count != pivots.len() {\n        return Err(Why::ArgumentsDoNotFit);\n    }\n    /*@\n    let ghost before = *terms;\n    let ghost sig = before.sig();\n    let ghost trees = arg_trees(before, args@);\n    let ghost pols = before.tms(polarities@);\n    let ghost ls = before.tms(pivots@);\n    let ghost cs = before.tms(premises@);\n    let ghost rest","    if count == 0 || polarities.len() != pivots.len() {\n        return Err(Why::ArgumentsDoNotFit);\n    }\n    /*@\n    let ghost before = *terms;\n    let ghost sig = before.sig();\n    let ghost trees = arg_trees(before, args@);\n    let ghost pols = before.tms(polarities@);\n    let ghost ls = before.tms(pivots@);\n    let ghost cs = before.tms(premises@);\n    let ghost rest"),
     ("chain-of-no-pivots",A,"    if count == 0 || count != polarities.len() || count != pivots.len() {","    if count != polarities.len() || count != pivots.len() {"),
     ("chain-premise-read-off-by-one",A,"        let clause = id_at(premises, at);\n        /*@\n        let ghost n = step as int;","        let clause = id_at(premises, step);\n        /*@\n        let ghost n = step as int;"),
+    # ---- quant-merge-prenex ----
+    ("prenex-merges-any-quantifier",A,"    if !same {\n        /*@ proof { assert(terms.tms(Seq::<TermId>::empty()) =~= Seq::<Tm>::empty()); assert(vars_of(Seq::<Tm>::empty()) =~= Seq::<V>::empty()); } @*/\n        return Ok((Vec::new(), term));\n    }\n","    let _ = same;\n"),
+    ("prenex-stops-at-the-first-level",A,"    let (mut under, inner) = merged_prenex(terms, *body, quantifier, below.child())?;\n","    let _ = below;\n    let (mut under, inner) = (Vec::new(), *body);\n"),
+    ("prenex-no-comparison",A,"    let merged = terms.quantified(quantifier, all, inner)?;\n    if merged != right {\n        return Err(Why::SideConditionFails);\n    }\n","    let _ = (quantifier, all, inner, right);\n"),
+    ("prenex-loses-the-outer-binder",A,"    let mut all = Terms::list_of(vars.as_slice());\n    let (mut under, inner) = merged_prenex(terms, body, quantifier, terms.depth())?;","    let mut all = Vec::new();\n    let _ = vars;\n    let (mut under, inner) = merged_prenex(terms, body, quantifier, terms.depth())?;"),
+    ("prenex-inner-first",A,"    let mut all = Terms::list_of(vars.as_slice());\n    /*@ let ghost (outer, more) = (all@, under@); @*/\n    all.append(&mut under);","    let mut all = Terms::list_of(vars.as_slice());\n    /*@ let ghost (outer, more) = (all@, under@); @*/\n    under.append(&mut all);\n    let mut all = under;"),
+    ("prenex-keeps-the-nested-body",A,"        return Ok((Vec::new(), term));\n    };\n    let same = match (*found, quantifier) {","        return Ok((Vec::new(), TRUE));\n    };\n    let same = match (*found, quantifier) {"),
     # ---- bool-or-taut ----
     ("or-taut-no-negation",TB,'"(= (or xs w ys (not w) zs) true)"','"(= (or xs w ys w zs) true)"'),
     ("or-taut2-no-negation",TB,'"(= (or xs (not w) ys w zs) true)"','"(= (or xs w ys w zs) true)"'),

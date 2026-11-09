@@ -51,7 +51,7 @@ use temper_step::terms::{TermError, TermId, Terms, id_at};
 use hash::{Hash, sha256};
 use judge::Judge;
 use table::{CheckerId, Form, RULES, Row, row_among, this_checker};
-use text::{BySlicing, Cut, Sexp, read_proof_term, read_question_by, read_sexps_by};
+use text::{Sexp, read_proof_term, read_question_by, read_sexps_by};
 use verdict::ProofAccepted;
 
 /*@ verus! { @*/
@@ -240,9 +240,38 @@ pub fn check_within(
     trace: &mut Trace,
     most_steps: Count,
 ) -> Result<Acceptance, Refusal> {
+    check_by(ThisChecker::worked_out(), question, proof, lemmas, trace, most_steps)
+}
+
+/// Which checker this is, worked out once, for whoever checks many proofs: `this_checker` hashes the whole table, which
+/// costs more than checking a small proof does. Only this file can make one, so it is always the truth.
+#[derive(Clone, Copy)]
+pub struct ThisChecker(CheckerId);
+
+impl ThisChecker {
+    pub fn worked_out() -> Self {
+        Self(this_checker())
+    }
+
+    /// Which checker that is.
+    pub fn id(&self) -> CheckerId {
+        self.0
+    }
+}
+
+/// `check_within`, as a checker that knows which it is.
+pub fn check_by(
+    checker: ThisChecker,
+    question: &str,
+    proof: &str,
+    lemmas: &[Lemma<'_>],
+    trace: &mut Trace,
+    most_steps: Count,
+) -> Result<Acceptance, Refusal> {
+    let hashing = BySha256 { checker: checker.0 };
     let outside = GivenLemmas {
         lemmas,
-        hashing: &BySha256,
+        hashing: &hashing,
     };
     let Trace {
         terms,
@@ -250,21 +279,30 @@ pub fn check_within(
         commands_run,
     } = trace;
     let world = World {
-        cut: &BySlicing,
         outside: &outside,
         rows: &RULES,
         top: RECURSION,
     };
     let earned = run_proof(world, terms, steps, commands_run, question, proof, most_steps)?;
+    // This is the hex of the hash `run_proof` asked for. Hex that reads as no hash can't come of it, and if it ever
+    // did, what it would cost is this proof.
+    let Some(obligation) = Hash::of_hex(earned.named_by.as_str()) else {
+        return Err(Refusal {
+            command: 0,
+            why: Why::ObligationDiffers,
+        });
+    };
     Ok(Acceptance {
         token: earned.token,
-        obligation: sha256(earned.canonical.as_bytes()),
-        checker: this_checker(),
+        obligation,
+        checker: checker.0,
     })
 }
 
 /// What the proof of `GivenLemmas` doesn't read: SHA-256 and which checker this is.
-struct BySha256;
+struct BySha256 {
+    checker: CheckerId,
+}
 
 impl Hashing for BySha256 {
     fn hash(&self, text: &str) -> Hash {
@@ -276,7 +314,7 @@ impl Hashing for BySha256 {
     }
 
     fn checker(&self) -> CheckerId {
-        this_checker()
+        self.checker
     }
 }
 
@@ -440,9 +478,8 @@ impl<H: Hashing> Outside for GivenLemmas<'_, '_, H> {
     }
 }
 
-/// What a run works with that isn't the text it reads: how to cut words, what is outside, the table, and how deep to read.
-struct World<'l, C, O> {
-    cut: &'l C,
+/// What a run works with that isn't the text it reads: what is outside, the table, and how deep to read.
+struct World<'l, O> {
     outside: &'l O,
     rows: &'l [Row],
     top: Limit<Levels>,
@@ -451,28 +488,29 @@ struct World<'l, C, O> {
 /// What a run earned: the token, and what it proved.
 struct Earned {
     token: ProofAccepted,
-    /// The question as it was read, which its hash is of.
-    canonical: String,
+    // The question as it was read, which its hash is of.
+    /*@ canonical: Ghost<Seq<char>>, @*/
     /*@ ledger: Ghost<Ledger>, @*/
     // The question's facts, in the arena as it stood when it had read them.
     /*@ facts: Ghost<Seq<TermId>>, @*/
     /*@ read_into: Ghost<Terms>, @*/
     // The hash the world gave for the question as it was read, which the proof's first line must name.
     /*@ hash: Ghost<String>, @*/
+    /// That hash, for what the run gives back.
+    named_by: String,
     // The arena the run ended with, whose signature Lean's `accepts` is held to, and what it knew of lemmas.
     /*@ ended_in: Ghost<Terms>, @*/
     /*@ known: Ghost<Map<String, Seq<Tm>>>, @*/
 }
 
 /// One proof being checked.
-struct Run<'t, 'l, C, O> {
+struct Run<'t, 'l, O> {
     judge: Judge<'t, 'l>,
     /// What `let` named.
     names: BTreeMap<String, TermId>,
     lemma_facts: BTreeMap<String, Vec<TermId>>,
     steps: &'l mut Vec<TracedStep>,
     rows: &'l [Row],
-    cut: &'l C,
     outside: &'l O,
     top: Limit<Levels>,
     /*@ ledger: Ghost<Ledger>, @*/
@@ -590,7 +628,7 @@ proof fn lemma_lemmas_stay(before: Terms, after: Terms, lemmas: Map<String, Vec<
     }
 }
 
-impl<'t, 'l, C, O: Outside> Run<'t, 'l, C, O> {
+impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
     /// What this arena declares.
     spec fn sig(&self) -> Sig {
         self.judge.terms.sig()
@@ -686,7 +724,7 @@ impl<'t, 'l, C, O: Outside> Run<'t, 'l, C, O> {
 }
 @*/
 
-impl<'t, 'l, C: Cut, O: Outside> Run<'t, 'l, C, O> {
+impl<'t, 'l, O: Outside> Run<'t, 'l, O> {
     /// Reads one term of a proof, which this arena holds.
     fn term(&mut self, sexp: &Sexp<'t>) -> Result<TermId, Why> /*@ named read @*/
     /*@
@@ -730,7 +768,7 @@ impl<'t, 'l, C: Cut, O: Outside> Run<'t, 'l, C, O> {
         let Some(question) = self.outside.question_named(hash) else {
             return Err(Why::LemmaNotHeld);
         };
-        let read = read_question_by(self.cut, self.top, self.judge.terms, question);
+        let read = read_question_by(self.top, self.judge.terms, question);
         let Ok(read) = read else {
             return Err(Why::LemmaNotHeld);
         };
@@ -955,10 +993,10 @@ impl<'t, 'l, C: Cut, O: Outside> Run<'t, 'l, C, O> {
                 args,
                 conclusion,
             } => {
-                let var_sexps = read_sexps_by(self.cut, self.top, vars)?;
-                let premise_shapes = read_sexps_by(self.cut, self.top, premises)?;
-                let arg_shapes = read_sexps_by(self.cut, self.top, args)?;
-                let conclusions = read_sexps_by(self.cut, self.top, conclusion)?;
+                let var_sexps = read_sexps_by(self.top, vars)?;
+                let premise_shapes = read_sexps_by(self.top, premises)?;
+                let arg_shapes = read_sexps_by(self.top, args)?;
+                let conclusions = read_sexps_by(self.top, conclusion)?;
                 let concluded = self.judge.by_row(
                     var_sexps.as_slice(),
                     premise_shapes.as_slice(),
@@ -1324,8 +1362,8 @@ fn set_of(ids: &[TermId]) -> BTreeSet<TermId> /*@ named set @*/
 
 /// Checks a proof of a question: every command does what Lean's `checkCommand` does, and it ends as `accepts` asks.
 /// What the world says of a lemma is the one thing this takes on its word.
-fn run_proof<'l, C: Cut, O: Outside>(
-    world: World<'l, C, O>,
+fn run_proof<'l, O: Outside>(
+    world: World<'l, O>,
     terms: &'l mut Terms,
     steps: &'l mut Vec<TracedStep>,
     commands_run: &mut u64,
@@ -1354,21 +1392,17 @@ fn run_proof<'l, C: Cut, O: Outside>(
             &&& earned.hash@@ == world.outside.named_by(earned.canonical@)
         },
 @*/ {
-    let World {
-        cut,
-        outside,
-        rows,
-        top,
-    } = world;
-    let read = match read_question_by(cut, top, terms, question) {
+    let World { outside, rows, top } = world;
+    let read = match read_question_by(top, terms, question) {
         Ok(read) => read,
         Err(why) => return Err(Refusal { command: 0, why }),
     };
-    let commands = match read_sexps_by(cut, top, proof) {
+    let commands = match read_sexps_by(top, proof) {
         Ok(commands) => commands,
         Err(why) => return Err(Refusal { command: 0, why }),
     };
     let hash = outside.obligation(read.canonical.as_str());
+    let named_by = hash.clone();
     /*@
     proof {
         terms.ready_holds();
@@ -1398,7 +1432,6 @@ fn run_proof<'l, C: Cut, O: Outside>(
         lemma_facts: BTreeMap::new(),
         steps,
         rows,
-        cut,
         outside,
         top,
         /*@ ledger: Ghost(ledger), @*/
@@ -1520,11 +1553,12 @@ fn run_proof<'l, C: Cut, O: Outside>(
     @*/
     Ok(Earned {
         token,
-        canonical: read.canonical,
+        /*@ canonical: Ghost(read.canonical@), @*/
         /*@ ledger: run.ledger, @*/
         /*@ facts: Ghost(facts), @*/
         /*@ read_into: Ghost(read_into), @*/
         /*@ hash: Ghost(hash), @*/
+        named_by,
         /*@ ended_in: Ghost(ended_in), @*/
         /*@ known: Ghost(known), @*/
     })

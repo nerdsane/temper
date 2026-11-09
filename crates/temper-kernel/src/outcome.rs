@@ -25,6 +25,8 @@ use crate::log::{Reader, put_position, read_position, read_value, write, write_v
 use crate::read::{AuthorizedRead, Minted};
 use crate::refusal::{TypedRefusal, put_told, read_told};
 
+/*@ data { @*/
+
 /// What failed, and all an answer says of it. What else is known of it goes only to telemetry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FailureCode {
@@ -35,6 +37,8 @@ pub enum FailureCode {
     /// The policy decided, and this caller may read nothing of this record (S-READ-01).
     ReadRefused,
 }
+
+/*@ } @*/
 
 impl FailureCode {
     /// The one sentence an answer gives for this code.
@@ -48,6 +52,8 @@ impl FailureCode {
         }
     }
 }
+
+/*@ data { @*/
 
 /// A committed move's receipt: the actor and the position of its log the move filled.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,74 +112,135 @@ pub enum CallEnded<'a> {
     MayHaveRun,
 }
 
+/*@ } @*/
+
 /// What the caller of a write to this actor hears. Committed comes only from a reply that says so, refused and
 /// failed only when nothing of the move committed, and whatever else a handler may have done is unknown.
 pub fn write_outcome(actor: &str, ended: CallEnded<'_>) -> WriteOutcome {
-    let reflects = |position| Reflects {
+    let heard = match ended {
+        CallEnded::Replied(reply) => Some(MoveReply::reflecting(reply).map(as_its_caller_hears)),
+        CallEnded::HandlerFailed | CallEnded::NeverRan | CallEnded::MayHaveRun => None,
+    };
+    outcome_of_write(actor, ended, heard)
+}
+
+/// A reply as its caller hears it. A caller the policy stopped hears what the policy says, and nothing of how far the log
+/// has come (Sesh, decision 99). The reply keeps that, for what checks a node.
+fn as_its_caller_hears((reply, position): (MoveReply, Option<u64>)) -> (MoveReply, Option<u64>) {
+    let stopped = matches!(&reply, MoveReply::Refused { reason } if !reason.says_how_far_its_log_is());
+    (reply, position.filter(|_| !stopped))
+}
+
+/*@ verus! { @*/
+
+/*@
+/// What a write's caller may hear of how its call ended (S-COMMIT-02): what it read of the reply, if it had one.
+pub open spec fn write_is_told<E>(
+    actor: Seq<char>,
+    ended: CallEnded<'_>,
+    heard: Option<Result<(MoveReply, Option<u64>), E>>,
+    told: WriteOutcome,
+) -> bool {
+    match (ended, heard) {
+        (CallEnded::Replied(_), Some(Ok((reply, position)))) => match reply {
+            MoveReply::Applied { position: filled } | MoveReply::Replayed { position: filled } =>
+                told matches WriteOutcome::Committed { receipt } && receipt.actor@ == actor && receipt.position == filled,
+            MoveReply::Refused { reason: RefusedFor::EngineError { .. } } =>
+                told matches WriteOutcome::Failed { code, reflects } && code == FailureCode::PolicyEngine
+                    && reflects.actor@ == actor && reflects.position == position,
+            MoveReply::Refused { reason } =>
+                told matches WriteOutcome::Refused { reason: said, reflects } && said == reason
+                    && reflects.actor@ == actor && reflects.position == position,
+        },
+        // A handler ran, and what it did can't be read from this.
+        (CallEnded::Replied(_), _) => told matches WriteOutcome::Unknown { reflects } && reflects.actor@ == actor && reflects.position is None,
+        (CallEnded::HandlerFailed, _) => told matches WriteOutcome::Failed { code, reflects } && code == FailureCode::Store
+            && reflects.actor@ == actor && reflects.position is None,
+        (CallEnded::NeverRan, _) => told matches WriteOutcome::Failed { code, reflects } && code == FailureCode::Runtime
+            && reflects.actor@ == actor && reflects.position is None,
+        (CallEnded::MayHaveRun, _) => told matches WriteOutcome::Unknown { reflects } && reflects.actor@ == actor && reflects.position is None,
+    }
+}
+@*/
+
+fn reflecting(actor: &str, position: Option<u64>) -> Reflects /*@ named made @*/
+/*@ ensures made.actor@ == actor@, made.position == position, @*/
+{
+    Reflects {
         actor: actor.to_string(),
         position,
-    };
+    }
+}
+
+/// What the caller of a write hears, from how its call ended and what a reply, if there was one, reads as.
+fn outcome_of_write<E>(
+    actor: &str,
+    ended: CallEnded<'_>,
+    heard: Option<Result<(MoveReply, Option<u64>), E>>,
+) -> WriteOutcome /*@ named told @*/
+/*@ ensures write_is_told(actor@, ended, heard, told), @*/
+{
     match ended {
-        CallEnded::Replied(reply) => match MoveReply::reflecting(reply) {
-            Ok((MoveReply::Applied { position } | MoveReply::Replayed { position }, _)) => WriteOutcome::Committed {
-                receipt: Receipt {
-                    actor: actor.to_string(),
-                    position,
-                },
-            },
+        CallEnded::Replied(_) => match heard {
+            Some(Ok((MoveReply::Applied { position } | MoveReply::Replayed { position }, _))) => {
+                WriteOutcome::Committed {
+                    receipt: Receipt {
+                        actor: actor.to_string(),
+                        position,
+                    },
+                }
+            }
             // The policy could not decide, which says nothing of the move and is no refusal (S-AUTH-11).
-            Ok((
+            Some(Ok((
                 MoveReply::Refused {
                     reason: RefusedFor::EngineError { .. },
                 },
                 position,
-            )) => WriteOutcome::Failed {
+            ))) => WriteOutcome::Failed {
                 code: FailureCode::PolicyEngine,
-                reflects: reflects(position),
+                reflects: reflecting(actor, position),
             },
-            Ok((MoveReply::Refused { reason }, position)) => WriteOutcome::Refused {
+            Some(Ok((MoveReply::Refused { reason }, position))) => WriteOutcome::Refused {
                 reason,
-                reflects: reflects(position),
+                reflects: reflecting(actor, position),
             },
             // A handler ran, and what it did can't be read from this.
-            Err(_) => WriteOutcome::Unknown {
-                reflects: reflects(None),
+            Some(Err(_)) | None => WriteOutcome::Unknown {
+                reflects: reflecting(actor, None),
             },
         },
         CallEnded::HandlerFailed => WriteOutcome::Failed {
             code: FailureCode::Store,
-            reflects: reflects(None),
+            reflects: reflecting(actor, None),
         },
         CallEnded::NeverRan => WriteOutcome::Failed {
             code: FailureCode::Runtime,
-            reflects: reflects(None),
+            reflects: reflecting(actor, None),
         },
         CallEnded::MayHaveRun => WriteOutcome::Unknown {
-            reflects: reflects(None),
+            reflects: reflecting(actor, None),
         },
     }
 }
+
+/*@ } @*/
 
 /// What the caller of a read of this actor hears. A read changes nothing, so anything but a reply that says
 /// found or absent is failed, and absent is never said for any of those. A refused read names no position, since how
 /// far a record's log has come is something of that record.
 pub fn read_outcome(actor: &str, ended: CallEnded<'_>) -> ReadOutcome {
-    let reflects = |position| Reflects {
-        actor: actor.to_string(),
-        position,
-    };
     let failed = |code| ReadOutcome::Failed {
         code,
-        reflects: reflects(None),
+        reflects: reflecting(actor, None),
     };
     match ended {
         CallEnded::Replied(reply) => match HeardRead::from_bytes(reply) {
             Ok(HeardRead::Found { fields, position, .. }) => ReadOutcome::Found {
                 fields,
-                reflects: reflects(Some(position)),
+                reflects: reflecting(actor, Some(position)),
             },
             Ok(HeardRead::Absent { position, .. }) => ReadOutcome::Absent {
-                reflects: reflects(position),
+                reflects: reflecting(actor, position),
             },
             Ok(HeardRead::Refused { .. }) => failed(FailureCode::ReadRefused),
             Ok(HeardRead::Undecided) => failed(FailureCode::PolicyEngine),

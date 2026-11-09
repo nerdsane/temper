@@ -20,8 +20,14 @@ import Replay.EachValueIsThatOneOrIsNot
 import Replay.EachValueIsNotThatOneOrIs
 import Replay.TwoWaysInAndBothAreShut
 import Replay.EitherClauseLeavesTheSameThing
+import Replay.AddingInEitherOrderForEveryPair
+import Replay.SomePairAlikeAndNot
 import Replay.TimerRankGoesDown
 import Replay.ApprovalWaitsForAPerson
+import Replay.BudgetWithMultiplication
+import Replay.NoWholeNumberHalvesAnOddOne
+import Replay.FourTruthsCannotDiffer
+import Replay.ABranchAndItsNegation
 import Replay.AgentNoNumberIsBoth
 import Replay.AgentCitesALemma
 import Replay.AgentEveryRowNoSolverReaches

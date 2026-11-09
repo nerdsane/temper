@@ -2,13 +2,13 @@ check: 48-scope
 why: S-TENANT-01: decision 99 lets the serving program call the door for each app its operator names, and that is all it gained: the door named as a value, which can be handed anywhere, must still fail.
 
 diff --git a/crates/temper-serve/src/main.rs b/crates/temper-serve/src/main.rs
-index 44d31033..c094314c 100644
+index 9f7720cf6..f8f969ffd 100644
 --- a/crates/temper-serve/src/main.rs
 +++ b/crates/temper-serve/src/main.rs
-@@ -207,8 +207,9 @@ fn verdict_to_serve(app: &NamedApp) -> Result<Option<VerdictRecord>, WillNotServ
- /// its scope: what the runtime would call its control actor is what the one door mints from.
- fn bundles_of(apps: &[NamedApp], api: &mut Api) -> Result<NodeBundles, WillNotServe> {
+@@ -278,8 +278,9 @@ fn bundles_of(
+ ) -> Result<(NodeBundles, Vec<FollowedGrants>), WillNotServe> {
      let mut bundles = NodeBundles::default();
+     let mut followed = Vec::new();
 +    let door = mint_running;
      for app in apps {
 -        let RunningScope::Actor(control) = mint_running(&format!("{}{CONTROL_ACTOR}", app.prefix))

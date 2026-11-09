@@ -119,6 +119,8 @@ impl<A: Amount> Limit<A> {
 
 /*~ } ~*/
 
+/*~ verus! { ~*/
+
 impl<A: Amount> Limit<A> {
     /// Only an amount has a unit, so `Limit<u64>` can't be made.
     const fn new(resource: &'static str, value: A, reason: Reason) -> Self {
@@ -128,7 +130,11 @@ impl<A: Amount> Limit<A> {
             reason,
         }
     }
+}
 
+/*~ } ~*/
+
+impl<A: Amount> Limit<A> {
     pub const fn resource(&self) -> &'static str {
         self.resource
     }
@@ -168,13 +174,17 @@ pub const fn fits_a_record_id(length: usize) -> Option<usize>
 
 //@ } // verus!
 
+/*~ verus! { ~*/
+
 /// How deep kernel code may recurse on what an app gave it. A deep input once overflowed the stack and
 /// took every tenant on the node with it (L2-180).
-pub const RECURSION: Limit<Levels> = Limit::new(
+pub /*~ exec ~*/ const RECURSION: Limit<Levels> = Limit::new(
     "recursion on app input",
     Levels(128),
     Reason::Resource("a thread's default 2 MiB stack, at up to 16 KiB a level"),
 );
+
+/*~ } ~*/
 
 /// How deep a value's one form may go as it is written or read. A list and each value in it spend a level each, so
 /// what `RECURSION` lets a value nest takes twice its levels here, and a value the step can read has a form.
@@ -536,6 +546,13 @@ pub const DESTINATION_DEADLINE_CEILING: Limit<Milliseconds> = Limit::new(
     Reason::Resource("how long one outside attempt may hold its slot on a node"),
 );
 
+/// How long each step of a call to the store that holds the vault may wait. What it was in the middle of runs again.
+pub const VAULT_STORE_STEP: Limit<Milliseconds> = Limit::new(
+    "a step of a call to the vault's store",
+    Milliseconds(30_000),
+    Reason::Resource("how long one call to the operator's store may hold what asked it"),
+);
+
 /// How many redirects one call through the door follows. Past this, the call is refused (S-DOOR-08).
 pub const REDIRECTS_A_CALL_FOLLOWS: Limit<Count> = Limit::new(
     "redirects one call through the door follows",
@@ -562,6 +579,15 @@ pub const RECORDS_A_RULE_COMPARES: Limit<Count> = Limit::new(
     "records of a type a rule compares, in one search",
     Count(3),
     Reason::Spec("S-VERIFY-04: 3 when the rule compares records of one type"),
+);
+
+/// The most records of a type a number in a rule asks one search for. A rule that compares a count with a number takes
+/// one more record than that number to break, and past this no search could reach it inside a rule's budget, so the rule
+/// keeps the records it names and goes to its proof.
+pub const RECORDS_A_COUNT_TAKES: Limit<Count> = Limit::new(
+    "records of a type a number in a rule asks one search for",
+    Count(8),
+    Reason::Attack("a count compared with a number no search can reach, to have admission build that many"),
 );
 
 /// How many records of a type one search holds, when only messages connect it to what the rule names.
@@ -611,22 +637,30 @@ pub const RENAMINGS_PER_STATE: Limit<Count> = Limit::new(
     Reason::Attack("a rule naming many record types, to make its renamings the product of their factorials"),
 );
 
+/*~ verus! { ~*/
+
 /// How many terms a polynomial may have while the checker normalizes one. Each product of sums multiplies
 /// what it holds, so without this a short proof text could ask for more terms than the machine has room.
-pub const POLYNOMIAL_TERMS: Limit<Count> = Limit::new(
+pub /*~ exec ~*/ const POLYNOMIAL_TERMS: Limit<Count> = Limit::new(
     "terms of one polynomial in a proof step",
     Count(4096),
     Reason::Attack("a proof whose products of sums grow a polynomial exponentially"),
 );
 
+/*~ } ~*/
+
+/*~ verus! { ~*/
+
 /// How many nodes one term of a proof may have, written out in full. The arena shares what repeats, so a
 /// few lines of `let` can name a term whose full form has more nodes than there are atoms, and a walk over
 /// a term costs its full form.
-pub const TERM_NODES: Limit<Count> = Limit::new(
+pub /*~ exec ~*/ const TERM_NODES: Limit<Count> = Limit::new(
     "nodes of one term in a proof, written out in full",
     Count(1_048_576),
     Reason::Attack("a proof that shares a term with itself until walking it would never end"),
 );
+
+/*~ } ~*/
 
 /// How much work cvc5 may spend on one question, in its own deterministic resource count and never a clock.
 pub const CVC5_WORK: Limit<Count> = Limit::new(
@@ -635,8 +669,17 @@ pub const CVC5_WORK: Limit<Count> = Limit::new(
     Reason::Attack("a question built to keep a solver working forever, which would hold the install gate"),
 );
 
-// B-04's budgets, calibrated once on the reference machine so that an app's stands for under three seconds, of which
-// proof's stand for under one. `proofs/budget/calibration.txt` holds what they were worked out from, and
+/// What the second step of a real app may take, on the laptop, loaded, where those apps are. Only `explorer-check
+/// gate-times` reads it off the clock, to say how many went past it, and nothing decides by it, as a budget is never a time.
+/// A budget's rates are a fixture's: this is what they come to on real apps.
+pub const REAL_APP_SECOND_STEP_WITHIN: Limit<Milliseconds> = Limit::new(
+    "a real app's second step, on the laptop",
+    Milliseconds(5_000),
+    Reason::Spec("B-04: a limit in seconds set from real apps once the speed work lands (decision 109)"),
+);
+
+// B-04's budgets, calibrated once on the reference machine so that an app's stands for under three seconds at a fixture's
+// rates, of which proof's stand for under one. `proofs/budget/calibration.txt` holds what they were worked out from, and
 // `checks/82-proof-budget` holds them to it. Raising one needs Sesh's approval, which he gave for those that only limit
 // how long the search and the checker run: "if budget is BOUT HOW LONG CHECKER CAN RUN - YOU CAN relax it but checker
 // still needs to be fast" (decision 100).
@@ -725,7 +768,7 @@ pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
 /// accepts, and `small-checker-` with this number is what the checker calls itself.
 pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
     "version of the proof checker",
-    Count(3),
+    Count(5),
     Reason::Spec("S-EVOLVE-12: a verdict's key names the proof checker it was worked out by"),
 );
 
@@ -734,7 +777,7 @@ pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(4),
+    Count(6),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 
@@ -889,6 +932,13 @@ pub const EFFECT_JOURNAL_ASKS: Limit<Count> = Limit::new(
     "asks to journal an attempt's end",
     Count(3),
     Reason::Resource("what a node cut off from its actor's holder spends before that attempt ends unknown"),
+);
+
+/// How long a node waits to ask an app's control actor again what its log holds of the app's grants.
+pub const GRANTS_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
+    "a wait to ask an app's control actor again what its log holds of its grants",
+    Milliseconds(10_000),
+    Reason::Spec("S-POLICY-04: as long as a change may take to reach a node while no barrier brings it"),
 );
 
 /// How long a node waits to ask the cluster's log again when what it asked at boot came to nothing.

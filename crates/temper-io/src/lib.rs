@@ -8,8 +8,11 @@ pub mod shared;
 use std::env;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
+use std::num::NonZero;
+use std::panic::resume_unwind;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 /// What a program's `main` returns, so a program with no other business with the OS names nothing of it.
@@ -34,6 +37,42 @@ fn failed(doing: &'static str) -> impl Fn(io::Error) -> IoFailure {
         doing,
         kind: error.kind(),
     }
+}
+
+/// `work` on each of these, on as many threads as this machine offers, each answer in its item's place. So what comes
+/// back says nothing of how many threads there were, as long as `work` is a function of its item.
+pub fn at_once<T: Sync, A: Send>(items: &[T], work: impl Fn(&T) -> A + Sync) -> Vec<A> {
+    let threads = thread::available_parallelism().map_or(1, NonZero::get).min(items.len());
+    if threads <= 1 {
+        return items.iter().map(work).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let mut answers: Vec<(usize, A)> = thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut answers = Vec::new();
+                    loop {
+                        let at = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(at) else {
+                            return answers;
+                        };
+                        answers.push((at, work(item)));
+                    }
+                })
+            })
+            .collect();
+        let mut all = Vec::with_capacity(items.len());
+        for worker in workers {
+            match worker.join() {
+                Ok(part) => all.extend(part),
+                Err(panic) => resume_unwind(panic),
+            }
+        }
+        all
+    });
+    answers.sort_unstable_by_key(|(at, _)| *at);
+    answers.into_iter().map(|(_, answer)| answer).collect()
 }
 
 /// The program's arguments, after its own name.

@@ -5,8 +5,8 @@
 //! `sorted_terms.rs` write text with is proved here to mean what its operation means, over any model, and to be read as
 //! one term, by the reader's own grammar (`printed_reads_back`).
 
-/*@ use crate::checker::text::{Read, has_prefix, all_at, ends_word, is_a_tester, items_at, most_nested, nesting, number_word, one_at, past_blank, past_comment, read_written, reads_written, says, symbol_byte, text_of_word, whitespace_width, word_end}; @*/
-/*@ use super::truth_text::{all_are, any_is, chosen_truth, implies_of, kept_of, not_of, one_operator, spaced, under_not, what_is_under_not}; @*/
+/*@ use crate::checker::text::{Read, digit, digits_from, digits_value, has_prefix, number_in_range, past_minus, all_at, ends_word, is_a_tester, items_at, most_nested, nesting, number_word, one_at, past_blank, past_comment, read_written, reads_written, says, symbol_byte, text_of_word, whitespace_width, word_end}; @*/
+/*@ use super::truth_text::{all_are, any_is, arithmetic_of, at_least_none_of, between_of, bound_of, call_of, chosen_truth, comparison_of, decimal_of, digit_char, equal_of, implies_of, is_distinct_literal, is_inside, ite_of, kept_of, not_of, number_in_word, number_said, number_written, one_call, one_operator, spaced, tester_of, two_call, under_not, what_is_inside, what_is_under_not, worked_out}; @*/
 /*@ use vstd::prelude::*; @*/
 /*@ use vstd::string::*; @*/
 /*@ use vstd::utf8::*; @*/
@@ -636,13 +636,9 @@ pub open spec fn denote(m: Model, scope: Seq<(Seq<char>, Val)>, read: Read) -> V
         Read::Quoted(_) => Val::Truth(false),
         Read::List(items) => {
             if items.len() == 3 && says(items[0], "forall"@) && items[1] is List {
-                let bindings = items[1]->List_0;
-                Val::Truth(forall|values: Seq<Val>| values_fit(m, bindings, values)
-                    ==> is_true(#[trigger] denote(m, scope + bound_by(bindings, values), items[2])))
+                Val::Truth(holds_of_every(m, scope, items[1]->List_0, items[2]))
             } else if items.len() == 3 && says(items[0], "exists"@) && items[1] is List {
-                let bindings = items[1]->List_0;
-                Val::Truth(exists|values: Seq<Val>| values_fit(m, bindings, values)
-                    && is_true(#[trigger] denote(m, scope + bound_by(bindings, values), items[2])))
+                Val::Truth(holds_of_some(m, scope, items[1]->List_0, items[2]))
             } else if items.len() == 2 && items[0] is List {
                 let head = items[0]->List_0;
                 if is_a_tester(head) {
@@ -660,6 +656,22 @@ pub open spec fn denote(m: Model, scope: Seq<(Seq<char>, Val)>, read: Read) -> V
             }
         },
     }
+}
+
+/// This body holds under these bindings, whatever values fit them.
+pub open spec fn holds_of_every(m: Model, scope: Seq<(Seq<char>, Val)>, bindings: Seq<Read>, body: Read) -> bool
+    decreases body, 1int,
+{
+    forall|values: Seq<Val>| #[trigger] values_fit(m, bindings, values)
+        ==> is_true(denote(m, scope + bound_by(bindings, values), body))
+}
+
+/// This body holds under these bindings, for some values that fit them.
+pub open spec fn holds_of_some(m: Model, scope: Seq<(Seq<char>, Val)>, bindings: Seq<Read>, body: Read) -> bool
+    decreases body, 1int,
+{
+    exists|values: Seq<Val>| #[trigger] values_fit(m, bindings, values)
+        && is_true(denote(m, scope + bound_by(bindings, values), body))
 }
 
 /// What these mean, from this place on.
@@ -1547,8 +1559,8 @@ pub proof fn ite_means(m: Model, scope: Seq<(Seq<char>, Val)>, condition: Seq<ch
         is_term_text(then),
         is_term_text(otherwise),
     ensures
-        is_term_text("(ite "@ + condition + " "@ + then + " "@ + otherwise + ")"@),
-        means(m, scope, "(ite "@ + condition + " "@ + then + " "@ + otherwise + ")"@)
+        is_term_text(ite_of(condition, then, otherwise)),
+        means(m, scope, ite_of(condition, then, otherwise))
             == (if holds(m, scope, condition) { means(m, scope, then) } else { means(m, scope, otherwise) }),
 {
     operator_words_fit();
@@ -1568,7 +1580,7 @@ pub proof fn ite_means(m: Model, scope: Seq<(Seq<char>, Val)>, condition: Seq<ch
     assert(spaced(seq![condition]) == condition);
     assert(spaced(seq![condition, then]) == spaced(seq![condition]) + seq![' '] + then);
     assert(spaced(texts) == spaced(seq![condition, then]) + seq![' '] + otherwise);
-    assert("(ite "@ + condition + " "@ + then + " "@ + otherwise + ")"@ =~= call_text("ite"@, texts));
+    assert(ite_of(condition, then, otherwise) =~= call_text("ite"@, texts));
     let values = means_each(m, scope, texts);
     assert(values.len() == 3);
     assert(values[0] == means(m, scope, condition));
@@ -1597,6 +1609,882 @@ pub proof fn any_means(m: Model, scope: Seq<(Seq<char>, Val)>, items: Seq<Seq<ch
         holds(m, scope, any_is(items)) == (exists|at: int| 0 <= at < items.len() && holds(m, scope, #[trigger] items[at])),
 {
     any_is_means_each(m, scope, items);
+}
+
+// ---- numbers ----
+
+/// The operators' words: each is a word, none is a quantifier, and no two are one.
+pub proof fn number_words_fit()
+    ensures
+        symbol_text("+"@), symbol_text("-"@), symbol_text("*"@), symbol_text("<"@), symbol_text("<="@), symbol_text(">="@),
+        "+"@ != "not"@, "+"@ != "and"@, "+"@ != "or"@, "+"@ != "=>"@, "+"@ != "="@, "+"@ != "distinct"@, "+"@ != "ite"@, "+"@ != "forall"@, "+"@ != "exists"@,
+        "-"@ != "not"@, "-"@ != "and"@, "-"@ != "or"@, "-"@ != "=>"@, "-"@ != "="@, "-"@ != "distinct"@, "-"@ != "ite"@, "-"@ != "+"@, "-"@ != "forall"@, "-"@ != "exists"@,
+        "*"@ != "not"@, "*"@ != "and"@, "*"@ != "or"@, "*"@ != "=>"@, "*"@ != "="@, "*"@ != "distinct"@, "*"@ != "ite"@, "*"@ != "+"@, "*"@ != "-"@, "*"@ != "forall"@, "*"@ != "exists"@,
+        "<"@ != "not"@, "<"@ != "and"@, "<"@ != "or"@, "<"@ != "=>"@, "<"@ != "="@, "<"@ != "distinct"@, "<"@ != "ite"@, "<"@ != "+"@, "<"@ != "-"@, "<"@ != "*"@, "<"@ != "forall"@, "<"@ != "exists"@,
+        "<="@ != "not"@, "<="@ != "and"@, "<="@ != "or"@, "<="@ != "=>"@, "<="@ != "="@, "<="@ != "distinct"@, "<="@ != "ite"@, "<="@ != "+"@, "<="@ != "-"@, "<="@ != "*"@, "<="@ != "<"@, "<="@ != "forall"@, "<="@ != "exists"@,
+        ">="@ != "not"@, ">="@ != "and"@, ">="@ != "or"@, ">="@ != "=>"@, ">="@ != "="@, ">="@ != "distinct"@, ">="@ != "ite"@, ">="@ != "+"@, ">="@ != "-"@, ">="@ != "*"@, ">="@ != "<"@, ">="@ != "<="@, ">="@ != ">"@, ">="@ != "forall"@, ">="@ != "exists"@,
+{
+    reveal_strlit("+");
+    reveal_strlit("-");
+    reveal_strlit("*");
+    reveal_strlit("<");
+    reveal_strlit(">");
+    reveal_strlit("<=");
+    reveal_strlit(">=");
+    reveal_strlit("not");
+    reveal_strlit("and");
+    reveal_strlit("or");
+    reveal_strlit("=>");
+    reveal_strlit("=");
+    reveal_strlit("distinct");
+    reveal_strlit("ite");
+    reveal_strlit("forall");
+    reveal_strlit("exists");
+    assert("+"@[0] == '+');
+    assert("-"@[0] == '-');
+    assert("*"@[0] == '*');
+    assert("<"@[0] == '<');
+    assert(">"@[0] == '>');
+    assert("="@[0] == '=');
+    assert("<="@[0] == '<');
+    assert(">="@[0] == '>');
+    assert("=>"@[0] == '=');
+    assert("or"@[0] == 'o');
+    assert("<="@[1] == '=');
+    assert(">="@[1] == '=');
+    assert(symbol_text("+"@));
+    assert(symbol_text("-"@));
+    assert(symbol_text("*"@));
+    assert(symbol_text("<"@));
+    assert(symbol_text("<="@));
+    assert(symbol_text(">="@));
+}
+
+/// A digit's character is that digit's byte.
+proof fn a_digit_is_its_byte(number: nat)
+    requires
+        number < 10,
+    ensures
+        symbol_char(digit_char(number)),
+        digit_char(number) as u32 == 48 + number,
+        digit((digit_char(number) as u32) as u8),
+{
+    assert(digit_char(number) as u32 == 48 + number) by {
+        if number == 0 {} else if number == 1 {} else if number == 2 {} else if number == 3 {} else if number == 4 {}
+        else if number == 5 {} else if number == 6 {} else if number == 7 {} else if number == 8 {} else {}
+    }
+}
+
+/// The value of digits takes only what comes before where it stops.
+proof fn digits_stop_where_they_stop(b: Seq<u8>, longer: Seq<u8>, from: int, to: int)
+    requires
+        0 <= from <= to <= b.len(),
+        to <= longer.len(),
+        forall|at: int| from <= at < to ==> b[at] == longer[at],
+    ensures
+        digits_value(b, from, to) == digits_value(longer, from, to),
+    decreases to - from,
+{
+    if to > from {
+        digits_stop_where_they_stop(b, longer, from, to - 1);
+    }
+}
+
+/// Decimal digits are a word, a number's, and their value is that number.
+pub proof fn decimal_reads_back(number: nat)
+    ensures
+        symbol_text(decimal_of(number)),
+        is_ascii_chars(decimal_of(number)),
+        encode_utf8(decimal_of(number)).len() == decimal_of(number).len(),
+        digits_from(encode_utf8(decimal_of(number)), 0),
+        decimal_of(number).len() > 0,
+        digits_value(encode_utf8(decimal_of(number)), 0, decimal_of(number).len() as int) == number,
+    decreases number,
+{
+    broadcast use encode_utf8_concat;
+
+    let text = decimal_of(number);
+    if number < 10 {
+        a_digit_is_its_byte(number);
+        assert(text =~= seq![digit_char(number)]);
+        let byte = (digit_char(number) as u32) as u8;
+        a_mark_is_its_byte(digit_char(number), byte);
+        assert(is_ascii_chars(text)) by {
+            assert forall|i: int| 0 <= i < text.len() implies '\0' <= #[trigger] text[i] <= '\u{7f}' by {
+                assert(text[i] == digit_char(number));
+            }
+        }
+        assert forall|at: int| 0 <= at < text.len() implies symbol_char(#[trigger] text[at]) by {
+            assert(text[at] == digit_char(number));
+        }
+        let b = encode_utf8(text);
+        assert(b == seq![byte]);
+        assert(digits_value(b, 0, 0) == 0);
+        assert(digits_value(b, 0, 1) == digits_value(b, 0, 0) * 10 + (b[0] - b'0'));
+    } else {
+        let head = number / 10;
+        let last = number % 10;
+        assert(number == head * 10 + last);
+        assert(0 <= last < 10);
+        decimal_reads_back(head as nat);
+        a_digit_is_its_byte(last as nat);
+        let first = decimal_of(head as nat);
+        let c = digit_char(last as nat);
+        let byte = (c as u32) as u8;
+        assert(text == first.push(c));
+        assert(first.push(c) =~= first + seq![c]);
+        a_mark_is_its_byte(c, byte);
+        let b = encode_utf8(text);
+        assert(b == encode_utf8(first) + seq![byte]);
+        assert(is_ascii_chars(text)) by {
+            assert forall|i: int| 0 <= i < text.len() implies '\0' <= #[trigger] text[i] <= '\u{7f}' by {
+                if i < first.len() {
+                    assert(text[i] == first[i]);
+                } else {
+                    assert(text[i] == c);
+                }
+            }
+        }
+        assert forall|at: int| 0 <= at < text.len() implies symbol_char(#[trigger] text[at]) by {
+            if at < first.len() {
+                assert(text[at] == first[at]);
+            } else {
+                assert(text[at] == c);
+            }
+        }
+        let n = first.len() as int;
+        assert forall|at: int| 0 <= at < b.len() implies digit(#[trigger] b[at]) by {
+            if at < n {
+                assert(b[at] == encode_utf8(first)[at]);
+            } else {
+                assert(b[at] == byte);
+            }
+        }
+        digits_stop_where_they_stop(encode_utf8(first), b, 0, n);
+        assert(digits_value(b, 0, n + 1) == digits_value(b, 0, n) * 10 + (b[n] - b'0'));
+        assert(b[n] == byte);
+    }
+}
+
+/// What a word that says a number is and means.
+pub proof fn a_number_word_means(m: Model, scope: Seq<(Seq<char>, Val)>, text: Seq<char>)
+    requires
+        number_word(encode_utf8(text)),
+    ensures
+        symbol_text(text),
+        is_term_text(text),
+        tree_of(text) == word_of(text),
+        means(m, scope, text) == Val::Number(value_of_number(encode_utf8(text))),
+{
+    let b = encode_utf8(text);
+    assert forall|at: int| 0 <= at < b.len() implies symbol_byte(#[trigger] b[at]) by {
+        if at >= past_minus(b) {
+            assert(digit(b[at]));
+        } else {
+            assert(b[at] == b'-');
+        }
+    }
+    assert(word_fits(b));
+    a_words_text_is_symbols(b);
+    a_word_says_what_it_was_made_of(text);
+    a_symbol_text_fits(text);
+    a_terms_text_says_it(word_of(text));
+    // `true` and `false` are no numbers.
+    reveal_strlit("true");
+    reveal_strlit("false");
+    assert(is_ascii_chars(text)) by {
+        assert forall|i: int| 0 <= i < text.len() implies '\0' <= #[trigger] text[i] <= '\u{7f}' by {
+            assert(symbol_char(text[i]));
+        }
+    }
+    is_ascii_chars_encode_utf8(text);
+    if text == "true"@ {
+        assert(text[0] == 't');
+        assert(b[0] == text[0] as u8);
+        assert(past_minus(b) == 0);
+        assert(digit(b[0]));
+    }
+    if text == "false"@ {
+        assert(text[0] == 'f');
+        assert(b[0] == text[0] as u8);
+        assert(past_minus(b) == 0);
+        assert(digit(b[0]));
+    }
+}
+
+/// What a number word says, as the checker's arithmetic reads it, is what it means.
+proof fn in_range_is_its_value(b: Seq<u8>)
+    requires
+        number_word(b),
+    ensures
+        number_in_range(b, i128::MIN as int, i128::MAX as int) is Some
+            ==> number_in_range(b, i128::MIN as int, i128::MAX as int) == Some(value_of_number(b)),
+{
+    if b[0] == b'+' {
+        assert(past_minus(b) == 0);
+        assert(digit(b[0]));
+    }
+}
+
+/// What the number's text this crate takes for a literal means.
+pub proof fn a_literal_means(m: Model, scope: Seq<(Seq<char>, Val)>, text: Seq<char>)
+    requires
+        number_said(text) is Some,
+    ensures
+        is_term_text(text),
+        means(m, scope, text) == Val::Number(number_said(text)->Some_0),
+{
+    reveal_strlit("(- ");
+    reveal_strlit("-");
+    number_words_fit();
+    operator_words_fit();
+    let opening = "(- "@;
+    if is_inside(text, opening) {
+        let inner = what_is_inside(text, opening);
+        let b = encode_utf8(inner);
+        assert(number_in_word(inner) is Some);
+        assert(number_word(b));
+        a_number_word_means(m, scope, inner);
+        in_range_is_its_value(b);
+        let texts = seq![inner];
+        assert(all_term_texts(texts)) by {
+            assert forall|at: int| 0 <= at < texts.len() implies is_term_text(#[trigger] texts[at]) by {
+                assert(texts[at] == inner);
+            }
+        }
+        a_call_of_texts_means(m, scope, "-"@, texts);
+        assert(spaced(texts) == inner);
+        assert(text =~= call_text("-"@, texts)) by {
+            assert(text.subrange(0, 3) == opening);
+            assert(text.len() == inner.len() + 4);
+            assert forall|at: int| 0 <= at < text.len() implies text[at] == call_text("-"@, texts)[at] by {
+                if at < 3 {
+                    assert(text[at] == text.subrange(0, 3)[at]);
+                } else if at < text.len() - 1 {
+                    assert(text[at] == inner[at - 3]);
+                }
+            }
+        }
+        let values = means_each(m, scope, texts);
+        assert(values[0] == means(m, scope, inner));
+    } else {
+        let b = encode_utf8(text);
+        assert(number_word(b));
+        a_number_word_means(m, scope, text);
+        in_range_is_its_value(b);
+    }
+}
+
+/// What the text of a number means.
+pub proof fn a_written_number_means(m: Model, scope: Seq<(Seq<char>, Val)>, number: int)
+    ensures
+        is_term_text(number_written(number)),
+        means(m, scope, number_written(number)) == Val::Number(number),
+{
+    reveal_strlit("(- ");
+    reveal_strlit(")");
+    reveal_strlit("-");
+    number_words_fit();
+    operator_words_fit();
+    let held: nat = if number < 0 { (-number) as nat } else { number as nat };
+    decimal_reads_back(held);
+    let digits = decimal_of(held);
+    let b = encode_utf8(digits);
+    assert(past_minus(b) == 0) by {
+        assert(digit(b[0]));
+    }
+    assert(number_word(b));
+    a_number_word_means(m, scope, digits);
+    assert(value_of_number(b) == held) by {
+        assert(b[0] != b'-') by { assert(digit(b[0])); }
+    }
+    if number < 0 {
+        let texts = seq![digits];
+        assert(all_term_texts(texts)) by {
+            assert forall|at: int| 0 <= at < texts.len() implies is_term_text(#[trigger] texts[at]) by {
+                assert(texts[at] == digits);
+            }
+        }
+        a_call_of_texts_means(m, scope, "-"@, texts);
+        assert(spaced(texts) == digits);
+        assert(number_written(number) =~= call_text("-"@, texts));
+        let values = means_each(m, scope, texts);
+        assert(values[0] == means(m, scope, digits));
+    }
+}
+
+/// A call of a word on two texts means what the word means on what they mean.
+pub proof fn a_two_call_means(m: Model, scope: Seq<(Seq<char>, Val)>, word: Seq<char>, one: Seq<char>, two: Seq<char>)
+    requires
+        symbol_text(word),
+        word != "not"@,
+        word != "forall"@,
+        word != "exists"@,
+        is_term_text(one),
+        is_term_text(two),
+    ensures
+        is_term_text(two_call(word, one, two)),
+        means(m, scope, two_call(word, one, two)) == call_means(m, word, seq![means(m, scope, one), means(m, scope, two)]),
+{
+    let texts = seq![one, two];
+    assert(all_term_texts(texts)) by {
+        assert forall|at: int| 0 <= at < texts.len() implies is_term_text(#[trigger] texts[at]) by {
+            assert(at == 0 || at == 1);
+        }
+    }
+    a_call_of_texts_means(m, scope, word, texts);
+    assert(texts.drop_last() =~= seq![one]);
+    assert(spaced(seq![one]) == one);
+    assert(spaced(texts) == one + seq![' '] + two);
+    assert(two_call(word, one, two) =~= call_text(word, texts));
+    assert(means_each(m, scope, texts) =~= seq![means(m, scope, one), means(m, scope, two)]);
+}
+
+/// Two numbers' sum and product, as Lean's `sumOf` and `productOf` have them.
+proof fn two_add_and_multiply(one: Val, two: Val)
+    ensures
+        sum_of(seq![one, two]) == number_in(one) + number_in(two),
+        product_of(seq![one, two]) == number_in(one) * number_in(two),
+{
+    let both = seq![one, two];
+    assert(both.drop_last() =~= seq![one]);
+    assert(seq![one].drop_last() =~= Seq::<Val>::empty());
+    assert(sum_of(seq![one]) == sum_of(Seq::<Val>::empty()) + number_in(one));
+    assert(product_of(seq![one]) == product_of(Seq::<Val>::empty()) * number_in(one));
+}
+
+/// What an operation on two numbers means.
+pub proof fn arithmetic_means(m: Model, scope: Seq<(Seq<char>, Val)>, word: Seq<char>, one: Seq<char>, two: Seq<char>)
+    requires
+        word == "+"@ || word == "-"@ || word == "*"@,
+        is_term_text(one),
+        is_term_text(two),
+    ensures
+        is_term_text(arithmetic_of(word, one, two)),
+        means(m, scope, arithmetic_of(word, one, two)) == Val::Number(
+            if word == "+"@ {
+                number_in(means(m, scope, one)) + number_in(means(m, scope, two))
+            } else if word == "-"@ {
+                number_in(means(m, scope, one)) - number_in(means(m, scope, two))
+            } else {
+                number_in(means(m, scope, one)) * number_in(means(m, scope, two))
+            }
+        ),
+{
+    number_words_fit();
+    operator_words_fit();
+    two_add_and_multiply(means(m, scope, one), means(m, scope, two));
+    if number_said(one) is Some && number_said(two) is Some {
+        let (a, b) = (number_said(one)->Some_0, number_said(two)->Some_0);
+        a_literal_means(m, scope, one);
+        a_literal_means(m, scope, two);
+        if worked_out(word, a, b) is Some {
+            a_written_number_means(m, scope, worked_out(word, a, b)->Some_0);
+            return;
+        }
+    }
+    a_two_call_means(m, scope, word, one, two);
+}
+
+/// What a comparison of two numbers means.
+pub proof fn comparison_means(m: Model, scope: Seq<(Seq<char>, Val)>, less: bool, one: Seq<char>, two: Seq<char>)
+    requires
+        is_term_text(one),
+        is_term_text(two),
+    ensures
+        is_term_text(comparison_of(less, one, two)),
+        holds(m, scope, comparison_of(less, one, two)) == (
+            if less {
+                number_in(means(m, scope, one)) < number_in(means(m, scope, two))
+            } else {
+                number_in(means(m, scope, one)) <= number_in(means(m, scope, two))
+            }
+        ),
+{
+    number_words_fit();
+    operator_words_fit();
+    truth_words_mean(m, scope);
+    if number_said(one) is Some && number_said(two) is Some {
+        a_literal_means(m, scope, one);
+        a_literal_means(m, scope, two);
+    } else {
+        a_two_call_means(m, scope, if less { "<"@ } else { "<="@ }, one, two);
+    }
+}
+
+/// What it means that a count isn't below zero.
+pub proof fn at_least_none_means(m: Model, scope: Seq<(Seq<char>, Val)>, count: Seq<char>)
+    requires
+        is_term_text(count),
+    ensures
+        is_term_text(at_least_none_of(count)),
+        holds(m, scope, at_least_none_of(count)) == (number_in(means(m, scope, count)) >= 0),
+{
+    number_words_fit();
+    operator_words_fit();
+    truth_words_mean(m, scope);
+    if number_said(count) is Some {
+        a_literal_means(m, scope, count);
+    } else {
+        a_written_number_means(m, scope, 0);
+        reveal_with_fuel(decimal_of, 1);
+        reveal_strlit("0");
+        assert(number_written(0) =~= "0"@);
+        a_two_call_means(m, scope, ">="@, count, "0"@);
+    }
+}
+
+/// How far apart two moments are, in what its text means.
+pub proof fn between_means(m: Model, scope: Seq<(Seq<char>, Val)>, one: Seq<char>, two: Seq<char>)
+    requires
+        is_term_text(one),
+        is_term_text(two),
+    ensures
+        is_term_text(between_of(one, two)),
+        means(m, scope, between_of(one, two)) == Val::Number(
+            if number_in(means(m, scope, one)) < number_in(means(m, scope, two)) {
+                number_in(means(m, scope, two)) - number_in(means(m, scope, one))
+            } else {
+                number_in(means(m, scope, one)) - number_in(means(m, scope, two))
+            }
+        ),
+{
+    number_words_fit();
+    operator_words_fit();
+    a_two_call_means(m, scope, "<"@, one, two);
+    a_two_call_means(m, scope, "-"@, two, one);
+    a_two_call_means(m, scope, "-"@, one, two);
+    ite_means(m, scope, two_call("<"@, one, two), two_call("-"@, two, one), two_call("-"@, one, two));
+}
+
+/// What a call of `=` means.
+proof fn a_call_of_equal_means(m: Model, scope: Seq<(Seq<char>, Val)>, one: Seq<char>, two: Seq<char>)
+    requires
+        is_term_text(one),
+        is_term_text(two),
+    ensures
+        is_term_text("(= "@ + one + " "@ + two + ")"@),
+        holds(m, scope, "(= "@ + one + " "@ + two + ")"@) == (means(m, scope, one) == means(m, scope, two)),
+{
+    operator_words_fit();
+    reveal_strlit("(= ");
+    reveal_strlit(" ");
+    reveal_strlit(")");
+    reveal_strlit("=");
+    a_two_call_means(m, scope, "="@, one, two);
+    assert("(= "@ + one + " "@ + two + ")"@ =~= two_call("="@, one, two));
+}
+
+/// What the text of "these two are equal" means. Two different literals differ in the model it is read in: a sum's values
+/// do in any model, and a text's do in one that holds a literal's word to its text, as `sorted_terms` keeps them one to one.
+pub proof fn equal_means(m: Model, scope: Seq<(Seq<char>, Val)>, one: Seq<char>, two: Seq<char>, truth_valued: bool)
+    requires
+        is_term_text(one),
+        is_term_text(two),
+        is_distinct_literal(one) && is_distinct_literal(two) && one != two ==> means(m, scope, one) != means(m, scope, two),
+    ensures
+        is_term_text(equal_of(one, two, truth_valued)),
+        holds(m, scope, equal_of(one, two, truth_valued)) == (means(m, scope, one) == means(m, scope, two)),
+{
+    truth_words_mean(m, scope);
+    if one == two {
+    } else if number_said(one) is Some && number_said(two) is Some {
+        a_literal_means(m, scope, one);
+        a_literal_means(m, scope, two);
+    } else if is_distinct_literal(one) && is_distinct_literal(two) {
+    } else if truth_valued && one == "true"@ {
+    } else if truth_valued && two == "true"@ {
+    } else {
+        a_call_of_equal_means(m, scope, one, two);
+    }
+}
+
+// ---- what the app's own words mean ----
+
+/// A word this crate names something with: a letter and an underscore first, as no operator and no binder has.
+pub open spec fn is_named_word(word: Seq<char>) -> bool {
+    symbol_text(word) && word.len() >= 2 && word[1] == '_'
+}
+
+/// None of the operators' words is one, and neither is `true`, `false` or a number.
+proof fn a_named_word_is_no_operator(word: Seq<char>)
+    requires
+        is_named_word(word),
+    ensures
+        word != "not"@, word != "and"@, word != "or"@, word != "=>"@, word != "="@, word != "distinct"@, word != "ite"@,
+        word != "+"@, word != "-"@, word != "*"@, word != "<"@, word != "<="@, word != ">"@, word != ">="@,
+        word != "forall"@, word != "exists"@, word != "true"@, word != "false"@,
+        !number_word(encode_utf8(word)),
+{
+    reveal_strlit("not");
+    reveal_strlit("and");
+    reveal_strlit("or");
+    reveal_strlit("=>");
+    reveal_strlit("=");
+    reveal_strlit("distinct");
+    reveal_strlit("ite");
+    reveal_strlit("+");
+    reveal_strlit("-");
+    reveal_strlit("*");
+    reveal_strlit("<");
+    reveal_strlit("<=");
+    reveal_strlit(">");
+    reveal_strlit(">=");
+    reveal_strlit("forall");
+    reveal_strlit("exists");
+    reveal_strlit("true");
+    reveal_strlit("false");
+    assert("not"@[1] == 'o');
+    assert("and"@[1] == 'n');
+    assert("or"@[1] == 'r');
+    assert("=>"@[1] == '>');
+    assert("distinct"@[1] == 'i');
+    assert("ite"@[1] == 't');
+    assert("<="@[1] == '=');
+    assert(">="@[1] == '=');
+    assert("forall"@[1] == 'o');
+    assert("exists"@[1] == 'x');
+    assert("true"@[1] == 'r');
+    assert("false"@[1] == 'a');
+    assert(is_ascii_chars(word)) by {
+        assert forall|i: int| 0 <= i < word.len() implies '\0' <= #[trigger] word[i] <= '\u{7f}' by {
+            assert(symbol_char(word[i]));
+        }
+    }
+    is_ascii_chars_encode_utf8(word);
+    let b = encode_utf8(word);
+    assert(b[1] == word[1] as u8);
+    if number_word(b) {
+        assert(digit(b[1]));
+    }
+}
+
+/// What a declared function means on these: what the model says it gives.
+pub proof fn a_named_call_means(m: Model, scope: Seq<(Seq<char>, Val)>, word: Seq<char>, args: Seq<Seq<char>>)
+    requires
+        is_named_word(word),
+        all_term_texts(args),
+        bound_to(scope, word, scope.len() as int) is None,
+    ensures
+        is_term_text(call_of(word, args)),
+        means(m, scope, call_of(word, args)) == (m.call)(word, means_each(m, scope, args)),
+{
+    a_named_word_is_no_operator(word);
+    a_symbol_text_fits(word);
+    a_word_says_what_it_was_made_of(word);
+    if args.len() == 0 {
+        a_terms_text_says_it(word_of(word));
+        assert(means_each(m, scope, args) =~= Seq::<Val>::empty());
+    } else {
+        a_call_of_texts_means(m, scope, word, args);
+    }
+}
+
+/// What a binder's name means, under it.
+pub proof fn a_binders_name_means(m: Model, scope: Seq<(Seq<char>, Val)>, name: Seq<char>, value: Val)
+    requires
+        symbol_text(name),
+        name[0] == 'v',
+    ensures
+        is_term_text(name),
+        means(m, scope.push((name, value)), name) == value,
+{
+    reveal_strlit("true");
+    reveal_strlit("false");
+    a_symbol_text_fits(name);
+    a_word_says_what_it_was_made_of(name);
+    a_terms_text_says_it(word_of(name));
+    assert("true"@[0] == 't');
+    assert("false"@[0] == 'f');
+    assert(is_ascii_chars(name)) by {
+        assert forall|i: int| 0 <= i < name.len() implies '\0' <= #[trigger] name[i] <= '\u{7f}' by {
+            assert(symbol_char(name[i]));
+        }
+    }
+    is_ascii_chars_encode_utf8(name);
+    let b = encode_utf8(name);
+    assert(b[0] == name[0] as u8);
+    assert(past_minus(b) == 0);
+    if number_word(b) {
+        assert(digit(b[0]));
+    }
+    let longer = scope.push((name, value));
+    assert(longer[longer.len() - 1] == (name, value));
+}
+
+/// A word on one text is a call on one.
+pub proof fn a_one_call_means(m: Model, scope: Seq<(Seq<char>, Val)>, word: Seq<char>, one: Seq<char>)
+    requires
+        symbol_text(word),
+        word != "not"@,
+        word != "forall"@,
+        word != "exists"@,
+        is_term_text(one),
+    ensures
+        is_term_text(one_call(word, one)),
+        means(m, scope, one_call(word, one)) == call_means(m, word, seq![means(m, scope, one)]),
+{
+    let texts = seq![one];
+    assert(all_term_texts(texts)) by {
+        assert forall|at: int| 0 <= at < texts.len() implies is_term_text(#[trigger] texts[at]) by {
+            assert(texts[at] == one);
+        }
+    }
+    a_call_of_texts_means(m, scope, word, texts);
+    assert(spaced(texts) == one);
+    assert(one_call(word, one) =~= call_text(word, texts));
+    assert(means_each(m, scope, texts) =~= seq![means(m, scope, one)]);
+}
+
+/// What the `-` of one number means.
+pub proof fn a_negation_means(m: Model, scope: Seq<(Seq<char>, Val)>, one: Seq<char>)
+    requires
+        is_term_text(one),
+    ensures
+        is_term_text(one_call("-"@, one)),
+        means(m, scope, one_call("-"@, one)) == Val::Number(-number_in(means(m, scope, one))),
+{
+    number_words_fit();
+    operator_words_fit();
+    a_one_call_means(m, scope, "-"@, one);
+}
+
+/// What a moment and a count come to.
+pub proof fn a_sum_means(m: Model, scope: Seq<(Seq<char>, Val)>, one: Seq<char>, two: Seq<char>)
+    requires
+        is_term_text(one),
+        is_term_text(two),
+    ensures
+        is_term_text(two_call("+"@, one, two)),
+        means(m, scope, two_call("+"@, one, two)) == Val::Number(number_in(means(m, scope, one)) + number_in(means(m, scope, two))),
+{
+    number_words_fit();
+    operator_words_fit();
+    two_add_and_multiply(means(m, scope, one), means(m, scope, two));
+    a_two_call_means(m, scope, "+"@, one, two);
+}
+
+/// That this value is this one is what `=` says.
+pub proof fn an_equal_call_means(m: Model, scope: Seq<(Seq<char>, Val)>, one: Seq<char>, two: Seq<char>)
+    requires
+        is_term_text(one),
+        is_term_text(two),
+    ensures
+        is_term_text(two_call("="@, one, two)),
+        holds(m, scope, two_call("="@, one, two)) == (means(m, scope, one) == means(m, scope, two)),
+{
+    operator_words_fit();
+    a_two_call_means(m, scope, "="@, one, two);
+}
+
+/// What a tester means.
+pub proof fn a_tester_means(m: Model, scope: Seq<(Seq<char>, Val)>, constructor: Seq<char>, of: Seq<char>)
+    requires
+        symbol_text(constructor),
+        is_term_text(of),
+    ensures
+        is_term_text(tester_of(constructor, of)),
+        holds(m, scope, tester_of(constructor, of)) == (means(m, scope, of) matches Val::Data(made_by, _) && made_by == constructor),
+{
+    reveal_strlit("((_ is ");
+    reveal_strlit(") ");
+    reveal_strlit(")");
+    reveal_strlit("_");
+    reveal_strlit("is");
+    reveal_strlit("not");
+    let (under, is_word) = ("_"@, "is"@);
+    assert(symbol_text(under));
+    assert("is"@[0] == 'i');
+    assert("is"@[1] == 's');
+    assert(symbol_text(is_word));
+    a_symbol_text_fits(under);
+    a_symbol_text_fits(is_word);
+    a_symbol_text_fits(constructor);
+    a_word_says_what_it_was_made_of(under);
+    a_word_says_what_it_was_made_of(is_word);
+    a_word_says_what_it_was_made_of(constructor);
+    let head_items = seq![word_of(under), word_of(is_word), word_of(constructor)];
+    let head = Read::List(head_items);
+    let read = tree_of(of);
+    assert forall|at: int| 0 <= at < head_items.len() implies is_term(#[trigger] head_items[at]) by {
+        assert(at == 0 || at == 1 || at == 2);
+    }
+    all_terms_from_each(head_items, 3);
+    assert(under != "not"@);
+    assert(is_term(head));
+    let items = seq![head, read];
+    assert forall|at: int| 0 <= at < items.len() implies is_term(#[trigger] items[at]) by {
+        assert(at == 0 || at == 1);
+    }
+    all_terms_from_each(items, 2);
+    let whole = Read::List(items);
+    assert(!(head is Word));
+    assert(is_term(whole));
+    assert(reads_written(head_items, 1) == under);
+    assert(reads_written(head_items, 2) == under + seq![' '] + is_word);
+    assert(reads_written(head_items, 3) == under + seq![' '] + is_word + seq![' '] + constructor);
+    assert(reads_written(items, 1) == read_written(head));
+    assert(reads_written(items, 2) == read_written(head) + seq![' '] + of);
+    assert(read_written(whole) =~= tester_of(constructor, of));
+    a_terms_text_says_it(whole);
+    assert(is_a_tester(head_items));
+}
+
+/// What a binding says: one name, of one sort.
+proof fn a_binding_is_a_term(name: Seq<char>, sort: Seq<char>)
+    requires
+        symbol_text(name),
+        symbol_text(sort),
+    ensures
+        is_term(Read::List(seq![Read::List(seq![word_of(name), word_of(sort)])])),
+        read_written(Read::List(seq![Read::List(seq![word_of(name), word_of(sort)])])) =~= seq!['('] + (seq!['('] + name + seq![' '] + sort + seq![')']) + seq![')'],
+{
+    a_symbol_text_fits(name);
+    a_symbol_text_fits(sort);
+    a_word_says_what_it_was_made_of(name);
+    a_word_says_what_it_was_made_of(sort);
+    let pair_items = seq![word_of(name), word_of(sort)];
+    assert forall|at: int| 0 <= at < pair_items.len() implies is_term(#[trigger] pair_items[at]) by {
+        assert(at == 0 || at == 1);
+    }
+    all_terms_from_each(pair_items, 2);
+    let pair = Read::List(pair_items);
+    assert(is_term(pair));
+    let outer = seq![pair];
+    assert forall|at: int| 0 <= at < outer.len() implies is_term(#[trigger] outer[at]) by {
+        assert(at == 0);
+    }
+    all_terms_from_each(outer, 1);
+    assert(reads_written(pair_items, 1) == name);
+    assert(reads_written(pair_items, 2) == name + seq![' '] + sort);
+    assert(reads_written(outer, 1) == read_written(pair));
+    assert(!(pair is Word));
+}
+
+/// What `(forall ((v s)) body)` and `(exists ((v s)) body)` mean: the body holds of each value of the sort, or of some.
+pub proof fn a_binder_means(m: Model, scope: Seq<(Seq<char>, Val)>, every: bool, name: Seq<char>, sort: Seq<char>, body: Seq<char>)
+    requires
+        symbol_text(name),
+        symbol_text(sort),
+        is_term_text(body),
+    ensures
+        is_term_text(bound_of(every, name, sort, body)),
+        every ==> (holds(m, scope, bound_of(every, name, sort, body))
+            == (forall|value: Val| (m.has)(sort, value) ==> #[trigger] holds(m, scope.push((name, value)), body))),
+        !every ==> (holds(m, scope, bound_of(every, name, sort, body))
+            == (exists|value: Val| (m.has)(sort, value) && #[trigger] holds(m, scope.push((name, value)), body))),
+{
+    reveal_strlit("forall");
+    reveal_strlit("exists");
+    reveal_strlit("not");
+    reveal_strlit(" ((");
+    reveal_strlit(" ");
+    reveal_strlit(")) ");
+    reveal_strlit(")");
+    let word = if every { "forall"@ } else { "exists"@ };
+    assert(symbol_text(word));
+    assert(word != "not"@) by {
+        assert("not"@.len() == 3);
+    }
+    a_symbol_text_fits(word);
+    a_word_says_what_it_was_made_of(word);
+    a_binding_is_a_term(name, sort);
+    a_word_says_what_it_was_made_of(name);
+    a_word_says_what_it_was_made_of(sort);
+    let pair = Read::List(seq![word_of(name), word_of(sort)]);
+    let bindings = seq![pair];
+    let binder = Read::List(bindings);
+    let tree = tree_of(body);
+    let items = seq![word_of(word), binder, tree];
+    assert forall|at: int| 0 <= at < items.len() implies is_term(#[trigger] items[at]) by {
+        assert(at == 0 || at == 1 || at == 2);
+    }
+    all_terms_from_each(items, 3);
+    let whole = Read::List(items);
+    assert(is_term(whole));
+    assert(reads_written(items, 1) == word);
+    assert(reads_written(items, 2) == word + seq![' '] + read_written(binder));
+    assert(reads_written(items, 3) == word + seq![' '] + read_written(binder) + seq![' '] + body);
+    assert(read_written(whole) =~= bound_of(every, name, sort, body));
+    a_terms_text_says_it(whole);
+    // Each value of the sort is one list of values for the one binding, and that list is all there are.
+    assert(pair->List_0[0] == word_of(name));
+    assert(pair->List_0[1] == word_of(sort));
+    reveal_strlit("forall");
+    assert("exists"@[0] == 'e');
+    assert("forall"@[0] == 'f');
+    assert("exists"@ != "forall"@);
+    assert(items[0] == word_of(word));
+    assert(says(items[0], word));
+    assert(items[1] == binder);
+    assert(items[2] == tree);
+    assert(binder->List_0 == bindings);
+    assert(items.len() == 3);
+    assert(items[1] is List);
+    assert(tree == items[2]);
+    if every {
+        let of_each = forall|value: Val| (m.has)(sort, value) ==> #[trigger] holds(m, scope.push((name, value)), body);
+        assert(denote(m, scope, whole) == Val::Truth(holds_of_every(m, scope, bindings, tree)));
+        if holds_of_every(m, scope, bindings, tree) {
+            assert forall|value: Val| (m.has)(sort, value) implies #[trigger] holds(m, scope.push((name, value)), body) by {
+                assert(values_fit(m, bindings, seq![value]));
+                assert(scope + bound_by(bindings, seq![value]) =~= scope.push((name, value)));
+                every_binding_says(m, scope, bindings, tree, seq![value]);
+            }
+        }
+        if of_each {
+            assert(holds_of_every(m, scope, bindings, tree)) by {
+                assert forall|values: Seq<Val>| #[trigger] values_fit(m, bindings, values)
+                    implies is_true(denote(m, scope + bound_by(bindings, values), tree)) by {
+                    assert(values.len() == 1);
+                    assert((m.has)(sort, values[0]));
+                    assert(holds(m, scope.push((name, values[0])), body));
+                    assert(scope + bound_by(bindings, values) =~= scope.push((name, values[0])));
+                }
+            }
+        }
+    } else {
+        let of_some = exists|value: Val| (m.has)(sort, value) && #[trigger] holds(m, scope.push((name, value)), body);
+        assert(denote(m, scope, whole) == Val::Truth(holds_of_some(m, scope, bindings, tree)));
+        if holds_of_some(m, scope, bindings, tree) {
+            let values = some_binding_says(m, scope, bindings, tree);
+            assert(values.len() == 1);
+            assert((m.has)(sort, values[0]));
+            assert(scope + bound_by(bindings, values) =~= scope.push((name, values[0])));
+            assert(holds(m, scope.push((name, values[0])), body));
+        }
+        if of_some {
+            let value = choose|value: Val| (m.has)(sort, value) && #[trigger] holds(m, scope.push((name, value)), body);
+            assert(values_fit(m, bindings, seq![value]));
+            assert(scope + bound_by(bindings, seq![value]) =~= scope.push((name, value)));
+            assert(is_true(denote(m, scope + bound_by(bindings, seq![value]), tree)));
+            assert(holds_of_some(m, scope, bindings, tree)) by {
+                assert(values_fit(m, bindings, seq![value]) && is_true(denote(m, scope + bound_by(bindings, seq![value]), tree)));
+            }
+        }
+    }
+}
+
+/// What holding under every value says of one list of them.
+proof fn every_binding_says(m: Model, scope: Seq<(Seq<char>, Val)>, bindings: Seq<Read>, body: Read, values: Seq<Val>)
+    requires
+        holds_of_every(m, scope, bindings, body),
+        values_fit(m, bindings, values),
+    ensures
+        is_true(denote(m, scope + bound_by(bindings, values), body)),
+{
+}
+
+/// What holding under some value says.
+proof fn some_binding_says(m: Model, scope: Seq<(Seq<char>, Val)>, bindings: Seq<Read>, body: Read) -> (values: Seq<Val>)
+    requires
+        holds_of_some(m, scope, bindings, body),
+    ensures
+        values_fit(m, bindings, values),
+        is_true(denote(m, scope + bound_by(bindings, values), body)),
+{
+    choose|values: Seq<Val>| #[trigger] values_fit(m, bindings, values)
+        && is_true(denote(m, scope + bound_by(bindings, values), body))
 }
 @*/
 

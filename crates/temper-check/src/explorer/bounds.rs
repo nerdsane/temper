@@ -983,6 +983,7 @@ pub fn sends_no_rule_reaches<V>(facts: &AppFacts<V>) -> Vec<RuleFacts> {
             kind: RuleKind::Safety,
             mentions,
             compares: Vec::new(),
+            at_least: 0,
         });
     }
     unreached
@@ -1217,9 +1218,10 @@ pub fn instance_for<V: InputValue>(facts: &AppFacts<V>, rule: &RuleFacts) -> Ins
     instance_with(
         facts,
         rule,
+        // A rule that compares a count with a number takes more than that number to break, of what it names.
         &RecordsEach {
-            compares: each(RECORDS_A_RULE_COMPARES),
-            mentions: each(RECORDS_A_RULE_MENTIONS),
+            compares: each(RECORDS_A_RULE_COMPARES).max(rule.at_least),
+            mentions: each(RECORDS_A_RULE_MENTIONS).max(rule.at_least),
             connected: each(RECORDS_MESSAGES_CONNECT),
         },
     )

@@ -40,6 +40,7 @@ impl ExploreStep for Rounds {
             kind: RuleKind::Liveness,
             mentions: vec![0],
             compares: vec![],
+            at_least: 0,
         };
         AppFacts {
             record_types: names(&["Record"]),
