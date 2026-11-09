@@ -96,9 +96,10 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             attempt: timer.attempt,
             payload: timer.payload,
         };
-        let journaled = self.0.on_give_up(&timer, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)?;
+        let mut txn = HandlerTxn::new(ctx);
+        let journaled = self.0.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
         if journaled {
-            ctx.forget_give_up(&timer.name)?;
+            txn.ctx.forget_give_up(&timer.name)?;
         }
         Ok(())
     }

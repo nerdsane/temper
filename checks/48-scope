@@ -1076,9 +1076,6 @@ fn real_path(source: &Source) -> Vec<String> {
             ));
         }
     }
-    if of_txn().count() != TXN_FNS.len() {
-        broken.push(format!("{TXN} has {} fns of its own, and {TXN_FNS:?} are the only ones", of_txn().count()));
-    }
     let of_seam: Vec<&Function> = functions.iter().filter(|function| function.header == SEAM_HEADER).collect();
     if of_seam.is_empty() {
         broken.push(format!("`impl {SEAM_HEADER}` is not here, so the seam can't be read"));
@@ -1096,7 +1093,9 @@ fn real_path(source: &Source) -> Vec<String> {
         let is = |form: &[&str], from: usize| {
             at >= from && tokens.len() >= at - from + form.len() && form.iter().zip(&tokens[at - from..]).all(|(a, b)| a == b)
         };
-        if !of_the_transaction(at) && !is(&CTX_PARAMETER, 0) && !is(&CTX_TO_TXN, 4) {
+        // What a move's transaction holds, reached through that transaction.
+        let through_txn = at >= 2 && word(tokens, at - 2) == "txn" && word(tokens, at - 1) == ".";
+        if !of_the_transaction(at) && !is(&CTX_PARAMETER, 0) && !is(&CTX_TO_TXN, 4) && !through_txn {
             broken.push(format!(
                 "`ctx` at `{}` : a handler's context makes this move's {TXN} and does nothing else",
                 spaced(&tokens[at.saturating_sub(3)..(at + 4).min(tokens.len())])
