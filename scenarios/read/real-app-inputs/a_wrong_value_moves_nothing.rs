@@ -49,18 +49,15 @@ fn body_with(key: &str, form: &str) -> String {
 const WRONG: &[(&str, &str, &str)] = &[
     ("says", "5", "WrongType"),
     ("says", "true", "WrongType"),
-    ("says", "null", "WrongType"),
     ("says", r#"["never_a_value"]"#, "WrongType"),
     ("says", r#"{"never_a_value":1}"#, "WrongType"),
     // A bare value is no form of an option, and neither is either variant's name for what it can't hold.
     ("aside", r#""never_a_value""#, "WrongType"),
     ("aside", "5", "WrongType"),
-    ("aside", "null", "WrongType"),
     ("aside", "{}", "WrongType"),
     ("aside", r#""Some""#, "WrongType"),
     ("aside", r#"{"None":"never_a_value"}"#, "WrongType"),
     ("aside", r#"{"Some":5}"#, "WrongType"),
-    ("aside", r#"{"Some":null}"#, "WrongType"),
     (
         "aside",
         r#"{"Some":"never_a_value","None":"never_a_value"}"#,
@@ -115,8 +112,17 @@ const WRONG: &[(&str, &str, &str)] = &[
     ("phase", r#""Closed""#, "Undeclared"),
 ];
 
-/// What no JSON this reads can mean, which goes no further than the route.
-const NOT_JSON: &[&str] = &[r#"{"says":"a","says":"b"}"#, r#"{"due":1.5}"#, "[1,2]", "5", "{"];
+/// What no JSON this reads can mean, and what no type's form is, which go no further than the route.
+const NOT_JSON: &[&str] = &[
+    r#"{"says":null}"#,
+    r#"{"aside":null}"#,
+    r#"{"aside":{"Some":null}}"#,
+    r#"{"says":"a","says":"b"}"#,
+    r#"{"due":1.5}"#,
+    "[1,2]",
+    "5",
+    "{",
+];
 
 fn script(world: &mut World<SampleNode>, seed: u64) -> Result<(), Stop> {
     let tenant = world.tenant()?;
