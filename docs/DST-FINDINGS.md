@@ -9,7 +9,11 @@ A failure counts here when a scenario fails on code that already exists. A red b
 - **Where:** our code, the pinned runtime (`vendor/temperd`), or the simulator (`crates/temper-sim`, and the harness and simulated disk under `vendor/temperd/crates/dst` and `simdisk`).
 - **Fixed:** the commit, or "open". A fix on a branch is named as one, because it is not on main until it lands.
 
+Part 1 is what we want from DST: bugs it found in the implementation. Part 2 is the opposite: bugs in DST's own harness. A harness bug can hide real bugs or report false ones, so it's recorded, but never counted as DST finding a bug.
+
 This record starts from what was written down by 9 November, so some details are missing, and it says so where they are.
+
+# Part 1: bugs DST found in the implementation
 
 ## 1. A timer on an unloaded actor another node owns never ran
 
@@ -92,6 +96,8 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the pinned runtime, in our own patch to it.
 - **Fixed:** 8c85b255, on branch `unit/timer-wake-land`. Main's wake has no such limit, so neither the bug nor the fix is on main.
 
+# Part 2: bugs in the DST harness itself
+
 ## 11. The simulator's wake hid finding 1
 
 - **Scenario:** `timer_is_delivered_while_set` seeds 53 and 95, once an audit made the wake go where release sends it.
@@ -147,6 +153,8 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** a connection that couldn't finish closing on a full disk left its `-shm` behind, keyed by path. Every database later restored under that name on that node read it and failed with a disk I/O error, so the actor could not load there again. A real disk removes `-shm` with the directory.
 - **Where:** the simulator, in the simulated disk.
 - **Fixed:** ec833cf7.
+
+# Not sorted
 
 ## Not sure
 
