@@ -67,7 +67,7 @@ module feeder_record {
   import tally_record as tally_record
 
   type FeederId = Id
-  type FeederStatus = Ready
+  type FeederStatus = Ready | Gone
   type Row = { status: FeederStatus, tally: tally_record::TallyId, heard: int }
   type Msg = DoAdd(NoInput)
   type Ask = NoAsks
