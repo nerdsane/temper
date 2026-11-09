@@ -14,22 +14,28 @@ mod itf;
 mod quint;
 mod solver;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
+use temper_admission::explore_app::{AppMove, AppOnTheStep, Pick, slot_id};
 use temper_check::evaluator::Evaluator;
+use temper_check::explorer::replay::replay;
+use temper_check::explorer::report::Defect;
 use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
 use temper_check::obligation::move_over_terms;
 use temper_check::one_meaning::{Disagreement, compare_move, values_of_the_move};
+use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, Target};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
+use temper_ir::kinds::record::STAMP_NAMES;
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
-use temper_ir::values::{Int, OpaqueId, Value};
+use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_quint::library::TEXT as LIBRARY;
+use temper_step::explore::{ExploreStep, InputValues, Instance, RecordSlots};
 use temper_step::interpret::{Decided, Refusal};
 use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable, step};
 
@@ -286,8 +292,9 @@ fn quint_against_the_fixture(fixtures: &Path, scratch: &Path, broken: &mut Vec<S
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
     let admitted = load(&files, &ceilings).map_err(|why| format!("the fixture does not load: {why:?}"))?;
-    let table = TransitionTable::new(admitted.ir);
     let lines = quint::key_lines(&key);
+    explorer_against_the_key(admitted.ir.clone(), &lines, broken)?;
+    let table = TransitionTable::new(admitted.ir);
     let dir = scratch.join("fixture");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
@@ -355,6 +362,112 @@ fn quint_against_the_fixture(fixtures: &Path, scratch: &Path, broken: &mut Vec<S
         tally.moves, tally.stopped_at_a_rule
     );
     broken.extend(tally.broken);
+    Ok(())
+}
+
+/// What the key says a record holds after a line.
+fn fields_in_the_key(next: &[String; 4]) -> Result<BTreeMap<Name, Value>, String> {
+    let [phase, count, flag, items] = next;
+    let number = |text: &str| {
+        text.parse::<i128>()
+            .map(|value| Value::Int(Int::from_i128(value)))
+            .map_err(|_| format!("{text} is no number in the key"))
+    };
+    let items = items.trim_start_matches('[').trim_end_matches(']');
+    let items: Result<Vec<Value>, String> = items.split(',').filter(|item| !item.is_empty()).map(number).collect();
+    Ok(BTreeMap::from([
+        (
+            name("phase"),
+            Value::Sum {
+                variant: name(phase),
+                payload: None,
+            },
+        ),
+        (name("count"), number(count)?),
+        (name("flag"), Value::Bool(flag == "true")),
+        (name("items"), Value::List(items?)),
+    ]))
+}
+
+/// The explorer's replay of the fixture's list, on the real step the explorer drives, against the key: the third reading
+/// beside the machine's, which the scenario holds, and Quint's.
+fn explorer_against_the_key(app: App, lines: &[quint::Line], broken: &mut Vec<String>) -> Result<(), String> {
+    let stepper = AppOnTheStep::new(app);
+    let facts = stepper.facts();
+    let numbers: BTreeSet<i128> = lines
+        .iter()
+        .filter_map(|line| line.input.as_ref().and_then(|(_, value)| value.parse().ok()))
+        .collect();
+    let values: Vec<Pick> = numbers
+        .iter()
+        .map(|number| Pick::Value(Value::Int(Int::from_i128(*number))))
+        .collect();
+    let instance = Instance {
+        records: vec![RecordSlots {
+            record_type: 0,
+            first_slot: 0,
+            count: 1,
+        }],
+        inputs: facts
+            .action_inputs
+            .iter()
+            .map(|(_, input)| InputValues {
+                input: *input,
+                values: values.clone(),
+            })
+            .collect(),
+    };
+    let record = name("Counter");
+    let id = slot_id(0);
+    let mut starts = stepper.start(&instance);
+    let mut state = starts.pop().ok_or("the explorer's step starts nowhere")?;
+    let mut read = 0_u64;
+    for (index, line) in lines.iter().enumerate() {
+        if stepper.app().action(&name(&line.action)).is_none() {
+            continue;
+        }
+        let mut input = BTreeMap::new();
+        if let Some((key, value)) = &line.input {
+            let Ok(number) = value.parse::<i128>() else {
+                continue;
+            };
+            input.insert(name(key), Value::Int(Int::from_i128(number)));
+        }
+        let one = AppMove::Request {
+            action: name(&line.action),
+            record: id.clone(),
+            input,
+        };
+        let before = state.record(&record, &id).cloned();
+        let after = match replay(&stepper, &instance, &state, std::slice::from_ref(&one)) {
+            Ok(mut states) => states.pop(),
+            Err(Defect::DoesNotReplay { .. }) => None,
+            Err(defect) => return Err(format!("line {index} of the key stopped the replay: {defect:?}")),
+        };
+        if let Some(after) = after {
+            state = after;
+        }
+        read = read.saturating_add(1);
+        let held = state.record(&record, &id);
+        let holds_what_it_should = match &line.next {
+            Some(next) => {
+                let next = fields_in_the_key(next)?;
+                held.is_some_and(|fields| {
+                    let mut fields = fields.clone();
+                    fields.retain(|field, _| !STAMP_NAMES.contains(&field.as_str()));
+                    fields == next
+                })
+            }
+            None => held == before.as_ref(),
+        };
+        if !holds_what_it_should {
+            broken.push(format!(
+                "line {index} of the key, {}: the explorer's replay left {held:?}",
+                line.action
+            ));
+        }
+    }
+    println!("one-meaning: the explorer's replay read the key's {read} lines it can be asked");
     Ok(())
 }
 
