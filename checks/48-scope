@@ -321,7 +321,7 @@ const CTX_SEND: &str = "ctx . send";
 /// All a move's transaction does with its `ctx`: this one actor's epoch, database and timers, and the send above.
 const SEAM_CTX: [&str; 8] = ["epoch", "get", "put", "delete", "list_page", "send", "set_timer", "cancel_timer"];
 /// All an activation does through that transaction.
-const THROUGH_TXN_CTX: [&str; 1] = ["forget_give_up"];
+const THROUGH_TXN_CTX: [&str; 2] = ["forget_give_up", "board"];
 /// How the transaction is made, in the fn `TXN_FNS` lists: a `ctx` and where it stands, counted from its start.
 const TXN_MADE_FROM_CTX: [(&[&str], usize); 2] = [(&[RUNNING_CALL, "(", "ctx", ")"], 2), (&["Self", "{", "ctx", ","], 2)];
 /// `running_scope`'s parameter, and what it reads on it.

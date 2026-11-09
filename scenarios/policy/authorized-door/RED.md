@@ -38,6 +38,20 @@ scenario=another_apps_statements_decide_nothing seed=1 commit=728e31ebea5f1e2b52
 
 scenario=another_apps_statements_decide_nothing seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: NoteOpen on t00000000000000000000000000000009-a00000000000000000000000000000001-note-script is what its own app permits, and it answered Refused { reason: EngineError { why: "no host has handed this machine a policy door" } }
 
+`a_new_version_replaces_the_policy_whole` is new, on a real deploy of a second bundle through its control actor and a node following the pointer. It ran at the commit below, where `MoveMachine::serve_under` swaps the table and leaves the door it was first handed, which is the stale forbid: a loaded note took a move only the old bundle's statements permit, under the new bundle's hash. Three seeds of three, through `ws-run`, with `temper-v2 dst`.
+
+scenario=a_new_version_replaces_the_policy_whole seed=0 commit=33a9ffb9a5b131edb7301b36fd2d007e98d7a391 assertion=transition 251: t0000000000000000000000000000000b-a00000000000000000000000000000001-note-loaded on node 1 at position 2: Person moving NoteTouch wrote a record under bundle-forbids-a-touch, which does not permit it
+scenario=a_new_version_replaces_the_policy_whole seed=1 commit=33a9ffb9a5b131edb7301b36fd2d007e98d7a391 assertion=transition 249: t0000000000000000000000000000000b-a00000000000000000000000000000001-note-loaded on node 1 at position 2: Person moving NoteTouch wrote a record under bundle-forbids-a-touch, which does not permit it
+scenario=a_new_version_replaces_the_policy_whole seed=2 commit=33a9ffb9a5b131edb7301b36fd2d007e98d7a391 assertion=transition 249: t0000000000000000000000000000000b-a00000000000000000000000000000001-note-loaded on node 1 at position 2: Person moving NoteTouch wrote a record under bundle-forbids-a-touch, which does not permit it
+
+rustfmt changed `a_new_version_replaces_the_policy_whole`'s file, so it ran again at the commit below, where no move follows its app's pointer at all, on seed 1, through `ws-run`.
+
+scenario=a_new_version_replaces_the_policy_whole seed=1 commit=affc16779e790b9b09d2dfd776dd755dcd25e112 assertion=transition 265: NoteTouch on t0000000000000000000000000000000b-a00000000000000000000000000000001-note-loaded is what its bundle forbids, and it answered Applied { position: 2 }
+
+Main's merge changed `notes.rs`, so it ran again at the commit below, on seed 1, through `ws-run`.
+
+scenario=a_new_version_replaces_the_policy_whole seed=1 commit=d753e4da4f1ffd5ae935de4f3e5b1caf9787af19 assertion=transition 281: NoteTouch on t0000000000000000000000000000000b-a00000000000000000000000000000001-note-loaded is what its bundle forbids, and it answered Applied { position: 2 }
+
 These lines hold only while nothing shared changes between them and the first green commit: under `scenarios/` and `crates/temper-scenarios/`, a new file, a `RED.md`, another scenario's own file or a line added to a `main.rs`, a `mod.rs` or a `Cargo.toml` is fine, and anything else, such as `workload.rs` or `orders.rs`, needs a new red.
 
 These say less than each scenario holds. Each stopped at the first move it must refuse, so no later line of a script has run, and no seed reached its faults or its workload. A builder may find a script wrong and can say so.
@@ -50,9 +64,7 @@ These say less than each scenario holds. Each stopped at the first move it must 
 
 ## What these do not cover yet
 
-Nothing here reaches S-POLICY-01's planted defect, or the stale forbid it names, so these don't meet its row. They wait on what isn't on main. A scenario can't be written for the first until a node can hold a second bundle's statements, and it can't pass until a node takes up the pointer (`docs/NOT-WIRED.md`), so it isn't written, and the door lands without it:
+`a_new_version_replaces_the_policy_whole` holds the stale forbid and the permit that comes back (L2-112) on one node, on a loaded actor, on one that starts after the deploy, and after a restart, and that the other of two apps doesn't change. What isn't reached yet:
 
-- **The stale forbid, and the permit that comes back (L2-112).** A scenario to come, `a_new_version_replaces_the_policy_whole`, needs a deploy that reaches a node: `temper_kernel::control` is on main, and no node takes up a move of the pointer there (`docs/NOT-WIRED.md`, a node's pointer). A first bundle forbids a person's move and permits another. A second forbids the other and permits the first. Before the deploy the first is refused and the other applies, once the deploy is answered the reverse holds, and still after every node restarts, and on every view of every log a commit that wrote was permitted by the bundle it names.
-- **Another app's deploy.** `another_apps_statements_decide_nothing` holds each app to its own bundle's statements with neither deploying. That only one of two apps deploys the second bundle, and the other's moves don't change, goes with `a_new_version_replaces_the_policy_whole`.
-- **The variant on another node.** "A node serving another of the app's actors decides that request under the old version after the deploy is answered" needs the barrier beyond one node, which waits on Sesh's answer (S-CLUSTER-01, S-EVOLVE-03's Status line).
+- **The variant on another node: not yet.** S-POLICY-01's planted defect, "a node serving another of the app's actors decides that request under the old version after the deploy is answered", needs the barrier beyond one node, and that waits on `cluster-and-barrier` (S-CLUSTER-01, S-EVOLVE-03's Status line). So S-POLICY-01's row stays held for it (`promises/held.txt`).
 - **A statement's stable name.** S-POLICY-01's default says what to read: a refusal a forbid decided carries the statement's name, a digest of what it says scoped by the tenant and app serving it, and a move no statement permits names none. `RefusedFor::PolicyRefused` on the policy branch carries nothing, and it isn't on main, so no script can read a name yet. A scenario to come, `a_forbid_names_what_it_says`, needs that variant to carry the name, and another bundle or app to compare against, so it goes with the two above. A forbid moved within its bundle answers the same name, a forbid whose words changed answers a new one, the same forbid in two apps answers two names, two statements that say the same thing answer one, and a move with no permit answers no name.
