@@ -126,6 +126,8 @@ struct Loaded {
     reconcile_queued: bool,
     /// The run holding a new entry's name, until it commits or rolls back.
     open: Option<(u64, String)>,
+    /// The earliest deadline a run on its way to its commit leaves, until this core hears of that commit.
+    planned_ms: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -231,6 +233,13 @@ impl Timers {
     #[must_use]
     pub fn earliest_ms(&self, actor: &str) -> Option<u64> {
         self.actors.get(actor).and_then(|a| a.earliest_ms)
+    }
+    /// The same, or if a run is on its way to its commit, what that commit leaves, which its database may hold
+    /// before this core hears of it.
+    #[must_use]
+    pub fn earliest_known_ms(&self, actor: &str) -> Option<u64> {
+        let loaded = self.actors.get(actor)?;
+        loaded.planned_ms.or(loaded.earliest_ms)
     }
     /// The wakes waiting for this actor to load, by entry.
     #[must_use]
@@ -415,13 +424,20 @@ impl Timers {
             self.send_entry(now, put);
         }
         if self.elect_at.is_some_and(|t| t <= now.mono_ms) && !self.electing {
-            self.electing = true;
             self.elect_at = Some(now.mono_ms.saturating_add(self.config.scanner_renew_ms));
-            self.send(
-                now,
-                Operation::get(names::SCANNER_KEY),
-                Pending::ScannerRead,
-            );
+            // A write that has not come back yet may still win, and a second would race it.
+            let writing = self
+                .pending
+                .values()
+                .any(|(_, p)| matches!(p, Pending::ScannerWrite(_)));
+            if !writing {
+                self.electing = true;
+                self.send(
+                    now,
+                    Operation::get(names::SCANNER_KEY),
+                    Pending::ScannerRead,
+                );
+            }
         }
         if self.is_scanner(now) && self.scan.next_at <= now.mono_ms && !self.scan.listing {
             self.start_listing(now);
@@ -444,6 +460,7 @@ impl Timers {
             Some(a) if a.activation == activation => {
                 self.reached.hit(Probe::RebuildKeptSequence);
                 a.earliest_ms = change.earliest_ms;
+                a.planned_ms = None;
                 a.current = current;
                 a.open = None;
                 // A rebuild drops anything queued, so a queued reconcile would never run.
@@ -460,6 +477,7 @@ impl Timers {
                         next_sequence: 1,
                         reconcile_queued: false,
                         open: None,
+                        planned_ms: None,
                     },
                 );
             }
@@ -474,6 +492,7 @@ impl Timers {
         match self.actors.get_mut(&activation.actor) {
             Some(a) if a.activation == *activation => {
                 a.earliest_ms = change.earliest_ms;
+                a.planned_ms = None;
                 a.current = change.current.as_deref().and_then(names::parse_entry_key);
                 true
             }
@@ -521,6 +540,7 @@ impl Timers {
         if moving {
             a.reconcile_queued = false;
         }
+        a.planned_ms = change.earliest_ms;
         let old = change.current.clone();
         let old_minute = old
             .as_deref()
@@ -624,6 +644,7 @@ impl Timers {
         else {
             return;
         };
+        a.planned_ms = None;
         let taken = a.open.take_if(|(open, _)| *open == work);
         if let Some((_, key)) = taken {
             self.reached.hit(Probe::RollbackDeletedEntry);

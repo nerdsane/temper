@@ -88,7 +88,7 @@ fn id_value(record: &Name, id: &OpaqueId) -> Value {
 
 impl ActorRecords {
     /// These tables with an empty one for each type of this entity group that has no record yet.
-    fn tables_for_group(&self, app: &App, record: &Name) -> Tables<Value>
+    pub fn tables_for_group(&self, app: &App, record: &Name) -> Tables<Value>
 /*@ requires names_are_ordered(), @*/ {
         let mut tables = self.tables.clone();
         for declared in app.records.iter() {
@@ -128,6 +128,14 @@ impl ActorRecords {
             return None;
         };
         Some(fields)
+    }
+
+    /// The ids of every stored record of this type.
+    pub fn ids_of(&self, record: &Name) -> impl Iterator<Item = &OpaqueId> {
+        let table = self.tables.get(record).into_iter();
+        let rows = table.flat_map(|table| if let Value::Map(rows) = table { Some(rows) } else { None });
+        rows.flat_map(BTreeMap::keys)
+            .filter_map(|key| if let Value::Id { id, .. } = key { Some(id) } else { None })
     }
 }
 

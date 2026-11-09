@@ -10,6 +10,7 @@ use core::mem::size_of;
 
 use chacha20poly1305::aead::{AeadInOut, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Tag};
+use temper_ir::hash::{Hash, sha256};
 
 /// A key's bytes.
 pub type KeyBytes = [u8; 2 * size_of::<u128>()];
@@ -29,6 +30,15 @@ impl KeyMaterial {
 /// nonce used twice under a key gives both values away.
 #[derive(Clone, Copy)]
 pub struct Nonce(pub NonceBytes);
+
+/// A digest of these bytes that only who holds the key can work out (S-AUTH-01): the SHA-256 of the key and then
+/// of the bytes' own SHA-256, so nothing can be added to what it covers without the key. It answers no one's
+/// presented value, so it signs nothing.
+pub(crate) fn keyed_digest(key: &KeyMaterial, bytes: &[u8]) -> Hash {
+    let mut keyed = key.0.to_vec();
+    keyed.extend(sha256(bytes).0);
+    sha256(&keyed)
+}
 
 fn cipher_under(key: &KeyMaterial) -> ChaCha20Poly1305 {
     ChaCha20Poly1305::new((&key.0).into())

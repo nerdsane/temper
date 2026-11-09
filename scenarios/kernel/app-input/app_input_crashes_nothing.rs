@@ -44,7 +44,9 @@ const SCRIPTED_REQUESTS: usize = 24;
 const BAD_BUNDLES: usize = 12;
 const SPOILT_ROWS: usize = 8;
 /// How many levels past the kernel's depth a value or a spec goes: just past it, and well past any stack.
-const FAR_PAST: [usize; 3] = [1, 64, 50_000];
+const PAST: [usize; 3] = [1, 64, 50_000];
+/// How many levels short of it, so that what reads it takes it and whatever comes after has it to deal with.
+const SHORT: [usize; 4] = [0, 1, 2, 8];
 /// The most bytes a spoiling writes in one place, and the most it adds up to.
 const MOST_SPOILT: usize = 16;
 const MOST_RANDOM: usize = 256;
@@ -92,6 +94,15 @@ const FIRST_MODULE: &str = "module counter_record {\n";
 
 fn deepest_read() -> usize {
     usize::try_from(RECURSION.value().0).expect("the kernel's depth is a small number")
+}
+
+/// A depth from the seed, around the kernel's.
+fn a_depth(rng: &mut Schedule) -> usize {
+    if rng.choose(2) == 0 {
+        deepest_read() + PAST[rng.choose(PAST.len())]
+    } else {
+        deepest_read() - SHORT[rng.choose(SHORT.len())]
+    }
 }
 
 fn a_byte(rng: &mut Schedule) -> u8 {
@@ -163,7 +174,8 @@ fn reads(body: &[u8]) -> bool {
     }
 }
 
-/// A body that can't be a move anyone meant, from the seed.
+/// A body that can't be a move anyone meant, from the seed. A value deep enough to read is one the closed input
+/// of the move it asks for refuses.
 fn bad_request(key: &str, rng: &mut Schedule) -> Vec<u8> {
     loop {
         let body = match rng.choose(3) {
@@ -174,8 +186,7 @@ fn bad_request(key: &str, rng: &mut Schedule) -> Vec<u8> {
             }
             1 => spoilt(&body_of(&move_of("Touch", TARGET, key)), rng),
             _ => {
-                let levels = deepest_read() + FAR_PAST[rng.choose(FAR_PAST.len())];
-                return deep_request(key, levels, NESTS[rng.choose(NESTS.len())]);
+                return deep_request(key, a_depth(rng), NESTS[rng.choose(NESTS.len())]);
             }
         };
         if !reads(&body) {
@@ -278,8 +289,8 @@ fn bad_bundles(rng: &mut Schedule) -> Result<(), String> {
     let whole = load(&bundle(&spec), &ceilings).map_err(|why| format!("the whole form is refused: {why:?}"))?;
     for _ in 0..BAD_BUNDLES {
         if rng.choose(2) == 0 {
-            let levels = deepest_read() + FAR_PAST[rng.choose(FAR_PAST.len())];
-            if load(&bundle(&deep_spec(&spec, levels, rng)), &ceilings).is_ok() {
+            let levels = a_depth(rng);
+            if load(&bundle(&deep_spec(&spec, levels, rng)), &ceilings).is_ok() && levels > deepest_read() {
                 return Err(format!("the loader took a spec {levels} levels deep"));
             }
         } else {
@@ -341,11 +352,12 @@ fn script(sim: &mut Sim<Orders>, checks: &mut Watching<NothingBadCommits>, seed:
         .iter()
         .find(|view| view.id() == NODE)
         .map(|view: &NodeView<'_>| view.rows(TARGET, temper_kernel::log::LOG_PREFIX));
-    if let Some(Ok(Some(rows))) = rows {
-        for (_, row) in rows.iter() {
-            for _ in 0..SPOILT_ROWS {
-                every_reader_takes(&spoilt(row, &mut rng));
-            }
+    let Some(Ok(Some(rows))) = rows else {
+        return Err(stopped(sim, seed, "the log it wrote has no rows to spoil".to_owned()));
+    };
+    for (_, row) in rows.iter() {
+        for _ in 0..SPOILT_ROWS {
+            every_reader_takes(&spoilt(row, &mut rng));
         }
     }
     bad_bundles(&mut rng).map_err(|message| stopped(sim, seed, message))

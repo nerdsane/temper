@@ -17,6 +17,8 @@
 //! What this can't do from inside one transaction: a tenant's log can't read the cluster's, since a move reads
 //! its own actor alone (S-LOG-01). So a binding names the claim's position as the door that claimed it says,
 //! and a tenant's log takes its own existence from whoever may ask it, the platform, as the door routes it.
+//! A binding's uniqueness is the claim it names: the claim steps of S-COMMIT-04, which a binding has to commit
+//! under, are not built here, so two tenants binding one pair at once is still open.
 //! The key table has no shell yet (see `keys.rs`), so a key's making and destroying is its journaled commit.
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -36,15 +38,22 @@ use temper_ir::values::Time;
 pub use temper_ir::values::{Int, Name, OpaqueId, Value};
 
 pub use crate::commit::PlatformPosition as LogPosition;
-use crate::commit::{CommitKey, CommitRecord, MoveRequest, WrittenRecord, append_platform_move, commit_time_after};
-use crate::keys::{KeyId, TenantKey};
-use crate::log::{LOG_PREFIX, Reader, put_count, put_text, read_value, write_value};
+use crate::commit::{
+    CommitKey, CommitRecord, MoveRequest, WrittenRecord, append_platform_move, commit_time_after,
+    read_that_did_not_answer,
+};
+use crate::keys::{KeyId, TenantKey, VaultKey};
+use crate::log::{Reader, commit_rows, put_count, put_text, read_value, write_value};
 use crate::outside::OutsideChange;
+use crate::presented::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
+use crate::start::{ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
 /// The actor the cluster's platform log is the log of.
 pub const CLUSTER_LOG: &str = "cluster-platform";
+/// What the read a log's start makes through its own door is told from any caller's by. It commits nothing.
+const START_READ: &str = "a log's start";
 
 /// The names a request's input and a reply's facts use.
 pub mod field {
@@ -56,6 +65,8 @@ pub mod field {
     pub const SIGNS_PEOPLE_IN: &str = "signs_people_in";
     /// The binding's mark that it manages apps (S-AUTH-02).
     pub const MANAGES_APPS: &str = "manages_apps";
+    /// The agent types a binding lets a verified claim name (S-AUTH-08).
+    pub const AGENT_KINDS: &str = "agent_kinds";
     /// The position in the cluster's log of the claim a binding commits under.
     pub const CLAIM_POSITION: &str = "claim_position";
     pub const TENANT: &str = "tenant";
@@ -73,6 +84,16 @@ pub mod field {
     pub const USER: &str = "user";
     /// That this person's erasure committed.
     pub const ERASED: &str = "erased";
+    /// That a credential yielding this id is refused from here on (S-AUTH-02).
+    pub const REVOKED: &str = "revoked";
+    /// How many times this person has been erased, held under their first id alone (S-AUTH-01).
+    pub const ERASURES: &str = "erasures";
+    /// The person's id before any erasure, which their count is held under.
+    pub const FIRST_ID: &str = "first_id";
+    /// How many erasures this id comes after.
+    pub const GENERATION: &str = "generation";
+    /// The subject, only as sealed under that person's key, with the nonce it took (S-AUTH-01).
+    pub const SEALED_SUBJECT: &str = "sealed_subject";
     pub const HANDLE: &str = "handle";
     pub const NODE: &str = "node";
     pub const CERTIFICATE: &str = "certificate";
@@ -86,10 +107,11 @@ mod fact {
     pub const CLAIM: &str = "claim";
     pub const BINDING: &str = "binding";
     pub const IDENTITY: &str = "identity";
+    pub const ERASURES: &str = "erasures";
     pub const APP: &str = "app";
 }
 
-/// What a platform log can be asked. The cluster's log takes the first six, a tenant's the rest.
+/// What a platform log can be asked. Which of them a log takes is [`Log::takes`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PlatformAction {
     RecordPlatformIssuer,
@@ -103,6 +125,7 @@ pub enum PlatformAction {
     ReadBinding,
     RecordIdentity,
     ReadIdentity,
+    RevokeIdentity,
     RecordVaultEntry,
     ReadVaultEntry,
     CreateApp,
@@ -112,10 +135,12 @@ pub enum PlatformAction {
     RecordImport,
     DeleteTenant,
     EraseUser,
+    ResolveIssuer,
+    ReadStanding,
 }
 
 impl PlatformAction {
-    const ALL: [Self; 20] = [
+    const ALL: [Self; 23] = [
         Self::RecordPlatformIssuer,
         Self::ReadPlatformIssuer,
         Self::JoinNode,
@@ -127,6 +152,7 @@ impl PlatformAction {
         Self::ReadBinding,
         Self::RecordIdentity,
         Self::ReadIdentity,
+        Self::RevokeIdentity,
         Self::RecordVaultEntry,
         Self::ReadVaultEntry,
         Self::CreateApp,
@@ -136,6 +162,8 @@ impl PlatformAction {
         Self::RecordImport,
         Self::DeleteTenant,
         Self::EraseUser,
+        Self::ResolveIssuer,
+        Self::ReadStanding,
     ];
 
     /// What a commit row calls this move.
@@ -152,6 +180,7 @@ impl PlatformAction {
             Self::ReadBinding => "read_binding",
             Self::RecordIdentity => "record_identity",
             Self::ReadIdentity => "read_identity",
+            Self::RevokeIdentity => "revoke_identity",
             Self::RecordVaultEntry => "record_vault_entry",
             Self::ReadVaultEntry => "read_vault_entry",
             Self::CreateApp => "create_app",
@@ -161,6 +190,8 @@ impl PlatformAction {
             Self::RecordImport => "record_import",
             Self::DeleteTenant => "delete_tenant",
             Self::EraseUser => "erase_user",
+            Self::ResolveIssuer => "resolve_issuer",
+            Self::ReadStanding => "read_standing",
         }
     }
 
@@ -430,11 +461,11 @@ fn fields_of<const N: usize>(pairs: [(&str, Value); N]) -> Result<Fields, Platfo
 }
 
 /// The field of this name, if it is there.
-fn field_in<'a>(fields: &'a Fields, word: &str) -> Option<&'a Value> {
+pub(crate) fn field_in<'a>(fields: &'a Fields, word: &str) -> Option<&'a Value> {
     fields.get(&Name::parse(word).ok()?)
 }
 
-fn is_set(fields: &Fields, word: &str) -> bool {
+pub(crate) fn is_set(fields: &Fields, word: &str) -> bool {
     field_in(fields, word) == Some(&Value::Bool(true))
 }
 
@@ -500,12 +531,14 @@ impl Log<'_> {
             | PlatformAction::JoinNode
             | PlatformAction::ReadNode
             | PlatformAction::CreateTenant
-            | PlatformAction::ClaimPair => matches!(self, Self::Cluster),
+            | PlatformAction::ClaimPair
+            | PlatformAction::ResolveIssuer => matches!(self, Self::Cluster),
             PlatformAction::BindIssuer
             | PlatformAction::RotateKeys
             | PlatformAction::ReadBinding
             | PlatformAction::RecordIdentity
             | PlatformAction::ReadIdentity
+            | PlatformAction::RevokeIdentity
             | PlatformAction::RecordVaultEntry
             | PlatformAction::ReadVaultEntry
             | PlatformAction::CreateApp
@@ -514,7 +547,8 @@ impl Log<'_> {
             | PlatformAction::ReadApp
             | PlatformAction::RecordImport
             | PlatformAction::DeleteTenant
-            | PlatformAction::EraseUser => matches!(self, Self::Tenant(_)),
+            | PlatformAction::EraseUser
+            | PlatformAction::ReadStanding => matches!(self, Self::Tenant(_)),
         }
     }
 }
@@ -526,7 +560,8 @@ struct Facts {
     last_time: Option<Time>,
     /// The last of each fact its commits wrote.
     records: BTreeMap<(Name, OpaqueId), Fields>,
-    vault: BTreeSet<Name>,
+    /// The vault's keys sealed here, each whole, so a name in one app or for one user says nothing of another's.
+    vault: BTreeSet<VaultKey>,
     /// The keys each app's create move made, by the app's id.
     app_keys: BTreeMap<OpaqueId, Vec<KeyId>>,
     /// The commit each key made, which is what an earlier delivery of a request finds.
@@ -540,7 +575,7 @@ impl Facts {
     /// rows before it.
     fn fold(txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut facts = Self::default();
-        for (_, row) in txn.list(LOG_PREFIX, b"", usize::MAX)? {
+        for (_, row) in commit_rows(txn)? {
             let commit = CommitRecord::from_row(&row)?;
             facts.next_position = commit
                 .position
@@ -551,8 +586,8 @@ impl Facts {
             facts.gone |= action == PlatformAction::DeleteTenant;
             let mut made = Vec::new();
             for journaled in commit.outside_changes()? {
-                if let OutsideChange::VaultSealed { handle } = journaled.change() {
-                    facts.vault.insert(handle.clone());
+                if let OutsideChange::VaultSealed { key } = journaled.change() {
+                    facts.vault.insert(key.clone());
                 }
                 if let OutsideChange::KeyMade { key } = journaled.change() {
                     made.push(key.clone());
@@ -622,6 +657,10 @@ impl<'a> Standing<'a> {
         let principal = &request.principal;
         let under = request.verified_under.as_ref().and_then(|pair| facts.binding(pair));
         let marked = |word| under.is_some_and(|binding| is_set(binding, word));
+        // A pair bound to one app is good for that app, and can't make or change an app (S-AUTH-02).
+        if under.is_some_and(|binding| field_in(binding, field::APP).is_some()) {
+            return Self::Other;
+        }
         match (principal.kind(), principal.acting_for()) {
             (CallerKind::Platform, None) if request.verified_under.is_none() => Self::Platform,
             (CallerKind::Person, None) if marked(field::SIGNS_PEOPLE_IN) => Self::Person(principal.id()),
@@ -664,11 +703,14 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::ReadBinding
         | PlatformAction::RecordIdentity
         | PlatformAction::ReadIdentity
+        | PlatformAction::RevokeIdentity
         | PlatformAction::RecordVaultEntry
         | PlatformAction::ReadVaultEntry
         | PlatformAction::ReadApp
         | PlatformAction::RecordImport
-        | PlatformAction::DeleteTenant => platform,
+        | PlatformAction::DeleteTenant
+        | PlatformAction::ResolveIssuer
+        | PlatformAction::ReadStanding => platform,
         PlatformAction::CreateApp | PlatformAction::RenameApp => person || agent,
         PlatformAction::DeleteApp => platform || person || agent,
         PlatformAction::EraseUser => platform || person,
@@ -695,6 +737,36 @@ fn taken<'a, const N: usize>(
     }
 }
 
+/// As [`taken`], for a move that may also take these: each comes at most once, and what it leaves out it leaves
+/// off, so nothing it does not name goes in that way either.
+fn taken_and_maybe<'a, const N: usize, const M: usize>(
+    request: &'a PlatformRequest,
+    words: [&str; N],
+    maybe: [&str; M],
+) -> Result<([&'a Value; N], [Option<&'a Value>; M]), PlatformRefusal> {
+    let refused = || bad_input("this move takes other inputs");
+    let mut seen = BTreeSet::new();
+    let known = |key: &str| words.iter().chain(maybe.iter()).any(|word| *word == key);
+    if !request
+        .input
+        .iter()
+        .all(|(key, _)| known(key) && seen.insert(key.as_str()))
+    {
+        return Err(refused());
+    }
+    let find = |word: &str| {
+        let found = request.input.iter().find(|(key, _)| key == word);
+        found.map(|(_, value)| value)
+    };
+    let values: Vec<&Value> = words
+        .iter()
+        .map(|word| find(word))
+        .collect::<Option<_>>()
+        .ok_or_else(refused)?;
+    let values = <[&Value; N]>::try_from(values).map_err(|_| refused())?;
+    Ok((values, maybe.map(find)))
+}
+
 /// Text with something in it.
 fn some_text(value: &Value) -> Result<&str, PlatformRefusal> {
     if let Value::Text(text) = value
@@ -714,27 +786,39 @@ fn a_user(value: &Value) -> Result<&OpaqueId, PlatformRefusal> {
     }
 }
 
-/// A set of keys as a binding holds one: at least one key, each its four parts of text.
+/// A set of keys as a binding holds one (S-AUTH-02): the door's own reading of a key says if it would take it.
 fn a_key_set(value: &Value) -> Result<(), PlatformRefusal> {
-    let holds_a_key = |key: &Value| {
-        let Value::Record(parts) = key else {
-            return false;
-        };
-        ["kid", "crv", "x", "y"]
-            .iter()
-            .all(|part| field_in(parts, part).is_some_and(|held| some_text(held).is_ok()))
-    };
-    if let Value::List(keys) = value
-        && !keys.is_empty()
-        && keys.iter().all(holds_a_key)
-    {
+    if is_a_key_set(value) {
         Ok(())
     } else {
-        Err(bad_input("this input must be a set of keys"))
+        Err(bad_input(
+            "this input must be a set of keys, within its bound, each id once and each on its curve",
+        ))
     }
 }
 
-fn a_position(value: &Value) -> Result<u64, PlatformRefusal> {
+/// A mark's value: off unless set (S-AUTH-02).
+fn a_mark(value: Option<&Value>) -> Result<Value, PlatformRefusal> {
+    match value {
+        None => Ok(Value::Bool(false)),
+        Some(Value::Bool(set)) => Ok(Value::Bool(*set)),
+        Some(_) => Err(bad_input("a binding's marks are each yes or no")),
+    }
+}
+
+/// A list of the agent types apps read: each a name, which is all a binding's list can hold (S-AUTH-08).
+fn agent_types(value: &Value) -> Result<(), PlatformRefusal> {
+    let is_a_name = |kind: &Value| matches!(kind, Value::Text(text) if Name::parse(text).is_ok());
+    if let Value::List(kinds) = value
+        && kinds.iter().all(is_a_name)
+    {
+        Ok(())
+    } else {
+        Err(bad_input("this input must be a list of agent types"))
+    }
+}
+
+pub(crate) fn a_position(value: &Value) -> Result<u64, PlatformRefusal> {
     let refused = || bad_input("this input must be a log's position");
     let Value::Int(number) = value else {
         return Err(refused());
@@ -903,34 +987,58 @@ impl Asked<'_> {
         Ok(Decided::moved(vec![written(fact::CLAIM, id, fields)?]))
     }
 
+    /// Whose a pair is: the tenant that claimed it, with that tenant's log, or else, if its issuer is the
+    /// platform's, the platform's own keys. A credential of a tenant's pair yields only that tenant's callers
+    /// whoever else its issuer is (S-AUTH-08), so a claim comes first.
+    fn resolve_issuer(&self) -> Result<Decided, PlatformRefusal> {
+        let [issuer, audience] = taken(self.request, [field::ISSUER, field::AUDIENCE])?;
+        let id = pair_id(some_text(issuer)?, some_text(audience)?);
+        if let Some(claim) = self.facts.fact(fact::CLAIM, &id) {
+            let known = field_in(claim, field::TENANT).and_then(tenant_in);
+            let known = known.map(|tenant| OpaqueId::new(tenant.as_value_text()));
+            let tenant = known.and_then(|known| self.facts.fact(fact::TENANT, &known));
+            return Ok(Decided::Found(tenant.ok_or(PlatformRefusal::NoSuch)?.clone()));
+        }
+        let id = OpaqueId::new(String::from(fact::PLATFORM_ISSUER));
+        match self.facts.fact(fact::PLATFORM_ISSUER, &id) {
+            Some(platform) if field_in(platform, field::ISSUER) == Some(issuer) => Ok(Decided::Found(platform.clone())),
+            Some(_) | None => Err(PlatformRefusal::NoSuch),
+        }
+    }
+
+    /// Binds a pair, under the claim it names, with both marks off unless it sets them.
     fn bind_issuer(&self) -> Result<Decided, PlatformRefusal> {
-        let [issuer, audience, keys, signs, manages, claim] = taken(
+        let ([issuer, audience, keys, claim], [signs, manages, kinds, app]) = taken_and_maybe(
             self.request,
+            [field::ISSUER, field::AUDIENCE, field::KEYS, field::CLAIM_POSITION],
             [
-                field::ISSUER,
-                field::AUDIENCE,
-                field::KEYS,
                 field::SIGNS_PEOPLE_IN,
                 field::MANAGES_APPS,
-                field::CLAIM_POSITION,
+                field::AGENT_KINDS,
+                field::APP,
             ],
         )?;
         let id = pair_id(some_text(issuer)?, some_text(audience)?);
         a_key_set(keys)?;
-        let (Value::Bool(_), Value::Bool(_)) = (signs, manages) else {
-            return Err(bad_input("a binding's marks are each yes or no"));
-        };
         let claim = a_position(claim)?;
         if self.facts.fact(fact::BINDING, &id).is_some() {
             return Err(PlatformRefusal::AlreadyRecorded);
         }
-        let fields = fields_of([
+        let mut fields = fields_of([
             (field::ISSUER, issuer.clone()),
             (field::AUDIENCE, audience.clone()),
             (field::KEYS, keys.clone()),
-            (field::SIGNS_PEOPLE_IN, signs.clone()),
-            (field::MANAGES_APPS, manages.clone()),
+            (field::SIGNS_PEOPLE_IN, a_mark(signs)?),
+            (field::MANAGES_APPS, a_mark(manages)?),
         ])?;
+        if let Some(kinds) = kinds {
+            agent_types(kinds)?;
+            fields.insert(word_name(field::AGENT_KINDS)?, kinds.clone());
+        }
+        if let Some(app) = app {
+            self.live_app(app)?;
+            fields.insert(word_name(field::APP)?, app.clone());
+        }
         Ok(Decided::Moved {
             writes: vec![written(fact::BINDING, id, fields)?],
             also_read: Some(LogPosition {
@@ -964,15 +1072,37 @@ impl Asked<'_> {
         Ok(Decided::Found(binding.clone()))
     }
 
+    /// A person's identity record and user key, made with their first write (S-AUTH-01). Past the id and the
+    /// issuer it holds their subject only as the door sealed it, and where their count of erasures is kept.
     fn record_identity(&self) -> Result<Decided, PlatformRefusal> {
-        let [user, issuer] = taken(self.request, [field::USER, field::ISSUER])?;
+        let ([user, issuer], [sealed, first, generation]) = taken_and_maybe(
+            self.request,
+            [field::USER, field::ISSUER],
+            [field::SEALED_SUBJECT, field::FIRST_ID, field::GENERATION],
+        )?;
         let id = a_user(user)?.clone();
         some_text(issuer)?;
         if self.facts.fact(fact::IDENTITY, &id).is_some() {
             return Err(PlatformRefusal::AlreadyRecorded);
         }
-        let fields = fields_of([(field::USER, user.clone()), (field::ISSUER, issuer.clone())])?;
-        Ok(Decided::moved(vec![written(fact::IDENTITY, id, fields)?]))
+        let mut fields = fields_of([(field::USER, user.clone()), (field::ISSUER, issuer.clone())])?;
+        if let Some(sealed) = sealed {
+            some_text(sealed)?;
+            fields.insert(word_name(field::SEALED_SUBJECT)?, sealed.clone());
+        }
+        if let Some(first) = first {
+            a_user(first)?;
+            fields.insert(word_name(field::FIRST_ID)?, first.clone());
+        }
+        if let Some(generation) = generation {
+            a_position(generation)?;
+            fields.insert(word_name(field::GENERATION)?, generation.clone());
+        }
+        let key = KeyId::of_user(self.tenant_handle()?, id.clone());
+        Ok(Decided::moved(vec![
+            written(fact::IDENTITY, id, fields)?,
+            journaled(&OutsideChange::KeyMade { key })?,
+        ]))
     }
 
     fn read_identity(&self) -> Result<Decided, PlatformRefusal> {
@@ -985,23 +1115,72 @@ impl Asked<'_> {
         Ok(Decided::Found(fields.clone()))
     }
 
-    fn a_handle(value: &Value) -> Result<Name, PlatformRefusal> {
-        Name::parse(some_text(value)?).map_err(|_| bad_input("a vault's handle is a declared name"))
+    /// A credential that yields this id is refused as revoked from here on (S-AUTH-02).
+    fn revoke_identity(&self) -> Result<Decided, PlatformRefusal> {
+        let [user] = taken(self.request, [field::USER])?;
+        let id = a_user(user)?;
+        let held = self.facts.fact(fact::IDENTITY, id).ok_or(PlatformRefusal::NoSuch)?;
+        if is_set(held, field::ERASED) {
+            return Err(PlatformRefusal::Gone);
+        }
+        let mut fields = held.clone();
+        fields.insert(word_name(field::REVOKED)?, Value::Bool(true));
+        Ok(Decided::moved(vec![written(fact::IDENTITY, id.clone(), fields)?]))
+    }
+
+    /// What the door reads of an id on the way to who a caller is: the count held under it, if it is a first id,
+    /// and whether it was erased or revoked. It holds no subject, and an id no one has written with reads as clean.
+    fn read_standing(&self) -> Result<Decided, PlatformRefusal> {
+        let [user] = taken(self.request, [field::USER])?;
+        let id = a_user(user)?;
+        let holds = |word| {
+            self.facts
+                .fact(fact::IDENTITY, id)
+                .is_some_and(|held| is_set(held, word))
+        };
+        let count = self.facts.fact(fact::ERASURES, id);
+        let count = count.and_then(|held| field_in(held, field::ERASURES)).cloned();
+        Ok(Decided::Found(fields_of([
+            (field::ERASURES, count.unwrap_or_else(|| Value::Int(Int::from_i128(0)))),
+            (field::ERASED, Value::Bool(holds(field::ERASED))),
+            (field::REVOKED, Value::Bool(holds(field::REVOKED))),
+        ])?))
+    }
+
+    /// The vault key a move names, with the input's handle: a handle in a live app, scoped to one user of it if
+    /// the input names one (S-DOOR-03). Its scope comes from the data key the app's create move made from the
+    /// app's own handle, so the id in the input finds that key and never becomes a scope.
+    fn vault_key(&self) -> Result<(VaultKey, &Value), PlatformRefusal> {
+        let (app, user, handle) = match taken(self.request, [field::APP, field::USER, field::HANDLE]) {
+            Ok([app, user, handle]) => (app, Some(a_user(user)?), handle),
+            Err(_) => {
+                let [app, handle] = taken(self.request, [field::APP, field::HANDLE])?;
+                (app, None, handle)
+            }
+        };
+        let name = Name::parse(some_text(handle)?).map_err(|_| bad_input("a vault's handle is a declared name"))?;
+        let (id, _) = self.live_app(app)?;
+        let mut made = self.facts.app_keys.get(&id).into_iter().flatten();
+        let key = made.find_map(|data_key| match user {
+            Some(user) => VaultKey::of_user(data_key, user.clone(), name.clone()),
+            None => VaultKey::of_app(data_key, name.clone()),
+        });
+        Ok((key.ok_or(PlatformRefusal::NoSuch)?, handle))
     }
 
     fn record_vault_entry(&self) -> Result<Decided, PlatformRefusal> {
-        let [handle] = taken(self.request, [field::HANDLE])?;
-        let handle = Self::a_handle(handle)?;
-        Ok(Decided::moved(vec![journaled(&OutsideChange::VaultSealed { handle })?]))
+        let (key, _) = self.vault_key()?;
+        Ok(Decided::moved(vec![journaled(&OutsideChange::VaultSealed { key })?]))
     }
 
+    /// It finds only what was sealed under this very key, with no fallback to another app's or another user's, or
+    /// from a user's to the app's.
     fn read_vault_entry(&self) -> Result<Decided, PlatformRefusal> {
-        let [value] = taken(self.request, [field::HANDLE])?;
-        let handle = Self::a_handle(value)?;
-        if !self.facts.vault.contains(&handle) {
+        let (key, handle) = self.vault_key()?;
+        if !self.facts.vault.contains(&key) {
             return Err(PlatformRefusal::NoSuch);
         }
-        Ok(Decided::Found(fields_of([(field::HANDLE, value.clone())])?))
+        Ok(Decided::Found(fields_of([(field::HANDLE, handle.clone())])?))
     }
 
     /// Draws an app's id, before its first bundle, for the person behind this caller, who no input can name.
@@ -1016,13 +1195,13 @@ impl Asked<'_> {
         let tenant = self.tenant_handle()?;
         let drawn = drawn_bits(fact::APP, &self.log.name(), self.facts.next_position, self.epoch);
         let app = AppId::new(drawn);
+        let key = KeyId::of_app(&mint_drawn_app(tenant, app));
         let fields = fields_of([
             (field::APP, app_value(app)),
             (field::READABLE_NAME, readable.clone()),
             (field::INSTALLING_OWNER, owner),
             (field::IMPORTED_BY, Value::List(Vec::new())),
         ])?;
-        let key = KeyId::of_app(&mint_drawn_app(tenant, app));
         let writes = vec![
             written(fact::APP, OpaqueId::new(app.as_value_text()), fields)?,
             journaled(&OutsideChange::KeyMade { key })?,
@@ -1110,6 +1289,8 @@ impl Asked<'_> {
     }
 
     /// A person erases themselves, or the platform does at the tenant's request, by destroying that user's key.
+    /// It adds one to the count under their first id, so no one is given this id again (S-AUTH-01). An id erased
+    /// before any record of it has no first id to name, so its own count stands for it and the door passes it.
     fn erase_user(&self) -> Result<Decided, PlatformRefusal> {
         let [user] = taken(self.request, [field::USER])?;
         let id = a_user(user)?;
@@ -1120,9 +1301,16 @@ impl Asked<'_> {
         if held.is_some_and(|fields| is_set(fields, field::ERASED)) {
             return Err(PlatformRefusal::Gone);
         }
+        let first = held.and_then(|fields| field_in(fields, field::FIRST_ID));
+        let first = first.map_or(Ok(id), a_user)?;
+        let generation = held.and_then(|fields| field_in(fields, field::GENERATION));
+        let generation = generation.map_or(Ok(0), a_position)?;
+        let count = Int::from_i128(i128::from(generation).saturating_add(1));
         let fields = fields_of([(field::USER, user.clone()), (field::ERASED, Value::Bool(true))])?;
+        let erasures = fields_of([(field::ERASURES, Value::Int(count))])?;
         Ok(Decided::moved(vec![
             written(fact::IDENTITY, id.clone(), fields)?,
+            written(fact::ERASURES, first.clone(), erasures)?,
             journaled(&OutsideChange::KeyDestroyed {
                 key: KeyId::of_user(self.tenant_handle()?, id.clone()),
             })?,
@@ -1149,6 +1337,7 @@ impl Asked<'_> {
             PlatformAction::ReadBinding => self.read_binding(),
             PlatformAction::RecordIdentity => self.record_identity(),
             PlatformAction::ReadIdentity => self.read_identity(),
+            PlatformAction::RevokeIdentity => self.revoke_identity(),
             PlatformAction::RecordVaultEntry => self.record_vault_entry(),
             PlatformAction::ReadVaultEntry => self.read_vault_entry(),
             PlatformAction::CreateApp => self.create_app(),
@@ -1158,6 +1347,8 @@ impl Asked<'_> {
             PlatformAction::RecordImport => self.record_import(),
             PlatformAction::DeleteTenant => self.delete_tenant(),
             PlatformAction::EraseUser => self.erase_user(),
+            PlatformAction::ResolveIssuer => self.resolve_issuer(),
+            PlatformAction::ReadStanding => self.read_standing(),
         }
     }
 }
@@ -1184,9 +1375,20 @@ fn made_by(action: PlatformAction, commit: &CommitRecord) -> Fields {
 
 /// Decide and fold for a platform log. It keeps only which log it runs, which the host told it, and that costs
 /// nothing to lose: another instance is told the same.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct PlatformMachine {
     running: Option<RunningScope>,
+    /// What this holder's start read through its door came to.
+    read_at_start: Result<ReadAnswer, StartFailure>,
+}
+
+impl Default for PlatformMachine {
+    fn default() -> Self {
+        Self {
+            running: None,
+            read_at_start: Ok(ReadAnswer::Absent),
+        }
+    }
 }
 
 impl PlatformMachine {
@@ -1200,11 +1402,51 @@ impl PlatformMachine {
     }
 }
 
+/// The key of an ask no caller makes: the start of a digest of what it is, so no caller's key comes near it.
+pub(crate) fn key_named(what: &str) -> u64 {
+    let digest = sha256(what.as_bytes());
+    digest
+        .0
+        .iter()
+        .take(size_of::<u64>())
+        .fold(0, |key, byte| (key << u8::BITS) | u64::from(*byte))
+}
+
 impl ActorMachine for PlatformMachine {
     /// The one machine that runs in no scope, since the cluster's log belongs to no tenant and no app.
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         self.running = running.ok();
         Ok(())
+    }
+
+    /// Reads what this log says of the platform issuer, as the platform. A tenant's log refuses, which shows the
+    /// read path works as well as any answer (S-CLUSTER-03).
+    fn recovered(&mut self, _running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+        let read = PlatformRequest {
+            key: key_named(START_READ),
+            action: PlatformAction::ReadPlatformIssuer,
+            input: Vec::new(),
+            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from("platform")), None),
+            verified_under: None,
+        };
+        let body = read.to_bytes().map_err(|_| StartFailure::RecoveryFailed)?;
+        self.read_at_start = match self.handle(&body, txn) {
+            Err(why) => read_that_did_not_answer(&why, txn)?,
+            Ok(reply) => match PlatformReply::from_bytes(&reply) {
+                Ok(PlatformReply::Found { .. }) => Ok(ReadAnswer::Found),
+                Ok(PlatformReply::Refused {
+                    reason: PlatformRefusal::NoSuch,
+                    ..
+                }) => Ok(ReadAnswer::Absent),
+                Ok(PlatformReply::Refused { .. }) => Ok(ReadAnswer::Refused),
+                Ok(PlatformReply::Applied { .. }) | Err(_) => return Err(StartFailure::RecoveryFailed),
+            },
+        };
+        Ok(())
+    }
+
+    fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
+        self.read_at_start
     }
 
     /// One delivery of a request: what its first delivery committed, if one did, or else one decision, on this
