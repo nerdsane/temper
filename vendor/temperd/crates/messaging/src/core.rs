@@ -1394,11 +1394,8 @@ impl Messaging {
             return;
         }
         if let Some(answer) = self.answer_to_a_copy(&envelope) {
-            let its_first_is_running = self.arrivals.values().any(|a| a.actor == envelope.actor);
-            if !its_first_is_running {
-                self.out.push(Effect::Respond { stream, answer });
-                return;
-            }
+            self.out.push(Effect::Respond { stream, answer });
+            return;
         }
         // A frame with no body, or a kind this build does not run, ends at once at the sender.
         let Some(envelope::Kind::Body(body)) = envelope.kind else {
@@ -1445,7 +1442,7 @@ impl Messaging {
             node: envelope.sender_node,
             boot: envelope.sender_boot,
         };
-        let frame = (envelope.sequence, 0);
+        let frame = (envelope.sequence, envelope.attempt);
         let remembered = self.config.frames_remembered;
         let read = self.frames_of(process);
         if read.forgotten.is_some_and(|line| frame <= line) {
