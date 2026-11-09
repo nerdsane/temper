@@ -124,3 +124,9 @@ These scenarios' own files changed for one reason: the IR's text and maps became
 
 scenario=a_bad_row_fails_its_own_start seed=0 commit=401efc9e46664ede165883dd05f60e279a2e23fb assertion=transition 78: Open on t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row from node 1 was told Some(Refused { reason: NoKey, reflects: Reflects { actor: "t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row", position: None } })
 scenario=a_read_of_no_platform_log_claims_nothing seed=0 commit=401efc9e46664ede165883dd05f60e279a2e23fb assertion=transition 52: a first move on the cluster's log was told Refused { reason: NoSuch, read: [] }
+
+## A start's failure, by what the runtime gives by type
+
+`StartFailure` read why a store failed from the words of the runtime's message, so a hook's error that held one of those words, a word its app chose among them, read as a store with no room. At the commit below the rotted record's start ends as it must, and a hook's error that says `fully_paid` stands as `StoreCannotWrite`. This ran on a build workspace, through `ws-run`.
+
+scenario=a_stored_file_that_does_not_read_ends_its_start seed=0 commit=67c3ff4ad5fb39de63b4cb15b0d62e1263b4893f assertion=transition 1801: a hook that ended with "fully_paid is due at a time no seam takes" stands as Failed { why: StoreCannotWrite }
