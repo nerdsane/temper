@@ -909,9 +909,20 @@ pub open spec fn values_are_ordered() -> bool {
     &&& vstd::std_specs::btree::key_obeys_cmp_spec::<Value>()
 }
 
+/// These fields hold a value of this field's type under its name.
+pub open spec fn field_is_held(values: Seq<(Name, Value)>, field: (Name, Type), below: nat) -> bool
+    decreases below + 1, 0nat,
+{
+    exists|place: int| {
+        &&& 0 <= place < values.len()
+        &&& (#[trigger] values[place]).0@ == field.0@
+        &&& has_type(values[place].1, field.1, below)
+    }
+}
+
 /// This value is of this type, as `Value::conforms_to` reads it with this many levels.
 pub open spec fn has_type(value: Value, expected: Type, levels: nat) -> bool
-    decreases levels,
+    decreases levels, 1nat,
 {
     levels > 0 && {
         let below = (levels - 1) as nat;
@@ -928,11 +939,7 @@ pub open spec fn has_type(value: Value, expected: Type, levels: nat) -> bool
             Type::Principal => value is Principal,
             Type::Record(fields) => value matches Value::Record(values) && {
                 &&& values@.len() == fields@.len()
-                &&& forall|at: int| 0 <= at < fields@.len() ==> exists|place: int| {
-                    &&& 0 <= place < values@.len()
-                    &&& (#[trigger] values@[place]).0@ == fields@[at].0@
-                    &&& has_type(values@[place].1, fields@[at].1, below)
-                }
+                &&& forall|at: int| 0 <= at < fields@.len() ==> #[trigger] field_is_held(values@, fields@[at], below)
             },
             Type::List(item) => value matches Value::List(values) && forall|at: int|
                 0 <= at < values@.len() ==> has_type(#[trigger] values@[at], *item, below),
@@ -1038,11 +1045,7 @@ impl Value {
                         below.levels() + 1 == levels,
                         levels == depth.levels(),
                         entries@ == fields@,
-                        forall|at: int| 0 <= at < it.index@ ==> exists|place: int| {
-                            &&& 0 <= place < values@.len()
-                            &&& (#[trigger] values@[place]).0@ == fields@[at].0@
-                            &&& has_type(values@[place].1, fields@[at].1, below.levels())
-                        },
+                        forall|at: int| 0 <= at < it.index@ ==> #[trigger] field_is_held(values@, fields@[at], below.levels()),
                 ~*/
                 {
                     /*~ proof { assert(fields@[it.index@ as int] == *entry); } ~*/
@@ -1052,6 +1055,17 @@ impl Value {
                     if !value.conforms_to(&entry.1, below.child())? {
                         return Ok(false);
                     }
+                    /*~
+                    proof {
+                        let place = choose|place: int| {
+                            &&& 0 <= place < values@.len()
+                            &&& (#[trigger] values@[place]).0@ == entry.0@
+                            &&& values@[place].1 == *value
+                        };
+                        assert(values@[place].0@ == fields@[it.index@ as int].0@);
+                        assert(field_is_held(values@, fields@[it.index@ as int], below.levels()));
+                    }
+                    ~*/
                 }
                 Ok(true)
             }
@@ -1128,9 +1142,27 @@ impl Value {
                 let Value::Sum { variant, payload } = self else {
                     return Ok(false);
                 };
-                match (named_in(variants, variant), payload) {
-                    (Some(None), None) => Ok(true),
-                    (Some(Some(payload_type)), Some(value)) => value.conforms_to(payload_type, below.child()),
+                let found = named_in(variants, variant);
+                /*~
+                let ghost place = if let Some(held) = found {
+                    choose|place: int| {
+                        &&& 0 <= place < variants@.len()
+                        &&& (#[trigger] variants@[place]).0@ == variant@
+                        &&& variants@[place].1 == *held
+                    }
+                } else {
+                    0int
+                };
+                ~*/
+                match (found, payload) {
+                    (Some(None), None) => {
+                        /*~ proof { assert(variants@[place].0@ == variant@); } ~*/
+                        Ok(true)
+                    }
+                    (Some(Some(payload_type)), Some(value)) => {
+                        /*~ proof { assert(variants@[place].0@ == variant@); } ~*/
+                        value.conforms_to(payload_type, below.child())
+                    }
                     (None, _) | (Some(None), Some(_)) | (Some(Some(_)), None) => Ok(false),
                 }
             }
