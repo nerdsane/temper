@@ -21,11 +21,11 @@ use alloc::vec::Vec;
 
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::kinds::App;
-use temper_ir::limits::{DepthLeft, GRANTS_ASK_AGAIN, RECURSION};
+use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::{Int, Time};
 use temper_step::TransitionTable;
 
-use crate::commit::{MoveMachine, Serving, fire_retries};
+use crate::commit::{MoveMachine, Serving};
 use crate::control::{ControlRequest, NodeHolds, is_control_actor, read_of_its_log, run_control};
 use crate::grants::{HeldGrants, reads_grants};
 use crate::policy::MakesDoors;
@@ -191,20 +191,20 @@ impl ServedMachine {
         }
     }
 
-    /// What decides next decides under what its node has adopted of its app's grants by now, at this time (S-POLICY-04).
-    /// Says whether it has adopted any, and it decides nothing until it has.
-    fn under_the_grants(&mut self, now_ms: u64) -> bool {
-        let Some(grants) = &self.grants else {
-            return true;
-        };
-        let Some(adopted) = grants.adopted() else {
-            grants.need();
-            return false;
-        };
-        if let Some(moves) = &mut self.moves {
+    /// Its moves, deciding under what its node has adopted of its app's grants by now, at this time (S-POLICY-04). Until it
+    /// has adopted any they decide nothing: that fails, so nothing commits and a caller or a timer's retry comes again.
+    fn moves_under_the_grants(&mut self, now_ms: u64) -> Result<&mut MoveMachine, MachineError> {
+        if let Some(grants) = self.grants.clone() {
+            let Some(adopted) = grants.adopted() else {
+                grants.need();
+                return Err(MachineError(String::from(
+                    "this node has not yet heard what this app's control actor holds of its grants",
+                )));
+            };
+            let moves = self.moves()?;
             moves.decides_under(adopted.authority_at(&Time(Int::from_i128(i128::from(now_ms)))));
         }
-        true
+        self.moves()
     }
 
     fn moves(&mut self) -> Result<&mut MoveMachine, MachineError> {
@@ -278,25 +278,14 @@ impl ActorMachine for ServedMachine {
             let nothing = NodeHolds::nothing();
             return run_control(self.holds.as_ref().unwrap_or(&nothing), request, txn);
         }
-        if !self.under_the_grants(txn.now()) {
-            return Err(MachineError(String::from(
-                "this node has not yet heard what this app's control actor holds of its grants",
-            )));
-        }
-        self.moves()?.handle(request, txn)
+        self.moves_under_the_grants(txn.now())?.handle(request, txn)
     }
 
-    /// A timer due on a node that has not yet heard of its app's grants comes back, as it was, when it may have.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
-        if !self.under_the_grants(txn.now()) {
-            let later = txn.now().saturating_add(GRANTS_ASK_AGAIN.value().0);
-            return txn.set_timer(&timer.name, later, &timer.payload, fire_retries());
-        }
-        self.moves()?.on_timer(timer, txn)
+        self.moves_under_the_grants(txn.now())?.on_timer(timer, txn)
     }
 
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
-        self.under_the_grants(txn.now());
-        self.moves()?.on_give_up(timer, txn)
+        self.moves_under_the_grants(txn.now())?.on_give_up(timer, txn)
     }
 }

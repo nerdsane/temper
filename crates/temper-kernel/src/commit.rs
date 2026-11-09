@@ -1668,7 +1668,7 @@ impl CommitRecord {
 /*@ } @*/
 
 /// How many times the host tries a fire again before it gives up on it, as the seam counts them.
-pub(crate) fn fire_retries() -> u32 {
+fn fire_retries() -> u32 {
     u32::try_from(TIMER_DELIVERY_RETRIES.value().0).unwrap_or(u32::MAX)
 }
 
