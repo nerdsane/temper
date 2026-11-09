@@ -102,7 +102,7 @@ pub struct Row {
 pub fn row_among<'a>(rows: &'a [Row], name: &str) -> Option<&'a Row> /*@ named found @*/
 /*@
     ensures
-        found matches Some(row) ==> exists|at: int| 0 <= at < rows@.len() && rows@[at] == *row,
+        found matches Some(row) ==> row.name@ == name@ && exists|at: int| 0 <= at < rows@.len() && rows@[at] == *row,
 @*/ {
     let mut at: usize = 0;
     while at < rows.len()

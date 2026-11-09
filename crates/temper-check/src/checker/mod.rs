@@ -1030,7 +1030,7 @@ impl<'t, 'l, C: Cut, O: Outside> Run<'t, 'l, C, O> {
             lemma_step_gives_grows(was.last@, was.judge.terms.sig(), self.judge.terms.sig(), was.known(), self.known(), self.judge.state@, self.judge.tree_of(concluded));
         }
         @*/
-        self.conclude_step(name, /*@ Ghost(Some(self.judge.tree_of(concluded))), @*/ concluded)
+        self.conclude_step(name, /*@ Ghost(Some(self.judge.tree_of(said))), @*/ concluded)
     }
 
     /// One command of a proof.
