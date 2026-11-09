@@ -15,17 +15,20 @@ use alloc::vec::Vec;
 use temper_ir::kinds::App;
 use temper_ir::kinds::Sentence;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Sources, Target};
+/*@ use temper_ir::kinds::action::Require; @*/
+/*@ use temper_ir::kinds::first_record; @*/
+/*@ use temper_ir::kinds::record::Field; @*/
 use temper_ir::kinds::expr::{BinaryOp, BindOp, Context, Expr, ManyOp, UnaryOp};
 /*@ use temper_ir::kinds::expr::MatchArm; @*/
 /*@ use temper_ir::kinds::first_timer; @*/
 use temper_ir::kinds::policy::Grantable;
 use temper_ir::kinds::record::{Record, Stamp};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
-use temper_ir::limits::{Below, DepthLeft, RECURSION};
+use temper_ir::limits::{Below, DepthLeft};
 use temper_ir::values::{Name, Value};
 
 use crate::value_side::{Step, StepError, ValueSide};
-/*@ use crate::value_side::{Asked, copies_are_the_term}; @*/
+/*@ use crate::value_side::{Asked, copies_are_the_term, side_terms_behave, terms_behave}; @*/
 /*@ use vstd::std_specs::iter::IteratorSpec; @*/
 
 pub mod cedar_form;
@@ -52,6 +55,44 @@ pub struct Frame<'a, T> {
     this_id: Option<&'a T>,
     bound: Option<&'a Binding<'a, T>>,
 }
+
+/*@
+/// A frame that reads these tables and nothing else.
+pub closed spec fn frame_over<'a, T>(app: &'a App, tables: &'a Tables<T>) -> Frame<'a, T> {
+    Frame {
+        app,
+        tables,
+        next_tables: None,
+        this: None,
+        this_id: None,
+        bound: None,
+    }
+}
+
+/// This frame, reading these as the records after the move.
+pub closed spec fn reading_after_move<'a, T>(frame: Frame<'a, T>, next: &'a Tables<T>) -> Frame<'a, T> {
+    Frame {
+        app: frame.app,
+        tables: frame.tables,
+        next_tables: Some(next),
+        this: frame.this,
+        this_id: frame.this_id,
+        bound: frame.bound,
+    }
+}
+
+/// This frame, reading this record and id as its own.
+pub closed spec fn reading_own<'a, T>(frame: Frame<'a, T>, this: &'a T, id: &'a T) -> Frame<'a, T> {
+    Frame {
+        app: frame.app,
+        tables: frame.tables,
+        next_tables: frame.next_tables,
+        this: Some(this),
+        this_id: Some(id),
+        bound: frame.bound,
+    }
+}
+@*/
 
 impl<'a, T> Frame<'a, T> {
     /*@
@@ -96,6 +137,7 @@ impl<'a, T> Frame<'a, T> {
             fresh.reads_next() is None,
             fresh.reads_own() is None,
             fresh.binds_nothing(),
+            fresh == frame_over(app, tables),
     @*/ {
         Self {
             app,
@@ -116,6 +158,7 @@ impl<'a, T> Frame<'a, T> {
             it_reads.reads_next() == self.reads_next(),
             it_reads.reads_own() == Some((*this, *id)),
             it_reads.binds_nothing() == self.binds_nothing(),
+            it_reads == reading_own(self, this, id),
     @*/ {
         Self {
             this: Some(this),
@@ -133,6 +176,7 @@ impl<'a, T> Frame<'a, T> {
             it_reads.reads_next() == Some(*next_tables),
             it_reads.reads_own() == self.reads_own(),
             it_reads.binds_nothing() == self.binds_nothing(),
+            it_reads == reading_after_move(self, next_tables),
     @*/ {
         Self {
             next_tables: Some(next_tables),
@@ -141,23 +185,7 @@ impl<'a, T> Frame<'a, T> {
     }
 }
 
-/// What an action's expressions are read with: `evaluate`, below, for whatever a step runs over.
-pub trait Evaluates: ValueSide {
-    fn evaluated(&mut self, expr: &Expr, frame: &Frame<'_, Self::Term>) -> Step<Self::Term>;
-}
-
 /*@ } @*/
-
-impl<S: ValueSide> Evaluates for S {
-    fn evaluated(&mut self, expr: &Expr, frame: &Frame<'_, Self::Term>) -> Step<Self::Term> {
-        evaluate(self, expr, frame)
-    }
-}
-
-/// The value of one expression.
-pub fn evaluate<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>) -> Step<S::Term> {
-    eval(side, expr, frame, DepthLeft::of(RECURSION))
-}
 
 /*@ verus! { @*/
 
@@ -340,7 +368,7 @@ spec fn entries_upto<S: ValueSide>(
 }
 
 /// What each field of a record means, if each means something.
-spec fn fields_mean<S: ValueSide>(
+pub closed spec fn fields_mean<S: ValueSide>(
     answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
     fields: Map<Name, Expr>,
     frame: Frame<'_, S::Term>,
@@ -610,6 +638,36 @@ pub closed spec fn means<S: ValueSide>(
 }
 @*/
 
+/*@
+/// A walk of all of a record's fields that held what each means has made what they mean, as one map.
+proof fn lemma_what_each_field_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    fields: Map<Name, Expr>,
+    frame: Frame<'_, S::Term>,
+    below: nat,
+    all: Seq<(&Name, &Expr)>,
+    made: Map<Name, S::Term>,
+)
+    requires
+        forall|name: Name| #[trigger] fields.contains_key(name) ==> all.contains((&name, &fields[name])),
+        forall|at: int| 0 <= at < all.len() ==> fields.contains_key(*all[at].0) && fields[*all[at].0] == *all[at].1,
+        forall|name: Name| #[trigger] made.contains_key(name) <==> exists|at: int| 0 <= at < all.len() && *all[at].0 == name,
+        forall|at: int| 0 <= at < all.len() ==> means::<S>(answers, *all[at].1, frame, below) == Some(made[*all[at].0]),
+    ensures
+        fields_mean::<S>(answers, fields, frame, below) == Some(made),
+{
+    let meant = Map::new(fields.dom(), |name: Name| means::<S>(answers, fields[name], frame, below).unwrap());
+    assert forall|name: Name| #[trigger] fields.contains_key(name)
+        implies means::<S>(answers, fields[name], frame, below) is Some
+            && means::<S>(answers, fields[name], frame, below) == Some(made[name])
+            && made.contains_key(name) by {
+        let at = choose|at: int| 0 <= at < all.len() && all[at] == (&name, &fields[name]);
+        assert(*all[at].0 == name);
+    }
+    assert(made =~= meant);
+}
+@*/
+
 /// A copy of a term, which is that term.
 fn copy_of<S: ValueSide>(one: &S::Term) -> S::Term /*@ named copy @*/
 /*@
@@ -741,7 +799,13 @@ fn record_of_keys(keys: &Expr) -> Option<&Name> /*@ named found @*/
     }
 }
 
-fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, depth: DepthLeft) -> Step<S::Term> /*@ named made @*/
+/// The value of one expression, with this many levels for it: past them it stops.
+pub fn evaluate<S: ValueSide>(
+    side: &mut S,
+    expr: &Expr,
+    frame: &Frame<'_, S::Term>,
+    depth: DepthLeft,
+) -> Step<S::Term> /*@ named made @*/
 /*@
     requires
         names_are_ordered(),
@@ -787,15 +851,15 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
         Expr::CallerIs(kind) => side.caller_is(*kind),
         Expr::AgentKindIs(kind) => side.agent_kind_is(kind),
         Expr::Field { of, record, field } => {
-            let of = eval(side, of, frame, below.child())?;
+            let of = evaluate(side, of, frame, below.child())?;
             side.field(&of, record, field)
         }
         Expr::Stamp { of, which } => {
-            let of = eval(side, of, frame, below.child())?;
+            let of = evaluate(side, of, frame, below.child())?;
             side.stamp(&of, *which)
         }
         Expr::Unary(op, one) => {
-            let one = eval(side, one, frame, below.child())?;
+            let one = evaluate(side, one, frame, below.child())?;
             unary(side, *op, &one)
         }
         Expr::Binary(BinaryOp::ChildId, one, two) => {
@@ -831,13 +895,13 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
                 | Expr::Format { .. }
                 | Expr::CronNext { .. }
                 | Expr::Digest(_)
-                | Expr::Calendar { .. } => eval(side, one, frame, below.child())?,
+                | Expr::Calendar { .. } => evaluate(side, one, frame, below.child())?,
             };
-            let second = eval(side, two, frame, below.child())?;
+            let second = evaluate(side, two, frame, below.child())?;
             binary(side, BinaryOp::ChildId, &first, &second)
         }
         Expr::Binary(BinaryOp::Implies, one, two) => {
-            let first = eval(side, one, frame, below.child())?;
+            let first = evaluate(side, one, frame, below.child())?;
             // What `implies` has settled by its first side, its second never runs for.
             let second = side.choose(
                 &first,
@@ -851,7 +915,7 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
                         final(side).answers() == answers,
                         chosen matches Ok(value) ==> means::<S>(answers, **two, *frame, below.levels()) == Some(value),
                 @*/
-                { eval(side, two, frame, below.child()) },
+                { evaluate(side, two, frame, below.child()) },
                 |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
                 /*@
                     requires
@@ -865,8 +929,8 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             binary(side, BinaryOp::Implies, &first, &second)
         }
         Expr::Binary(BinaryOp::Get, one, two) => {
-            let first = eval(side, one, frame, below.child())?;
-            let second = eval(side, two, frame, below.child())?;
+            let first = evaluate(side, one, frame, below.child())?;
+            let second = evaluate(side, two, frame, below.child())?;
             let second = match record_of_table(one) {
                 Some(record) => side.id_of(record, &second)?,
                 None => second,
@@ -874,8 +938,8 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             binary(side, BinaryOp::Get, &first, &second)
         }
         Expr::Binary(BinaryOp::Contains, one, two) => {
-            let first = eval(side, one, frame, below.child())?;
-            let second = eval(side, two, frame, below.child())?;
+            let first = evaluate(side, one, frame, below.child())?;
+            let second = evaluate(side, two, frame, below.child())?;
             let second = match record_of_keys(one) {
                 Some(record) => side.id_of(record, &second)?,
                 None => second,
@@ -907,8 +971,8 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             one,
             two,
         ) => {
-            let first = eval(side, one, frame, below.child())?;
-            let second = eval(side, two, frame, below.child())?;
+            let first = evaluate(side, one, frame, below.child())?;
+            let second = evaluate(side, two, frame, below.child())?;
             binary(side, *op, &first, &second)
         }
         // `and` and `or` stop at the first item that settles them, so a later item that would stop the
@@ -940,7 +1004,7 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
                             final(side).answers() == answers,
                             chosen matches Ok(value) ==> means::<S>(answers, *item, *frame, below.levels()) == Some(value),
                     @*/
-                    { eval(side, item, frame, below.child()) },
+                    { evaluate(side, item, frame, below.child()) },
                     |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
                     /*@
                         requires
@@ -990,18 +1054,48 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
                             final(side).answers() == answers,
                             chosen matches Ok(value) ==> means::<S>(answers, *item, *frame, below.levels()) == Some(value),
                     @*/
-                    { eval(side, item, frame, below.child()) },
+                    { evaluate(side, item, frame, below.child()) },
                 )?;
                 /*@ proof { assert(items@[it.index@ as int] == *item); } @*/
             }
             Ok(any)
         }
         Expr::Many(ManyOp::MakeSet, items) => {
-            let made = values_of(side, items.as_slice(), frame, &below)?;
+            let mut made = Vec::new();
+            for item in /*@ it: @*/ items.iter()
+            /*@
+                invariant
+                    names_are_ordered(),
+                    copies_are_the_term::<S::Term>(),
+                    below.levels() + 1 == levels,
+                    levels == depth.levels(),
+                    (*side).answers() == answers,
+                    answers == old(side).answers(),
+                    values_upto::<S>(answers, items@, *frame, below.levels(), it.index@ as nat) == Some(made@),
+            @*/
+            {
+                made.push(evaluate(side, item, frame, below.child())?);
+                /*@ proof { assert(items@[it.index@ as int] == *item); } @*/
+            }
             side.make_set(made)
         }
         Expr::Many(ManyOp::MakeList, items) => {
-            let made = values_of(side, items.as_slice(), frame, &below)?;
+            let mut made = Vec::new();
+            for item in /*@ it: @*/ items.iter()
+            /*@
+                invariant
+                    names_are_ordered(),
+                    copies_are_the_term::<S::Term>(),
+                    below.levels() + 1 == levels,
+                    levels == depth.levels(),
+                    (*side).answers() == answers,
+                    answers == old(side).answers(),
+                    values_upto::<S>(answers, items@, *frame, below.levels(), it.index@ as nat) == Some(made@),
+            @*/
+            {
+                made.push(evaluate(side, item, frame, below.child())?);
+                /*@ proof { assert(items@[it.index@ as int] == *item); } @*/
+            }
             side.make_list(made)
         }
         Expr::If {
@@ -1009,7 +1103,7 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             then,
             otherwise,
         } => {
-            let condition = eval(side, condition, frame, below.child())?;
+            let condition = evaluate(side, condition, frame, below.child())?;
             side.choose(
                 &condition,
                 |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
@@ -1022,7 +1116,7 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
                         final(side).answers() == answers,
                         chosen matches Ok(value) ==> means::<S>(answers, **then, *frame, below.levels()) == Some(value),
                 @*/
-                { eval(side, then, frame, below.child()) },
+                { evaluate(side, then, frame, below.child()) },
                 |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
                 /*@
                     requires
@@ -1033,16 +1127,49 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
                         final(side).answers() == answers,
                         chosen matches Ok(value) ==> means::<S>(answers, **otherwise, *frame, below.levels()) == Some(value),
                 @*/
-                { eval(side, otherwise, frame, below.child()) },
+                { evaluate(side, otherwise, frame, below.child()) },
             )
         }
         Expr::MakeRecord(fields) => {
-            let made = fields_of(side, fields, frame, &below)?;
+            let mut made = BTreeMap::new();
+            let walk = fields.iter();
+            /*@ let ghost all = walk.remaining(); @*/
+            for (name, value) in /*@ it: @*/ walk
+            /*@
+                invariant
+                    names_are_ordered(),
+                    copies_are_the_term::<S::Term>(),
+                    below.levels() + 1 == levels,
+                    levels == depth.levels(),
+                    (*side).answers() == answers,
+                    answers == old(side).answers(),
+                    it.seq() == all,
+                    all.len() == fields@.dom().len(),
+                    forall|at: int| 0 <= at < all.len()
+                        ==> fields@.contains_key(*all[at].0) && fields@[*all[at].0] == *all[at].1,
+                    forall|name: Name| #[trigger] fields@.contains_key(name) ==> all.contains((&name, &fields@[name])),
+                    forall|name: Name| #[trigger] made@.contains_key(name)
+                        <==> exists|at: int| 0 <= at < it.index@ && *all[at].0 == name,
+                    forall|at: int| 0 <= at < it.index@
+                        ==> means::<S>(answers, *all[at].1, *frame, below.levels()) == Some(made@[*all[at].0]),
+            @*/
+            {
+                let meant = evaluate(side, value, frame, below.child())?;
+                made.insert(name.clone(), meant);
+                /*@
+                proof {
+                    let at = it.index@ as int;
+                    assert(*all[at].0 == *name);
+                    assert(*all[at].1 == *value);
+                }
+                @*/
+            }
+            /*@ proof { lemma_what_each_field_means::<S>(answers, fields@, *frame, below.levels(), all, made@); } @*/
             side.make_record(made)
         }
         Expr::With { of, field, value } => {
-            let of = eval(side, of, frame, below.child())?;
-            let value = eval(side, value, frame, below.child())?;
+            let of = evaluate(side, of, frame, below.child())?;
+            let value = evaluate(side, value, frame, below.child())?;
             side.with(&of, field, &value)
         }
         Expr::MakeMap(entries) => {
@@ -1059,27 +1186,27 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
                     entries_upto::<S>(answers, entries@, *frame, below.levels(), it.index@ as nat) == Some(made@),
             @*/
             {
-                let key = eval(side, &entry.0, frame, below.child())?;
-                made.push((key, eval(side, &entry.1, frame, below.child())?));
+                let key = evaluate(side, &entry.0, frame, below.child())?;
+                made.push((key, evaluate(side, &entry.1, frame, below.child())?));
                 /*@ proof { assert(entries@[it.index@ as int] == *entry); } @*/
             }
             side.make_map(made)
         }
         Expr::Put { map, key, value } => {
-            let map = eval(side, map, frame, below.child())?;
-            let key = eval(side, key, frame, below.child())?;
-            let value = eval(side, value, frame, below.child())?;
+            let map = evaluate(side, map, frame, below.child())?;
+            let key = evaluate(side, key, frame, below.child())?;
+            let value = evaluate(side, value, frame, below.child())?;
             side.put(map, &key, value)
         }
         Expr::Variant { name, payload } => match payload {
             Some(payload) => {
-                let payload = eval(side, payload, frame, below.child())?;
+                let payload = evaluate(side, payload, frame, below.child())?;
                 side.variant(name, Some(&payload))
             }
             None => side.variant(name, None),
         },
         Expr::Match { on, arms } => {
-            let on = eval(side, on, frame, below.child())?;
+            let on = evaluate(side, on, frame, below.child())?;
             // From the last arm back: an arm's own variant runs its body, and any other leaves what the
             // arms after it gave. So only the arm a value takes runs over values.
             let mut later: Step<S::Term> = side.no_matching_arm();
@@ -1117,9 +1244,9 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
                                     value: side.payload(&on, &arm.variant)?,
                                     outer: frame.bound,
                                 };
-                                eval(side, &arm.body, &frame.holding(&binding), below.child())
+                                evaluate(side, &arm.body, &frame.holding(&binding), below.child())
                             }
-                            None => eval(side, &arm.body, frame, below.child()),
+                            None => evaluate(side, &arm.body, frame, below.child()),
                         }
                     },
                     |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
@@ -1134,7 +1261,7 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             later
         }
         Expr::Bind { op, over, bound, body } => {
-            let over = eval(side, over, frame, below.child())?;
+            let over = evaluate(side, over, frame, below.child())?;
             let run = |side: &mut S, item: &S::Term| -> Step<S::Term> /*@ named ran @*/
             /*@
                 requires
@@ -1150,7 +1277,7 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
                     value: copy_of::<S>(item),
                     outer: frame.bound,
                 };
-                eval(side, body, &frame.holding(&binding), below.child())
+                evaluate(side, body, &frame.holding(&binding), below.child())
             };
             match op {
                 BindOp::ForAll => side.for_all(&over, run),
@@ -1166,8 +1293,8 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
             bound,
             body,
         } => {
-            let over = eval(side, over, frame, below.child())?;
-            let start = eval(side, start, frame, below.child())?;
+            let over = evaluate(side, over, frame, below.child())?;
+            let start = evaluate(side, start, frame, below.child())?;
             side.fold(
                 &over,
                 start,
@@ -1196,70 +1323,49 @@ fn eval<S: ValueSide>(side: &mut S, expr: &Expr, frame: &Frame<'_, S::Term>, dep
                         value: copy_of::<S>(item),
                         outer: Some(&holding_total),
                     };
-                    eval(side, body, &frame.holding(&holding_item), below.child())
+                    evaluate(side, body, &frame.holding(&holding_item), below.child())
                 },
             )
         }
         Expr::Format { template, values } => {
-            let made = values_of(side, values.as_slice(), frame, &below)?;
+            let mut made = Vec::new();
+            for item in /*@ it: @*/ values.iter()
+            /*@
+                invariant
+                    names_are_ordered(),
+                    copies_are_the_term::<S::Term>(),
+                    below.levels() + 1 == levels,
+                    levels == depth.levels(),
+                    (*side).answers() == answers,
+                    answers == old(side).answers(),
+                    values_upto::<S>(answers, values@, *frame, below.levels(), it.index@ as nat) == Some(made@),
+            @*/
+            {
+                made.push(evaluate(side, item, frame, below.child())?);
+                /*@ proof { assert(values@[it.index@ as int] == *item); } @*/
+            }
             side.format(template.as_str(), made)
         }
         Expr::CronNext { timer, after } => {
-            let after = eval(side, after, frame, below.child())?;
+            let after = evaluate(side, after, frame, below.child())?;
             let Some(declared) = frame.app.timer(timer) else {
                 return Err(StepError::NotDeclared(timer.clone()));
             };
             cron_next(side, declared, &after)
         }
         Expr::Digest(text) => {
-            let text = eval(side, text, frame, below.child())?;
+            let text = evaluate(side, text, frame, below.child())?;
             side.digest(&text)
         }
         Expr::Calendar { part, of } => {
-            let time = eval(side, of, frame, below.child())?;
+            let time = evaluate(side, of, frame, below.child())?;
             side.calendar(*part, &time)
         }
     }
 }
 
-/// What each of these expressions means, in order.
-fn values_of<S: ValueSide>(
-    side: &mut S,
-    items: &[Expr],
-    frame: &Frame<'_, S::Term>,
-    below: &Below,
-) -> Step<Vec<S::Term>> /*@ named made @*/
-/*@
-    requires
-        names_are_ordered(),
-        copies_are_the_term::<S::Term>(),
-    ensures
-        final(side).answers() == old(side).answers(),
-        made matches Ok(values) ==> values_upto::<S>(old(side).answers(), items@, *frame, below.levels(), items@.len()) == Some(values@),
-    decreases
-        below.levels() + 1, 0nat,
-@*/
-{
-    /*@ let ghost answers = side.answers(); @*/
-    let mut made = Vec::new();
-    for item in /*@ it: @*/ items.iter()
-    /*@
-        invariant
-            names_are_ordered(),
-            copies_are_the_term::<S::Term>(),
-            (*side).answers() == answers,
-            answers == old(side).answers(),
-            values_upto::<S>(answers, items@, *frame, below.levels(), it.index@ as nat) == Some(made@),
-    @*/
-    {
-        made.push(eval(side, item, frame, below.child())?);
-        /*@ proof { assert(items@[it.index@ as int] == *item); } @*/
-    }
-    Ok(made)
-}
-
 /// What each field of a record means, under its name.
-fn fields_of<S: ValueSide>(
+pub(crate) fn fields_of<S: ValueSide>(
     side: &mut S,
     fields: &BTreeMap<Name, Expr>,
     frame: &Frame<'_, S::Term>,
@@ -1272,8 +1378,6 @@ fn fields_of<S: ValueSide>(
     ensures
         final(side).answers() == old(side).answers(),
         made matches Ok(values) ==> fields_mean::<S>(old(side).answers(), fields@, *frame, below.levels()) == Some(values@),
-    decreases
-        below.levels() + 1, 0nat,
 @*/
 {
     /*@ let ghost answers = side.answers(); @*/
@@ -1299,7 +1403,7 @@ fn fields_of<S: ValueSide>(
     @*/
     {
         /*@ let ghost before = made@; @*/
-        let meant = eval(side, value, frame, below.child())?;
+        let meant = evaluate(side, value, frame, below.child())?;
         made.insert(name.clone(), meant);
         /*@
         proof {
@@ -1309,19 +1413,7 @@ fn fields_of<S: ValueSide>(
         }
         @*/
     }
-    /*@
-    proof {
-        let meant = Map::new(fields@.dom(), |name: Name| means::<S>(answers, fields@[name], *frame, below.levels()).unwrap());
-        assert forall|name: Name| #[trigger] fields@.contains_key(name)
-            implies means::<S>(answers, fields@[name], *frame, below.levels()) is Some
-                && means::<S>(answers, fields@[name], *frame, below.levels()) == Some(made@[name])
-                && made@.contains_key(name) by {
-            let at = choose|at: int| 0 <= at < all.len() && all[at] == (&name, &fields@[name]);
-            assert(*all[at].0 == name);
-        }
-        assert(made@ =~= meant);
-    }
-    @*/
+    /*@ proof { lemma_what_each_field_means::<S>(answers, fields@, *frame, below.levels(), all, made@); } @*/
     Ok(made)
 }
 
@@ -1583,10 +1675,604 @@ pub open spec fn keeps_what_it_wrote<T>(before: Seq<(Name, T)>, after: Seq<(Name
 pub open spec fn names_are_ordered() -> bool {
     vstd::std_specs::btree::key_obeys_cmp_spec::<Name>()
 }
+
+/// This record of this type is among these.
+pub open spec fn is_among_written<T>(written: Seq<(Name, T)>, record: Name, id: T) -> bool {
+    exists|at: int| 0 <= at < written.len() && (#[trigger] written[at]).0@ == record@ && written[at].1 == id
+}
+
+/// What a move's writes have left so far: the next tables, and which records they touched.
+pub struct Left<T> {
+    pub next: Map<Name, T>,
+    pub written: Seq<(Name, T)>,
+}
+
+/// One more row in a table: what `Writes::put_row` does.
+pub closed spec fn put_row_left<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    left: Left<S::Term>,
+    record: Name,
+    id: S::Term,
+    row: S::Term,
+) -> Option<Left<S::Term>> {
+    if !left.next.contains_key(record) {
+        None
+    } else {
+        match answers(Asked::Put(left.next[record], id, row)) {
+            Some(table) => Some(Left {
+                next: left.next.insert(record, table),
+                written: if is_among_written(left.written, record, id) {
+                    left.written
+                } else {
+                    left.written.push((record, id))
+                },
+            }),
+            None => None,
+        }
+    }
+}
+
+/// One field of one row: what `Writes::set_field` does, and it stamps what it changes.
+pub closed spec fn set_field_left<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    left: Left<S::Term>,
+    record: Name,
+    id: S::Term,
+    field: Name,
+    value: S::Term,
+    now: S::Term,
+) -> Option<Left<S::Term>> {
+    if !left.next.contains_key(record) {
+        None
+    } else {
+        match answers(Asked::Get(left.next[record], id)) {
+            Some(row) => match answers(Asked::With(row, field, value)) {
+                Some(row) => match answers(Asked::Stamped(row, Stamp::Updated, now)) {
+                    Some(row) => put_row_left::<S>(answers, left, record, id, row),
+                    None => None,
+                },
+                None => None,
+            },
+            None => None,
+        }
+    }
+}
+
+/// A first record's fields: what it is given, and each declared initial value of what it is not.
+spec fn blank_fields<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    fields: Seq<Field>,
+    given: Map<Name, S::Term>,
+    count: nat,
+) -> Option<Map<Name, S::Term>>
+    decreases count,
+{
+    if count == 0 || count > fields.len() {
+        Some(given)
+    } else {
+        let field = fields[count - 1];
+        match blank_fields::<S>(answers, fields, given, (count - 1) as nat) {
+            Some(made) => match field.initial {
+                Some(initial) => match answers(Asked::Literal(initial)) {
+                    Some(value) => Some(if made.contains_key(field.name) { made } else { made.insert(field.name, value) }),
+                    None => None,
+                },
+                None => Some(made),
+            },
+            None => None,
+        }
+    }
+}
+
+/// A first record of a type: its fields, with the commit's time as both stamps.
+pub closed spec fn blank_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    record: Record,
+    given: Map<Name, S::Term>,
+    now: S::Term,
+) -> Option<S::Term> {
+    match blank_fields::<S>(answers, record.fields@, given, record.fields@.len()) {
+        Some(fields) => match answers(Asked::MakeRecord(fields)) {
+            Some(made) => match answers(Asked::Stamped(made, Stamp::Created, now)) {
+                Some(made) => answers(Asked::Stamped(made, Stamp::Updated, now)),
+                None => None,
+            },
+            None => None,
+        },
+        None => None,
+    }
+}
+
+/// Is a status one of the first `count` of these?
+spec fn status_among<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    status: S::Term,
+    from: Seq<Name>,
+    count: nat,
+) -> Option<S::Term>
+    decreases count,
+{
+    if count == 0 || count > from.len() {
+        answers(Asked::Literal(Value::Bool(false)))
+    } else {
+        match (
+            status_among::<S>(answers, status, from, (count - 1) as nat),
+            answers(Asked::IsVariant(status, from[count - 1])),
+        ) {
+            (Some(may_start), Some(is_this_one)) => answers(Asked::Choice(
+                may_start,
+                answers(Asked::Literal(Value::Bool(true))),
+                Some(is_this_one),
+            )),
+            _ => None,
+        }
+    }
+}
+
+/// Is this record's status one of these?
+pub closed spec fn starts_from_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    record: Record,
+    this: S::Term,
+    from: Seq<Name>,
+) -> Option<S::Term> {
+    match answers(Asked::Field(this, record.name, record.status)) {
+        Some(status) => status_among::<S>(answers, status, from, from.len()),
+        None => None,
+    }
+}
+
+/// How a move begins: refused, or going on, on the record it moves if it reads one.
+pub enum Began<T> {
+    Refused(Refusal),
+    Goes(Option<T>),
+}
+
+/// Where the action may start: S-IR-04's three ways, on whether the record is there.
+pub closed spec fn began<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    action: Action,
+    record: Record,
+    table: S::Term,
+    id: S::Term,
+    exists: S::Term,
+) -> Option<Began<S::Term>> {
+    match action.sources {
+        Sources::Absent => match answers(Asked::Not(exists)) {
+            Some(absent) => Some(if S::goes_on(absent) { Began::Goes(None) } else { Began::Refused(Refusal::RecordExists) }),
+            None => None,
+        },
+        Sources::Statuses(from) => if !S::goes_on(exists) {
+            Some(Began::Refused(Refusal::NoSuchRecord))
+        } else {
+            match answers(Asked::Get(table, id)) {
+                Some(this) => match starts_from_means::<S>(answers, record, this, from@) {
+                    Some(may_start) => Some(if S::goes_on(may_start) {
+                        Began::Goes(Some(this))
+                    } else {
+                        Began::Refused(Refusal::WrongStatus)
+                    }),
+                    None => None,
+                },
+                None => None,
+            }
+        },
+        Sources::Opening(from) => match answers(Asked::Now) {
+            Some(now) => match answers(Asked::Choice(
+                exists,
+                answers(Asked::Get(table, id)),
+                blank_means::<S>(answers, record, Map::empty(), now),
+            )) {
+                Some(this) => match answers(Asked::Choice(
+                    exists,
+                    starts_from_means::<S>(answers, record, this, from@),
+                    answers(Asked::Literal(Value::Bool(true))),
+                )) {
+                    Some(may_start) => Some(if S::goes_on(may_start) {
+                        Began::Goes(Some(this))
+                    } else {
+                        Began::Refused(Refusal::WrongStatus)
+                    }),
+                    None => None,
+                },
+                None => None,
+            },
+            None => None,
+        },
+    }
+}
+
+/// The first of these conditions that a run may not go on past, of the first `count` of them, with its sentence.
+spec fn guard_stops<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    guard: Seq<Require>,
+    frame: Frame<'_, S::Term>,
+    levels: nat,
+    count: nat,
+) -> Option<Option<Sentence>>
+    decreases count,
+{
+    if count == 0 || count > guard.len() {
+        Some(None)
+    } else {
+        match guard_stops::<S>(answers, guard, frame, levels, (count - 1) as nat) {
+            Some(None) => match means::<S>(answers, guard[count - 1].condition, frame, levels) {
+                Some(holds) => Some(if S::goes_on(holds) { None } else { Some(guard[count - 1].sentence) }),
+                None => None,
+            },
+            other => other,
+        }
+    }
+}
+
+/// What one effect does to what the move has written so far, reading the records as they were before the move.
+pub closed spec fn effect_left<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    app: App,
+    action: Action,
+    effect: Effect,
+    id: S::Term,
+    frame: Frame<'_, S::Term>,
+    now: S::Term,
+    levels: nat,
+    left: Left<S::Term>,
+) -> Option<Result<Left<S::Term>, Refusal>> {
+    match effect {
+        Effect::Set { on: Target::This, field, value } => match means::<S>(answers, value, frame, levels) {
+            Some(value) => match set_field_left::<S>(answers, left, action.record, id, field, value, now) {
+                Some(left) => Some(Ok(left)),
+                None => None,
+            },
+            None => None,
+        },
+        Effect::Set { on: Target::Child { record, id: child }, field, value } => {
+            match means::<S>(answers, child, frame, levels) {
+                Some(child) => match answers(Asked::IdOf(record, child)) {
+                    Some(child) => if !left.next.contains_key(record) {
+                        None
+                    } else {
+                        match answers(Asked::HasKey(left.next[record], child)) {
+                            Some(exists) => if !S::goes_on(exists) {
+                                Some(Err(Refusal::NoSuchChild { record }))
+                            } else {
+                                match means::<S>(answers, value, frame, levels) {
+                                    Some(value) => match set_field_left::<S>(answers, left, record, child, field, value, now) {
+                                        Some(left) => Some(Ok(left)),
+                                        None => None,
+                                    },
+                                    None => None,
+                                }
+                            },
+                            None => None,
+                        }
+                    },
+                    None => None,
+                },
+                None => None,
+            }
+        },
+        Effect::Spawn { record, id: child, fields } => match (first_record(app.records@, record), means::<S>(answers, child, frame, levels)) {
+            (Some(declared), Some(child)) => match answers(Asked::IdOf(record, child)) {
+                Some(child) => if !left.next.contains_key(record) {
+                    None
+                } else {
+                    match answers(Asked::HasKey(left.next[record], child)) {
+                        Some(exists) => match answers(Asked::Not(exists)) {
+                            Some(absent) => if !S::goes_on(absent) {
+                                Some(Err(Refusal::ChildExists { record }))
+                            } else {
+                                match fields_mean::<S>(answers, fields@, frame, levels) {
+                                    Some(given) => match blank_means::<S>(answers, declared, given, now) {
+                                        Some(row) => match put_row_left::<S>(answers, left, record, child, row) {
+                                            Some(left) => Some(Ok(left)),
+                                            None => None,
+                                        },
+                                        None => None,
+                                    },
+                                    None => None,
+                                }
+                            },
+                            None => None,
+                        },
+                        None => None,
+                    }
+                },
+                None => None,
+            },
+            _ => None,
+        },
+    }
+}
+
+/// What the first `count` effects do, in order, or the refusal that stops them.
+spec fn effects_left<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    app: App,
+    action: Action,
+    id: S::Term,
+    frame: Frame<'_, S::Term>,
+    now: S::Term,
+    levels: nat,
+    start: Left<S::Term>,
+    count: nat,
+) -> Option<Result<Left<S::Term>, Refusal>>
+    decreases count,
+{
+    if count == 0 || count > action.effects@.len() {
+        Some(Ok(start))
+    } else {
+        match effects_left::<S>(answers, app, action, id, frame, now, levels, start, (count - 1) as nat) {
+            Some(Ok(left)) => effect_left::<S>(answers, app, action, action.effects@[count - 1], id, frame, now, levels, left),
+            other => other,
+        }
+    }
+}
+
+/// When a timer armed by this move comes due, from the commit's time: its wait is read on what the move leaves.
+pub closed spec fn timer_due_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    app: App,
+    action: Action,
+    timer: Timer,
+    id: S::Term,
+    next: Tables<S::Term>,
+    levels: nat,
+) -> Option<S::Term> {
+    match answers(Asked::Now) {
+        Some(now) => match timer.when {
+            TimerWhen::Wait { after } => {
+                let own = if timer.record@ == action.record@ {
+                    match table_in(next, action.record) {
+                        Some(table) => match answers(Asked::Get(table, id)) {
+                            Some(own) => Some(Some(own)),
+                            None => None,
+                        },
+                        None => None,
+                    }
+                } else {
+                    Some(None)
+                };
+                match own {
+                    Some(own) => {
+                        let frame = match own {
+                            Some(row) => reading_own(frame_over(&app, &next), &row, &id),
+                            None => frame_over(&app, &next),
+                        };
+                        match means::<S>(answers, after, frame, levels) {
+                            Some(after) => answers(Asked::TimePlus(now, after)),
+                            None => None,
+                        }
+                    },
+                    None => None,
+                }
+            },
+            TimerWhen::Cron { schedule, zone } => answers(Asked::CronNext(schedule@, zone@, now)),
+        },
+        None => None,
+    }
+}
+
+/// An expression that may not be there, as what it means.
+spec fn optional_is<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    expr: Option<Expr>,
+    frame: Frame<'_, S::Term>,
+    levels: nat,
+    made: Option<S::Term>,
+) -> bool {
+    match (expr, made) {
+        (Some(expr), Some(made)) => means::<S>(answers, expr, frame, levels) == Some(made),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// A follow-on as what it means: each of its expressions read on the records before the move, and a timer's
+/// wait on what the move leaves.
+pub closed spec fn plan_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    app: App,
+    action: Action,
+    declared: FollowOn,
+    id: S::Term,
+    frame: Frame<'_, S::Term>,
+    next: Tables<S::Term>,
+    levels: nat,
+    planned: Planned<S::Term>,
+) -> bool {
+    match (declared, planned) {
+        (FollowOn::Intent { action: target, on, input }, Planned::Intent { action: named, on: child, input: given }) => {
+            &&& named == target
+            &&& fields_mean::<S>(answers, input@, frame, levels) == Some(given@)
+            &&& match (on, child) {
+                (Target::This, None) => true,
+                (Target::Child { record, id: which }, Some(child)) => {
+                    &&& child.0 == record
+                    &&& means::<S>(answers, which, frame, levels) matches Some(which)
+                    &&& answers(Asked::IdOf(record, which)) == Some(child.1)
+                },
+                _ => false,
+            }
+        },
+        (FollowOn::Message { action: target, to, input, paths }, Planned::Message { action: named, to: goes_to, input: given, paths: on_paths }) => {
+            &&& named == target
+            &&& means::<S>(answers, to, frame, levels) == Some(goes_to)
+            &&& fields_mean::<S>(answers, input@, frame, levels) == Some(given@)
+            &&& on_paths == paths
+        },
+        (FollowOn::ToOtherApp(message), Planned::ToOtherApp { alias, action: named, foreign_id, input: given, paths: on_paths }) => {
+            &&& alias == message.alias
+            &&& named == message.action
+            &&& optional_is::<S>(answers, message.foreign_id, frame, levels, foreign_id)
+            &&& fields_mean::<S>(answers, message.input@, frame, levels) == Some(given@)
+            &&& on_paths == message.paths
+        },
+        (FollowOn::ArmTimer { timer, input }, Planned::ArmTimer { timer: named, at, input: given }) => {
+            &&& named == timer
+            &&& first_timer(app.timers@, timer) matches Some(declared_timer)
+            &&& timer_due_means::<S>(answers, app, action, declared_timer, id, next, levels) == Some(at)
+            &&& fields_mean::<S>(answers, input@, frame, levels) == Some(given@)
+        },
+        (FollowOn::CancelTimer { timer }, Planned::CancelTimer { timer: named }) => named == timer,
+        (FollowOn::OutsideCall { destination, request, paths }, Planned::OutsideCall { destination: named, request: sent, paths: on_paths }) => {
+            &&& named == destination
+            &&& means::<S>(answers, request, frame, levels) == Some(sent)
+            &&& on_paths == paths
+        },
+        (FollowOn::ModuleCall { module, input, paths }, Planned::ModuleCall { module: named, input: given, paths: on_paths }) => {
+            &&& named == module
+            &&& means::<S>(answers, input, frame, levels) == Some(given)
+            &&& on_paths == paths
+        },
+        (FollowOn::Grant(change), Planned::Grant { gives, holder, what, scope, expiry, budget, paths: on_paths }) => {
+            &&& gives == change.gives
+            &&& means::<S>(answers, change.holder, frame, levels) == Some(holder)
+            &&& what == change.what
+            &&& optional_is::<S>(answers, change.scope, frame, levels, scope)
+            &&& optional_is::<S>(answers, change.expiry, frame, levels, expiry)
+            &&& optional_is::<S>(answers, change.budget, frame, levels, budget)
+            &&& on_paths == change.paths
+        },
+        _ => false,
+    }
+}
+
+/// What a move's expressions read: the records before it, and its own, if it reads one.
+spec fn frame_of_move<'a, T>(app: App, before: Tables<T>, this: Option<T>, id: T) -> Frame<'a, T> {
+    match this {
+        Some(this) => reading_own(frame_over(&app, &before), &this, &id),
+        None => frame_over(&app, &before),
+    }
+}
+
+/// How far a move got before its guard: what it reads, and that it may start.
+spec fn started_as<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    app: App,
+    action: Action,
+    before: Tables<S::Term>,
+    given_id: S::Term,
+    record: Record,
+    table: S::Term,
+    id: S::Term,
+    exists: S::Term,
+    this: Option<S::Term>,
+) -> bool {
+    &&& first_record(app.records@, action.record) == Some(record)
+    &&& table_in(before, action.record) == Some(table)
+    &&& answers(Asked::IdOf(action.record, given_id)) == Some(id)
+    &&& answers(Asked::HasKey(table, id)) == Some(exists)
+    &&& began::<S>(answers, action, record, table, id, exists) == Some(Began::Goes(this))
+}
+
+/// What the move leaves of its own record before its effects: the time it changes, or a new record.
+spec fn own_row<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    record: Record,
+    this: Option<S::Term>,
+    now: S::Term,
+) -> Option<S::Term> {
+    match this {
+        Some(this) => answers(Asked::Stamped(this, Stamp::Updated, now)),
+        None => blank_means::<S>(answers, record, Map::empty(), now),
+    }
+}
+
+/// What one action does on these records, with this many levels for each expression: where it may start, then its
+/// guard, each on the records before the move, then its own row and its effects and follow-ons (S-VERIFY-05).
+/// `decided` is what that gives. So the one step is exactly this, over whatever it runs over.
+pub closed spec fn decides_as<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    app: App,
+    action: Action,
+    before: Tables<S::Term>,
+    given_id: S::Term,
+    levels: nat,
+    decided: Decided<S::Term>,
+) -> bool {
+    &&& first_record(app.records@, action.record) matches Some(record)
+    &&& table_in(before, action.record) matches Some(table)
+    &&& answers(Asked::IdOf(action.record, given_id)) matches Some(id)
+    &&& answers(Asked::HasKey(table, id)) matches Some(exists)
+    &&& began::<S>(answers, action, record, table, id, exists) matches Some(start)
+    &&& match start {
+        Began::Refused(refusal) => decided == Decided::Refused(refusal),
+        Began::Goes(this) => {
+            let frame = frame_of_move(app, before, this, id);
+            &&& guard_stops::<S>(answers, action.guard@, frame, levels, action.guard@.len()) matches Some(stopped)
+            &&& match stopped {
+                Some(sentence) => decided == Decided::Refused(Refusal::Guard { sentence }),
+                None => {
+                    &&& answers(Asked::Now) matches Some(now)
+                    &&& own_row::<S>(answers, record, this, now) matches Some(own)
+                    &&& put_row_left::<S>(answers, Left { next: before@, written: Seq::empty() }, action.record, id, own) matches Some(first)
+                    &&& effects_left::<S>(answers, app, action, id, frame, now, levels, first, action.effects@.len()) matches Some(done)
+                    &&& match done {
+                        Err(refusal) => decided == Decided::Refused(refusal),
+                        Ok(left) => decided matches Decided::Applied(moved) && {
+                            &&& moved.next@ == left.next
+                            &&& moved.written@ == left.written
+                            &&& moved.follow_ons@.len() == action.follow_ons@.len()
+                            &&& forall|at: int| 0 <= at < action.follow_ons@.len() ==> plan_means::<S>(
+                                answers, app, action, action.follow_ons@[at], id, frame, moved.next, levels, #[trigger] moved.follow_ons@[at],
+                            )
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+proof fn lemma_a_guard_stays_stopped<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    guard: Seq<Require>,
+    frame: Frame<'_, S::Term>,
+    levels: nat,
+    count: nat,
+    upto: nat,
+    stopped: Sentence,
+)
+    requires
+        guard_stops::<S>(answers, guard, frame, levels, count) == Some(Some(stopped)),
+        count <= upto <= guard.len(),
+    ensures
+        guard_stops::<S>(answers, guard, frame, levels, upto) == Some(Some(stopped)),
+    decreases upto - count,
+{
+    if count < upto {
+        lemma_a_guard_stays_stopped::<S>(answers, guard, frame, levels, count, (upto - 1) as nat, stopped);
+    }
+}
+
+proof fn lemma_a_refusal_stands<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    app: App,
+    action: Action,
+    id: S::Term,
+    frame: Frame<'_, S::Term>,
+    now: S::Term,
+    levels: nat,
+    start: Left<S::Term>,
+    count: nat,
+    upto: nat,
+    refusal: Refusal,
+)
+    requires
+        effects_left::<S>(answers, app, action, id, frame, now, levels, start, count) == Some(Err::<Left<S::Term>, Refusal>(refusal)),
+        count <= upto <= action.effects@.len(),
+    ensures
+        effects_left::<S>(answers, app, action, id, frame, now, levels, start, upto) == Some(Err::<Left<S::Term>, Refusal>(refusal)),
+    decreases upto - count,
+{
+    if count < upto {
+        lemma_a_refusal_stands::<S>(answers, app, action, id, frame, now, levels, start, count, (upto - 1) as nat, refusal);
+    }
+}
 @*/
 
 fn stop_short<T>(refusal: Refusal) -> Step<Decided<T>> /*@ named stopped @*/
-/*@ ensures stopped matches Ok(Decided::Refused(_)), @*/
+/*@ ensures stopped == Ok::<Decided<T>, StepError>(Decided::Refused(refusal)), @*/
 {
     Ok(Decided::Refused(refusal))
 }
@@ -1604,9 +2290,28 @@ fn blank_record<S: ValueSide>(
     record: &Record,
     given: BTreeMap<Name, S::Term>,
     now: &S::Term,
-) -> Step<S::Term> {
+) -> Step<S::Term> /*@ named made @*/
+/*@
+    requires
+        names_are_ordered(),
+    ensures
+        final(side).answers() == old(side).answers(),
+        made matches Ok(value) ==> blank_means::<S>(old(side).answers(), *record, given@, *now) == Some(value),
+@*/
+{
+    /*@ let ghost answers = side.answers(); @*/
+    /*@ let ghost was_given = given@; @*/
     let mut fields = given;
-    for field in &record.fields {
+    for field in /*@ it: @*/ record.fields.iter()
+    /*@
+        invariant
+            names_are_ordered(),
+            (*side).answers() == answers,
+            answers == old(side).answers(),
+            blank_fields::<S>(answers, record.fields@, was_given, it.index@ as nat) == Some(fields@),
+    @*/
+    {
+        /*@ proof { assert(record.fields@[it.index@ as int] == *field); } @*/
         if let Some(initial) = &field.initial {
             let initial = side.literal(initial)?;
             if !fields.contains_key(&field.name) {
@@ -1619,6 +2324,15 @@ fn blank_record<S: ValueSide>(
     side.stamped(&made, Stamp::Updated, now)
 }
 
+/// What an effect and a follow-on read of the move they are of.
+struct OnMove<'m, 'f, T> {
+    app: &'m App,
+    action: &'m Action,
+    id: &'m T,
+    frame: &'m Frame<'f, T>,
+    depth: &'m Below,
+}
+
 /// A move's writes as they build up: the next tables, and which records they touched.
 struct Writes<'a, S: ValueSide> {
     next: Tables<S::Term>,
@@ -1626,14 +2340,34 @@ struct Writes<'a, S: ValueSide> {
     now: &'a S::Term,
 }
 
-fn is_written<T: PartialEq>(written: &[(Name, T)], record: &Name, id: &T) -> bool /*@ named found @*/
-/*@ ensures found ==> has_written(written@, *record), @*/
+/*@
+/// What these writes have left so far.
+spec fn left_by<S: ValueSide>(writes: Writes<'_, S>) -> Left<S::Term> {
+    Left { next: writes.next@, written: writes.written@ }
+}
+@*/
+
+fn is_written<T: PartialEq + Clone>(written: &[(Name, T)], record: &Name, id: &T) -> bool /*@ named found @*/
+/*@
+    requires
+        terms_behave::<T>(),
+    ensures
+        found ==> has_written(written@, *record),
+        found == is_among_written(written@, *record, *id),
+@*/
 {
-    for entry in /*@ it: @*/ written.iter() {
+    for entry in /*@ it: @*/ written.iter()
+    /*@
+        invariant
+            terms_behave::<T>(),
+            forall|at: int| 0 <= at < it.index@ ==> !((#[trigger] written@[at]).0@ == record@ && written@[at].1 == *id),
+    @*/
+    {
         if entry.0.same(record) && entry.1.eq(id) {
-            /*@ proof { assert((written@[it.index@ as int]).0@ == record@); } @*/
+            /*@ proof { assert((written@[it.index@ as int]).0@ == record@); assert(written@[it.index@ as int].1 == *id); } @*/
             return true;
         }
+        /*@ proof { assert(written@[it.index@ as int] == *entry); } @*/
     }
     false
 }
@@ -1641,18 +2375,27 @@ fn is_written<T: PartialEq>(written: &[(Name, T)], record: &Name, id: &T) -> boo
 impl<S: ValueSide> Writes<'_, S> {
     fn put_row(&mut self, side: &mut S, record: &Name, id: &S::Term, row: S::Term) -> Step<()> /*@ named put @*/
     /*@
+        requires
+            names_are_ordered(),
+            terms_behave::<S::Term>(),
         ensures
+            final(side).answers() == old(side).answers(),
+            final(self).now == old(self).now,
             put is Ok ==> keeps_what_it_wrote(old(self).written@, final(self).written@),
             put is Ok ==> has_written(final(self).written@, *record),
+            put is Ok ==> put_row_left::<S>(old(side).answers(), left_by(*old(self)), *record, *id, row) == Some(left_by(*final(self))),
     @*/ {
         let Some(table) = self.next.remove(record) else {
             return Err(StepError::NoSuchTable(record.clone()));
         };
+        /*@ let ghost held = table; @*/
         self.next.insert(record.clone(), side.put(table, id, row)?);
         /*@ let ghost before = self.written@; @*/
+        /*@ proof { assert(old(self).next@.contains_key(*record) && old(self).next@[*record] == held); } @*/
         if !is_written(self.written.as_slice(), record, id) {
             let name = record.clone();
-            self.written.push((name, id.clone()));
+            let copy = copy_of::<S>(id);
+            self.written.push((name, copy));
             /*@
             proof {
                 assert(self.written@[before.len() as int].0@ == record@);
@@ -1662,15 +2405,24 @@ impl<S: ValueSide> Writes<'_, S> {
                 }
             }
             @*/
+        } else {
+            /*@ proof { assert(self.written@ == before); } @*/
         }
+        /*@ proof { assert(self.next@ =~= old(self).next@.insert(*record, self.next@[*record])); } @*/
         Ok(())
     }
 
     fn set_field(&mut self, side: &mut S, record: &Name, id: &S::Term, field: &Name, value: &S::Term) -> Step<()> /*@ named set @*/
     /*@
+        requires
+            names_are_ordered(),
+            terms_behave::<S::Term>(),
         ensures
+            final(side).answers() == old(side).answers(),
+            final(self).now == old(self).now,
             set is Ok ==> keeps_what_it_wrote(old(self).written@, final(self).written@),
             set is Ok ==> has_written(final(self).written@, *record),
+            set is Ok ==> set_field_left::<S>(old(side).answers(), left_by(*old(self)), *record, *id, *field, *value, *old(self).now) == Some(left_by(*final(self))),
     @*/ {
         let row = side.get(table_of(&self.next, record)?, id)?;
         let row = side.with(&row, field, value)?;
@@ -1680,33 +2432,67 @@ impl<S: ValueSide> Writes<'_, S> {
 }
 
 /// Is this record's status one of these?
-fn starts_from<S: ValueSide>(side: &mut S, record: &Record, this: &S::Term, from: &[Name]) -> Step<S::Term> {
+fn starts_from<S: ValueSide>(side: &mut S, record: &Record, this: &S::Term, from: &[Name]) -> Step<S::Term> /*@ named may @*/
+/*@
+    ensures
+        final(side).answers() == old(side).answers(),
+        may matches Ok(value) ==> starts_from_means::<S>(old(side).answers(), *record, *this, from@) == Some(value),
+@*/
+{
+    /*@ let ghost answers = side.answers(); @*/
     let status = side.field(this, &record.name, &record.status)?;
     let mut may_start = side.literal(&Value::Bool(false))?;
-    for source in from {
+    for source in /*@ it: @*/ from.iter()
+    /*@
+        invariant
+            (*side).answers() == answers,
+            answers == old(side).answers(),
+            status_among::<S>(answers, status, from@, it.index@ as nat) == Some(may_start),
+    @*/
+    {
         let is_this_one = side.is_variant(&status, source)?;
+        /*@ let ghost it_is = is_this_one; @*/
         may_start = side.choose(
             &may_start,
-            |side: &mut S| side.literal(&Value::Bool(true)),
-            |_side: &mut S| Ok(is_this_one),
+            |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+            /*@
+                requires
+                    (*side).answers() == answers,
+                ensures
+                    final(side).answers() == answers,
+                    chosen matches Ok(value) ==> answers(Asked::Literal(Value::Bool(true))) == Some(value),
+            @*/
+            { side.literal(&Value::Bool(true)) },
+            |_side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+            /*@
+                ensures
+                    final(_side).answers() == old(_side).answers(),
+                    chosen == Ok::<S::Term, StepError>(it_is),
+            @*/
+            { Ok(is_this_one) },
         )?;
+        /*@ proof { assert(from@[it.index@ as int] == *source); } @*/
     }
     Ok(may_start)
 }
 
-/// The one step of one action on one record. It checks where the action may start and its guard, and
-/// computes the next records and the follow-ons. The rules are `rule_checks`', on what this returns.
-pub fn transition<S: Evaluates>(
+/// The one step of one action on one record, with this many levels for each expression. It checks where the action
+/// may start and its guard, and computes the next records and the follow-ons. The rules are `rule_checks`', on what
+/// this returns.
+pub fn transition<S: ValueSide>(
     side: &mut S,
     app: &App,
     action: &Action,
     before: &Tables<S::Term>,
-    id: &S::Term,
+    given_id: &S::Term,
+    depth: &Below,
 ) -> Step<Decided<S::Term>> /*@ named decided @*/
 /*@
     requires
         names_are_ordered(),
+        side_terms_behave::<S>(),
     ensures
+        final(side).answers() == old(side).answers(),
         decided matches Ok(Decided::Applied(moved)) ==> {
             // Whatever the move leaves for after its commit is what its action declares: each one, in
             // order, and no other (S-COMMIT-01, S-WORK-08). So no timer of a move is lost here.
@@ -1718,13 +2504,16 @@ pub fn transition<S: Evaluates>(
             &&& forall|at: int| 0 <= at < action.effects@.len()
                 ==> has_written(moved.written@, writes_to(#[trigger] action.effects@[at], action.record))
         },
+        // And what it decided is exactly what the action says on these records.
+        decided matches Ok(decided) ==> decides_as::<S>(old(side).answers(), *app, *action, *before, *given_id, depth.levels(), decided),
 @*/
 {
+    /*@ let ghost answers = side.answers(); @*/
     let Some(record) = app.record(&action.record) else {
         return Err(StepError::NotDeclared(action.record.clone()));
     };
     let table = table_of(before, &action.record)?;
-    let id = side.id_of(&action.record, id)?;
+    let id = side.id_of(&action.record, given_id)?;
     let exists = side.has_key(table, &id)?;
     let this = match &action.sources {
         Sources::Absent => {
@@ -1732,6 +2521,7 @@ pub fn transition<S: Evaluates>(
             if !side.may_go_on(&absent)? {
                 return stop_short(Refusal::RecordExists);
             }
+            /*@ proof { assert(began::<S>(answers, *action, *record, *table, id, exists) == Some(Began::<S::Term>::Goes(None))); } @*/
             None
         }
         Sources::Statuses(from) => {
@@ -1739,40 +2529,106 @@ pub fn transition<S: Evaluates>(
                 return stop_short(Refusal::NoSuchRecord);
             }
             let this = side.get(table, &id)?;
-            let may_start = starts_from(side, record, &this, from)?;
+            let may_start = starts_from(side, record, &this, from.as_slice())?;
             if !side.may_go_on(&may_start)? {
                 return stop_short(Refusal::WrongStatus);
             }
+            /*@ proof { assert(began::<S>(answers, *action, *record, *table, id, exists) == Some(Began::Goes(Some(this)))); } @*/
             Some(this)
         }
         Sources::Opening(from) => {
             let now = side.now()?;
             let this = side.choose(
                 &exists,
-                |side: &mut S| side.get(table, &id),
-                |side: &mut S| blank_record(side, record, BTreeMap::new(), &now),
+                |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                /*@
+                    requires
+                        (*side).answers() == answers,
+                    ensures
+                        final(side).answers() == answers,
+                        chosen matches Ok(value) ==> answers(Asked::Get(*table, id)) == Some(value),
+                @*/
+                { side.get(table, &id) },
+                |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                /*@
+                    requires
+                        names_are_ordered(),
+                        (*side).answers() == answers,
+                    ensures
+                        final(side).answers() == answers,
+                        chosen matches Ok(value) ==> blank_means::<S>(answers, *record, Map::empty(), now) == Some(value),
+                @*/
+                { blank_record(side, record, BTreeMap::new(), &now) },
             )?;
             let may_start = side.choose(
                 &exists,
-                |side: &mut S| starts_from(side, record, &this, from),
-                |side: &mut S| side.literal(&Value::Bool(true)),
+                |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                /*@
+                    requires
+                        (*side).answers() == answers,
+                    ensures
+                        final(side).answers() == answers,
+                        chosen matches Ok(value) ==> starts_from_means::<S>(answers, *record, this, from@) == Some(value),
+                @*/
+                { starts_from(side, record, &this, from.as_slice()) },
+                |side: &mut S| -> Step<S::Term> /*@ named chosen @*/
+                /*@
+                    requires
+                        (*side).answers() == answers,
+                    ensures
+                        final(side).answers() == answers,
+                        chosen matches Ok(value) ==> answers(Asked::Literal(Value::Bool(true))) == Some(value),
+                @*/
+                { side.literal(&Value::Bool(true)) },
             )?;
             if !side.may_go_on(&may_start)? {
                 return stop_short(Refusal::WrongStatus);
             }
+            /*@ proof { assert(began::<S>(answers, *action, *record, *table, id, exists) == Some(Began::Goes(Some(this)))); } @*/
             Some(this)
         }
     };
+    /*@ let ghost own = this; @*/
     let frame = match &this {
         Some(this) => Frame::over(app, before).reading_this(this, &id),
         None => Frame::over(app, before),
     };
-    for require in &action.guard {
-        let holds = side.evaluated(&require.condition, &frame)?;
+    /*@
+    proof {
+        assert(started_as::<S>(answers, *app, *action, *before, *given_id, *record, *table, id, exists, own));
+        assert(frame == frame_of_move(*app, *before, own, id));
+    }
+    @*/
+    for require in /*@ it: @*/ action.guard.iter()
+    /*@
+        invariant
+            names_are_ordered(),
+            terms_behave::<S::Term>(),
+            (*side).answers() == answers,
+            answers == old(side).answers(),
+            started_as::<S>(answers, *app, *action, *before, *given_id, *record, *table, id, exists, own),
+            frame == frame_of_move(*app, *before, own, id),
+            guard_stops::<S>(answers, action.guard@, frame, depth.levels(), it.index@ as nat) == Some(None::<Sentence>),
+    @*/
+    {
+        let holds = evaluate(side, &require.condition, &frame, depth.child())?;
+        /*@ proof { assert(action.guard@[it.index@ as int] == *require); } @*/
         if !side.may_go_on(&holds)? {
-            return stop_short(Refusal::Guard {
-                sentence: require.sentence.clone(),
-            });
+            /*@
+            proof {
+                let at = it.index@ as nat;
+                assert(guard_stops::<S>(answers, action.guard@, frame, depth.levels(), at + 1) == Some(Some(require.sentence)));
+                lemma_a_guard_stays_stopped::<S>(answers, action.guard@, frame, depth.levels(), at + 1, action.guard@.len(), require.sentence);
+            }
+            @*/
+            let sentence = require.sentence.clone();
+            /*@
+            proof {
+                assert(sentence == require.sentence);
+                assert(decides_as::<S>(answers, *app, *action, *before, *given_id, depth.levels(), Decided::Refused(Refusal::Guard { sentence })));
+            }
+            @*/
+            return stop_short(Refusal::Guard { sentence });
         }
     }
 
@@ -1782,49 +2638,101 @@ pub fn transition<S: Evaluates>(
         written: Vec::new(),
         now: &now,
     };
-    let own = match &this {
+    /*@ let ghost nothing_yet = left_by(writes); @*/
+    let on = OnMove {
+        app,
+        action,
+        id: &id,
+        frame: &frame,
+        depth,
+    };
+    let own_row_now = match &this {
         Some(this) => side.stamped(this, Stamp::Updated, &now)?,
         None => blank_record(side, record, BTreeMap::new(), &now)?,
     };
-    writes.put_row(side, &action.record, &id, own)?;
+    /*@ let ghost own_left = own_row_now; @*/
+    writes.put_row(side, &action.record, &id, own_row_now)?;
+    /*@ let ghost first = left_by(writes); @*/
+    /*@
+    proof {
+        assert(nothing_yet == (Left { next: before@, written: Seq::<(Name, S::Term)>::empty() }));
+        assert(own_row::<S>(answers, *record, own, now) == Some(own_left));
+    }
+    @*/
     for effect in /*@ it: @*/ action.effects.iter()
     /*@
         invariant
             names_are_ordered(),
+            terms_behave::<S::Term>(),
+            (*side).answers() == answers,
+            answers == old(side).answers(),
+            started_as::<S>(answers, *app, *action, *before, *given_id, *record, *table, id, exists, own),
+            frame == frame_of_move(*app, *before, own, id),
+            guard_stops::<S>(answers, action.guard@, frame, depth.levels(), action.guard@.len()) == Some(None::<Sentence>),
+            answers(Asked::Now) == Some(now),
+            own_row::<S>(answers, *record, own, now) == Some(own_left),
+            put_row_left::<S>(answers, Left { next: before@, written: Seq::<(Name, S::Term)>::empty() }, action.record, id, own_left) == Some(first),
+            writes.now == &now,
+            on.app == app,
+            on.action == action,
+            *on.id == id,
+            *on.frame == frame,
+            on.depth == depth,
             has_written(writes.written@, action.record),
             forall|at: int| 0 <= at < it.index@
                 ==> has_written(writes.written@, writes_to(#[trigger] action.effects@[at], action.record)),
+            effects_left::<S>(answers, *app, *action, id, frame, now, depth.levels(), first, it.index@ as nat) == Some(Ok::<Left<S::Term>, Refusal>(left_by(writes))),
     @*/
     {
         /*@ let ghost before = writes.written@; @*/
-        let applied = apply_effect(side, app, action, effect, &id, &frame, &mut writes);
+        let applied = apply_effect(side, &on, effect, &mut writes);
         let Ok(applied) = applied else {
             return Err(cannot_apply(match effect {
                 Effect::Set { field, .. } => field,
                 Effect::Spawn { record, .. } => record,
             }));
         };
+        /*@ proof { assert(action.effects@[it.index@ as int] == *effect); } @*/
         if let Some(refusal) = applied {
+            /*@
+            proof {
+                let at = it.index@ as nat;
+                assert(effects_left::<S>(answers, *app, *action, id, frame, now, depth.levels(), first, at + 1) == Some(Err::<Left<S::Term>, Refusal>(refusal)));
+                lemma_a_refusal_stands::<S>(answers, *app, *action, id, frame, now, depth.levels(), first, at + 1, action.effects@.len(), refusal);
+            }
+            @*/
             return stop_short(refusal);
         }
-        /*@
-        proof {
-            let at = it.index@ as int;
-            assert(action.effects@[at] == *effect);
-        }
-        @*/
     }
     let mut follow_ons = Vec::new();
     for follow_on in /*@ it: @*/ action.follow_ons.iter()
     /*@
         invariant
             names_are_ordered(),
+            terms_behave::<S::Term>(),
+            (*side).answers() == answers,
+            answers == old(side).answers(),
+            started_as::<S>(answers, *app, *action, *before, *given_id, *record, *table, id, exists, own),
+            frame == frame_of_move(*app, *before, own, id),
+            guard_stops::<S>(answers, action.guard@, frame, depth.levels(), action.guard@.len()) == Some(None::<Sentence>),
+            answers(Asked::Now) == Some(now),
+            own_row::<S>(answers, *record, own, now) == Some(own_left),
+            put_row_left::<S>(answers, Left { next: before@, written: Seq::<(Name, S::Term)>::empty() }, action.record, id, own_left) == Some(first),
+            effects_left::<S>(answers, *app, *action, id, frame, now, depth.levels(), first, action.effects@.len()) == Some(Ok::<Left<S::Term>, Refusal>(left_by(writes))),
+            on.app == app,
+            on.action == action,
+            *on.id == id,
+            *on.frame == frame,
+            on.depth == depth,
             follow_ons@.len() == it.index@,
             forall|at: int| 0 <= at < it.index@
                 ==> plans(action.follow_ons@[at], #[trigger] follow_ons@[at]),
+            forall|at: int| 0 <= at < it.index@ ==> plan_means::<S>(
+                answers, *app, *action, action.follow_ons@[at], id, frame, writes.next, depth.levels(), #[trigger] follow_ons@[at],
+            ),
     @*/
     {
-        let Ok(planned) = plan(side, app, action, follow_on, &id, &frame, &writes.next) else {
+        let Ok(planned) = plan(side, &on, follow_on, &writes.next) else {
             return Err(cannot_apply(match follow_on {
                 FollowOn::Intent { action, .. } | FollowOn::Message { action, .. } => action,
                 FollowOn::ToOtherApp(message) => &message.action,
@@ -1844,30 +2752,35 @@ pub fn transition<S: Evaluates>(
     }))
 }
 
-fn apply_effect<S: Evaluates>(
+fn apply_effect<S: ValueSide>(
     side: &mut S,
-    app: &App,
-    action: &Action,
+    on: &OnMove<'_, '_, S::Term>,
     effect: &Effect,
-    id: &S::Term,
-    frame: &Frame<'_, S::Term>,
     writes: &mut Writes<'_, S>,
 ) -> Step<Option<Refusal>> /*@ named applied @*/
 /*@
     requires
         names_are_ordered(),
+        terms_behave::<S::Term>(),
     ensures
+        final(side).answers() == old(side).answers(),
+        final(writes).now == old(writes).now,
         applied is Ok ==> keeps_what_it_wrote(old(writes).written@, final(writes).written@),
-        applied matches Ok(None) ==> has_written(final(writes).written@, writes_to(*effect, action.record)),
+        applied matches Ok(None) ==> has_written(final(writes).written@, writes_to(*effect, on.action.record)),
+        applied matches Ok(None) ==> effect_left::<S>(old(side).answers(), *on.app, *on.action, *effect, *on.id, *on.frame, *old(writes).now, on.depth.levels(), left_by(*old(writes)))
+            == Some(Ok::<Left<S::Term>, Refusal>(left_by(*final(writes)))),
+        applied matches Ok(Some(refusal)) ==> effect_left::<S>(old(side).answers(), *on.app, *on.action, *effect, *on.id, *on.frame, *old(writes).now, on.depth.levels(), left_by(*old(writes)))
+            == Some(Err::<Left<S::Term>, Refusal>(refusal)),
 @*/
 {
+    let (app, action, id, frame, depth) = (on.app, on.action, on.id, on.frame, on.depth);
     match effect {
         Effect::Set {
             on: Target::This,
             field,
             value,
         } => {
-            let value = side.evaluated(value, frame)?;
+            let value = evaluate(side, value, frame, depth.child())?;
             writes.set_field(side, &action.record, id, field, &value)?;
         }
         Effect::Set {
@@ -1875,13 +2788,13 @@ fn apply_effect<S: Evaluates>(
             field,
             value,
         } => {
-            let child = side.evaluated(child, frame)?;
+            let child = evaluate(side, child, frame, depth.child())?;
             let child = side.id_of(record, &child)?;
             let exists = side.has_key(table_of(&writes.next, record)?, &child)?;
             if !side.may_go_on(&exists)? {
                 return Ok(Some(Refusal::NoSuchChild { record: record.clone() }));
             }
-            let value = side.evaluated(value, frame)?;
+            let value = evaluate(side, value, frame, depth.child())?;
             writes.set_field(side, record, &child, field, &value)?;
         }
         Effect::Spawn {
@@ -1892,14 +2805,14 @@ fn apply_effect<S: Evaluates>(
             let Some(declared) = app.record(record) else {
                 return Err(StepError::NotDeclared(record.clone()));
             };
-            let child = side.evaluated(child, frame)?;
+            let child = evaluate(side, child, frame, depth.child())?;
             let child = side.id_of(record, &child)?;
             let exists = side.has_key(table_of(&writes.next, record)?, &child)?;
             let absent = side.not(&exists)?;
             if !side.may_go_on(&absent)? {
                 return Ok(Some(Refusal::ChildExists { record: record.clone() }));
             }
-            let given = inputs(side, fields, frame)?;
+            let given = fields_of(side, fields, frame, depth)?;
             let row = blank_record(side, declared, given, writes.now)?;
             writes.put_row(side, record, &child, row)?;
         }
@@ -1907,44 +2820,45 @@ fn apply_effect<S: Evaluates>(
     Ok(None)
 }
 
-fn inputs<S: Evaluates>(
+fn optional<S: ValueSide>(
     side: &mut S,
-    input: &BTreeMap<Name, Expr>,
+    expr: Option<&Expr>,
     frame: &Frame<'_, S::Term>,
-) -> Step<BTreeMap<Name, S::Term>>
-/*@ requires names_are_ordered(), @*/
+    depth: &Below,
+) -> Step<Option<S::Term>> /*@ named made @*/
+/*@
+    requires
+        names_are_ordered(),
+        terms_behave::<S::Term>(),
+    ensures
+        final(side).answers() == old(side).answers(),
+        made matches Ok(made) ==> optional_is::<S>(old(side).answers(), match expr { Some(expr) => Some(*expr), None => None }, *frame, depth.levels(), made),
+@*/
 {
-    let mut made = BTreeMap::new();
-    for (key, value) in input.iter() {
-        made.insert(key.clone(), side.evaluated(value, frame)?);
-    }
-    Ok(made)
-}
-
-fn optional<S: Evaluates>(side: &mut S, expr: Option<&Expr>, frame: &Frame<'_, S::Term>) -> Step<Option<S::Term>> {
     match expr {
-        Some(expr) => Ok(Some(side.evaluated(expr, frame)?)),
+        Some(expr) => Ok(Some(evaluate(side, expr, frame, depth.child())?)),
         None => Ok(None),
     }
 }
 
 /// A follow-on as data, with its expressions read on the records before the move.
-fn plan<S: Evaluates>(
+fn plan<S: ValueSide>(
     side: &mut S,
-    app: &App,
-    action: &Action,
+    on: &OnMove<'_, '_, S::Term>,
     follow_on: &FollowOn,
-    id: &S::Term,
-    frame: &Frame<'_, S::Term>,
     next: &Tables<S::Term>,
 ) -> Step<Planned<S::Term>> /*@ named planned @*/
 /*@
     requires
         names_are_ordered(),
+        terms_behave::<S::Term>(),
     ensures
+        final(side).answers() == old(side).answers(),
         planned matches Ok(planned) ==> plans(*follow_on, planned),
+        planned matches Ok(planned) ==> plan_means::<S>(old(side).answers(), *on.app, *on.action, *follow_on, *on.id, *on.frame, *next, on.depth.levels(), planned),
 @*/
 {
+    let (app, action, id, frame, depth) = (on.app, on.action, on.id, on.frame, on.depth);
     Ok(match follow_on {
         FollowOn::Intent {
             action: target,
@@ -1954,14 +2868,14 @@ fn plan<S: Evaluates>(
             let on = match on {
                 Target::This => None,
                 Target::Child { record, id: child } => {
-                    let child = side.evaluated(child, frame)?;
+                    let child = evaluate(side, child, frame, depth.child())?;
                     Some((record.clone(), side.id_of(record, &child)?))
                 }
             };
             Planned::Intent {
                 action: target.clone(),
                 on,
-                input: inputs(side, input, frame)?,
+                input: fields_of(side, input, frame, depth)?,
             }
         }
         FollowOn::Message {
@@ -1971,15 +2885,15 @@ fn plan<S: Evaluates>(
             paths,
         } => Planned::Message {
             action: target.clone(),
-            to: side.evaluated(to, frame)?,
-            input: inputs(side, input, frame)?,
+            to: evaluate(side, to, frame, depth.child())?,
+            input: fields_of(side, input, frame, depth)?,
             paths: paths.clone(),
         },
         FollowOn::ToOtherApp(message) => Planned::ToOtherApp {
             alias: message.alias.clone(),
             action: message.action.clone(),
-            foreign_id: optional(side, message.foreign_id.as_ref(), frame)?,
-            input: inputs(side, &message.input, frame)?,
+            foreign_id: optional(side, message.foreign_id.as_ref(), frame, depth)?,
+            input: fields_of(side, &message.input, frame, depth)?,
             paths: message.paths.clone(),
         },
         FollowOn::ArmTimer { timer, input } => {
@@ -1988,8 +2902,8 @@ fn plan<S: Evaluates>(
             };
             Planned::ArmTimer {
                 timer: timer.clone(),
-                at: timer_due(side, app, action, declared, id, next)?,
-                input: inputs(side, input, frame)?,
+                at: timer_due(side, app, action, declared, id, next, depth)?,
+                input: fields_of(side, input, frame, depth)?,
             }
         }
         FollowOn::CancelTimer { timer } => Planned::CancelTimer { timer: timer.clone() },
@@ -1999,39 +2913,49 @@ fn plan<S: Evaluates>(
             paths,
         } => Planned::OutsideCall {
             destination: destination.clone(),
-            request: side.evaluated(request, frame)?,
+            request: evaluate(side, request, frame, depth.child())?,
             paths: paths.clone(),
         },
         FollowOn::ModuleCall { module, input, paths } => Planned::ModuleCall {
             module: module.clone(),
-            input: side.evaluated(input, frame)?,
+            input: evaluate(side, input, frame, depth.child())?,
             paths: paths.clone(),
         },
         FollowOn::Grant(change) => Planned::Grant {
             gives: change.gives,
-            holder: side.evaluated(&change.holder, frame)?,
+            holder: evaluate(side, &change.holder, frame, depth.child())?,
             what: change.what.clone(),
-            scope: optional(side, change.scope.as_ref(), frame)?,
-            expiry: optional(side, change.expiry.as_ref(), frame)?,
-            budget: optional(side, change.budget.as_ref(), frame)?,
+            scope: optional(side, change.scope.as_ref(), frame, depth)?,
+            expiry: optional(side, change.expiry.as_ref(), frame, depth)?,
+            budget: optional(side, change.budget.as_ref(), frame, depth)?,
             paths: change.paths.clone(),
         },
     })
 }
 
 /// When a timer armed by this move comes due, from the commit's time.
-fn timer_due<S: Evaluates>(
+fn timer_due<S: ValueSide>(
     side: &mut S,
     app: &App,
     action: &Action,
     timer: &Timer,
     id: &S::Term,
     next: &Tables<S::Term>,
-) -> Step<S::Term> {
+    depth: &Below,
+) -> Step<S::Term> /*@ named due @*/
+/*@
+    requires
+        names_are_ordered(),
+        terms_behave::<S::Term>(),
+    ensures
+        final(side).answers() == old(side).answers(),
+        due matches Ok(due) ==> timer_due_means::<S>(old(side).answers(), *app, *action, *timer, *id, *next, depth.levels()) == Some(due),
+@*/
+{
     let now = side.now()?;
     match &timer.when {
         TimerWhen::Wait { after } => {
-            let own = if timer.record.eq(&action.record) {
+            let own = if timer.record.same(&action.record) {
                 Some(side.get(table_of(next, &action.record)?, id)?)
             } else {
                 None
@@ -2040,7 +2964,7 @@ fn timer_due<S: Evaluates>(
                 Some(own) => Frame::over(app, next).reading_this(own, id),
                 None => Frame::over(app, next),
             };
-            let after = side.evaluated(after, &frame)?;
+            let after = evaluate(side, after, &frame, depth.child())?;
             side.time_plus(&now, &after)
         }
         TimerWhen::Cron { schedule, zone } => side.cron_next(schedule.as_str(), zone.as_str(), &now),
@@ -2048,6 +2972,18 @@ fn timer_due<S: Evaluates>(
 }
 
 /*@ } @*/
+
+/// What an action's expressions are read with, for what names a step's side and not a function: `evaluate`, as a
+/// method of whatever a step runs over.
+pub trait Evaluates: ValueSide {
+    fn evaluated(&mut self, expr: &Expr, frame: &Frame<'_, Self::Term>, depth: DepthLeft) -> Step<Self::Term>;
+}
+
+impl<S: ValueSide> Evaluates for S {
+    fn evaluated(&mut self, expr: &Expr, frame: &Frame<'_, S::Term>, depth: DepthLeft) -> Step<S::Term> {
+        evaluate(self, expr, frame, depth)
+    }
+}
 
 // ---- what the loader reads of a condition ----
 

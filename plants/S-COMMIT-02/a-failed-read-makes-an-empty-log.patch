@@ -1,0 +1,16 @@
+check: failed_read_is_never_absent_or_a_create
+why: S-COMMIT-02: the entry's defect on a move's path (L2-001): a store read error reads as an empty log, so a move on a record that exists hears not-found, or an initial action creates it again.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index e6e39ebc..89cda06a 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -2195,7 +2195,7 @@ impl ActorMachine for MoveMachine {
+             }
+             _ => {
+                 let asked = MoveRequest::from_bytes(request)?;
+-                let log = LogSoFar::read(self.table.app(), txn)?;
++                let log = LogSoFar::read(self.table.app(), txn).unwrap_or_default();
+                 let (reply, decided_on) = self.run_write(log.next_position, log, &asked, None, txn)?;
+                 Ok(reply.to_bytes(decided_on))
+             }

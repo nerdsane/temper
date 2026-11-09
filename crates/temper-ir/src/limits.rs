@@ -201,6 +201,36 @@ pub const ISSUER_KEYS: Limit<Count> = Limit::new(
     Reason::Attack("a key set made long so that every verification, and every fold of its log, costs more"),
 );
 
+/// The most memory one module call may hold, whatever its bundle declares (S-MODULE-09).
+pub const MODULE_CALL_MEMORY_CEILING: Limit<Bytes> = Limit::new(
+    "bytes of memory one module call holds",
+    Bytes(67_108_864),
+    Reason::Attack("a module that allocates without end, until the node running it runs out of memory"),
+);
+
+/// The most instructions one module call may run, whatever its bundle declares, in the engine's deterministic units
+/// (S-MODULE-09).
+pub const MODULE_CALL_INSTRUCTIONS_CEILING: Limit<Count> = Limit::new(
+    "instructions one module call runs",
+    Count(1_000_000_000),
+    Reason::Attack("a module that loops without end, holding its call's slot on a node for ever"),
+);
+
+/// The most bytes a module call's inputs may come to, encoded. Past this the call does not start, and the refusal
+/// names the input that went past it (S-MODULE-04).
+pub const MODULE_CALL_INPUT_CEILING: Limit<Bytes> = Limit::new(
+    "encoded bytes of one module call's inputs",
+    Bytes(16_777_216),
+    Reason::Attack("a record or a reply so large that copying it in takes a module's memory before its first line"),
+);
+
+/// The most door calls one run of a calling module may make, whatever its bundle declares (S-MODULE-09).
+pub const MODULE_RUN_CALLS_CEILING: Limit<Count> = Limit::new(
+    "door calls one run of a calling module makes",
+    Count(10_000),
+    Reason::Attack("a calling module that pages for ever, each call journaled, until its actor's log fills"),
+);
+
 /*~ verus! { ~*/
 
 /// How many more levels a recursive function may go. Every recursive function in kernel code takes one
@@ -539,13 +569,13 @@ pub const EFFECT_LONGEST_WAIT: Limit<Milliseconds> = Limit::new(
 
 /// How long after its commit an effect may begin an attempt, three days, well inside the dedup window, so no attempt
 /// outlives v2's record of its key, and with its waits that is some 25 attempts.
-pub const EFFECT_RETRY_SPAN: Limit<Milliseconds> = Limit::new(
+pub const EFFECT_RETRY_WINDOW: Limit<Milliseconds> = Limit::new(
     "how long after its commit an effect's attempts may begin",
     Milliseconds(259_200_000),
     Reason::Spec("S-WORK-07: retries stop at a stated bound inside the dedup window, and then the effect ends unknown"),
 );
 
-const _: [(); 1] = [(); if EFFECT_RETRY_SPAN.value().0 < HISTORY_WINDOW.value().0 {
+const _: [(); 1] = [(); if EFFECT_RETRY_WINDOW.value().0 < HISTORY_WINDOW.value().0 {
     1
 } else {
     0
