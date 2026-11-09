@@ -125,3 +125,7 @@ scenario=a_verifier_no_kernel_ships_is_refused seed=0 commit=321957fea3caed5c4b3
 The sheet showed the flow as not declared, and nothing refused it.
 
 scenario=a_personal_value_leaves_only_by_a_declared_door seed=0 commit=cfe28386685879c13b4596348f14c97b1f49e199 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that
+
+Again on the merge commit below, since `watching.rs`, which these scenarios share, changed on main for policy first while this waited, before the code.
+
+scenario=a_personal_value_leaves_only_by_a_declared_door seed=0 commit=e6b7545b7c099895f8a75a54e8383e535e1c6de1 assertion=a personal value goes out by a door not declared to carry it, and the one loader took that

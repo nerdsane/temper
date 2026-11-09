@@ -71,3 +71,7 @@ scenario=a_path_names_the_record_it_moves seed=1 commit=2de9acf12874aa3942c7bab2
 The API heard a reply or none, so a call that failed was said as unknown, which is for what the kernel can't tell, and no answer held what failed.
 
 scenario=a_failed_commit_says_what_failed seed=0 commit=cfe28386685879c13b4596348f14c97b1f49e199 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
+
+Again beside main as it stood when this landed, since `scenarios/read/first-path/` gained a scenario of policy-first's while this waited, on the merge commit below, before the code.
+
+scenario=a_failed_commit_says_what_failed seed=0 commit=e6b7545b7c099895f8a75a54e8383e535e1c6de1 assertion=a commit that failed on a full disk was answered 503 {"code":"unknown"}
