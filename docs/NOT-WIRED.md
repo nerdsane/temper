@@ -52,7 +52,7 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | Grants' generated set | S-POLICY-02's default: grants get a generated set with the same reads and paging as any other. Not built: the door decides a statement on grants, and `crates/temper-api`, which would generate the set, is only a line in `checks/crates.txt` | the API generator | none names it; the nearest is authorized-door | no |
 | `to_json`, `from_json`, `field_to_json`, `field_from_json`, `Int::from_decimal`, `App::keeps_text_form`, `Conditional::to_bytes` | A value's JSON form both ways (S-IR-06), and a conditional request. Only checks and scenarios use them | the action and read routes | first-path, read-door | yes |
 | `DeclaredInputs`, `Given`, `InputRefused`, `CallLimits` | What a module call starts from and the limits it runs under (S-MODULE-04, S-MODULE-09). Only `checks/49-module-inputs` asks. No module runs on main: the engine, `temper-wasm` over wasmtime, waits on `checks/crates.txt`, B-13's package list and the linter's row, each of which needs Sesh's words, and on six plants of C-02 that make a crate of that name | what delivers `Planned::ModuleCall`, then a calling module's runner | module-host, then S-MODULE-06's and S-MODULE-11's units | no |
-| `DedupEntry::from_row` | A log row's dedup entry, as scenarios read it | the receipts' reader, which reads the fold today | history-reads | no |
+| `DedupEntry::from_row` | A log row's dedup entry, as scenarios read it | the receipts' reader, which reads the fold today | none names it | no |
 | `ScopeHandle::runtime_name`, `actor_key_prefix`, `ActorScope::app_scope`, `actor`, `ActorId::as_str` | The name a door addresses an actor by | the action and read routes | first-path | yes |
 | `MoveMachine::run_move`, `may_go_next` | A follow-on's move, and which follow-on may go next. `checks/49-a-fire-applies-once` prints the first as not yet | what delivers follow-ons | messages-between-actors | yes |
 | `temperd_ownership::APP_MARK`, `control_of`, `READ_POINTER`, the router's `Todo::AskPointer` | A start hook's read of its app's pointer (S-LOG-06's kit holds it). It reads only for a name that holds the mark, and no name the kernel writes does, so only the kit's actors read a pointer | the start of an actor on a kernel-named app, once a node adopts what the pointer names | deploy-one-node | yes |
@@ -65,7 +65,8 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | `tenant_bucket_prefix`, `app_bucket_prefix` | What a scope keeps in the bucket | what exports, restores or deletes a scope's objects | restore-and-export | no |
 | `decide_load`, `verdicts_among`, `VerdictRecord::read`, `IoFailure::is_not_found` | A node loads only an admitted bundle (C-15, held) | the deploy move, `temper-serve/src/verdicts.rs` | deploy-one-node, admission-binary | yes |
 | `destination_naming_own_api` | A deploy refuses a destination naming this API (S-DOOR-07) | the deploy move | deploy-one-node | yes |
-| `CommitRecord::caused_by`, `CommitCause::of_move` | A log row's cause. Only scenarios read it | the history reader | history-reads | no |
+| `CommitRecord::caused_by`, `CommitCause::of_move` | A log row's cause. Only scenarios read it: a page of history holds no cause | none yet | none names it | no |
+| `HistoryRequest::to_bytes`, `history_outcome`, `HISTORY_PAGE_MOVES` | Asks an actor for a page of a record's history, which `MoveMachine::handle` serves through the read door (S-READ-05), and what its caller hears. Only scenarios ask | a history route in `temper-api`, once first-path lands that crate | first-path, then history-reads | no |
 | `offered_moves` | Which moves a record offers | the list and read answers | lists-and-offered-moves | no |
 | `Limit::resource`, `Limit::reason` | A limit's own words. Only checks read them | a typed refusal that names its limit | typed-refusals | no |
 
@@ -117,7 +118,7 @@ Every read of a machine goes through `AuthorizedRead::mint`, and a move's answer
 |---|---|---|---|
 | Grants at a read | `Authority` is what the machine was made with, not what the control actor's log holds now | deploy-one-node, policy-sheet | yes; no |
 | Lists, totals, `$expand` | A `StoredRecord` from an index row (S-READ-04) | lists-and-offered-moves | no |
-| History | The history reader minting per commit | history-reads | no |
+| A short-lived field on a page of history | A page should show only that it changed (`ShortLived`). Nothing seals one yet, so a page holds what its commit holds, as far as the door lets it | whichever unit seals short-lived fields; none names it | no |
 | Streams and waits | Minting at delivery (S-READ-06, S-WORK-04) | none names them | no |
 | Blob bytes, under a fixed content type and never inline | The upload and download routes (S-READ-08) | none names them | no |
 | Outbound webhooks, module reads, explain answers | Those surfaces | routes-and-webhooks; none names the others | no |
