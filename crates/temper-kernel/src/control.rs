@@ -1214,17 +1214,17 @@ impl<G: FindsTables> Control<'_, G> {
         }
     }
 
-    /// One move only the platform makes, writing these fields into a row of this record, under a key no caller can
-    /// send, so a caller's own key can't stand in its way (S-POLICY-09).
+    /// One move only the platform makes, at this position, writing these fields into a row of this record, under a key no
+    /// caller can send, so a caller's own key can't stand in its way (S-POLICY-09).
     fn platform_move(
         &self,
+        position: u64,
         move_name: Name,
         fact: Fact,
         principal: &Principal,
         key: &str,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
-        let position = self.log.next_position;
         let request = Self::caller_request(move_name, principal, key)?;
         self.append(position, &request, Cause::Message, fact, txn)?;
         Ok(ControlReply::Committed { position })
@@ -1256,6 +1256,7 @@ impl<G: FindsTables> Control<'_, G> {
     /// tenant asks for once the last owner is erased (S-POLICY-09).
     fn record_owner(
         &self,
+        position: u64,
         owner: &OpaqueId,
         principal: &Principal,
         key: &str,
@@ -1266,7 +1267,7 @@ impl<G: FindsTables> Control<'_, G> {
             return refused(ControlRefusal::Caller);
         }
         let grant = GrantAsked::of(owner.clone(), Grantable::Ownership);
-        let Some(row) = grant_row(self.log.next_position, &grant, false) else {
+        let Some(row) = grant_row(position, &grant, false) else {
             return refused(ControlRefusal::BadGrant);
         };
         let fact = Fact::Grant(row);
@@ -1281,7 +1282,7 @@ impl<G: FindsTables> Control<'_, G> {
         if !owners_in(&self.log.commits).is_empty() {
             return refused(ControlRefusal::HasOwners);
         }
-        self.platform_move(move_name, fact, principal, key, txn)
+        self.platform_move(position, move_name, fact, principal, key, txn)
     }
 
     /// What this grant can be: only what the bundle declares, and an ownership only whole and with no end, so that an
@@ -1318,15 +1319,15 @@ impl<G: FindsTables> Control<'_, G> {
         last_owner.then_some(ControlRefusal::LastOwner)
     }
 
-    /// One row of a grant, given or taken, as the next move of this log, at the position this log says is next and not
-    /// one read back out of the row a caller's grant made.
+    /// One row of a grant, given or taken, as the move of this log at this position, the one its row was made at, and
+    /// never a position read back out of the row a caller's grant made.
     fn grant_move(
         &self,
+        position: u64,
         request: &MoveRequest,
         row: GrantRow,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
-        let position = self.log.next_position;
         self.append(position, request, Cause::Request, Fact::Grant(row), txn)?;
         Ok(ControlReply::Committed { position })
     }
@@ -1343,13 +1344,14 @@ impl<G: FindsTables> Control<'_, G> {
     /// A current owner gives this grant (S-POLICY-03, S-POLICY-09).
     fn give(
         &self,
+        position: u64,
         grant: &GrantAsked,
         principal: &Principal,
         key: &str,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
         let refused = |reason| Ok(ControlReply::Refused { reason });
-        let Some(row) = grant_row(self.log.next_position, grant, false) else {
+        let Some(row) = grant_row(position, grant, false) else {
             return refused(ControlRefusal::BadGrant);
         };
         let request = Self::asked(name(GIVE)?, Self::grant_params(&row)?, principal, key)?;
@@ -1362,19 +1364,20 @@ impl<G: FindsTables> Control<'_, G> {
         if let Some(reason) = self.refuses_giving(grant) {
             return refused(reason);
         }
-        self.grant_move(&request, row, txn)
+        self.grant_move(position, &request, row, txn)
     }
 
     /// A current owner takes this grant away, and never the last owner's (S-POLICY-09).
     fn take(
         &self,
+        position: u64,
         grant: &GrantAsked,
         principal: &Principal,
         key: &str,
         txn: &mut impl Txn,
     ) -> Result<ControlReply, MachineError> {
         let refused = |reason| Ok(ControlReply::Refused { reason });
-        let Some(row) = grant_row(self.log.next_position, grant, true) else {
+        let Some(row) = grant_row(position, grant, true) else {
             return refused(ControlRefusal::BadGrant);
         };
         let request = Self::asked(name(TAKE)?, Self::grant_params(&row)?, principal, key)?;
@@ -1387,7 +1390,7 @@ impl<G: FindsTables> Control<'_, G> {
         if let Some(reason) = self.refuses_taking(grant) {
             return refused(reason);
         }
-        self.grant_move(&request, row, txn)
+        self.grant_move(position, &request, row, txn)
     }
 
     /// A caller's own ask (S-POLICY-06): one pending decision on what it asks, unless one already waits, which it hears
@@ -1501,9 +1504,11 @@ impl<G: FindsTables> Control<'_, G> {
                 position: self.log.next_position,
                 grants: Held::of(&self.log.commits).live(),
             }),
-            ControlRequest::RecordOwner { owner, principal, key } => self.record_owner(owner, principal, key, txn),
-            ControlRequest::Give { grant, principal, key } => self.give(grant, principal, key, txn),
-            ControlRequest::Take { grant, principal, key } => self.take(grant, principal, key, txn),
+            ControlRequest::RecordOwner { owner, principal, key } => {
+                self.record_owner(position, owner, principal, key, txn)
+            }
+            ControlRequest::Give { grant, principal, key } => self.give(position, grant, principal, key, txn),
+            ControlRequest::Take { grant, principal, key } => self.take(position, grant, principal, key, txn),
             ControlRequest::AskDecision {
                 asked,
                 record,
