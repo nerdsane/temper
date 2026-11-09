@@ -68,3 +68,18 @@ and with each rule out of the model, the first disagreement:
 Taken out, `a_receipt_shows_what_may_be_read_now` and `one_decision_waits_per_caller` left the two at one, as the tie's README says: a receipt on `main` has no body, and a pending decision is the control actor's. So they aren't in `walks.txt`.
 
 The whole run, the walks and the eleven without, took 62 s of CPU (5 min of wall clock at that load).
+
+**Guards taken out of the code.** On a scratch commit, `77772770b`, never pushed, `tmp-mut/mutate.py` took out one guard of the real code at a time, built the tie and ran its walk, on workspace-temper-v2-10. With none out the walk agreed (the line above). Each guard out, the first line the walk printed:
+
+| Guard taken out | Rule it stands for | What the walk printed |
+|---|---|---|
+| `run_write` asks no `refused_first` of a used key | `a_conflict_goes_only_to_who_may_move` | a member's undeclared action under a used key: the model says `Undeclared`, the machine `KeyConflict` with position 0 |
+| `run_write` asks the policy before a repeat's receipt | `a_repeat_comes_before_the_policy` | seed 12, a member's repeat after its grant went: the model says `FirstReceipt { position: 0 }`, the machine `PolicyRefused` |
+| `asked_first` reads a first move against what is there | `a_first_move_is_asked_of_what_it_would_make` | the owner's `Open` for the member: the model says `PolicyRefused`, the machine `KeyConflict` with position 0 |
+| `asked_first` asks a move on nothing of the door itself, not `of_nothing` | `a_statement_of_nothing_holds_nothing` | a stranger's pinned `Close`: the model says `PolicyRefused`, the machine an engine error, "could not be evaluated" |
+| `commit_journaling` journals a refused request's refusal | `a_refusal_writes_nothing` | the owner's refused `Open`: "was answered PolicyRefused and the machine wrote rows" |
+| `as_its_caller_hears` keeps the position for a caller the policy stopped | `a_refusal_names_no_position` | the owner's `Reopen`: the model says `PolicyRefused { at: None }`, the caller hears position 0 |
+| `read_of_nothing` answers a read of nothing to anyone | `a_read_is_refused_the_same_on_nothing` | the owner's read of nothing: the model says `Refused`, the machine `Absent` |
+| `CedarDoor::reach_move` spends past its budget and decides | `an_engine_error_never_permits` | a member's `Close` with the deep input: the model says `EngineError`, the machine `NoSuchRecord` |
+
+All 8 fail the walk. `policy_decides_before_the_step`, `a_repeat_comes_before_if_match` and `a_permit_is_decided_again_at_its_commit` have no one guard in the code to take out: the order is `run_write`'s whole shape, and a commit runs the one `decide` whether a task asked first or not. They are walked from the model's side only.

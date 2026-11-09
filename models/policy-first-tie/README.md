@@ -21,6 +21,6 @@ It holds 11 of the model's 13 rules: `policy_decides_before_the_step`, `a_confli
 Each with the walk at its commit on a workspace, the line it printed:
 
 - With each of the 11 rules out of the model, the walks find the two apart, by the run `79` makes (`RESULTS.md` of the model has each line).
-- With guards taken out of the code, on a scratch commit never pushed: see `../kernel/stateright/policy-first/RESULTS.md`, "The walk".
+- With eight guards taken out of the code, one at a time on a scratch commit never pushed, the walk fails on each: `run_write`'s `refused_first` of a used key, its repeat before the policy, `asked_first`'s first move and its `of_nothing`, `commit_journaling`'s refusal that writes nothing, `as_its_caller_hears`, `read_of_nothing`, and the Cedar door's budget. `../kernel/stateright/policy-first/RESULTS.md`, "The walk against the real code", has what each printed.
 
 The machine numbers positions from 0 and the model counts commits, so the model's `at` of n is the machine's last position n - 1, and none at 0.
