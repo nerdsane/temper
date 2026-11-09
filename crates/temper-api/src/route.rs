@@ -166,9 +166,6 @@ fn status_route(path: &str) -> Option<Route> {
 
 /// The route of this method and path, if it is one.
 pub fn route_of(method: &str, path: &str) -> Option<Route> {
-    if method == GET && path.starts_with(STATUS_PATH) {
-        return status_route(path);
-    }
     let segments: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
     if method == GET {
         return match segments.as_slice() {
