@@ -25,7 +25,6 @@ scenario=two_tenants_race_for_one_pair seed=1 commit=9e9bc92e64656b5186b67234521
 scenario=marks_say_who_makes_an_app seed=1 commit=9e9bc92e64656b5186b67234521d44ea1f2f3127 assertion=the cluster's first start got no answer from the cluster's platform log
 scenario=an_outage_is_no_verdict_on_a_credential seed=1 commit=9e9bc92e64656b5186b67234521d44ea1f2f3127 assertion=the cluster's first start got no answer from the cluster's platform log
 scenario=a_quint_app_answers_its_own_tenant seed=1 commit=9e9bc92e64656b5186b67234521d44ea1f2f3127 assertion=the cluster's first start got no answer from the cluster's platform log
-scenario=history_route_walks_a_records_pages seed=0 commit=dbc8f07f712e82b1328a413f350899740ffa78cd assertion=a history of a record no move made should have been refused as no_such_record, and got 404 {"code":"undeclared_route"}
 
 ## What the scenarios need of the production code
 

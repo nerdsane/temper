@@ -75,7 +75,7 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
     let platform = world.platform_credential();
     let app = world.app_by(&ann, "notes")?;
     let the_note = format!("/apps/{app}/tdata/{NOTE_SET}('n1')");
-    let history = format!("{the_note}/history");
+    let history = format!("{the_note}/$history");
 
     refused_with_a_reason(&world.http(&get(&history, Some(&ann)))?, "a history before any bundle")?;
     let proposal = world.post(&format!("/apps/{app}/bundles"), Some(&ann), &notes_bundle());
@@ -98,7 +98,7 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
         return Err("three moves left no three positions".into());
     };
 
-    let first = world.http(&get(&format!("{history}?most=2"), Some(&ann)))?;
+    let first = world.http(&get(&format!("{history}?$top=2"), Some(&ann)))?;
     goes(&first, "the owner's first page")?;
     holds(&first, &SAYS[..2], "the first page")?;
     if number(&first, "position") != *last {
@@ -118,7 +118,7 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
     let Some(next) = number(&first, "next") else {
         return Err("the first page leaves no cursor".into());
     };
-    let rest = world.http(&get(&format!("{history}?most=2&after={next}"), Some(&ann)))?;
+    let rest = world.http(&get(&format!("{history}?$top=2&$skiptoken={next}"), Some(&ann)))?;
     goes(&rest, "the owner's next page")?;
     holds(&rest, &SAYS[2..], "the next page")?;
     says_it(&rest, r#""next":null"#, "a page that reached the last move")?;
@@ -140,11 +140,12 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
     refused_with_a_reason(&world.http(&with_a_body)?, "a history with a body")?;
     for query in [
         "$select=says",
-        "most=0",
-        "most=two",
-        "after=1&after=2",
-        "most=1&most=2",
-        "most",
+        "most=2",
+        "$top=0",
+        "$top=two",
+        "$top=129",
+        "$top=1&$top=2",
+        "$skiptoken=two",
     ] {
         let path = format!("{history}?{query}");
         refused_with_a_reason(
