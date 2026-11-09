@@ -33,11 +33,12 @@ use temper_check::loader_checks::Ceilings;
 use temper_check::obligation::on_terms::move_over_terms;
 use temper_check::one_meaning::{Disagreement, compare_move, values_of_the_move};
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Action, Effect, FollowOn, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, Sources, Target};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::STAMP_NAMES;
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
+use temper_ir::schema::InputSource;
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_quint::library::TEXT as LIBRARY;
 use temper_step::explore::{ExploreStep, InputValues, Instance, RecordSlots};
@@ -419,6 +420,15 @@ fn with_its_generated_part(spec: String) -> Option<String> {
     }
 }
 
+/// A trace stops at a move whose input only the kernel gives (`quint::replay_trace`), so with no other first move it never
+/// starts. `checks/49-quint-walks-the-step` reads such moves, for the samples it lists.
+fn a_first_move_can_be_asked(app: &App) -> bool {
+    app.actions
+        .iter()
+        .filter(|action| matches!(action.sources, Sources::Absent | Sources::Opening(_)))
+        .any(|action| action.input.keys.iter().all(|key| key.source == InputSource::Caller))
+}
+
 /// Every Quint file in the tree an app loads from, beside the fixture: the module last in it is what its wrapper steps.
 fn every_other_app_in_the_tree(
     scratch: &Path,
@@ -454,7 +464,11 @@ fn every_other_app_in_the_tree(
         fs::write(dir.join("temper.qnt"), LIBRARY).map_err(|e| e.to_string())?;
         let table = TransitionTable::new(admitted.ir);
         println!("one-meaning: {path}");
-        traces_against_the_step(&dir, "app.qnt", main, &spec, &table, broken)?;
+        if a_first_move_can_be_asked(table.app()) {
+            traces_against_the_step(&dir, "app.qnt", main, &spec, &table, broken)?;
+        } else {
+            println!("one-meaning: no trace of it reads here, since each first move's input is the kernel's to give");
+        }
         reported_paths_as_tests(&dir, "app.qnt", main, &spec, table.app(), &mut tallies.0)?;
         stored_proofs_through_the_judges(path, table.app(), tools, &mut tallies.1)?;
     }
