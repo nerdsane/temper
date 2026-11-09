@@ -20,6 +20,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
+use std::time::Instant;
 
 use crate::dst::DstLine;
 use crate::ledger::Tree;
@@ -413,30 +414,31 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
             let (chosen, next, done, clean) = (&chosen, &next, &done, &clean);
             scope.spawn(move || {
                 while let Some(plant) = chosen.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let started = Instant::now();
                     let tried = bench.try_plant(plant, clean);
                     if let Ok((verdict, why)) = &tried {
                         println!("{}/{}: {verdict} by {}: {why}", plant.id, plant.name, plant.check);
                     }
                     if let Ok(mut done) = done.lock() {
-                        done.push((plant.file.clone(), tried));
+                        done.push((plant.file.clone(), tried, started.elapsed().as_secs()));
                     }
                 }
             });
         }
     });
-    let mut verdicts: HashMap<String, (&str, String)> = HashMap::new();
-    for (file, tried) in done.into_inner().unwrap_or_default() {
-        verdicts.insert(file, tried?);
+    let mut verdicts: HashMap<String, (&str, u64)> = HashMap::new();
+    for (file, tried, secs) in done.into_inner().unwrap_or_default() {
+        verdicts.insert(file, (tried?.0, secs));
     }
 
     let mut ok = strays.is_empty();
     let mut lines = String::new();
     for plant in chosen {
-        let Some((verdict, _)) = verdicts.get(&plant.file) else {
+        let Some((verdict, secs)) = verdicts.get(&plant.file) else {
             return Err(format!("{}/{} has no verdict", plant.id, plant.name));
         };
         lines.push_str(&format!(
-            "{}/{} {} {verdict} {}\n",
+            "{}/{} {} {verdict} {} {secs}\n",
             plant.id,
             plant.name,
             if plant.check.is_empty() { "-" } else { &plant.check },
