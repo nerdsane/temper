@@ -27,6 +27,7 @@
 mod apply;
 mod arith;
 pub mod basis;
+mod coefficients;
 pub use temper_ir::hash;
 mod lean;
 pub mod schema;
@@ -1227,18 +1228,6 @@ impl<'t, 'l> Judge<'t, 'l> {
 
 /*@ } @*/
 
-impl Judge<'_, '_> {
-    /// What `arith_poly_norm` concludes, if it is a formula. Its proof doesn't stand yet, so this is outside what
-    /// `checks/49-core-proofs` proves.
-    fn by_normal_form(&mut self, given_args: &[Arg]) -> Result<TermId, Why> {
-        let concluded = arith::arith_poly_norm(self.terms, given_args)?;
-        if self.terms.sort_of(concluded)? != BOOL {
-            return Err(Why::Term(TermError::IllSorted));
-        }
-        Ok(concluded)
-    }
-}
-
 /// One proof being checked.
 struct Run<'t, 'l> {
     judge: Judge<'t, 'l>,
@@ -1336,10 +1325,6 @@ impl<'t> Run<'t, '_> {
                     &given_args,
                 )?
             }
-            Form::Computed {
-                rule: Computed::ArithPolyNorm,
-                ..
-            } => self.judge.by_normal_form(&given_args)?,
             Form::Computed { rule, .. } => {
                 self.judge
                     .by_computed(rule, &given_premises, &given_args, &self.lemma_facts)?

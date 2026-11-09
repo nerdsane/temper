@@ -211,15 +211,19 @@ text and call these, `Run::term`, `Run::hold_lemma`, which is where a lemma's re
 | `evaluate` | `evaluate` | `arith::evaluate` | yes |
 | `arith_sum_ub` | `arithSumUb` | `arith::arith_sum_ub` | yes |
 | `arith_mult_pos`, `arith_mult_neg` | `arithMultPos`, `arithMultNeg` | `arith::arith_multiply` | yes |
-| `arith_poly_norm` | `arithPolyNorm` | `arith::arith_poly_norm` | not yet |
+| `arith_poly_norm` | `arithPolyNorm` | `arith::arith_poly_norm` | yes, as below |
 | `arith_poly_norm_rel` | `arithPolyNormRel` | `arith::arith_poly_norm_rel` | yes |
 | `int_tight_ub`, `int_tight_lb` | `intTightUb`, `intTightLb` | `arith::int_tighten` | yes |
 | the four rows whose variable spreads into a list | `Checker/Rules/Lists.lean` | `schema::apply_row` | yes, as below |
 
-`arith_poly_norm` isn't proved because Lean's normal form and the Rust's are different programs over different data:
-Lean's is a list and folds products from the right, and the Rust's is a sorted map that folds them from the left, so
-the proof needs Lean's normal form to be one function of its monomials up to order, which it doesn't yet have.
-`Judge::by_normal_form` runs it, outside what Verus proves, and the cases hold it as they did.
+`arith_poly_norm` is one rule in two programs over different data: Lean's normal form is a list that folds a product
+from the right, and the Rust's is a sorted map that folds it from the left. So what `lean.rs` mirrors of it is Lean's
+program, line for line, and `coefficients.rs` proves that program is one function of its monomials: every operation
+says what it does to a monomial's coefficient, a product can be gathered either way (`lemma_mul_assoc`), and two forms
+with one coefficient everywhere have the difference `isZero` asks of (`lemma_difference_is_zero`). `says` in `arith.rs`
+ties a map to Lean's list: each key has the coefficient the list gives its atoms, and each monomial the list gives a
+coefficient is some key. The promise is one way, so the Rust may refuse what Lean's takes, and it does: `-` that isn't
+binary and `-` of more than one, which Lean reads as an atom, and any polynomial past `POLYNOMIAL_TERMS` or `i128`.
 
 **The rows that are data.** `schema::apply_row` is what `apply_schema` does once it has read a row's four texts, and
 it promises that what it gives is what `row_apply` in `lean.rs`, which is Lean's `Row.apply`, gives on the row that
@@ -304,9 +308,11 @@ Verus can say there are no others.
 ## What's not done
 
 - **Verus's mirror of Lean is compared by reading.** `lean.rs` says what Lean says only as far as a reader who holds
-  the two side by side can tell, and nothing mechanical ties them yet. The cases in `both/` run the Rust, which Verus
-  holds to `lean.rs`, against Lean's own checker on 342 edges, which is what catches a mirror that says something else
-  where a case reaches it. `arith_poly_norm` is the one row Verus doesn't hold, so the cases alone hold it.
+  the two side by side can tell. Nothing proves they agree, and two things hold them together. `checks/core-proofs/mirror.py`
+  pins each pair's text in `mirror.txt`, so neither side moves without someone saying they read the two again, and it
+  fails on a definition of the Lean a rule's code answers to with no pair and no reason. That forces the reading and
+  doesn't do it. And the cases in `both/` run the Rust, which Verus holds to `lean.rs`, against Lean's own checker on
+  342 edges, which is what catches a mirror that says something else where a case reaches it.
 - **The gate runs these only where it has Lean.** `checks/49-lean-checker` runs `check.sh`, and a machine with
   no Lean can't pass it. So `checks/43-small-checker` also holds the Rust checker to every case here, with no
   Lean, though only `check.sh` holds the two to each other.

@@ -159,7 +159,8 @@ pub fn before_step<A: Actor>(step: &Step, cluster: &Cluster<A>) -> Before {
                 _ => None,
             });
         }
-        Step::Work(node, work) => {
+        // A commit under a torn read is still a commit: a commit writes, and only reads fail.
+        Step::Work(node, work) | Step::TearDiskWork(node, work) => {
             before.commit = cluster.commit_on_its_way(*node, *work).and_then(|activation| {
                 let rows = cluster.rows_digest(*node, &activation.actor)?;
                 Some((hold(activation), rows))
@@ -200,6 +201,61 @@ fn commit_in_the_store<A: Actor>(cluster: &Cluster<A>, actor_prefix: &str, epoch
     rebuild_commit(&files).ok()?.map(|(_, commit)| commit)
 }
 
+/// A tool that starts an actor from an image writes straight to the bucket, as the holder of the first
+/// epoch would: it claims it, stores a snapshot as the area's first file, and leaves a record that names
+/// nobody, so the next claim takes the next epoch and restores from that file. It is no node.
+fn outside_did<A: Actor>(operations: &[Operation], cluster: &Cluster<A>, steps: &mut Vec<ProtocolStep>) {
+    let keys = || operations.iter().map(Operation::key);
+    let Some(actor) = keys().find_map(|key| actor_named(key.strip_suffix("/owner.json")?)) else {
+        return;
+    };
+    let Some(record) = cluster.owner_of(&actor).as_ref().map(found_of) else {
+        return;
+    };
+    const TOOL: Holder = Holder { node: 0, boot: 0 };
+    let hold = Hold {
+        holder: TOOL,
+        actor: actor.clone(),
+        epoch: record.epoch,
+    };
+    steps.push(ProtocolStep::EpochWritten {
+        actor: actor.clone(),
+        record: EpochRecord {
+            owner: Some(TOOL),
+            ..record
+        },
+    });
+    steps.push(ProtocolStep::Acquire { hold: hold.clone() });
+    steps.push(ProtocolStep::Recover {
+        hold: hold.clone(),
+        load: Load::New,
+    });
+    for file in keys().filter_map(parse_file_key) {
+        let commit = commit_in_the_store(cluster, &file.actor_prefix, file.epoch);
+        steps.push(ProtocolStep::StageFile {
+            hold: hold.clone(),
+            file: file.txid,
+            snapshot: file.snapshot,
+            commit: commit.unwrap_or_default(),
+        });
+        steps.push(ProtocolStep::StoreReceive {
+            hold: hold.clone(),
+            file: file.txid,
+            snapshot: file.snapshot,
+            commit,
+        });
+    }
+    steps.push(ProtocolStep::EpochWritten {
+        actor: actor.clone(),
+        record,
+    });
+    steps.push(ProtocolStep::Unload {
+        node: TOOL.node,
+        actor,
+        how: LetGo::HandedOff,
+    });
+}
+
 const fn found_of(owner: &Owner) -> EpochRecord {
     EpochRecord {
         owner: match owner.holder {
@@ -233,6 +289,9 @@ impl Recording {
         if let Some(store) = before.store {
             Self::store_did(store, cluster, &mut steps);
         }
+        if let Step::Outside(operations) = taken {
+            outside_did(operations, cluster, &mut steps);
+        }
         match taken {
             Step::CorruptDisk(node, _) | Step::CorruptDiskBytes(node, _) => {
                 self.damaged.insert(*node);
@@ -243,7 +302,7 @@ impl Recording {
             _ => {}
         }
         let ended = self.report(taken, before.report, said, &mut steps);
-        if let (Some((hold, in_run)), Step::Work(node, work)) = (before.commit, taken)
+        if let (Some((hold, in_run)), Step::Work(node, work) | Step::TearDiskWork(node, work)) = (before.commit, taken)
             && cluster.commit_went_through(*node, *work)
             && let Some(after) = cluster.rows_digest(*node, &hold.actor)
         {
