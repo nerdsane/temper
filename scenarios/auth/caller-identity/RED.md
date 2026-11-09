@@ -96,3 +96,9 @@ These scenarios' own files changed for one reason: the IR's text and maps became
 scenario=a_credential_is_read_one_way seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=create_tenant on cluster-platform should have committed, and got Refused { reason: NoSuch, read: [] }
 scenario=key_sets_are_checked_where_they_enter seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=create_tenant on cluster-platform should have committed, and got Refused { reason: NoSuch, read: [] }
 scenario=platform_names_stay_out_of_tenant_reach seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=create_tenant on cluster-platform should have committed, and got Refused { reason: NoSuch, read: [] }
+
+## A verifier is a closed type
+
+`platform_names_stay_out_of_tenant_reach` builds a route, and a route's verifier is now `VerifierKind::Hmac` and no name, so its file follows that with no assertion changed. Editing a scenario needs a new red, so the commit named below took out the refusal of a bundle that names the platform, and the scenario failed on its own assertion. The commit after this line puts the code back byte for byte. This ran on a build workspace, through `ws-run`.
+
+scenario=platform_names_stay_out_of_tenant_reach seed=0 commit=ac3b971310e5e35717aed4a833912642af1fde21 assertion=an action named GenerateCedarPolicy should have been refused for naming the platform, and got Ok(())
