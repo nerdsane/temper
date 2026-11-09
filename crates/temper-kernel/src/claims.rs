@@ -270,6 +270,20 @@ proof fn one_byte_of_its_nibbles(one: u8, other: u8)
     ;
 }
 
+/// Where hex says each byte's two digits.
+proof fn digits_of(bytes: Seq<u8>, at: int)
+    requires
+        0 <= at < bytes.len(),
+    ensures
+        hex_of(bytes)[2 * at] == hex_digit(bytes[at] >> 4u8),
+        hex_of(bytes)[2 * at + 1] == hex_digit(bytes[at] & 15u8),
+{
+    assert((2 * at) % 2 == 0);
+    assert((2 * at) / 2 == at);
+    assert((2 * at + 1) % 2 == 1);
+    assert((2 * at + 1) / 2 == at);
+}
+
 /// Hex says one list of bytes one way.
 proof fn one_hex_one_list(one: Seq<u8>, other: Seq<u8>)
     requires
@@ -282,6 +296,8 @@ proof fn one_hex_one_list(one: Seq<u8>, other: Seq<u8>)
     assert forall|at: int| 0 <= at < one.len() implies one[at] == other[at] by {
         nibbles_of(one[at], 0, 0);
         nibbles_of(other[at], 0, 0);
+        digits_of(one, at);
+        digits_of(other, at);
         assert(hex_of(one)[2 * at] == hex_of(other)[2 * at]);
         assert(hex_of(one)[2 * at + 1] == hex_of(other)[2 * at + 1]);
         a_digit_reads_back(one[at] >> 4u8);
@@ -389,6 +405,8 @@ pub proof fn every_name_is_an_actor_id(set: Seq<u8>, id: Seq<u8>)
         } else {
             let place = at - set.len() - 2;
             assert(name.skip(set.len() as int + 2)[place] == hex_of(id)[place]);
+            assert(place == 2 * (place / 2) + place % 2);
+            digits_of(id, place / 2);
             nibbles_of(id[place / 2], 0, 0);
             a_digit_reads_back(id[place / 2] >> 4u8);
             a_digit_reads_back(id[place / 2] & 15u8);
@@ -634,6 +652,7 @@ fn id_named(set: &[u8], name: &[u8]) -> Option<Vec<u8>> /*@ named found @*/
                                 assert(part[2 * pair] == name@[at as int]);
                                 assert(part[2 * pair + 1] == name@[next as int]);
                                 nibbles_of(other[pair], 0, 0);
+                                digits_of(other, pair);
                                 a_digit_reads_back(other[pair] >> 4u8);
                                 a_digit_reads_back(other[pair] & 15u8);
                             }
