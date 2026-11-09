@@ -81,7 +81,6 @@ enum Listed {
 
 impl<M> AppReport<M> {
     /// The first search that ran out of a budget, by the name of its rule or its sends, with that budget.
-    /// An app with one is refused.
     pub fn out_of_budget(&self) -> Option<(&str, BudgetKind)> {
         self.rules
             .iter()

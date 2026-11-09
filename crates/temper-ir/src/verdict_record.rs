@@ -43,7 +43,7 @@ pub const PROOF_CHECKER_TABLE: &str = "d241312109af6927144d04ce74703f8dd99f6ca22
 /// The hash of B-04's work limits as `limits.rs` holds them, as the admission check takes it. A verdict's key
 /// names the budget it was worked out under, so values that change can't keep the old key: move `calibration`
 /// with this.
-pub const CALIBRATED_VALUES: &str = "39a0561c18674dab6541966a42eaa3144628652ec6ef671c77078b458e4a93ad";
+pub const CALIBRATED_VALUES: &str = "8fc18c4bef0932dd1767b00939396a606ca8222956f6077931377a470358ab6f";
 
 /// What a verdict is held under.
 #[derive(Clone, Debug, PartialEq, Eq)]

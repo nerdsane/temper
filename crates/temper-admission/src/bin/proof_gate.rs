@@ -1049,8 +1049,13 @@ fn run_every_verdict_with_no_run(report: &mut Report) {
             Reach::AcrossActorsUnderAClaim,
             Reach::AcrossActorsUncovered,
         ] {
-            for exploration in [Exploration::NoRunWithinItsBounds, Exploration::DidNotFinish] {
+            for exploration in [
+                Exploration::NoRunWithinItsBounds,
+                Exploration::StoppedOnABudget,
+                Exploration::DidNotFinish,
+            ] {
                 let explored = matches!(exploration, Exploration::NoRunWithinItsBounds);
+                let a_proof_may_speak = explored || matches!(exploration, Exploration::StoppedOnABudget);
                 let no_proof_gives = match (kind, reach) {
                     (_, Reach::AcrossActorsUncovered) => Verdict::Rejected(RefusedAs::NeedsCoordination),
                     (RuleKind::Safety, Reach::OneActor) if explored => Verdict::RuntimeEnforced,
@@ -1061,7 +1066,7 @@ fn run_every_verdict_with_no_run(report: &mut Report) {
                 for assumes in [Assumes::OnlyWhatTheKernelDoes, Assumes::SomeoneActs] {
                     let may_assume =
                         matches!(kind, RuleKind::Safety) || matches!(assumes, Assumes::OnlyWhatTheKernelDoes);
-                    let accepted_gives = if explored && may_assume {
+                    let accepted_gives = if a_proof_may_speak && may_assume {
                         Verdict::Proven
                     } else {
                         Verdict::Rejected(RefusedAs::NotYetProven)

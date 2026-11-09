@@ -210,7 +210,7 @@ fn read_calibration() -> Result<(u64, Vec<Row>), String> {
 /// What the app's budget stands for is arithmetic on what the one calibration measured, so a number that
 /// moves past it fails here, whatever this machine is. Budgets only tighten: a row may be under what its
 /// measure allows, never over.
-fn the_numbers_stand_for_under_three_seconds(log: &mut Log) -> Result<(), String> {
+fn the_numbers_stand_for_under_six_seconds(log: &mut Log) -> Result<(), String> {
     let (version, rows) = read_calibration()?;
     log.check(
         version == THIS_RELEASE.calibration,
@@ -275,8 +275,8 @@ fn the_numbers_stand_for_under_three_seconds(log: &mut Log) -> Result<(), String
     // Under a second until decision 100: "if budget is BOUT HOW LONG CHECKER CAN RUN - YOU CAN relax it but checker
     // still needs to be fast".
     log.check(
-        second < 3000,
-        format!("the shares of each unit come to {second} ms, so an app's budget stands for under three seconds"),
+        second < 6000,
+        format!("the shares of each unit come to {second} ms, so an app's budget stands for under six seconds"),
     );
     log.check(
         BYTES_PER_EXPLORED_STATE.value().0 <= 12_700,
@@ -891,7 +891,7 @@ fn exploring_past_a_budget_is_refused(log: &mut Log) {
 
 pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
     let tools = tools_at(solvers, scratch)?;
-    the_numbers_stand_for_under_three_seconds(log)?;
+    the_numbers_stand_for_under_six_seconds(log)?;
     the_apps_fit(&tools, log)?;
     a_change_reproves_only_what_it_changed(&tools, log)?;
     a_stored_proof_changes_no_answer(&tools, log)?;

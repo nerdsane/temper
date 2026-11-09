@@ -619,8 +619,8 @@ pub const CVC5_WORK: Limit<Count> = Limit::new(
     Reason::Attack("a question built to keep a solver working forever, which would hold the install gate"),
 );
 
-// B-04's budgets, calibrated once on the reference machine so that an app's stands for under three seconds, of which
-// proof's stand for under one. `proofs/budget/calibration.txt` holds what they were worked out from, and
+// B-04's budgets, calibrated once on the reference machine so that an app's stands for under six seconds, of which
+// proof's stand for four. `proofs/budget/calibration.txt` holds what they were worked out from, and
 // `checks/82-proof-budget` holds them to it. Raising one needs Sesh's approval, which he gave for those that only limit
 // how long the search and the checker run: "if budget is BOUT HOW LONG CHECKER CAN RUN - YOU CAN relax it but checker
 // still needs to be fast" (decision 100).
@@ -628,14 +628,14 @@ pub const CVC5_WORK: Limit<Count> = Limit::new(
 /// What one rule's proofs may cost in cvc5's own resource count.
 pub const CVC5_UNITS_PER_RULE: Limit<Count> = Limit::new(
     "cvc5 resource units per rule",
-    Count(22_500),
+    Count(112_500),
     Reason::Spec("B-04: a budget per rule, so that one hard rule can't starve the rest"),
 );
 
 /// What all of an app's proofs may cost in cvc5's own resource count.
 pub const CVC5_UNITS_WHOLE_APP: Limit<Count> = Limit::new(
     "cvc5 resource units over a whole app",
-    Count(90_000),
+    Count(450_000),
     Reason::Spec("B-04: a budget per app, which does not scale with its rules"),
 );
 
@@ -643,20 +643,20 @@ pub const CVC5_UNITS_WHOLE_APP: Limit<Count> = Limit::new(
 pub const CVC5_UNITS_PER_START: Limit<Count> = Limit::new(
     "cvc5 resource units charged for a start",
     Count(6_000),
-    Reason::Spec("B-04: an app of many small questions stays inside the second its budget stands for"),
+    Reason::Spec("B-04: an app of many small questions stays inside the time its budget stands for"),
 );
 
 /// What one rule's second opinions may cost in Z3's own resource count.
 pub const Z3_UNITS_PER_RULE: Limit<Count> = Limit::new(
     "z3 resource units per rule",
-    Count(25_000),
+    Count(125_000),
     Reason::Spec("B-04: a budget per rule, in each named solver's units"),
 );
 
 /// What all of an app's second opinions may cost in Z3's own resource count.
 pub const Z3_UNITS_WHOLE_APP: Limit<Count> = Limit::new(
     "z3 resource units over a whole app",
-    Count(100_000),
+    Count(500_000),
     Reason::Spec("B-04: a budget per app, in each named solver's units"),
 );
 
@@ -670,14 +670,14 @@ pub const Z3_UNITS_PER_START: Limit<Count> = Limit::new(
 /// How many commands of proofs the small checker may run for one rule.
 pub const CHECKER_STEPS_PER_RULE: Limit<Count> = Limit::new(
     "proof-checker steps per rule",
-    Count(3_750),
+    Count(18_750),
     Reason::Spec("B-04: proof-checker steps, per rule"),
 );
 
 /// How many commands of proofs the small checker may run for one app.
 pub const CHECKER_STEPS_WHOLE_APP: Limit<Count> = Limit::new(
     "proof-checker steps over a whole app",
-    Count(15_000),
+    Count(75_000),
     Reason::Spec("B-04: proof-checker steps, per app"),
 );
 
@@ -700,7 +700,7 @@ pub const EXPLORED_STATES_WHOLE_APP: Limit<Count> = Limit::new(
 /// since the numbers it names are, and it moves with them.
 pub const CALIBRATION_VERSION: Limit<Count> = Limit::new(
     "calibration version of these budgets",
-    Count(3),
+    Count(4),
     Reason::Spec("B-04: a verdict's key names the calibration it was worked out under"),
 );
 
