@@ -368,7 +368,7 @@ impl World {
         let reply = self.do_move(action, who, input)?;
         match MoveReply::from_bytes(&reply)? {
             MoveReply::Applied { .. } => Ok(()),
-            refused @ MoveReply::Refused { .. } => Err(MachineError(format!("{action} by {who}: {refused:?}"))),
+            other => Err(MachineError(format!("{action} by {who}: {other:?}"))),
         }
     }
 
