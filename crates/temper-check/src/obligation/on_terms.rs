@@ -111,6 +111,7 @@ pub enum Fact {
     ActingFor,
     CausedBy(Cause),
     CallerIs(CallerKind),
+    AgentKindIs(Name),
 }
 
 impl Fact {
@@ -123,6 +124,7 @@ impl Fact {
             Fact::ActingFor => one.principal.acting_for().cloned().map(Value::User),
             Fact::CausedBy(cause) => Some(Value::Bool(one.cause == *cause)),
             Fact::CallerIs(kind) => Some(Value::Bool(one.principal.kind() == *kind)),
+            Fact::AgentKindIs(kind) => Some(Value::Bool(one.principal.agent_kind() == Some(kind))),
         }
     }
 }
@@ -186,6 +188,7 @@ pub struct OnTerms {
     facts: Vec<(TermId, Fact)>,
     definitions: BTreeMap<NameId, Definition>,
     made: u64,
+    past_a_limit: bool,
 }
 
 impl OnTerms {
@@ -213,6 +216,7 @@ impl OnTerms {
             facts: Vec::new(),
             definitions: BTreeMap::new(),
             made: 0,
+            past_a_limit: false,
         })
     }
 
@@ -234,13 +238,25 @@ impl OnTerms {
         &self.definitions
     }
 
+    /// Did a term of this move grow past what a term may be? What a move's term can't hold says nothing of the move.
+    pub fn went_past_a_limit(&self) -> bool {
+        self.past_a_limit
+    }
+
+    fn noting_a_limit(&mut self, made: Result<TermId, TermError>) -> Step<TermId> {
+        self.past_a_limit |= matches!(made, Err(TermError::Limit(_)));
+        made.map_err(stopped_by)
+    }
+
     fn apply(&mut self, function: &str, args: Vec<TermId>) -> Step<TermId> {
         let symbol = self.terms.name(function);
-        self.terms.call(symbol, args).map_err(stopped_by)
+        let made = self.terms.call(symbol, args);
+        self.noting_a_limit(made)
     }
 
     fn op(&mut self, op: Op, args: Vec<TermId>) -> Step<TermId> {
-        self.terms.op(op, args).map_err(stopped_by)
+        let made = self.terms.op(op, args);
+        self.noting_a_limit(made)
     }
 
     /// What `outer` was built from, if it is one of these functions of one thing.
@@ -487,6 +503,15 @@ impl ValueSide for OnTerms {
 
     fn caller_is(&mut self, kind: CallerKind) -> Step<TermId> {
         let var = self.fact(&format!("caller_is_{kind:?}"), BOOL, Fact::CallerIs(kind));
+        self.of_truth(var)
+    }
+
+    fn agent_kind_is(&mut self, kind: &Name) -> Step<TermId> {
+        let var = self.fact(
+            &format!("agent_kind_is_{}", kind.as_str()),
+            BOOL,
+            Fact::AgentKindIs(kind.clone()),
+        );
         self.of_truth(var)
     }
 

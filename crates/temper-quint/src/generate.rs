@@ -4,13 +4,15 @@
 //! type, its action templates and the wrapper Quint's simulator runs, so Quint's tools read the file as it
 //! stands. The loader runs this again on what it admits and refuses any difference.
 
+use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_quint_parser::{Expr, Location, Span, Type, TypeKind};
 
-use crate::forms::{annotated, moves_of, parent_of, record_of};
+use crate::forms::{annotated, moves_of, parent_of, record_of, texts_of, value_of};
+use crate::lower::AGENT_KINDS;
 use crate::program::{Indexed, Program, TypeDeclared};
 use crate::refusal::{Reason, Refusal};
 
@@ -547,6 +549,19 @@ fn sample_of_name(program: &Program<'_>, index: usize, name: &str, depth: DepthL
     }
 }
 
+/// Who Quint's simulator picks a caller from: an agent of each kind the app declares, beside the library's own.
+fn people_to_pick_from(program: &Program<'_>) -> String {
+    let declared = program.modules.last().and_then(|app| value_of(app, AGENT_KINDS));
+    let kinds = declared.and_then(texts_of).filter(|kinds| !kinds.is_empty());
+    kinds.map_or_else(
+        || String::from("wrapper_people"),
+        |kinds| {
+            let quoted: Vec<String> = kinds.iter().map(|kind| format!("\"{kind}\"")).collect();
+            format!("wrapper_people_of(Set({}))", quoted.join(", "))
+        },
+    )
+}
+
 /// The app module's part: the clock and the whole file's `init` and `step`, which is all Quint's tools run.
 fn write_app_part(program: &Program<'_>, out: &mut String) {
     let records: Vec<&Indexed<'_>> = program
@@ -559,7 +574,9 @@ fn write_app_part(program: &Program<'_>, out: &mut String) {
         out.extend(["    ", record.name, "::", record.name, "_init,\n"]);
     }
     out.push_str("  }\n");
-    out.push_str("  action step: bool = {\n    nondet principal = oneOf(wrapper_people)\n");
+    out.push_str("  action step: bool = {\n    nondet principal = oneOf(");
+    out.push_str(&people_to_pick_from(program));
+    out.push_str(")\n");
     out.push_str("    val c: Ctx = { now: now, principal: principal, cause: ByRequest }\n    all {\n");
     out.push_str("      now' = after(now, seconds(1)),\n      any {\n");
     for moved in &records {

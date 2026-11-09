@@ -822,6 +822,9 @@ pub struct Sim<M: MakesMachine> {
     /// The body of each outcome that waits behind a check, by the process and its ticket.
     tickets: BTreeMap<(u64, u64), Vec<u8>>,
     /// What each read of an epoch record found when it reached the bucket.
+    /// `Event::Released`'s `found_own` is read from this, and only `check_trace` fills it, so the assertion
+    /// library's `a_reply_comes_only_from_a_current_holder` rests on the trace check's recording: with
+    /// `check_trace` switched off whole, that property breaks on every release.
     epoch_reads: BTreeMap<ReadId, Option<EpochRecord>>,
     /// How often each kind did harm, as far as `landed_seen` of the harness's records say.
     fired: BTreeMap<FaultKind, u64>,

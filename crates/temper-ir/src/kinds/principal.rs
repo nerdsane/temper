@@ -3,7 +3,9 @@
 //! No bundle holds one: a spec's literal may not, and an input a caller gives may not. A skin names
 //! neither constructor, and the loader refuses a spec that writes a principal.
 
-use crate::values::OpaqueId;
+use alloc::boxed::Box;
+
+use crate::values::{Name, OpaqueId};
 
 /*~ data { ~*/
 
@@ -24,14 +26,32 @@ pub struct Principal {
     kind: CallerKind,
     id: OpaqueId,
     acting_for: Option<OpaqueId>,
+    /// Boxed, since few principals hold one and every value makes room for a principal.
+    agent_kind: Option<Box<Name>>,
 }
 
 /*~ } ~*/
 
 impl Principal {
-    /// The kernel builds this once it has verified who is calling.
+    /// The kernel builds this once it has verified who is calling. This holds no agent kind.
     pub fn verified(kind: CallerKind, id: OpaqueId, acting_for: Option<OpaqueId>) -> Self {
-        Self { kind, id, acting_for }
+        Self {
+            kind,
+            id,
+            acting_for,
+            agent_kind: None,
+        }
+    }
+
+    /// An agent acting for this person, of the kind a verified claim named if its issuer's binding lists that kind
+    /// (S-AUTH-08). Nothing else gives a principal a kind, and this makes only an agent, so a person has none.
+    pub fn verified_agent(id: OpaqueId, person: OpaqueId, agent_kind: Option<Name>) -> Self {
+        Self {
+            kind: CallerKind::AgentForPerson,
+            id,
+            acting_for: Some(person),
+            agent_kind: agent_kind.map(Box::new),
+        }
     }
 
     pub fn kind(&self) -> CallerKind {
@@ -45,6 +65,12 @@ impl Principal {
     /// The person behind the move, if any.
     pub fn acting_for(&self) -> Option<&OpaqueId> {
         self.acting_for.as_ref()
+    }
+
+    /// The agent type apps read, not one of the caller kinds. Only an agent can have one, and an agent whose kind
+    /// no list held has none, which is never the same as having some other.
+    pub fn agent_kind(&self) -> Option<&Name> {
+        self.agent_kind.as_deref()
     }
 }
 

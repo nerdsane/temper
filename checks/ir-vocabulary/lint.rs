@@ -120,6 +120,7 @@ const CLOSED_ENUMS: [(&str, &[&str]); 24] = [
             "Context",
             "CausedBy",
             "CallerIs",
+            "AgentKindIs",
             "Field",
             "Stamp",
             "Unary",
@@ -224,7 +225,7 @@ const NO_CATCH_ALL: [&str; 19] = [
 
 /// Each operator and form the library lists, and the one thing it lowers to. A word with no `::` is what
 /// the skin reads whole, with no operator of the IR's own: a value it computes as it lowers, or a form.
-const LIBRARY_OPERATORS: [(&str, &str); 91] = [
+const LIBRARY_OPERATORS: [(&str, &str); 92] = [
     ("and", "ManyOp::And"),
     ("or", "ManyOp::Or"),
     ("not", "UnaryOp::Not"),
@@ -295,6 +296,7 @@ const LIBRARY_OPERATORS: [(&str, &str); 91] = [
     ("is_app", "Expr::CallerIs"),
     ("is_platform", "Expr::CallerIs"),
     ("is_anonymous", "Expr::CallerIs"),
+    ("agent_kind_is", "Expr::AgentKindIs"),
     ("by_request", "Expr::CausedBy"),
     ("by_timer", "Expr::CausedBy"),
     ("by_intent", "Expr::CausedBy"),
