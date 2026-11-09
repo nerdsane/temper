@@ -45,6 +45,11 @@ scenario=platform_facts_live_in_their_logs seed=1 commit=c93f4408c4d1f1d491c5fe6
 scenario=a_deleted_tenant_is_gone_for_good seed=1 commit=b70ccd0e7b3233c81a6f2faaf1afeaebfd0f44d0 assertion=a tenant's delete left its key tdc88c0cdb296e7d50b720b13e951a41c-/data whole
 scenario=platform_facts_live_in_their_logs seed=1 commit=b70ccd0e7b3233c81a6f2faaf1afeaebfd0f44d0 assertion=a node's join is not in the cluster's log
 
+`load.rs` changed once more after those two, by one line clippy asked for, so these are the same two reds again, and the ones that count.
+
+scenario=a_deleted_tenant_is_gone_for_good seed=1 commit=ee82e74f69ae9e91e51d0e2ebe71ddab8237dcc2 assertion=a tenant's delete left its key tdc88c0cdb296e7d50b720b13e951a41c-/data whole
+scenario=platform_facts_live_in_their_logs seed=1 commit=ee82e74f69ae9e91e51d0e2ebe71ddab8237dcc2 assertion=a node's join is not in the cluster's log
+
 ## What these do not reach yet
 
 Each waits on a machine that is not there, so no scenario here can run it. Whoever counts these rows should know they rest on it.
