@@ -9,10 +9,14 @@ use std::process::ExitCode;
 mod door_declared_destinations;
 #[path = "../../../scenarios/host/conformance/mod.rs"]
 mod host_conformance;
+#[path = "../../../scenarios/kernel/app-input/mod.rs"]
+mod kernel_app_input;
 #[path = "../../../scenarios/kernel/commit-core/mod.rs"]
 mod kernel_commit_core;
 #[path = "../../../scenarios/kernel/confirmed-outcomes/mod.rs"]
 mod kernel_confirmed_outcomes;
+#[path = "../../../scenarios/kernel/idempotent-retries/mod.rs"]
+mod kernel_idempotent_retries;
 #[path = "../../../scenarios/kernel/timers/mod.rs"]
 mod kernel_timers;
 #[path = "../../../scenarios/kernel/unique-key-claims/mod.rs"]
@@ -57,8 +61,10 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(sim_trace_check::SCENARIOS)
         .chain(tenant_platform_logs_and_apps::SCENARIOS)
         .chain(door_declared_destinations::SCENARIOS)
+        .chain(kernel_app_input::SCENARIOS)
         .chain(kernel_commit_core::SCENARIOS)
         .chain(kernel_confirmed_outcomes::SCENARIOS)
+        .chain(kernel_idempotent_retries::SCENARIOS)
         .chain(kernel_timers::SCENARIOS)
         .chain(kernel_unique_key_claims::SCENARIOS)
 }
