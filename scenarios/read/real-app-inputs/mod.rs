@@ -9,6 +9,7 @@ mod a_kind_comes_from_its_credential_alone;
 mod a_long_id_is_kept_as_a_short_one;
 mod a_move_reads_what_its_app_declares;
 mod a_path_names_its_actions_record;
+mod a_program_id_that_is_no_text_is_no_person;
 mod a_repeat_is_read_as_it_was_sent;
 mod a_value_is_claimed_through_the_route;
 mod a_wrong_value_moves_nothing;
@@ -51,5 +52,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_long_id_is_kept_as_a_short_one",
         run: a_long_id_is_kept_as_a_short_one::run,
+    },
+    Entry {
+        name: "a_program_id_that_is_no_text_is_no_person",
+        run: a_program_id_that_is_no_text_is_no_person::run,
     },
 ];
