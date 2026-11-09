@@ -41,8 +41,9 @@ use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::node_task;
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::history::{HistoryOutcome, history_outcome};
-use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, read_outcome, write_outcome};
+use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, heard_refusal, read_outcome, write_outcome};
 use temper_kernel::platform::CLUSTER_LOG;
+use temper_kernel::refusal::TypedRefusal;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{AppStatus, Holding, NodeStarts, OperatorConfig, StartReport, StartStatus, app_status_of};
@@ -637,6 +638,12 @@ impl Event {
     pub fn read_outcome(&self) -> Option<ReadOutcome> {
         let (actor, ended) = self.call_ended()?;
         Some(read_outcome(actor, ended))
+    }
+    /// What a refused caller reads of this call (S-POLICY-06), if it was refused.
+    #[must_use]
+    pub fn refusal(&self) -> Option<TypedRefusal> {
+        let (_, ended) = self.call_ended()?;
+        heard_refusal(ended)
     }
     /// What a caller hears of this call if it was a page of a record's history (S-READ-05).
     #[must_use]
