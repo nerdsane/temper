@@ -1590,6 +1590,20 @@ impl Api {
                 record,
             } => Self::heard_app_to_ask(platform_reply(reply), principal, asked, record),
             At::AskedDecision => Self::heard_ask(control_reply(reply)),
+            At::HolderBySubject {
+                caller,
+                subject,
+                app,
+                gives,
+                grant,
+                key,
+            } => match platform_reply(reply) {
+                Some(PlatformReply::Refused { reason, .. }) => done(of_platform(&reason)),
+                told => match told.and_then(|told| self.door.id_of_subject(&caller, &subject, &told)) {
+                    Some(holder) => Self::app_to_change_grant(&caller, app, (gives, holder, grant), key),
+                    None => done(unavailable()),
+                },
+            },
             At::AppToChangeGrant { change, log } => {
                 Self::heard_app_to_change_grant(platform_reply(reply), change, &log)
             }
