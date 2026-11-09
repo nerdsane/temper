@@ -24,6 +24,7 @@ mod a_quint_rule_compares_rows_by_their_fields;
 mod a_quint_shop_runs_under_faults;
 mod a_quint_timer_fires_on_its_own;
 mod a_stored_bundle_runs_what_the_loader_made;
+mod a_verifier_no_kernel_ships_is_refused;
 mod an_admitting_verdict_holds_what_a_node_serves;
 
 pub const SCENARIOS: &[Entry] = &[
@@ -82,6 +83,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_stored_bundle_runs_what_the_loader_made",
         run: a_stored_bundle_runs_what_the_loader_made::run,
+    },
+    Entry {
+        name: "a_verifier_no_kernel_ships_is_refused",
+        run: a_verifier_no_kernel_ships_is_refused::run,
     },
     Entry {
         name: "an_admitting_verdict_holds_what_a_node_serves",

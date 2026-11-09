@@ -1,0 +1,335 @@
+#!/usr/bin/env bash
+# A key goes where its destination declares and nowhere else: run against the real door over a network at the I/O
+# boundary, with a real secret, in each of the closed set of places, on every hop that stays on its destination, and
+# refused anywhere else. What comes back holds nothing of it. Route qa is what counts for this ID: this holds the door's
+# part of it for every push, which no agent can yet reach through a real node, since a node runs no outside effect.
+# covers = ["S-DOOR-10"]
+# route = "structure"
+set -euo pipefail
+root="$(git rev-parse --show-toplevel)"
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+sed -e '1,/^# ---- the program ----$/d' "$0" >"$built/key_places.rs"
+CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-ir -p temper-kernel -p temper-io -p temper-egress || exit 2
+debug="$built/target/debug"
+links=(-L "dependency=$debug/deps")
+for name in temper_egress temper_io temper_ir temper_kernel; do
+    links+=(--extern "$name=$debug/lib$name.rlib")
+done
+rustc --edition 2024 --cap-lints allow "${links[@]}" -o "$built/key_places" "$built/key_places.rs" || exit 2
+"$built/key_places"
+exit 0
+# ---- the program ----
+//! `checks/44-key-places` (S-DOOR-10), over the real door. The only thing stood in for is the network.
+
+use std::collections::VecDeque;
+use std::future::Future;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::pin::pin;
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
+
+use temper_egress::client::{Client, Method};
+use temper_egress::door::{EffectDescriptor, EgressDoor, Outcome, RefusedFor};
+use temper_egress::secret::Secret;
+use temper_egress::secret::inbound::presented;
+use temper_io::net::{NetError, Network, Pending, Protection, Stream};
+use temper_ir::kinds::door::{Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach, Scheme};
+use temper_ir::limits::Milliseconds;
+use temper_ir::values::Name;
+
+/// What a far side hears and what it answers, a connection each.
+#[derive(Clone, Default)]
+struct Boundary {
+    heard: Arc<Mutex<Vec<Vec<u8>>>>,
+    answers: Arc<Mutex<VecDeque<String>>>,
+}
+
+struct Peer {
+    address: SocketAddr,
+    heard: Arc<Mutex<Vec<Vec<u8>>>>,
+    answer: Vec<u8>,
+}
+
+impl Network for Boundary {
+    fn resolve<'a>(&'a self, _: &'a str, port: u16) -> Pending<'a, Vec<SocketAddr>> {
+        Box::pin(std::future::ready(Ok(vec![SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)),
+            port,
+        )])))
+    }
+    fn open<'a>(&'a self, address: SocketAddr, _: Protection<'a>, _: Milliseconds) -> Pending<'a, Box<dyn Stream>> {
+        self.heard.lock().unwrap().push(Vec::new());
+        let answer = self.answers.lock().unwrap().pop_front().unwrap_or_else(|| plain("fine"));
+        let stream: Box<dyn Stream> = Box::new(Peer {
+            address,
+            heard: self.heard.clone(),
+            answer: answer.into_bytes(),
+        });
+        Box::pin(std::future::ready(Ok(stream)))
+    }
+}
+
+impl Stream for Peer {
+    fn peer(&self) -> Result<SocketAddr, NetError> {
+        Ok(self.address)
+    }
+    fn send<'a>(&'a mut self, bytes: &'a [u8], _: Milliseconds) -> Pending<'a, ()> {
+        self.heard.lock().unwrap().last_mut().unwrap().extend_from_slice(bytes);
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn receive(&mut self, _: Milliseconds) -> Pending<'_, Vec<u8>> {
+        Box::pin(std::future::ready(Ok(std::mem::take(&mut self.answer))))
+    }
+}
+
+fn plain(body: &str) -> String {
+    format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{body}", body.len())
+}
+
+fn moved_to(location: &str) -> String {
+    format!("HTTP/1.1 302 Found\r\nlocation: {location}\r\ncontent-length: 0\r\n\r\n")
+}
+
+fn ended<T>(task: impl Future<Output = T>) -> T {
+    let mut task = pin!(task);
+    let mut turn = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(ended) = task.as_mut().poll(&mut turn) {
+            return ended;
+        }
+    }
+}
+
+fn name(text: &str) -> Name {
+    Name::parse(text).unwrap()
+}
+
+fn endpoint(called: &str, host: &str) -> Door {
+    Door::Destination(Destination {
+        name: name(called),
+        deadline: Milliseconds(1_000),
+        honours_keys: true,
+        may_carry_personal_data: false,
+        keeps_keys_for: None,
+        status_query: None,
+        at_most_once: false,
+        reach: Reach::Endpoint(Endpoint {
+            scheme: Scheme::Https,
+            host: host.into(),
+            port: 443,
+            path_prefix: "/v1/".into(),
+            streamed: None,
+        }),
+    })
+}
+
+fn key(called: &str, place: KeyPlace) -> Door {
+    Door::KeyHandle(KeyHandle {
+        name: name(called),
+        place,
+    })
+}
+
+fn doors() -> Vec<Door> {
+    let api = || name("api");
+    vec![
+        endpoint("api", "api.declared.example"),
+        endpoint("other", "other.declared.example"),
+        Door::KeyHandle(KeyHandle::in_header(name("in_header"), api(), "x-token", "Bearer ")),
+        key(
+            "as_password",
+            KeyPlace::BasicPasswordOf {
+                destination: api(),
+                user: "robot".into(),
+            },
+        ),
+        key(
+            "in_json",
+            KeyPlace::JsonFieldOf {
+                destination: api(),
+                field: "secret".into(),
+            },
+        ),
+        key(
+            "in_form",
+            KeyPlace::FormFieldOf {
+                destination: api(),
+                field: "secret".into(),
+            },
+        ),
+        key("no_destination", KeyPlace::Header("x-signature".into())),
+        key("in_an_address", KeyPlace::QueryParameter("token".into())),
+    ]
+}
+
+/// One call with a key, what it came to, and each request as the far side read it.
+fn call(handle: &str, value: &str, body: &str, headers: &[(&str, &str)], answers: &[String]) -> (Outcome, Vec<String>) {
+    let boundary = Boundary::default();
+    boundary.answers.lock().unwrap().extend(answers.iter().cloned());
+    let door = EgressDoor::new(Client::over(Box::new(boundary.clone())), &doors(), &[]);
+    let destination = name("api");
+    let secret: Secret = presented(name(handle), value.as_bytes().to_vec());
+    let outcome = ended(door.call_with_key(
+        &EffectDescriptor {
+            destination: &destination,
+            method: Method::Post,
+            path_and_query: "there",
+            headers,
+            body: body.as_bytes(),
+        },
+        &secret,
+    ));
+    let heard = boundary.heard.lock().unwrap();
+    (outcome, heard.iter().map(|one| String::from_utf8_lossy(one).into_owned()).collect())
+}
+
+fn answered(outcome: &Outcome) -> bool {
+    matches!(outcome, Outcome::Answered(reply) if reply.status == 200)
+}
+
+fn refused_for(outcome: &Outcome, cause: RefusedFor) -> bool {
+    matches!(outcome, Outcome::Refused(refused) if refused.cause == cause)
+}
+
+fn main() -> ExitCode {
+    let mut broken: Vec<String> = Vec::new();
+    let mut holds = |holds: bool, said: &str| {
+        if !holds {
+            broken.push(said.to_owned());
+        }
+    };
+    const VALUE: &str = "s3cret/va\"lue\\=&";
+
+    // Each place, and the value in no other.
+    let (outcome, heard) = call("in_header", VALUE, "", &[("X-Token", "the caller's own")], &[]);
+    holds(answered(&outcome), "a key in a header was not answered");
+    let one = heard.first().cloned().unwrap_or_default();
+    holds(
+        one.contains(&format!("x-token: Bearer {VALUE}\r\n")),
+        "a key in a header is not in its header behind its prefix",
+    );
+    holds(!one.contains("the caller's own"), "a caller's own value sits in the key's header");
+    holds(one.matches(VALUE).count() == 1, "a key in a header went somewhere else too");
+
+    let (outcome, heard) = call("as_password", "pass:word", "", &[("authorization", "the caller's own")], &[]);
+    holds(answered(&outcome), "a key as a password was not answered");
+    let one = heard.first().cloned().unwrap_or_default();
+    // robot:pass:word
+    holds(
+        one.contains("authorization: Basic cm9ib3Q6cGFzczp3b3Jk\r\n"),
+        "a key as a password is not basic auth under its fixed user",
+    );
+    holds(!one.contains("the caller's own"), "a caller's own authorization went with a key");
+
+    let (outcome, heard) = call("in_json", VALUE, "{\"a\": 1}", &[], &[]);
+    holds(answered(&outcome), "a key in a JSON body was not answered");
+    let one = heard.first().cloned().unwrap_or_default();
+    holds(
+        one.ends_with("{\"secret\":\"s3cret/va\\\"lue\\\\=&\",\"a\": 1}"),
+        "a key in a JSON body is not one named field beside what the body held",
+    );
+    holds(one.contains("content-type: application/json"), "a JSON body with a key says no type");
+
+    let (_, heard) = call("in_json", VALUE, "{ }", &[], &[]);
+    let one = heard.first().cloned().unwrap_or_default();
+    holds(
+        one.ends_with("{\"secret\":\"s3cret/va\\\"lue\\\\=&\" }"),
+        "a key in an empty JSON object is not its one field",
+    );
+    let (_, heard) = call("in_json", "plain", "", &[], &[]);
+    holds(
+        heard.first().is_some_and(|one| one.ends_with("{\"secret\":\"plain\"}")),
+        "a key with no JSON body is not the one field of a new one",
+    );
+    let (outcome, heard) = call("in_json", VALUE, "[1, 2]", &[], &[]);
+    holds(refused_for(&outcome, RefusedFor::Header), "a JSON body with no object to hold a key was not refused");
+    holds(heard.is_empty(), "a JSON body with no object to hold a key was sent");
+
+    let (outcome, heard) = call("in_form", VALUE, "a=1", &[], &[]);
+    holds(answered(&outcome), "a key in a form body was not answered");
+    holds(
+        heard.first().is_some_and(|one| one.ends_with("secret=s3cret%2fva%22lue%5c%3d%26&a=1")),
+        "a key in a form body is not one escaped field beside what the body held",
+    );
+
+    // No place but those: nothing is heard.
+    for handle in ["no_destination", "in_an_address", "nobody_declared_this"] {
+        let (outcome, heard) = call(handle, VALUE, "", &[], &[]);
+        holds(
+            refused_for(&outcome, RefusedFor::KeyNotBound),
+            &format!("a call with the key {handle} was not refused as not bound"),
+        );
+        holds(heard.is_empty(), &format!("a call with the key {handle} was heard"));
+    }
+
+    // Another destination, by name, hears nothing.
+    let boundary = Boundary::default();
+    let door = EgressDoor::new(Client::over(Box::new(boundary.clone())), &doors(), &[]);
+    let other = name("other");
+    let secret = presented(name("in_header"), VALUE.as_bytes().to_vec());
+    let outcome = ended(door.call_with_key(
+        &EffectDescriptor {
+            destination: &other,
+            method: Method::Get,
+            path_and_query: "there",
+            headers: &[],
+            body: &[],
+        },
+        &secret,
+    ));
+    holds(
+        refused_for(&outcome, RefusedFor::KeyNotBound),
+        "a key used on a destination it is not bound to was not refused",
+    );
+    holds(boundary.heard.lock().unwrap().is_empty(), "a destination a key is not bound to heard it");
+
+    // Every hop on its destination carries it, and a hop away from it is refused before it is sent.
+    let (outcome, heard) = call("in_header", VALUE, "", &[], &[moved_to("/v1/here"), plain("fine")]);
+    holds(answered(&outcome), "a keyed call that was moved along its destination was not answered");
+    holds(heard.len() == 2, "a keyed call that was moved along its destination did not make two hops");
+    holds(
+        heard.iter().all(|one| one.contains(&format!("x-token: Bearer {VALUE}\r\n"))),
+        "a hop along its destination went without its key",
+    );
+    let away = moved_to("https://evil.example/v1/here");
+    let (outcome, heard) = call("in_header", VALUE, "", &[], &[away]);
+    holds(
+        refused_for(&outcome, RefusedFor::LeavesDestination),
+        "a redirect off a key's destination was not refused",
+    );
+    holds(heard.len() == 1, "a redirect off a key's destination was followed");
+
+    // What comes back holds nothing of it, and its handle in its place.
+    let echoes = [
+        plain("you sent abcdefghijklmnopqrstuvwx"),
+        plain("hex 6162636465666768696a6b6c6d6e6f707172737475767778"),
+        plain("HEX 6162636465666768696A6B6C6D6E6F707172737475767778"),
+        plain("base64 YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4"),
+        plain("every %61%62%63%64%65%66%67%68%69%6a%6b%6c%6d%6e%6f%70%71%72%73%74%75%76%77%78"),
+    ];
+    for echo in echoes {
+        let (outcome, _) = call("in_header", "abcdefghijklmnopqrstuvwx", "", &[], &[echo.clone()]);
+        let Outcome::Answered(reply) = &outcome else {
+            holds(false, "an echo was not answered");
+            continue;
+        };
+        let body = String::from_utf8_lossy(&reply.body);
+        holds(!body.contains("abcdefghijklmnopqrstuvwx"), "a key came back in plain text");
+        holds(!body.to_ascii_lowercase().contains("6162636465666768"), "a key came back in hex");
+        holds(!body.contains("YWJjZGVmZ2hpamts"), "a key came back in base64");
+        holds(!body.to_ascii_lowercase().contains("%61%62%63"), "a key came back in URL escapes");
+        holds(body.contains("in_header"), "what came back does not name the key by its handle");
+    }
+
+    if broken.is_empty() {
+        println!("key-places: ok");
+        ExitCode::SUCCESS
+    } else {
+        for line in &broken {
+            println!("key-places: {line}");
+        }
+        ExitCode::FAILURE
+    }
+}

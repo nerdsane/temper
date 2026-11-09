@@ -243,6 +243,19 @@ impl VaultKey {
         Self::in_app(app, Some(user), name)
     }
 
+    /// The app's data key, which seals this key's value (S-DOOR-03).
+    pub fn data_key(&self) -> KeyId {
+        KeyId {
+            scope: self.prefix.clone(),
+            kind: KeyKind::App,
+        }
+    }
+
+    /// The name it goes by, which is the only thing anything but the vault and the door ever holds of it.
+    pub const fn name(&self) -> &Name {
+        &self.name
+    }
+
     /// The one text this key has, which the log holds. A user's id goes in hex, as in a [`KeyId`], so no value
     /// can make two keys one text.
     pub fn text(&self) -> String {

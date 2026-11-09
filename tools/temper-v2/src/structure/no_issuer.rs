@@ -42,7 +42,8 @@
 //!   could. Boot is the runtime's `activate`, the seam's `start` and what is named for it, by its name or where it is
 //!   defined. `main` also reaches what serves requests, so what it calls itself counts and the walk goes no further. A
 //!   new key is also a name for a key or secret, bound, passed by `&mut` or given as a string, in a statement that
-//!   names randomness: `fn init_platform_key`. An action's name, a variant nothing calls or a string on a match's arrow,
+//!   names randomness, and what a key table is told to make, sealed or not: `fn init_platform_key`, `fn key_make` and
+//!   `Keys::make`. An action's name, a variant nothing calls or a string on a match's arrow,
 //!   makes no key (`PlatformAction::RotateKeys => "rotate_keys"`), and still counts if it names a credential;
 //! - no function that records the platform issuer, or that one of those really calls, makes a new key or such a call,
 //!   since that move creates none (S-CLUSTER-02). It is one journaled move in the cluster's platform log, so it can run
@@ -72,8 +73,8 @@
 //!
 //! The rules that read a type's name stay because each catches what a walk from boot can't: an issuer off boot's path
 //! (`is_an_issuer_type`, `is_a_made_credential`, `returns_a_token`, `makes_a_token`, `where_says_what` in
-//! `Function::breaks`), or on it a credential made with no outside call (`names_a_credential`). The one the walk
-//! replaced is gone: `self.key_table.make(..)` was read off the type's name, and the real call to `seal` now says it.
+//! `Function::breaks`), or on it a credential made with no outside call (`names_a_credential`), or a key told to be
+//! made in a table of keys with no call to seal it (`says_a_key_is_made_in`), which the walk's call to `seal` can't see.
 //!
 //! The script builds this file alone, as a program, so it is not a module of `temper-v2`. It shares
 //! the tool's own scanner and JSON reader. Exit 1 means a rule is broken; exit 2 means the check could
@@ -345,6 +346,8 @@ const NEW_KEY_WORDS: [&str; 10] = [
     "rotate",
     "wrap",
 ];
+/// A key table's own word for storing a new key, which says it past what it is called on: `key_table.make`.
+const KEY_MADE: [&str; 2] = ["make", "mk"];
 /// What the compiler's resolved path says when a call signs, whatever it was called in the source.
 const REAL_SIGNING: [&str; 6] = ["keypair", "sign", "signer", "signers", "signing", "signs"];
 /// What it says when a call derives a value from a secret.
@@ -1521,6 +1524,13 @@ impl Walks {
     }
 }
 
+/// Do these words say a key table is told to make a key: `KeyTable::make` and `self.keys.make(..)`, or
+/// `make` inside what says a key? `make_key` can build a store's key, and says it the other way round.
+fn says_a_key_is_made_in(said: &[String]) -> bool {
+    matches!(said, [before @ .., made]
+        if KEY_MADE.contains(&made.as_str()) && (any_of(before, &KEY_WORDS) || any_of(before, &["secret", "secrets"])))
+}
+
 /// What a real call does that a node's boot never may, by what the compiler resolved it to and whatever anything on
 /// the way to it is called, an alias included: a credential is drawn at random, signed or derived from a secret, and
 /// a key is drawn or wrapped. The kernel's own functions count too, so a helper of ours that wraps one says so.
@@ -1806,6 +1816,7 @@ impl Function {
                 .is_some_and(|new| names_a_key_or_secret(&body_name[new..]));
             let is_a_new_key = any_of(&body_name, &["keygen"])
                 || (holds_a_secret && any_of(&body_name, &NEW_KEY_WORDS))
+                || says_a_key_is_made_in(&body_name)
                 || says_new_first;
             is_a_new_key && !body_name.iter().any(|word| reads(word))
         };
@@ -1817,9 +1828,13 @@ impl Function {
             let is_one = says_a_credential(&said) || self.says_a_token(&said);
             is_one && !said.iter().any(|word| reads(word))
         };
-        // A name can say it only reads, and what it binds to randomness says otherwise.
-        let names_a_new_one =
-            !self.only_reads() && (names_a_new_key(&self.name) || self.body_past_labels.iter().any(names_a_new_key));
+        // A name can say it only reads, and what it binds to randomness says otherwise. `KeyTable::make`
+        // is one wherever the walk gets to it, on a value of any name, whether or not it seals.
+        let makes_a_key_where_it_is = says_a_key_is_made_in(&[self.within.clone(), name].concat());
+        let names_a_new_one = !self.only_reads()
+            && (makes_a_key_where_it_is
+                || names_a_new_key(&self.name)
+                || self.body_past_labels.iter().any(names_a_new_key));
         let makes_a_new_key = names_a_new_one || draws_at_random_as(&self.tokens, &names_a_key_or_secret);
         let names_at_boot = !self.only_reads()
             && (names_a_credential(&self.name)
