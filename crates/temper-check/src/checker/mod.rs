@@ -166,11 +166,6 @@ impl Acceptance {
         self.obligation
     }
 
-    /// The checker that accepted it.
-    pub fn checker(&self) -> CheckerId {
-        self.checker
-    }
-
     /// The token a verdict asks for, if this is a proof of this obligation and by this checker. Any
     /// other proof is no proof of it, whatever the checker said of that one.
     pub fn token_for(self, obligation: Hash) -> Option<ProofAccepted> {

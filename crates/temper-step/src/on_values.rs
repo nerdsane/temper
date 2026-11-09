@@ -54,11 +54,11 @@ fn wrong_type<T>(operation: &'static str) -> Step<T> {
 
 /// What integer arithmetic stops on is its own result not being one form of a number, which it never
 /// is. A stop is still what comes of it, as of any value that is not what it should be.
-fn from_input_error(error: InputError) -> StepError {
-    match error {
+fn or_stop<T>(result: Result<T, InputError>) -> Step<T> {
+    result.map_err(|error| match error {
         InputError::Limit(reached) => StepError::Limit(reached),
         InputError::Malformed { reading } => StepError::WrongType { operation: reading },
-    }
+    })
 }
 
 fn truth(value: bool) -> Value {
@@ -130,7 +130,7 @@ fn stamp_name(which: Stamp) -> Step<Name> {
         Stamp::Created => created,
         Stamp::Updated => updated,
     };
-    Name::parse(text).map_err(from_input_error)
+    or_stop(Name::parse(text))
 }
 
 /// Two integers, or two counts of milliseconds, of which a result of the same kind is made.
@@ -182,7 +182,7 @@ impl OnValues<'_> {
     fn divided(&mut self, one: &Value, two: &Value, operation: &'static str) -> Step<(Int, Int, bool)> {
         let (first, second, kind) = same_number_kind(one, two, operation)?;
         self.charge(first.magnitude().len().saturating_mul(second.magnitude().len()))?;
-        match integers::divide(first, second).map_err(from_input_error)? {
+        match or_stop(integers::divide(first, second))? {
             Some((quotient, remainder)) => Ok((quotient, remainder, kind)),
             None => Err(StepError::DivideByZero),
         }
@@ -355,25 +355,25 @@ impl ValueSide for OnValues<'_> {
             return wrong_type("negate");
         };
         self.charge(number.magnitude().len())?;
-        integers::negate(number).map(Value::Int).map_err(from_input_error)
+        or_stop(integers::negate(number).map(Value::Int))
     }
 
     fn add(&mut self, one: &Value, two: &Value) -> Step<Value> {
         let (first, second, kind) = same_number_kind(one, two, "add")?;
         self.charge(first.magnitude().len().saturating_add(second.magnitude().len()))?;
-        number_of_kind(integers::add(first, second).map_err(from_input_error)?, kind)
+        number_of_kind(or_stop(integers::add(first, second))?, kind)
     }
 
     fn subtract(&mut self, one: &Value, two: &Value) -> Step<Value> {
         let (first, second, kind) = same_number_kind(one, two, "subtract")?;
         self.charge(first.magnitude().len().saturating_add(second.magnitude().len()))?;
-        number_of_kind(integers::subtract(first, second).map_err(from_input_error)?, kind)
+        number_of_kind(or_stop(integers::subtract(first, second))?, kind)
     }
 
     fn multiply(&mut self, one: &Value, two: &Value) -> Step<Value> {
         let (first, second, kind) = same_number_kind(one, two, "multiply")?;
         self.charge(first.magnitude().len().saturating_mul(second.magnitude().len()))?;
-        number_of_kind(integers::multiply(first, second).map_err(from_input_error)?, kind)
+        number_of_kind(or_stop(integers::multiply(first, second))?, kind)
     }
 
     fn divide(&mut self, one: &Value, two: &Value) -> Step<Value> {
@@ -399,7 +399,7 @@ impl ValueSide for OnValues<'_> {
             return wrong_type("a time plus milliseconds");
         };
         self.charge(0)?;
-        let later = integers::add(moment, count).map_err(from_input_error)?;
+        let later = or_stop(integers::add(moment, count))?;
         Ok(Value::Time(Time(later)))
     }
 
@@ -413,7 +413,7 @@ impl ValueSide for OnValues<'_> {
         } else {
             (first, second)
         };
-        let between = integers::subtract(later, earlier).map_err(from_input_error)?;
+        let between = or_stop(integers::subtract(later, earlier))?;
         Ok(Value::Milliseconds(between))
     }
 
