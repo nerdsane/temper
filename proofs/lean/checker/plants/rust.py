@@ -102,13 +102,13 @@ PLANTS = [
     ("question-may-purify",X,"[Sexp::Word(\"purify\"), of] if !self.in_question => {","[Sexp::Word(\"purify\"), of] => {"),
     ("question-may-witness",X,"[Sexp::Word(\"witness\"), of, Sexp::Word(index)] if !self.in_question => {","[Sexp::Word(\"witness\"), of, Sexp::Word(index)] => {"),
     ("reserved-free",X,"    if is_reserved(name) {\n        return Err(Why::ReservedName);\n    }\n","    let _ = (name, is_reserved(name));\n"),
-    ("row-var-rebinds",S,"                    Some(bound) if *bound != term => Err(Why::DoesNotMatch),\n",""),
+    ("row-var-rebinds",S,"                    if *bound != term {\n                        return Err(Why::DoesNotMatch);\n                    }\n","                    let _ = bound;\n"),
     ("row-literal-matches-all",S,"            if literal == term {\n                Ok(())\n            } else {\n                Err(Why::DoesNotMatch)\n            }","            let _ = (literal, term);\n            Ok(())"),
-    ("row-kind-any",S,"                if !fits {\n                    return Err(Why::DoesNotMatch);\n                }\n","                let _ = fits;\n"),
+    ("row-kind-any",S,"        Kind::Bool | Kind::List => sort == BOOL,\n        Kind::Int => sort == INT,\n","        Kind::Bool | Kind::List => true,\n        Kind::Int => true,\n"),
     ("row-bool-wrong",TB,'rewrite("bool-xor-false", "(x Bool)", "x", "(= (xor x false) x)"),','rewrite("bool-xor-false", "(x Bool)", "x", "(= (xor x false) (not x))"),'),
     ("list-row-de-morgan-wrong",TB,'"(= (not (or x y zs)) (and (not x) (not (singleton_elim (or y zs)))))"','"(= (not (or x y zs)) (and x (not (singleton_elim (or y zs)))))"'),
     ("list-row-distrib-wrong",TB,'"(= (=> (or y w ys) z) (and (=> y z) (=> (singleton_elim (or w ys)) z)))"','"(= (=> (or y w ys) z) (and (=> y z) (=> z (singleton_elim (or w ys)))))"'),
-    ("list-spread-keeps-identity",S,"    if list == identity {\n        return Ok(());\n    }\n",""),
+    ("list-spread-keeps-identity",S,"    if list == identity {\n","    if list == identity && false {\n"),
     ("eval-gt-as-ge",AR,"Op::Gt => left > right,","Op::Gt => left >= right,"),
     ("eval-le-as-lt",AR,"Op::Le => left <= right,","Op::Le => left < right,"),
     ("eval-implies-or",AR,"Value::Bool(!left || right)","Value::Bool(left || right)"),
@@ -175,10 +175,7 @@ PLANTS = [
                             }
 """, ""),
     ("a-name-past-a-number-is-a-name", X, "        || is_number_of_any_size(word)\n", ""),
-    ("a-step-concludes-what-is-no-formula", M, """        if self.judge.terms.sort_of(concluded)? != BOOL {
-            return Err(Why::Term(TermError::IllSorted));
-        }
-        self.steps.push""", "        self.steps.push"),
+    ("a-step-concludes-what-is-no-formula",M,"is no conclusion, as Lean's checker has it.\n        if self.terms.sort_of(concluded)? != BOOL {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n        Ok(concluded)","is no conclusion, as Lean's checker has it.\n        Ok(concluded)"),
     # What a solver reads otherwise, or refuses.
     ("a-bar-is-a-letter", X, '"~!@$%^&*_-+=<>.?/".contains(c)', '"~!@$%^&*_-+=<>.?/|".contains(c)'),
     ("a-question-holds-any-word", X, "    refuse_words_a_solver_reads_otherwise(&commands)?;\n",
