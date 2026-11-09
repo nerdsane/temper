@@ -1211,6 +1211,7 @@ fn through_the_machine(broken: &mut Vec<String>) -> Result<(), String> {
         fired: None,
         caused_by: None,
         message_outcome: None,
+        claims: Vec::new(),
         asked_effects: Vec::new(),
         effect_journal: Vec::new(),
     };
