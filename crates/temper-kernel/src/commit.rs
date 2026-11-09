@@ -2002,7 +2002,7 @@ impl MoveMachine {
         };
         // A record is committed in the actor its id names, so a move here of another's finds nothing and makes nothing
         // (S-COMMIT-04).
-        if !self.may_hold(declared, request, log) && log.next_position == u64::MAX {
+        if !self.may_hold(declared, request, log) {
             return Err(RefusedFor::NoSuchRecord);
         }
         let one = move_of(self.table.app(), request, declared, cause, now).map_err(|why| RefusedFor::BadInput {
@@ -2134,7 +2134,7 @@ impl MoveMachine {
         let Some(declared) = app.action(&request.action) else {
             return Ok(None);
         };
-        let (reason, input) = if false {
+        let (reason, input) = if declared.record != asked.set {
             (RefusedFor::UndeclaredAction, None)
         } else {
             let not_its_digits = |(key, value): &&(String, Value)| {
@@ -3090,7 +3090,7 @@ pub(crate) fn read_that_did_not_answer(
 ) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
     let rows = commit_rows(txn).map_err(|listing| StartFailure::of_store(&[why, &listing]))?;
     if rows.iter().any(|(_, row)| CommitRecord::from_row(row).is_err()) {
-        return Err(StartFailure::of_store(&[why]));
+        return Ok(Err(StartFailure::CorruptRecord));
     }
     Err(StartFailure::of_store(&[why]))
 }
