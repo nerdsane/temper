@@ -202,6 +202,27 @@ impl Renaming {
     }
     @*/
 
+    /// Does it send each slot to itself?
+    pub fn leaves_every_slot(&self) -> bool /*@ named same @*/
+    /*@ ensures same ==> exists|slots: nat| self.renames_nothing(slots), @*/ {
+        if self.forward.len() != self.back.len() {
+            return false;
+        }
+        for slot in 0..self.forward.len()
+        /*@
+            invariant
+                self.forward@.len() == self.back@.len(),
+                forall|earlier: int| 0 <= earlier < slot ==> self.forward@[earlier] == earlier && self.back@[earlier] == earlier,
+        @*/
+        {
+            if self.forward.get(slot).copied() != Some(slot) || self.back.get(slot).copied() != Some(slot) {
+                return false;
+            }
+        }
+        /*@ proof { assert(self.renames_nothing(self.forward@.len() as nat)); } @*/
+        true
+    }
+
     /// Leaves every slot where it is.
     pub fn identity(slots: usize) -> Self /*@ named same @*/
     /*@ ensures same.renames_nothing(slots as nat), @*/ {
@@ -330,11 +351,29 @@ impl Taken {
         }
     }
 
-    pub fn was_taken(&self, branch: usize) -> bool {
+    pub fn was_taken(&self, branch: usize) -> bool /*@ named taken @*/
+    /*@ ensures taken == self.went_down(branch as int), @*/ {
         self.marks.get(branch).copied().unwrap_or(false)
     }
 
     /*@
+    /// How many branches this has room to say of. With no memory for its marks it says of none.
+    pub closed spec fn notes(&self) -> nat {
+        self.marks@.len()
+    }
+
+    /// It says a move went down this branch.
+    pub closed spec fn went_down(&self, branch: int) -> bool {
+        0 <= branch < self.marks@.len() && self.marks@[branch]
+    }
+
+    /// It says of branches what that one says.
+    pub open spec fn same_marks(&self, other: Taken) -> bool {
+        &&& self.notes() == other.notes()
+        &&& forall|branch: int| #[trigger] self.went_down(branch) ==> other.went_down(branch)
+        &&& forall|branch: int| #[trigger] other.went_down(branch) ==> self.went_down(branch)
+    }
+
     /// An action was refused since this was last asked.
     pub closed spec fn holds_a_refused_action(&self) -> bool {
         self.refused_action
@@ -342,7 +381,8 @@ impl Taken {
     @*/
 
     /// Whether a send was refused since this was last asked.
-    pub fn take_refused_send(&mut self) -> bool {
+    pub fn take_refused_send(&mut self) -> bool
+/*@ ensures final(self).same_marks(*old(self)), @*/ {
         let refused = self.refused_send;
         self.refused_send = false;
         refused
@@ -354,6 +394,7 @@ impl Taken {
         ensures
             refused == old(self).holds_a_refused_action(),
             !final(self).holds_a_refused_action(),
+            final(self).same_marks(*old(self)),
     @*/ {
         let refused = self.refused_action;
         self.refused_action = false;
@@ -551,6 +592,24 @@ pub open spec fn is_fair<M: PartialEq>(cycle: Seq<Vec<PendingRow<M>>>) -> bool {
     cycle.len() == 0 || forall|row: PendingRow<M>| #[trigger] cycle[0]@.contains(row) && may_go(cycle[0]@, row)
         ==> stays_not_owed(row, cycle)
 }
+
+/// What this row delivers is delivered by a row allowed among these.
+pub open spec fn delivered_by_one<M: PartialEq>(row: PendingRow<M>, rows: Vec<PendingRow<M>>) -> bool {
+    exists|other: PendingRow<M>| {
+        &&& #[trigger] rows@.contains(other)
+        &&& may_go(rows@, other)
+        &&& call_ensures(M::eq, (&other.delivers, &row.delivers), true)
+    }
+}
+
+/// This row is allowed in the first of these states, and what it delivers is still owed in each of the rest: what
+/// makes a cycle unfair.
+pub open spec fn stays_owed<M: PartialEq>(row: PendingRow<M>, cycle: Seq<Vec<PendingRow<M>>>) -> bool {
+    &&& cycle.len() > 0
+    &&& cycle[0]@.contains(row)
+    &&& may_go(cycle[0]@, row)
+    &&& forall|at: int| 1 <= at < cycle.len() ==> delivered_by_one(row, #[trigger] cycle[at])
+}
 @*/
 
 /// The one fairness predicate (S-VERIFY-04). `cycle` holds the pending rows of each state a run keeps
@@ -562,7 +621,11 @@ pub open spec fn is_fair<M: PartialEq>(cycle: Seq<Vec<PendingRow<M>>>) -> bool {
 /// A held row is not owed, nor is a row behind one: a release is a person's move, and a liveness rule
 /// may never assume that a person or an agent acts. The answer does not depend on where the cycle starts.
 pub fn run_is_fair<M: PartialEq>(cycle: &[Vec<PendingRow<M>>]) -> bool /*@ named fair @*/
-/*@ ensures fair ==> is_fair(cycle@), @*/
+/*@
+    ensures
+        fair ==> is_fair(cycle@),
+        !fair ==> exists|row: PendingRow<M>| stays_owed(row, cycle@),
+@*/
 {
     let Some(first) = cycle.first() else {
         return true;
@@ -575,9 +638,20 @@ pub fn run_is_fair<M: PartialEq>(cycle: &[Vec<PendingRow<M>>]) -> bool /*@ named
             *first == cycle@[0],
             forall|row: PendingRow<M>| #[trigger] first@.contains(row) && may_go(first@, row) ==> allowed@.contains(&row),
             forall|at: int| 0 <= at < it.index@ ==> stays_not_owed(*allowed@[at], cycle@),
+            forall|at: int| 0 <= at < allowed@.len() ==> {
+                &&& first@.contains(*#[trigger] allowed@[at])
+                &&& may_go(first@, *allowed@[at])
+            },
     @*/
     {
         if goes_throughout(*row, cycle) {
+            /*@
+            proof {
+                assert(*allowed@[it.index@ as int] == **row);
+                assert(first@.contains(**row));
+                assert(stays_owed(**row, cycle@));
+            }
+            @*/
             return false;
         }
         /*@ proof { assert(*allowed@[it.index@ as int] == **row); } @*/
@@ -601,12 +675,19 @@ fn goes_throughout<M: PartialEq>(row: &PendingRow<M>, cycle: &[Vec<PendingRow<M>
         cycle@.len() > 0,
     ensures
         !goes ==> stays_not_owed(*row, cycle@),
+        goes ==> forall|at: int| 1 <= at < cycle@.len() ==> delivered_by_one(*row, #[trigger] cycle@[at]),
 @*/
 {
-    for at in 1..cycle.len() {
+    for at in 1..cycle.len()
+    /*@
+        invariant
+            forall|before: int| 1 <= before < at ==> delivered_by_one(*row, #[trigger] cycle@[before]),
+    @*/
+    {
         let Some(rows) = cycle.get(at) else {
             return true;
         };
+        /*@ proof { assert(cycle@[at as int] == *rows); } @*/
         if !one_of_them_delivers(row, rows.as_slice()) {
             /*@ proof { assert(cycle@[at as int] == *rows); assert(delivered_by_none(*row, cycle@[at as int])); } @*/
             return false;
@@ -621,6 +702,11 @@ fn one_of_them_delivers<M: PartialEq>(row: &PendingRow<M>, rows: &[PendingRow<M>
     ensures
         !found ==> forall|other: PendingRow<M>| #[trigger] rows@.contains(other) && may_go(rows@, other)
             ==> call_ensures(M::eq, (&other.delivers, &row.delivers), false),
+        found ==> exists|other: PendingRow<M>| {
+            &&& #[trigger] rows@.contains(other)
+            &&& may_go(rows@, other)
+            &&& call_ensures(M::eq, (&other.delivers, &row.delivers), true)
+        },
 @*/
 {
     let allowed = may_go_next(rows);
@@ -628,10 +714,15 @@ fn one_of_them_delivers<M: PartialEq>(row: &PendingRow<M>, rows: &[PendingRow<M>
     /*@
         invariant
             forall|at: int| 0 <= at < it.index@ ==> call_ensures(M::eq, (&allowed@[at].delivers, &row.delivers), false),
+            forall|at: int| 0 <= at < allowed@.len() ==> {
+                &&& rows@.contains(*#[trigger] allowed@[at])
+                &&& may_go(rows@, *allowed@[at])
+            },
     @*/
     {
         /*@ proof { assert(allowed@[it.index@ as int] == *other); } @*/
         if other.delivers.eq(&row.delivers) {
+            /*@ proof { assert(allowed@[it.index@ as int] == *other); assert(rows@.contains(**other)); } @*/
             return true;
         }
     }
@@ -687,6 +778,9 @@ pub trait ExploreStep: Sized {
     /// `action_of`, as a proof reads it.
     spec fn action_is(&self, one_move: Self::Move) -> usize;
 
+    /// This move goes down this branch from this state, as `step` marks it.
+    spec fn goes_down(&self, state: Self::State, one_move: Self::Move, branch: int) -> bool;
+
     /// The step takes this move only to journal that it refuses it, which `Taken::refuse_action` says.
     spec fn journals_a_refusal(&self, state: Self::State, one_move: Self::Move) -> bool;
 
@@ -728,6 +822,11 @@ pub trait ExploreStep: Sized {
             next is None ==> forall|other: Self::State| !self.gives(*state, *one_move, other),
             final(taken).holds_a_refused_action()
                 == (old(taken).holds_a_refused_action() || self.journals_a_refusal(*state, *one_move)),
+            final(taken).notes() == old(taken).notes(),
+            forall|branch: int| #[trigger] final(taken).went_down(branch) ==> old(taken).went_down(branch) || self.goes_down(*state, *one_move, branch),
+            forall|branch: int| #[trigger] old(taken).went_down(branch) ==> final(taken).went_down(branch),
+            forall|branch: int| 0 <= branch < old(taken).notes() && #[trigger] self.goes_down(*state, *one_move, branch)
+                ==> final(taken).went_down(branch),
     @*/;
 
     /// Can this action run at all in this instance? One on a type the instance holds none of has none of its

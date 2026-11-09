@@ -181,41 +181,6 @@ fn word_kind(word: &str) -> TokenKind {
     }
 }
 
-/// How many bytes `rest` opens with that are digits, each past the first perhaps after one `_`.
-fn digits_with_separators(rest: &str, is_digit: fn(char) -> bool) -> usize {
-    let mut length = 0_usize;
-    let mut chars = rest.chars();
-    while let Some(next) = chars.next() {
-        if is_digit(next) {
-            length = length.saturating_add(next.len_utf8());
-        } else if next == '_' && length > 0 && chars.next().is_some_and(is_digit) {
-            length = length.saturating_add("_0".len());
-        } else {
-            break;
-        }
-    }
-    length
-}
-
-/// A decimal integer starting at a digit: `0` stands alone, as `007` is three tokens. A hexadecimal
-/// one needs a digit after its `0x`.
-fn integer_length(rest: &str) -> usize {
-    if let Some(after_mark) = rest.strip_prefix("0x") {
-        let digits = digits_with_separators(after_mark, |c| c.is_ascii_hexdigit());
-        if digits > 0 {
-            return digits.saturating_add("0x".len());
-        }
-    }
-    if rest.starts_with('0') {
-        return "0".len();
-    }
-    digits_with_separators(rest, |c| c.is_ascii_digit())
-}
-
-fn is_word_part(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
-
 /*@ verus! { @*/
 
 /// Which ends of a comment a search has already found gone from the rest of the file. Each search starts
@@ -226,17 +191,14 @@ pub(crate) struct Ends {
     no_block_end: bool,
 }
 
-/// What reading a file asks of Rust's strings, which a proof can't read. Nothing here promises anything, so no
-/// proof rests on it: what the proofs below say holds whatever these answer.
+/// What reading a file asks of Rust's strings, which a proof can't read: what kind of word a word is, and which spelling
+/// of punctuation starts here, which are tables. Nothing here promises anything, so no proof rests on it: what the proofs
+/// below say holds whatever these answer.
 pub(crate) trait Letters {
-    /// The next token's kind and length at this offset, with no kind for what is skipped, or nothing if the
-    /// file holds no more there.
-    fn next_token_at(
-        &self,
-        text: &str,
-        at: usize,
-        ends: &mut Ends,
-    ) -> Option<Result<(Option<TokenKind>, usize), ParseErrorKind>>;
+    /// The kind of the word at these bytes of the file.
+    fn word_kind_at(&self, text: &str, start: usize, end: usize) -> TokenKind;
+    /// The punctuation that starts at this byte of the file, and how long its spelling is.
+    fn punctuation_at(&self, text: &str, at: usize) -> Option<(TokenKind, usize)>;
     /// A refusal at this byte of the file.
     fn refusal(&self, text: &str, offset: usize, kind: ParseErrorKind) -> ParseError;
 }
@@ -248,50 +210,644 @@ pub(crate) open spec fn ends_with_its_end(tokens: Seq<Token>) -> bool {
 }
 @*/
 
+/*@
+spec fn is_space(byte: u8) -> bool {
+    byte == b' ' || byte == b'\t' || byte == b'\r' || byte == b'\n'
+}
+
+spec fn is_digit(byte: u8) -> bool {
+    b'0' <= byte <= b'9'
+}
+
+spec fn is_hex_digit(byte: u8) -> bool {
+    is_digit(byte) || b'a' <= byte <= b'f' || b'A' <= byte <= b'F'
+}
+
+spec fn is_letter(byte: u8) -> bool {
+    b'a' <= byte <= b'z' || b'A' <= byte <= b'Z'
+}
+
+spec fn is_word_part(byte: u8) -> bool {
+    is_letter(byte) || is_digit(byte) || byte == b'_'
+}
+
+spec fn digit_of(byte: u8, hexadecimal: bool) -> bool {
+    if hexadecimal { is_hex_digit(byte) } else { is_digit(byte) }
+}
+
+/// Where digits starting here end, each past the first perhaps after one `_`.
+spec fn digits_end(bytes: Seq<u8>, at: int, hexadecimal: bool, any_yet: bool) -> int
+    decreases bytes.len() - at,
+{
+    if 0 <= at < bytes.len() && digit_of(bytes[at], hexadecimal) {
+        digits_end(bytes, at + 1, hexadecimal, true)
+    } else if 0 <= at && at + 1 < bytes.len() && any_yet && bytes[at] == b'_' && digit_of(bytes[at + 1], hexadecimal) {
+        digits_end(bytes, at + 2, hexadecimal, true)
+    } else {
+        at
+    }
+}
+
+/// Where an integer starting here ends: `0` stands alone, as `007` is three tokens, and a hexadecimal one needs a
+/// digit after its `0x`.
+spec fn integer_end(bytes: Seq<u8>, at: int) -> int {
+    if at + 1 < bytes.len() && bytes[at] == b'0' && bytes[at + 1] == b'x' && digits_end(bytes, at + 2, true, false) > at + 2 {
+        digits_end(bytes, at + 2, true, false)
+    } else if bytes[at] == b'0' {
+        at + 1
+    } else {
+        digits_end(bytes, at, false, false)
+    }
+}
+
+/// A word starting here ends there: as far as it can go.
+spec fn word_ends_at(bytes: Seq<u8>, at: int, end: int) -> bool {
+    &&& at < end <= bytes.len()
+    &&& forall|one: int| at <= one < end ==> is_word_part(bytes[one])
+    &&& end == bytes.len() || !is_word_part(bytes[end])
+}
+
+/// This is the first place at or after this one that holds this byte.
+spec fn first_of(bytes: Seq<u8>, from: int, byte: u8, place: int) -> bool {
+    &&& from <= place < bytes.len()
+    &&& bytes[place] == byte
+    &&& forall|one: int| from <= one < place ==> bytes[one] != byte
+}
+
+spec fn none_of(bytes: Seq<u8>, from: int, byte: u8) -> bool {
+    forall|one: int| from <= one < bytes.len() ==> bytes[one] != byte
+}
+
+spec fn block_ends_at(bytes: Seq<u8>, place: int) -> bool {
+    0 <= place && place + 1 < bytes.len() && bytes[place] == b'*' && bytes[place + 1] == b'/'
+}
+
+/// A block comment first ends here, at or after this place.
+spec fn first_block_end(bytes: Seq<u8>, from: int, place: int) -> bool {
+    &&& from <= place
+    &&& block_ends_at(bytes, place)
+    &&& forall|one: int| from <= one < place ==> !block_ends_at(bytes, one)
+}
+
+spec fn no_block_end(bytes: Seq<u8>, from: int) -> bool {
+    forall|one: int| from <= one ==> !block_ends_at(bytes, one)
+}
+
+spec fn opens_with(bytes: Seq<u8>, at: int, first: u8, second: u8) -> bool {
+    at + 1 < bytes.len() && bytes[at] == first && bytes[at + 1] == second
+}
+
+/// What the letters at this place say: the token that starts here and how far it goes, nothing for what is skipped,
+/// or why no token starts here. Longest match wins, and the rule named first wins a tie. What is left is a word's kind
+/// and a spelling's, which are tables.
+spec fn letters_say(bytes: Seq<u8>, at: int, said: Result<(Option<TokenKind>, usize), ParseErrorKind>) -> bool {
+    let first = bytes[at];
+    if is_space(first) {
+        said == Ok::<(Option<TokenKind>, usize), ParseErrorKind>((None, 1usize))
+    } else if is_digit(first) {
+        said matches Ok(read) && read.0 == Some(TokenKind::Integer) && read.1 == integer_end(bytes, at) - at
+    } else if is_letter(first) || first == b'_' {
+        said matches Ok(read) && read.0 is Some && word_ends_at(bytes, at, at + read.1)
+    } else if first == b'"' {
+        match said {
+            Ok(read) => read.0 == Some(TokenKind::Text) && first_of(bytes, at + 1, b'"', at + read.1 - 1),
+            Err(why) => why == ParseErrorKind::UnterminatedString && none_of(bytes, at + 1, b'"'),
+        }
+    } else if opens_with(bytes, at, b'#', b'!') {
+        match said {
+            Ok(read) => read.0 == Some(TokenKind::Hashbang) && first_of(bytes, at, b'\n', at + read.1 - 1),
+            Err(why) => why == ParseErrorKind::UnknownCharacter && none_of(bytes, at, b'\n'),
+        }
+    } else if opens_with(bytes, at, b'/', b'/') && !none_of(bytes, at, b'\n') {
+        said matches Ok(read) && first_of(bytes, at, b'\n', at + read.1 - 1) && read.0 == (
+            if at + 2 < bytes.len() && bytes[at + 2] == b'/' { Some(TokenKind::DocComment) } else { None::<TokenKind> }
+        )
+    } else if opens_with(bytes, at, b'/', b'*') && !no_block_end(bytes, at + 2) {
+        said matches Ok(read) && read.0 is None && first_block_end(bytes, at + 2, at + read.1 - 2)
+    } else {
+        true
+    }
+}
+
+/// From here to there the letters say only what is skipped.
+spec fn skips(bytes: Seq<u8>, from: int, to: int) -> bool
+    decreases to - from,
+{
+    from == to || exists|mid: int| from <= mid < to && skips(bytes, from, mid)
+        && #[trigger] letters_say(bytes, mid, Ok::<(Option<TokenKind>, usize), ParseErrorKind>((None::<TokenKind>, (to - mid) as usize)))
+}
+
+/// What the letters at its start say is this token.
+spec fn is_read<'a>(bytes: Seq<u8>, token: Token) -> bool {
+    &&& token.start < token.end
+    &&& letters_say(bytes, token.start as int, Ok::<(Option<TokenKind>, usize), ParseErrorKind>((Some(token.kind), (token.end - token.start) as usize)))
+}
+
+/// These tokens are what the letters say up to here, and between them nothing but what is skipped.
+spec fn reads_up_to(bytes: Seq<u8>, tokens: Seq<Token>, at: int) -> bool {
+    &&& forall|one: int| 0 <= one < tokens.len() ==> is_read(bytes, #[trigger] tokens[one])
+    &&& tokens.len() == 0 ==> skips(bytes, 0, at)
+    &&& tokens.len() > 0 ==> skips(bytes, 0, tokens[0].start as int)
+    &&& forall|one: int| 0 <= one < tokens.len() - 1 ==> skips(bytes, #[trigger] tokens[one].end as int, tokens[one + 1].start as int)
+    &&& tokens.len() > 0 ==> skips(bytes, tokens.last().end as int, at)
+}
+
+/// A whole file's tokens: what the letters say from its first byte to its last, and the one that says it has ended.
+pub(crate) closed spec fn file_reads_as(bytes: Seq<u8>, tokens: Seq<Token>) -> bool {
+    &&& tokens.len() > 0
+    &&& reads_up_to(bytes, tokens.drop_last(), bytes.len() as int)
+    &&& tokens.last().kind == TokenKind::End
+    &&& tokens.last().start == bytes.len()
+    &&& tokens.last().end == bytes.len()
+}
+
+/// These keep what the letters said: only what the brackets found changes.
+spec fn same_letters(tokens: Seq<Token>, other: Seq<Token>) -> bool {
+    &&& tokens.len() == other.len()
+    &&& forall|one: int| 0 <= one < tokens.len() ==> {
+        &&& #[trigger] tokens[one].kind == other[one].kind
+        &&& tokens[one].start == other[one].start
+        &&& tokens[one].end == other[one].end
+    }
+}
+
+/// The search for what ends a line or a comment already knows what is gone from here on.
+spec fn ends_hold(ends: Ends, bytes: Seq<u8>, at: int) -> bool {
+    &&& ends.no_newline ==> none_of(bytes, at, b'\n')
+    &&& ends.no_block_end ==> no_block_end(bytes, at + 2)
+}
+
+/// Digits end no earlier than they start.
+proof fn lemma_digits_go_on(bytes: Seq<u8>, at: int, hexadecimal: bool, any_yet: bool)
+    ensures
+        digits_end(bytes, at, hexadecimal, any_yet) >= at,
+    decreases bytes.len() - at,
+{
+    if 0 <= at < bytes.len() && digit_of(bytes[at], hexadecimal) {
+        lemma_digits_go_on(bytes, at + 1, hexadecimal, true);
+    } else if 0 <= at && at + 1 < bytes.len() && any_yet && bytes[at] == b'_' && digit_of(bytes[at + 1], hexadecimal) {
+        lemma_digits_go_on(bytes, at + 2, hexadecimal, true);
+    }
+}
+
+proof fn ends_go_on(ends: Ends, bytes: Seq<u8>, at: int, later: int)
+    requires
+        ends_hold(ends, bytes, at),
+        at <= later,
+    ensures
+        ends_hold(ends, bytes, later),
+{
+}
+@*/
+
+fn byte_is_digit(byte: u8) -> bool /*@ named holds @*/
+/*@ ensures holds == is_digit(byte), @*/
+{
+    b'0' <= byte && byte <= b'9'
+}
+
+fn byte_is_letter(byte: u8) -> bool /*@ named holds @*/
+/*@ ensures holds == is_letter(byte), @*/
+{
+    (b'a' <= byte && byte <= b'z') || (b'A' <= byte && byte <= b'Z')
+}
+
+fn byte_is_word_part(byte: u8) -> bool /*@ named holds @*/
+/*@ ensures holds == is_word_part(byte), @*/
+{
+    byte_is_letter(byte) || byte_is_digit(byte) || byte == b'_'
+}
+
+fn byte_is_digit_of(byte: u8, hexadecimal: bool) -> bool /*@ named holds @*/
+/*@ ensures holds == digit_of(byte, hexadecimal), @*/
+{
+    if hexadecimal {
+        byte_is_digit(byte) || (b'a' <= byte && byte <= b'f') || (b'A' <= byte && byte <= b'F')
+    } else {
+        byte_is_digit(byte)
+    }
+}
+
+/// The place after this one of the file.
+fn one_past(bytes: &[u8], at: usize) -> usize /*@ named next @*/
+/*@
+    requires
+        at < bytes@.len(),
+    ensures
+        next == at + 1,
+@*/
+{
+    if at < bytes.len() { at.wrapping_add(1) } else { at }
+}
+
+/// Is what is at this place a byte, and this one?
+fn holds(bytes: &[u8], at: usize, byte: u8) -> bool /*@ named found @*/
+/*@ ensures found == (at < bytes@.len() && bytes@[at as int] == byte), @*/
+{
+    bytes.get(at).copied() == Some(byte)
+}
+
+/// Where digits starting here end, each past the first perhaps after one `_`.
+fn digits_with_separators(bytes: &[u8], from: usize, hexadecimal: bool) -> usize /*@ named end @*/
+/*@
+    requires
+        from <= bytes@.len(),
+    ensures
+        end == digits_end(bytes@, from as int, hexadecimal, false),
+        from <= end <= bytes@.len(),
+@*/
+{
+    let mut at = from;
+    let mut any_yet = false;
+    while at < bytes.len()
+    /*@
+        invariant
+            from <= at <= bytes@.len(),
+            digits_end(bytes@, at as int, hexadecimal, any_yet) == digits_end(bytes@, from as int, hexadecimal, false),
+        decreases bytes@.len() - at,
+    @*/
+    {
+        let next = at.wrapping_add(1);
+        let byte = match bytes.get(at) {
+            Some(byte) => *byte,
+            None => return at,
+        };
+        if byte_is_digit_of(byte, hexadecimal) {
+            at = next;
+            any_yet = true;
+        } else {
+            let after = bytes.get(next).copied();
+            let digit_after = match after {
+                Some(after) => byte_is_digit_of(after, hexadecimal),
+                None => false,
+            };
+            if !any_yet || byte != b'_' || !digit_after {
+                return at;
+            }
+            at = next.wrapping_add(1);
+        }
+    }
+    at
+}
+
+/// Where an integer starting at a digit ends.
+fn integer_end_of(bytes: &[u8], at: usize) -> usize /*@ named end @*/
+/*@
+    requires
+        at < bytes@.len(),
+        is_digit(bytes@[at as int]),
+    ensures
+        end == integer_end(bytes@, at as int),
+        at < end <= bytes@.len(),
+@*/
+{
+    let next = one_past(bytes, at);
+    if holds(bytes, at, b'0') && holds(bytes, next, b'x') {
+        let after_mark = one_past(bytes, next);
+        let end = digits_with_separators(bytes, after_mark, true);
+        if end > after_mark {
+            return end;
+        }
+    }
+    if holds(bytes, at, b'0') {
+        return next;
+    }
+    /*@
+    proof {
+        lemma_digits_go_on(bytes@, at + 1, false, true);
+        assert(digits_end(bytes@, at as int, false, false) == digits_end(bytes@, at + 1, false, true));
+    }
+    @*/
+    digits_with_separators(bytes, at, false)
+}
+
+/// Where a word starting here ends.
+fn word_end_of(bytes: &[u8], at: usize) -> usize /*@ named end @*/
+/*@
+    requires
+        at < bytes@.len(),
+        is_word_part(bytes@[at as int]),
+    ensures
+        word_ends_at(bytes@, at as int, end as int),
+@*/
+{
+    let mut end = one_past(bytes, at);
+    while end < bytes.len()
+    /*@
+        invariant
+            at < end <= bytes@.len(),
+            forall|one: int| at <= one < end ==> is_word_part(bytes@[one]),
+        decreases bytes@.len() - end,
+    @*/
+    {
+        let Some(byte) = bytes.get(end) else {
+            return end;
+        };
+        if !byte_is_word_part(*byte) {
+            return end;
+        }
+        end = end.wrapping_add(1);
+    }
+    end
+}
+
+/// The first place at or after this one that holds this byte.
+fn first_place_of(bytes: &[u8], from: usize, byte: u8) -> Option<usize> /*@ named found @*/
+/*@
+    requires
+        from <= bytes@.len(),
+    ensures
+        match found {
+            Some(place) => first_of(bytes@, from as int, byte, place as int),
+            None => none_of(bytes@, from as int, byte),
+        },
+@*/
+{
+    let mut place = from;
+    while place < bytes.len()
+    /*@
+        invariant
+            from <= place <= bytes@.len(),
+            forall|one: int| from <= one < place ==> bytes@[one] != byte,
+        decreases bytes@.len() - place,
+    @*/
+    {
+        if holds(bytes, place, byte) {
+            return Some(place);
+        }
+        place = place.wrapping_add(1);
+    }
+    None
+}
+
+/// Where a line that starts here first ends, unless that is already known to be gone.
+fn first_newline(bytes: &[u8], at: usize, ends: &mut Ends) -> Option<usize> /*@ named found @*/
+/*@
+    requires
+        at <= bytes@.len(),
+        ends_hold(*old(ends), bytes@, at as int),
+    ensures
+        ends_hold(*final(ends), bytes@, at as int),
+        match found {
+            Some(place) => first_of(bytes@, at as int, b'\n', place as int),
+            None => none_of(bytes@, at as int, b'\n'),
+        },
+@*/
+{
+    if ends.no_newline {
+        return None;
+    }
+    let found = first_place_of(bytes, at, b'\n');
+    ends.no_newline = found.is_none();
+    found
+}
+
+/// Where a block comment whose insides start here first ends, unless that is already known to be gone.
+fn first_end_of_block(bytes: &[u8], from: usize, ends: &mut Ends) -> Option<usize> /*@ named found @*/
+/*@
+    requires
+        2 <= from <= bytes@.len(),
+        ends_hold(*old(ends), bytes@, from - 2),
+    ensures
+        ends_hold(*final(ends), bytes@, from - 2),
+        match found {
+            Some(place) => first_block_end(bytes@, from as int, place as int),
+            None => no_block_end(bytes@, from as int),
+        },
+@*/
+{
+    if ends.no_block_end {
+        return None;
+    }
+    let mut place = from;
+    while place < bytes.len()
+    /*@
+        invariant
+            2 <= from <= place <= bytes@.len(),
+            ends_hold(*ends, bytes@, from - 2),
+            !ends.no_block_end,
+            forall|one: int| from <= one < place ==> !block_ends_at(bytes@, one),
+        decreases bytes@.len() - place,
+    @*/
+    {
+        if holds(bytes, place, b'*') && holds(bytes, place.wrapping_add(1), b'/') {
+            return Some(place);
+        }
+        place = place.wrapping_add(1);
+    }
+    ends.no_block_end = true;
+    /*@ proof { assert(no_block_end(bytes@, from as int)); } @*/
+    None
+}
+
+/// The next token's kind and length, with no kind for what is skipped.
+fn next_token<L: Letters>(
+    letters: &L,
+    text: &str,
+    bytes: &[u8],
+    at: usize,
+    ends: &mut Ends,
+) -> Result<(Option<TokenKind>, usize), ParseErrorKind> /*@ named said @*/
+/*@
+    requires
+        at < bytes@.len(),
+        ends_hold(*old(ends), bytes@, at as int),
+    ensures
+        ends_hold(*final(ends), bytes@, at as int),
+        letters_say(bytes@, at as int, said),
+@*/
+{
+    let first = match bytes.get(at) {
+        Some(byte) => *byte,
+        None => return Err(ParseErrorKind::UnknownCharacter),
+    };
+    let next = one_past(bytes, at);
+    if first == b' ' || first == b'\t' || first == b'\r' || first == b'\n' {
+        return Ok((None, 1));
+    }
+    if byte_is_digit(first) {
+        return Ok((Some(TokenKind::Integer), integer_end_of(bytes, at).wrapping_sub(at)));
+    }
+    if byte_is_letter(first) || first == b'_' {
+        let end = word_end_of(bytes, at);
+        return Ok((Some(letters.word_kind_at(text, at, end)), end.wrapping_sub(at)));
+    }
+    if first == b'"' {
+        return match first_place_of(bytes, next, b'"') {
+            Some(close) => {
+                let length = one_past(bytes, close).wrapping_sub(at);
+                /*@ proof { assert(at + length - 1 == close); } @*/
+                Ok((Some(TokenKind::Text), length))
+            }
+            None => Err(ParseErrorKind::UnterminatedString),
+        };
+    }
+    if first == b'#' && holds(bytes, next, b'!') {
+        return match first_newline(bytes, at, ends) {
+            Some(newline) => {
+                let length = one_past(bytes, newline).wrapping_sub(at);
+                /*@ proof { assert(at + length - 1 == newline); } @*/
+                Ok((Some(TokenKind::Hashbang), length))
+            }
+            None => Err(ParseErrorKind::UnknownCharacter),
+        };
+    }
+    if first == b'/' && holds(bytes, next, b'/') {
+        if let Some(newline) = first_newline(bytes, at, ends) {
+            let kind = if holds(bytes, one_past(bytes, next), b'/') {
+                Some(TokenKind::DocComment)
+            } else {
+                None
+            };
+            let length = one_past(bytes, newline).wrapping_sub(at);
+            /*@ proof { assert(at + length - 1 == newline); assert(!none_of(bytes@, at as int, b'\n')); } @*/
+            return Ok((kind, length));
+        }
+    }
+    if first == b'/' && holds(bytes, next, b'*') {
+        /*@ proof { assert(at + 2 <= bytes@.len()); } @*/
+        if let Some(end) = first_end_of_block(bytes, one_past(bytes, next), ends) {
+            let length = one_past(bytes, one_past(bytes, end)).wrapping_sub(at);
+            /*@
+            proof {
+                assert(at + length - 2 == end);
+                assert(!no_block_end(bytes@, at + 2));
+            }
+            @*/
+            return Ok((None, length));
+        }
+    }
+    match letters.punctuation_at(text, at) {
+        Some((kind, length)) => Ok((Some(kind), length)),
+        None => Err(ParseErrorKind::UnknownCharacter),
+    }
+}
+
 /// Reads the whole file, or refuses it at its first character that starts no token. Each token moves on through
 /// the file, so this ends, however the letters read.
-pub(crate) fn read_tokens<L: Letters>(letters: &L, text: &str) -> Result<Vec<Token>, ParseError> /*@ named read @*/
-/*@ ensures read matches Ok(tokens) ==> ends_with_its_end(tokens@) && tokens@.len() <= usize::MAX, @*/
+pub(crate) fn read_tokens<L: Letters>(letters: &L, text: &str, bytes: &[u8]) -> Result<Vec<Token>, ParseError> /*@ named read @*/
+/*@
+    ensures
+        read matches Ok(tokens) ==> ends_with_its_end(tokens@) && tokens@.len() <= usize::MAX,
+        read matches Ok(tokens) ==> file_reads_as(bytes@, tokens@),
+@*/
 {
-    let mut tokens = Vec::new();
+    let mut tokens: Vec<Token> = Vec::new();
     let mut at = 0_usize;
     let mut ends = Ends {
         no_newline: false,
         no_block_end: false,
     };
-    while at < text.len()
-    /*@ decreases usize::MAX - at, @*/
+    while at < bytes.len()
+    /*@
+        invariant
+            at <= bytes@.len(),
+            ends_hold(ends, bytes@, at as int),
+            reads_up_to(bytes@, tokens@, at as int),
+        decreases bytes@.len() - at,
+    @*/
     {
-        let Some(found) = letters.next_token_at(text, at, &mut ends) else {
-            break;
-        };
-        let (kind, length) = match found {
+        let (kind, length) = match next_token(letters, text, bytes, at, &mut ends) {
             Ok(found) => found,
             Err(kind) => return Err(letters.refusal(text, at, kind)),
         };
-        if length == 0 {
+        if length == 0 || length > bytes.len().wrapping_sub(at) {
             return Err(letters.refusal(text, at, ParseErrorKind::UnknownCharacter));
         }
+        /*@ let ghost before = tokens@; @*/
+        let end = at.wrapping_add(length);
         if let Some(kind) = kind {
             tokens.push(Token {
                 kind,
                 start: at,
-                end: at.saturating_add(length),
+                end,
                 group: Group { close: None, commas: 0 },
             });
         }
-        at = at.saturating_add(length);
+        /*@
+        proof {
+            assert(letters_say(bytes@, at as int, Ok::<(Option<TokenKind>, usize), ParseErrorKind>((kind, length))));
+            assert((end - at) as usize == length);
+            ends_go_on(ends, bytes@, at as int, end as int);
+            if kind is None {
+                assert(tokens@ == before);
+                let from = if before.len() == 0 { 0int } else { before.last().end as int };
+                assert(skips(bytes@, from, at as int));
+                assert(skips(bytes@, from, end as int));
+            } else {
+                let token = tokens@.last();
+                assert(token.start == at);
+                assert(token.end == end);
+                assert(is_read(bytes@, token));
+                assert(skips(bytes@, end as int, end as int));
+                assert forall|one: int| 0 <= one < tokens@.len() implies is_read(bytes@, #[trigger] tokens@[one]) by {
+                    if one < before.len() {
+                        assert(tokens@[one] == before[one]);
+                    }
+                }
+                assert forall|one: int| 0 <= one < tokens@.len() - 1
+                    implies skips(bytes@, #[trigger] tokens@[one].end as int, tokens@[one + 1].start as int) by {
+                    assert(tokens@[one] == before[one]);
+                    if one + 1 < before.len() {
+                        assert(tokens@[one + 1] == before[one + 1]);
+                    }
+                }
+                if before.len() > 0 {
+                    assert(tokens@[0] == before[0]);
+                }
+            }
+        }
+        @*/
+        at = end;
     }
+    /*@ let ghost before = tokens@; @*/
     tokens.push(Token {
         kind: TokenKind::End,
-        start: text.len(),
-        end: text.len(),
+        start: bytes.len(),
+        end: bytes.len(),
         group: Group { close: None, commas: 0 },
     });
-    /*@ proof { assert(tokens@.last().kind == TokenKind::End); } @*/
+    /*@ proof { assert(tokens@.last().kind == TokenKind::End); assert(tokens@.drop_last() =~= before); } @*/
+    /*@ let ghost read_so_far = tokens@; @*/
     match_brackets(tokens.as_mut_slice());
+    /*@
+    proof {
+        let (now, then) = (tokens@, read_so_far);
+        assert(now.drop_last().len() == then.drop_last().len());
+        reads_stay(bytes@, then.drop_last(), now.drop_last(), bytes@.len() as int);
+        assert(now.last() == now[now.len() - 1]);
+        assert(then.last() == then[then.len() - 1]);
+    }
+    @*/
     Ok(tokens)
 }
+
+/*@
+/// What the brackets find leaves what was read.
+proof fn reads_stay(bytes: Seq<u8>, tokens: Seq<Token>, other: Seq<Token>, at: int)
+    requires
+        reads_up_to(bytes, tokens, at),
+        same_letters(tokens, other),
+    ensures
+        reads_up_to(bytes, other, at),
+{
+    assert forall|one: int| 0 <= one < other.len() implies is_read(bytes, #[trigger] other[one]) by {
+        assert(tokens[one].kind == other[one].kind);
+        assert(is_read(bytes, tokens[one]));
+    }
+    assert forall|one: int| 0 <= one < other.len() - 1
+        implies skips(bytes, #[trigger] other[one].end as int, other[one + 1].start as int) by {
+        assert(tokens[one].kind == other[one].kind);
+        assert(tokens[one + 1].kind == other[one + 1].kind);
+        assert(skips(bytes, tokens[one].end as int, tokens[one + 1].start as int));
+    }
+    if other.len() > 0 {
+        assert(tokens[0].kind == other[0].kind);
+        assert(tokens.last().kind == tokens[tokens.len() - 1].kind);
+        assert(other[other.len() - 1].kind == tokens[tokens.len() - 1].kind);
+    }
+}
+@*/
 
 /// Finds each opening bracket's close. A bracket of the wrong kind leaves its opener with no close, and
 /// the parser refuses the file at that bracket on its own.
@@ -302,12 +858,13 @@ fn match_brackets(tokens: &mut [Token])
     ensures
         ends_with_its_end(final(tokens)@),
         final(tokens)@.len() <= usize::MAX,
+        same_letters(old(tokens)@, final(tokens)@),
 @*/
 {
     let mut open: Vec<usize> = Vec::new();
     let length = tokens.len();
     for index in 0..length
-    /*@ invariant ends_with_its_end(tokens@), tokens@.len() == length, @*/
+    /*@ invariant ends_with_its_end(tokens@), tokens@.len() == length, same_letters(old(tokens)@, tokens@), @*/
     {
         let kind = match tokens.get(index) {
             Some(token) => token.kind,
@@ -351,80 +908,18 @@ fn match_brackets(tokens: &mut [Token])
 
 /*@ } @*/
 
-/// Where `end` first comes in `rest`, unless it is already known to be gone.
-fn search(rest: &str, end: &str, gone: &mut bool) -> Option<usize> {
-    if *gone {
-        return None;
-    }
-    let found = rest.find(end);
-    *gone = found.is_none();
-    found
-}
-
-/// The next token's kind and length, with no kind for what is skipped.
-fn next_token(rest: &str, ends: &mut Ends) -> Result<(Option<TokenKind>, usize), ParseErrorKind> {
-    let Some(first) = rest.chars().next() else {
-        return Ok((Some(TokenKind::End), 0));
-    };
-    if matches!(first, ' ' | '\t' | '\r' | '\n') {
-        return Ok((None, first.len_utf8()));
-    }
-    if first.is_ascii_digit() {
-        return Ok((Some(TokenKind::Integer), integer_length(rest)));
-    }
-    if first.is_ascii_alphabetic() || first == '_' {
-        let length = rest.find(|c| !is_word_part(c)).unwrap_or(rest.len());
-        let word = rest.get(..length).unwrap_or_default();
-        return Ok((Some(word_kind(word)), length));
-    }
-    if first == '"' {
-        let after_quote = rest.get(first.len_utf8()..).unwrap_or_default();
-        let Some(inside) = after_quote.find('"') else {
-            return Err(ParseErrorKind::UnterminatedString);
-        };
-        return Ok((Some(TokenKind::Text), inside.saturating_add("\"\"".len())));
-    }
-    if rest.starts_with("#!") {
-        return match line_length(rest, ends) {
-            Some(length) => Ok((Some(TokenKind::Hashbang), length)),
-            None => Err(ParseErrorKind::UnknownCharacter),
-        };
-    }
-    if rest.starts_with("//")
-        && let Some(length) = line_length(rest, ends)
-    {
-        let kind = rest.starts_with("///").then_some(TokenKind::DocComment);
-        return Ok((kind, length));
-    }
-    if let Some(after_opening) = rest.strip_prefix("/*")
-        && let Some(inside) = search(after_opening, "*/", &mut ends.no_block_end)
-    {
-        return Ok((None, inside.saturating_add("/**/".len())));
-    }
-    let spelled = PUNCTUATION.iter().find(|(spelling, _)| rest.starts_with(spelling));
-    match spelled {
-        Some((spelling, kind)) => Ok((Some(*kind), spelling.len())),
-        None => Err(ParseErrorKind::UnknownCharacter),
-    }
-}
-
-/// The length of the first line with its newline, if it has one.
-fn line_length(rest: &str, ends: &mut Ends) -> Option<usize> {
-    search(rest, "\n", &mut ends.no_newline).map(|newline| newline.saturating_add(1))
-}
-
 /// Rust's strings, as `Letters` asks for them.
 pub(crate) struct OfTheFile;
 
 impl Letters for OfTheFile {
-    fn next_token_at(
-        &self,
-        text: &str,
-        at: usize,
-        ends: &mut Ends,
-    ) -> Option<Result<(Option<TokenKind>, usize), ParseErrorKind>> {
-        let rest = text.get(at..).filter(|rest| !rest.is_empty())?;
-        Some(next_token(rest, ends))
+    fn word_kind_at(&self, text: &str, start: usize, end: usize) -> TokenKind {
+        word_kind(text.get(start..end).unwrap_or_default())
+    }
+
+    fn punctuation_at(&self, text: &str, at: usize) -> Option<(TokenKind, usize)> {
+        let rest = text.get(at..)?;
+        let spelled = PUNCTUATION.iter().find(|(spelling, _)| rest.starts_with(spelling));
+        spelled.map(|(spelling, kind)| (*kind, spelling.len()))
     }
 
     fn refusal(&self, text: &str, offset: usize, kind: ParseErrorKind) -> ParseError {
