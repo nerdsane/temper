@@ -5,7 +5,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use temper_ir::limits::{Count, DepthLeft, Limit};
-use temper_step::terms::{FALSE, INT, NameId, Node, Op, Symbol, TRUE, TermId, Terms};
+use temper_step::terms::{FALSE, INT, NameId, Node, Op, Symbol, TRUE, TermId, Terms, id_at};
 
 use super::{Arg, Why};
 
@@ -196,7 +196,10 @@ fn all_true(values: &[Value]) -> Result<bool, Why> /*@ named read @*/
         decreases values@.len() - at,
     @*/
     {
-        let value = truth(values[at])?;
+        let Some(held) = values.get(at) else {
+            return Err(Why::SideConditionFails);
+        };
+        let value = truth(*held)?;
         /*@ proof { assert(ls[at as int] == literal(values@[at as int])); lemma_all_true_take(ls, at as int); } @*/
         all = all && value;
         at = at.saturating_add(1);
@@ -223,7 +226,10 @@ fn any_true(values: &[Value]) -> Result<bool, Why> /*@ named read @*/
         decreases values@.len() - at,
     @*/
     {
-        let value = truth(values[at])?;
+        let Some(held) = values.get(at) else {
+            return Err(Why::SideConditionFails);
+        };
+        let value = truth(*held)?;
         /*@ proof { assert(ls[at as int] == literal(values@[at as int])); lemma_any_true_take(ls, at as int); } @*/
         any = any || value;
         at = at.saturating_add(1);
@@ -249,7 +255,10 @@ fn sum(values: &[Value]) -> Result<i128, Why> /*@ named read @*/
         decreases values@.len() - at,
     @*/
     {
-        let value = number(values[at])?;
+        let Some(held) = values.get(at) else {
+            return Err(Why::SideConditionFails);
+        };
+        let value = number(*held)?;
         /*@ proof { assert(ls[at as int] == literal(values@[at as int])); lemma_sum_take(ls, at as int); } @*/
         let Some(next) = total.checked_add(value) else {
             return Err(Why::NumberTooLarge);
@@ -278,7 +287,10 @@ fn product(values: &[Value]) -> Result<i128, Why> /*@ named read @*/
         decreases values@.len() - at,
     @*/
     {
-        let value = number(values[at])?;
+        let Some(held) = values.get(at) else {
+            return Err(Why::SideConditionFails);
+        };
+        let value = number(*held)?;
         /*@ proof { assert(ls[at as int] == literal(values@[at as int])); lemma_product_take(ls, at as int); } @*/
         let Some(next) = total.checked_mul(value) else {
             return Err(Why::NumberTooLarge);
@@ -348,7 +360,7 @@ fn evaluate_term(terms: &Terms, term: TermId, depth: DepthLeft) -> Result<Value,
     @*/
     {
         /*@ proof { assert(ts[at as int] == terms.tm(args@[at as int])); } @*/
-        let value = evaluate_term(terms, args[at], below.child())?;
+        let value = evaluate_term(terms, id_at(args, at), below.child())?;
         values.push(value);
         at = at.saturating_add(1);
     }
@@ -1069,10 +1081,10 @@ fn merged_atoms(left: &[TermId], /*@ Ghost(terms): Ghost<Terms>, @*/ right: &[Te
     @*/
     {
         /*@ let ghost before = out@; let ghost (was_left, was_right) = (at_left as int, at_right as int); @*/
-        let take_left =
-            at_right >= right.len() || (at_left < left.len() && left[at_left].comes_before(right[at_right]));
+        let take_left = at_right >= right.len()
+            || (at_left < left.len() && id_at(left, at_left).comes_before(id_at(right, at_right)));
         if take_left {
-            let id = left[at_left];
+            let id = id_at(left, at_left);
             /*@
             proof {
                 assert(left@[was_left] == id);
@@ -1125,7 +1137,7 @@ fn merged_atoms(left: &[TermId], /*@ Ghost(terms): Ghost<Terms>, @*/ right: &[Te
             }
             @*/
         } else {
-            let id = right[at_right];
+            let id = id_at(right, at_right);
             /*@
             proof {
                 assert(right@[was_right] == id);
@@ -1237,7 +1249,9 @@ fn add_part(
         decreases entries@.len() - at,
     @*/
     {
-        let (atoms, coefficient) = &entries[at];
+        let Some((atoms, coefficient)) = entries.as_slice().get(at) else {
+            return Err(Why::SideConditionFails);
+        };
         let amount = if negate {
             0_i128.checked_sub(*coefficient)
         } else {
@@ -1340,7 +1354,9 @@ fn multiply(
         decreases left_entries@.len() - at_left,
     @*/
     {
-        let (left_atoms, left_coefficient) = &left_entries[at_left];
+        let Some((left_atoms, left_coefficient)) = left_entries.as_slice().get(at_left) else {
+            return Err(Why::SideConditionFails);
+        };
         /*@
         let ghost l = at_left as int;
         let ghost lv = el[l].1;
@@ -1386,7 +1402,9 @@ fn multiply(
             decreases right_entries@.len() - at_right,
         @*/
         {
-            let (right_atoms, right_coefficient) = &right_entries[at_right];
+            let Some((right_atoms, right_coefficient)) = right_entries.as_slice().get(at_right) else {
+                return Err(Why::SideConditionFails);
+            };
             /*@
             let ghost r = at_right as int;
             proof {
@@ -1516,7 +1534,7 @@ fn normal_form(terms: &Terms, term: TermId, limit: Limit<Count>, depth: DepthLef
     @*/
     {
         /*@ proof { assert(ts[at as int] == terms.tm(args@[at as int])); } @*/
-        let part = normal_form(terms, args[at], limit, below.child())?;
+        let part = normal_form(terms, id_at(args, at), limit, below.child())?;
         /*@ let ghost before = parts@; @*/
         parts.push(part);
         at = at.saturating_add(1);
@@ -1620,9 +1638,12 @@ fn normal_form(terms: &Terms, term: TermId, limit: Limit<Count>, depth: DepthLef
             @*/
             {
                 /*@ let ghost i = next as int; let ghost nf = lean::normal_form(ts[i]); @*/
+                let Some(part) = list.get(next) else {
+                    return Err(Why::SideConditionFails);
+                };
                 add_part(
                     &mut polynomial,
-                    &list[next],
+                    part,
                     false,
                     limit, /*@ Ghost(*terms), @*/ /*@ Ghost(acc), @*/ /*@ Ghost(nf), @*/
                 )?;
@@ -1691,9 +1712,12 @@ fn normal_form(terms: &Terms, term: TermId, limit: Limit<Count>, depth: DepthLef
             @*/
             {
                 /*@ let ghost i = next as int; let ghost nf = lean::normal_form(ts[i]); @*/
+                let Some(part) = list.get(next) else {
+                    return Err(Why::SideConditionFails);
+                };
                 polynomial = multiply(
                     &polynomial,
-                    &list[next],
+                    part,
                     limit, /*@ Ghost(*terms), @*/ /*@ Ghost(acc), @*/ /*@ Ghost(nf), @*/
                 )?;
                 next = next.saturating_add(1);
@@ -1788,12 +1812,24 @@ fn holds_each(small: &Polynomial, big: &Polynomial) -> bool /*@ named all @*/
         decreases entries@.len() - at,
     @*/
     {
-        let (atoms, coefficient) = &entries[at];
+        let Some((atoms, coefficient)) = entries.as_slice().get(at) else {
+            return false;
+        };
+        /*@ let ghost place = at as int; proof { assert(entries@[place].0 == *atoms); assert(entries@[place].1 == *coefficient); } @*/
         match big.get(atoms) {
             Some(found) if *found == *coefficient => {}
             _ => return false,
         }
         at = at.saturating_add(1);
+        /*@
+        proof {
+            assert forall|i: int| 0 <= i < at implies #[trigger] big@.contains_key(entries@[i].0) && big@[entries@[i].0] == entries@[i].1 by {
+                if i == place {
+                    assert(big@.contains_key(*atoms));
+                }
+            }
+        }
+        @*/
     }
     true
 }
@@ -1900,7 +1936,7 @@ pub fn arith_sum_ub(terms: &mut Terms, premises: &[TermId]) -> Result<TermId, Wh
     @*/
     {
         /*@ let ghost n = at as int; proof { assert(ps[n] == before.tm(premises@[n])); lemma_bounds_unfold(ps, n); } @*/
-        let Node::Op { op, args } = terms.node(premises[at])? else {
+        let Node::Op { op, args } = terms.node(id_at(premises, at))? else {
             return Err(Why::PremisesDoNotFit);
         };
         let [left, right] = args.as_slice() else {
@@ -2348,7 +2384,7 @@ pub fn are_distinct_values(terms: &Terms, left: TermId, right: TermId, depth: De
             @*/
             {
                 /*@ proof { assert(terms.holds(left_args@[at as int])); assert(terms.holds(right_args@[at as int])); } @*/
-                if are_distinct_values(terms, left_args[at], right_args[at], below.child())? {
+                if are_distinct_values(terms, id_at(left_args, at), id_at(right_args, at), below.child())? {
                     /*@
                     proof {
                         lemma_distinct_at(terms.sig(), xs, ys, at as int);
