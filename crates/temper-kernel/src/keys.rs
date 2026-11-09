@@ -17,7 +17,7 @@
 //! `checks/49-one-log-schema` stands in with.
 
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::mem::size_of;
@@ -83,11 +83,11 @@ pub(crate) fn bytes_of_hex(text: &str) -> Option<Vec<u8>> {
 }
 
 fn opaque_of_hex(text: &str) -> Option<OpaqueId> {
-    Some(OpaqueId::new(String::from_utf8(bytes_of_hex(text)?).ok()?))
+    OpaqueId::parse(&String::from_utf8(bytes_of_hex(text)?).ok()?).ok()
 }
 
 fn hex_of_opaque(opaque: &OpaqueId) -> String {
-    hex_of(opaque.as_str().as_bytes())
+    hex_of(opaque.to_string().as_bytes())
 }
 
 /// Whether this text is a tenant's key prefix, and whether it is an app's: what [`ScopeHandle`] writes.

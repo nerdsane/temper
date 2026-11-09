@@ -1,0 +1,9 @@
+Pages: an on-call paging app.
+
+A page tells the on-call people that a service is in trouble. Anyone signed in, a person or an agent working for one, can raise a page, giving the service's name and a short summary. A new page is waiting to be acknowledged, at level 0.
+
+If nobody acknowledges a page within five minutes, it escalates by itself: its level goes up by one and the five minutes start again. At level 3 it stops escalating and counts as exhausted. An exhausted page can still be acknowledged.
+
+A person or an agent can acknowledge a page that is waiting or exhausted, and the person doing it, or the person the agent works for, is kept on the page as its handler. Only the handler can then resolve it, with a short note on what fixed it, and an agent can't resolve a page at all. A resolved page is finished.
+
+Someone who isn't signed in can do nothing here.

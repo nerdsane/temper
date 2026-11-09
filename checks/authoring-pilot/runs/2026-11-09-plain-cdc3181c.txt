@@ -1,0 +1,8 @@
+# commit=cdc3181c model=sonnet most_tries=12 rules=False
+# cost_usd=23.99 models=claude-sonnet-5-5
+pages quint sessions=3 passed=3 tries=4 spread=4-4 classes=4 no_module_percent=100 names=ApplyNotAMove,FollowOnNotLiteral,LabelsDiffer,UnknownName
+pages toml sessions=3 passed=3 tries=5 spread=5-6 classes=3 no_module_percent=100 names=cascade:L1,cascade:L2,parse_toml
+orders quint sessions=3 passed=1 tries=13 spread=8-13 classes=7 no_module_percent=100 names=FieldOfNoRecord,ImportForm,LabelsDiffer,Parse:QualifiedWherePlain,Parse:Unexpected,UnknownName,UnknownType
+orders toml sessions=3 passed=3 tries=2 spread=2-2 classes=2 no_module_percent=100 names=invalid_policy,parse_toml
+leave quint sessions=3 passed=3 tries=6 spread=6-6 classes=7 no_module_percent=100 names=ImportForm,LabelsDiffer,MoveValueNotLiteral,Parse:QualifiedWherePlain,Parse:Unexpected,UnknownName,UnknownType
+leave toml sessions=3 passed=3 tries=6 spread=6-6 classes=3 no_module_percent=100 names=composite,other,parse_toml

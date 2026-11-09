@@ -105,6 +105,7 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | `table::computed`, `rewrite`, `from_premise` | The small checker's rule table's forms. Only checks read them | the same | first-path, small-checker | yes |
 | `generate_marked_part`, `write_generated`, `with_generated_parts`, `types::show`, `Typed::shown` | A spec's generated part (S-IR-01). Only checks run it | `temper-bundle`, on branch `work/bundle-tool` | quint-skin | yes |
 | `from_ir_bytes` | The IR's one decoder (S-EVOLVE-08, held) | what serves reading stored IR | ir-encoding | no |
+| `checks/authoring-pilot/sessions.py` | B-15's scripted fresh-agent sessions, which only ever ran by hand. A rise goes to Sesh only if something runs them again, and the two sets cost $24 and $35, with `claude` on the laptop and the pinned tools on a workspace. `fill.rs` beside it does what `temper-bundle` will, and an author's refusals are Rust's debug form of the typed reason | the build's own schedule, when the skin, the library or a refusal's words change; `temper-bundle` | none names the schedule; bundle-tool | no |
 
 ## Read only by checks, and nothing on a path needs them
 
@@ -162,6 +163,7 @@ Every read of a machine goes through `AuthorizedRead::mint`, and a move's answer
 | C-06, C-07, C-11, C-12, C-17, `checks/49-core-proofs`, `checks/43-small-checker` | plants, proofs and coverage, not wiring | core-proofs, kernel-models-on-host | no |
 | S-LOG-06 | its plants, and a send to another app's actor, which the seam can't write yet, with `kit_send_to_another_apps_actor` back with a new red | host-conformance-kit, messages-between-apps | no |
 | S-WORK-03 | its plants, and scenarios for Quarantine's exception, for firing through a deploy and for firing through compaction, not wiring | timers, evolution-check, deploy-one-node, compaction | yes |
+| B-15, `checks/83-authoring-pilot` | its plant, and sessions whose rules can pass: `docs/AUTHORING-PILOT.md` says two apps of three stop at B-04's budget, and every bundle with a rule at the evolution check | plant-keeper; Sesh's reading of B-04, then evolution-check | no |
 
 ## Thin on the way to a message
 

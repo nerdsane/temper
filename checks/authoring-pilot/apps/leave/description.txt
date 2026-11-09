@@ -1,0 +1,9 @@
+Leave: people asking for days off.
+
+Each person has an allowance, a record holding the days they have left. Someone with the "hr" role sets one up with a starting number of days, and can top it up.
+
+A signed-in person asks for leave by naming their allowance, the number of days, at least one, and a reason. An agent can do this for the person it works for. The request starts out pending. The person who asked can withdraw it while it is pending. A pending request nobody decides within seven days lapses by itself.
+
+Someone in the "managers" group approves or rejects a pending request; agents can't. Approving takes the days off the allowance the request names, which that allowance does by itself when it hears of the approval, since the two are separate records. If the allowance doesn't have that many days left it refuses, and the request ends up declined for lack of days, while otherwise it ends up approved. So a request waits in between, once a manager has said yes, until it hears back. Approved, rejected, withdrawn, lapsed and declined requests are finished.
+
+Someone who isn't signed in can do nothing here.

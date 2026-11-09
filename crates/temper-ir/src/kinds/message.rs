@@ -1,12 +1,15 @@
 //! Message to another app: each import's alias, app id and pinned contract, and each send's alias,
 //! action, foreign id or none and input (S-IR-04, S-TENANT-02, S-WORK-06).
 
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::kinds::action::OutcomePaths;
 use crate::kinds::expr::Expr;
+use crate::sorted::SortedMap;
 use crate::values::{Name, OpaqueId, Type};
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 /*~ data { ~*/
 
@@ -45,8 +48,9 @@ pub struct AppMessage {
     pub action: Name,
     /// An opaque alias-qualified value the sender can only store and send.
     pub foreign_id: Option<Expr>,
-    pub input: BTreeMap<Name, Expr>,
+    pub input: SortedMap<Name, Expr>,
     pub paths: OutcomePaths,
 }
 
 /*~ } ~*/
+//@ } // verus!

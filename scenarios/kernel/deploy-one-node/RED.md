@@ -32,6 +32,10 @@ The rest of a deploy, on `work/deploy-swap` with the node's board and in `docs/N
 - S-EVOLVE-03's variant of a partitioned node, and the barrier beyond one node, which wait on Sesh's answer (S-CLUSTER-01).
 - S-EVOLVE-03, "taken only from the callers S-EVOLVE-01 lists". `a_deploy_on_an_old_base_is_a_conflict` holds only that an anonymous caller is refused.
 
+These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
+
+scenario=a_refused_admission_moves_no_pointer seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 46: Open on t00000000000000000000000000000007-a00000000000000000000000000000001-kept did not commit: it answered Ok(Refused { reason: NoKey })
+
 A deploy under a proposal's key was told it committed, at the proposal's position, though no pointer moved. No behaviour was taken out here: this is what main did.
 
 scenario=a_key_on_the_control_actor_answers_only_its_move seed=1 commit=bfe90200429552d239ad0f90de2b9cfe6934a3b6 assertion=transition 120: a deploy under a proposal's key must be a conflict of its key, and answered Committed { position: 0 }

@@ -300,7 +300,7 @@ fn type_shown(ty: &Type) -> String {
 }
 
 fn sentence_text(sentence: &Sentence) -> String {
-    sentence.0.clone()
+    sentence.0.to_string()
 }
 
 /// Bytes as the sheet shows a hash.
@@ -730,7 +730,7 @@ fn routes_shown(app: &App) -> Vec<RouteShown> {
     let route = |door: &Door| match door {
         Door::Route(route) => Some(RouteShown {
             name: route.name.clone(),
-            path: route.path.clone(),
+            path: route.path.to_string(),
             verifier: route.verifier.name.clone(),
             key: route.verifier.key.clone(),
             action: route.action.clone(),

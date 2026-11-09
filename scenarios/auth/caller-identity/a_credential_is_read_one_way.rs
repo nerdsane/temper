@@ -124,12 +124,15 @@ fn drawn_key(seed: u64, called: &str) -> SigningKey {
 fn key_value(kid: &str, key: &SigningKey) -> Value {
     let point = key.verifying_key().to_sec1_point(false);
     let (x, y) = point.as_bytes()[1..].split_at(32);
-    Value::Record(BTreeMap::from([
-        (name("kid"), text(kid)),
-        (name("crv"), text("P-256")),
-        (name("x"), text(&hex(x))),
-        (name("y"), text(&hex(y))),
-    ]))
+    Value::Record(
+        BTreeMap::from([
+            (name("kid"), text(kid)),
+            (name("crv"), text("P-256")),
+            (name("x"), text(&hex(x))),
+            (name("y"), text(&hex(y))),
+        ])
+        .into(),
+    )
 }
 
 fn signed(key: &SigningKey, header: &str, payload: &str) -> String {
