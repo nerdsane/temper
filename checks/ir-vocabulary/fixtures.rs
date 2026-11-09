@@ -5564,7 +5564,7 @@ fn converter_fields_as_written() -> BTreeMap<Name, Expr> {
         ("guest_phone", nothing()),
         ("access_code", nothing()),
         ("due", of_the_old("due")),
-        ("wait", Expr::Literal(Value::Milliseconds(Milliseconds(1_000)))),
+        ("wait", Expr::Literal(Value::Milliseconds(Int::from_i128(1_000)))),
         ("tags", Expr::Many(ManyOp::MakeSet, Vec::new())),
         ("counts", Expr::MakeMap(Vec::new())),
         ("settled_with", status("None")),
