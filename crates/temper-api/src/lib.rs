@@ -54,12 +54,14 @@ use temper_kernel::asked::{AskedAnswer, AskedMove};
 use temper_kernel::caller::{
     ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_read,
 };
-use temper_kernel::claims::{ClaimedMove, TaskStep};
+use temper_kernel::claims::{ClaimedMove, TaskStep, created_id};
 use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, PlatformPosition, RefusedFor};
 use temper_kernel::control::{
     AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest, GrantAsked,
 };
-use temper_kernel::history::{HistoryCursor, HistoryOutcome, HistoryPage, HistoryRequest, history_outcome};
+use temper_kernel::history::{
+    HistoryCursor, HistoryOutcome, HistoryPage, HistoryRequest, history_outcome, refused_page_told,
+};
 use temper_kernel::outcome::{
     CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, chain_head_named, heard_refusal, read_outcome,
     write_outcome,
@@ -261,6 +263,17 @@ enum Job {
         request: Vec<(String, Value)>,
         set: Name,
         record: String,
+        action: Name,
+        key: String,
+        conditions: Conditions,
+        /// Whether its id is one this request made, which its receipt says.
+        made: bool,
+    },
+    /// A first move that names no id, which goes on as a move once its caller is known.
+    Create {
+        app: AppId,
+        request: Vec<(String, Value)>,
+        set: Name,
         action: Name,
         key: String,
         conditions: Conditions,
@@ -499,6 +512,8 @@ struct MoveServed {
     bundle: String,
     action: Name,
     pinned: Option<String>,
+    /// The id this request made, which its caller hears from its receipt alone.
+    made: Option<String>,
 }
 
 /// A route under an app's path on its way to what the app serves.
@@ -566,6 +581,7 @@ struct Moving {
     action: Name,
     key: String,
     conditions: Conditions,
+    made: bool,
 }
 
 fn asking(actor: String, body: Vec<u8>, at: At) -> Turn {
@@ -1212,7 +1228,8 @@ impl Api {
             | Route::AskDecision { .. }
             | Route::WriteVaultKey { .. }
             | Route::ChangeGrant { .. }
-            | Route::Move { .. }) => {
+            | Route::Move { .. }
+            | Route::Create { .. }) => {
                 options.none()?;
                 Ok(Read::Write(write))
             }
@@ -1310,6 +1327,15 @@ impl Api {
                 action,
                 key,
                 conditions,
+                made: false,
+            },
+            Route::Create { app, set, action } => Job::Create {
+                app,
+                request: input_of(body)?,
+                set,
+                action,
+                key,
+                conditions,
             },
             Route::ProposalOf { .. }
             | Route::Described { .. }
@@ -1340,9 +1366,34 @@ impl Api {
     }
 
     /// Who is calling is known: this request's first move or read.
-    fn verified(&self, caller: VerifiedCaller, job: Job, _now_ms: u64) -> Turn {
+    fn verified(&self, caller: VerifiedCaller, job: Job, now_ms: u64) -> Turn {
         match job {
             Job::Answer(answered) => done(answered),
+            Job::Create {
+                app,
+                request,
+                set,
+                action,
+                key,
+                conditions,
+            } => {
+                let record = created_id(None, None, &caller.principal, &key).as_str().to_owned();
+                let Some(actor) = actor_of(&set, &record) else {
+                    return done(unavailable());
+                };
+                let job = Job::Move {
+                    app,
+                    actor,
+                    request,
+                    set,
+                    record,
+                    action,
+                    key,
+                    conditions,
+                    made: true,
+                };
+                self.verified(caller, job, now_ms)
+            }
             Job::OfApp { app, asked } => {
                 let serving = Serving {
                     principal: caller.principal.clone(),
@@ -1513,6 +1564,7 @@ impl Api {
                 action,
                 key,
                 conditions,
+                made,
             } => {
                 let moving = Moving {
                     principal: caller.principal.clone(),
@@ -1524,6 +1576,7 @@ impl Api {
                     action,
                     key,
                     conditions,
+                    made,
                 };
                 let at = At::AppToMove {
                     moving: Box::new(moving),
@@ -2251,8 +2304,10 @@ impl Api {
             action,
             key,
             conditions,
+            made,
             ..
         } = *moving;
+        let made = made.then(|| record.clone());
         let asked = MoveRequest {
             action: action.clone(),
             record: OpaqueId::new(record),
@@ -2266,6 +2321,7 @@ impl Api {
             bundle,
             action,
             pinned: conditions.pinned.clone(),
+            made,
         };
         if let Some(code) = by_version {
             let unless = AskedMove {
@@ -2415,7 +2471,11 @@ impl Api {
         let answered = match history_outcome(actor, ended) {
             HistoryOutcome::Page(page) => page_answer(&page, bundle).unwrap_or_else(unavailable),
             HistoryOutcome::Absent { .. } => refused(Status::NotFound, "no_such_record"),
-            HistoryOutcome::Refused { .. } => refused(Status::NotAllowed, "not_allowed"),
+            HistoryOutcome::Refused { .. } => telling(
+                Status::NotAllowed,
+                vec![("code", quoted("not_allowed"))],
+                refused_page_told(ended).as_ref(),
+            ),
             HistoryOutcome::Unavailable { .. } => unavailable(),
         };
         done(under_bundle(answered, bundle))
@@ -2774,16 +2834,15 @@ impl Api {
                     } else {
                         "recorded"
                     };
-                    answer(
-                        Status::Done,
-                        &[
-                            ("actor", quoted(&receipt.actor)),
-                            ("position", receipt.position.to_string()),
-                            ("chain_head", quoted(&head_text(ended))),
-                            ("bundle", quoted(bundle)),
-                            ("mark", quoted(mark)),
-                        ],
-                    )
+                    let mut parts = vec![
+                        ("actor", quoted(&receipt.actor)),
+                        ("position", receipt.position.to_string()),
+                        ("chain_head", quoted(&head_text(ended))),
+                        ("bundle", quoted(bundle)),
+                        ("mark", quoted(mark)),
+                    ];
+                    parts.extend(served.made.iter().map(|id| ("id", quoted(id))));
+                    answer(Status::Done, &parts)
                 }
                 WriteOutcome::Refused { reason, .. } => {
                     Self::of_refused_move(&reason, served, heard_refusal(ended).as_ref())
