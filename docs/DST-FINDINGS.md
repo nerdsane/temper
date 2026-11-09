@@ -439,6 +439,14 @@ This record starts from what was written down by 9 November, so some details are
 
 # Part 2: bugs in the DST harness itself
 
+## 74. The chain's floor met a seed that drew no fault that brings a holder back
+
+- **Scenario:** `the_chain_stays_whole_across_restarts` seed 36: "no holder came up on a log a caller had a head of: Reached { receipts: 145, repeats: 40, reads: 34, ranges: 34, walks: 298, restores_with_a_head: 0, tails_replaced: 0 }".
+- **Found at:** the gate's `60-dst` at a24e6008, 1 seed of 200. Replayed at a24e6008, 309354f8, 57f27606 and f69445b1, the same each time. The scenario came to main at a524e9bb, so no commit before it can say.
+- **Wrong:** a run has to bring a holder back on a log a caller had a head of before it has said anything of a chain through a recovery, and that floor is right. A probe at f69445b1 shows what the seed drew in its 4,000 steps: 2 stalled holders, 2 delayed, 2 duplicated and 1 reordered message, 1 lost store reply, 1 corrupted upload, 6 full disks and 1 clock skew. There was no crash, takeover, torn write or lost fsync, so no actor was ever restored. Nothing in any chain was wrong. The run simply never met what its floor asks for.
+- **Where:** the scenario, `scenarios/kernel/log-chain/chained.rs`.
+- **Fixed:** in the push that holds this line. A run goes on under the same seed's schedule, faults and all, for at most three more runs of its steps, until a holder has come back on such a log. A seed that met it already goes no further. Every floor and check stands. Both chain scenarios took a new red at fdeb9747, with the chain's line broken for one commit, and seed 36 passes at 56a3ae8f.
+
 ## 73. The simulator's node asks its grants again only on a clock, where a real node asks on each control commit
 
 - **Scenario:** `a_role_given_lets_its_first_move_through` seeds 0 to 4, red on main: "Zoe holds the filer role, and her File on filed-814 at the door was told Refused { reason: PolicyRefused }" at b5e932b4. The trace has moved since its red at a8f6680d, since the door now reads the node's own life (`Cluster::given_of`).
