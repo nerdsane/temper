@@ -794,6 +794,7 @@ fn armed_in_the_log(one: &MoveRequest, rows: &mut Rows<'_>) -> Result<MoveReques
         refused: None,
         fired: None,
         caused_by: None,
+        message_outcome: None,
     };
     let row = arming.to_row().map_err(|why| format!("{why:?}"))?;
     rows.rows.insert(log_key(armed_at), row);

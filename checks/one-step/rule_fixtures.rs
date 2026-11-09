@@ -859,6 +859,7 @@ fn arm_a_fire(cause: Cause, rows: &mut Rows) -> Result<(), MachineError> {
         refused: None,
         fired: None,
         caused_by: None,
+        message_outcome: None,
     };
     rows.put(&log_key(position), &arming.to_row()?)
 }

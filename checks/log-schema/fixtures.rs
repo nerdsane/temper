@@ -281,6 +281,7 @@ fn fired(machine: &mut MoveMachine, one: &MoveRequest, rows: &mut Rows) -> Resul
         refused: None,
         fired: None,
         caused_by: None,
+        message_outcome: None,
     };
     rows.put(&log_key(armed_at), &arming.to_row()?)?;
     let fire = MoveRequest {
