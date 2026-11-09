@@ -97,7 +97,7 @@ use crate::log::{
     put_text, read_follow_on, read_optional, read_position, read_value, write, write_follow_on, write_optional,
     write_value,
 };
-use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
+use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, UNREADABLE_REQUEST, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::platform::{PlatformMachine, written};
 use crate::policy::{Authority, DecidedBy, MakesDoors, PolicyAnswer, PolicyDoor, PolicyRequest};
@@ -2283,12 +2283,16 @@ impl MoveMachine {
             .to_bytes(None);
         }
         if request.first() == Some(&b'c') {
-            let asked = Conditional::from_bytes(request)?;
+            let Ok(asked) = Conditional::from_bytes(request) else {
+                return Ok(UNREADABLE_REQUEST.to_vec());
+            };
             let log = LogSoFar::read(self.table.app(), txn)?;
             let reply = self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
             return self.replying(&asked.request, reply, txn);
         }
-        let asked = MoveRequest::from_bytes(request)?;
+        let Ok(asked) = MoveRequest::from_bytes(request) else {
+            return Ok(UNREADABLE_REQUEST.to_vec());
+        };
         let log = LogSoFar::read(self.table.app(), txn)?;
         let reply = self.run_write(log.next_position, log, &asked, None, txn)?;
         self.replying(&asked, reply, txn)
@@ -3474,14 +3478,20 @@ impl ActorMachine for MoveMachine {
             // An id no record can have is no outage: nothing holds it, and no store is asked (S-IR-05).
             Some(b'r') if names_an_invalid_id(request) => self.run_read(Err(None), &[], txn),
             Some(b'r') => {
+                let Ok(read) = ReadRequest::from_bytes(request) else {
+                    return Ok(UNREADABLE_REQUEST.to_vec());
+                };
                 let tail = commits_of_the_tail(txn)?;
-                self.run_read(Ok(&ReadRequest::from_bytes(request)?), &tail, txn)
+                self.run_read(Ok(&read), &tail, txn)
             }
             Some(b'a') => self.run_asked(&AskedMove::from_bytes(request)?, txn),
             Some(b'G') => self.run_range(request, txn),
             Some(b'd') => self.receive(request, txn),
             Some(b'o') => self.hear(request, txn),
-            Some(b'h') => self.run_history(&HistoryRequest::from_bytes(request)?, txn),
+            Some(b'h') => match HistoryRequest::from_bytes(request) {
+                Ok(asked) => self.run_history(&asked, txn),
+                Err(_) => Ok(UNREADABLE_REQUEST.to_vec()),
+            },
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 naming_its_head(&reply, reply.to_bytes(None)?, txn)
@@ -3498,7 +3508,9 @@ impl ActorMachine for MoveMachine {
                 naming_its_head(&reply, reply.to_bytes(decided_on)?, txn)
             }
             Some(b'j') => {
-                let asked = AskedOfASet::from_bytes(request)?;
+                let Ok(asked) = AskedOfASet::from_bytes(request) else {
+                    return Ok(UNREADABLE_REQUEST.to_vec());
+                };
                 match self.refused_on_its_route(&asked, txn)? {
                     Some(told) => Ok(told),
                     None => self.run_asked_write(&asked.asked, txn),
