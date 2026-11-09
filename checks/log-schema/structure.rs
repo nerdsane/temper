@@ -3,7 +3,8 @@
 //! it is imported as, under the settings this writes for itself.
 //!
 //! - An actor's rows: the only writes to one are the commit line, in the machine's file, and the read models'
-//!   one line, in theirs, which stores what `rows_of` gives a commit and so what folding the log gives. The
+//!   one line, in theirs, which stores what `rows_of` gives a commit and so what folding the log gives, and the
+//!   commit line is followed by the call of that line, so every commit stores them. The
 //!   journal writer writes a row of its own form, so nothing may call it, and nothing may take the runtime's
 //!   transaction whole.
 //! - The host's one row writer is the seam's `put` and writes what it is given.
@@ -63,9 +64,11 @@ const COMMIT_FILE: &str = "crates/temper-kernel/src/commit.rs";
 const COMMIT_LINE: &str = "txn.put(&log_key(position), &commit.to_row()?)?;";
 const READ_MODELS_FILE: &str = "crates/temper-kernel/src/read_models.rs";
 /// The one line that may store a read model's rows, wherever in that file it stands: what `rows_of` gives this
-/// commit. It takes key and value from that fold, so it can write nothing else. No read model is kept in rows
-/// yet, so unlike the commit line this one need not be there.
+/// commit. It takes key and value from that fold, so it can write nothing else.
 const READ_MODELS_LINE: &str = "rows_of(commit).iter().try_for_each(|(key, value)| txn.put(key, value))";
+/// What comes next after the commit line, so a commit's read-model rows go in its own transaction and no commit
+/// goes without them.
+const READ_MODELS_CALL: &str = "store_rows_of(&commit, txn)?;";
 const JOURNAL_FILE: &str = "crates/temper-kernel/src/journal.rs";
 const JOURNAL_LINE: &str = "self.txn.put(self.row, &view.encoded())";
 const HOST_FILE: &str = "crates/temper-host/src/lib.rs";
@@ -97,6 +100,7 @@ fn check() -> Result<Vec<String>> {
 
     let mut broken = Vec::new();
     let mut commit_lines = 0;
+    let mut read_models_lines = 0;
     let mut io_writes: BTreeMap<&str, usize> = IO_WRITERS.iter().map(|(path, _)| (*path, 0)).collect();
     for call in &found {
         let text = fs::read_to_string(workspace.root.join(&call.file)).map_err(|e| format!("{}: {e}", call.file))?;
@@ -105,7 +109,7 @@ fn check() -> Result<Vec<String>> {
         let in_file = |file: &str| call.file == file;
         match call.path.as_str() {
             ROW_WRITE if in_file(COMMIT_FILE) && line == COMMIT_LINE => commit_lines += 1,
-            ROW_WRITE if in_file(READ_MODELS_FILE) && line == READ_MODELS_LINE => {}
+            ROW_WRITE if in_file(READ_MODELS_FILE) && line == READ_MODELS_LINE => read_models_lines += 1,
             ROW_WRITE if in_file(JOURNAL_FILE) && line == JOURNAL_LINE => {}
             ROW_WRITE => broken.push(format!(
                 "{at}: an actor's rows hold its log and its read models, so this is a second journal: put the fact \
@@ -140,6 +144,20 @@ fn check() -> Result<Vec<String>> {
     if commit_lines != 1 {
         broken.push(format!(
             "{COMMIT_FILE} has `{COMMIT_LINE}` {commit_lines} times, and one line says what appends to a log"
+        ));
+    }
+    if read_models_lines != 1 {
+        broken.push(format!(
+            "{READ_MODELS_FILE} has `{READ_MODELS_LINE}` {read_models_lines} times, and one line says what stores a \
+             commit's read-model rows"
+        ));
+    }
+    let commit_text = fs::read_to_string(workspace.root.join(COMMIT_FILE)).map_err(|e| format!("{COMMIT_FILE}: {e}"))?;
+    let mut commit_file = commit_text.lines().map(str::trim);
+    if !commit_file.any(|line| line == COMMIT_LINE) || commit_file.next() != Some(READ_MODELS_CALL) {
+        broken.push(format!(
+            "{COMMIT_FILE}: `{READ_MODELS_CALL}` does not follow `{COMMIT_LINE}`, so a commit can leave its read-model \
+             rows unstored"
         ));
     }
     for path in MUST_BE_FOUND {
