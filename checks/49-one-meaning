@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# One meaning, past what a scenario can run, since a scenario's binary takes nothing from the OS. An app in the IR with
+# every operation of the value trait, and each way a move stops, through the real step over values and the real step
+# over solver terms, which must agree on every move and part on every second meaning. The small evaluator against Z3 on
+# those terms, under definitions of the signature's functions in Z3's own language, with what the sample leaves out
+# said by the run. The pinned official Quint simulator on its TypeScript backend: the fixture's fixed list as Quint
+# tests against the key written by hand, and random traces of the fixture replayed through the step.
+# What waits on a machine not yet built, it prints as not yet (C-07's default): the policy encoding against Cedar,
+# a path admission reports as a Quint test, Stateright and TLC on the corpus apps, and Ethos and Logos on an app's proofs.
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["S-VERIFY-05"]
+# route = "structure"
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+quint_tool="$(command -v quint)" || { echo "one-meaning: no quint on PATH"; exit 2; }
+quint_package="$(dirname "$(readlink -f "$quint_tool")")/../.."
+case "$(node -p "require('$quint_package/package.json').version")" in
+    0.33.*) ;;
+    *) echo "one-meaning: Quint is not the pinned 0.33.x"; exit 2 ;;
+esac
+z3="${TEMPER_V2_SOLVERS:-}/z3"
+if [ ! -x "$z3" ]; then
+    echo "one-meaning: no Z3 where TEMPER_V2_SOLVERS says"
+    exit 2
+fi
+case "$("$z3" --version)" in
+    "Z3 version 4.15.4 "*) ;;
+    *) echo "one-meaning: this is not the pinned Z3"; exit 2 ;;
+esac
+# Exit 1 means a promise is broken, so a build that fails has to say something else.
+CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-quint -p temper-check || exit 2
+debug="$built/target/debug"
+rustc --edition 2024 -o "$built/one_meaning" -L "dependency=$debug/deps" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_step=$debug/libtemper_step.rlib" \
+    --extern "temper_quint=$debug/libtemper_quint.rlib" \
+    --extern "temper_check=$debug/libtemper_check.rlib" \
+    checks/one-meaning/main.rs || exit 2
+"$built/one_meaning" "$PWD/scenarios/verify/one-meaning-cross-checks" "$built" "$z3"

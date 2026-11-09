@@ -121,9 +121,13 @@ fn read_follow_on(reader: &mut Evaluator<'_>, planned: &Planned<TermId>) -> Resu
     })
 }
 
-/// Reads the formula on a move's values: its conditions in order, then what it leaves.
-fn read_on_values(over_terms: &OverTerms, tables: &Tables<Value>, one: &Move, id: Value) -> Result<Read, NotRead> {
-    let side = &over_terms.side;
+/// What the formula's variables hold on this move: the records before it, its id and what the kernel handed it.
+pub fn values_of_the_move(
+    over_terms: &OverTerms,
+    tables: &Tables<Value>,
+    one: &Move,
+    id: Value,
+) -> BTreeMap<TermId, Value> {
     let mut assigned = BTreeMap::new();
     for (record, var) in &over_terms.tables {
         if let Some(table) = tables.get(record) {
@@ -131,11 +135,18 @@ fn read_on_values(over_terms: &OverTerms, tables: &Tables<Value>, one: &Move, id
         }
     }
     assigned.insert(over_terms.id, id);
-    for (var, fact) in side.facts() {
+    for (var, fact) in over_terms.side.facts() {
         if let Some(value) = fact.on(one) {
             assigned.insert(*var, value);
         }
     }
+    assigned
+}
+
+/// Reads the formula on a move's values: its conditions in order, then what it leaves.
+fn read_on_values(over_terms: &OverTerms, tables: &Tables<Value>, one: &Move, id: Value) -> Result<Read, NotRead> {
+    let side = &over_terms.side;
+    let assigned = values_of_the_move(over_terms, tables, one, id);
     let mut reader = Evaluator::new(side.terms(), side.definitions(), assigned);
     for condition in side.conditions() {
         if !reader.holds(*condition)? {

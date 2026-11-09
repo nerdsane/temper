@@ -1,0 +1,396 @@
+//! `checks/49-one-meaning` (S-VERIFY-05), what can't run inside a scenario, whose binary takes nothing from the OS but its
+//! arguments and exit code:
+//!
+//! - An app in the IR with every operation of the value trait, and each way a move stops, runs through the real step
+//!   over values and the real step over solver terms: the invariant's comparison must hold on each, and must fail on the
+//!   same moves when the program serves a table that means something else.
+//! - The evaluator against a real solver, on the terms of those moves (`solver.rs`).
+//! - The official Quint simulator against the step, and against the fixture's key (`quint.rs`).
+//!
+//! The script builds this against the real crates. Exit 1 is a broken promise, and exit 2 a run that could not tell.
+
+mod app;
+mod itf;
+mod quint;
+mod solver;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::process::ExitCode;
+
+use temper_check::evaluator::Evaluator;
+use temper_check::loader::{BundleFile, load};
+use temper_check::loader_checks::Ceilings;
+use temper_check::obligation::move_over_terms;
+use temper_check::one_meaning::{Disagreement, compare_move, values_of_the_move};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, Target};
+use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
+use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
+use temper_ir::values::{Int, Name, OpaqueId, Value};
+use temper_quint::library::TEXT as LIBRARY;
+use temper_step::interpret::{Decided, Refusal};
+use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable, step};
+
+use app::{CHILD, RECORD, STORED_ID, a_move, expected, name, records_before, someone, the_app};
+
+fn plain_person() -> Principal {
+    Principal::verified(CallerKind::Person, OpaqueId::new("a-person".to_owned()), None)
+}
+
+fn nobody() -> Principal {
+    Principal::verified(CallerKind::Anonymous, OpaqueId::new("nobody".to_owned()), None)
+}
+
+/// Every action of the app under each kind of caller and cause that tells moves apart.
+fn every_move(table: &TransitionTable) -> Vec<Move> {
+    let mut moves = Vec::new();
+    for action in &table.app().actions {
+        let schema = &action.input;
+        let named = action.name.as_str();
+        moves.push(a_move(named, STORED_ID, someone(), Cause::Request, schema));
+        moves.push(a_move(named, STORED_ID, plain_person(), Cause::TimerFire, schema));
+        moves.push(a_move(named, STORED_ID, nobody(), Cause::Message, schema));
+        moves.push(a_move(named, "absent", someone(), Cause::Request, schema));
+    }
+    let no_input = temper_ir::schema::InputSchema { keys: vec![] };
+    moves.push(a_move("no_such_action", STORED_ID, someone(), Cause::Request, &{
+        let mut schema = no_input;
+        schema.keys = table.app().actions[0].input.keys.clone();
+        schema
+    }));
+    moves
+}
+
+/// The first part: each move's two readings agree, and what each case is said to come to, it comes to.
+fn every_operation_agrees(table: &TransitionTable, broken: &mut Vec<String>) {
+    let before = records_before();
+    for one in every_move(table) {
+        let outcome = step(table, &before, &one);
+        if let Err(parted) = compare_move(table, &before, &one, &outcome) {
+            broken.push(format!(
+                "{} on {} as {:?}, {:?}: the two readings parted: {parted:?}, over values {}",
+                one.action.as_str(),
+                one.record.as_str(),
+                one.principal.kind(),
+                one.cause,
+                summary(&outcome)
+            ));
+        }
+    }
+    let (applied, refused) = expected();
+    for action in &table.app().actions {
+        let named = action.name.as_str();
+        let one = a_move(named, STORED_ID, someone(), Cause::Request, &action.input);
+        let outcome = step(table, &before, &one);
+        let applies = matches!(outcome, StepOutcome::Applied(_));
+        if applied.contains(named) && !applies {
+            broken.push(format!("{named}: this case should apply: {}", summary(&outcome)));
+        }
+        if refused.contains(named) && applies {
+            broken.push(format!("{named}: this case should be refused"));
+        }
+    }
+    let fresh = table
+        .app()
+        .action(&name("make"))
+        .map(|action| a_move("make", "fresh", someone(), Cause::Request, &action.input));
+    if let Some(one) = fresh {
+        let outcome = step(table, &ActorRecords::new(), &one);
+        if !matches!(outcome, StepOutcome::Applied(_)) {
+            broken.push(format!("a first move should apply: {}", summary(&outcome)));
+        }
+        if let Err(parted) = compare_move(table, &ActorRecords::new(), &one, &outcome) {
+            broken.push(format!("a first move: the two readings parted: {parted:?}"));
+        }
+    }
+}
+
+fn summary(outcome: &StepOutcome) -> String {
+    match outcome {
+        StepOutcome::Applied(_) => "applied".to_owned(),
+        StepOutcome::Refused(refused) => format!("refused: {:?}", refused.refusal),
+    }
+}
+
+/// The app with one action's effects or follow-ons changed, which is a second meaning of it.
+fn with_action(change: impl FnOnce(&mut Action), named: &str) -> TransitionTable {
+    let mut app = the_app();
+    let action = app
+        .actions
+        .iter_mut()
+        .find(|action| action.name.as_str() == named)
+        .expect("the fixture has this action");
+    change(action);
+    TransitionTable::new(app)
+}
+
+/// The comparison has to fail where the program serves a table that means something else, in each way it can.
+fn a_second_meaning_is_seen(as_written: &TransitionTable, broken: &mut Vec<String>) {
+    let other_value = |action: &mut Action| {
+        action.effects = vec![Effect::Set {
+            on: Target::This,
+            field: name("out"),
+            value: Expr::Literal(Value::Int(Int::from_i128(123))),
+        }];
+    };
+    let no_guard = |action: &mut Action| action.guard.clear();
+    let a_guard = |action: &mut Action| {
+        action.guard = vec![temper_ir::kinds::action::Require {
+            condition: Expr::Literal(Value::Bool(false)),
+            sentence: temper_ir::kinds::Sentence("no".to_owned()),
+        }];
+    };
+    let other_follow_on = |action: &mut Action| {
+        action.follow_ons = vec![FollowOn::CancelTimer {
+            timer: name("each_day"),
+        }];
+    };
+    let cases: [(&str, TransitionTable, &dyn Fn(&Disagreement) -> bool); 4] = [
+        ("subtract", with_action(other_value, "subtract"), &|parted| {
+            matches!(parted, Disagreement::NextRecords { .. })
+        }),
+        ("guard_refuses", with_action(no_guard, "guard_refuses"), &|parted| {
+            *parted
+                == Disagreement::Decision {
+                    applied_over_values: true,
+                }
+        }),
+        ("add", with_action(a_guard, "add"), &|parted| {
+            *parted
+                == Disagreement::Decision {
+                    applied_over_values: false,
+                }
+        }),
+        ("intent", with_action(other_follow_on, "intent"), &|parted| {
+            *parted == Disagreement::FollowOns
+        }),
+    ];
+    let before = records_before();
+    for (named, served, parted_as) in cases {
+        let action = as_written
+            .app()
+            .action(&name(named))
+            .expect("the fixture has this action");
+        let one = a_move(named, STORED_ID, someone(), Cause::Request, &action.input);
+        let outcome = step(&served, &before, &one);
+        match compare_move(as_written, &before, &one, &outcome) {
+            Err(parted) if parted_as(&parted) => {}
+            said => broken.push(format!("{named}: a second meaning came to {said:?}")),
+        }
+    }
+}
+
+/// The second part: what the evaluator says of each term, a solver must find it can't be otherwise.
+fn evaluator_against_a_solver(
+    table: &TransitionTable,
+    solver_path: &str,
+    broken: &mut Vec<String>,
+) -> Result<(), String> {
+    let before = records_before();
+    let mut questions = Vec::new();
+    let mut left_out = 0_u64;
+    for action in &table.app().actions {
+        let one = a_move(
+            action.name.as_str(),
+            STORED_ID,
+            someone(),
+            Cause::Request,
+            &action.input,
+        );
+        let tables = before.tables_for_group(table.app(), &action.record);
+        let over_terms = move_over_terms(table, action, tables.keys()).map_err(|why| format!("{why:?}"))?;
+        let id = Value::Id {
+            record: action.record.clone(),
+            id: one.record.clone(),
+        };
+        let side = &over_terms.side;
+        let assigned = values_of_the_move(&over_terms, &tables, &one, id);
+        let mut reader = Evaluator::new(side.terms(), side.definitions(), assigned.clone());
+        let mut terms: Vec<(String, _)> = side
+            .conditions()
+            .iter()
+            .enumerate()
+            .map(|(place, term)| (format!("{}, condition {place}", action.name.as_str()), *term))
+            .collect();
+        if let Ok(Decided::Applied(moved)) = &over_terms.decided {
+            for (record, term) in &moved.next {
+                terms.push((format!("{}, next {}", action.name.as_str(), record.as_str()), *term));
+            }
+        }
+        for (what, term) in terms {
+            let asked = solver::question_of(what, side.terms(), side.definitions(), &assigned, &mut reader, term);
+            match asked {
+                Some(question) => questions.push(question),
+                None => left_out = left_out.saturating_add(1),
+            }
+        }
+    }
+    if questions.is_empty() {
+        return Err("the sample holds no term".to_owned());
+    }
+    let said = solver::ask(solver_path, &questions)?;
+    println!(
+        "one-meaning: the evaluator and Z3 on {} terms, and {left_out} that hold what a solver is told nothing of",
+        questions.len()
+    );
+    if said.len() != questions.len() {
+        return Err(format!(
+            "Z3 answered {} of {} questions: {}",
+            said.len(),
+            questions.len(),
+            said.iter()
+                .filter(|line| line.contains("error"))
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("; ")
+        ));
+    }
+    for (question, answer) in questions.iter().zip(said) {
+        if answer != "unsat" {
+            broken.push(format!(
+                "{}: Z3 says {answer} of what the evaluator said",
+                question.what
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn between_the_quotes(path: &Path) -> Result<String, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let start = text
+        .find("r#\"")
+        .ok_or_else(|| format!("{}: no text in it", path.display()))?;
+    let held = &text[start + 3..];
+    let end = held
+        .find("\"#")
+        .ok_or_else(|| format!("{}: its text does not end", path.display()))?;
+    Ok(held[..end].to_owned())
+}
+
+/// The third part: the fixture through Quint, against the key and against the step.
+fn quint_against_the_fixture(fixtures: &Path, scratch: &Path, broken: &mut Vec<String>) -> Result<(), String> {
+    let spec = between_the_quotes(&fixtures.join("fixture_app.rs"))?;
+    let key = between_the_quotes(&fixtures.join("fixture_key.rs"))?;
+    let files = [BundleFile {
+        path: "fixture.qnt".to_owned(),
+        text: spec.clone(),
+    }];
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    let admitted = load(&files, &ceilings).map_err(|why| format!("the fixture does not load: {why:?}"))?;
+    let table = TransitionTable::new(admitted.ir);
+    let lines = quint::key_lines(&key);
+    let dir = scratch.join("fixture");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+
+    // Which rule the step refuses a line for, reading the list as the key's own order runs it.
+    let mut rules: BTreeMap<usize, String> = BTreeMap::new();
+    let mut records = ActorRecords::new();
+    for (index, line) in lines.iter().enumerate() {
+        let Some(action) = table.app().action(&name(&line.action)) else {
+            continue;
+        };
+        let value = match &line.input {
+            Some((key, value)) => match value.parse::<i128>() {
+                Ok(number) => vec![(key.clone(), Value::Int(Int::from_i128(number)))],
+                Err(_) => continue,
+            },
+            None => vec![],
+        };
+        let server = temper_ir::schema::ServerValues {
+            principal: plain_person(),
+            commit_time: temper_ir::values::Time(Int::from_i128(0)),
+            stored_bytes: None,
+        };
+        let Ok(input) = action.input.check_request(&value, &server) else {
+            continue;
+        };
+        let one = Move {
+            action: action.name.clone(),
+            record: OpaqueId::new("r0".to_owned()),
+            input,
+            now: server.commit_time.clone(),
+            principal: plain_person(),
+            cause: Cause::Request,
+        };
+        match step(&table, &records, &one) {
+            StepOutcome::Applied(moved) => records = moved.next_records().clone(),
+            StepOutcome::Refused(refused) => {
+                if let Refusal::RuleBroken { rule, .. } = refused.refusal {
+                    rules.insert(index, rule.as_str().to_owned());
+                }
+            }
+        }
+    }
+    let broken_rule = |index: usize| rules.get(&index).cloned();
+    let against = quint::fixture_against_the_key(&dir, LIBRARY, &spec, &key, &broken_rule)?;
+    println!(
+        "one-meaning: the official Quint simulator read the key's {} lines it can be asked",
+        lines.len().saturating_sub(2)
+    );
+    broken.extend(against);
+
+    fs::write(dir.join("fixture.qnt"), &spec).map_err(|e| e.to_string())?;
+    let mut tally = quint::TraceTally::default();
+    let traces = quint::traces(&dir, "fixture.qnt", "fixture", 300, 1)?;
+    let count = traces.len();
+    for trace in &traces {
+        if quint::replay_trace(&table, "counter_record_rows", &name("Counter"), trace, &mut tally).is_none() {
+            return Err("a trace of the fixture does not read as the app's types say".to_owned());
+        }
+    }
+    if tally.moves == 0 {
+        return Err("the traces of the fixture hold no move".to_owned());
+    }
+    println!(
+        "one-meaning: {count} traces of the fixture on Quint's TypeScript backend, {} moves through the step, {} stopping at a rule's check",
+        tally.moves, tally.stopped_at_a_rule
+    );
+    broken.extend(tally.broken);
+    Ok(())
+}
+
+fn judge(fixtures: &Path, scratch: &Path, solver_path: &str) -> Result<Vec<String>, String> {
+    let mut broken = Vec::new();
+    let table = TransitionTable::new(the_app());
+    every_operation_agrees(&table, &mut broken);
+    a_second_meaning_is_seen(&table, &mut broken);
+    evaluator_against_a_solver(&table, solver_path, &mut broken)?;
+    quint_against_the_fixture(fixtures, scratch, &mut broken)?;
+    println!(
+        "one-meaning: {RECORD} and {CHILD}, {} actions",
+        table.app().actions.len()
+    );
+    Ok(broken)
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [fixtures, scratch, solver_path] = args.as_slice() else {
+        eprintln!("one-meaning: needs the fixture's directory, a directory to work in and Z3");
+        return ExitCode::from(2);
+    };
+    match judge(Path::new(fixtures), Path::new(scratch), solver_path) {
+        Ok(broken) if broken.is_empty() => {
+            println!("one-meaning: ok");
+            println!(
+                "one-meaning: not yet: the policy encoding against Cedar, on the policy engine's unit; a path admission reports as a Quint test, Stateright and TLC on the corpus apps and Ethos and Logos on stored proofs, on admission's explorer and proofs for an app"
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(broken) => {
+            for line in broken {
+                println!("one-meaning: {line}");
+            }
+            ExitCode::FAILURE
+        }
+        Err(why) => {
+            eprintln!("one-meaning: {why}");
+            ExitCode::from(2)
+        }
+    }
+}
