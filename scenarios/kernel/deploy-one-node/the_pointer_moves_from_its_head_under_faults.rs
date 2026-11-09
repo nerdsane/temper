@@ -153,7 +153,7 @@ fn script(run: &mut Run<Load>) -> Result<(), Failure> {
         ));
     }
     run.commits("Touch", &order("first"))?;
-    run.not_answered_yet(APP, position)
+    run.answered(APP, position).map(drop)
 }
 
 pub fn run(seed: u64) -> Ending {
