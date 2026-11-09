@@ -156,9 +156,15 @@ impl Bench {
                 .args(["--seeds", &self.seeds, "--twice"]);
             dst
         };
-        // A plant is caught by the first seed that fails, and the rest would say nothing more.
+        // A plant is caught by the first seed that fails, and the rest would say nothing more. Those few
+        // seeds take two or three times as long at opt-level 0, and with a plant in, the scenarios build in
+        // a tenth of the CPU, since so little there depends on what changed. Dependencies stay at their own
+        // level, and debug assertions and overflow checks stay on.
         if stop_at_red {
             command.env(STOP_AT_RED, "1");
+            if !self.is_script(check) {
+                command.env("CARGO_PROFILE_DEV_OPT_LEVEL", "0");
+            }
         }
         let out = command.output().map_err(|e| format!("{check}: {e}"))?;
         let text = format!(
