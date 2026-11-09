@@ -21,7 +21,7 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Name, OpaqueId, Type};
 use temper_kernel::chain::{CommitRange, Link, Verdict, links_from_reply, verify};
-use temper_kernel::commit::{MoveMachine, MoveRequest, Serving};
+use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest, Serving};
 use temper_kernel::outcome::{CallEnded, ReadRequest, chain_head_named};
 use temper_kernel::policy::{Authority, DecidedBy, HeldGrant, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest as PolicyRead};
 use temper_kernel::{ActorMachine, MachineError, Row, Txn};
@@ -219,7 +219,7 @@ fn run(broken: &mut Vec<String>) -> Says {
     for (at, called) in ["Open", "Flip", "Back", "Flip", "Back"].iter().enumerate() {
         let reply = machine.handle(&a_move(called, "one", &format!("key-{at}")).map_err(fails)?, &mut one).map_err(fails)?;
         let Some(head) = chain_head_named(CallEnded::Replied(&reply)) else {
-            broken.push(format!("the receipt of {called} names no chain head"));
+            broken.push(format!("the receipt of {called} names no chain head: {:?}", MoveReply::from_bytes(&reply)));
             continue;
         };
         heads.push((at as u64, head));
@@ -246,7 +246,7 @@ fn run(broken: &mut Vec<String>) -> Says {
     let Some(past_compaction) = of_range(&mut owners, &mut one, OWNER, 2)? else {
         return Err("a range of commits from past the start refused an owner".to_owned());
     };
-    if verify(&past_compaction, &heads[2..]) != Verdict::Holds {
+    if verify(&past_compaction, heads.get(2..).unwrap_or_default()) != Verdict::Holds {
         broken.push("a log's rest does not verify from where compaction left its first entry".to_owned());
     }
 
@@ -262,6 +262,9 @@ fn run(broken: &mut Vec<String>) -> Says {
     }
 
     // Root changes what it can reach, and a kept head shows it.
+    if !broken.is_empty() {
+        return Ok(());
+    }
     let kept_last = heads.last().cloned().into_iter().collect::<Vec<_>>();
     let mut edited = links.clone();
     edited[1].sealed[8] ^= 1;
