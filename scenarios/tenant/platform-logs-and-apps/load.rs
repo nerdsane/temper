@@ -22,6 +22,11 @@ const ASKS: u64 = 80;
 const MOST_OUT: usize = 3;
 /// How many turns it waits with that many out before it stops counting the oldest, which may never end.
 const MOST_TURNS_WAITING: u64 = 100;
+/// From this many asks left, a run keeps asking to delete an app until one delete is answered, on every fourth
+/// ask. Left to the draw alone, a look can go 32 seeds without one.
+const DELETE_AN_APP_FROM: u64 = ASKS / 2;
+/// The same for a tenant, on the asks between, and later, so that an app's delete goes first.
+const DELETE_A_TENANT_FROM: u64 = ASKS / 4;
 /// How many steps a run of the look takes, for its asks to go out a few at a time and be answered.
 pub const LOOK_STEPS: usize = 8_000;
 /// A look runs at least this many seeds, and goes on to the most for as long as it has not seen enough.
@@ -232,6 +237,59 @@ impl Load {
         )
     }
 
+    fn delete_app(&mut self, tenant: usize, app: usize, rng: &mut Schedule) -> Option<Request> {
+        let view = &self.tenants[tenant];
+        let (log, pair, id, owner) = (
+            view.log.clone(),
+            view.pair.clone(),
+            view.apps[app].id,
+            view.apps[app].owner,
+        );
+        let who = if rng.choose(2) == 0 {
+            person(owner, &pair)
+        } else {
+            the_platform()
+        };
+        self.request(
+            log,
+            &who,
+            PlatformAction::DeleteApp,
+            input([(field::APP, app_value(id))]),
+            Sent::DeleteApp { tenant, app },
+        )
+    }
+
+    fn delete_tenant(&mut self, tenant: usize) -> Option<Request> {
+        let log = self.tenants[tenant].log.clone();
+        self.request(
+            log,
+            &the_platform(),
+            PlatformAction::DeleteTenant,
+            vec![],
+            Sent::DeleteTenant { tenant },
+        )
+    }
+
+    /// A delete this run has not had answered yet, if this ask is one that goes for it.
+    fn owed_delete(&mut self, live: &[usize], rng: &mut Schedule) -> Option<Request> {
+        let left = self.asks_left;
+        if left.is_multiple_of(4) && left <= DELETE_AN_APP_FROM && self.shown.apps_deleted == 0 {
+            let in_a_tenant = |tenant: &usize| {
+                let apps = self.tenants[*tenant].apps.iter().enumerate();
+                let there = apps.filter(|(_, app)| !app.gone);
+                there.map(|(app, _)| (*tenant, app)).collect::<Vec<_>>()
+            };
+            let apps: Vec<(usize, usize)> = live.iter().flat_map(in_a_tenant).collect();
+            let (tenant, app) = *apps.get(rng.choose(apps.len().max(1)))?;
+            return self.delete_app(tenant, app, rng);
+        }
+        if left % 4 == 2 && left <= DELETE_A_TENANT_FROM && self.shown.tenants_deleted == 0 {
+            let tenant = *live.get(rng.choose(live.len().max(1)))?;
+            return self.delete_tenant(tenant);
+        }
+        None
+    }
+
     /// One thing the seed picks to do in a tenant whose binding is bound.
     fn in_a_bound_tenant(&mut self, tenant: usize, rng: &mut Schedule) -> Option<Request> {
         let log = self.tenants[tenant].log.clone();
@@ -266,34 +324,13 @@ impl Load {
             }
             7 if apps > 0 => {
                 let app = rng.choose(apps);
-                let (id, owner) = {
-                    let view = &self.tenants[tenant].apps[app];
-                    (view.id, view.owner)
-                };
-                let who = if rng.choose(2) == 0 {
-                    person(owner, &pair)
-                } else {
-                    platform
-                };
-                self.request(
-                    log,
-                    &who,
-                    PlatformAction::DeleteApp,
-                    input([(field::APP, app_value(id))]),
-                    Sent::DeleteApp { tenant, app },
-                )
+                self.delete_app(tenant, app, rng)
             }
             8..=10 if apps > 0 => {
                 let app = rng.choose(apps);
                 self.read_app(tenant, app)
             }
-            11 if rng.choose(4) == 0 => self.request(
-                log,
-                &platform,
-                PlatformAction::DeleteTenant,
-                vec![],
-                Sent::DeleteTenant { tenant },
-            ),
+            11 if rng.choose(4) == 0 => self.delete_tenant(tenant),
             _ => self.read_keys(tenant),
         }
     }
@@ -440,6 +477,9 @@ impl Scenario for Load {
         self.turns_waiting = 0;
         self.asks_left -= 1;
         let live: Vec<usize> = (0..self.tenants.len()).filter(|t| !self.tenants[*t].gone).collect();
+        if let Some(delete) = self.owed_delete(&live, rng) {
+            return Some(delete);
+        }
         if live.is_empty() || rng.choose(16) == 0 {
             return self.create_tenant();
         }
