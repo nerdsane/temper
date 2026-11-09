@@ -15,9 +15,9 @@ theorem: each rests on no more than Lean's three standard axioms, `propext`, `Cl
 what Verus has proved so far, listed under "What Verus proves of the Rust", and past that, the comparison
 below, as far as it reaches.
 
-- **Every rule as Lean states it is sound.** Of the Rust table's 156 rows, 104 are data there and are
+- **Every rule as Lean states it is sound.** Of the Rust table's 159 rows, 105 are data there and are
   generated into `Checker/Rules/Rows.lean` as that same data, each with a theorem `<row>_valid`.
-  `Row.apply_is_sound` proves matching and building right once, for all of them. 51 are written by hand,
+  `Row.apply_is_sound` proves matching and building right once, for all of them. 53 are written by hand,
   each beside a theorem `<row>_is_sound`, as ports of what `apply.rs` and `arith.rs` do: the polynomial
   normal form with its non-linear products, `evaluate` with `xor`, `(* c d 1)`, and binders over any
   number of variables. `lemma` is a kind of command. `every_rule_is_sound` gathers the table, and a row
@@ -61,15 +61,15 @@ below, as far as it reaches.
 - **Stored proofs have gone through both checkers** (`translate/both.py`, results in `both.out`). The
   gate's translator wrote cvc5's proofs into the one proof language, kept in `stored/`, and Lean's kernel
   runs Lean's checker on them, on the very text the Rust checker reads:
-  - 24 solver proofs and 5 agent's proofs, all the manifest accepts, are accepted by both (`Replay/`).
-  - 147 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
+  - 28 solver proofs and 5 agent's proofs, all the manifest accepts, are accepted by both (`Replay/`).
+  - 148 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
     command, but for what "Where the two differ" lists. Of a question it can't read, Lean's side is the
     reader's refusal.
   - 3 proofs citing a real lemma the Rust checker must not hold, under declarations they can't share or as
     another checker's, are refused by it. Lean's reader refuses the first kind too and doesn't model the second.
-  - 468 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
+  - 506 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
     differently, and shapes that a plant in the Rust would otherwise slip past. Each is marked and goes through
-    both. They hold no row's whole behaviour: `plants/rust.py` plants 168 bugs in the Rust, each caught by
+    both. They hold no row's whole behaviour: `plants/rust.py` plants 174 bugs in the Rust, each caught by
     a case or a stored proof, and a bug it doesn't list may still go unseen.
   - 8 whole proofs on a question with no model (`both/whole.txt`), so that a proof reaching `false` is
     seen with a scope open and cut short.
@@ -391,6 +391,10 @@ Verus can say there are no others.
 - **The questions are the gate's, written by the kinds SPEC names**, since no app's questions exist yet. A
   real question may need a rule the table lacks too, and then its proof is refused, never accepted wrongly.
   Nothing here handles `Real`, division, strings or bit-vectors, and neither does the Rust checker.
+  cvc5 reasons about integers through real numbers now and then: `arith-int-geq-tighten` and `arith-int-eq-conflict`.
+  The translator writes those steps in integers, `int_geq_scaled` and `int_eq_scaled`, where it can read back each step
+  it takes the place of, so an edited one is refused. Those rows are proved like any other, and the translator is
+  trusted for nothing. It writes `distinct-card-conflict` over Booleans out in rows the table has.
 
 ## Running it
 
