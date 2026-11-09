@@ -70,7 +70,7 @@ Each signed by an issuer outside v2, on `GET /apps/<ann's app>/$metadata`.
 | bob's program lends, bob being a keeper | `403`, the same words: a group is a person's and not their program's |
 | a negative deposit; a body naming `borrower`, or `principal` | `422 guard` with its sentence; `400 bad_input` `Undeclared` each |
 | ann's program writes off | `403`, by the forbid: "nothing in this version would pass" |
-| issuer `e`'s `helper` annotates; on a deposit of 5000 | `200`; `403` by the forbid, "it would pass where that statement's condition no longer holds" |
+| issuer `e`'s `helper` annotates; on a deposit of 5000 | `200`; `403` by the forbid, "it would pass where that statement's condition does not hold" |
 | `e`'s `scraper` reads a cabinet; `e`'s `helper` | `403` by the forbid; `200` with `status` only |
 | an agent claiming `helper` under a binding that lists no kinds; a person claiming `scraper` | `403`; read as a person, every field |
 | issuer `d`, which signs no people in, with no `client_id` | read as an agent: `tool` and `status` |
@@ -97,7 +97,7 @@ Each signed by an issuer outside v2, on `GET /apps/<ann's app>/$metadata`.
 | two at once, nothing, or an unknown key | `400 malformed_body` |
 | ann gives bob `treasurer` and takes it at once, then bob writes off, five times | `403` all five: a taking counts on the next move |
 | ann gives it, then bob writes off at once, three times | `200` all three |
-| ann makes carol an owner, before carol made anything | `422 bad_grant`, with no word of why. A role for carol then: `200` |
+| ann makes carol an owner, before carol made anything | `422 bad_grant`, with no word of why. A role for carol, the same way: `200` |
 | after carol made an app of her own | `200`. carol reads the cabinet's combination |
 | carol takes ann's ownership | `200`. ann's read of the cabinet `403`, her grant `403 not_an_owner` |
 | carol, the last owner, takes her own | `422 last_owner` |
