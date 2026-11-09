@@ -1069,8 +1069,16 @@ impl<M: MakesMachine> Sim<M> {
         self.take(step, scenario)
     }
 
-    /// Take one step exactly as written.
+    /// Take one step exactly as written, a bare actor's name in it as the runtime holds that actor.
     pub fn apply(&mut self, step: Step, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        let step = match step {
+            Step::DeliverTimer { actor, timer, again } => Step::DeliverTimer {
+                actor: runtime_name(&actor),
+                timer,
+                again,
+            },
+            step => step,
+        };
         self.take(step, scenario)
     }
 
