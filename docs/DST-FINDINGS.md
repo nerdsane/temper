@@ -645,6 +645,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Fixed:** 7410524e, for the heavy scenarios: `Options::bucket_ceiling`, 1 by default so no other schedule moves, divides each ordinary move of time. Both ask for 4, about 120 requests a simulated second, the least at which the stops above went, and still far under a real bucket. Every other scenario keeps the old ceiling, so what they see of a busy bucket is still this.
 - **Shown, with it:** 1,000 seeds of each at 7410524e, each with its floors as first set: none failed. `answers_hold_under_heavy_load`, at most 3 seeds a look, took more than one on 14. `timers_fire_once_under_heavy_load`, at most 5, took more than one on 127. Seeds 114 and 115 of the first, and 567, 705, 868, 255 and 995 of the second, pass. Stops after the faults fell to about 0.5 a run. The last arming ended 12.6 minutes after the asking stopped at most, so the 20-minute watch stands.
 
+## 72. Two status scenarios held a new app asleep, and its control actor had just taken its first owner
+
+- **Scenario:** `a_status_says_what_each_app_stands_as` and `a_wait_on_a_status_costs_nothing`, seeds 0 and 1, each failing with `... should read asleep, and reads {..."state":"ready",...}`, the new app held by node 2 or 3.
+- **Found at:** 25bb8935, by `git bisect` from 929406f8 (passes) to 7060662c (fails), each step `dst <scenario> --seeds 2` on both: 80d7476f and 6fd7dbb4 pass, 8c4c2155 and 25bb8935 fail. 25bb8935 is the merge that first put the branch `work/grants-and-owners-red` beside these scenarios. The branch's own commits don't have them, so bisect could only skip them, and of those only dd4e2b5e makes the route ask the control actor anything. 7f6d26e6 comes after 25bb8935.
+- **Wrong:** the scenarios read an app just made as asleep. Since dd4e2b5e the route that makes an app tells its control actor its first owner, a grant move on that actor's log (S-POLICY-09), and answers only once it has, so the control actor is loaded when the maker hears the app is made. S-CLUSTER-07 says an app is ready once its control actor is loaded, and B-07 asks an actor to cost nothing only once it has had no request for the stated idle period. No SPEC entry says a new app is asleep. With only the route's ask taken out of main's tip, at a4d6746a, a new app reads asleep again.
+- **Where:** the scenarios.
+- **Fixed:** this push, under a new red at a4d6746a: a new app reads ready under no bundle, its maker taking her own ownership is refused `last_owner`, which only a first owner on its control actor's log gives, and once its idle time has passed it reads asleep with no node holding it. The route and `state_of` did not change.
+
 # Not sorted
 
 ## 42. The simulator's node under the seam served before its first snapshot
