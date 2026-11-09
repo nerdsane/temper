@@ -18,6 +18,6 @@ module app {
   import thing_record as thing_record
   pure val agent_kinds: List[str] = ["helper"]
   pure val statements: List[Statement] = [
-    { decide: Forbid, who: CallerAgentOfKind("helpr"), what: MovesOf({ record: "Thing", moves: ["go"] }), when: Always }, // here
+    { decide: Forbid, who: CallerAgentOfKind("helpr"), what: MovesOf({ record: "Thing", moves: ["go"] }), when: Always }, // here 28 naming helpr
   ]
 }
