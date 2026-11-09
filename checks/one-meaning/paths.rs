@@ -322,8 +322,8 @@ impl Writing<'_> {
                 let is_last = place.saturating_add(1) == run.moves.len();
                 if refused {
                     tally.refused = tally.refused.saturating_add(1);
-                    let (call, _) = self.call(&state, &asked)?;
-                    refusals.push((steps.len(), call));
+                    let (call, record) = self.call(&state, &asked)?;
+                    refusals.push((steps.len(), format!("all {{ {call}.fail(), {} }}", self.keeps(&record))));
                 } else if applied || is_last {
                     // Past a rule's check at its end, Quint takes the move and finds the rule false.
                     let (call, record) = self.call(&state, &asked)?;
@@ -419,9 +419,9 @@ pub fn reported_paths_as_tests(
         let name = format!("path_{place}");
         module.push_str(&format!("  run {name} = {}\n", chain(main, &steps, &ending)));
         must_pass.push((name, run));
-        for (refusal, (before, call)) in refusals.iter().enumerate() {
+        for (refusal, (before, step)) in refusals.iter().enumerate() {
             let name = format!("path_{place}_refuses_{refusal}");
-            let ending = format!("\n    .then({call}.fail())");
+            let ending = format!("\n    .then({step})");
             module.push_str(&format!("  run {name} = {}\n", chain(main, &steps[..*before], &ending)));
             must_pass.push((name, run));
         }
