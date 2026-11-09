@@ -755,7 +755,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** e18eae673, where S-COMMIT-04 holds a move's record to its actor.
 - **Wrong:** the report's workload in `crates/temper-sim/src/assertions/report.rs` sent a move on `note-<n>` to actor `a`, `b` or `c`. Since e18eae673 the move machine refuses such a move as naming no record, so every move of the kernel's machine there was refused, no reply rested on a write, and the property that judges a restore against answered writes heard nothing of the kernel's machine. A restore of it that lost an answered commit would have passed.
 - **Where:** the harness, the assertion library's report.
-- **Fixed:** this push. Each move names the note of the actor it goes to, and the one action opens it, so the first move there makes it and each later one writes it again. The kernel's machine now gives 174 replies on its 16 seeds, each held as owed, and the property heard it 55 times.
+- **Fixed:** this push. Each move names the note of the actor it goes to, and the one action opens it, so the first move there makes it and each later one writes it again. At 0b2a32f4e the kernel's machine gave 174 replies on its 16 seeds, each held as owed, and the property heard it 55 times.
 
 # Not sorted
 
