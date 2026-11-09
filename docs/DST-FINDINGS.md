@@ -115,7 +115,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our promise and the pinned runtime, and which of them should move is Sesh's to say.
 - **Fixed:** open.
 
-## 21. A message's end with no declared path was a commit nothing could read
+## 22. A due timer on a full disk runs again at once for as long as the disk stays full
+
+- **Scenario:** `armings_end_under_every_fault` seed 87 with the full disk put back in its faults, 1 of 101 seeds, on a scratch change at efedf049: "a drive was still going after 20000 steps". The timer scenarios leave a full disk out of their faults for this reason (`faults_here`).
+- **Found at:** b9ecc0c1, which left it out and said why. efedf049 is the first traced run on record.
+- **Wrong:** the timer's run fails at its commit, and the retry's own write fails too, so no retry is spent and no backoff is stored, and the run starts again at once. On that seed node 1 went round w2's `expiry` from `StartTimer` to `Rollback` to `StartLibrary(Retry)` to `Rollback` with the clock standing at 423802 ms and the work numbers climbing, until the drive gave up. So nothing holds a due timer under every fault but this one.
+- **Where:** the pinned runtime.
+- **Fixed:** open.
+
+## 23. A message's end with no declared path was a commit nothing could read
 
 - **Scenario:** `a_fire_is_checked_at_the_position_it_fills` seed 0, then `a_kernel_commit_holds_its_time_due_and_bundle` seed 0.
 - **Found at:** fad2c9b5, on the way to main, and then ff398ef2.

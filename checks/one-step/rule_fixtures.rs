@@ -37,6 +37,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_ir::views::{Shown, View, ViewWriter};
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving, WrittenRecord,
+    fire_key,
 };
 use temper_kernel::journal::JournalWriter;
 use temper_kernel::log::log_key;
@@ -44,7 +45,7 @@ use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_step::interpret::Refusal;
 use temper_step::rule_checks::Reads;
 use temper_step::value_side::StepError;
-use temper_step::{ActorRecords, Move, Moved, StepOutcome, TransitionTable, step};
+use temper_step::{ActorRecords, Move, Moved, Planned, StepOutcome, TransitionTable, step};
 
 const EVERY_CAUSE: [Cause; 6] = [
     Cause::Request,
@@ -826,8 +827,44 @@ fn serving() -> Serving {
     }
 }
 
-/// One move as its cause reaches the machine: a request and a timer's fire through the seam, and any other
-/// cause through what its delivery will call.
+/// What must be in the log before a move under this cause can reach the machine: a fire's arming, in a commit at
+/// the log's next position that writes nothing, due by now, since a delivery with no arming fires nothing. A fire
+/// commits under the key its arming stored, here the one every other cause's move comes with.
+fn arm_a_fire(cause: Cause, rows: &mut Rows) -> Result<(), MachineError> {
+    if cause != Cause::TimerFire {
+        return Ok(());
+    }
+    let position = u64::try_from(rows.rows.len()).unwrap_or(u64::MAX);
+    let due = Time(Int::from_i128(NOW));
+    let arming = CommitRecord {
+        position,
+        action: name(SEEDED_BY),
+        cause: CommitCause::Move(Cause::Request),
+        principal: someone(),
+        commit_time: due.clone(),
+        written: Vec::new(),
+        key: CommitKey::Caller(format!("{SEEDED_BY} {position}")),
+        params_digest: Vec::new(),
+        bundle: BUNDLE.to_string(),
+        control_position: CONTROL_POSITION,
+        platform_positions: Vec::new(),
+        follow_ons: vec![Planned::ArmTimer {
+            timer: name(FIRE),
+            at: Value::Time(due.clone()),
+            input: BTreeMap::new(),
+        }],
+        follow_on_keys: vec![CommitKey::Kernel(A_KEY.as_bytes().to_vec())],
+        next_due: Some(due),
+        trace_context: Vec::new(),
+        refused: None,
+        fired: None,
+        caused_by: None,
+    };
+    rows.put(&log_key(position), &arming.to_row()?)
+}
+
+/// One move as its cause reaches the machine: a request and a timer's fire through the seam, the commit before it
+/// having armed that fire (`arm_a_fire`), and any other cause through what its delivery will call.
 fn deliver(
     machine: &mut MoveMachine,
     request: &MoveRequest,
@@ -837,11 +874,16 @@ fn deliver(
     match cause {
         Cause::Request => MoveReply::from_bytes(&machine.handle(&request.to_bytes()?, rows)?),
         Cause::TimerFire => {
+            let armed_at = u64::try_from(rows.rows.len()).unwrap_or(u64::MAX).saturating_sub(1);
+            let fire = MoveRequest {
+                key: fire_key(armed_at, &name(FIRE)),
+                ..request.clone()
+            };
             let timer = DueTimer {
                 name: FIRE.to_string(),
                 deadline_ms: 0,
                 attempt: 0,
-                payload: request.to_bytes()?,
+                payload: fire.to_bytes()?,
             };
             machine.on_timer(&timer, rows)?;
             // A timer has nobody to answer, so what became of it is in its row.
@@ -898,7 +940,6 @@ fn refused_on_the_machine(
 ) -> Result<(), MachineError> {
     let held = records_of(&(breach.actor)());
     let before = rows_holding(&(breach.actor)())?;
-    let next = u64::try_from(before.rows.len()).unwrap_or(u64::MAX);
     let breaking = request_of(breach, &breach.breaks);
     let keeping = request_of(breach, &breach.keeps);
     let mut machine = MoveMachine::new(table.clone(), serving());
@@ -907,6 +948,9 @@ fn refused_on_the_machine(
     let rule = breach.rule;
     for cause in EVERY_CAUSE {
         let mut rows = before.clone();
+        arm_a_fire(cause, &mut rows)?;
+        let ready = rows.rows.len();
+        let next = u64::try_from(ready).unwrap_or(u64::MAX);
         let reply = deliver(&mut machine, &breaking, cause, &mut rows)?;
         if reply != refused {
             broken.push(format!("{action} under {cause:?} must break {rule} on the machine, and answered {reply:?}"));
@@ -935,17 +979,18 @@ fn refused_on_the_machine(
                 trace_context: Vec::new(),
                 refused: Some(wanted.clone()),
                 fired: (cause == Cause::TimerFire).then(|| name(FIRE)),
-                caused_by: None,
+                caused_by: (cause == Cause::TimerFire).then(|| next.saturating_sub(1)),
                 message_outcome: None,
             };
             if journaled != wanted_row {
                 broken.push(format!("{action}'s refused move under {cause:?} journaled {journaled:?}"));
             }
-            if rows.rows.len() != before.rows.len() + 1 || rows.left != before.left {
+            if rows.rows.len() != ready + 1 || rows.left != before.left {
                 broken.push(format!("{action}'s refused move under {cause:?} did more than journal its outcome"));
             }
         }
         // What it keeps commits, at the log's next position after what it journaled, on the same records.
+        arm_a_fire(cause, &mut rows)?;
         let after = u64::try_from(rows.rows.len()).unwrap_or(u64::MAX);
         let reply = deliver(&mut machine, &keeping, cause, &mut rows)?;
         if reply != (MoveReply::Applied { position: after }) {
@@ -992,6 +1037,7 @@ fn moves_in_a_row(table: &TransitionTable, cause: Cause, broken: &mut Vec<String
             trace_context: Vec::new(),
             platform_positions: Vec::new(),
         };
+        arm_a_fire(cause, &mut rows)?;
         let position = u64::try_from(rows.rows.len()).unwrap_or(u64::MAX);
         let reply = deliver(&mut machine, &request, cause, &mut rows)?;
         let outcome = step(table, &records_of(&held), &the_move(table, action, account_id().as_str(), &keys, cause));
