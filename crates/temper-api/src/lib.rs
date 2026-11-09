@@ -1837,7 +1837,7 @@ impl Api {
     /// goes no further.
     fn read_refused_by_version(&self, bundle: &str, reading: &Reading) -> Option<ApiAnswer> {
         let Some(held) = self.held.get(bundle) else {
-            return (!reading.ask.is_plain()).then(|| refused(Status::Unavailable, "description_not_held"));
+            return (!reading.ask.is_plain()).then(|| refused(Status::Refused, "description_not_held"));
         };
         let Some(record) = held.app.record(&reading.set) else {
             return Some(refused_naming(Status::NotFound, "undeclared_set", reading.set.as_str()));
