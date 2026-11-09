@@ -3,6 +3,8 @@
 //! No bundle holds one: a spec's literal may not, and an input a caller gives may not. A skin names
 //! neither constructor, and the loader refuses a spec that writes a principal.
 
+use alloc::boxed::Box;
+
 use crate::values::{Name, OpaqueId};
 
 /*~ data { ~*/
@@ -24,7 +26,8 @@ pub struct Principal {
     kind: CallerKind,
     id: OpaqueId,
     acting_for: Option<OpaqueId>,
-    agent_kind: Option<Name>,
+    /// Boxed, since few principals hold one and every value makes room for a principal.
+    agent_kind: Option<Box<Name>>,
 }
 
 /*~ } ~*/
@@ -47,7 +50,7 @@ impl Principal {
             kind: CallerKind::AgentForPerson,
             id,
             acting_for: Some(person),
-            agent_kind,
+            agent_kind: agent_kind.map(Box::new),
         }
     }
 
@@ -67,7 +70,7 @@ impl Principal {
     /// The agent type apps read, not one of the caller kinds. Only an agent can have one, and an agent whose kind
     /// no list held has none, which is never the same as having some other.
     pub fn agent_kind(&self) -> Option<&Name> {
-        self.agent_kind.as_ref()
+        self.agent_kind.as_deref()
     }
 }
 
