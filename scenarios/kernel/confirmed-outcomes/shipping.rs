@@ -1,5 +1,4 @@
 //! The shipping app these scenarios run, and the real machine serving it, as a host makes one.
-use std::collections::BTreeMap;
 use std::slice;
 use std::sync::atomic::{AtomicBool, Ordering};
 
