@@ -20,7 +20,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, OutcomePaths, Sources, Target};
 use temper_ir::kinds::door::{Destination, Door, Endpoint, Reach, Scheme};
 use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::policy::Policy;
+use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::limits::Milliseconds;
@@ -144,6 +144,23 @@ fn status(variant: &str) -> Value {
     }
 }
 
+/// The app makes its own two moves, which is all the policy here has to say: these scenarios are about the door out.
+fn the_app_moves() -> Policy {
+    Policy {
+        groups: vec![],
+        roles: vec![],
+        statements: vec![Statement {
+            decision: Decision::Permit,
+            who: Who::Caller(CallerKind::App),
+            what: What::Moves {
+                record: RecordRef(name(RECORD)),
+                actions: vec![ActionRef(name(ASK)), ActionRef(name(CALL_REFUSED))],
+            },
+            condition: None,
+        }],
+    }
+}
+
 fn app() -> App {
     let statuses = [ASKED, REFUSED].iter().map(|status| (name(status), None)).collect();
     let call = Record {
@@ -205,7 +222,7 @@ fn app() -> App {
         doors: declared(),
         module_contracts: vec![],
         converters: vec![],
-        policy: Policy::default(),
+        policy: the_app_moves(),
         limits: vec![],
     }
 }

@@ -25,6 +25,7 @@ use temper_step::TransitionTable;
 
 use crate::commit::{MoveMachine, Serving};
 use crate::control::{ControlRequest, NodeHolds, is_control_actor, read_of_its_log, run_control};
+use crate::policy::MakesDoors;
 use crate::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use crate::start::{BundleUnreadable, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
@@ -179,6 +180,12 @@ impl ActorMachine for ServedMachine {
             let loaded = bundle.clone().machine();
             self.unreadable = loaded.as_ref().err().copied();
             self.moves = loaded.ok();
+        }
+    }
+
+    fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
+        if let Some(moves) = &mut self.moves {
+            moves.answers_through(doors, running);
         }
     }
 

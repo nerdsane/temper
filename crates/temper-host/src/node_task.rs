@@ -35,6 +35,9 @@ pub trait NodeSeam: Send + Sync {
     fn after(&self, wait: Milliseconds) -> Waiting<'_>;
     /// Randomness for a backoff's jitter, which the core takes as input (C-02).
     fn random(&self) -> u64;
+    /// This node keeps this actor loaded, or stops doing so, however long it is idle. It unloads an actor only when nothing
+    /// is pending but its armings (S-CLUSTER-06), which only this work knows of what it carries out.
+    fn keep_loaded(&self, actor: &str, keep: bool);
     /// Runs a call through the door its node's calls go out by, where its destination's deadline can still end the wait
     /// for it, starting when first asked how it is going, so what has no time left never leaves. A network whose steps
     /// hold their thread needs a thread of its own for this.
@@ -132,6 +135,7 @@ async fn one_pass(seam: &dyn NodeSeam, actor: &str, epoch: u64) {
         if answer.epoch != epoch {
             return;
         }
+        seam.keep_loaded(actor, !matches!(answer.work, EffectWork::Idle));
         let went = match answer.work {
             EffectWork::Idle | EffectWork::Later => return,
             EffectWork::Close { key, attempt } => close(seam, actor, key, (attempt, epoch)).await,

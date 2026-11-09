@@ -37,6 +37,22 @@ scenario=a_quint_fuse_past_any_deadline_gives_up seed=1 commit=e7f770671bcf8b43f
 scenario=a_quint_guard_finds_a_child_by_its_id seed=1 commit=e7f770671bcf8b43fb0fea7d2f207c6f0317d69f assertion=transition 76: book did not commit: it answered Refused { reason: CouldNotRun { why: "a node does not serve what it holds yet" } }
 scenario=a_quint_rule_compares_rows_by_their_fields seed=1 commit=e7f770671bcf8b43fb0fea7d2f207c6f0317d69f assertion=transition 76: scripted-shelf: put_up was refused for CouldNotRun { why: "a node does not serve what it holds yet" } on the log at None, and the step says otherwise
 
+## Under the door
+
+`watching.rs` now holds each move to the app's real door as well as to the step, through `through_the_door` and a `CedarDoor` over the app's own statements, as the machine's is. A refusal the door decided on a clock or on rows a guard reads before it runs can't be asked of the step, so `compare_refusals` skips those and holds the rest. The samples gained what their timers and guards need: `attempt_missed`, a person's read of `Label`, `burn` and `go_off`, each in the `.qnt` and its const alike. The shop's statements show each form and permit few moves, so `Sample.permits_every_move` appends a permit of every action to a person and an agent on the loaded app, for the shop alone, its forbids still winning, with its floor and `checks/quint-skin/shop/shop.qnt` as they were. Nothing here asserts less. Each ran at the commit below, with main merged in, where the real door's types are in their crates and no machine has a door, so a move the door refuses commits, and the watcher's door says so. One seed each, through `ws-run`. The door on every machine turns these green.
+
+scenario=a_quint_move_is_what_the_step_says seed=1 commit=33062c555bedbaba1c33aa5f6c8352d3d6161019 assertion=transition 103: parcel-1 on node 2, at 1: print_label committed None and the step refuses it for PolicyRefused
+scenario=a_quint_apps_answers_survive_recovery seed=1 commit=33062c555bedbaba1c33aa5f6c8352d3d6161019 assertion=transition 103: parcel-1 on node 2, at 1: print_label committed None and the step refuses it for PolicyRefused
+scenario=a_quint_apps_rules_hold_on_every_commit seed=1 commit=33062c555bedbaba1c33aa5f6c8352d3d6161019 assertion=transition 148: scripted-parcel on node 1, at 3: revise committed None and the step refuses it for PolicyRefused
+scenario=a_quint_repeat_gets_its_first_receipt seed=1 commit=33062c555bedbaba1c33aa5f6c8352d3d6161019 assertion=transition 148: repeated-parcel on node 1, at 3: revise committed None and the step refuses it for PolicyRefused
+scenario=a_quint_timer_fires_on_its_own seed=1 commit=33062c555bedbaba1c33aa5f6c8352d3d6161019 assertion=transition 525: timed-parcel on node 1, at 5: archive committed None and the step refuses it for PolicyRefused
+scenario=a_quint_fuse_past_any_deadline_gives_up seed=1 commit=33062c555bedbaba1c33aa5f6c8352d3d6161019 assertion=transition 2004: fuse-1 on node 3, at 0: light committed None and the step refuses it for PolicyRefused
+scenario=a_quint_counter_runs_under_faults seed=1 commit=33062c555bedbaba1c33aa5f6c8352d3d6161019 assertion=transition 293: counter-4 on node 3, at 0: start committed None and the step refuses it for PolicyRefused
+scenario=a_quint_registry_runs_under_faults seed=1 commit=33062c555bedbaba1c33aa5f6c8352d3d6161019 assertion=transition 278: tooldefinition-3 on node 3, at 1: delist committed None and the step refuses it for PolicyRefused
+scenario=a_quint_guard_finds_a_child_by_its_id seed=1 commit=33062c555bedbaba1c33aa5f6c8352d3d6161019 assertion=transition 144: labelled-parcel on node 1, at 3: scan committed None and the step refuses it for PolicyRefused
+scenario=a_quint_rule_compares_rows_by_their_fields seed=1 commit=33062c555bedbaba1c33aa5f6c8352d3d6161019 assertion=transition 204: shelf-1 on node 3, at 1: retire committed None and the step refuses it for PolicyRefused
+scenario=a_quint_shop_runs_under_faults seed=1 commit=33062c555bedbaba1c33aa5f6c8352d3d6161019 assertion=transition 194: customer-1 on node 1, at 4: greet committed None and the step refuses it for PolicyRefused
+
 These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
 
 scenario=a_quint_apps_rules_hold_on_every_commit seed=0 commit=f38459681d8a00000751fb2192116bb5a45c287d assertion=transition 76: scripted-parcel: book was refused for NoKey on the log at None, and the step says otherwise
@@ -49,6 +65,10 @@ A Quint app holds to what its text says, at a commit that takes its behaviour ou
 
 scenario=a_quint_app_does_what_its_text_says seed=1 commit=08f982056db071831b3539ad5ffbecb70b5f2720 assertion=transition 364: is_less on guards answered Applied { position: 13 }
 
+`a_quint_app_does_what_its_text_says` now says its statements already permit its moves, which the sample's new field asks, and asserts what it did. Here no host hands a machine its door, so no move commits, on seed 1, through `ws-run`.
+
+scenario=a_quint_app_does_what_its_text_says seed=1 commit=af45c51e1437b7eaed0bf7b3fefbf77b2810df1c assertion=transition 76: guards: open was refused for EngineError { why: "no host has handed this machine a policy door" } on the log at None, and the step says otherwise
+
 An app as a store holds it: the bytes of what the one loader made, read back through the IR's one decoder. At the commit below no stored bytes read as a bundle, so no actor of the app starts.
 
 scenario=a_stored_bundle_runs_what_the_loader_made seed=1 commit=da8626342c2f58e236d5aabd63cb814cb8650e16 assertion=the run committed 0 moves, and it should have at least 20: 0 answered as applied, 0 as replayed, 0 refused, 1268 not answered {"NeverRan(BudgetUsed)": 172, "NeverRan(NoConnection)": 185, "NeverRan(Refused(Fenced))": 65, "NeverRan(Refused(LoadFailed))": 499, "NeverRan(Refused(ShuttingDown))": 19, "Unknown(\"the connection broke\")": 65, "Unknown(\"this node stopped\")": 226, "the caller's node died": 37}
@@ -56,3 +76,7 @@ scenario=a_stored_bundle_runs_what_the_loader_made seed=1 commit=da8626342c2f58e
 A verdict is all a node has to go by, so what it serves comes from the verdict that lets it. At the commit below a verdict that admits a bundle holds nothing to serve.
 
 scenario=an_admitting_verdict_holds_what_a_node_serves seed=1 commit=bb684bd937d2362687d53b8858b443d4e01cba10 assertion=a verdict that admits a bundle holds nothing to serve
+
+`an_admitting_verdict_holds_what_a_node_serves` now says its statements already permit its moves, which the sample's new field asks, and asserts what it did. Here no host hands a machine its door, on seed 1, through `ws-run`.
+
+scenario=an_admitting_verdict_holds_what_a_node_serves seed=1 commit=96fd03c18c56677eb6afbbbbb331ceb04d100b8d assertion=transition 90: note-1: write was refused for EngineError { why: "no host has handed this machine a policy door" } on the log at None, and the step says otherwise
