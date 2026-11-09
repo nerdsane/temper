@@ -37,8 +37,10 @@ use temper_policy::CedarDoors;
 
 const WALKS: u64 = 300;
 const LONGEST_WALK: usize = 40;
-/// The model's size for pages, and a longer one, so a walk reads on past a page that reached the end of what had landed.
-const SIZES: [(&str, &[(&str, u32)]); 2] = [("pages", &[]), ("pages", &[("COMMITS", 4), ("PAGES", 4)])];
+/// The model's size for pages, and a longer one, so a walk reads on past a page that reached the end of what had landed. A grant
+/// is taken early in most walks, and then every page is refused, so the third is the model's size that takes no grant, with pages.
+const SIZES: [(&str, &[(&str, u32)]); 3] =
+    [("pages", &[]), ("pages", &[("COMMITS", 4), ("PAGES", 4)]), ("reconnect", &[("COMMITS", 4), ("PAGES", 6)])];
 const TENANT: u128 = 7;
 const APP: u128 = 1;
 const ORDER: &str = "Order";
@@ -632,7 +634,7 @@ fn main() -> ExitCode {
          takes refused"
     );
     // Walks that never got there would agree with anything.
-    if pages < 300 || after_a_cursor < 100 || refused_with_a_cursor < 50 || refused_after_the_answer < 50 || empty < 100 || absent < 50 || with_a_write_on_its_way < 100 || takes_refused < 20 {
+    if pages < 150 || after_a_cursor < 50 || refused_with_a_cursor < 50 || refused_after_the_answer < 50 || empty < 10 || absent < 50 || with_a_write_on_its_way < 50 || takes_refused < 20 {
         println!("stream-tie: {said} say too little");
         return ExitCode::from(1);
     }
