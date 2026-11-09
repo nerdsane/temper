@@ -66,7 +66,7 @@ module gauge_record {
     require(cron_next("nightly", c.now) >= c.now, "A next time comes."),
     require(acting_for(c) == t.owner or is_person(c) or is_agent(c) or is_app(c) or is_platform(c) or is_anonymous(c), "A caller."),
     require(by_request(c) or by_timer(c) or by_intent(c) or by_message(c) or by_module_answer(c) or by_effect_answer(c), "A cause."),
-    require(match t.part { | Piece(size) => size >= 0 | Whole => true }, "A part holds."),
+    require(match t.part { | Piece(held) => held >= 0 | Whole => true }, "A part holds."),
     require(if (t.level >= 0) iff(t.level >= 0, true) else t.level != 0, "A level."),
   }
   pure def read_it_apply(t: Row, i: ReadIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
