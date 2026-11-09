@@ -46,6 +46,9 @@ unknown_on_an_uncovered_rule          unknown none     safety   uncovered      o
 budget_runs_out                       budget  none     liveness one-actor      only-the-kernel  rejected:not-yet-proven
 uses_a_real_number                    unsat   none     liveness one-actor      only-the-kernel  rejected:not-yet-proven
 budget_with_multiplication            unsat   accepts  safety   one-actor      only-the-kernel  proven
+no_whole_number_halves_an_odd_one     unsat   accepts  safety   one-actor      only-the-kernel  proven
+four_truths_cannot_differ            unsat   accepts  safety   one-actor      only-the-kernel  proven
+a_branch_and_its_negation            unsat   accepts  safety   one-actor      only-the-kernel  proven
 square_is_never_negative              unsat   not-yet  safety   one-actor      only-the-kernel  runtime-enforced
 agent no_number_is_both
 agent cites_a_lemma no_number_is_both
