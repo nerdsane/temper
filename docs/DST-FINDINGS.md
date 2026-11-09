@@ -190,7 +190,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** not recorded. It showed on the platform machine's first run, written up in 028b845d.
 - **Wrong:** a platform request is not a move on its own actor, so 855f8714 doesn't cover it. An answer could come from another tenant's log, which gave a false "a deleted tenant's binding was read". A relay in `fault_list` hit the same thing, in 12a1b097.
 - **Where:** the simulator.
-- **Fixed:** open. 028b845d works around it: the workload reads an answer only from the log it asked.
+- **Fixed:** for a platform request, 07ce9d8b on the branch `work/platform-logs-and-apps`, which keeps it on the log it names. The workload's way around it, 028b845d, is gone, and an answer from any other log now fails its run. Any other request a move's check doesn't recognise, like the relay in `fault_list`, is still re-aimed, so that part is open.
 
 ## 16. A timer storm's third node had nobody looking after it
 
