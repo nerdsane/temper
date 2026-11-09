@@ -29,16 +29,16 @@
 //! A caller's write is answered from the dedup index the same fold gives, before anything reads the move, so a
 //! repeat of a committed write gets its first receipt (S-COMMIT-03, see [`dedup`](crate::dedup)).
 //!
-//! A commit that leaves an intent or a message also sets the actor's one wake timer in its transaction, and
-//! whatever holds the actor then carries that work out from the log and from nothing else ([`delivery`]).
+//! A commit that leaves an intent or a message also sets the actor's one wake-up behind pending work in its transaction,
+//! and whatever holds the actor then carries that work out from the log and from nothing else ([`delivery`]).
+//!
+//! An outside effect (S-WORK-07) is stored in the commit that asks it, with its key and its label, and that same
+//! wake-up is set in that same transaction (S-WORK-01). What happens to it after that is what a node-local task asks
+//! of this machine, in [`EffectAsk`](crate::effects::EffectAsk), and each step of it is a commit here, the outcome's
+//! being the declared move it feeds, so a replay folds them and never performs the call again.
 //!
 //! A move that gives a value of a declared unique key commits only while holding its claim (S-COMMIT-04, see
 //! [`claims`](crate::claims)), and a registry actor is this same machine.
-//!
-//! An outside effect (S-WORK-07) is stored in the commit that asks it, with its key and its label, and the actor's
-//! one wake-up behind pending work is set in that same transaction (S-WORK-01). What happens to it after that is what
-//! a node-local task asks of this machine, in [`EffectAsk`](crate::effects::EffectAsk), and each step of it is a commit
-//! here, the outcome's being the declared move it feeds, so a replay folds them and never performs the call again.
 //!
 //! What other units build on this: a refused kernel move takes no declared path of its own, is charged no budget and
 //! keeps no count (S-WORK-09).
@@ -71,7 +71,7 @@ use crate::claims::{
 };
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::effects::{
-    self, AskedEffect, AttemptEnd, AttemptHeard, EffectAsk, EffectEntry, EffectOutcome, EffectsSoFar, GoAhead,
+    AskedEffect, AttemptEnd, AttemptHeard, EffectAsk, EffectEntry, EffectOutcome, EffectsSoFar, GoAhead, WAKE_TIMER,
     WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text, effect_step_key,
     put_effects, read_effects,
 };
@@ -968,6 +968,7 @@ impl CommitRecord {
         for fact in &self.claims {
             fact.put(&mut out);
         }
+        put_effects(&self.asked_effects, &self.effect_journal, &mut out);
         match &self.message_outcome {
             Some(outcome) => {
                 out.push(1);
@@ -975,7 +976,6 @@ impl CommitRecord {
             }
             None => out.push(0),
         }
-        put_effects(&self.asked_effects, &self.effect_journal, &mut out);
         Ok(out)
     }
 
@@ -1032,12 +1032,12 @@ impl CommitRecord {
         for _ in 0..reader.number()? {
             claims.push(ClaimFact::read(&mut reader)?);
         }
+        let (asked_effects, effect_journal) = read_effects(&mut reader)?;
         let message_outcome = if reader.present()? {
             Some(MessageOutcome::read(&mut reader)?)
         } else {
             None
         };
-        let (asked_effects, effect_journal) = read_effects(&mut reader)?;
         reader.finished()?;
         Ok(Self {
             position,
@@ -1535,10 +1535,10 @@ fn of_claim(making: u8, claim: &ClaimId) -> (CommitKey, CommitCause) {
 /// Sets one claim's wake-up, a machine's own and in no commit's follow-ons: it decides nothing, and nothing about a
 /// claim rests on when it runs, as the model's `AskCheck` adds no record (S-COMMIT-04).
 fn wake_to_ask(wake: &ClaimWake, txn: &mut impl Txn) -> Result<(), MachineError> {
-    let name = wake.name();
-    let deadline_ms = txn.now().saturating_add(CLAIM_CHECK_AFTER.value().0);
-    let payload = wake.to_bytes();
-    txn.set_timer(&name, deadline_ms, &payload, fire_retries())
+    let (timer, fires) = (wake.name(), wake.to_bytes());
+    let deadline_ms = &txn.now().saturating_add(CLAIM_CHECK_AFTER.value().0);
+    txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
+    Ok(())
 }
 
 /// What a machine runs its moves under: the bundle the app's pointer names, and the position of the
@@ -1639,18 +1639,8 @@ struct Origin {
     fired: Option<Name>,
     /// How the message this commit journals ended.
     message_outcome: Option<MessageOutcome>,
-    /// What this commit journals of outside effects, whatever becomes of its move (S-WORK-07).
+    /// What this commit journals of outside effects, whatever becomes of its move.
     journal: Vec<EffectEntry>,
-}
-
-/// The seam's one timer behind an actor's pending intents and messages (S-WORK-05), which no timer of the IR can share,
-/// since a declared name has no `.` in it.
-const WAKE_TIMER: &str = ".work";
-
-/// Wakes this actor at this time for the work its log holds pending. A commit that leaves work calls this in the
-/// transaction of that commit, so that work never waits on anything but the log and this timer.
-fn wake_for_work(deadline_ms: u64, txn: &mut impl Txn) -> Result<(), MachineError> {
-    txn.set_timer(WAKE_TIMER, deadline_ms, &[], fire_retries())
 }
 
 /// Which app a machine serves: its table and what it runs under. That is all it can say, so whoever writes one
@@ -1902,7 +1892,8 @@ impl MoveMachine {
         self.commit_from(position, log, request, cause, origin, txn)
     }
 
-    /// One move as one append on this log, at the position after it, under the key and cause its origin says.
+    /// One move as one append on this log, at the position after it, under the key and cause its origin says, and
+    /// journaling what its origin says of outside effects, whatever becomes of its move.
     fn commit_from(
         &mut self,
         position: u64,
@@ -1919,6 +1910,7 @@ impl MoveMachine {
         log.wake_due = log.effects.wake_at(self.table.app());
         let mut stored = Stored::at(origin.key, commit_time, log.next_due());
         let touches_effects = !origin.journal.is_empty();
+        let mut leaves_work = false;
         stored.effect_journal = origin.journal;
         stored.fired = origin.fired;
         stored.caused_by = origin.caused_by;
@@ -1952,7 +1944,7 @@ impl MoveMachine {
                     let reply =
                         Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
                     if touches_effects {
-                        set_wake(log.wake_due, txn)?;
+                        set_wake(log.wake_after_commit(false, time_ms), txn)?;
                     }
                     return Ok((reply, decided_on));
                 }
@@ -1979,9 +1971,7 @@ impl MoveMachine {
                         TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,
                     }
                 }
-                if delivery::leaves_work(moved.follow_ons()) || !keys.gives_up.is_empty() {
-                    wake_for_work(delivery::ms_of(&stored.commit_time)?, txn)?;
-                }
+                leaves_work = delivery::leaves_work(moved.follow_ons()) || !keys.gives_up.is_empty();
                 let asked = self.effects_of(request, moved.follow_ons(), &follow_on_keys);
                 let asker = (&request.principal, request.trace_context.as_slice());
                 log.effects
@@ -2005,8 +1995,8 @@ impl MoveMachine {
         }
         let touches_effects = touches_effects || !stored.asked_effects.is_empty();
         let reply = Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
-        if touches_effects {
-            set_wake(log.wake_due, txn)?;
+        if touches_effects || leaves_work {
+            set_wake(log.wake_after_commit(leaves_work, time_ms), txn)?;
         }
         Ok((reply, decided_on))
     }
@@ -2234,7 +2224,8 @@ impl MoveMachine {
         txn: &mut impl Txn,
     ) -> Result<(), MachineError> {
         let commit_time = log.commit_time(txn.now());
-        log.effects.journal(&journal, seam_ms(&commit_time).unwrap_or(0));
+        let time_ms = seam_ms(&commit_time).unwrap_or(0);
+        log.effects.journal(&journal, time_ms);
         log.wake_due = log.effects.wake_at(self.table.app());
         let key = CommitKey::Kernel(effect_step_key(&effect.asked.key, step, attempt));
         let mut stored = Stored::at(key, commit_time, log.next_due());
@@ -2245,7 +2236,7 @@ impl MoveMachine {
         });
         let request = kernel_request(effect.trace_context.clone())?;
         Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)?;
-        set_wake(log.wake_due, txn)
+        set_wake(log.wake_after_commit(false, time_ms), txn)
     }
 
     /// The effect's final outcome, journaled with the declared move it feeds, as whoever the asking commit stored
@@ -2294,11 +2285,15 @@ impl MoveMachine {
         Ok(())
     }
 
-    /// The actor's wake-up came due. It says nothing itself: its transaction is what a node hears of, and that node's
-    /// outside work asks what comes next. While an effect waits, it wakes again, so a holder that stops still
-    /// leaves something for a takeover to see (S-WORK-01).
-    fn on_wake(&self, txn: &mut impl Txn) -> Result<(), MachineError> {
+    /// The actor's wake-up came due. Intents and messages pending go first, from the log ([`delivery`]). Past those it
+    /// says nothing itself: its transaction is what a node hears of, and that node's outside work asks what comes next.
+    /// While an effect waits, it wakes again, so a holder that stops still leaves something for a takeover to see
+    /// (S-WORK-01).
+    fn on_wake(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
+        if log.has_work_pending() {
+            return self.run_work(log, txn);
+        }
         if log.effects.first().is_none() {
             return Ok(());
         }
@@ -2501,7 +2496,7 @@ fn set_wake(at: Option<u64>, txn: &mut impl Txn) -> Result<(), MachineError> {
     let Some(deadline_ms) = at.as_ref() else {
         return Ok(());
     };
-    let (timer, fires) = (String::from(effects::WAKE_TIMER), Vec::new());
+    let (timer, fires) = (String::from(WAKE_TIMER), Vec::new());
     txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
     Ok(())
 }
@@ -2517,6 +2512,29 @@ pub(crate) fn read_that_did_not_answer(
         return Ok(Err(StartFailure::CorruptRecord));
     }
     Err(StartFailure::of_store(&[why]))
+}
+
+/// Every commit of this actor's log, as the transaction sees it.
+pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, MachineError> {
+    let rows = commit_rows(txn)?;
+    rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect()
+}
+
+/// One move of an app's control actor, by the one line every commit is appended by. It writes nothing of the app's
+/// records, and runs under what the pointer named before it.
+pub(crate) fn append_control_move(
+    request: &MoveRequest,
+    cause: Cause,
+    at: (&Serving, u64),
+    commit_time: Time,
+    written: Vec<WrittenRecord>,
+    txn: &mut impl Txn,
+) -> Result<(), MachineError> {
+    let cause = CommitCause::Move(cause);
+    let mut stored = Stored::at(request.commit_key(cause), commit_time, None);
+    stored.written = written;
+    MoveMachine::append_commit(at.0, request, cause, at.1, stored, txn)?;
+    Ok(())
 }
 
 /// One move of a platform log (S-LOG-11), a caller's request, by the one line every commit is appended by. A
@@ -2549,7 +2567,7 @@ pub(crate) fn platform_principal() -> Principal {
 
 /// What a commit the kernel makes on its own asks for: no action of an app and no record, as the platform. Its
 /// key is a digest of its cause, which the machine stores.
-fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
+pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
     Ok(MoveRequest {
         action: Name::parse(KERNEL_COMMIT_ACTION)?,
         record: OpaqueId::new(String::new()),
@@ -2662,9 +2680,6 @@ impl ActorMachine for MoveMachine {
             return self.wake_for_claim(&wake, txn);
         }
         if timer.name == WAKE_TIMER {
-            return self.run_work(txn);
-        }
-        if timer.name == effects::WAKE_TIMER {
             return self.on_wake(txn);
         }
         let request = MoveRequest::from_bytes(&timer.payload)?;
@@ -2693,11 +2708,7 @@ impl ActorMachine for MoveMachine {
             return Ok(true);
         }
         if timer.name == WAKE_TIMER {
-            self.work_gave_up(txn)?;
-            return Ok(true);
-        }
-        if timer.name == effects::WAKE_TIMER {
-            self.on_wake(txn)?;
+            self.wake_gave_up(txn)?;
             return Ok(true);
         }
         let delivered = MoveRequest::from_bytes(&timer.payload)?;

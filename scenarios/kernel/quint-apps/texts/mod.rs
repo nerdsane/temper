@@ -6,6 +6,7 @@ mod counter;
 mod fuses;
 mod parcels;
 mod registry;
+mod shelves;
 mod shop;
 mod shop_charge;
 mod shop_score;
@@ -47,6 +48,14 @@ pub const SHOP: Sample = Sample {
 pub const FUSES: Sample = Sample {
     path: "fuses.qnt",
     text: fuses::TEXT,
+    modules: &[],
+    leaves_its_marked_part: false,
+};
+
+/// Shelves whose guard and rule across moves compare a row whole.
+pub const SHELVES: Sample = Sample {
+    path: "shelves.qnt",
+    text: shelves::TEXT,
     modules: &[],
     leaves_its_marked_part: false,
 };

@@ -3,7 +3,8 @@
 //!
 //! What is pending is what folding the log gives, as the protocol has it (`out` in 3.2), so no row of its own holds it
 //! and a holder that restores a commit has that commit's work: a send a replaced holder's fence dropped included. The
-//! actor's one wake timer wakes whoever holds it. A run of that timer does one thing: it ends one message past its
+//! actor's one wake-up behind pending work wakes whoever holds it, and it is the outside effects' too (S-WORK-07), so
+//! whatever sets it comes no later than either asks. A run of that timer does one thing: it ends one message past its
 //! bound, or it runs one intent, as one commit, or with neither to do it sends each receiver its next message and comes
 //! back later, so a message goes at least once. `may_go_next` says which go next, so a receiver gets its next message
 //! only once the earlier one's outcome is in this log. All of it reads the log in its own transaction and nothing of
@@ -15,8 +16,8 @@
 //! declared for that end.
 //!
 //! What other units build on this: a message's receiver is the id it names, since no message yet reaches a child of
-//! another actor's group, and a message to another app, a module and an outside call are not delivered here (S-WORK-06,
-//! S-MODULE-11, S-WORK-07), so their follow-ons wait in their commit.
+//! another actor's group, and a message to another app and a module are not delivered here (S-WORK-06, S-MODULE-11),
+//! so their follow-ons wait in their commit. An outside call goes by [`effects`](crate::effects).
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -26,14 +27,14 @@ use alloc::vec::Vec;
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::principal::{Cause, Principal};
-use temper_ir::limits::{MESSAGE_COPY_WAIT, MESSAGE_RESEND_BOUND, message_ends_unknown_after};
+use temper_ir::limits::{EFFECT_WAKE_AFTER, MESSAGE_COPY_WAIT, MESSAGE_RESEND_BOUND, message_ends_unknown_after};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_step::Planned;
 use temper_step::explore::{FollowOn, PendingRow, may_go_next};
 
 use super::{
     CommitCause, CommitKey, CommitRecord, KernelCause, LogSoFar, MessageEnded, MessageOutcome, MoveMachine, MoveReply,
-    MoveRequest, Origin, Stored, kernel_request, seam_ms, wake_for_work,
+    MoveRequest, Origin, Stored, kernel_request, seam_ms, set_wake,
 };
 use crate::claims::{ClaimFact, given_up};
 use crate::dedup::{Settled, outcome_key};
@@ -283,12 +284,32 @@ impl LogSoFar {
         rows
     }
 
-    /// When a run that sent what it could comes back: after the wait between two copies, and no later than when the
-    /// first of them ends. So a message nobody answers costs one send per wait.
+    /// Has this log any intent or message that has not ended?
+    pub(super) fn has_work_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// When the actor wakes after a commit at this time that left work, or touched an outside effect. Work pending goes
+    /// now, and otherwise the effect says when.
+    pub(super) fn wake_after_commit(&self, leaves_work: bool, time_ms: u64) -> Option<u64> {
+        if leaves_work || self.has_work_pending() {
+            Some(time_ms)
+        } else {
+            self.wake_due
+        }
+    }
+
+    /// When a run that sent what it could comes back: after the wait between two copies, no later than when the first
+    /// of them ends, and no later than an outside effect waiting asks. So a message nobody answers costs one send per
+    /// wait.
     fn next_wake_ms(&self, now_ms: u64) -> Result<u64, MachineError> {
         let mut next = now_ms.saturating_add(MESSAGE_COPY_WAIT.value().0);
         for one in self.pending.values() {
             next = next.min(ms_of(&one.at)?.saturating_add(message_ends_unknown_after().0));
+        }
+        if self.effects.first().is_some() {
+            let again = now_ms.saturating_add(EFFECT_WAKE_AFTER.value().0);
+            next = next.min(self.wake_due.filter(|due| *due > now_ms).unwrap_or(again));
         }
         Ok(next)
     }
@@ -302,12 +323,9 @@ impl MoveMachine {
             .ok_or_else(|| MachineError(String::from("an actor in no app's scope has no one to send as")))
     }
 
-    /// One run of the wake timer, as this file's head says.
-    pub(super) fn run_work(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
-        let log = LogSoFar::read(self.table.app(), txn)?;
-        if log.pending.is_empty() {
-            return Ok(());
-        }
+    /// One run of the wake-up with work pending, as this file's head says. What comes back for what is left is one wake
+    /// at this time, so a run ending one intent or message leaves an outside effect's own time to the next.
+    pub(super) fn run_work(&mut self, log: LogSoFar, txn: &mut impl Txn) -> Result<(), MachineError> {
         let now_ms = ms_of(&log.commit_time(txn.now()))?;
         let unknown_after = message_ends_unknown_after().0;
         let mut past_its_bound = None;
@@ -317,10 +335,10 @@ impl MoveMachine {
                 break;
             }
         }
-        let left = log.pending.len() > 1;
+        let left = log.pending.len() > 1 || log.effects.first().is_some();
         if let Some(one) = past_its_bound {
             self.end_message(log, &one, MessageEnded::Unknown, txn)?;
-            return if left { wake_for_work(now_ms, txn) } else { Ok(()) };
+            return set_wake(left.then_some(now_ms), txn);
         }
         let intent = {
             let rows = log.rows(self.own_name.as_deref());
@@ -338,20 +356,21 @@ impl MoveMachine {
             intent
         };
         let Some(intent) = intent else {
-            return wake_for_work(log.next_wake_ms(now_ms)?, txn);
+            return set_wake(Some(log.next_wake_ms(now_ms)?), txn);
         };
         self.run_intent(log, &intent, txn)?;
-        if left { wake_for_work(now_ms, txn) } else { Ok(()) }
+        set_wake(left.then_some(now_ms), txn)
     }
 
-    /// The host has spent this timer's retries on a run that failed. The work is not ended, so the timer goes back.
-    pub(super) fn work_gave_up(&self, txn: &mut impl Txn) -> Result<(), MachineError> {
+    /// The host has spent the wake-up's retries on a run that failed. No intent or message is ended by that, so with any
+    /// pending the wake-up goes back, a wait later.
+    pub(super) fn wake_gave_up(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
-        if log.pending.is_empty() {
-            return Ok(());
+        if !log.has_work_pending() {
+            return self.on_wake(txn);
         }
         let now_ms = ms_of(&log.commit_time(txn.now()))?;
-        wake_for_work(now_ms.saturating_add(MESSAGE_COPY_WAIT.value().0), txn)
+        set_wake(Some(now_ms.saturating_add(MESSAGE_COPY_WAIT.value().0)), txn)
     }
 
     /// One intent, as a move of this actor under the key its commit stored. A refused one commits its cause and why.

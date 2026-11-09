@@ -16,6 +16,7 @@ pub mod admitted;
 pub mod caller;
 pub mod claims;
 pub mod commit;
+pub mod control;
 pub mod dedup;
 pub mod deploy;
 pub mod effects;

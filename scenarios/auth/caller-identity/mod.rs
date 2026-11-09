@@ -13,6 +13,7 @@ mod only_a_managing_binding_lets_an_agent_touch_an_app;
 mod platform_names_stay_out_of_tenant_reach;
 mod policy_sees_the_kind;
 mod principal_ids_are_opaque;
+mod the_door_holds_under_faults;
 mod two_principals_forge_nothing;
 mod verification_answers_three_ways;
 mod world;
@@ -74,5 +75,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "policy_sees_the_kind",
         run: policy_sees_the_kind::run,
+    },
+    Entry {
+        name: "the_door_holds_under_faults",
+        run: the_door_holds_under_faults::run,
     },
 ];

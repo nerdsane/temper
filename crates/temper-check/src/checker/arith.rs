@@ -238,20 +238,26 @@ fn any_true(values: &[Value]) -> Result<bool, Why> /*@ named read @*/
     Ok(any)
 }
 
-fn sum(values: &[Value]) -> Result<i128, Why> /*@ named read @*/
+/// These numbers added, or multiplied, each being a number.
+fn gathered(values: &[Value], multiply: bool) -> Result<i128, Why> /*@ named read @*/
 /*@
     ensures
-        read matches Ok(n) ==> lean::sum_of(literals_of_values(values@)) == Some(n as int),
+        read matches Ok(n) ==> if multiply {
+            lean::product_of(literals_of_values(values@)) == Some(n as int)
+        } else {
+            lean::sum_of(literals_of_values(values@)) == Some(n as int)
+        },
 @*/ {
     /*@ let ghost ls = literals_of_values(values@); proof { assert(ls.take(0) =~= Seq::<lean::Literal>::empty()); } @*/
-    let mut total: i128 = 0;
+    let mut total: i128 = if multiply { 1 } else { 0 };
     let mut at: usize = 0;
     while at < values.len()
     /*@
         invariant
             ls == literals_of_values(values@),
             0 <= at <= values@.len(),
-            lean::sum_of(ls.take(at as int)) == Some(total as int),
+            multiply ==> lean::product_of(ls.take(at as int)) == Some(total as int),
+            !multiply ==> lean::sum_of(ls.take(at as int)) == Some(total as int),
         decreases values@.len() - at,
     @*/
     {
@@ -259,40 +265,22 @@ fn sum(values: &[Value]) -> Result<i128, Why> /*@ named read @*/
             return Err(Why::SideConditionFails);
         };
         let value = number(*held)?;
-        /*@ proof { assert(ls[at as int] == literal(values@[at as int])); lemma_sum_take(ls, at as int); } @*/
-        let Some(next) = total.checked_add(value) else {
-            return Err(Why::NumberTooLarge);
+        /*@
+        proof {
+            assert(ls[at as int] == literal(values@[at as int]));
+            if multiply {
+                lemma_product_take(ls, at as int);
+            } else {
+                lemma_sum_take(ls, at as int);
+            }
+        }
+        @*/
+        let next = if multiply {
+            total.checked_mul(value)
+        } else {
+            total.checked_add(value)
         };
-        total = next;
-        at = at.saturating_add(1);
-    }
-    /*@ proof { assert(ls.take(at as int) =~= ls); } @*/
-    Ok(total)
-}
-
-fn product(values: &[Value]) -> Result<i128, Why> /*@ named read @*/
-/*@
-    ensures
-        read matches Ok(n) ==> lean::product_of(literals_of_values(values@)) == Some(n as int),
-@*/ {
-    /*@ let ghost ls = literals_of_values(values@); proof { assert(ls.take(0) =~= Seq::<lean::Literal>::empty()); } @*/
-    let mut total: i128 = 1;
-    let mut at: usize = 0;
-    while at < values.len()
-    /*@
-        invariant
-            ls == literals_of_values(values@),
-            0 <= at <= values@.len(),
-            lean::product_of(ls.take(at as int)) == Some(total as int),
-        decreases values@.len() - at,
-    @*/
-    {
-        let Some(held) = values.get(at) else {
-            return Err(Why::SideConditionFails);
-        };
-        let value = number(*held)?;
-        /*@ proof { assert(ls[at as int] == literal(values@[at as int])); lemma_product_take(ls, at as int); } @*/
-        let Some(next) = total.checked_mul(value) else {
+        let Some(next) = next else {
             return Err(Why::NumberTooLarge);
         };
         total = next;
@@ -407,8 +395,8 @@ fn evaluate_term(terms: &Terms, term: TermId, depth: DepthLeft) -> Result<Value,
             /*@ proof { assert(ls[0] == literal(*left)); assert(ls[1] == literal(*right)); } @*/
             Value::Bool(*left == *right)
         }
-        Op::Add => Value::Int(sum(values.as_slice())?),
-        Op::Mul => Value::Int(product(values.as_slice())?),
+        Op::Add => Value::Int(gathered(values.as_slice(), false)?),
+        Op::Mul => Value::Int(gathered(values.as_slice(), true)?),
         Op::Neg => {
             let [value] = values.as_slice() else {
                 return Err(Why::SideConditionFails);
