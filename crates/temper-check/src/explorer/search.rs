@@ -1012,8 +1012,7 @@ struct RunSoFar<S: ExploreStep> {
 
 impl<S: ExploreStep> RunSoFar<S> {
     fn none() -> Self /*@ named made @*/
-    /*@ ensures made.moves@.len() == 0, made.replayed@.len() == 0, @*/
-    {
+    /*@ ensures made.moves@.len() == 0, made.replayed@.len() == 0, @*/ {
         RunSoFar {
             start_place: 0,
             chain: Vec::new(),
@@ -1555,21 +1554,21 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         index: u32,
         then: Option<u32>,
         so_far: &mut RunSoFar<S>,
+        replay: bool,
     ) -> Result<(usize, Vec<S::Move>), Defect> /*@ named made @*/
     /*@
         requires
-            old(so_far).replays(*self.step, *self.instance),
+            replay ==> old(so_far).replays(*self.step, *self.instance),
         ensures
-            final(so_far).replays(*self.step, *self.instance),
+            replay ==> final(so_far).replays(*self.step, *self.instance),
             made matches Ok((start, moves)) ==> {
                 &&& start == final(so_far).start_place
                 &&& moves@.len() == final(so_far).moves@.len() + if then is Some { 1int } else { 0int }
                 &&& forall|at: int| 0 <= at < final(so_far).moves@.len()
                     ==> vstd::pervasive::cloned(final(so_far).moves@[at], #[trigger] moves@[at])
             },
-    @*/
-    {
-        let made = self.real_run_from(index, then, so_far);
+    @*/ {
+        let made = self.real_run_from(index, then, so_far, replay);
         // What it went through no longer lines up with its moves once a run went wrong part way.
         if made.is_err() {
             so_far.forget();
@@ -1577,32 +1576,33 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         made
     }
 
-    /// `real_run`, but for what it leaves of `so_far` when it goes wrong.
+    /// `real_run`, but for what it leaves of `so_far` when it goes wrong. With no `replay`, it replays nothing, and what
+    /// it gives goes to a replay of its own, as a run that breaks a rule does.
     fn real_run_from(
         &self,
         index: u32,
         then: Option<u32>,
         so_far: &mut RunSoFar<S>,
+        replay: bool,
     ) -> Result<(usize, Vec<S::Move>), Defect> /*@ named made @*/
     /*@
         requires
-            old(so_far).replays(*self.step, *self.instance),
+            replay ==> old(so_far).replays(*self.step, *self.instance),
         ensures
-            made is Ok ==> final(so_far).replays(*self.step, *self.instance),
+            replay && made is Ok ==> final(so_far).replays(*self.step, *self.instance),
             made matches Ok((start, moves)) ==> {
                 &&& start == final(so_far).start_place
                 &&& moves@.len() == final(so_far).moves@.len() + if then is Some { 1int } else { 0int }
                 &&& forall|at: int| 0 <= at < final(so_far).moves@.len()
                     ==> vstd::pervasive::cloned(final(so_far).moves@[at], #[trigger] moves@[at])
             },
-    @*/
-    {
+    @*/ {
         let chain = self.chain_to(index)?;
         let mut shared = 0_usize;
         while shared < chain.len()
         /*@
             invariant
-                so_far.replays(*self.step, *self.instance),
+                replay ==> so_far.replays(*self.step, *self.instance),
             decreases chain@.len() - shared,
         @*/
         {
@@ -1623,7 +1623,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         so_far.replayed.truncate(keep);
         /*@
         proof {
-            if keep <= moves_before.len() {
+            if replay && keep <= moves_before.len() {
                 first_of_a_real_run(
                     *self.step,
                     *self.instance,
@@ -1663,7 +1663,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         while place < chain.len()
         /*@
             invariant
-                so_far.replays(*self.step, *self.instance),
+                replay ==> so_far.replays(*self.step, *self.instance),
             decreases chain@.len() - place,
         @*/
         {
@@ -1709,7 +1709,9 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             };
             last_move = Some(self.step.rename_move(one_move, &to_canonical.inverse()));
         }
-        if !fresh.is_empty() {
+        if !replay {
+            so_far.moves.append(&mut fresh);
+        } else if !fresh.is_empty() {
             let starts = self.step.start(self.instance);
             let Some(start) = starts.get(so_far.start_place) else {
                 return Err(Defect::StateNotStored);
@@ -1773,9 +1775,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         ensures
             run matches Ok(run) ==> breaks_it_from_some_start(*self.step, *self.instance, rule, run.moves@),
     @*/ {
-        let mut so_far = RunSoFar::none();
-        /*@ proof { assert(so_far.replays(*self.step, *self.instance)); } @*/
-        let (start, moves) = self.real_run(index, None, &mut so_far)?;
+        let (start, moves) = self.real_run(index, None, &mut RunSoFar::none(), false)?;
         let mut taken = Taken::none_of(self.facts.branches.len());
         let start = run_that_breaks_the_rule(self.step, self.instance, rule, start, moves.as_slice(), &mut taken)?;
         let run = BrokenRun {
@@ -1804,7 +1804,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             run matches Ok(run) ==> (renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
                 ==> is_a_run_from_a_start(*self.step, *self.instance, run.moves@)),
     @*/ {
-        let (start, mut moves) = self.real_run(index, Some(ordinal), so_far)?;
+        let (start, mut moves) = self.real_run(index, Some(ordinal), so_far, true)?;
         let starts = self.step.start(self.instance);
         /*@ let ghost start_place_of = start; @*/
         let Some(start) = starts.get(start) else {
