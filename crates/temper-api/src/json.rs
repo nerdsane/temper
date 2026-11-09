@@ -240,9 +240,19 @@ pub fn quoted(text: &str) -> String {
 
 /// One answer's fields as a JSON object, each value already written.
 pub fn object(fields: &[(&str, String)]) -> Vec<u8> {
+    written_object(fields).into_bytes()
+}
+
+/// The same, as a value of another object.
+pub fn written_object(fields: &[(&str, String)]) -> String {
     let parts: Vec<String> = fields
         .iter()
         .map(|(key, value)| format!("{}:{value}", quoted(key)))
         .collect();
-    format!("{{{}}}", parts.join(",")).into_bytes()
+    format!("{{{}}}", parts.join(","))
+}
+
+/// These values, already written, as a JSON list.
+pub fn written_list(values: &[String]) -> String {
+    format!("[{}]", values.join(","))
 }

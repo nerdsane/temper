@@ -276,6 +276,48 @@ pub const MODULE_RUN_CALLS_CEILING: Limit<Count> = Limit::new(
     Reason::Attack("a calling module that pages for ever, each call journaled, until its actor's log fills"),
 );
 
+/// The most table elements one module call may hold, which its memory limit does not count (S-MODULE-09).
+pub const MODULE_CALL_TABLE_CEILING: Limit<Count> = Limit::new(
+    "table elements one module call holds",
+    Count(65_536),
+    Reason::Attack("a module that grows its tables around its memory limit, until the node runs out of memory"),
+);
+
+/// The most bytes one debug message may hold, checked before any byte is copied (S-MODULE-09).
+pub const MODULE_DEBUG_MESSAGE_BYTES: Limit<Bytes> = Limit::new(
+    "bytes of a single message to the debug function",
+    Bytes(4_096),
+    Reason::Spec("S-MODULE-09: a per-message byte cap checked before any byte is copied"),
+);
+
+/// The most bytes of debug messages one module call may leave (S-MODULE-09).
+pub const MODULE_DEBUG_BYTES_PER_CALL: Limit<Bytes> = Limit::new(
+    "bytes of debug messages from one call",
+    Bytes(65_536),
+    Reason::Spec("S-MODULE-09: per-call caps on a module's debug messages, its total bytes here"),
+);
+
+/// How many debug messages one module call may leave (S-MODULE-09).
+pub const MODULE_DEBUG_MESSAGES_PER_CALL: Limit<Count> = Limit::new(
+    "debug messages from one call",
+    Count(256),
+    Reason::Spec("S-MODULE-09: per-call caps on a module's debug messages, their count here"),
+);
+
+/// How long one module call may run on a node's clock, past which it ends failed (S-MODULE-09).
+pub const MODULE_CALL_DEADLINE: Limit<Milliseconds> = Limit::new(
+    "a module call's real-time deadline",
+    Milliseconds(5_000),
+    Reason::Attack("a loop of memory.fill, which the engine charges one instruction however many bytes it touches"),
+);
+
+/// How often a node tells its module calls that time has passed, which is as closely as a deadline is kept.
+pub const MODULE_DEADLINE_TICK: Limit<Milliseconds> = Limit::new(
+    "time between the ticks a module call's deadline counts",
+    Milliseconds(10),
+    Reason::Resource("a node's clock woken a hundred times a second, which costs nothing beside a module's own work"),
+);
+
 /*~ verus! { ~*/
 
 /// How many more levels a recursive function may go. Every recursive function in kernel code takes one
@@ -575,6 +617,22 @@ pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
     "resource units of a question that asks to run out",
     Count(5),
     Reason::Resource("less than any question costs a solver, so that its budget always runs out"),
+);
+
+/// How many attempts a move that needs claims gets as its position keeps moving, before it is refused with a typed
+/// retryable outcome. Each is authorized afresh and keeps the request's key and caller.
+pub const MOVE_ATTEMPTS: Limit<Count> = Limit::new(
+    "attempts of a move that needs claims",
+    Count(5),
+    Reason::Spec("S-COMMIT-04: a busy record's move ends in a 503 its caller retries, and no task runs for good"),
+);
+
+/// How long a claim waits before its holder actor asks its claiming actor whether it can still commit, and then how
+/// long between asks. A task has this long to finish, and one cut short only runs again.
+pub const CLAIM_CHECK_AFTER: Limit<Milliseconds> = Limit::new(
+    "time from a claim to its holder asking about it",
+    Milliseconds(60_000),
+    Reason::Spec("S-COMMIT-04: a move's task ends well before its claim is asked about, and one cut short runs again"),
 );
 
 /// How far apart two nodes' clocks may be, the one thing a message's at most once rests on.

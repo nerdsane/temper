@@ -14,6 +14,7 @@ extern crate alloc;
 
 pub mod admitted;
 pub mod caller;
+pub mod claims;
 pub mod commit;
 pub mod control;
 pub mod dedup;
@@ -31,6 +32,7 @@ pub mod policy;
 mod presentation;
 pub mod read;
 pub mod read_models;
+pub mod refusal;
 pub mod scope;
 pub mod seal;
 pub mod served;

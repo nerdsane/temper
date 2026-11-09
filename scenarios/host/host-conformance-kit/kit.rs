@@ -290,6 +290,7 @@ where
     let id = request_id(body);
     if let Some(id) = id {
         checks.ended.remove(&id);
+        checks.answered.remove(&id);
     }
     if send_from(sim, node, actor, body, checks)? {
         let up = up_nodes(&sim.world());
