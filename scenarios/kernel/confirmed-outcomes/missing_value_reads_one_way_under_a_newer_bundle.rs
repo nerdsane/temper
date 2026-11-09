@@ -6,7 +6,7 @@
 //! way was once read three ways (L2-089), and here it reads one: a read finds the declared value, a guard
 //! compares against it, an effect copies it, and an order made under the second bundle has the same. It reads so
 //! on each new holder the second bundle reaches, and the stored rows have not been rewritten to say it.
-use super::shipping::{PRIORITY, deploy_the_second_bundle, name_of};
+use super::shipping::{PRIORITY, both_bundles, name_of};
 use super::truth::{Caller, Run, number_of, read, scripted, write};
 use crate::Ending;
 use temper_sim::{Failure, Options, Step};
@@ -31,7 +31,7 @@ fn priority_reads(run: &mut Run<Caller>, node: u64, order: &str) -> Result<(), F
 fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
     let opened = run.committed(1, STORED, &write("Open", STORED, 1))?;
     let stored = run.log_on(1, STORED)?;
-    deploy_the_second_bundle();
+    run.deploys_the_second_bundle(1)?;
 
     run.sim.apply(Step::Crash(1), &mut run.checks)?;
     run.pass(LEASE_PASSED_MS, &[2, 3])?;
@@ -62,6 +62,7 @@ fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
 
 pub fn run(seed: u64) -> Ending {
     let options = Options {
+        bundle: Some(both_bundles()),
         faults: vec![],
         ..Options::default()
     };

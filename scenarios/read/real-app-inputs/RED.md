@@ -140,7 +140,17 @@ scenario=an_input_option_takes_what_it_holds seed=3 commit=7d92da68fd6a14caad157
 ## Not here
 
 - A key typed `User` given as a person's subject, for the door to turn into an id (S-AUTH-01's default). The route holds no types and the machine holds no identity key. It is in `docs/NOT-WIRED.md`.
-- A real bundle swap. `a_repeat_is_read_as_it_was_sent` has a host load another table at each actor's next start, through `MoveTable`, the seam a node's bundles come through, since no running node follows the pointer yet.
+- A deploy's answer across this world's nodes, which `cluster-and-barrier` brings. `a_repeat_is_read_as_it_was_sent` deploys through the app's control actor, goes on from that commit, and starts every node again, so each start reads the pointer.
+
+## A real deploy
+
+A process-wide flag stood in for a deploy in `a_repeat_is_read_as_it_was_sent` (R-2 of the DST review), so a commit made under the later table named the earlier bundle. Now a node finds both versions in a store, and the later is deployed through the app's control actor. It ran at the commit below, where no move follows its app's pointer, through `ws-run`.
+
+scenario=a_repeat_is_read_as_it_was_sent seed=1 commit=affc16779e790b9b09d2dfd776dd755dcd25e112 assertion=text where the later bundle says a number should have named says and WrongType, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"place\", reason: Missing }","refused_by":{"kind":"input","action":"write","key":"place","problem":"missing"},"would_pass":{"kind":"input_its_schema_takes"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the input of write at place: it was left out; input its schema takes would pass. No decision would change this."}
+
+The same with main merged in, at the commit below.
+
+scenario=a_repeat_is_read_as_it_was_sent seed=1 commit=d753e4da4f1ffd5ae935de4f3e5b1caf9787af19 assertion=text where the later bundle says a number should have named says and WrongType, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"place\", reason: Missing }","refused_by":{"kind":"input","action":"write","key":"place","problem":"missing"},"would_pass":{"kind":"input_its_schema_takes"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the input of write at place: it was left out; input its schema takes would pass. No decision would change this."}
 
 ## A child reached by its id
 

@@ -2,19 +2,19 @@ check: 44-admission-out-of-serve
 why: C-15: decision 99 let serve name the I/O crate's listen, and that is all it gained: the serving program writing its own store, which only admission may, must still fail. It can read the store and can't write it.
 
 diff --git a/crates/temper-serve/src/main.rs b/crates/temper-serve/src/main.rs
-index aba94d034..2b274c9ef 100644
+index 3b5f25442..2fc5f63df 100644
 --- a/crates/temper-serve/src/main.rs
 +++ b/crates/temper-serve/src/main.rs
-@@ -19,7 +19,7 @@ use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, Turn};
- use temper_host::Hosted;
- use temper_host::door::{AtTheDoor, at_the_door};
+@@ -23,7 +23,7 @@ use temper_host::door::{AtTheDoor, at_the_door};
+ use temper_host::pointers::{Asked as AskedOfActor, NodeFacts, NodeWork, OpenWork, Pointers, Standing};
+ use temper_host::{BundleStore, Given, Hosted};
  use temper_io::listen::{Reading, take_requests};
 -use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 +use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say, write_text};
  use temper_ir::built_from;
  use temper_ir::encoding::from_ir_bytes;
  use temper_ir::hash::{bundle_hash, sha256};
-@@ -468,6 +468,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
+@@ -603,6 +603,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
  }
  
  fn main() -> ExitCode {

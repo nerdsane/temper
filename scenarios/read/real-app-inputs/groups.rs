@@ -147,7 +147,7 @@ pub type GroupsWorld = World<GroupsNode>;
 
 /// A run of one script on this app, as an ending.
 pub fn ran(seed: u64, script: impl FnOnce(&mut GroupsWorld) -> Result<(), Stop>) -> Ending {
-    ran_on(seed, Some(groups_app()), script)
+    ran_on(seed, Some(groups_app()), None, script)
 }
 
 /// The caller the scenarios act as, with this app installed and served: its credential and the app's id.
