@@ -42,7 +42,7 @@ use temper_ir::limits::Milliseconds;
 use temper_ir::schema::InputSource;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::commit::{
-    CommitCause, CommitKey, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving, fire_key,
+    CommitCause, CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor, Serving, fire_key,
 };
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
