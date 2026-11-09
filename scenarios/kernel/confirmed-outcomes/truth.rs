@@ -5,13 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::values::{Name, OpaqueId, Value};
+use temper_ir::verdict_record::THIS_RELEASE;
 use temper_kernel::Row;
 use temper_kernel::commit::{CommitRecord, MoveRequest};
+use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{ReadOutcome, ReadRequest, Receipt, Reflects, WriteOutcome};
 use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 
-use super::shipping::{Shipping, name_of, start_on_the_first_bundle};
+use super::shipping::{FIRST_BUNDLE, SECOND_BUNDLE, Shipping, name_of};
 use crate::Ending;
 use crate::workload::folded;
 
@@ -23,6 +25,9 @@ pub const PAST_ANY_LEASE_MS: u64 = 25_000;
 const FIRST_DRAWN: i128 = 1_000_000;
 /// How many times a read goes around the nodes up once the faults have ended.
 const LOOK_AROUND_ASKS: usize = 4;
+/// How long a script waits for a deploy's answer, a little at a time.
+const DEPLOY_WAITS: usize = 240;
+const DEPLOY_WAIT_MS: u64 = 1_000;
 /// How long a timer due soon may take to fire, in waits of this length.
 const FIRE_WAITS: usize = 30;
 const FIRE_WAIT_MS: u64 = 5_000;
@@ -190,7 +195,6 @@ pub struct Run<S> {
 
 impl<S: Hears> Run<S> {
     pub fn start(seed: u64, options: Options, mut checks: S) -> Result<Self, Failure> {
-        start_on_the_first_bundle();
         let sim = Sim::<Shipping>::start(seed, options, &mut checks)?;
         Ok(Self { sim, checks, seed })
     }
@@ -203,6 +207,76 @@ impl<S: Hears> Run<S> {
             message: message.into(),
             trace: self.sim.trace_hash(),
         })
+    }
+
+    /// One request of the app's control actor, and what it answered.
+    fn of_control(&mut self, from: u64, request: &ControlRequest) -> Result<ControlReply, Failure> {
+        let Ok(body) = request.to_bytes() else {
+            return self.fail("a control request has no form");
+        };
+        match self.ask(from, CONTROL_ACTOR, &body)? {
+            Event::Answered { reply, .. } => match ControlReply::from_bytes(&reply) {
+                Ok(reply) => Ok(reply),
+                Err(why) => self.fail(format!("a control actor's reply does not read: {why:?}")),
+            },
+            other => self.fail(format!("{request:?} was asked and came to {other:?}")),
+        }
+    }
+
+    /// The deploy of the second bundle, through the app's control actor as far as its answer. The verdict is what admission's
+    /// tools wrote of it, made beforehand and read as a store holds it.
+    pub fn deploys_the_second_bundle(&mut self, from: u64) -> Result<(), Failure> {
+        let person = || {
+            Principal::verified(
+                CallerKind::Person,
+                OpaqueId::new("deployer".to_owned()),
+                Some(OpaqueId::new("deployer".to_owned())),
+            )
+        };
+        let versions = THIS_RELEASE;
+        let propose = ControlRequest::Propose {
+            bundle: SECOND_BUNDLE.to_owned(),
+            parent: FIRST_BUNDLE.to_owned(),
+            principal: person(),
+            key: "propose-the-second".to_owned(),
+        };
+        let ControlReply::Proposed { position: proposal } = self.of_control(from, &propose)? else {
+            return self.fail("a proposal of the second bundle was not journaled");
+        };
+        let bundle = SECOND_BUNDLE;
+        let verdict = format!(
+            "temper-verdict\nbundle {bundle}\nkernel {}\nverifier {}\nproof-checker {}\nreviewer {}\nbudget {}\n\
+         tool z3 4.13.0 0000000000000000000000000000000000000000000000000000000000000000\ntrusted-base rustc\nnot-yet-proven the-step\nend\n",
+            versions.kernel, versions.verifier, versions.proof_checker, versions.reviewer, versions.calibration
+        );
+        let end = ControlRequest::EndAdmission { proposal, verdict };
+        if !matches!(
+            self.of_control(from, &end)?,
+            ControlReply::Admission {
+                outcome: AdmissionOutcome::Admitted
+            }
+        ) {
+            return self.fail("a verdict that admits the second bundle did not end its admission Admitted");
+        }
+        let deploy = ControlRequest::Deploy {
+            proposal,
+            principal: person(),
+            key: "deploy-the-second".to_owned(),
+        };
+        let ControlReply::Committed { position } = self.of_control(from, &deploy)? else {
+            return self.fail("a deploy of an admitted bundle did not commit");
+        };
+        for _ in 0..DEPLOY_WAITS {
+            match self.of_control(from, &ControlRequest::AnswerOf { deploy: position })? {
+                ControlReply::Answered { .. } => return Ok(()),
+                ControlReply::Waiting { .. } => {
+                    let up = self.up();
+                    self.pass(DEPLOY_WAIT_MS, &up)?;
+                }
+                other => return self.fail(format!("a deploy's answer was asked for, and it answered {other:?}")),
+            }
+        }
+        self.fail("the deploy of the second bundle was never answered")
     }
 
     pub fn up(&self) -> Vec<u64> {

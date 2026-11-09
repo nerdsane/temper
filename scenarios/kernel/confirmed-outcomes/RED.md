@@ -67,6 +67,18 @@ scenario=a_copy_read_while_its_first_runs seed=1 commit=6065936adc02dd99868c0d55
 scenario=every_call_ends_once_the_faults_end seed=5 commit=6065936adc02dd99868c0d559a628bcbd7c10a8e assertion=seed 7: the faults have ended and 5 calls have heard nothing
 scenario=every_call_ends_once_the_faults_end seed=6 commit=6065936adc02dd99868c0d559a628bcbd7c10a8e assertion=seed 7: the faults have ended and 5 calls have heard nothing
 
+## A real deploy
+
+A process-wide flag stood in for a deploy here (R-2 of the DST review), so every node moved to a later table at once. Now a node holds both bundles, `Run::deploys_the_second_bundle` goes through the app's control actor as far as its answer, and a holder takes up the pointer. These ran at the commit below, where no move follows its app's pointer, through `ws-run`.
+
+scenario=replay_folds_what_was_stored_under_a_newer_bundle seed=1 commit=affc16779e790b9b09d2dfd776dd755dcd25e112 assertion=transition 691: a move on closed that commits was told Some(Refused { reason: UndeclaredAction, reflects: Reflects { actor: "closed", position: Some(3) } })
+scenario=missing_value_reads_one_way_under_a_newer_bundle seed=1 commit=affc16779e790b9b09d2dfd776dd755dcd25e112 assertion=transition 321: on node 2 the priority of stored reads as None, and its declared initial value is 7
+
+The same two with main merged in, at the commit below.
+
+scenario=replay_folds_what_was_stored_under_a_newer_bundle seed=1 commit=d753e4da4f1ffd5ae935de4f3e5b1caf9787af19 assertion=transition 713: a move on closed that commits was told Some(Refused { reason: UndeclaredAction, reflects: Reflects { actor: "closed", position: Some(3) } })
+scenario=missing_value_reads_one_way_under_a_newer_bundle seed=1 commit=d753e4da4f1ffd5ae935de4f3e5b1caf9787af19 assertion=transition 337: on node 2 the priority of stored reads as None, and its declared initial value is 7
+
 ## A frame arriving twice, back in the seed's faults
 
 `truth.rs` left `MessageDuplicated` out of the seed's faults for DST findings 19 and 20, and since d58fcf1e and 67924c51 a copy of a frame its node has read runs nothing, so the scenarios that run on its `under_faults` now take every fault `Options::default` draws. The commit below took the copy check out of `Messaging::arrived` on purpose, so a copy ran as a frame never read, and each line is a caller told refused or failed while a log holds its move. Over seeds 0 to 29 of the three, only `answers_name_their_actor_and_position` failed, on seed 18; over seeds 30 to 199, `outcomes_tell_the_truth_under_faults` failed on its runs of seeds 112, 174 and 189, and `effect_that_cannot_apply_is_refused_by_name` on seed 45. The next commit puts the code back exactly.
