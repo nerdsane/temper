@@ -88,7 +88,7 @@ pub const OPERATORS: [&str; 82] = [
 ];
 
 /// More of the library's: the causes left, and the forms of guards and rules.
-pub const FORMS: [&str; 8] = [
+pub const FORMS: [&str; 9] = [
     "by_module_answer",
     "by_effect_answer",
     "require",
@@ -97,6 +97,7 @@ pub const FORMS: [&str; 8] = [
     "step_rule",
     "leads_to",
     "leads_to_by",
+    "policy_rule",
 ];
 
 /// Library definitions only the generated part may call.

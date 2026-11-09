@@ -1462,4 +1462,32 @@ example : isQuestion signature facts = true := by decide +kernel
 
 end Line345
 
+-- line 349, refused by the reader here (Unsupported): (assert (and (forall ((x Int)) true) (= x 0)))
+
+-- line 350, refused by the reader here (Unsupported): (assert (and (exists ((x Int)) true) (= x 0)))
+
+-- line 351, refused by the reader here (Unsupported): (assert (and (forall ((x Int) (y Int)) true) (= x 0)))
+
+-- line 352, refused by the reader here (Unsupported): (assert (and (forall ((x Int)) (forall ((y Int)) true)) (= y 0)))
+
+namespace Line353
+
+def signature : Signature where
+  sorts := []
+  symbols := []
+  datatypes := []
+
+def t0 : Term := (.var ⟨"x", .int⟩)
+def t1 : Term := (.var ⟨"x", .bool⟩)
+def t2 : Term := (.quant .forall_ [⟨"x", .bool⟩] t1)
+def t3 : Term := (.app .eq [t0, (.int (0))])
+def t4 : Term := (.app .and [t2, t3])
+def t5 : Term := (.quant .forall_ [⟨"x", .int⟩] t4)
+def facts : List Term := [t5]
+
+/-- reads: (assert (forall ((x Int)) (and (forall ((x Bool)) x) (= x 0)))) -/
+example : isQuestion signature facts = true := by decide +kernel
+
+end Line353
+
 end Checker.Replay.Signatures

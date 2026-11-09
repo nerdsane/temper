@@ -9,7 +9,8 @@ use core::fmt::Write;
 use temper_ir::limits::{Bytes, Count, Levels};
 use temper_ir::values::Name;
 use temper_step::explore::{AppFacts, ExploreStep, Instance, Renaming, RuleAt, Taken, offered_moves};
-/*@ use temper_step::explore::{PendingRow, may_go, offers, offers_all}; @*/
+/*@ use temper_step::explore::{offers, offers_all}; @*/
+/*@ use super::coverage::*; @*/
 
 use super::bounds::{Renamings, renamings};
 use super::replay::{replay, run_that_breaks_the_rule};
@@ -458,406 +459,6 @@ pub fn search_sends<S: ExploreStep>(
 
 /*@ verus! { @*/
 
-/*@
-/// One list of bytes comes before another: at the first byte they differ, or by ending first. This is the order of
-/// slices of bytes.
-pub open spec fn comes_before(one: Seq<u8>, other: Seq<u8>) -> bool
-    decreases one.len(),
-{
-    if other.len() == 0 {
-        false
-    } else if one.len() == 0 {
-        true
-    } else if one[0] != other[0] {
-        one[0] < other[0]
-    } else {
-        comes_before(one.drop_first(), other.drop_first())
-    }
-}
-
-/// The smallest bytes a state has under the first `count` of these renamings, the earliest of them on a tie.
-pub open spec fn smallest_of<S: ExploreStep>(step: S, renamings: Seq<Renaming>, state: S::State, count: nat) -> Seq<u8>
-    decreases count,
-{
-    if count == 0 {
-        Seq::empty()
-    } else if count == 1 {
-        step.encoded(state, renamings[0])
-    } else if comes_before(
-        step.encoded(state, renamings[count - 1]),
-        smallest_of(step, renamings, state, (count - 1) as nat),
-    ) {
-        step.encoded(state, renamings[count - 1])
-    } else {
-        smallest_of(step, renamings, state, (count - 1) as nat)
-    }
-}
-
-/// A state's canonical bytes: all the search keeps of it.
-pub open spec fn canonical<S: ExploreStep>(step: S, renamings: Seq<Renaming>, state: S::State) -> Seq<u8> {
-    smallest_of(step, renamings, state, renamings.len())
-}
-
-/// A state with these exact bytes is here.
-pub open spec fn is_stored(store: StateStore, bytes: Seq<u8>) -> bool {
-    exists|at: int| 0 <= at < store.held() && #[trigger] store.state_at(at) == bytes
-}
-
-/// All that this move can give from this state is here.
-pub open spec fn gives_only_stored<S: ExploreStep>(
-    step: S,
-    renamings: Seq<Renaming>,
-    store: StateStore,
-    state: S::State,
-    one_move: S::Move,
-) -> bool {
-    forall|next: S::State| #[trigger] step.gives(state, one_move, next)
-        ==> is_stored(store, canonical(step, renamings, next))
-}
-
-/// Every way on from this state ends in a state that is here: every move of the app's, and a copy of what every
-/// row S-WORK-12 lets go delivers. This is what it means to have gone on from a state.
-pub open spec fn gone_on_from<S: ExploreStep>(
-    step: S,
-    instance: Instance<S::Value>,
-    renamings: Seq<Renaming>,
-    store: StateStore,
-    state: S::State,
-) -> bool {
-    &&& forall|one_move: S::Move| #[trigger] step.app_moves_at(instance, state).contains(one_move)
-        ==> gives_only_stored(step, renamings, store, state, one_move)
-    &&& forall|row: PendingRow<S::Move>|
-        #[trigger] step.pending_at(state).contains(row) && may_go(step.pending_at(state), row)
-        ==> exists|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
-            && gives_only_stored(step, renamings, store, state, one_move)
-}
-
-/// The search has gone on from the state stored at this index.
-pub open spec fn gone_on_from_index<S: ExploreStep>(
-    step: S,
-    instance: Instance<S::Value>,
-    renamings: Seq<Renaming>,
-    store: StateStore,
-    at: int,
-) -> bool {
-    match step.decoded(store.state_at(at)) {
-        Some(state) => gone_on_from(step, instance, renamings, store, state),
-        None => false,
-    }
-}
-
-/// What holds of a search between its levels (S-VERIFY-04, C-12's "coverage claim is exactly true"): every state a
-/// run may start in is here, the levels it has checked are the first of what is here, and it has gone on from every
-/// state before the last one.
-pub open spec fn levels_hold<S: ExploreStep>(
-    step: S,
-    instance: Instance<S::Value>,
-    renamings: Seq<Renaming>,
-    store: StateStore,
-    level_start: u32,
-    level_end: u32,
-) -> bool {
-    &&& level_start <= level_end <= store.held()
-    &&& forall|at: int| 0 <= at < step.starts_at(instance).len()
-        ==> is_stored(store, canonical(step, renamings, #[trigger] step.starts_at(instance)[at]))
-    &&& forall|at: int| 0 <= at < level_start
-        ==> #[trigger] gone_on_from_index(step, instance, renamings, store, at)
-}
-
-/// A real run reaches this state in this many moves: from a state a run may start in, each move one its state
-/// offers and the step takes.
-pub open spec fn reached_in<S: ExploreStep>(step: S, instance: Instance<S::Value>, state: S::State, moves: nat) -> bool
-    decreases moves,
-{
-    if moves == 0 {
-        step.starts_at(instance).contains(state)
-    } else {
-        exists|before: S::State, one_move: S::Move| {
-            &&& reached_in(step, instance, before, (moves - 1) as nat)
-            &&& offers(step, instance, before, one_move)
-            &&& #[trigger] step.gives(before, one_move, state)
-        }
-    }
-}
-
-/// Renaming records changes nothing the search can miss: a move's copy is that move, and whatever a state can do,
-/// the state its canonical bytes decode to can do too, with the same canonical result. S-VERIFY-04's step promises
-/// this of its renamings, Lean's proof of the search assumes it, and `checks/48-explorer-search` holds the step to it.
-pub open spec fn renamings_are_lawful<S: ExploreStep>(
-    step: S,
-    instance: Instance<S::Value>,
-    renamings: Seq<Renaming>,
-) -> bool {
-    &&& forall|delivers: S::Move, copy: S::Move| #[trigger] call_ensures(S::Move::clone, (&delivers,), copy) ==> copy == delivers
-    &&& forall|state: S::State, one_move: S::Move, next: S::State|
-        offers(step, instance, state, one_move) && #[trigger] step.gives(state, one_move, next)
-        ==> match step.decoded(canonical(step, renamings, state)) {
-            Some(read) => exists|other_move: S::Move, other_next: S::State| {
-                &&& offers(step, instance, read, other_move)
-                &&& #[trigger] step.gives(read, other_move, other_next)
-                &&& canonical(step, renamings, other_next) == canonical(step, renamings, next)
-            },
-            None => true,
-        }
-}
-
-/// The coverage a search claims: every state a real run reaches in at most `depth` moves is in its first
-/// `level_end` states, as canonical bytes. Search reports this as "explored to depth N".
-pub open spec fn covers_to_depth<S: ExploreStep>(
-    step: S,
-    instance: Instance<S::Value>,
-    renamings: Seq<Renaming>,
-    store: StateStore,
-    depth: u64,
-    level_end: u32,
-) -> bool {
-    forall|state: S::State, moves: nat| moves <= depth && #[trigger] reached_in(step, instance, state, moves)
-        ==> exists|at: int| 0 <= at < level_end && #[trigger] store.state_at(at) == canonical(step, renamings, state)
-}
-
-/// The coverage of a search with nothing new left: every state any real run reaches.
-pub open spec fn covers_all<S: ExploreStep>(
-    step: S,
-    instance: Instance<S::Value>,
-    renamings: Seq<Renaming>,
-    store: StateStore,
-) -> bool {
-    forall|state: S::State, moves: nat| #[trigger] reached_in(step, instance, state, moves)
-        ==> is_stored(store, canonical(step, renamings, state))
-}
-
-/// With lawful renamings, going on from what a state's canonical bytes read as stores what it can do.
-proof fn one_more_move_is_stored<S: ExploreStep>(
-    step: S,
-    instance: Instance<S::Value>,
-    renamings: Seq<Renaming>,
-    store: StateStore,
-    before: S::State,
-    one_move: S::Move,
-    next: S::State,
-    at: int,
-)
-    requires
-        renamings_are_lawful(step, instance, renamings),
-        offers(step, instance, before, one_move),
-        step.gives(before, one_move, next),
-        store.state_at(at) == canonical(step, renamings, before),
-        gone_on_from_index(step, instance, renamings, store, at),
-    ensures
-        is_stored(store, canonical(step, renamings, next)),
-{
-    let read = step.decoded(canonical(step, renamings, before)).unwrap();
-    assert(step.gives(before, one_move, next));
-    let (other_move, other_next) = choose|other_move: S::Move, other_next: S::State| {
-        &&& offers(step, instance, read, other_move)
-        &&& #[trigger] step.gives(read, other_move, other_next)
-        &&& canonical(step, renamings, other_next) == canonical(step, renamings, next)
-    };
-    assert(gone_on_from(step, instance, renamings, store, read));
-    if step.app_moves_at(instance, read).contains(other_move) {
-        assert(gives_only_stored(step, renamings, store, read, other_move));
-    } else {
-        let row = choose|row: PendingRow<S::Move>| {
-            &&& step.pending_at(read).contains(row)
-            &&& may_go(step.pending_at(read), row)
-            &&& #[trigger] call_ensures(S::Move::clone, (&row.delivers,), other_move)
-        };
-        let copy = choose|copy: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), copy)
-            && gives_only_stored(step, renamings, store, read, copy);
-        assert(copy == row.delivers);
-        assert(other_move == row.delivers);
-        assert(gives_only_stored(step, renamings, store, read, other_move));
-    }
-    assert(is_stored(store, canonical(step, renamings, other_next)));
-}
-
-/// So when a search has gone on from every state it stored, it holds every state any real run reaches.
-proof fn going_on_from_all_covers_all<S: ExploreStep>(
-    step: S,
-    instance: Instance<S::Value>,
-    renamings: Seq<Renaming>,
-    store: StateStore,
-    level_start: u32,
-    level_end: u32,
-)
-    requires
-        renamings_are_lawful(step, instance, renamings),
-        levels_hold(step, instance, renamings, store, level_start, level_end),
-        level_start == level_end,
-        level_end == store.held(),
-    ensures
-        covers_all(step, instance, renamings, store),
-{
-    assert forall|state: S::State, moves: nat| #[trigger] reached_in(step, instance, state, moves)
-        implies is_stored(store, canonical(step, renamings, state)) by {
-        reached_is_stored(step, instance, renamings, store, level_start, level_end, state, moves);
-    }
-}
-
-proof fn reached_is_stored<S: ExploreStep>(
-    step: S,
-    instance: Instance<S::Value>,
-    renamings: Seq<Renaming>,
-    store: StateStore,
-    level_start: u32,
-    level_end: u32,
-    state: S::State,
-    moves: nat,
-)
-    requires
-        renamings_are_lawful(step, instance, renamings),
-        levels_hold(step, instance, renamings, store, level_start, level_end),
-        level_start == level_end,
-        level_end == store.held(),
-        reached_in(step, instance, state, moves),
-    ensures
-        is_stored(store, canonical(step, renamings, state)),
-    decreases moves,
-{
-    if moves == 0 {
-        let place = choose|place: int| 0 <= place < step.starts_at(instance).len() && step.starts_at(instance)[place] == state;
-        assert(is_stored(store, canonical(step, renamings, step.starts_at(instance)[place])));
-    } else {
-        let (before, one_move) = choose|before: S::State, one_move: S::Move| {
-            &&& reached_in(step, instance, before, (moves - 1) as nat)
-            &&& offers(step, instance, before, one_move)
-            &&& #[trigger] step.gives(before, one_move, state)
-        };
-        reached_is_stored(step, instance, renamings, store, level_start, level_end, before, (moves - 1) as nat);
-        let at = choose|at: int| 0 <= at < store.held() && #[trigger] store.state_at(at) == canonical(step, renamings, before);
-        assert(gone_on_from_index(step, instance, renamings, store, at));
-        one_more_move_is_stored(step, instance, renamings, store, before, one_move, state, at);
-    }
-}
-
-/// Coverage stays as more is stored.
-proof fn coverage_stays<S: ExploreStep>(
-    step: S,
-    instance: Instance<S::Value>,
-    renamings: Seq<Renaming>,
-    before: StateStore,
-    after: StateStore,
-    depth: u64,
-    level_end: u32,
-)
-    requires
-        after.keeps(before),
-        level_end <= before.held(),
-        covers_to_depth(step, instance, renamings, before, depth, level_end),
-    ensures
-        covers_to_depth(step, instance, renamings, after, depth, level_end),
-{
-    assert forall|state: S::State, moves: nat| moves <= depth && #[trigger] reached_in(step, instance, state, moves)
-        implies exists|at: int| 0 <= at < level_end && #[trigger] after.state_at(at) == canonical(step, renamings, state) by {
-        let at = choose|at: int| 0 <= at < level_end && #[trigger] before.state_at(at) == canonical(step, renamings, state);
-        assert(after.state_at(at) == before.state_at(at));
-    }
-}
-
-/// Keeping what is stored keeps it stored.
-proof fn stored_stays(before: StateStore, after: StateStore, bytes: Seq<u8>)
-    requires
-        after.keeps(before),
-        is_stored(before, bytes),
-    ensures
-        is_stored(after, bytes),
-{
-    let at = choose|at: int| 0 <= at < before.held() && #[trigger] before.state_at(at) == bytes;
-    assert(after.state_at(at) == before.state_at(at));
-}
-
-/// So having gone on from a state stays so, however much more is stored.
-proof fn gone_on_stays<S: ExploreStep>(
-    step: S,
-    instance: Instance<S::Value>,
-    renamings: Seq<Renaming>,
-    before: StateStore,
-    after: StateStore,
-    state: S::State,
-)
-    requires
-        after.keeps(before),
-        gone_on_from(step, instance, renamings, before, state),
-    ensures
-        gone_on_from(step, instance, renamings, after, state),
-{
-    assert forall|one_move: S::Move| gives_only_stored(step, renamings, before, state, one_move)
-        implies gives_only_stored(step, renamings, after, state, one_move) by {
-        assert forall|next: S::State| #[trigger] step.gives(state, one_move, next)
-            implies is_stored(after, canonical(step, renamings, next)) by {
-            stored_stays(before, after, canonical(step, renamings, next));
-        }
-    }
-    assert forall|row: PendingRow<S::Move>|
-        #[trigger] step.pending_at(state).contains(row) && may_go(step.pending_at(state), row)
-        implies exists|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
-            && gives_only_stored(step, renamings, after, state, one_move) by {
-        let one_move = choose|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
-            && gives_only_stored(step, renamings, before, state, one_move);
-        assert(gives_only_stored(step, renamings, after, state, one_move));
-    }
-}
-
-/// What keeps what keeps it, keeps it.
-proof fn keeps_on(first: StateStore, second: StateStore, third: StateStore)
-    requires
-        second.keeps(first),
-        third.keeps(second),
-    ensures
-        third.keeps(first),
-{
-    assert forall|at: int| 0 <= at < first.held() implies #[trigger] third.state_at(at) == first.state_at(at) by {
-        assert(second.state_at(at) == first.state_at(at));
-        assert(third.state_at(at) == second.state_at(at));
-    }
-}
-
-/// All that holds between levels goes on holding as more is stored.
-proof fn levels_stay<S: ExploreStep>(
-    step: S,
-    instance: Instance<S::Value>,
-    renamings: Seq<Renaming>,
-    before: StateStore,
-    after: StateStore,
-    level_start: u32,
-    level_end: u32,
-)
-    requires
-        after.keeps(before),
-        levels_hold(step, instance, renamings, before, level_start, level_end),
-    ensures
-        levels_hold(step, instance, renamings, after, level_start, level_end),
-{
-    assert forall|at: int| 0 <= at < step.starts_at(instance).len()
-        implies is_stored(after, canonical(step, renamings, #[trigger] step.starts_at(instance)[at])) by {
-        stored_stays(before, after, canonical(step, renamings, step.starts_at(instance)[at]));
-    }
-    assert forall|at: int| 0 <= at < level_start
-        implies #[trigger] gone_on_from_index(step, instance, renamings, after, at) by {
-        gone_on_from_index_stays(step, instance, renamings, before, after, at);
-    }
-}
-
-proof fn gone_on_from_index_stays<S: ExploreStep>(
-    step: S,
-    instance: Instance<S::Value>,
-    renamings: Seq<Renaming>,
-    before: StateStore,
-    after: StateStore,
-    at: int,
-)
-    requires
-        after.keeps(before),
-        0 <= at < before.held(),
-        gone_on_from_index(step, instance, renamings, before, at),
-    ensures
-        gone_on_from_index(step, instance, renamings, after, at),
-{
-    assert(after.state_at(at) == before.state_at(at));
-    gone_on_stays(step, instance, renamings, before, after, step.decoded(before.state_at(at)).unwrap());
-}
-@*/
-
 /// Does this come before that, as a slice of bytes orders them?
 fn bytes_come_before(one: &[u8], other: &[u8]) -> bool /*@ named before @*/
 /*@ ensures before == comes_before(one@, other@), @*/
@@ -1015,11 +616,15 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                     &&& final(self).level_end == final(self).store.held()
                     &&& renamings_are_lawful(*final(self).step, *final(self).instance, final(self).renamings.all@)
                         ==> covers_all(*final(self).step, *final(self).instance, final(self).renamings.all@, final(self).store)
+                    &&& renamings_are_lawful(*final(self).step, *final(self).instance, final(self).renamings.all@)
+                        ==> claims_only_runs(*final(self).step, *final(self).instance, final(self).renamings.all@, final(self).store, final(self).depth as int, final(self).level_end as int)
                 },
                 LevelsEnd::Broken(_) | LevelsEnd::HitDepthBound | LevelsEnd::RanOutOfBudget(_) => {
                     &&& levels_hold(*final(self).step, *final(self).instance, final(self).renamings.all@, final(self).store, final(self).level_start, final(self).level_end)
                     &&& renamings_are_lawful(*final(self).step, *final(self).instance, final(self).renamings.all@)
                         ==> covers_to_depth(*final(self).step, *final(self).instance, final(self).renamings.all@, final(self).store, final(self).depth, final(self).level_end)
+                    &&& renamings_are_lawful(*final(self).step, *final(self).instance, final(self).renamings.all@)
+                        ==> claims_only_runs(*final(self).step, *final(self).instance, final(self).renamings.all@, final(self).store, final(self).depth as int, final(self).level_end as int)
                 },
                 _ => true,
             },
@@ -1039,6 +644,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         }
         let starts = self.step.start(self.instance);
         let mut ordinal = 0_usize;
+        /*@ proof { nothing_yet(*self.step, *self.instance, self.renamings.all@, self.store, starts@); } @*/
         for state in /*@ it: @*/ starts.iter()
         /*@
             invariant
@@ -1051,8 +657,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 self.instance == old(self).instance,
                 self.renamings == old(self).renamings,
                 starts@ == self.step.starts_at(*self.instance),
-                forall|at: int| 0 <= at < it.index@
-                    ==> is_stored(self.store, canonical(*self.step, self.renamings.all@, #[trigger] starts@[at])),
+                starts_stored(*self.step, self.renamings.all@, self.store, starts@, it.index@ as int),
+                claims_only_runs(*self.step, *self.instance, self.renamings.all@, self.store, 0, self.store.held() as int),
         @*/
         {
             /*@ let ghost before = self.store; @*/
@@ -1076,14 +682,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                     Inserted::Seen(index) => index as int,
                     Inserted::Full => 0,
                 };
-                assert(self.store.state_at(filled_at) == held);
-                assert(is_stored(self.store, canonical(*self.step, self.renamings.all@, *state)));
-                assert forall|at: int| 0 <= at < it.index@ + 1
-                    implies is_stored(self.store, canonical(*self.step, self.renamings.all@, #[trigger] starts@[at])) by {
-                    if at < it.index@ {
-                        stored_stays(before, self.store, canonical(*self.step, self.renamings.all@, starts@[at]));
-                    }
-                }
+                one_more_start(*self.step, *self.instance, self.renamings.all@, before, self.store, it.index@ as int, filled_at);
             }
             @*/
             ordinal = ordinal.saturating_add(1);
@@ -1092,14 +691,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         /*@
         proof {
             self.store.index_names_each();
-            assert forall|state: S::State, moves: nat|
-                moves <= self.depth && #[trigger] reached_in(*self.step, *self.instance, state, moves)
-                implies exists|at: int| 0 <= at < self.level_end
-                    && #[trigger] self.store.state_at(at) == canonical(*self.step, self.renamings.all@, state) by {
-                assert(moves == 0);
-                let place = choose|place: int| 0 <= place < starts@.len() && starts@[place] == state;
-                assert(is_stored(self.store, canonical(*self.step, self.renamings.all@, starts@[place])));
-            }
+            assert(starts@.len() == self.step.starts_at(*self.instance).len());
+            the_first_level(*self.step, *self.instance, self.renamings.all@, self.store, self.level_end, self.depth);
         }
         @*/
         loop
@@ -1115,6 +708,9 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 levels_hold(*self.step, *self.instance, self.renamings.all@, self.store, self.level_start, self.level_end),
                 renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
                     ==> covers_to_depth(*self.step, *self.instance, self.renamings.all@, self.store, self.depth, self.level_end),
+                renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
+                    ==> claims_only_runs(*self.step, *self.instance, self.renamings.all@, self.store, self.depth as int, self.level_end as int),
+                self.depth <= self.level_start,
             decreases
                 u32::MAX - self.level_start,
         @*/
@@ -1127,6 +723,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                         levels_hold(*self.step, *self.instance, self.renamings.all@, self.store, self.level_start, self.level_end),
                         renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
                             ==> covers_to_depth(*self.step, *self.instance, self.renamings.all@, self.store, self.depth, self.level_end),
+                        renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
+                            ==> claims_only_runs(*self.step, *self.instance, self.renamings.all@, self.store, self.depth as int, self.level_end as int),
                 @*/
                 {
                     let state = match self.decode(index) {
@@ -1159,6 +757,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 self.store.index_names_each();
                 if renamings_are_lawful(*self.step, *self.instance, self.renamings.all@) {
                     coverage_stays(*self.step, *self.instance, self.renamings.all@, before, self.store, self.depth, self.level_end);
+                    claims_stay(*self.step, *self.instance, self.renamings.all@, before, self.store, self.depth as int, self.level_end as int);
                 }
             }
             @*/
@@ -1169,48 +768,21 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             if self.past_bytes_budget() {
                 return LevelsEnd::RanOutOfBudget(BudgetKind::BytesPerState);
             }
+            /*@ let ghost was_depth = self.depth; let ghost was_start = self.level_start; let ghost was_end = self.level_end; @*/
+            let next_end = self.store.len();
             /*@
             proof {
-                assert forall|at: int| 0 <= at < self.level_end
-                    implies #[trigger] gone_on_from_index(*self.step, *self.instance, self.renamings.all@, self.store, at) by {
-                    if at >= self.level_start {
-                        assert(gone_on_from_index(*self.step, *self.instance, self.renamings.all@, self.store, at));
-                    }
-                }
+                let renamings = self.renamings.all@;
+                the_next_level(*self.step, *self.instance, renamings, self.store, was_start, was_end, next_end);
             }
             @*/
-            /*@ let ghost was_depth = self.depth; let ghost was_end = self.level_end; @*/
             self.level_start = self.level_end;
-            self.level_end = self.store.len();
+            self.level_end = next_end;
             self.depth = self.depth.saturating_add(1);
             /*@
             proof {
                 if renamings_are_lawful(*self.step, *self.instance, self.renamings.all@) {
-                    let renamings = self.renamings.all@;
-                    assert forall|state: S::State, moves: nat|
-                        moves <= self.depth && #[trigger] reached_in(*self.step, *self.instance, state, moves)
-                        implies exists|at: int| 0 <= at < self.level_end
-                            && #[trigger] self.store.state_at(at) == canonical(*self.step, renamings, state) by {
-                        if moves <= was_depth {
-                            let at = choose|at: int| 0 <= at < was_end
-                                && #[trigger] self.store.state_at(at) == canonical(*self.step, renamings, state);
-                            assert(self.store.state_at(at) == canonical(*self.step, renamings, state));
-                        } else {
-                            let (earlier, one_move) = choose|earlier: S::State, one_move: S::Move| {
-                                &&& reached_in(*self.step, *self.instance, earlier, (moves - 1) as nat)
-                                &&& offers(*self.step, *self.instance, earlier, one_move)
-                                &&& #[trigger] self.step.gives(earlier, one_move, state)
-                            };
-                            assert((moves - 1) as nat <= was_depth);
-                            let at = choose|at: int| 0 <= at < was_end
-                                && #[trigger] self.store.state_at(at) == canonical(*self.step, renamings, earlier);
-                            assert(gone_on_from_index(*self.step, *self.instance, renamings, self.store, at));
-                            one_more_move_is_stored(*self.step, *self.instance, renamings, self.store, earlier, one_move, state, at);
-                            let found = choose|found: int| 0 <= found < self.store.held()
-                                && #[trigger] self.store.state_at(found) == canonical(*self.step, renamings, state);
-                            assert(self.store.state_at(found) == canonical(*self.step, renamings, state));
-                        }
-                    }
+                    coverage_goes_on(*self.step, *self.instance, self.renamings.all@, self.store, was_depth, was_end, self.depth, next_end);
                 }
             }
             @*/
@@ -1302,15 +874,27 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     /*@
         requires
             old(self).store.well(),
-            old(self).level_start <= old(self).level_end <= old(self).store.held(),
+            old(self).level_start <= old(self).level_end,
+            old(self).level_end == old(self).store.held(),
+            renamings_are_lawful(*old(self).step, *old(self).instance, old(self).renamings.all@)
+                ==> claims_only_runs(*old(self).step, *old(self).instance, old(self).renamings.all@, old(self).store, old(self).depth as int, old(self).level_end as int),
         ensures
             Self::walks_the_same(*old(self), *final(self)),
+            renamings_are_lawful(*final(self).step, *final(self).instance, final(self).renamings.all@)
+                ==> claims_only_runs(*final(self).step, *final(self).instance, final(self).renamings.all@, final(self).store, final(self).depth + 1, final(self).store.held() as int),
             final(self).store.well(),
             final(self).store.keeps(old(self).store),
             stopped matches Some(end) ==> end is RanOutOfBudget || end is Defect,
             stopped is None ==> forall|at: int| old(self).level_start <= at < old(self).level_end
                 ==> #[trigger] gone_on_from_index(*final(self).step, *final(self).instance, final(self).renamings.all@, final(self).store, at),
     @*/ {
+        /*@
+        proof {
+            if renamings_are_lawful(*self.step, *self.instance, self.renamings.all@) {
+                claims_widen_to_all(*self.step, *self.instance, self.renamings.all@, self.store, self.depth as int, self.level_end as int);
+            }
+        }
+        @*/
         for index in self.level_start..self.level_end
         /*@
             invariant
@@ -1320,9 +904,13 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 self.level_start <= self.level_end <= old(self).store.held(),
                 forall|at: int| self.level_start <= at < index
                     ==> #[trigger] gone_on_from_index(*self.step, *self.instance, self.renamings.all@, self.store, at),
+                renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
+                    ==> claims_only_runs(*self.step, *self.instance, self.renamings.all@, self.store, self.depth + 1, self.store.held() as int),
+                renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
+                    ==> claims_only_runs(*self.step, *self.instance, self.renamings.all@, self.store, self.depth as int, self.level_end as int),
+                self.level_end == old(self).store.held(),
         @*/
         {
-            /*@ proof { keeps_on(old(self).store, self.store, self.store); } @*/
             let state = match self.decode(index) {
                 Ok(state) => state,
                 Err(defect) => return Some(LevelsEnd::Defect(defect)),
@@ -1340,6 +928,15 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                     before_this_state.keeps(old(self).store),
                     self.store.keeps(before_this_state),
                     self.store.keeps(old(self).store),
+                    index < self.level_end,
+                    self.level_end == old(self).store.held(),
+                    self.step.decoded(self.store.state_at(index as int)) == Some(state),
+                    forall|at: int| 0 <= at < offered@.len()
+                        ==> offers(*self.step, *self.instance, state, #[trigger] offered@[at]),
+                    renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
+                        ==> claims_only_runs(*self.step, *self.instance, self.renamings.all@, self.store, self.depth + 1, self.store.held() as int),
+                    renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
+                        ==> claims_only_runs(*self.step, *self.instance, self.renamings.all@, self.store, self.depth as int, self.level_end as int),
                     forall|at: int| 0 <= at < it.index@ ==> gives_only_stored(
                         *self.step, self.renamings.all@, self.store, state, #[trigger] offered@[at],
                     ),
@@ -1376,6 +973,24 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                     let inserted = self.store.insert(best.as_slice(), Some(index), ordinal_of(ordinal));
                     /*@ let ghost held = best@; @*/
                     self.best = best;
+                    /*@
+                    proof {
+                        if renamings_are_lawful(*self.step, *self.instance, self.renamings.all@) {
+                            let renamings = self.renamings.all@;
+                            assert(offered@[it.index@ as int] == *one_move);
+                            assert(before_this_move.state_at(index as int) == before_this_state.state_at(index as int));
+                            match inserted {
+                                Inserted::New(at) | Inserted::Seen(at) => {
+                                    one_more_state(*self.step, *self.instance, renamings, before_this_move, self.store, self.depth as int, self.level_end as int, index as int, state, *one_move, next, at as int);
+                                }
+                                Inserted::Full => {
+                                    claims_stay(*self.step, *self.instance, renamings, before_this_move, self.store, self.depth as int, self.level_end as int);
+                                    claims_stay(*self.step, *self.instance, renamings, before_this_move, self.store, self.depth + 1, before_this_move.held() as int);
+                                }
+                            }
+                        }
+                    }
+                    @*/
                     let target = match inserted {
                         Inserted::New(target) => {
                             if u64::from(self.store.len()) > self.limits.max_states.0 {
@@ -1420,25 +1035,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             }
             /*@
             proof {
-                let at_index = index as int;
-                assert(self.store.state_at(at_index) == before_this_state.state_at(at_index));
                 let renamings = self.renamings.all@;
-                assert forall|one_move: S::Move| #[trigger] self.step.app_moves_at(*self.instance, state).contains(one_move)
-                    implies gives_only_stored(*self.step, renamings, self.store, state, one_move) by {
-                    assert(offered@.contains(one_move));
-                    let place = choose|place: int| 0 <= place < offered@.len() && offered@[place] == one_move;
-                    assert(gives_only_stored(*self.step, renamings, self.store, state, offered@[place]));
-                }
-                assert forall|row: PendingRow<S::Move>|
-                    #[trigger] self.step.pending_at(state).contains(row) && may_go(self.step.pending_at(state), row)
-                    implies exists|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
-                        && gives_only_stored(*self.step, renamings, self.store, state, one_move) by {
-                    let place = choose|place: int| 0 <= place < offered@.len()
-                        && #[trigger] call_ensures(S::Move::clone, (&row.delivers,), offered@[place]);
-                    assert(gives_only_stored(*self.step, renamings, self.store, state, offered@[place]));
-                }
-                assert(gone_on_from(*self.step, *self.instance, renamings, self.store, state));
-                assert(gone_on_from_index(*self.step, *self.instance, renamings, self.store, at_index));
+                gone_on_by_these_moves(*self.step, *self.instance, renamings, self.store, index as int, state, offered@);
                 assert forall|at: int| self.level_start <= at < index + 1
                     implies #[trigger] gone_on_from_index(*self.step, *self.instance, renamings, self.store, at) by {
                     if at < index {
