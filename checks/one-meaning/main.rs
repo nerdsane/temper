@@ -17,7 +17,7 @@ mod solver;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 use temper_admission::explore_app::{AppMove, AppOnTheStep, Pick, slot_id};
 use temper_check::evaluator::Evaluator;
@@ -345,23 +345,68 @@ fn quint_against_the_fixture(fixtures: &Path, scratch: &Path, broken: &mut Vec<S
     );
     broken.extend(against);
 
-    fs::write(dir.join("fixture.qnt"), &spec).map_err(|e| e.to_string())?;
+    traces_against_the_step(&dir, "fixture.qnt", "fixture", &spec, &table, broken)
+}
+
+/// Random traces of one file through the step.
+fn traces_against_the_step(
+    dir: &Path,
+    file: &str,
+    main: &str,
+    spec: &str,
+    table: &TransitionTable,
+    broken: &mut Vec<String>,
+) -> Result<(), String> {
+    fs::write(dir.join(file), spec).map_err(|e| e.to_string())?;
+    let tables = quint::tables_of(spec);
     let mut tally = quint::TraceTally::default();
-    let traces = quint::traces(&dir, "fixture.qnt", "fixture", 300, 1)?;
+    let traces = quint::traces(dir, file, main, 300, 1)?;
     let count = traces.len();
     for trace in &traces {
-        if quint::replay_trace(&table, "counter_record_rows", &name("Counter"), trace, &mut tally).is_none() {
-            return Err("a trace of the fixture does not read as the app's types say".to_owned());
+        if quint::replay_trace(table, &tables, trace, &mut tally).is_none() {
+            return Err(format!("a trace of {file} does not read as the app's types say"));
         }
     }
     if tally.moves == 0 {
-        return Err("the traces of the fixture hold no move".to_owned());
+        return Err(format!("the traces of {file} hold no move"));
     }
     println!(
-        "one-meaning: {count} traces of the fixture on Quint's TypeScript backend, {} moves through the step, {} stopping at a rule's check",
-        tally.moves, tally.stopped_at_a_rule
+        "one-meaning: {count} traces of {file} on Quint's TypeScript backend, {} moves through the step, {} stopping at a rule's check and {} at what only the kernel gives",
+        tally.moves, tally.stopped_at_a_rule, tally.stopped_at_what_cant_be_asked
     );
     broken.extend(tally.broken);
+    Ok(())
+}
+
+/// Every Quint file in the tree an app loads from, beside the fixture: the module last in it is what its wrapper steps.
+fn every_other_app_in_the_tree(scratch: &Path, broken: &mut Vec<String>) -> Result<(), String> {
+    let listed = Command::new("git")
+        .args(["ls-files", "*.qnt"])
+        .output()
+        .map_err(|e| format!("git: {e}"))?;
+    let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    for (place, path) in listed.lines().enumerate() {
+        let spec = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        let files = [BundleFile {
+            path: "app.qnt".to_owned(),
+            text: spec.clone(),
+        }];
+        let Ok(admitted) = load(&files, &ceilings) else {
+            continue;
+        };
+        let last_module = spec.lines().filter_map(|line| line.strip_prefix("module ")).last();
+        let main = last_module.and_then(|line| line.split_whitespace().next());
+        let main = main.ok_or_else(|| format!("{path} has no module"))?;
+        let dir = scratch.join(format!("app_{place}"));
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        fs::write(dir.join("temper.qnt"), LIBRARY).map_err(|e| e.to_string())?;
+        let table = TransitionTable::new(admitted.ir);
+        traces_against_the_step(&dir, "app.qnt", main, &spec, &table, broken)?;
+        println!("one-meaning: that was {path}");
+    }
     Ok(())
 }
 
@@ -478,6 +523,7 @@ fn judge(fixtures: &Path, scratch: &Path, solver_path: &str) -> Result<Vec<Strin
     a_second_meaning_is_seen(&table, &mut broken);
     evaluator_against_a_solver(&table, solver_path, &mut broken)?;
     quint_against_the_fixture(fixtures, scratch, &mut broken)?;
+    every_other_app_in_the_tree(scratch, &mut broken)?;
     println!(
         "one-meaning: {RECORD} and {CHILD}, {} actions",
         table.app().actions.len()
