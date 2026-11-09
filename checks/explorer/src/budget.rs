@@ -8,8 +8,8 @@ use std::os::fd::{FromRawFd, RawFd};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use stateright::{Checker, Model, Property};
-use temper_check::explorer::report::{BudgetKind, Ending, RefusedSend};
-use temper_check::explorer::search::{Shortcut, search};
+use temper_check::explorer::report::{BudgetKind, Ending, RefusedSend, Report};
+use temper_check::explorer::search::{Searched, Shortcut, search};
 use temper_ir::limits::BYTES_PER_EXPLORED_STATE;
 use temper_step::explore::{
     AppFacts, ExploreStep, FollowOn, Instance, PendingRow, RecordSlots, Renaming, RuleAt, RuleFacts, RuleKind, Taken,
@@ -162,6 +162,16 @@ impl ExploreStep for Refusals {
     }
 }
 
+/// What the report's refused sends hold, each with its sentence, its start state and its moves.
+fn held_by_the_runs(report: &Report<RefusalMove>) -> u64 {
+    let held = report.refused_sends.iter().map(|send| {
+        let sentence = send.journal_only.as_ref().map_or(0, String::len);
+        let moves = send.run.moves.len() * size_of::<RefusalMove>();
+        size_of::<RefusedSend<RefusalMove>>() + sentence + send.run.start.len() + moves
+    });
+    held.sum::<usize>() as u64
+}
+
 /// A refused send is a state seen again, which stores no state, but the report keeps its run. So the budget
 /// has to count that, and by then the run has to exist in the count: the runs are built once the levels are
 /// over, after the last time the budget is read.
@@ -180,12 +190,7 @@ pub fn a_refused_send_spends_what_it_keeps(log: &mut Log) {
     let (plain, _) = run(on_a_line(200, 0));
     let (refused, heap) = run(on_a_line(200, 4));
     let (plain, refused) = (plain.report, refused.report);
-    let held = refused.refused_sends.iter().map(|send| {
-        let sentence = send.journal_only.as_ref().map_or(0, String::len);
-        let moves = send.run.moves.len() * size_of::<RefusalMove>();
-        size_of::<RefusedSend<RefusalMove>>() + sentence + send.run.start.len() + moves
-    });
-    let held = held.sum::<usize>() as u64;
+    let held = held_by_the_runs(&refused);
     log.check(
         plain.ending == Ending::Exhausted
             && refused.ending == Ending::Exhausted
@@ -228,6 +233,165 @@ pub fn a_refused_send_spends_what_it_keeps(log: &mut Log) {
 
 /// The budget counts what a list holds, and the heap has what the list reserved besides.
 const HEAP_OVER_THE_COUNT: u64 = 2;
+
+/// Which state the large start is. A line never gets this far.
+const LARGE_START: u32 = u32::MAX;
+
+/// A small start state with a line of small states after it, and, unless `large` is 0, a start state of `large`
+/// bytes that leads nowhere. Each state of the line has `line_rows` journal-only sends its receiver refuses, and
+/// the large start has `large_rows`. A state is which it is, and how many bytes of padding it has.
+struct TwoStarts {
+    line: u32,
+    line_rows: u32,
+    large: usize,
+    large_rows: u32,
+}
+
+impl ExploreStep for TwoStarts {
+    type State = (u32, usize);
+    type Move = RefusalMove;
+    type Value = i64;
+
+    fn facts(&self) -> AppFacts<i64> {
+        Refusals {
+            line: 1,
+            fan: 0,
+            refused_from: 0,
+            rows: 0,
+        }
+        .facts()
+    }
+
+    fn start(&self, _: &Instance<i64>) -> Vec<(u32, usize)> {
+        let large = (self.large > 0).then_some((LARGE_START, self.large));
+        std::iter::once((0, 0)).chain(large).collect()
+    }
+
+    fn app_moves(&self, _: &Instance<i64>, state: &(u32, usize), moves: &mut Vec<RefusalMove>) {
+        if state.0 != LARGE_START && state.0 + 1 < self.line {
+            moves.push(RefusalMove::Next(state.0 + 1));
+        }
+    }
+
+    fn pending(&self, state: &(u32, usize), rows: &mut Vec<PendingRow<RefusalMove>>) {
+        let count = if state.0 == LARGE_START {
+            self.large_rows
+        } else {
+            self.line_rows
+        };
+        rows.extend((0..count).map(|row| PendingRow {
+            follow_on: FollowOn::Timer,
+            position: 0,
+            held: false,
+            journal_only: Some("a seat may be past taking this".to_string()),
+            delivers: RefusalMove::Deliver(row),
+        }));
+    }
+
+    fn step(&self, state: &(u32, usize), one_move: &RefusalMove, taken: &mut Taken) -> Option<(u32, usize)> {
+        match one_move {
+            RefusalMove::Next(next) => Some((*next, 0)),
+            RefusalMove::Deliver(_) => {
+                taken.refuse_send();
+                Some(*state)
+            }
+        }
+    }
+
+    fn action_of(&self, one_move: &RefusalMove) -> usize {
+        usize::from(matches!(one_move, RefusalMove::Deliver(_)))
+    }
+
+    fn rule_at(&self, _: usize, _: &(u32, usize)) -> RuleAt {
+        RuleAt::Holds
+    }
+
+    fn encode(&self, state: &(u32, usize), _: &Renaming, bytes: &mut Vec<u8>) {
+        bytes.extend(state.0.to_le_bytes());
+        bytes.resize(bytes.len() + state.1, 0);
+    }
+
+    fn decode(&self, bytes: &[u8]) -> Option<(u32, usize)> {
+        let (which, padding) = bytes.split_first_chunk::<4>()?;
+        Some((u32::from_le_bytes(*which), padding.len()))
+    }
+
+    fn rename_move(&self, one_move: &RefusalMove, _: &Renaming) -> RefusalMove {
+        *one_move
+    }
+}
+
+/// A run holds the start state it begins from and no other, so that is the start a refused send spends. A start
+/// state no run holds adds nothing to what the refused sends count, so being large can't stop a search. One the
+/// runs do hold counts for each of them, and stops a search with no room for them.
+pub fn a_refused_send_spends_only_the_start_it_keeps(log: &mut Log) {
+    let instance = Instance {
+        records: Vec::new(),
+        inputs: Vec::new(),
+    };
+    let run = |fixture: TwoStarts| heap_during(|| search(&fixture, &instance, Some(0), Shortcut::None, &no_limits()));
+    let sends_count = |searched: &Searched<RefusalMove>| searched.report.stored_bytes - searched.store.stored_bytes();
+    let a_line_beside = |large: usize| TwoStarts {
+        line: 1_000,
+        line_rows: 1,
+        large,
+        large_rows: 0,
+    };
+    let (alone, _) = run(a_line_beside(0));
+    let (beside, heap) = run(a_line_beside(20_000));
+    log.check(
+        alone.report.ending == Ending::Exhausted
+            && beside.report.ending == Ending::Exhausted
+            && beside.report.states == alone.report.states + 1
+            && beside.report.refused_sends.len() == alone.report.refused_sends.len()
+            && sends_count(&beside) == sends_count(&alone)
+            && beside.report.stored_bytes <= heap,
+        format!(
+            "a line with one refused send a state, beside a start of 20,000 bytes no run holds: {}, with its refused sends \
+             counting {} bytes, and {} and {} alone; {} by the budget, and no more than the heap's {heap}",
+            beside.report.ending_line(),
+            sends_count(&beside),
+            alone.report.ending_line(),
+            sends_count(&alone),
+            beside.report.stored_bytes,
+        ),
+    );
+    let (both, heap) = run(TwoStarts {
+        line: 200,
+        line_rows: 1,
+        large: 3_000,
+        large_rows: 2,
+    });
+    let held = held_by_the_runs(&both.report);
+    log.check(
+        both.report.ending == Ending::Exhausted
+            && both.report.refused_sends.len() == 202
+            && sends_count(&both) >= held
+            && both.report.stored_bytes <= heap,
+        format!(
+            "runs from both starts, {} of them: {}, with its refused sends counting {}, at least the {held} their runs \
+             hold, and {} by the budget, no more than the heap's {heap}",
+            both.report.refused_sends.len(),
+            both.report.ending_line(),
+            sends_count(&both),
+            both.report.stored_bytes,
+        ),
+    );
+    let (no_room, _) = run(TwoStarts {
+        line: 1,
+        line_rows: 0,
+        large: 20_000,
+        large_rows: 2,
+    });
+    log.check(
+        no_room.report.out_of_budget() == Some(BudgetKind::BytesPerState),
+        format!(
+            "two runs that each hold a start of 20,000 bytes, in a search of two states: {}, with {} kept",
+            no_room.report.ending_line(),
+            no_room.report.refused_sends.len(),
+        ),
+    );
+}
 
 /// The protocol both are counted on: the registry with more records than a rule asks for, so that
 /// start-up is lost in the search.

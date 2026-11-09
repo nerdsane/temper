@@ -9,10 +9,13 @@
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
 # Exit 1 means a promise is broken, so a build that fails has to say something else.
 rustc --edition 2024 -o "$built/graph" checks/quint-skin/one_loader_graph.rs || exit 2
 "$built/graph"
-CARGO_TARGET_DIR="$built/target" cargo build -q --locked -p temper-check -p temper-quint -p temper-ir || exit 2
+CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-check -p temper-quint -p temper-ir || exit 2
 rustc --edition 2024 -o "$built/fixtures" -L "dependency=$built/target/debug/deps" \
     --extern "temper_check=$built/target/debug/libtemper_check.rlib" \
     --extern "temper_quint=$built/target/debug/libtemper_quint.rlib" \

@@ -79,11 +79,15 @@ fn hold(activation: &Activation) -> Hold {
         epoch: activation.epoch,
     }
 }
-const fn read_id(request: RequestId) -> ReadId {
+pub(crate) const fn read_id(request: RequestId) -> ReadId {
     ReadId {
         reader: holder(request.process),
         sequence: request.sequence,
     }
+}
+/// Whether this is the record of this very hold: its holder, under its epoch.
+pub(crate) fn is_own_record(record: EpochRecord, activation: &Activation) -> bool {
+    record.owner == Some(holder(activation.holder)) && record.epoch == activation.epoch
 }
 /// The actor a key's `actors/<segment>` names, undoing `actor_segment`.
 fn actor_named(prefix: &str) -> Option<String> {

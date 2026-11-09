@@ -69,6 +69,8 @@ pub enum Problem {
     PersonalFieldCannotBeErased(Name),
     /// A field that keeps a text form holds no number, the only values the JSON table gives one to.
     TextFormOnNoNumber(Name),
+    /// A statement about a part of the app holds a condition, and it has no record to read one against.
+    ConditionOnAppPart,
     /// A list's element owners are not a list of users, or the field they own is no list.
     ElementOwnersNotListsOfUsers(Name),
     /// A sealed field names nothing that can destroy its key.
@@ -457,19 +459,19 @@ fn every_expression(app: &App) -> Vec<(&Name, &Expr)> {
         found.extend(converter.fields.values().map(|value| (&converter.record, value)));
     }
     for statement in &app.policy.statements {
-        found.extend(
-            statement
-                .condition
-                .iter()
-                .map(|condition| (statement_record(statement), condition)),
-        );
+        let Some(record) = statement_record(statement) else {
+            continue;
+        };
+        found.extend(statement.condition.iter().map(|condition| (record, condition)));
     }
     found
 }
 
-fn statement_record(statement: &Statement) -> &Name {
+/// The record a statement is about, if it is about one: only such a statement can hold a condition.
+fn statement_record(statement: &Statement) -> Option<&Name> {
     match &statement.what {
-        What::Moves { record, .. } | What::Reads { record, .. } => &record.0,
+        What::Moves { record, .. } | What::Reads { record, .. } => Some(&record.0),
+        What::ReadsOfApp(_) => None,
     }
 }
 
@@ -1598,20 +1600,24 @@ fn check_policy(app: &App) -> Result<(), LoaderRefusal> {
 /// A statement that names anything the bundle does not declare is refused (S-POLICY-02).
 fn check_statement(app: &App, statement: &Statement) -> Result<(), LoaderRefusal> {
     let kind = Kind::Policy;
+    if let What::ReadsOfApp(part) = &statement.what {
+        refuse_if(
+            statement.condition.is_some(),
+            kind,
+            &part.name(),
+            Problem::ConditionOnAppPart,
+        )?;
+    }
     let record = check_policy_names(app, kind, &statement.who, &statement.what)?;
     if let Some(condition) = &statement.condition {
-        let site = Site {
-            this: Some(record),
-            context: true,
-            ..Site::new(app, kind, record)
-        };
-        site.check(condition)?;
+        check_statement_condition(app, statement, &record, condition)?;
     }
     Ok(())
 }
 
-/// Everything a statement or a rule about the policy names is declared. Gives the record type it is about.
-fn check_policy_names<'a>(app: &App, kind: Kind, who: &Who, what: &'a What) -> Result<&'a Name, LoaderRefusal> {
+/// Everything a statement or a rule about the policy names is declared. Gives what it is about: a record type,
+/// or a part of the app.
+fn check_policy_names(app: &App, kind: Kind, who: &Who, what: &What) -> Result<Name, LoaderRefusal> {
     let record = match what {
         What::Moves { record, actions } => {
             must_declare(app.record(&record.0).is_some(), kind, &record.0, &record.0)?;
@@ -1626,7 +1632,7 @@ fn check_policy_names<'a>(app: &App, kind: Kind, who: &Who, what: &'a What) -> R
                     Problem::ActionOfAnotherRecord(action.0.clone()),
                 )?;
             }
-            &record.0
+            record.0.clone()
         }
         What::Reads { record, fields } => {
             let Some(declared) = app.record(&record.0) else {
@@ -1640,16 +1646,40 @@ fn check_policy_names<'a>(app: &App, kind: Kind, who: &Who, what: &'a What) -> R
                     }
                 }
             }
-            &record.0
+            record.0.clone()
         }
+        What::ReadsOfApp(part) => part.name(),
     };
     match who {
-        Who::Caller(_) => {}
-        Who::Group(group) => must_declare(app.policy.groups.contains(&group.0), kind, record, &group.0)?,
-        Who::Role(role) => must_declare(app.policy.roles.contains(&role.0), kind, record, &role.0)?,
-        Who::ImportedApp(alias) => must_declare(app.import(alias).is_some(), kind, record, alias)?,
+        Who::Caller(_) | Who::Owners => {}
+        Who::Group(group) => must_declare(app.policy.groups.contains(&group.0), kind, &record, &group.0)?,
+        Who::Role(role) => must_declare(app.policy.roles.contains(&role.0), kind, &record, &role.0)?,
+        Who::ImportedApp(alias) => must_declare(app.import(alias).is_some(), kind, &record, alias)?,
     }
     Ok(record)
+}
+
+/// A statement's condition reads the record and the move, and the input of each action it covers, so a key it
+/// reads must be declared on every one of them (S-POLICY-02, S-AUTH-04).
+fn check_statement_condition(
+    app: &App,
+    statement: &Statement,
+    record: &Name,
+    condition: &Expr,
+) -> Result<(), LoaderRefusal> {
+    let site = Site {
+        this: Some(record),
+        context: true,
+        ..Site::new(app, Kind::Policy, record)
+    };
+    let What::Moves { actions, .. } = &statement.what else {
+        return site.check(condition);
+    };
+    for action in actions {
+        let input = app.action(&action.0).map(|declared| &declared.input);
+        Site { input, ..site }.check(condition)?;
+    }
+    Ok(())
 }
 
 // ---- Principal and cause ----

@@ -41,6 +41,8 @@ pub enum Who {
     Role(RoleRef),
     /// The app behind an import's alias, so a receiver can permit one sender.
     ImportedApp(Name),
+    /// The app's owners: whoever holds ownership by a grant.
+    Owners,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +52,9 @@ pub enum What {
     /// Reads of one record type's fields. What a statement leaves out it withholds, so reading every
     /// field is said and never a fallback.
     Reads { record: RecordRef, fields: ReadFields },
+    /// Reads of what the kernel keeps for the app. Who may read it is all a statement says: it has no record to
+    /// read a condition against.
+    ReadsOfApp(AppPart),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,6 +82,31 @@ pub struct GroupRef(pub Name);
 /// A typed reference to a declared role.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoleRef(pub Name);
+
+/// What the kernel keeps for an app, which the library names and no bundle declares (S-POLICY-02).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppPart {
+    Grants,
+    EventStream,
+    PendingWork,
+    VaultKeys,
+}
+
+/*~ } ~*/
+
+impl AppPart {
+    /// What a refusal calls this part. Nothing keys on it.
+    pub fn name(self) -> Name {
+        Name::of_the_library(match self {
+            Self::Grants => "grants",
+            Self::EventStream => "event_stream",
+            Self::PendingWork => "pending_work",
+            Self::VaultKeys => "vault_keys",
+        })
+    }
+}
+
+/*~ verus! { ~*/
 
 /// What a grant gives (S-POLICY-03).
 #[derive(Clone, Debug, PartialEq, Eq)]

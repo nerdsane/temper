@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -218,7 +218,7 @@
+ `temper-kernel`), so a timer armed again leaves no row of its last arming, which then never fires (S-WORK-02).
+ A later one of a move's own follow-ons replaces an earlier one the same way. -/
+ def enqueue (pending : List Queued) (armed : Queued) : List Queued :=
+-  pending.filter (fun queued => !armed.replaces queued) ++ [armed]
++  if pending.any (armed.replaces ·) then pending else pending ++ [armed]
+ 
+ /-- One table with one row replaced. -/
+ def putRow (records : String → Nat → Option Row) (recordType : String) (id : Nat) (row : Row) :

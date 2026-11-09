@@ -205,8 +205,17 @@ PLANTS = [
      "if false && scope.iter().any(|(name, _)| *name == head) {"),
     ("a-question-may-write-is", X, '[Sexp::Word("is"), Sexp::Word(constructor), of] if !self.in_question => {',
      '[Sexp::Word("is"), Sexp::Word(constructor), of] => {'),
+    # A constructor or selector named as a solver's own function, whose reading a solver doesn't share.
+    ("a-constructor-may-be-a-solvers-function", X, "        refuse_datatype_name(constructor_name)?;\n",
+     "        refuse_reserved(constructor_name)?;\n"),
+    ("a-selector-may-be-a-solvers-function", X, "            refuse_datatype_name(selector)?;\n",
+     "            refuse_reserved(selector)?;\n"),
+    ("is-dash-is-a-name", X, '        "is-",\n', ""),
+    ("a-solvers-family-is-a-name", X, '        "str.",\n', ""),
+    ("abs-is-a-name", X, '                | "abs"\n', ""),
 ]
 
+GATE = "crates/temper-admission/src/bin/proof_gate.rs"
 SOLVERS = "crates/temper-admission/src/solvers.rs"
 BASIS = "crates/temper-check/src/checker/basis.rs"
 # What only the gate holds, each from an audit of it: `check.sh` has no reason to see these.
@@ -228,6 +237,11 @@ GATE_PLANTS = [
      '"add helper facts or proof steps in the proof language; the checker checks everything",'),
     ("a-lemmas-facts-are-the-questions", M, "        self.lemma_facts.insert(hash.to_string(), read.facts);",
      "        self.facts.extend(read.facts.iter().copied());\n        self.lemma_facts.insert(hash.to_string(), read.facts);"),
+    ("the-translate-command-prints-no-proof", GATE, "say(translated.trim_end());",
+     'let _ = translated;\n    say("");'),
+    ("the-judge-command-accepts-whatever-it-reads", GATE,
+     'Err(refusal) => say(&format!("refused {} {}", refusal.command, reason_word(refusal.why))),',
+     'Err(_) => say("accepted"),'),
     ("token-for-any-checker", M, "(self.obligation == obligation && self.checker == this_checker()).then_some(self.token)",
      "(self.obligation == obligation).then_some(self.token)"),
 ]
