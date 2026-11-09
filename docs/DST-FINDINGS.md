@@ -550,7 +550,7 @@ This record starts from what was written down by 9 November, so some details are
 
 # Part 2: bugs in the DST harness itself
 
-## 97. A scenario of the API's routes fills no `{handle}`, so it has failed since the vault's route was listed
+## 103. A scenario of the API's routes fills no `{handle}`, so it has failed since the vault's route was listed
 
 - **Scenario:** `an_app_is_described_from_what_it_serves` seeds 0 and 1, at c1a212c1, 4ead8576 and 2b2acc31, with `POST /apps/{app}/vault/{handle} is on the list and undeclared: 404 {"code":"undeclared_route","names":"POST /apps/1/vault/{handle}"}`.
 - **Found at:** 22328ea6, which lists `POST /apps/{app}/vault/{handle}` in `KERNEL_ROUTES`, read from the code; seen failing at the three commits above.
@@ -558,7 +558,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the scenario, `scenarios/read/api-and-install/an_app_is_described_from_what_it_serves.rs`, which only its writer may edit.
 - **Fixed:** open.
 
-## 98. A scenario wrote a number with a leading zero and expected it taken
+## 104. A scenario wrote a number with a leading zero and expected it taken
 
 - **Scenario:** `a_read_gives_what_a_move_takes` seeds 0 to 2, at c1a212c1, before it reached main: `a write again, once the faults are over should have gone through, and got 400 ... WrongType`.
 - **Found at:** c1a212c1, its first run past its first assertion.
