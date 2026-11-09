@@ -2091,7 +2091,7 @@ impl MoveMachine {
         let Some(declared) = app.action(&request.action) else {
             return Ok(None);
         };
-        let (reason, input) = if false {
+        let (reason, input) = if declared.record != asked.set {
             (RefusedFor::UndeclaredAction, None)
         } else {
             let not_its_digits = |(key, value): &&(String, Value)| {
@@ -3007,7 +3007,7 @@ pub(crate) fn read_that_did_not_answer(
 ) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
     let rows = commit_rows(txn).map_err(|listing| StartFailure::of_store(&[why, &listing]))?;
     if rows.iter().any(|(_, row)| CommitRecord::from_row(row).is_err()) {
-        return Err(StartFailure::of_store(&[why]));
+        return Ok(Err(StartFailure::CorruptRecord));
     }
     Err(StartFailure::of_store(&[why]))
 }
