@@ -131,9 +131,7 @@ impl Bucket {
             Err(e) => e
                 .raw_response()
                 .and_then(|r| Response::to_a_refused_write(r.status().as_u16()))
-                .unwrap_or_else(|| {
-                    Response::Failed(format!("{e}: {:?}", e.as_service_error()))
-                }),
+                .unwrap_or_else(|| Response::Failed(format!("{e}: {:?}", e.as_service_error()))),
         }
     }
     /// S3 reports success whether or not the key exists.

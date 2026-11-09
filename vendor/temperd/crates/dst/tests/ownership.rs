@@ -401,7 +401,6 @@ fn a_409_does_what_a_conflict_does_on_claims_handoffs_give_ups_leases_and_probes
     }
 }
 
-
 // A handoff must not give the actor up while a change is not durable, or while
 // a reply has not passed its check. The harness's executor never asks that
 // early, so this drives the core directly.

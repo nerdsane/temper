@@ -648,7 +648,12 @@ fn stream_leaves_renewals_on_time(senders: u32) {
         Runtime::<Kv>::start(options(1, 1, dir.path("root")), client(&bucket.endpoint)).unwrap();
     let events = runtime.take_events().unwrap();
     let deadline = time::monotonic() + ANSWER;
-    while !bucket.store.writes().iter().any(|w| w.key == "nodes/1.json") {
+    while !bucket
+        .store
+        .writes()
+        .iter()
+        .any(|w| w.key == "nodes/1.json")
+    {
         assert!(time::monotonic() < deadline, "no first lease");
         assert!(events.recv_timeout(Duration::from_millis(5)).is_err());
     }
