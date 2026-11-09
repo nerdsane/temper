@@ -1025,7 +1025,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let IrType::Record(fields) = lowered else {
             return Ok(InputSchema { keys });
         };
-        for (name, key_type) in fields {
+        for (name, key_type) in fields.into_entries() {
             let source = self.source_of_key(index, module, one.name, name.as_str())?;
             keys.push(InputKey {
                 name,
@@ -2220,6 +2220,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         .refuse_named(index, input.span, Reason::TypeNotInTheIr, shape);
                 };
                 let keys = fields
+                    .into_entries()
                     .into_iter()
                     .map(|(name, ty)| PublishedKey {
                         personal: personal.contains(&name),
