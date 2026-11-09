@@ -60,6 +60,17 @@ impl Door {
     }
 }
 
+impl KeyHandle {
+    /// A key that goes only to this destination, in this header behind this fixed prefix (S-DOOR-10). Not built:
+    /// a handle has nowhere yet to hold the destination or the prefix, and the vault unit's builder gives it them.
+    pub fn in_header(name: Name, _destination: Name, header: &str, _prefix: &str) -> Self {
+        Self {
+            name,
+            place: KeyPlace::Header(header.into()),
+        }
+    }
+}
+
 //@ verus! {
 
 /*~ data { ~*/

@@ -20,6 +20,7 @@ use temper_ir::values::{Int, Name, Value};
 use crate::client::{
     Addresses, Bounds, Client, ClientError, ConnectRefused, Method, ParseRefused, Reply, Request, Scheme, Target,
 };
+use crate::secret::Secret;
 
 /// What each hop of a call may cost and reach. Each step gets the most a destination may declare: holding a
 /// whole call to its own deadline is S-WORK-07's.
@@ -208,6 +209,13 @@ impl EgressDoor {
                 Err(parse) => return refused(hop, RefusedFor::NoParse(parse)),
             };
         }
+    }
+
+    /// The door's one call function with a key: the key goes where its handle declares, only to a destination it is
+    /// bound to, on every hop that stays there (S-DOOR-10). What comes back holds nothing of the key, in any common
+    /// encoding, whatever the far side sent (S-DOOR-02). Not built: it refuses every request.
+    pub async fn call_with_key(&self, _descriptor: &EffectDescriptor<'_>, _key: &Secret) -> Outcome {
+        refused(0, RefusedFor::NotDeclared)
     }
 
     /// What a destination's name reaches. Only a destination's name counts, as the bundle declares it.

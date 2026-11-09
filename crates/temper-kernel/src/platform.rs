@@ -105,6 +105,11 @@ pub mod field {
     /// The subject, only as sealed under that person's key, with the nonce it took (S-AUTH-01).
     pub const SEALED_SUBJECT: &str = "sealed_subject";
     pub const HANDLE: &str = "handle";
+    /// A vault key's version as its writer last read it, which a write compares against: 0 when it read none
+    /// (S-DOOR-03).
+    pub const EXPECTED: &str = "expected";
+    /// A vault key's version: the position, in its tenant's log, of the commit that last sealed it.
+    pub const VERSION: &str = "version";
     pub const NODE: &str = "node";
     pub const CERTIFICATE: &str = "certificate";
 }
@@ -138,6 +143,9 @@ pub enum PlatformAction {
     RevokeIdentity,
     RecordVaultEntry,
     ReadVaultEntry,
+    /// A person or the platform writes a vault key, by compare-and-set against the version it names (S-DOOR-03).
+    /// The move names the key and never carries the value, which the vault seals once this commit names it.
+    WriteVaultKey,
     CreateApp,
     RenameApp,
     DeleteApp,
@@ -159,7 +167,7 @@ pub enum PlatformAction {
 }
 
 impl PlatformAction {
-    const ALL: [Self; 27] = [
+    const ALL: [Self; 28] = [
         Self::RecordPlatformIssuer,
         Self::ReadPlatformIssuer,
         Self::JoinNode,
@@ -174,6 +182,7 @@ impl PlatformAction {
         Self::RevokeIdentity,
         Self::RecordVaultEntry,
         Self::ReadVaultEntry,
+        Self::WriteVaultKey,
         Self::CreateApp,
         Self::RenameApp,
         Self::DeleteApp,
@@ -206,6 +215,7 @@ impl PlatformAction {
             Self::RevokeIdentity => "revoke_identity",
             Self::RecordVaultEntry => "record_vault_entry",
             Self::ReadVaultEntry => "read_vault_entry",
+            Self::WriteVaultKey => "write_vault_key",
             Self::CreateApp => "create_app",
             Self::RenameApp => "rename_app",
             Self::DeleteApp => "delete_app",
@@ -320,6 +330,10 @@ pub enum PlatformRefusal {
     NoSuch,
     /// It was deleted, and its id is retired for good.
     Gone,
+    /// A vault key is at this version, and the write compared against another (S-DOOR-03).
+    StaleVersion {
+        current: u64,
+    },
 }
 
 impl PlatformRefusal {
@@ -335,6 +349,10 @@ impl PlatformRefusal {
             Self::PairClaimed => out.push(b'c'),
             Self::NoSuch => out.push(b's'),
             Self::Gone => out.push(b'g'),
+            Self::StaleVersion { current } => {
+                out.push(b'v');
+                write_u64(*current, out);
+            }
         }
         Ok(())
     }
@@ -348,6 +366,9 @@ impl PlatformRefusal {
             b'c' => Self::PairClaimed,
             b's' => Self::NoSuch,
             b'g' => Self::Gone,
+            b'v' => Self::StaleVersion {
+                current: reader.number()?,
+            },
             _ => {
                 return Err(InputError::Malformed {
                     reading: "why a platform log refused",
@@ -590,6 +611,7 @@ impl Log<'_> {
             | PlatformAction::RevokeIdentity
             | PlatformAction::RecordVaultEntry
             | PlatformAction::ReadVaultEntry
+            | PlatformAction::WriteVaultKey
             | PlatformAction::CreateApp
             | PlatformAction::RenameApp
             | PlatformAction::DeleteApp
@@ -768,7 +790,7 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::ReadStanding => platform,
         PlatformAction::CreateApp | PlatformAction::RenameApp | PlatformAction::ReadAppToChange => person || agent,
         PlatformAction::DeleteApp => platform || person || agent,
-        PlatformAction::EraseUser => platform || person,
+        PlatformAction::EraseUser | PlatformAction::WriteVaultKey => platform || person,
     }
 }
 
@@ -1272,6 +1294,14 @@ impl Asked<'_> {
         Ok(Decided::Found(fields_of([(field::HANDLE, handle.clone())])?))
     }
 
+    /// A write of a vault key by compare-and-set (S-DOOR-03): it commits [`OutsideChange::VaultSealed`] only if the
+    /// key's version is what the input's [`field::EXPECTED`] says, and says the new version as [`field::VERSION`]. A
+    /// key at another version is [`PlatformRefusal::StaleVersion`], and the input holds no value. Not built: it
+    /// refuses every request.
+    const fn write_vault_key(&self) -> Result<Decided, PlatformRefusal> {
+        Err(PlatformRefusal::NotAllowed)
+    }
+
     /// Draws an app's id, before its first bundle, for the person behind this caller, who no input can name.
     fn create_app(&self) -> Result<Decided, PlatformRefusal> {
         let [readable] = taken(self.request, [field::READABLE_NAME])?;
@@ -1454,6 +1484,7 @@ impl Asked<'_> {
             PlatformAction::RevokeIdentity => self.revoke_identity(),
             PlatformAction::RecordVaultEntry => self.record_vault_entry(),
             PlatformAction::ReadVaultEntry => self.read_vault_entry(),
+            PlatformAction::WriteVaultKey => self.write_vault_key(),
             PlatformAction::CreateApp => self.create_app(),
             PlatformAction::RenameApp => self.rename_app(),
             PlatformAction::DeleteApp => self.delete_app(),

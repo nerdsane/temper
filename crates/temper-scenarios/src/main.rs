@@ -11,6 +11,8 @@ mod auth_agent_kind;
 mod auth_caller_identity;
 #[path = "../../../scenarios/door/declared-destinations/mod.rs"]
 mod door_declared_destinations;
+#[path = "../../../scenarios/door/vault/mod.rs"]
+mod door_vault;
 mod heavy;
 #[path = "../../../scenarios/host/conformance/mod.rs"]
 mod host_conformance;
@@ -99,6 +101,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(sim_trace_check::SCENARIOS)
         .chain(tenant_platform_logs_and_apps::SCENARIOS)
         .chain(door_declared_destinations::SCENARIOS)
+        .chain(door_vault::SCENARIOS)
         .chain(policy_policy_engine::SCENARIOS)
         .chain(policy_typed_refusals::SCENARIOS)
         .chain(read_read_door::SCENARIOS)
