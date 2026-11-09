@@ -5,8 +5,8 @@
 //! `priority` with a declared initial value, which no record stored under the first holds. A value missing that
 //! way was once read three ways (L2-089), and here it reads one: a read finds the declared value, a guard
 //! compares against it, an effect copies it, and an order made under the second bundle has the same. It reads so
-//! on a new holder too, and the stored rows have not been rewritten to say it.
-use super::shipping::{DEPLOY, PRIORITY, name_of};
+//! on each new holder the second bundle reaches, and the stored rows have not been rewritten to say it.
+use super::shipping::{PRIORITY, deploy_the_second_bundle, name_of};
 use super::truth::{Caller, Run, number_of, read, scripted, write};
 use crate::Ending;
 use temper_sim::{Failure, Options, Step};
@@ -30,9 +30,8 @@ fn priority_reads(run: &mut Run<Caller>, node: u64, order: &str) -> Result<(), F
 
 fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
     let opened = run.committed(1, STORED, &write("Open", STORED, 1))?;
-    run.ask(1, STORED, DEPLOY)?;
     let stored = run.log_on(1, STORED)?;
-    priority_reads(run, 1, STORED)?;
+    deploy_the_second_bundle();
 
     run.sim.apply(Step::Crash(1), &mut run.checks)?;
     run.pass(LEASE_PASSED_MS, &[2, 3])?;
@@ -41,8 +40,15 @@ fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
         return run.fail("a read under the second bundle rewrote what the first bundle's move stored");
     }
 
-    run.committed(2, STORED, &write("UsePriority", STORED, 2))?;
-    let (fields, reflects) = run.found(2, STORED, &read(STORED))?;
+    run.sim.apply(Step::Crash(2), &mut run.checks)?;
+    run.pass(LEASE_PASSED_MS, &[3])?;
+    priority_reads(run, 3, STORED)?;
+    if run.log_on(3, STORED)? != stored {
+        return run.fail("a read on another holder rewrote what the first bundle's move stored");
+    }
+
+    run.committed(3, STORED, &write("UsePriority", STORED, 2))?;
+    let (fields, reflects) = run.found(3, STORED, &read(STORED))?;
     if number_of(&fields, "copied") != Some(PRIORITY) || reflects.position != Some(opened.position + 1) {
         return run.fail(format!(
             "a move's guard and effect read the priority of a stored record, and it copied {:?} at {reflects:?}",
@@ -50,9 +56,8 @@ fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
         ));
     }
 
-    run.ask(2, MADE_LATER, DEPLOY)?;
-    run.committed(2, MADE_LATER, &write("Open", MADE_LATER, 3))?;
-    priority_reads(run, 2, MADE_LATER)
+    run.committed(3, MADE_LATER, &write("Open", MADE_LATER, 3))?;
+    priority_reads(run, 3, MADE_LATER)
 }
 
 pub fn run(seed: u64) -> Ending {

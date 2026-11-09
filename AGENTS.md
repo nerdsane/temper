@@ -20,6 +20,7 @@ Everything you build is checked against SPEC.md, the formal models and determini
 2. Run them. Each must fail on an assertion because the behaviour is missing. A compile error or a crash elsewhere is not red.
 3. Commit the scenario and run `temper-v2 dst <scenario> --seed <n>`. Record each failure (scenario, seed, assertion, commit) in the scenario's `RED.md` before writing the code: paste the line `dst` prints, `scenario=<name> seed=<n> commit=<sha> assertion=<text>`. A line counts only if `dst` really failed there and the commit is an ancestor of the green commit, so never rebase: `push` merges main in, and the red commit stays.
 4. Build until the scenarios pass on many seeds. A scenario that never failed counts for nothing.
+5. Sesh: "all bugs found by proper DST setup need to be recorded". When a DST run finds a bug in code that exists, add a line to `docs/DST-FINDINGS.md` in the push that fixes it.
 
 ## What DST means
 
