@@ -7,6 +7,8 @@
 # and runs small programs against the real temper-kernel.
 # covers = ["S-TENANT-01"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/crates.txt", "crates", "vendor", ".cargo"]
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 built="$(mktemp -d)"
