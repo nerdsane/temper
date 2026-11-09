@@ -154,15 +154,22 @@ const READS_ITS_OWN_WORDS: [(&str, &str); 10] = [
 ];
 
 /// Files of other crates that read a language's words, each with what it reads.
-const READS_ITS_OWN_TEXT: [(&str, &str); 7] = [
+const READS_ITS_OWN_TEXT: [(&str, &str); 9] = [
     ("crates/temper-kernel/src/scope.rs", "what a tenant's platform log is called, which an app's actor can't be"),
     ("crates/temper-check/src/checker/", "the proof text the small checker's own grammar defines"),
+    ("crates/temper-check/src/evaluator.rs", "the words of the library's operators, by the names its skin defines"),
+    ("crates/temper-check/src/obligation/", "the words of SMT-LIB, the solvers' own language, and the library's operators"),
     ("crates/temper-check/src/loader.rs", "what a bundle's files end in, by kind"),
     ("crates/temper-check/src/loader_checks.rs", "a path's `.` and `..`, none of them a name"),
     ("crates/temper-ir/src/verdict_record.rs", "the verdict record's own file form"),
     ("crates/temper-ir/src/kinds/principal.rs", "the library's words for a cause, which an app can't declare"),
     ("crates/temper-step/src/terms.rs", "the words of SMT-LIB, the solvers' own language"),
 ];
+
+/// Functions of the kernel, by name, that read what the kernel itself calls an actor, each with what it reads. Only that
+/// function: the rest of its file reads no text (decision 99).
+const READS_ITS_OWN_ACTOR: [(&str, &str); 1] =
+    [("is_control_actor", "what the kernel calls the actor that holds an app's control log")];
 
 /// Where SMT-LIB's own words mean what they say there: a datatype's selector, a proof rule named dual. No
 /// other file may say them.
@@ -176,9 +183,10 @@ const V1_NAMES_EXACTLY: [&str; 3] = ["Deleted", "Owner", "Ref"];
 /// library's optional type, which `rename.rs` holds the skin refuses, and each record's two times, which the
 /// loader's field check refuses and `checks/49-ir-vocabulary` holds. And the names the kernel writes itself: what a
 /// kernel commit's action says, and the record type of an outside change with its two fields (Sesh, 8 November:
-/// "yes to scope handles and kernel names"). `checks/49-ir-vocabulary` holds that the loader refuses every name here.
-const NO_APP_DECLARES: [&str; 8] =
-    ["None", "Some", "blob", "change", "created", "kernel_commit", "kernel_outside_change", "updated"];
+/// "yes to scope handles and kernel names"). And the library's erased value, which the loader takes only as a personal
+/// type's (decision 99). `checks/49-ir-vocabulary` holds that the loader refuses every name here.
+const NO_APP_DECLARES: [&str; 9] =
+    ["ErasedValue", "None", "Some", "blob", "change", "created", "kernel_commit", "kernel_outside_change", "updated"];
 
 /// What a call that compares does, by the method's name.
 const COMPARING: [&str; 18] = [
@@ -301,7 +309,8 @@ fn keyed_on_a_literal(program: &Program, mir: &Mir) -> Vec<String> {
     for body in &mir.bodies {
         let files = mir.files_of(body);
         let own_text = |file: &String| READS_ITS_OWN_TEXT.iter().any(|(prefix, _)| file.starts_with(prefix));
-        let own_words = whole_crate || (!files.is_empty() && files.iter().all(own_text));
+        let own_actor = mir.krate == "temper-kernel" && READS_ITS_OWN_ACTOR.iter().any(|(name, _)| *name == body.short);
+        let own_words = whole_crate || own_actor || (!files.is_empty() && files.iter().all(own_text));
         for call in &body.calls {
             let makes_a_name = call.qualifier_is("Name") && call.method == "parse";
             if !makes_a_name && !COMPARING.contains(&call.method.as_str()) {
