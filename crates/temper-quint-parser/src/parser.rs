@@ -127,6 +127,8 @@ pub(crate) trait Spelling<'text>: Letters {
     fn first_unbound(&self, parameters: &[Name<'text>], variables: &[Name<'text>]) -> Option<usize>;
     /// Whether so many tokens read, of a file of so many, is past the limit on reading again.
     fn past_reading_again(&self, reads: u64, tokens: usize) -> Option<LimitReached>;
+    /// How many times a dead end may be read again.
+    fn readings_allowed(&self) -> u64;
 }
 
 /// Each infix token: its operator, how tightly it holds, and what its right side is asked for. Each of
@@ -376,8 +378,8 @@ struct Parser<'text, S> {
     type_variables: Vec<Name<'text>>,
     /// All the levels nesting may spend from the top of a declaration.
     top: Below,
-    /// How many more times a dead end may be read again. `QUINT_TOKENS_READ_AGAIN` stops this long before it runs
-    /// out, and running out is what makes every reading end.
+    /// How many more times a dead end may be read again: as many as tokens `QUINT_TOKENS_READ_AGAIN` lets it read
+    /// again. That this runs out is what makes every reading end.
     readings_left: u64,
 }
 
@@ -455,7 +457,7 @@ fn parse_with<'text, S: Spelling<'text>>(
         furthest: None,
         type_variables: Vec::new(),
         top,
-        readings_left: u64::MAX,
+        readings_left: spelling.readings_allowed(),
     };
     let refused = match parser.spec() {
         Ok(spec) => match parser.faults.first() {
@@ -1050,7 +1052,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         let mut declarations = Vec::new();
         let mut starts: Vec<Start> = Vec::new();
         let since = self.decisions.len();
-        let entered_at = self.position;
+        /*@ let ghost entered_at = self.position; @*/
         loop
         /*@
             invariant
@@ -1820,7 +1822,7 @@ impl<'text, S: Spelling<'text>> Parser<'text, S> {
         };
         let mut definitions = Vec::new();
         let mut starts: Vec<Start> = Vec::new();
-        let entered_at = self.position;
+        /*@ let ghost entered_at = self.position; @*/
         loop
         /*@
             invariant
@@ -2468,5 +2470,9 @@ impl<'text> Spelling<'text> for OfTheFile {
     fn past_reading_again(&self, reads: u64, tokens: usize) -> Option<LimitReached> {
         let read = u64::try_from(tokens).unwrap_or(u64::MAX);
         QUINT_TOKENS_READ_AGAIN.within(Count(reads.saturating_sub(read))).err()
+    }
+
+    fn readings_allowed(&self) -> u64 {
+        QUINT_TOKENS_READ_AGAIN.value().0
     }
 }
