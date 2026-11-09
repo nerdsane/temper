@@ -2250,9 +2250,6 @@ impl ActorMachine for MoveMachine {
         if timer.name == WAKE_TIMER {
             return self.on_wake(txn);
         }
-        if !timer.name.is_empty() {
-            return Ok(());
-        }
         let request = MoveRequest::from_bytes(&timer.payload)?;
         let fired = Name::parse(&timer.name)?;
         let log = LogSoFar::read(self.table.app(), txn)?;
