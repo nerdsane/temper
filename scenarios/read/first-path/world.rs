@@ -785,7 +785,8 @@ impl World {
 
     /// The commits of a platform log, as its holder has them.
     pub fn commits(&mut self, log: &str) -> Result<Vec<CommitRecord>, Stop> {
-        // An answer that took a lease's time to come can find its actor unloaded by then, with nothing to do.
+        // An answer that took a lease's time to come can find its actor unloaded by then, with nothing to do, and time
+        // passing with no one renewing can stop a node until it is replaced.
         let mut held = None;
         for _ in 0..ATTEMPTS {
             self.ask_now(log, &Self::platform_touch()?)?;
@@ -793,6 +794,7 @@ impl World {
             if held.is_some() {
                 break;
             }
+            self.sim.quiet(&mut self.shell)?;
         }
         let Some(holder) = held else {
             return Err(format!("{log} answered and no node holds it").into());
