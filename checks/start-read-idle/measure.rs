@@ -251,6 +251,8 @@ struct Heard {
     fires: BTreeMap<String, u64>,
     frames: u64,
     wakes: u64,
+    /// Messages that left a node.
+    left: u64,
     /// The disk reads of each node when a restore there ended.
     restored_at: BTreeMap<(u64, String), u64>,
     held_on: BTreeMap<String, u64>,
@@ -272,6 +274,7 @@ impl Scenario for Heard {
             }
             Event::Transmitted { .. } => self.frames += 1,
             Event::WakeSent { .. } => self.wakes += 1,
+            Event::SendLeft { .. } => self.left += 1,
             Event::Restored { node, actor, .. } => {
                 let nodes = world.nodes();
                 let reads = nodes.iter().find(|one| one.id() == *node).map_or(0, |one| one.disk_reads());
@@ -721,6 +724,55 @@ fn memory(broken: &mut Vec<String>) -> Done<()> {
     Ok(())
 }
 
+// ---- A start writes nothing ----
+
+/// What tries all a start may not do, on the host's own transaction for a start, and says when asked what came of it.
+#[derive(Debug, Default)]
+struct TriesToWrite {
+    every_write_refused: bool,
+}
+
+impl ActorMachine for TriesToWrite {
+    fn start(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
+        let (now, epoch) = (txn.now(), txn.epoch());
+        txn.send("anyone", epoch, now.to_be_bytes().to_vec());
+        self.every_write_refused = txn.put(b"row", b"value").is_err()
+            && txn.delete(b"row").is_err()
+            && txn.set_timer("timer", now, b"", 0).is_err()
+            && txn.cancel_timer("timer").is_err();
+        Ok(())
+    }
+    fn handle(&mut self, _request: &[u8], _txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        Ok(vec![u8::from(self.every_write_refused)])
+    }
+    fn on_timer(&mut self, _timer: &temper_kernel::DueTimer, _txn: &mut impl Txn) -> Result<(), MachineError> {
+        Ok(())
+    }
+}
+
+/// A start's only write is its first snapshot, which the runtime stores (S-CLUSTER-02), so a machine's own write in one
+/// is refused, and what it sent goes nowhere.
+fn a_start_writes_nothing(seed: u64, broken: &mut Vec<String>) -> Done<()> {
+    const ACTOR: &str = "writer";
+    let options = Options {
+        nodes: NODES.to_vec(),
+        faults: vec![],
+        ..Options::default()
+    };
+    let mut heard = Heard::default();
+    let mut sim = Sim::<TriesToWrite>::start(seed, options, &mut heard).map_err(said)?;
+    sim.call(1, ACTOR, b"asked", &mut heard).map_err(said)?;
+    sim.drive(&mut heard, |_| true, |_| false).map_err(said)?;
+    match heard.ended.get(&b"asked"[..]) {
+        Some(Event::Answered { reply, .. }) if reply.as_slice() == [1] => {}
+        other => broken.push(format!("S-CLUSTER-06: seed {seed}: a machine's start tried to write, and came to {other:?}")),
+    }
+    if heard.left != 0 {
+        broken.push(format!("S-CLUSTER-06: seed {seed}: a machine's start sent {} messages", heard.left));
+    }
+    Ok(())
+}
+
 // ---- What a node keeps loaded ----
 
 /// What pays: a payment asks a far side once, and its outcome is a move of its own.
@@ -1047,6 +1099,7 @@ fn check(broken: &mut Vec<String>) -> Done<()> {
     }
     memory(broken)?;
     for seed in SEEDS {
+        a_start_writes_nothing(seed, broken)?;
         starts(seed, broken)?;
         idling(seed, broken)?;
         one_due_among_many(seed, OTHERS * TIMES, broken)?;

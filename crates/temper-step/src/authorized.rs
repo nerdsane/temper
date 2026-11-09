@@ -106,19 +106,15 @@ pub struct AuthorizedMove {
 
 impl AuthorizedMove {
     /*@
-    /// What the step computed, which the door let through.
-    pub closed spec fn what_moved(&self) -> Moved {
-        self.moved
+    /// What the move it holds left for after its commit.
+    pub closed spec fn planned(&self) -> Seq<Planned<Value>> {
+        self.moved.planned()
     }
     @*/
 
-    pub const fn moved(&self) -> &Moved /*@ named held @*/
-    /*@ ensures *held == self.what_moved(), @*/ {
-        &self.moved
-    }
-
+    /// The move it holds, as the step left it.
     pub fn into_moved(self) -> Moved /*@ named moved @*/
-    /*@ ensures moved == self.what_moved(), @*/ {
+    /*@ ensures moved.planned() == self.planned(), @*/ {
         self.moved
     }
 }
@@ -126,6 +122,10 @@ impl AuthorizedMove {
 /*@ } @*/
 
 impl AuthorizedMove {
+    pub const fn moved(&self) -> &Moved {
+        &self.moved
+    }
+
     pub fn follow_ons(&self) -> &[Planned<Value>] {
         self.moved.follow_ons()
     }

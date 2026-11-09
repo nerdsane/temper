@@ -11,6 +11,7 @@ mod a_path_names_its_actions_record;
 mod a_repeat_is_read_as_it_was_sent;
 mod a_value_is_claimed_through_the_route;
 mod a_wrong_value_moves_nothing;
+mod an_input_option_takes_what_it_holds;
 mod world;
 
 pub const SCENARIOS: &[Entry] = &[
@@ -33,6 +34,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_value_is_claimed_through_the_route",
         run: a_value_is_claimed_through_the_route::run,
+    },
+    Entry {
+        name: "an_input_option_takes_what_it_holds",
+        run: an_input_option_takes_what_it_holds::run,
     },
     Entry {
         name: "a_binding_lists_its_agents_kinds",
