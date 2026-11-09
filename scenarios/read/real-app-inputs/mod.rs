@@ -6,6 +6,7 @@ use crate::Entry;
 
 mod a_binding_lists_its_agents_kinds;
 mod a_kind_comes_from_its_credential_alone;
+mod a_long_id_is_kept_as_a_short_one;
 mod a_move_reads_what_its_app_declares;
 mod a_path_names_its_actions_record;
 mod a_repeat_is_read_as_it_was_sent;
@@ -46,5 +47,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_kind_comes_from_its_credential_alone",
         run: a_kind_comes_from_its_credential_alone::run,
+    },
+    Entry {
+        name: "a_long_id_is_kept_as_a_short_one",
+        run: a_long_id_is_kept_as_a_short_one::run,
     },
 ];
