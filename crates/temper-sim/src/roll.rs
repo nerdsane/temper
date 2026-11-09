@@ -104,25 +104,6 @@ impl<M: MakesMachine> Sim<M> {
         }
     }
 
-    /// A roll under way stops where it stands, and the node it was draining comes back, since a draining node turns
-    /// requests away for good and only the schedule's own moves would have taken it further.
-    pub(super) fn roll_ends(&mut self) -> Vec<Step> {
-        let Some(roll) = self.roll.take() else {
-            return vec![];
-        };
-        // No one is to hold it to the nodes it would have moved.
-        let now_ms = self.cluster.elapsed_ms();
-        if let Some(seen) = self.watch.rolls.last_mut() {
-            seen.finished_ms.get_or_insert(now_ms);
-        }
-        match roll.at {
-            Some((node, Stage::Draining { .. })) if self.cluster.booted(node) => {
-                vec![Step::Crash(node), Step::Boot(node)]
-            }
-            Some(_) | None => vec![],
-        }
-    }
-
     /// This node is leaving because the roll said so, not by a fault.
     pub(super) fn roll_is_stopping(&self, node: u64) -> bool {
         let at = self.roll.as_ref().and_then(|roll| roll.at);

@@ -66,7 +66,7 @@ impl NodeWork {
         Box::pin(async move { one_pass(&*seam, &door, &actor, epoch).await })
     }
 
-    /// A commit of this actor, which this node holds under this epoch, is durable (section 0's way for a node-local
+    /// A commit of this actor, which this node holds under this epoch, is confirmed (section 0's way for a node-local
     /// task to hear each commit). Its pass looks at what that left when it next can.
     pub fn heard(&mut self, actor: &str, epoch: u64) {
         if let Some(going) = self.going.get_mut(actor) {

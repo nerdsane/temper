@@ -368,8 +368,8 @@ pub struct Options {
     pub work_between_faults: usize,
     /// The outside world this run's nodes reach. With it, every node up runs its outside work as a node does
     /// (S-WORK-07), and that work takes a turn on every transition, unless its node is stalled. Its node's death
-    /// takes it, and a node that boots starts it again. Such work outlasts any lease, so while no faults are on, a
-    /// node that stops is replaced at once, as a supervisor would, and a roll stops where it stands.
+    /// takes it, and a node that boots starts it again. What a node hears of its actors' commits is the seam's node
+    /// part, so such a run has `seam` on.
     pub outside: Option<OutsideWork>,
 }
 
@@ -951,10 +951,8 @@ pub struct Sim<M: MakesMachine> {
     log: Vec<String>,
     /// Every node's outside work, if this run gives it any (`Options::outside`).
     outside_work: node_work::NodesWork,
-    /// Whose commits each node has heard are durable and has yet to tell its work.
-    durable_heard: Vec<(u64, String, u64)>,
-    /// The nodes that have said they stopped since they last booted.
-    said_stopped: BTreeSet<u64>,
+    /// The commits each node has heard are confirmed and has yet to tell its work of.
+    confirmed_heard: Vec<(u64, String, u64)>,
     taking_outside_turns: bool,
 }
 
@@ -985,7 +983,8 @@ const ORDINARY: [(Move, u32); 9] = [
 
 impl<M: MakesMachine> Sim<M> {
     /// Boot the nodes, and let them take their leases.
-    pub fn start(seed: u64, options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
+    pub fn start(seed: u64, mut options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
+        options.seam |= options.outside.is_some();
         let mut sim = Self {
             cluster: Cluster::of_actor(),
             seed,
@@ -1043,8 +1042,7 @@ impl<M: MakesMachine> Sim<M> {
             plant_fired: false,
             log: vec![],
             outside_work: node_work::NodesWork::default(),
-            durable_heard: vec![],
-            said_stopped: BTreeSet::new(),
+            confirmed_heard: vec![],
             taking_outside_turns: false,
         };
         sim.cluster.record_outputs();
@@ -2080,29 +2078,12 @@ impl<M: MakesMachine> Sim<M> {
     }
     fn outside_turns_of(&mut self, outside: &OutsideWork, scenario: &mut impl Scenario) -> Result<(), Failure> {
         loop {
-            if self.options.faults.is_empty() {
-                for step in self.roll_ends() {
-                    self.take_alone(step, scenario)?;
-                }
-                // A node that said it stopped, and not one still waiting to take its lease.
-                for node in std::mem::take(&mut self.said_stopped) {
-                    if !self.cluster.booted(node) {
-                        continue;
-                    }
-                    if self.cluster.paused(node) || !self.cluster.stopped(node) {
-                        self.said_stopped.insert(node);
-                        continue;
-                    }
-                    self.take_alone(Step::Crash(node), scenario)?;
-                    self.take_alone(Step::Boot(node), scenario)?;
-                }
-            }
             for node in self.options.nodes.clone() {
                 if !self.cluster.booted(node) {
                     self.outside_work.node_down(node);
                 }
             }
-            for (node, actor, epoch) in std::mem::take(&mut self.durable_heard) {
+            for (node, actor, epoch) in std::mem::take(&mut self.confirmed_heard) {
                 if self.cluster.booted(node) {
                     self.outside_work.heard((node, self.seed), outside, &actor, epoch);
                 }
@@ -2158,15 +2139,9 @@ impl<M: MakesMachine> Sim<M> {
         let outputs = self.cluster.take_outputs();
         for output in &outputs {
             self.trace.absorb(output);
-            match output {
-                (node, Output::Engine(EngineOutput::Notice(Notice::Durable { activation, .. }))) => {
-                    self.durable_heard
-                        .push((*node, scenario_name(&activation.actor), activation.epoch));
-                }
-                (node, Output::Engine(EngineOutput::Owner(Effect::Stopped(_)))) => {
-                    self.said_stopped.insert(*node);
-                }
-                _ => {}
+            if let (node, Output::Engine(EngineOutput::Confirmed { activation, .. })) = output {
+                self.confirmed_heard
+                    .push((*node, scenario_name(&activation.actor), activation.epoch));
             }
         }
         self.runs.after_step(&outputs, &self.cluster);

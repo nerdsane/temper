@@ -1,6 +1,6 @@
 //! A node's outside work in a run (S-WORK-07): the real [`NodeWork`] over the real door, with only the I/O boundary
 //! stood in for. An ask is a step the seed's schedule hears of, a wait reads the run's clock, and what a node hears of
-//! a commit is the engine's own word that it is durable. Each takes a turn on every transition unless its node is
+//! a commit is the engine's own word that it is confirmed. Each takes a turn on every transition unless its node is
 //! stalled, dies with its node, and starts again when the node boots.
 
 use std::collections::BTreeMap;
@@ -125,7 +125,7 @@ impl NodesWork {
         })
     }
 
-    /// This node holds this actor under this epoch, and a commit of it is durable.
+    /// This node holds this actor under this epoch, and a commit of it is confirmed.
     pub(crate) fn heard(&mut self, (node, seed): (u64, u64), outside: &OutsideWork, actor: &str, epoch: u64) {
         self.on_node(node, seed, outside).work.heard(actor, epoch);
     }
