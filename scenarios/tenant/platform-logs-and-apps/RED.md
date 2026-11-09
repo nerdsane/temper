@@ -34,6 +34,10 @@ scenario=caller_text_moves_no_key seed=1 commit=53158ebfdc442d0982f7672beb53340a
 
 scenario=platform_facts_live_in_their_logs seed=1 commit=df87e96f42cbed8677b9d05f2ad88ea97eff513a assertion=an identity record is not in the tenant's log
 
+Main then changed `crates/temper-scenarios/src/main.rs`, which the line above can't outlast, so this is the same red again with main merged in.
+
+scenario=platform_facts_live_in_their_logs seed=1 commit=c93f4408c4d1f1d491c5fe6b1051bc37223f5a6b assertion=an identity record is not in the tenant's log
+
 ## What these do not reach yet
 
 Each waits on a machine that is not there, so no scenario here can run it. Whoever counts these rows should know they rest on it.
