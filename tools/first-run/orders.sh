@@ -48,7 +48,8 @@ wait_for_life() {
     echo "the node did not come up"; exit 1
 }
 n=0
-# <who> <method> <path> [body] [key]: prints what it asked and what it heard, with how long that took.
+# <who> <method> <path> [body, or @ and a file whose bytes are the body] [key]: prints what it asked and what it heard,
+# with how long that took.
 call() {
     local who=$1 method=$2 path=$3 body=${4:-} key=${5:-} conf args=() out timed
     n=$((n + 1))
@@ -56,7 +57,9 @@ call() {
     conf=$(mktemp "$keys/curl.XXXXXX")
     out=$(mktemp "$base/out/said.XXXXXX")
     { [ "$who" = none ] || printf 'header = "Authorization: Bearer %s"\n' "$(cat "$keys/$who.token")"; } >"$conf"
-    if [ "$method" = POST ]; then
+    if [ "$method" = POST ] && [ "${body:0:1}" = @ ]; then
+        args=(-X POST -H "Idempotency-Key: $key" --data-binary "$body")
+    elif [ "$method" = POST ]; then
         printf '%s' "$body" >"$out.body"
         args=(-X POST -H "Idempotency-Key: $key" --data-binary "@$out.body")
     fi
@@ -105,12 +108,14 @@ echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
 serving=(--app "$prefix_a" "$hash" "$base/stores/$prefix_a/$hash" --app "$prefix_b" "$hash" "$base/stores/$prefix_b/$hash")
 start_node "${serving[@]}"
 wait_for_life 2
-call ann POST "/apps/$a/bundles" "$(cat "$spec")"
-call ann POST "/apps/$b/bundles" "$(cat "$spec")"
+# The bundle's bytes as admission read them, since its hash is over them.
+call ann POST "/apps/$a/bundles" "@$spec"
+call ann POST "/apps/$b/bundles" "@$spec"
 
 echo "---- a create that names no id, and what its receipt says ----"
 call ann POST "/apps/$a/tdata/Order/App.place" "$(place first "$big")" first-order
 order=$(said id)
+[ -n "$order" ] || { echo "no id came back, so nothing more here would say anything"; kill -9 "$pid"; exit 1; }
 call ann POST "/apps/$a/tdata/Order/App.place" "$(place first "$big")" first-order
 call ann POST "/apps/$a/tdata/Order/App.place" "$(place "another body" "$big")" first-order
 call bea POST "/apps/$a/tdata/Order/App.place" "$(place hers 7)" first-order
