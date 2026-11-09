@@ -50,12 +50,12 @@ exit 0
 //!
 //! The door is on the real path (SPEC, and the model's `mint_scope_handle`). The host's transaction is made
 //! only with the handle minted for its move, from the name the runtime holds the actor under, and a machine
-//! reaches state only through `Txn`. Every state op starts at the handle and a send's bare name stays under it.
-//! A handler's `ctx` goes nowhere else, nothing else in a kernel crate names `Ctx` or is an `Actor`, and an
-//! activation stops at a name the door refused, so such an actor serves nothing. The cluster's own log is the one
-//! exception: it holds no tenant's or app's state (S-LOG-11), and its name is one the door refuses. No kernel code
-//! outside the two scope files builds a scope from values, which is the Rust form of the model's
-//! `scope_handle_from_the_request`.
+//! reaches state only through `Txn`, on the one database the runtime holds under that name. A send's bare name
+//! stays under the handle. A handler's `ctx` goes nowhere else, and nothing else in a kernel crate names `Ctx` or
+//! is an `Actor`. An activation stops at a name the door refused unless its machine says it runs in no scope,
+//! which only the platform machine does, for the cluster's own log: that log holds no tenant's or app's state
+//! (S-LOG-11), and its name is one the door refuses. No kernel code outside the two scope files builds a scope
+//! from values, which is the Rust form of the model's `scope_handle_from_the_request`.
 //!
 //! A key's id comes from a handle too. It holds its scope's prefix privately, every way of making one but the
 //! read-back takes a handle and writes the prefix from it, and the read-back is `pub(crate)`, named only by the
@@ -100,6 +100,7 @@ exit 0
 //!   in code can name any id, and a `Journaled` made from it can reach `KeyTable`. It is the same for any record
 //!   a commit holds: what is in an actor's log is held by S-LOG-04 and S-COMMIT-01.
 //! - That the simulator's one app is a run's only one. Two tenants in one run is S-TENANT-07's to bring.
+//! - A name that is not the cluster's reaching the platform machine: it reads every name in no scope as that log.
 
 #[allow(dead_code)]
 #[path = "ROOT/tools/temper-v2/src/structure/reading.rs"]
@@ -275,32 +276,23 @@ const HOST_FILE_CTX_NAMED: usize = 2;
 const TXN: &str = "HandlerTxn";
 const TXN_FIELDS: &str = "< > { ctx : & mut Ctx , scope : Result < RunningScope , InputError > , now_ms : u64 , }";
 const TXN_HEADER: &str = "< > HandlerTxn < >";
-const TXN_FNS: [(&str, &str); 2] = [
-    (
-        "new",
-        "let now_ms = Now :: sample ( ) . wall_ms ; let scope = running_scope ( ctx ) ; Self { ctx , scope , now_ms }",
-    ),
-    (
-        "handle",
-        "match & self . scope { Err ( why ) if self . ctx . actor ( ) ! = CLUSTER_LOG = > Err ( MachineError :: from ( * why ) ) , _ = > Ok ( ( ) ) , }",
-    ),
-];
+const TXN_FNS: [(&str, &str); 1] = [(
+    "new",
+    "let now_ms = Now :: sample ( ) . wall_ms ; let scope = running_scope ( ctx ) ; Self { ctx , scope , now_ms }",
+)];
 const SEAM_HEADER: &str = "Txn for HandlerTxn < >";
-/// What in the seam is no read or write of the actor's state, and the send, which goes through the handle by name.
-const SEAM_APART: [(&str, &str); 3] = [
-    ("now", "self . now_ms"),
-    ("epoch", "self . ctx . epoch ( )"),
-    (
-        "send",
-        "if let Ok ( scope ) = & self . scope { self . ctx . send ( name_under ( scope , to ) , id , body ) ; }",
-    ),
-];
-/// How every other op of the seam starts.
-const THROUGH_THE_HANDLE: &str = "self . handle ( ) ? ;";
-/// An activation tells its machine the handle of its transaction, and goes no further on a name the door
-/// refused, whatever its machine does with `start`.
+/// How the seam sends: under the handle, by name.
+const SEAM_SEND: &str = "if let Ok ( scope ) = & self . scope { self . ctx . send ( name_under ( scope , to ) , id , body ) ; }";
+/// An activation tells its machine the handle of its transaction, and goes no further on what the machine says
+/// about a name the door refused, whatever it does with `start`.
 const ACTIVATE_STARTS: &str = "let mut machine = M :: machine ( ) ; let mut txn = HandlerTxn :: new ( ctx ) ; \
-     machine . runs_in ( txn . scope . clone ( ) ) ; txn . handle ( ) . map_err ( | e | e . 0 ) ? ;";
+     machine . runs_in ( txn . scope . clone ( ) ) . map_err ( | e | e . 0 ) ? ;";
+const MACHINE_FILE: &str = "crates/temper-kernel/src/lib.rs";
+const PLATFORM_FILE: &str = "crates/temper-kernel/src/platform.rs";
+const RUNS_IN: &str = "runs_in";
+/// What a machine does with a name in no scope unless it says otherwise: it serves nothing.
+const RUNS_IN_REFUSES: &str =
+    "fn runs_in ( & mut self , running : Result < RunningScope , InputError > ) - > Result < ( ) , MachineError > { running . map ( drop ) . map_err ( MachineError :: from ) }";
 const HOST_ACTOR: &str = "< M : temper_kernel :: MakesMachine > Actor for Hosted < M >";
 const HOST_RUNTIME_IMPORT: &str = "use temperd_execution :: actor :: { Actor , Ctx , Timer } ;";
 const CTX_PARAMETER: [&str; 5] = ["ctx", ":", "&", "mut", "Ctx"];
@@ -1037,6 +1029,20 @@ fn off_the_real_path(source: &Source) -> Vec<String> {
             ));
         }
     }
+    // A machine runs in no scope only by saying so, and the default says no.
+    for function in functions(tokens).iter().filter(|function| function.name == RUNS_IN) {
+        let fine = match file {
+            MACHINE_FILE => function.whole == RUNS_IN_REFUSES,
+            PLATFORM_FILE => function.header == "ActorMachine for PlatformMachine",
+            _ => false,
+        };
+        if !fine {
+            found.push(format!(
+                "{RUNS_IN} here: the default in {MACHINE_FILE} is `{RUNS_IN_REFUSES}`, so an actor the door refused serves \
+                 nothing, and only the platform machine, for the cluster's log, runs in no scope"
+            ));
+        }
+    }
     if file != IR_FILE && file != KERNEL_FILE {
         for at in (0..tokens.len()).filter(|&at| SCOPES.contains(&tokens[at].as_str())) {
             let after = if word(tokens, at + 1) == ">" { at + 2 } else { at + 1 };
@@ -1077,17 +1083,8 @@ fn real_path(source: &Source) -> Vec<String> {
     if of_seam.is_empty() {
         broken.push(format!("`impl {SEAM_HEADER}` is not here, so the seam can't be read"));
     }
-    for function in of_seam {
-        match SEAM_APART.iter().find(|(name, _)| *name == function.name) {
-            Some((_, body)) if function.body == *body => {}
-            Some((name, body)) => broken.push(format!("the seam's {name} must be `{body}`, and is `{}`", function.body)),
-            None if function.body.starts_with(THROUGH_THE_HANDLE) => {}
-            None => broken.push(format!(
-                "the seam's {} must start `{THROUGH_THE_HANDLE}`, so that no read or write goes round this move's handle, \
-                 and is `{}`",
-                function.name, function.body
-            )),
-        }
+    if !of_seam.iter().any(|function| function.name == "send" && function.body == SEAM_SEND) {
+        broken.push(format!("the seam's send must be `{SEAM_SEND}`, so that a bare name stays inside its own scope"));
     }
     // A move's transaction is the only thing a handler's `ctx` makes.
     let blocks = impl_blocks(tokens);
