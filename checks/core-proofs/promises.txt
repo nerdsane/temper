@@ -12,3 +12,5 @@ d8f5c895118d1520419b3faa017485340d3a52a6bd995b24f520ad816b09c944  crates/temper-
 2ade84c6bb5b493086381808dc749adbe93ac0664f4cb98205dea1fcf6789f39  crates/temper-check/src/explorer/search.rs
 8a50290ba6e604dd9995c792579ed169cf7a9858dc3d9c64d82a641d2e429ed4  crates/temper-check/src/explorer/store.rs
 7b47ce1d4bd9decfd55fc8a8a4de60a6531134347c6fc39a9db5dc0da4edbcf9  crates/temper-kernel/src/commit.rs
+936f42242d2ce4846a941e3ff11c6eee7cb477bd9ed800cd66eddf1cd6578402  crates/temper-quint-parser/src/lexer.rs
+2c693f9910a7ff2a877facd1c8898e5cef8ca0eeef6c651b9991bdf485535eb0  crates/temper-quint-parser/src/parser.rs
