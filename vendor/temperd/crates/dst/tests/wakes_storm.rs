@@ -24,7 +24,7 @@ const REACHED: [&str; 12] = [
 
 /// The code probes these 60 seeds never take. The list is exact, so a probe that starts or stops
 /// being taken fails the test.
-const NEVER_TAKEN: [&str; 43] = [
+const NEVER_TAKEN: [&str; 41] = [
     "execution: commit failed",
     "execution: load waited behind leftover work",
     "messaging: a named node without the actor type gave up the record",
@@ -43,7 +43,6 @@ const NEVER_TAKEN: [&str; 43] = [
     "messaging: no node can run this, and the send waits",
     "messaging: open ran past its limit",
     "messaging: owner's lease names another node",
-    "messaging: pick chose this node",
     "messaging: pick left out a node that refused this send",
     "messaging: pick left out a node whose lease lacks the actor type",
     "messaging: refusal names this node",
@@ -66,7 +65,6 @@ const NEVER_TAKEN: [&str; 43] = [
     "storage: conflicted upload read back missing",
     "storage: listing held an unknown name",
     "timers: a run planned after its actor left",
-    "timers: a scanner lost its record",
     "timers: a scanner record did not parse",
 ];
 

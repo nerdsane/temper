@@ -28,7 +28,7 @@ const REACHED: [&str; 19] = [
     "a node with an empty disk found the same",
 ];
 /// The probes these seeds never take. The list is exact, so a probe that starts or stops being taken fails the test.
-const NEVER_TAKEN: [&str; 39] = [
+const NEVER_TAKEN: [&str; 38] = [
     "execution: commit failed",
     "execution: handler returned OK past its limit",
     "execution: hook ran past its limit",
@@ -65,7 +65,6 @@ const NEVER_TAKEN: [&str; 39] = [
     "storage: a listed object was gone",
     "storage: conflicted upload read back missing",
     "storage: listing held an unknown name",
-    "timers: a rollback deleted the entry it took",
     "timers: a run planned after its actor left",
     "timers: a scanner record did not parse",
 ];

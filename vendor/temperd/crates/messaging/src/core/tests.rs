@@ -1710,6 +1710,11 @@ fn wake_ended(out: &[Effect]) -> Option<Result<Vec<u8>, SendError>> {
         _ => None,
     })
 }
+/// An entry that names this actor, which is all a node takes a wake for.
+fn entry_of(actor: &str) -> String {
+    let segment = temperd_ownership::actor_segment(actor);
+    format!("wake/2026-11-08/10/00/{segment}/1-1")
+}
 fn handed_over(out: &[Effect]) -> bool {
     out.contains(&Effect::Wake {
         actor: "a".into(),
@@ -1947,7 +1952,10 @@ fn what_the_engine_says_of_an_actor_answers_every_wake_for_it() {
         for stream in [8, 9] {
             r.step(Event::Arrived {
                 stream,
-                envelope: wake_envelope(),
+                envelope: Envelope {
+                    sequence: stream,
+                    ..wake_envelope()
+                },
                 local: HOLDS,
             });
         }
@@ -2021,12 +2029,18 @@ fn wakes_are_past_the_arrival_limit_like_any_frame() {
     });
     r.step(Event::Arrived {
         stream: 8,
-        envelope: wake_envelope(),
+        envelope: Envelope {
+            sequence: 8,
+            ..wake_envelope()
+        },
         local: NONE,
     });
     let out = r.step(Event::Arrived {
         stream: 9,
-        envelope: wake_envelope(),
+        envelope: Envelope {
+            sequence: 9,
+            ..wake_envelope()
+        },
         local: NONE,
     });
     let (stream, refusal) = responded(&out).expect("a refusal");
@@ -2207,6 +2221,7 @@ impl Rig {
         self.step(Event::Arrived {
             stream,
             envelope: Envelope {
+                sequence: stream,
                 kind: Some(envelope::Kind::Body(body.to_vec())),
                 ..envelope(actor, false)
             },
@@ -2217,7 +2232,8 @@ impl Rig {
         self.step(Event::Arrived {
             stream,
             envelope: Envelope {
-                kind: Some(envelope::Kind::Wake(b"entry".to_vec())),
+                sequence: stream,
+                kind: Some(envelope::Kind::Wake(entry_of(actor).into_bytes())),
                 ..envelope(actor, false)
             },
             local,

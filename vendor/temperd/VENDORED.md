@@ -200,16 +200,16 @@ With these patches, on November 8, before the merges with main: `scripts/run_tes
 
 On the tree merged with main, on November 9: `--lane free`, 511 tests, 8 failed, 1 ignored. The 8 are the storms' `a_seed_reproduces_...` and `..._replays_exactly_after_a_json_round_trip` tests, and the same 8 fail on main without these patches. `--lane timed`, 33 tests, 1 failed, 7 ignored: `a_thousand_loaded_actors_all_answer`, which fails the same way on main without them. `scripts/timers_models.py` finishes as above, and `cargo clippy` and `cargo fmt` are clean as above. The rest of `scripts/check.sh` has not been run there either. The rows "a new run reads its images anew" and "the helpers hear how a start ended" answer for those 8 and for that one.
 
-`docs/messaging.md`, which `crates/messaging` and `models/messaging.qnt` cite, is not in this tree, and the wire's tags it would list are not checked against anything here.
-
 ## For temperd's author
 
-The merge kept the timers branch's stand-in, so a wake looped back to its scanner. With Messaging merged, that was the one thing left between timers and working on more than one node. A scan's wake now takes a message's path, on the wire's existing tag 8. It has no budget, so a failure of any kind leaves the entry for a later scan. An old node refuses a wake frame as a kind it does not run, which ends the wake, so nodes can be replaced one at a time.
+Upstream's main is now the base, so the rows above that upstream's own work replaced need no offering. Of what is left, these change behaviour and may be worth a look, each with its row above:
 
-Another patch of ours, "a wake for an actor another node owns reaches that node", landed apart from this one on the same tag, and the merge row above says how they fit. Of it, what is left is that a load refused because the owner moved after the lookup sends the wake on as a one-way frame.
+- **A frame runs once.** A frame that arrived twice ran its message twice, so a caller told refused, or that its message never ran, could have it run all the same. `atMostOnce` and `retryMeansNotRun` in `models/messaging.qnt` hold only over a wire with no copies, and the test actor's storms take none. Upstream's main has none of this.
+- **Wakes stop at half of a peer's waiting limit, and a wake that never left owes no backoff.** Together these answer soak seed 4693 in upstream's `docs/timers.md`, which it keeps as a limit: wakes in key order that fill a limit on every scan keep a later key out.
+- **A wake's entry must name its actor.** A wake's cleanup deletes any key it names but the actor's current, and upstream checks only that an entry is UTF-8.
+- **A due timer's retry on a full disk, a give-up's record, a confirmed commit told, a start's outcome told, the seam.** These are what a host needs that the runtime had no way to give, and each is off unless asked for.
+- **`Response::to_a_refused_write`.** Upstream's 409 fix, decided where the simulated bucket can ask it too, so a run goes through the mapping that ships.
 
-That first change alone has a bug, which the second messaging patch above fixes, so offer the two together. As first written, a node answered a wake as soon as it handed it to Execution, and a node that has stopped loads nothing and says nothing. A stopped owner with its process up then answered every wake as delivered, the sender kept its route, and the timer never ran. A node that admits nothing now refuses a wake, for the reason it would give a message.
+The linter's rows are this project's, and the structure lints beside them are generic.
 
-The other two behaviour patches are smaller. Wakes stop at half of a peer's waiting limit, so a backlog leaves callers the other half. And a wake that met that limit never left, so it owes no backoff and the next scan sends it, because otherwise entries that had backed off together could keep one from ever going. The rest are the checks that go with them.
-
-The questions left are under "Limits" in `docs/timers.md`: chiefly where to place an actor nobody owns, an elected scanner cut off from its peers and holding its record while the other nodes wait, and who ends the process of a node that has stopped.
+The questions left are under "Limits" in `docs/timers.md`: chiefly an elected scanner cut off from its peers and holding its record while the other nodes wait, and who ends the process of a node that has stopped.
