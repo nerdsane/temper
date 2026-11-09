@@ -1257,7 +1257,7 @@ fn orders_of(records: &RecordSlots) -> Vec<Vec<usize>> /*@ named orders @*/
 @*/
 {
     let mut orders: Vec<Vec<usize>> = Vec::new();
-    orders.push(Vec::new());
+    orders.insert(0, Vec::new());
     /*@ let ghost first = records.first_slot as int; @*/
     let mut slot = records.first_slot;
     let past = records.first_slot.saturating_add(records.count);
@@ -1380,12 +1380,13 @@ fn with_order(forward: &[usize], first: usize, order: &[usize]) -> Vec<usize> /*
     let length = forward.len();
     let past = first.saturating_add(order.len());
     /*@ proof { assert(length as int == forward@.len()); assert(past == first + order@.len()); } @*/
-    while slot < forward.len()
+    while slot < length
     /*@
         invariant
             slot <= forward@.len(),
             first + order@.len() <= forward@.len(),
             past == first + order@.len(),
+            length == forward@.len(),
             made@.len() == slot,
             forall|at: int| 0 <= at < slot ==> #[trigger] made@[at] == if first <= at < first + order@.len() { order@[at - first] } else { forward@[at] },
         decreases forward@.len() - slot,
@@ -1493,7 +1494,7 @@ fn renamings_up_to<V>(instance: &Instance<V>, most: usize) -> Renamings /*@ name
 @*/
 {
     let mut forwards: Vec<Vec<usize>> = Vec::new();
-    forwards.push(own_slots(instance.slot_count()));
+    forwards.insert(0, own_slots(instance.slot_count()));
     let mut not_renamed: Vec<usize> = Vec::new();
     for records in /*@ it: @*/ instance.records.iter() {
         if !fits_with(records.count, forwards.len(), most)
