@@ -5,7 +5,7 @@ caught      distinct-elim-no-compare: the gate: FAIL distinct_with_another_meani
 caught      distinct-values-no-check: the gate: FAIL names_are_no_values: refused as NoRefutation, not SideConditionFails
 caught      aci-any: the gate: FAIL an_and_normalised_to_what_it_does_not_hold: the checker accepted a proof of a false claim
 caught      instantiate-no-sort: the gate: FAIL instantiating_at_another_sort: the checker accepted a proof of a false claim
-caught      instantiate-no-length: the gate: FAIL steps.txt line 212: marked no, and the checker says passes
+caught      instantiate-no-length: the gate: FAIL steps.txt line 213: marked no, and the checker says passes
 caught      rename-no-capture-check: the gate: FAIL renaming_to_a_bound_variable: refused as NoRefutation, not SideConditionFails
 caught      alpha-no-free-check: the gate: FAIL renaming_a_free_variable: the checker accepted a proof of a false claim
 caught      alpha-no-sort-check: the gate: FAIL renaming_to_another_sort: the checker accepted a proof of a false claim
@@ -40,7 +40,7 @@ caught      poly-rel-zero-scale: the gate: FAIL a_relation_scaled_by_zero: the c
 caught      poly-rel-no-sign: the gate: FAIL a_relation_scaled_by_two_signs: the checker accepted a proof of a false claim
 caught      poly-rel-no-args: the gate: FAIL a_relation_on_differences_nobody_scaled: the checker accepted a proof of a false claim
 caught      mult-neg-no-turn: the gate: FAIL a_negative_scale_keeps_less_than: the checker accepted a proof of a false claim
-caught      tight-wrong-way: the gate: FAIL every_row_no_solver_reaches: an agent's proof was refused: Refusal { command: 5, why: ConclusionDiffers }
+caught      tight-wrong-way: the gate: FAIL neither_more_nor_less_nor_the_same: the checker not-yet, and the manifest says accepts
 caught      sum-always-strict: the gate: FAIL next_record_is_one_expression: the checker not-yet, and the manifest says accepts
 caught      distinct-any-call: the gate: FAIL names_are_no_values: refused as NoRefutation, not SideConditionFails
 caught      assume-any: the gate: FAIL counter_stays_in_bound: 4 questions stayed proved without one of 4 facts, and the proof assumes 4 of them
@@ -53,22 +53,22 @@ caught      stated-ignored: the gate: FAIL states_what_the_rule_does_not_give: r
 caught      subst-may-capture: the gate: FAIL instantiating_would_capture: refused as NoRefutation, not Term
 caught      subst-under-binder: the gate: FAIL an_inner_binder_read_as_the_outer: the checker accepted a proof of a false claim
 caught      witness-of-open: the gate: FAIL a_witness_of_an_open_formula: refused as NoRefutation, not Term
-caught      binder-repeat: the gate: FAIL steps.txt line 342: marked no, and the checker says passes
-caught      binder-empty: the gate: FAIL steps.txt line 341: marked no, and the checker says passes
+caught      binder-repeat: the gate: FAIL an_inner_binder_merged_with_the_one_it_hides: refused as SideConditionFails, not Term
+caught      binder-empty: the gate: FAIL steps.txt line 343: marked no, and the checker says passes
 caught      witness-keeps-frees-wrong: the gate: FAIL members_as_a_map: the checker not-yet, and the manifest says accepts
-caught      ite-branches-any: the gate: FAIL steps.txt line 356: marked no, and the checker says passes
+caught      ite-branches-any: the gate: FAIL steps.txt line 358: marked no, and the checker says passes
 caught      eq-any-sorts: the gate: FAIL a_term_with_no_sort: refused as NoRefutation, not Term
-caught      select-any-index: the gate: FAIL steps.txt line 353: marked no, and the checker says passes
+caught      select-any-index: the gate: FAIL steps.txt line 355: marked no, and the checker says passes
 caught      question-may-say-var: the gate: FAIL holds_a_free_variable_anyway: its question holds_a_free_variable should have a model
 caught      question-may-purify: the gate: FAIL holds_a_skolem_anyway: its question holds_a_skolem should have a model
 caught      question-may-witness: the gate: FAIL holds_a_witness_anyway: its question holds_a_witness should have a model
 caught      reserved-free: the gate: FAIL declares_a_reserved_word_anyway: refused as NoRefutation, not ReservedName
 caught      row-var-rebinds: the gate: FAIL counter_stays_in_bound: the checker accepted a mutant: edited step at command 47
 caught      row-literal-matches-all: the gate: FAIL true_elim_of_an_equality_with_another: the checker accepted a proof of a false claim
-caught      row-kind-any: the gate: FAIL steps.txt line 292: both.out does not record that it refused 1 Term
+caught      row-kind-any: the gate: FAIL steps.txt line 294: both.out does not record that it refused 1 Term
 caught      row-bool-wrong: the gate: FAIL Z3 refutes the table's row bool-xor-false
 caught      list-row-de-morgan-wrong: the gate: FAIL members_as_a_map: the checker not-yet, and the manifest says accepts
-caught      list-row-distrib-wrong: the gate: FAIL steps.txt line 306: marked ok, and the checker says refused 1 ConclusionDiffers
+caught      list-row-distrib-wrong: the gate: FAIL steps.txt line 308: marked ok, and the checker says refused 1 ConclusionDiffers
 caught      list-spread-keeps-identity: the gate: FAIL members_as_a_map: the checker not-yet, and the manifest says accepts
 caught      eval-gt-as-ge: the gate: FAIL each_operator_evaluated: Z3 refutes a step the checker took, by evaluate
 caught      eval-le-as-lt: the gate: FAIL each_operator_evaluated: Z3 refutes a step the checker took, by evaluate
@@ -89,17 +89,59 @@ caught      cnf-and-neg-no-conj: the gate: FAIL next_record_is_one_expression: Z
 caught      cnf-or-pos-no-not: the gate: FAIL unique_owner_over_a_map: the checker not-yet, and the manifest says accepts
 caught      cnf-or-neg-no-not: the gate: FAIL unique_owner_over_a_map: the checker not-yet, and the manifest says accepts
 caught      without-removes-all: the gate: FAIL next_record_is_one_expression: the checker not-yet, and the manifest says accepts
+caught      aci-one-way-only: the gate: FAIL an_and_normalised_to_what_it_does_not_hold: the checker accepted a proof of a false claim
+caught      aci-or-never-tried: the gate: FAIL members_as_a_map: the checker not-yet, and the manifest says accepts
+caught      aci-and-never-tried: the gate: FAIL grant_budget_never_negative: the checker not-yet, and the manifest says accepts
+caught      aci-or-keeps-its-identity: the gate: FAIL members_as_a_map: the checker not-yet, and the manifest says accepts
+caught      aci-and-keeps-its-identity: the gate: FAIL grant_budget_never_negative: the checker not-yet, and the manifest says accepts
+caught      trichotomy-any-first-side: the gate: FAIL steps.txt line 390: marked no, and the checker says passes
+caught      trichotomy-any-second-side: the gate: FAIL steps.txt line 389: marked no, and the checker says passes
+caught      trichotomy-at-least-denies-more: the gate: FAIL neither_more_nor_less_nor_the_same: the checker not-yet, and the manifest says accepts
+caught      trichotomy-at-most-denies-less: the gate: FAIL steps.txt line 370: marked ok, and the checker says refused 3 ConclusionDiffers
+caught      trichotomy-negation-ignored: the gate: FAIL steps.txt line 391: marked no, and the checker says passes
+caught      trichotomy-gives-the-first-again: the gate: FAIL neither_more_nor_less_nor_the_same: the checker not-yet, and the manifest says accepts
+caught      trichotomy-gives-less-for-more: the gate: FAIL steps.txt line 370: marked ok, and the checker says refused 3 ConclusionDiffers
+caught      trichotomy-gives-less-for-equal: the gate: FAIL steps.txt line 372: marked ok, and the checker says refused 3 ConclusionDiffers
+caught      trichotomy-takes-either-order: the gate: FAIL neither_more_nor_less_nor_the_same: the checker accepted a mutant: swapped arguments at command 50
+caught      chain-keeps-its-own-side: the gate: FAIL steps.txt line 474: marked ok, and the checker says refused 3 ConclusionDiffers
+caught      chain-forgets-later-pivots: the gate: FAIL steps.txt line 480: marked ok, and the checker says refused 4 ConclusionDiffers
+caught      chain-first-keeps-its-pivots: the gate: FAIL two_ways_in_and_both_are_shut: the checker not-yet, and the manifest says accepts
+caught      chain-takes-out-every-repeat: the gate: FAIL steps.txt line 476: marked ok, and the checker says refused 3 ConclusionDiffers
+caught      chain-reads-a-literal-as-a-list: the gate: FAIL a_chain_taking_from_a_literal_that_is_no_list: refused as NoRefutation, not PremisesDoNotFit
+caught      chain-no-unit-pivot: the gate: FAIL two_ways_in_and_both_are_shut: the checker not-yet, and the manifest says accepts
+caught      chain-first-no-unit-pivot: the gate: FAIL steps.txt line 472: marked ok, and the checker says refused 3 PremisesDoNotFit
+caught      chain-reads-the-sides-the-other-way: the gate: FAIL two_ways_in_and_both_are_shut: the checker not-yet, and the manifest says accepts
+caught      chain-leaves-the-last-first: the gate: FAIL steps.txt line 474: marked ok, and the checker says refused 3 ConclusionDiffers
+caught      chain-takes-any-number-of-pivots: the gate: FAIL a_chain_with_a_pivot_too_few: refused as PremisesDoNotFit, not ArgumentsDoNotFit
+caught      chain-of-no-pivots: the gate: FAIL a_chain_of_no_pivots: refused as NoRefutation, not ArgumentsDoNotFit
+caught      chain-premise-read-off-by-one: the gate: FAIL two_ways_in_and_both_are_shut: the checker not-yet, and the manifest says accepts
+caught      prenex-merges-any-quantifier: the gate: FAIL a_forall_over_an_exists_merged: refused as NoRefutation, not SideConditionFails
+caught      prenex-stops-at-the-first-level: the gate: FAIL a_forall_merged_only_part_of_the_way: refused as NoRefutation, not SideConditionFails
+caught      prenex-no-comparison: the gate: FAIL each_value_is_that_one_or_is_not: the checker accepted a mutant: wrong rule name at command 12
+caught      prenex-loses-the-outer-binder: the gate: FAIL adding_in_either_order_for_every_pair: the checker not-yet, and the manifest says accepts
+caught      prenex-inner-first: the gate: FAIL steps.txt line 510: marked ok, and the checker says refused 1 SideConditionFails
+caught      prenex-keeps-the-nested-body: the gate: FAIL adding_in_either_order_for_every_pair: the checker not-yet, and the manifest says accepts
+caught      or-taut-no-negation: the gate: FAIL each_value_is_that_one_or_is_not: the checker not-yet, and the manifest says accepts
+caught      or-taut2-no-negation: the gate: FAIL each_value_is_not_that_one_or_is: the checker not-yet, and the manifest says accepts
+caught      or-taut-false: the gate: FAIL each_value_is_that_one_or_is_not: the checker not-yet, and the manifest says accepts
+caught      or-taut2-the-other-way: the gate: FAIL each_value_is_that_one_or_is_not: the checker accepted a mutant: wrong rule name at command 13
+caught      trichotomy-one-denied-twice: the gate: FAIL a_third_relation_from_one_denied_twice: refused as NoRefutation, not SideConditionFails
+caught      absorb-with-no-zero: the gate: FAIL an_and_absorbed_with_no_false_in_it: the checker accepted a proof of a false claim
+caught      absorb-of-what-is-no-list: the gate: FAIL steps.txt line 434: marked no, and the checker says passes
+caught      absorb-to-any-item: the gate: FAIL members_as_a_map: the checker accepted a mutant: wrong rule name at command 88
+caught      absorb-loses-its-zero: the gate: FAIL either_way_needs_another_value: the checker not-yet, and the manifest says accepts
+caught      absorb-nothing-through-an-or: the gate: FAIL steps.txt line 421: marked ok, and the checker says refused 1 SideConditionFails
 caught      aci-flatten-drops: the gate: FAIL members_as_a_map: the checker not-yet, and the manifest says accepts
 caught      symm-loses-not: the gate: FAIL someone_is_still_owner: the checker not-yet, and the manifest says accepts
 caught      skolem-intro-other: the gate: FAIL next_record_is_one_expression: the checker not-yet, and the manifest says accepts
 caught      mult-pos-condition-negative: the gate: FAIL every_row_no_solver_reaches: an agent's proof was refused: Refusal { command: 7, why: ConclusionDiffers }
 caught      sum-ub-eq-any: the gate: FAIL adding_at_least_as_at_most: the checker accepted a proof of a false claim
 caught      question-facts-any-sort: the gate: FAIL a_fact_that_is_no_formula_anyway: its question a_fact_that_is_no_formula should have a model
-caught      suppose-any-sort: the gate: FAIL steps.txt line 334: marked no, and the checker says passes
+caught      suppose-any-sort: the gate: FAIL steps.txt line 336: marked no, and the checker says passes
 caught      lemma-any-checker: the gate: FAIL another_checkers_lemma_is_no_lemma: refused as NoRefutation, not LemmaNotHeld
 caught      datatype-redeclare-any: the gate: FAIL a_lemma_read_over_another_datatype: refused as NoRefutation, not LemmaNotHeld
 caught      declare-any-twice: the gate: FAIL a_lemma_read_over_other_declarations: the checker accepted a proof of a false claim
-caught      tester-any-sort: the gate: FAIL steps.txt line 348: marked no, and the checker says passes
+caught      tester-any-sort: the gate: FAIL steps.txt line 350: marked no, and the checker says passes
 caught      a-selector-said-twice: the gate: FAIL a_constructor_repeats_a_selector_to_prove_false: its question a_constructor_repeats_a_selector should have a model
 caught      a-constructor-said-twice: the gate: FAIL a_constructor_said_twice_anyway: its question a_constructor_said_twice should have a model
 caught      a-datatype-with-no-finite-value: the gate: FAIL a_datatype_with_no_finite_value_to_prove_false: its question a_datatype_with_no_finite_value should have a model
@@ -125,6 +167,11 @@ caught      a-solvers-sort-is-a-name: the gate: FAIL a_sort_a_solver_holds_for_i
 caught      a-call-of-nothing: the gate: FAIL a_call_of_nothing_anyway: its question a_call_of_nothing should have a model
 caught      a-binder-hides-no-call: the gate: FAIL a_function_hidden_by_a_binder_anyway: its question a_function_hidden_by_a_binder should have a model
 caught      a-question-may-write-is: the gate: FAIL a_tester_only_the_proof_language_writes_anyway: its question a_tester_only_the_proof_language_writes should have a model
+caught      a-constructor-may-be-a-solvers-function: the gate: FAIL a_constructor_named_as_a_solvers_function_anyway: the checker accepted a proof of a false claim
+caught      a-selector-may-be-a-solvers-function: the gate: FAIL a_selector_named_as_a_solvers_tester_anyway: the checker accepted a proof of a false claim
+caught      is-dash-is-a-name: the gate: FAIL a_selector_named_as_a_solvers_tester_anyway: the checker accepted a proof of a false claim
+caught      a-solvers-family-is-a-name: the gate: FAIL signatures.txt line 245: marked ReservedName, and the checker says reads
+caught      abs-is-a-name: the gate: FAIL signatures.txt line 186: marked ReservedName, and the checker says reads
 caught      ethos-is-handed-no-proof: the gate: FAIL Ethos accepts a real proof with an edited step
 caught      logos-always-says-yes: the gate: FAIL Logos accepts a real proof with an edited step
 caught      basis-drops-the-bounds: the gate: FAIL counter_stays_in_bound: its basis prints the bounds [], and it was given [Printed("the explorer has not run: not yet")]
@@ -132,7 +179,7 @@ caught      basis-names-a-fixed-solver: the gate: FAIL counter_stays_in_bound: i
 caught      basis-keeps-one-kernel-fact: the gate: FAIL timer_rank_goes_down: its basis says it assumes [(DueTimerFiresOrGiveUpIsJournaled, Assumed)], and it was given [DueTimerFiresOrGiveUpIsJournaled, QueuedFollowOnIsDeliveredOrEndsInAJournaledOutco
 caught      coordination-suggests-helper-facts: the gate: FAIL cross_record_with_no_cover: a verdict of rejected:needs-coordination suggests Some("add helper facts or proof steps in the proof language; the checker checks everything")
 caught      a-lemmas-facts-are-the-questions: the gate: FAIL a_lemmas_fact_assumed: the checker accepted a proof of a false claim
-caught      the-translate-command-prints-no-proof: the check: small-checker: proofs/lean/checker/stored/approval_waits_for_a_person.proof is not the proof cvc5 and the translation write today
+caught      the-translate-command-prints-no-proof: the check: small-checker: proofs/lean/checker/stored/adding_in_either_order_for_every_pair.proof is not the proof cvc5 and the translation write today
 caught      the-judge-command-accepts-whatever-it-reads: the check: small-checker: the gate's judge says 'accepted' of a proof that assumes what is no fact
 caught      token-for-any-checker: the gate: FAIL no_number_is_both: its proof gave no token for its own question, or gave one for an edited rule or as another checker's
-137 of 137 Rust plants caught
+184 of 184 Rust plants caught

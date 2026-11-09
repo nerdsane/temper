@@ -238,6 +238,7 @@ fn main() -> ExitCode {
         (ControlRefusal::NoSuchProposal, 404, "no_such_proposal"),
         (ControlRefusal::NotAdmitted, 422, "not_admitted"),
         (ControlRefusal::NotCompiled, 422, "not_compiled"),
+        (ControlRefusal::NotABundle, 422, "not_a_bundle"),
         (ControlRefusal::KeyConflict, 409, "key_conflict"),
     ] {
         let heard = of_control(&reason);
@@ -279,7 +280,7 @@ fn main() -> ExitCode {
     );
 
     // What a machine does on an actor with no files: most say nothing, and it holds no row and takes none.
-    let told = SaysNothing.told_on_nothing(b"anything", 1);
+    let told = SaysNothing.told_on_nothing(None, b"anything", 1);
     expect("a machine with nothing to say", matches!(told, Ok(None)), format!("{told:?}"));
     let mut nothing = NothingStored { now_ms: 1, wrote: false };
     let read = nothing.get(b"any key");
@@ -378,7 +379,7 @@ fn main() -> ExitCode {
         rule
     }));
     let obligations = obligations_of(&built, Asking::OnePerRule);
-    for (rule, writes) in [("total_not_below_zero", "k_agent_kind_is_"), ("someone_is_someone", "k_some_")] {
+    for (rule, writes) in [("total_not_below_zero", "k_agent_kind_is"), ("someone_is_someone", "k_some")] {
         let questions = obligations.iter().find(|obligation| obligation.rule.as_str() == rule);
         let asked = questions.is_some_and(|obligation| {
             matches!(&obligation.questions, Ok(asked) if asked.iter().any(|question| question.contains(writes)))

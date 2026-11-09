@@ -34,6 +34,9 @@ pub struct RuleFacts {
     pub mentions: Vec<usize>,
     /// Those of them whose records the rule compares with each other.
     pub compares: Vec<usize>,
+    /// How many records of each type it names the rule takes to break, past what naming and comparing them holds: a
+    /// number it compares a count of them with. None says 0.
+    pub at_least: usize,
 }
 
 /// Where one input's values come from (S-VERIFY-04).

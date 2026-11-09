@@ -1,13 +1,13 @@
 # Results of the pending-work model
 
-Run on a the upstream team workspace at commit `96acf22f`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
+Run on a workspace at commit `e8618871a`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
 
 ## Searches
 
 | Arguments | States | Generated | Depth | Seconds | Properties | Witnesses not reached |
 |---|---:|---:|---:|---:|---|---|
-| `--size=default` | 760,608 | 1,169,702 | 12 | 8.5 | 9 hold | none |
-| `--size=at-most-once` | 574,262 | 866,779 | 12 | 6.0 | 9 hold | `a_retry_of_a_call_sends_again_under_its_key` |
+| `--size=default` | 760,608 | 1,169,702 | 12 | 15.5 | 9 hold | none |
+| `--size=at-most-once` | 574,262 | 866,779 | 12 | 11.3 | 9 hold | `a_retry_of_a_call_sends_again_under_its_key` |
 
 ## Each rule taken out
 

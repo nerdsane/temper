@@ -8948,9 +8948,19 @@ impl Default for Terms {
     }
 }
 
+/*@ verus! { @*/
+
 impl Terms {
     /// An arena that holds Bool, Int, `true` and `false`, under the ids the constants above give them.
-    pub fn new() -> Self {
+    pub fn new() -> Self /*@ named fresh @*/
+    /*@
+        requires
+            keys_are_lawful(),
+            declarations_are_lawful(),
+        ensures
+            fresh.well(),
+            fresh.ready(),
+    @*/ {
         Self::starting(WalkLimits {
             recursion: RECURSION,
             nodes: TERM_NODES,
@@ -8959,7 +8969,19 @@ impl Terms {
     }
 
     /// The text of a name.
-    pub fn name_text(&self, name: NameId) -> Option<&str> {
-        self.names.get(name.0).map(String::as_str)
+    pub fn name_text(&self, name: NameId) -> Option<&str> /*@ named text @*/
+    /*@
+        ensures
+            match text {
+                Some(said) => self.holds_name(name) && said@ == self.text_of(name),
+                None => !self.holds_name(name),
+            },
+    @*/ {
+        match self.names.as_slice().get(name.0) {
+            Some(held) => Some(held.as_str()),
+            None => None,
+        }
     }
 }
+
+/*@ } @*/
