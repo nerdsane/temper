@@ -1720,12 +1720,12 @@ impl<'a> Reader<'a> {
         Some(u64::from_be_bytes(*word))
     }
 
-    fn count(&mut self) -> Option<usize> {
+    fn next_count(&mut self) -> Option<usize> {
         usize::try_from(self.number()?).ok()
     }
 
     fn piece(&mut self) -> Option<&'a [u8]> {
-        let count = self.count()?;
+        let count = self.next_count()?;
         let (piece, rest) = self.bytes.split_at_checked(count)?;
         self.bytes = rest;
         Some(piece)
@@ -1788,7 +1788,7 @@ impl<'a> Reader<'a> {
             }),
             b'g' => {
                 let mut fields = BTreeMap::new();
-                for _ in 0..self.count()? {
+                for _ in 0..self.next_count()? {
                     let name = self.name()?;
                     fields.insert(name, self.value(below.child())?);
                 }
@@ -1796,21 +1796,21 @@ impl<'a> Reader<'a> {
             }
             b'h' => {
                 let mut items = Vec::new();
-                for _ in 0..self.count()? {
+                for _ in 0..self.next_count()? {
                     items.push(self.value(below.child())?);
                 }
                 Value::List(items)
             }
             b'i' => {
                 let mut items = std::collections::BTreeSet::new();
-                for _ in 0..self.count()? {
+                for _ in 0..self.next_count()? {
                     items.insert(self.value(below.child())?);
                 }
                 Value::Set(items)
             }
             b'j' => {
                 let mut entries = BTreeMap::new();
-                for _ in 0..self.count()? {
+                for _ in 0..self.next_count()? {
                     let key = self.value(below.child())?;
                     entries.insert(key, self.value(below.child())?);
                 }
@@ -1850,7 +1850,7 @@ impl<'a> Reader<'a> {
 
     fn fields(&mut self) -> Option<BTreeMap<Name, Value>> {
         let mut fields = BTreeMap::new();
-        for _ in 0..self.count()? {
+        for _ in 0..self.next_count()? {
             let name = self.name()?;
             fields.insert(name, self.value(DepthLeft::of(RECURSION))?);
         }
@@ -1882,7 +1882,7 @@ impl<'a> Reader<'a> {
         let record = self.id()?;
         let cause = self.cause()?;
         let mut paths = Vec::new();
-        for _ in 0..self.count()? {
+        for _ in 0..self.next_count()? {
             paths.push(self.name()?);
         }
         Some(AnswerRow {
@@ -1897,27 +1897,27 @@ impl<'a> Reader<'a> {
 
 fn read_state(reader: &mut Reader<'_>) -> Option<AppState> {
     let mut state = AppState::default();
-    for _ in 0..reader.count()? {
+    for _ in 0..reader.next_count()? {
         let record = reader.name()?;
         let mut rows = BTreeMap::new();
-        for _ in 0..reader.count()? {
+        for _ in 0..reader.next_count()? {
             let id = reader.id()?;
             rows.insert(id, reader.fields()?);
         }
         state.records.insert(record, rows);
     }
-    for _ in 0..reader.count()? {
+    for _ in 0..reader.next_count()? {
         let lane = Lane {
             from: reader.actor()?,
             to: reader.actor()?,
         };
         let mut rows = Vec::new();
-        for _ in 0..reader.count()? {
+        for _ in 0..reader.next_count()? {
             rows.push(reader.queued()?);
         }
         state.lanes.insert(lane, rows);
     }
-    for _ in 0..reader.count()? {
+    for _ in 0..reader.next_count()? {
         let actor = reader.actor()?;
         let timer = reader.name()?;
         let row = TimerRow {
@@ -1928,7 +1928,7 @@ fn read_state(reader: &mut Reader<'_>) -> Option<AppState> {
         };
         state.timers.insert((actor, timer), row);
     }
-    for _ in 0..reader.count()? {
+    for _ in 0..reader.next_count()? {
         state.answers.push(reader.answer()?);
     }
     if reader.flag()? {
