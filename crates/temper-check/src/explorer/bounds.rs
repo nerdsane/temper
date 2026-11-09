@@ -542,7 +542,11 @@ fn reach_from(messages: &[(usize, usize)], starts: &[usize], also: &[usize]) -> 
 fn types_of<V>(facts: &AppFacts<V>, rule: &RuleFacts) -> Vec<usize> /*@ named types @*/
 /*@ ensures is_reach_of(facts.messages@, rule.mentions@, rule.compares@, types@), @*/
 {
-    reach_from(facts.messages.as_slice(), rule.mentions.as_slice(), rule.compares.as_slice())
+    reach_from(
+        facts.messages.as_slice(),
+        rule.mentions.as_slice(),
+        rule.compares.as_slice(),
+    )
 }
 
 /*@
