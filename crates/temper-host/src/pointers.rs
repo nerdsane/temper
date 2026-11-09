@@ -67,6 +67,12 @@ pub fn board_key(running: &RunningScope, row: NodeRow) -> Option<Vec<u8>> {
     })
 }
 
+/// The row that says the last deploy of this app the barrier has passed on this node.
+#[must_use]
+pub fn barrier_key(app: &str) -> Vec<u8> {
+    key_of(NodeRow::Barrier, app)
+}
+
 /// What a whole actor's start waits on, as whatever runs its node asks: this row says it does.
 #[must_use]
 pub fn waiting_key(actor: &str) -> Vec<u8> {
@@ -324,14 +330,6 @@ impl OnNode {
         if swapped {
             let control = format!("{app}{CONTROL_ACTOR}");
             for actor in facts.held_under(app).into_iter().filter(|actor| *actor != control) {
-                work.push(NodeWork::Ask {
-                    asked: Asked::Conversion { app: app.to_owned() },
-                    actor: actor.clone(),
-                    body: KernelMove {
-                        cause: KernelCause::Conversion { deploy: position },
-                    }
-                    .to_bytes(),
-                });
                 let open = facts.open_work(&actor);
                 if !open.messages.is_empty() || open.no_caller {
                     let older = Older {
@@ -378,7 +376,7 @@ impl OnNode {
         if self.older.is_empty() && self.older_life_settled && self.passed.is_none_or(|passed| passed < adopted) {
             self.passed = Some(adopted);
             work.push(NodeWork::Put {
-                key: key_of(NodeRow::Barrier, app),
+                key: barrier_key(app),
                 value: adopted.to_be_bytes().to_vec(),
             });
         }

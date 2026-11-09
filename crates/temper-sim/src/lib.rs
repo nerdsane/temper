@@ -41,9 +41,10 @@ use temper_host::Given;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::node_task;
-use temper_host::pointers::{Asked, NodeFacts, NodeWork, OpenWork, Pointers, Standing, waiting_key};
+use temper_host::pointers::{Asked, NodeFacts, NodeWork, OpenWork, Pointers, Standing, barrier_key, waiting_key};
 use temper_ir::limits::ACTOR_IDLE_PERIOD;
 use temper_kernel::commit::{MoveRequest, Serving};
+use temper_kernel::control::position_on_board;
 use temper_kernel::history::{HistoryOutcome, history_outcome};
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, heard_refusal, read_outcome, write_outcome};
 use temper_kernel::platform::CLUSTER_LOG;
@@ -848,6 +849,14 @@ impl NodeView<'_> {
     pub fn board(&self) -> Vec<Row> {
         self.cluster.board_rows(self.id)
     }
+    /// The last deploy of the app whose names start with this that this life of this node has passed.
+    #[must_use]
+    pub fn barrier_passed(&self, app: &str) -> Option<u64> {
+        let key = barrier_key(app);
+        let rows = self.cluster.board_rows(self.id);
+        let row = rows.into_iter().find(|(at, _)| *at == key)?;
+        position_on_board(&row.1)
+    }
     pub fn rows(&self, actor: &str, prefix: &[u8]) -> Rows {
         self.cluster.rows(self.id, actor, prefix)
     }
@@ -1076,6 +1085,9 @@ pub const fn node_of(step: &Step) -> Option<u64> {
     }
 }
 
+/// The most steps a node's executor takes between a turn and its work.
+const MOST_STEPS_BETWEEN_A_TURN: usize = 16;
+
 /// What a node's turn at its apps' pointers reads of the simulated node and bucket, by the same reads as the checks
 /// here. A listing and an owner read therefore take no step of their own and can't fail here. They only say when an
 /// answer may come, and nothing in them can make one come too soon but a read that says what the bucket does not hold.
@@ -1227,6 +1239,10 @@ pub struct Sim<M: MakesMachine> {
     node_replies: Vec<(u64, Asked, Option<Vec<u8>>)>,
     /// A node's turn is under way, and what it asks must not start another.
     in_node_turn: bool,
+    /// What a script holds for the moment a node's turn would move a row and has not: the node, the actor and the body.
+    when_a_row_moves: Vec<(u64, String, Vec<u8>)>,
+    /// What a node's executor does while its turn's work waits, a stream of its own so a run with no turn is the run it was.
+    between_a_turn: Schedule,
     /// What each life of each node keeps of its starts. A boot starts its node's over.
     starts: BTreeMap<u64, NodeStarts>,
     /// The asks of the cluster's log out now, by call: the node, and its life, each was made on.
@@ -1347,6 +1363,8 @@ impl<M: MakesMachine> Sim<M> {
             node_calls: BTreeMap::new(),
             node_replies: vec![],
             in_node_turn: false,
+            when_a_row_moves: vec![],
+            between_a_turn: Schedule::stream(seed, "between-a-turn-and-its-work"),
         };
         sim.cluster.record_outputs();
         // What every node is started with comes with no fault of its own: its program has it before it serves.
@@ -1586,6 +1604,10 @@ impl<M: MakesMachine> Sim<M> {
 
     /// The bucket's copy of this actor's files rots where it lies, so no restore of it can read them, and its owner
     /// record stays. Says how many files did.
+    /// This request reaches this node at the moment a turn of it has decided to move a row and has not, as a real node's can.
+    pub fn when_a_row_moves(&mut self, node: u64, actor: &str, body: &[u8]) {
+        self.when_a_row_moves.push((node, actor.to_owned(), body.to_vec()));
+    }
     pub fn rot_stored_files(&mut self, actor: &str) -> usize {
         let rotted = self.cluster.rot_stored_files(&runtime_name(actor));
         self.trace.absorb(&("rot_stored_files", actor, rotted));
@@ -2579,6 +2601,7 @@ impl<M: MakesMachine> Sim<M> {
             for node in self.up() {
                 let work = self.node_turn(node)?;
                 any |= !work.is_empty();
+                self.between_a_turn_and_its_work(node, &work, scenario)?;
                 for one in work {
                     self.node_work(node, one, scenario)?;
                 }
@@ -2587,6 +2610,41 @@ impl<M: MakesMachine> Sim<M> {
                 return Ok(());
             }
         }
+    }
+    /// What a node's handlers do between a turn and its work. A real node's driver is a thread of its own (`temper-serve`'s
+    /// `keep_running`) and its board a call away, so a handler can start here, and read a row a turn has decided to move and
+    /// has not moved yet. So when a turn would move a row, the node's executor goes on for as many steps as the seed draws,
+    /// and what a script held for this moment reaches its node first. A turn with no row to move has nothing to lose to this.
+    fn between_a_turn_and_its_work(
+        &mut self,
+        node: u64,
+        work: &[NodeWork],
+        scenario: &mut impl Scenario,
+    ) -> Result<(), Failure> {
+        if !work.iter().any(|one| matches!(one, NodeWork::Put { .. })) {
+            return Ok(());
+        }
+        let (held, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.when_a_row_moves)
+            .into_iter()
+            .partition(|(on, ..)| *on == node);
+        self.when_a_row_moves = others;
+        let most = if held.is_empty() {
+            self.between_a_turn.choose(MOST_STEPS_BETWEEN_A_TURN)
+        } else {
+            MOST_STEPS_BETWEEN_A_TURN
+        };
+        for (_, actor, body) in held {
+            self.send(node, &actor, &body, scenario)?;
+        }
+        for _ in 0..most {
+            let steps = self.executor_steps(node);
+            if steps.is_empty() {
+                break;
+            }
+            let step = steps[self.between_a_turn.choose(steps.len())].clone();
+            self.take(step, scenario)?;
+        }
+        Ok(())
     }
     /// One node's turn. A node that has never been told of an app has nothing on its board, and no turn.
     fn node_turn(&mut self, node: u64) -> Result<Vec<NodeWork>, Failure> {
