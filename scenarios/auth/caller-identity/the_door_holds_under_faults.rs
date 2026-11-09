@@ -638,24 +638,24 @@ impl Load<'_> {
             return Ok(());
         }
         let said = PlatformReply::from_bytes(reply).map_err(|error| format!("a reply did not read: {}", error.0))?;
-        let as_owed = match (owed, &said) {
-            (Owed::Commits | Owed::Recorded, PlatformReply::Applied { .. }) => true,
-            (
-                Owed::Recorded,
-                PlatformReply::Refused {
-                    reason: PlatformRefusal::AlreadyRecorded,
-                    ..
-                },
-            ) => true,
-            (
-                Owed::NotAllowed,
-                PlatformReply::Refused {
-                    reason: PlatformRefusal::NotAllowed,
-                    ..
-                },
-            ) => true,
-            _ => false,
-        };
+        let as_owed = matches!(
+            (owed, &said),
+            (Owed::Commits | Owed::Recorded, PlatformReply::Applied { .. })
+                | (
+                    Owed::Recorded,
+                    PlatformReply::Refused {
+                        reason: PlatformRefusal::AlreadyRecorded,
+                        ..
+                    },
+                )
+                | (
+                    Owed::NotAllowed,
+                    PlatformReply::Refused {
+                        reason: PlatformRefusal::NotAllowed,
+                        ..
+                    },
+                )
+        );
         if !as_owed {
             return Err(format!("under faults, an ask that owed {owed:?} got {said:?}"));
         }

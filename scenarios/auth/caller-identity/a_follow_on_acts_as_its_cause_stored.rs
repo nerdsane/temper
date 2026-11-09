@@ -110,8 +110,7 @@ fn act(
     let up: Vec<u64> = world.sim.world().nodes().iter().map(temper_sim::NodeView::id).collect();
     world.sim.pass(last_due, &up, &mut world.checks)?;
     let commits = world.note_log(NOTE)?;
-    let reminds = commits.iter().filter(|commit| commit.action.as_str() == "Remind");
-    if let Some(armed) = reminds.last() {
+    if let Some(armed) = commits.iter().rfind(|commit| commit.action.as_str() == "Remind") {
         let fired = commits.iter().find(|commit| {
             commit.cause == CommitCause::Move(Cause::TimerFire) && commit.caused_by() == Some(armed.position)
         });
