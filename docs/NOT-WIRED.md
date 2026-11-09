@@ -19,7 +19,7 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 | `TransitionTable::new`, `generate_checks`, `GeneratedCheck`, `MoveMachine::new`, `MachineFrom`, `MoveTable` | A machine from an app's table. Only scenarios make one | what serves an admitted bundle on a node | deploy-one-node | yes |
 | `PlatformMachine`, `PlatformRequest::to_bytes`, `PlatformReply::from_bytes` | The platform logs, and how a caller speaks to them | `temper-host/src/platform.rs`, `temper-serve/src/tenants.rs` | platform-logs-and-apps | yes |
 | `write_outcome`, `read_outcome`, `CallEnded`, `MoveReply::from_bytes`, `MoveReply::reflecting`, `FailureCode::sentence` | What a caller hears of a call. Only `temper_sim::Event` reads one, which also holds the only mapping of the runtime's `SendError` to `CallEnded` | the action routes, by way of `temper-host/src/confirm.rs` | first-path, confirmed-outcomes | yes |
-| `ReadRequest::to_bytes` | Asks an actor for a record | the read door | read-door | yes |
+| `ReadRequest::to_bytes`, `read_outcome`, `FailureCode::ReadRefused` | Asks an actor for a record through the read door, which every read of a machine passes (S-READ-01), and what its caller hears. Only scenarios and `checks/49-read-door` ask | the read route in `temper-api`, once first-path lands that crate | read-door | yes |
 | `ScopeHandle::runtime_name`, `actor_key_prefix`, `ActorScope::app_scope`, `actor`, `ActorId::as_str` | The name a door addresses an actor by | the action and read routes | first-path | yes |
 | `MoveMachine::run_move`, `may_go_next` | A follow-on's move, and which follow-on may go next. `checks/49-a-fire-applies-once` prints the first as not yet | what delivers follow-ons | messages-between-actors | yes |
 | `HandlerTxn::send`, `name_under` | The seam's send. No machine sends | the outbox's delivery | messages-between-actors | yes |
@@ -75,6 +75,23 @@ No check, scenario or SPEC entry names these, and nothing needs them, so they ca
 | Piece | What it is | Unit | Route |
 |---|---|---|---|
 | `Span::location`, `QualifiedName::span` | The parser's accessors, which nothing calls | quint-parser | yes |
+
+## What the read door doesn't reach yet (S-READ-01)
+
+Every read of a machine goes through `AuthorizedRead::mint`, and a move's answer holds no value. These surfaces don't exist yet, and each meets `checks/49-read-door` the day it does.
+
+| Surface or part | What it needs | Unit | Route |
+|---|---|---|---|
+| The HTTP read route | `temper-api`, for `GET /apps/<id>/tdata/<Set>('<id>')` beside the action routes | read-door, first-path | yes |
+| Grants at a read | `Authority` is what the machine was made with, not what the control actor's log holds now | deploy-one-node, policy-sheet | yes; no |
+| Lists, totals, `$expand` | A `StoredRecord` from an index row (S-READ-04) | lists-and-offered-moves | no |
+| History | The history reader minting per commit | history-reads | no |
+| Streams and waits | Minting at delivery (S-READ-06, S-WORK-04) | none names them | no |
+| Blob bytes, under a fixed content type and never inline | The upload and download routes (S-READ-08) | none names them | no |
+| Outbound webhooks, module reads, explain answers | Those surfaces | routes-and-webhooks; none names the others | no |
+| Telemetry's personal fields as pseudonyms (S-OBSERVE-03), and why an engine error withheld a read | The telemetry writer. `ReadReply::of` drops the why until then | telemetry | no |
+| A refused read's count (S-READ-02) | The denial event and the control actor's counts | none names them | no |
+| Which row a guard's read picks | A guard names a table and a value picks the row, which only the step knows, so `guard_may_read` asks of every other row of that table. It refuses more than it must, and never less | none names it | no |
 
 ## Can't be wired as the checks stand
 
