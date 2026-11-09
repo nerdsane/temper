@@ -366,6 +366,10 @@ Verus can say there are no others.
   fails on a definition of the Lean a rule's code answers to with no pair and no reason. That forces the reading and
   doesn't do it. And the cases in `both/` run the Rust, which Verus holds to `lean.rs`, against Lean's own checker on
   342 edges, which is what catches a mirror that says something else where a case reaches it.
+- **Where `lean.rs` says more than Lean on what no run reaches.** `build_shape` reads a row's `(and)` as `true`, where Lean
+  has `.app .and []`, and a row of `Singleton` or `List` has no `Row` in Lean: no row of the table writes either but as
+  `Lists.lean` does, and that is read off the table, not proved. `is_key` answers for a sort outside the table where Lean
+  has no such sort, and `sig_fits` is why a run has none. An independent read of the two, rule by rule, found no other.
 - **The gate runs these only where it has Lean.** `checks/49-lean-checker` runs `check.sh`, and a machine with
   no Lean can't pass it. So `checks/43-small-checker` also holds the Rust checker to every case here, with no
   Lean, though only `check.sh` holds the two to each other.
