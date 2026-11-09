@@ -794,11 +794,6 @@ impl NodeView<'_> {
     pub fn timers(&self, actor: &str) -> Result<Option<Vec<String>>, String> {
         self.cluster.timers(self.id, actor)
     }
-    /// How many reads this node's disk has served, over all its lives.
-    #[must_use]
-    pub fn disk_reads(&self) -> u64 {
-        self.cluster.disk_reads(self.id)
-    }
     /// What this actor's latest start here read through its transaction, if it ended ready (S-CLUSTER-06).
     #[must_use]
     pub fn read_by_start(&self, actor: &str) -> Option<StartRead> {

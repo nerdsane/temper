@@ -42,7 +42,6 @@ pub use crate::commit::PlatformPosition as LogPosition;
 use crate::control::read_of_its_log;
 use crate::commit::{
     CommitKey, CommitRecord, MoveRequest, WrittenRecord, append_platform_move, commit_time_after,
-    read_that_did_not_answer,
 };
 use crate::keys::{KeyId, TenantKey, VaultKey};
 use crate::log::{Reader, commit_rows, put_count, put_text, read_value, write_value};
