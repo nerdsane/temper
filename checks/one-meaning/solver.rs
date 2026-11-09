@@ -5,13 +5,13 @@
 //! What the sample leaves out, it says: a quantifier over every value, the function a `filter`, a `transform` or a `fold`
 //! declared for itself, and the library's opaque functions, none of which a solver can compute from what it is told.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
 use temper_check::evaluator::{Evaluator, NotRead};
 use temper_check::obligation::on_terms::{Definition, TEXT_PREFIX, WORD_PREFIX};
-use temper_ir::values::{Int, OpaqueId, Time, Value};
+use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::terms::{NameId, Node, TermId, Terms};
 
 /// What each function of the signature means, in the solver's language. A value is one datatype, a list a chain of
@@ -157,18 +157,22 @@ pub fn value_text(value: &Value) -> Option<String> {
         Value::Text(text) => format!("(of_text {})", quoted(text)),
         Value::User(id) => format!("(of_user {})", text_of_id(id)),
         Value::List(items) => chain(items.iter().map(value_text))?,
-        Value::Set(items) => format!("(set_of {})", chain(items.iter().map(value_text))?),
+        // In the order the definitions above chain them, so that `=` is what it should be, whatever order the IR holds.
+        Value::Set(items) => {
+            let items: BTreeSet<&Value> = items.iter().collect();
+            format!("(set_of {})", chain(items.into_iter().map(value_text))?)
+        }
         Value::Map(entries) => {
+            let entries: BTreeMap<&Value, &Value> = entries.iter().collect();
             let entries = entries
-                .entries()
-                .iter()
+                .into_iter()
                 .map(|(key, held)| entry_text(value_text(key), held));
             format!("(map_of {})", chain(entries)?)
         }
         Value::Record(fields) => {
+            let fields: BTreeMap<&Name, &Value> = fields.iter().collect();
             let entries = fields
-                .entries()
-                .iter()
+                .into_iter()
                 .map(|(name, held)| entry_text(Some(format!("(of_text {})", quoted(name.as_str()))), held));
             format!("(record_of {})", chain(entries)?)
         }
