@@ -14,6 +14,7 @@
 //! What is thin here, and which unit thickens it, is in `docs/NOT-WIRED.md`.
 #![forbid(unsafe_code)]
 
+pub mod http;
 mod json;
 mod refusal;
 mod route;

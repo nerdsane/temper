@@ -40,12 +40,12 @@ pub use temper_ir::values::{Int, Name, OpaqueId, Value};
 
 pub use crate::commit::PlatformPosition as LogPosition;
 use crate::commit::{CommitKey, CommitRecord, MoveRequest, WrittenRecord, append_platform_move, commit_time_after};
+use crate::control::AppMachine;
 use crate::keys::{KeyId, TenantKey, VaultKey};
 use crate::log::{Reader, commit_rows, put_count, put_text, read_value, write_value};
 use crate::outside::OutsideChange;
 pub use crate::presented::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
-use crate::control::AppMachine;
 use crate::{ActorMachine, DueTimer, MachineError, OnNode, Txn};
 
 /// The actor the cluster's platform log is the log of.

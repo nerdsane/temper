@@ -30,7 +30,6 @@ crate temper-wasm kernel
 crate temper-policy kernel
 uses temper-policy cedar-policy-core
 crate temper-io kernel os
-uses temper-io rustls
 crate temper-serve kernel
 crate temper-admission kernel
 crate temper-bundle kernel

@@ -19,7 +19,9 @@ pub enum Status {
     Conflict,
     Gone,
     MovedPast,
+    BodyTooLong,
     Refused,
+    HeadTooLong,
     Unavailable,
 }
 
@@ -34,7 +36,9 @@ impl Status {
             Self::Conflict => "409",
             Self::Gone => "410",
             Self::MovedPast => "412",
+            Self::BodyTooLong => "413",
             Self::Refused => "422",
+            Self::HeadTooLong => "431",
             Self::Unavailable => "503",
         };
         word.parse().unwrap_or(u16::MAX)
