@@ -718,7 +718,11 @@ impl Model for IndexModel {
                     Kind::HeadOnly => Body::Real,
                     _ => Body::Move { rec, op, shape: s.version },
                 };
-                self.stage(&mut t, a, body);
+                // A delete of what is not there, its create lost with a tail, is refused and writes nothing.
+                let refused = op == Op::Delete && Self::content(&s.logs[a].entries).live(rec).is_none();
+                if !refused {
+                    self.stage(&mut t, a, body);
+                }
                 t.logs[a].next += 1;
             }
             Step::Confirm(a) => {
