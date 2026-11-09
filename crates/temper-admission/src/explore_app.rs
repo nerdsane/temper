@@ -1351,10 +1351,13 @@ impl ExploreStep for AppOnTheStep {
                 row: QueuedRow { action, .. },
                 ..
             } => self.action_place(action),
-            AppMove::Fire { row, .. } => match self.app().timer(&row.timer) {
-                Some(timer) => self.action_place(&timer.fires),
-                None => usize::MAX,
-            },
+            AppMove::Fire { row, .. } => {
+                let fires = self
+                    .app()
+                    .timer(&row.timer)
+                    .map(|timer| self.action_place(&timer.fires));
+                fires.unwrap_or(usize::MAX)
+            }
             AppMove::Answer { row, path, .. } => self.action_place(path.as_ref().unwrap_or(&row.maker)),
         }
     }
@@ -1517,12 +1520,10 @@ fn caller_tag(kind: CallerKind) -> u8 {
     }
 }
 
-/// What `read_value` refuses, so that a value too deep to write can't pass for a state.
-const NOT_A_VALUE: u8 = u8::MAX;
-
 fn put_value(value: &Value, depth: DepthLeft, out: &mut Vec<u8>) {
     let Ok(below) = depth.deeper() else {
-        out.push(NOT_A_VALUE);
+        // No value's tag, so that a value too deep to write can't pass for a state.
+        out.push(b'!');
         return;
     };
     let tag_and_piece = |tag: u8, piece: &[u8], out: &mut Vec<u8>| {

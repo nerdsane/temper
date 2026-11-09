@@ -1361,7 +1361,7 @@ impl MoveMachine {
     ) -> Result<MoveReply, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let (reply, _) = if cause == Cause::Request {
-            self.run_write(log, request, None, txn)?
+            self.run_write(log.next_position, log, request, None, txn)?
         } else {
             self.commit_move(log.next_position, log, request, cause, None, txn)?
         };
@@ -1373,6 +1373,7 @@ impl MoveMachine {
     /// does the write run. Comes back with its reply and the last position of the log it was decided on.
     fn run_write(
         &mut self,
+        position: u64,
         log: LogSoFar,
         request: &MoveRequest,
         if_match: Option<u64>,
@@ -1399,7 +1400,7 @@ impl MoveMachine {
                 return refused(RefusedFor::RecordMoved);
             }
         }
-        self.commit_move(log.next_position, log, request, Cause::Request, None, txn)
+        self.commit_move(position, log, request, Cause::Request, None, txn)
     }
 
     /// One move as one append on this log, at the position after it, and if it is a timer's fire, that timer's
@@ -1599,13 +1600,14 @@ impl ActorMachine for MoveMachine {
             Some(b'c') => {
                 let asked = Conditional::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
-                let (reply, decided_on) = self.run_write(log, &asked.request, asked.if_match, txn)?;
+                let (reply, decided_on) =
+                    self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
                 Ok(reply.to_bytes(decided_on))
             }
             _ => {
                 let asked = MoveRequest::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
-                let (reply, decided_on) = self.run_write(log, &asked, None, txn)?;
+                let (reply, decided_on) = self.run_write(log.next_position, log, &asked, None, txn)?;
                 Ok(reply.to_bytes(decided_on))
             }
         }
