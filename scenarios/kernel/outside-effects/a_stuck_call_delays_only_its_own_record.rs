@@ -76,8 +76,12 @@ fn target_of(path: &str) -> String {
     format!("{PREFIX}{path}")
 }
 
+/// A parent's shipment, by the id the step's `ChildId` gives it, the id type's one constructor, so a caller names it
+/// as the move that made it did.
 fn child_of(parent: &str) -> OpaqueId {
-    OpaqueId::of_child(&OpaqueId::new(parent.to_owned()), SHIP)
+    OpaqueId::new(parent.to_owned())
+        .child(SHIP)
+        .expect("a parent's id and a part make a child's id")
 }
 
 fn doors() -> Vec<Door> {
@@ -152,8 +156,8 @@ fn outcome_names(word: &str) -> [String; 4] {
     ["done", "failed", "unknown", "refused"].map(|end| format!("{word}_{end}"))
 }
 
-fn path_of(record: &str, outcome: EffectOutcome) -> String {
-    let [done, failed, unknown, refused] = outcome_names(word_of(record));
+fn path_of(actor: &str, record: &OpaqueId, outcome: EffectOutcome) -> String {
+    let [done, failed, unknown, refused] = outcome_names(word_of(actor, record));
     match outcome {
         EffectOutcome::Answered => done,
         EffectOutcome::Failed => failed,
@@ -162,9 +166,13 @@ fn path_of(record: &str, outcome: EffectOutcome) -> String {
     }
 }
 
-/// A record id's type word: a child's, or its parent's.
-fn word_of(record: &str) -> &'static str {
-    if record.contains('.') { "booking" } else { "charge" }
+/// A record's type word in this actor: its shipment's, or the order's.
+fn word_of(actor: &str, record: &OpaqueId) -> &'static str {
+    if record.as_str() == child_of(actor).as_str() {
+        "booking"
+    } else {
+        "charge"
+    }
 }
 
 fn call(path: &str, word: &str) -> FollowOn {
@@ -447,7 +455,7 @@ fn journal(actor: &str, commit: &CommitRecord, entry: &EffectEntry, folds: &mut 
             if fold.outcome.is_some() {
                 return said("an effect has one outcome");
             }
-            let path = path_of(fold.asked.record.as_str(), *outcome);
+            let path = path_of(actor, &fold.asked.record, *outcome);
             if commit.cause != CommitCause::Move(Cause::EffectAnswer) || commit.action.as_str() != path {
                 return said(&format!(
                     "it commits as {} under {:?}, and not {path}, the declared move it feeds",
@@ -720,7 +728,9 @@ impl Run {
     fn of_the_stuck(&self) -> Going<(Vec<Fold>, Vec<Fold>)> {
         let folds = self.ledger.effects(STUCK)?;
         let child = child_of(STUCK);
-        Ok(folds.into_iter().partition(|fold| fold.asked.record != child))
+        Ok(folds
+            .into_iter()
+            .partition(|fold| fold.asked.record.as_str() != child.as_str()))
     }
 
     fn heard_at(&self, path: &str) -> usize {
