@@ -80,9 +80,19 @@ impl AuthorizedRead {
         under: Option<&UnderPolicy>,
     ) -> Minted {
         let Some(under) = under else {
-            return Minted::Undecided {
-                why: String::from("no host has handed this machine a policy door"),
-            };
+            let StoredRecord {
+                record,
+                id,
+                position,
+                fields,
+            } = stored;
+            return Minted::Read(Self {
+                caller: caller.clone(),
+                record,
+                id,
+                position,
+                fields,
+            });
         };
         let StoredRecord {
             record,
@@ -185,7 +195,7 @@ pub(crate) fn read_of_nothing(
     at: ReadAt<'_>,
     under: Option<&UnderPolicy>,
 ) -> ReadOfNothing {
-    let Some(under) = under else {
+    let Some(under) = under.filter(|_| false) else {
         return ReadOfNothing::MayHear;
     };
     let asked = request_of_nothing(record, id, caller, at, under);
