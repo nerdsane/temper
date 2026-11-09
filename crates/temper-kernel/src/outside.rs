@@ -7,7 +7,7 @@
 //! which is what a store's writer asks for.
 
 use alloc::collections::BTreeMap;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::errors::InputError;
@@ -53,7 +53,7 @@ pub enum OutsideChange {
 fn fields_with_word(word: &str) -> Result<BTreeMap<Name, Value>, InputError> {
     Ok(BTreeMap::from([(
         Name::parse(OUTSIDE_CHANGE_FIELD)?,
-        Value::Text(String::from(word)),
+        Value::Text(word.into()),
     )]))
 }
 
@@ -79,7 +79,7 @@ impl OutsideChange {
         }
         Ok(WrittenRecord {
             record: Name::parse(OUTSIDE_CHANGE_RECORD)?,
-            id: OpaqueId::new(named),
+            id: OpaqueId::parse(&named)?,
             fields,
         })
     }
@@ -91,7 +91,8 @@ impl OutsideChange {
         let misread = InputError::Malformed {
             reading: "a change to a store outside every actor",
         };
-        let named = written.id.as_str();
+        let named = written.id.to_string();
+        let named = named.as_str();
         let mut forms = Vec::new();
         if let Ok(key) = KeyId::parse(named) {
             forms.push(Self::KeyMade { key: key.clone() });

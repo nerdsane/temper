@@ -294,7 +294,10 @@ impl<A: Asks, S> Clients<A, S> {
             // A takeover may have aimed it at another actor, which says nothing of the one it asked.
             Some(reply) if actor == asking.now().actor => match asking.step_on(attempt, reply) {
                 None => self.answered(at, body, reply),
-                Some(TaskStep::Answer(answer)) => self.answered(at, body, &answer.to_bytes(None)),
+                Some(TaskStep::Answer(answer)) => match answer.to_bytes(None) {
+                    Ok(reply) => self.answered(at, body, &reply),
+                    Err(_) => self.lost_its_task(at, body),
+                },
                 Some(TaskStep::Ask {
                     actor,
                     body: next,

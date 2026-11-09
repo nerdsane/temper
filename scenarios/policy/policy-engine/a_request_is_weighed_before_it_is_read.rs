@@ -65,7 +65,7 @@ fn items_key() -> temper_ir::schema::InputKey {
 }
 
 fn items(how_many: usize) -> Vec<(String, Value)> {
-    let list = vec![Value::Text("item".to_owned()); how_many];
+    let list = vec![Value::Text("item".into()); how_many];
     vec![(ITEMS.to_owned(), Value::List(list))]
 }
 

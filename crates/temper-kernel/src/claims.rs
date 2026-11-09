@@ -21,7 +21,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use temper_ir::encoding::Canonical;
+use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
@@ -36,7 +36,7 @@ use crate::MachineError;
 use crate::commit::{
     ClaimId, CommitKey, CommitRecord, MoveReply, MoveRequest, NeededClaim, RefusedFor, Slot, WrittenRecord,
 };
-use crate::log::{Reader, put_bytes, put_count, put_text, write_value};
+use crate::log::{Reader, feed, put_bytes, put_count, put_text, write_value};
 use crate::outcome::{CallEnded, ReadOutcome, ReadRequest, read_outcome};
 use crate::read::StoredRecord;
 
@@ -71,12 +71,12 @@ pub struct ClaimParts<'a> {
 /// another.
 pub fn claim_id(parts: ClaimParts<'_>) -> ClaimId {
     let mut fed = Vec::new();
-    put_text(parts.claiming, &mut fed);
-    put_text(parts.key, &mut fed);
-    put_text(parts.holder, &mut fed);
-    put_bytes(&parts.slot.0, &mut fed);
-    parts.epoch.encode(&mut fed);
-    parts.position.encode(&mut fed);
+    feed(parts.claiming.as_bytes(), &mut fed);
+    feed(parts.key.as_bytes(), &mut fed);
+    feed(parts.holder.as_bytes(), &mut fed);
+    feed(&parts.slot.0, &mut fed);
+    write_u64(parts.epoch, &mut fed);
+    write_u64(parts.position, &mut fed);
     ClaimId::of_digest(sha256(&fed).hex())
 }
 
@@ -85,7 +85,7 @@ pub fn claim_id(parts: ClaimParts<'_>) -> ClaimId {
 /// with its own form's kind, and this kind is not it, so the two never meet.
 pub(crate) fn claim_commit_key(making: u8, claim: &ClaimId) -> CommitKey {
     let mut fed = alloc::vec![b'u', making];
-    put_text(claim.as_str(), &mut fed);
+    feed(claim.as_str().as_bytes(), &mut fed);
     CommitKey::Kernel(sha256(&fed).0.to_vec())
 }
 
@@ -107,15 +107,15 @@ pub fn created_id(parent: Option<&OpaqueId>, given: Option<&OpaqueId>, principal
         return given.clone();
     }
     let mut fed = alloc::vec![caller_kind_tag(principal.kind())];
-    put_text(principal.id().as_str(), &mut fed);
+    feed(principal.id().as_str().as_bytes(), &mut fed);
     match principal.acting_for() {
         Some(person) => {
             fed.push(1);
-            put_text(person.as_str(), &mut fed);
+            feed(person.as_str().as_bytes(), &mut fed);
         }
         None => fed.push(0),
     }
-    put_text(key, &mut fed);
+    feed(key.as_bytes(), &mut fed);
     let own = sha256(&fed).hex();
     match parent {
         Some(parent) => OpaqueId::of_child(parent, &own),
@@ -184,14 +184,14 @@ pub struct ClaimRequest {
 }
 
 impl ClaimRequest {
-    pub fn to_bytes(&self) -> Vec<u8> {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, InputError> {
         let mut out = alloc::vec![b'u'];
-        put_text(self.claim.as_str(), &mut out);
-        put_text(&self.claiming, &mut out);
-        put_text(&self.holder, &mut out);
-        put_bytes(&self.slot.0, &mut out);
-        self.attempt.encode(&mut out);
-        out
+        put_text(self.claim.as_str(), &mut out)?;
+        put_text(&self.claiming, &mut out)?;
+        put_text(&self.holder, &mut out)?;
+        put_bytes(&self.slot.0, &mut out)?;
+        write_u64(self.attempt, &mut out);
+        Ok(out)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
@@ -228,7 +228,7 @@ pub enum ClaimAnswer {
 }
 
 impl ClaimAnswer {
-    pub fn to_bytes(&self) -> Vec<u8> {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, InputError> {
         let mut out = Vec::new();
         match self {
             Self::Granted => out.push(b'g'),
@@ -236,11 +236,11 @@ impl ClaimAnswer {
             Self::Wait => out.push(b'w'),
             Self::Taken { by, attempt } => {
                 out.push(b't');
-                put_text(by, &mut out);
-                attempt.encode(&mut out);
+                put_text(by, &mut out)?;
+                write_u64(*attempt, &mut out);
             }
         }
-        out
+        Ok(out)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
@@ -275,10 +275,10 @@ pub struct GrantedMove {
 impl GrantedMove {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'g'];
-        put_bytes(&self.request.to_bytes()?, &mut out);
+        put_bytes(&self.request.to_bytes()?, &mut out)?;
         put_count(self.grants.len(), &mut out);
         for grant in &self.grants {
-            put_text(grant.as_str(), &mut out);
+            put_text(grant.as_str(), &mut out)?;
         }
         Ok(out)
     }
@@ -311,11 +311,11 @@ pub struct ClaimCheck {
 }
 
 impl ClaimCheck {
-    pub fn to_bytes(&self) -> Vec<u8> {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, InputError> {
         let mut out = alloc::vec![b'q'];
-        put_text(self.claim.as_str(), &mut out);
-        put_text(&self.holder, &mut out);
-        out
+        put_text(self.claim.as_str(), &mut out)?;
+        put_text(&self.holder, &mut out)?;
+        Ok(out)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
@@ -344,11 +344,11 @@ pub struct ClaimRuling {
 }
 
 impl ClaimRuling {
-    pub fn to_bytes(&self) -> Vec<u8> {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, InputError> {
         let mut out = alloc::vec![b'v'];
-        put_text(self.claim.as_str(), &mut out);
+        put_text(self.claim.as_str(), &mut out)?;
         out.push(u8::from(self.bound));
-        out
+        Ok(out)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
@@ -381,12 +381,12 @@ impl ClaimWake {
         format!("claim-{}", self.claim.as_str())
     }
 
-    pub(crate) fn to_bytes(&self) -> Vec<u8> {
+    pub(crate) fn to_bytes(&self) -> Result<Vec<u8>, InputError> {
         // A first byte no timer's move starts with.
         let mut out = alloc::vec![b'w'];
-        put_text(self.claim.as_str(), &mut out);
-        put_text(&self.holder, &mut out);
-        out
+        put_text(self.claim.as_str(), &mut out)?;
+        put_text(&self.holder, &mut out)?;
+        Ok(out)
     }
 
     /// The wake-up this timer's payload is, if it is one.
@@ -431,36 +431,37 @@ pub enum ClaimFact {
 /*@ } @*/
 
 impl ClaimFact {
-    pub(crate) fn put(&self, out: &mut Vec<u8>) {
+    pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::Claimed { claim, claiming, slot } => {
                 out.push(b'c');
-                put_text(claim.as_str(), out);
-                put_text(claiming, out);
-                put_bytes(&slot.0, out);
+                put_text(claim.as_str(), out)?;
+                put_text(claiming, out)?;
+                put_bytes(&slot.0, out)?;
             }
             Self::Bound { claim } => {
                 out.push(b'b');
-                put_text(claim.as_str(), out);
+                put_text(claim.as_str(), out)?;
             }
             Self::Released { claim } => {
                 out.push(b'r');
-                put_text(claim.as_str(), out);
+                put_text(claim.as_str(), out)?;
             }
             Self::GivenUp { slot, by } => {
                 out.push(b'g');
-                put_bytes(&slot.0, out);
-                put_text(by, out);
+                put_bytes(&slot.0, out)?;
+                put_text(by, out)?;
             }
             Self::Carried { claim } => {
                 out.push(b'k');
-                put_text(claim.as_str(), out);
+                put_text(claim.as_str(), out)?;
             }
             Self::Abandoned { claim } => {
                 out.push(b'a');
-                put_text(claim.as_str(), out);
+                put_text(claim.as_str(), out)?;
             }
         }
+        Ok(())
     }
 
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
@@ -663,7 +664,7 @@ pub(crate) fn give_up_message(given: &KeyedSlot) -> Result<Planned<Value>, Machi
             record: given.record.clone(),
             id: OpaqueId::new(given.holder.clone()),
         },
-        input: BTreeMap::from([(Name::parse(GIVEN_UP_SLOT)?, Value::Text(slot))]),
+        input: BTreeMap::from([(Name::parse(GIVEN_UP_SLOT)?, Value::Text(slot.into()))]),
         paths: OutcomePaths::default(),
     })
 }
@@ -675,7 +676,7 @@ pub(crate) fn given_up(request: &MoveRequest) -> Option<Slot> {
     }
     let slot = request.input.iter().find(|(key, _)| key == GIVEN_UP_SLOT)?;
     match &slot.1 {
-        Value::Text(text) => Some(Slot(text.clone().into_bytes())),
+        Value::Text(text) => Some(Slot(text.as_str().as_bytes().to_vec())),
         Value::Bool(_)
         | Value::Int(_)
         | Value::Time(_)
@@ -831,7 +832,7 @@ impl ClaimedMove {
         };
         let step = TaskStep::Ask {
             actor: one.holder.clone(),
-            body: asking.to_bytes(),
+            body: asking.to_bytes()?,
             after_ms: 0,
         };
         self.asked = Asked::Holder(at);

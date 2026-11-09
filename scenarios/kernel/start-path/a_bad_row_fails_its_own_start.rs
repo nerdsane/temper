@@ -30,7 +30,7 @@ fn app_with_long_notes() -> App {
     let mut app = app();
     for record in &mut app.records {
         let mut note = field_of("note", Type::Text);
-        note.initial = Some(Value::Text(String::new()));
+        note.initial = Some(Value::Text(String::new().into()));
         record.fields.push(note);
     }
     for action in &mut app.actions {
@@ -73,7 +73,7 @@ fn note(order: &str, key: &str, bytes: usize) -> Vec<u8> {
     let request = MoveRequest {
         action: name("Note"),
         record: OpaqueId::new(order.to_owned()),
-        input: vec![("text".to_owned(), Value::Text("x".repeat(bytes)))],
+        input: vec![("text".to_owned(), Value::Text("x".repeat(bytes).into()))],
         principal: the_agent(),
         key: key.to_owned(),
         trace_context: vec![],

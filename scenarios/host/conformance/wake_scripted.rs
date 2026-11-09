@@ -61,7 +61,7 @@ fn action(called: &str, sources: Sources, effects: Vec<Effect>, follow_ons: Vec<
 fn arm(timer: &str) -> FollowOn {
     FollowOn::ArmTimer {
         timer: name(timer),
-        input: BTreeMap::new(),
+        input: Default::default(),
     }
 }
 
@@ -111,7 +111,7 @@ fn app(due_ms: u64) -> App {
             name: name(JOB),
             fields: vec![status],
             status: name("status"),
-            status_sentences: BTreeMap::new(),
+            status_sentences: Default::default(),
             superstates: vec![],
             alternate_ids: vec![],
             parent: None,
