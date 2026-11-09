@@ -61,6 +61,12 @@ fn no_timer_fires_before_its_time(_: &NodeCore, s: &State) -> bool {
     !s.early
 }
 
+/// With nothing left to do, every send has had its one reply: none is lost between the cores and their drivers.
+fn at_rest_every_send_is_answered(m: &NodeCore, s: &State) -> bool {
+    let answered = s.sent.iter().zip(&s.replies).all(|(sent, replies)| replies.len() == *sent as usize);
+    answered || !m.at_rest(s)
+}
+
 pub fn all() -> Vec<Property<NodeCore>> {
     vec![
         Property::always("at_most_one_live_run_on_a_node", at_most_one_live_run_on_a_node),
@@ -71,6 +77,7 @@ pub fn all() -> Vec<Property<NodeCore>> {
         Property::always("each_message_takes_effect_at_most_once", each_message_takes_effect_at_most_once),
         Property::always("each_arming_takes_effect_at_most_once", each_arming_takes_effect_at_most_once),
         Property::always("no_timer_fires_before_its_time", no_timer_fires_before_its_time),
+        Property::always("at_rest_every_send_is_answered", at_rest_every_send_is_answered),
         Property::sometimes("a_message_is_answered_ok", |_: &NodeCore, s: &State| {
             s.replies.iter().any(|replies| replies.contains(&Reply::Ok))
         }),
