@@ -24,7 +24,7 @@ none Substitution.lean:valuesOf what a substitution means, for Lean's soundness 
 50d1a9c9244d0173adfa69f4182d26d0c3a74930c5e51a6142b50fbbac2a5a70 Proof.lean:Frame,State <= Frame,State,state_start
 8bd9d604ee38b2b6c6654786845b030e08dbc2ce32064b196a05b65cc4a8a1f7 Proof.lean:visible,opens,conclude,premisesOf <= lookup,frames_lookup,visible,opens,conclude,premises_of
 41ba51c29ad4ac93cc237eacfec6aca6c8d9dd2986d50dd345fe7ea5e328d9bc Proof.lean:Command,checkCommand,checkedConclusion <= Rule,Command,check_plain,check_command,checked_conclusion
-05e545bb35e1defbc7f580d47db0aaadcb57202a4128b086bd091801266687bf Proof.lean:congUnderQuantifier,stepConclusion <= cong_under_quantifier,cong_step,computed_conclude,lemma_step,lemma_conclusion,step_conclusion
+8c441c557ec44a3deda481b98b1cc5c553a7e6e8a3f43f80d548cd615fc4596e Proof.lean:congUnderQuantifier,stepConclusion <= cong_under_quantifier,cong_step,computed_conclude,lemma_step,lemma_conclusion,step_conclusion
 ee45b63cea8ab1468ca9a96e73acc4d7c08f38ee44f5568077525936eb558137 Proof.lean:argumentExists <= argument_exists,arg_tree,arg_trees,args_held,may_run,gives
 7604868079a667058e50c29113cd796edd9a9ff419a9f108ca6b25f3c7bfbf91 Proof.lean:runCommands,accepts <= run_commands,accepts,ends_as_a_proof_must
 none Proof.lean:firstRefused which command a refusal names, which promises nothing
