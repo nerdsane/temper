@@ -44,3 +44,7 @@ scenario=a_fire_commits_its_writes_and_follow_ons seed=1 commit=51ff0f19b8857ac1
 A fire's commit holds none of its writes:
 
 scenario=a_fire_commits_its_writes_and_follow_ons seed=1 commit=0b2262653c382af25c96dfb268f2e6d920d220da assertion=transition 107: fired on node 1, Expired at position 2: its move wrote 2 records, and its commit holds []
+
+What a fire wrote stays out of the fold:
+
+scenario=a_fire_commits_its_writes_and_follow_ons seed=1 commit=ecaf2a14000593e07fbcbd32fc24c17d6830d2e6 assertion=transition 138: Release on fired should find what the last commit left and refuse: it answered Ok(Applied { position: 3 })
