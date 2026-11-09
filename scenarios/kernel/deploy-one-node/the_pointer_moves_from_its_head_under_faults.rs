@@ -1,7 +1,7 @@
 //! covers = ["S-VERIFY-02", "S-EVOLVE-03"]
 //! route = "dst"
 //!
-//! A seed's moves, proposals and deploys run together under its faults, a crash among them, and every other
+//! On what a node is started with, a seed's moves, proposals and deploys run together under its faults, a crash among them, and every other
 //! proposal, the first among them, is of a bundle no verdict admits. On every view of every log `Watch` holds that the pointer moves only
 //! from what it named and never to that bundle, and that every move records the position of its control actor's log
 //! it ran under, that position never goes back along its log, it commits under the one hash the pointer named there,

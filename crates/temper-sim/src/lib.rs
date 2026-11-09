@@ -362,6 +362,8 @@ pub struct Options {
     pub keep_log: bool,
     /// What every node holds of the one app a run hosts, for a machine that asks its node what it serves.
     pub bundle: Option<HeldBundle>,
+    /// What every node is started with for each app named here by one of its actors, for a run of several apps.
+    pub apps: Vec<(String, HeldBundle)>,
     /// What the operator's configuration names, as each node reads it when it boots.
     pub operator: OperatorConfig,
     /// The bucket answers a door's listings with a failure.
@@ -395,6 +397,7 @@ impl Default for Options {
             plant_illegal_steps: None,
             keep_log: false,
             bundle: None,
+            apps: vec![],
             operator: OperatorConfig::default(),
             listings_fail: false,
             seam: false,
@@ -421,6 +424,7 @@ impl Debug for Options {
             .field("plant_illegal_steps", &self.plant_illegal_steps.is_some())
             .field("keep_log", &self.keep_log)
             .field("bundle", &self.bundle.is_some())
+            .field("apps", &self.apps.len())
             .field("work_between_faults", &self.work_between_faults)
             .finish()
     }
@@ -1079,11 +1083,17 @@ impl<M: MakesMachine> Sim<M> {
         };
         sim.cluster.record_outputs();
         // What every node is started with comes with no fault of its own: its program has it before it serves.
-        if let (Some(bundle), Ok(RunningScope::Actor(actor))) =
-            (sim.options.bundle.clone(), mint_running(&runtime_name("the-one-app")))
-        {
-            let mut held = NodeBundles::default();
-            held.hold(&actor.app(), bundle);
+        let one_app = sim.options.bundle.clone().map(|bundle| (runtime_name("the-one-app"), bundle));
+        let apps: Vec<(String, HeldBundle)> = one_app.into_iter().chain(sim.options.apps.clone()).collect();
+        let mut held = NodeBundles::default();
+        let mut holds_any = false;
+        for (named, bundle) in apps {
+            if let Ok(RunningScope::Actor(actor)) = mint_running(&named) {
+                held.hold(&actor.app(), bundle);
+                holds_any = true;
+            }
+        }
+        if holds_any {
             sim.cluster.start_nodes_with(Arc::new(held));
         }
         let lease_ms = [3_000, 10_000, 10_000, 20_000][Schedule::stream(seed, "lease").choose(4)];

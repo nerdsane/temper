@@ -75,12 +75,6 @@ impl Txn for HandlerTxn<'_> {
     }
 }
 
-impl temper_kernel::OnNode for HandlerTxn<'_> {
-    fn running(&self) -> Option<&RunningScope> {
-        self.scope.as_ref().ok()
-    }
-}
-
 impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     /// What this node's program started it with.
     type Given = NodeBundles;
@@ -107,9 +101,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         }
     }
     async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
-        self.0
-            .handle_on_node(&message, &mut HandlerTxn::new(ctx))
-            .map_err(|e| e.0)
+        self.0.handle(&message, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)
     }
     async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = DueTimer {

@@ -52,7 +52,6 @@ use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
-use crate::control::AppMachine;
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::log::{
     Reader, commit_rows, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
@@ -1370,10 +1369,6 @@ impl MoveMachine {
 pub trait MoveTable: Send + 'static {
     fn table() -> TransitionTable;
     fn serving() -> Serving;
-    /// The table of the bundle under this hash, if this host holds it with its modules compiled (S-EVOLVE-03).
-    fn table_of(_bundle: &str) -> Option<TransitionTable> {
-        None
-    }
     /// What this host holds of the bundle this app is served under, as an actor's start path loads it. An app whose
     /// bundle can't be loaded fails alone (S-TENANT-05).
     fn bundle_of(_app: AppId) -> Result<TransitionTable, BundleUnreadable> {
@@ -1391,27 +1386,20 @@ pub trait MoveTable: Send + 'static {
 }
 
 /// What a host makes the one real machine from, for the app `T` names. It is no machine itself: the machine it
-/// makes is an [`AppMachine`] over a [`MoveMachine`], so nothing written against a table can differ from them.
+/// makes is a [`MoveMachine`], so there is no second implementation of [`ActorMachine`] to differ from it.
 #[derive(Debug)]
 pub struct MachineFrom<T>(PhantomData<T>);
 
 impl<T: MoveTable> MakesMachine for MachineFrom<T> {
-    type Machine = AppMachine;
-    fn machine() -> AppMachine {
+    type Machine = MoveMachine;
+    fn machine() -> MoveMachine {
         let mut machine = MoveMachine::new(T::table(), T::serving());
         machine.watch = T::watch();
         machine.bundle_of = Some(BundleOf(T::bundle_of));
-        let machine = match T::policy() {
+        match T::policy() {
             Some((door, authority)) => machine.under_policy(door, authority),
             None => machine,
-        };
-        AppMachine::new(machine, T::table_of)
-    }
-}
-
-impl MoveMachine {
-    pub(crate) const fn serving(&self) -> &Serving {
-        &self.serving
+        }
     }
 }
 
@@ -1691,6 +1679,19 @@ impl MoveMachine {
     }
 }
 
+/// What a start's read that ended in this comes to. A log with a row that does not read fails what needs it, and the
+/// holder stays, so that its damage goes nowhere. Anything else in the way means it has nothing to serve with.
+pub(crate) fn read_that_did_not_answer(
+    why: &MachineError,
+    txn: &mut impl Txn,
+) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
+    let rows = commit_rows(txn).map_err(|listing| StartFailure::of_store(&[why, &listing]))?;
+    if rows.iter().any(|(_, row)| CommitRecord::from_row(row).is_err()) {
+        return Ok(Err(StartFailure::CorruptRecord));
+    }
+    Err(StartFailure::of_store(&[why]))
+}
+
 /// Every commit of this actor's log, as the transaction sees it.
 pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, MachineError> {
     let rows = commit_rows(txn)?;
@@ -1712,19 +1713,6 @@ pub(crate) fn append_control_move(
     stored.written = written;
     MoveMachine::append_commit(at.0, request, cause, at.1, stored, txn)?;
     Ok(())
-}
-
-/// What a start's read that ended in this comes to. A log with a row that does not read fails what needs it, and the
-/// holder stays, so that its damage goes nowhere. Anything else in the way means it has nothing to serve with.
-pub(crate) fn read_that_did_not_answer(
-    why: &MachineError,
-    txn: &mut impl Txn,
-) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
-    let rows = commit_rows(txn).map_err(|listing| StartFailure::of_store(&[why, &listing]))?;
-    if rows.iter().any(|(_, row)| CommitRecord::from_row(row).is_err()) {
-        return Ok(Err(StartFailure::CorruptRecord));
-    }
-    Err(StartFailure::of_store(&[why]))
 }
 
 /// One move of a platform log (S-LOG-11), a caller's request, by the one line every commit is appended by. A

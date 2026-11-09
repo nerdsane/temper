@@ -1,7 +1,7 @@
 //! covers = ["S-VERIFY-02"]
 //! route = "dst"
 //!
-//! The node dies at every point of a proposal, its admission's end and its deploy, one point per run, while
+//! A node started with an app's bundle dies at every point of a proposal, its admission's end and its deploy, one point per run, while
 //! another app's moves run beside them. A proposal whose admission began and never ended ends unknown and is
 //! refused, and a deploy of it is refused. Whatever the point, the pointer names the old hash, or the new one if
 //! its deploy committed, and nothing else, so a deploy is not lost at a restart; moves on both apps still commit; and

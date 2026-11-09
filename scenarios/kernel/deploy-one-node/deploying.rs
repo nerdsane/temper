@@ -1,5 +1,6 @@
 //! What the scenarios of an app's control actor share (S-VERIFY-02, S-EVOLVE-03): a small real app with several
-//! bundles, the one real machine serving it, a caller, and the rule every scenario holds on every log.
+//! bundles, what a node is started with for it, the one real machine a host makes, a caller, and the rule every
+//! scenario holds on every log.
 //!
 //! An order is an actor of its own. Each bundle's `Open` and `Touch` write that bundle's own name into the order,
 //! so a commit shows which table ran as well as which hash it names. `FIRST` is what an app serves, and two apps of
@@ -16,14 +17,14 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Name, OpaqueId, Type, Value};
 use temper_ir::verdict_record::THIS_RELEASE;
-use temper_kernel::commit::{CommitRecord, MachineFrom, MoveReply, MoveRequest, MoveTable, Serving};
+use temper_kernel::commit::{CommitRecord, MoveReply, MoveRequest, Serving};
 use temper_kernel::control::{
     AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest, PointerMove, pointer_moves,
 };
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{CallEnded, ReadOutcome, ReadRequest, read_outcome};
+use temper_kernel::served::{HeldBundle, ServedMachine};
 use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, World};
-use temper_step::TransitionTable;
 
 use crate::Ending;
 
@@ -31,9 +32,9 @@ use crate::Ending;
 pub const FIRST: &str = "bundle-first";
 pub const SECOND: &str = "bundle-second";
 pub const THIRD: &str = "bundle-third";
-/// A bundle whose verdicts here refuse it. This host holds its table, so a defect can reach it.
+/// A bundle whose verdicts here refuse it. A node has its modules compiled, so a defect can reach it.
 pub const NEVER: &str = "bundle-never-admitted";
-/// A bundle this host holds no compiled form of.
+/// A bundle a node here holds no compiled form of.
 pub const UNCOMPILED: &str = "bundle-uncompiled";
 
 /// The one node these scenarios run.
@@ -163,26 +164,21 @@ pub fn app(bundle: &str) -> App {
     }
 }
 
-/// What these apps serve, and the tables of the bundles this host holds.
-#[derive(Debug)]
-pub struct Bundles;
-impl MoveTable for Bundles {
-    fn table() -> TransitionTable {
-        TransitionTable::new(app(FIRST))
-    }
-    fn serving() -> Serving {
-        Serving {
-            bundle: FIRST.to_owned(),
-            control_position: 0,
-        }
-    }
-    fn table_of(bundle: &str) -> Option<TransitionTable> {
-        matches!(bundle, FIRST | SECOND | THIRD | NEVER).then(|| TransitionTable::new(app(bundle)))
-    }
+/// What a node is started with for each app here: `FIRST`, and the other bundles' modules compiled, so a defect can
+/// reach them.
+pub fn held() -> HeldBundle {
+    let serving = Serving {
+        bundle: FIRST.to_owned(),
+        control_position: 0,
+    };
+    HeldBundle::of(app(FIRST), serving)
+        .also_compiled(SECOND)
+        .also_compiled(THIRD)
+        .also_compiled(NEVER)
 }
 
 /// The real machine serving them, as a host makes one.
-pub type Deploying = MachineFrom<Bundles>;
+pub type Deploying = ServedMachine;
 
 /// One person, as the door would verify them.
 pub fn a_person() -> Principal {
@@ -431,6 +427,7 @@ pub fn on_one_node(steps: usize) -> Options {
     Options {
         nodes: vec![NODE],
         steps,
+        apps: vec![(control_of(APP), held()), (control_of(OTHER_APP), held())],
         faults: vec![
             FaultKind::CrashRestart,
             FaultKind::CrashInCommit,

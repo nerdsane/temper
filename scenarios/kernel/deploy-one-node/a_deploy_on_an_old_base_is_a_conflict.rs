@@ -5,7 +5,7 @@
 //! on one served hash are both admitted, and the second to deploy gets a typed conflict that names the head and the
 //! parent, commits no row and moves nothing, however often it asks; it needs admission against the new head, and
 //! with that it goes through. So the second can't silently drop the first. A deploy is also refused for a proposal
-//! not yet admitted, a bundle whose modules aren't compiled here and an anonymous caller, each typed, none moving the
+//! not yet admitted, a bundle a node was not started with compiled and an anonymous caller, each typed, none moving the
 //! pointer. Asked for its answer, a deploy no node has adopted is not answered.
 use super::deploying::{
     APP, FIRST, NoMore, Run, SECOND, THIRD, UNCOMPILED, anonymous, control_of, order, scripted, verdict,

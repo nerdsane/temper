@@ -2,23 +2,11 @@
 
 An app's control actor (S-VERIFY-02, S-EVOLVE-03), on the real machine through the simulator. The machine came first here, so each red was taken on a commit that takes the behaviour out of it, with `temper-v2 dst <names> --seed 1` through `ws-run`, and the commit after them restores the code exactly.
 
-With every verdict admitting, a deploy committing whatever the pointer names and a start with no end staying running for good, each fails on what it is about. The last fails on 7 seeds of 30 there, since a seed's faults can keep its load from getting that far:
-
-scenario=a_refused_admission_moves_no_pointer seed=1 commit=c523cf78694e504e66d5257186bf5185d7dedda3 assertion=transition 158: a verdict that does not admit bundle-never-admitted ended its admission Admitted
-scenario=a_deploy_on_an_old_base_is_a_conflict seed=1 commit=c523cf78694e504e66d5257186bf5185d7dedda3 assertion=transition 250: t00000000000000000000000000000007-a00000000000000000000000000000001-control at position 7: the pointer moved to bundle-third from bundle-first, and it named bundle-second
-scenario=a_start_with_no_end_ends_unknown seed=1 commit=c523cf78694e504e66d5257186bf5185d7dedda3 assertion=transition 845: a proposal whose admission's holder died stands at Running, its end sent: true
-scenario=the_pointer_moves_from_its_head_under_faults seed=4 commit=c523cf78694e504e66d5257186bf5185d7dedda3 assertion=transition 245: t00000000000000000000000000000007-a00000000000000000000000000000001-control at position 5: the pointer moved to a bundle no verdict admits
-
-With those judged again and every deploy in the log saying `Answered`, what a deploy may say with no node adopting it is what fails:
-
-scenario=a_deploy_on_an_old_base_is_a_conflict seed=1 commit=e6e5003fc7f2642bc75c998c0fe183b6fbba7f7d assertion=transition 284: no node has adopted the deploy at position 6, and its answer was asked for: Answered { position: 6, bundle: "bundle-second" }
-scenario=the_pointer_moves_from_its_head_under_faults seed=1 commit=e6e5003fc7f2642bc75c998c0fe183b6fbba7f7d assertion=transition 3225: no node has adopted the deploy at position 6, and its answer was asked for: Answered { position: 6, bundle: "bundle-third" }
-
 ## What the scenarios need of the machine
 
-- `MachineFrom<T>` is one machine for every actor. It tells a control actor from the others by the name the runtime holds it under, `t<tenant>-a<app>-control`, through `OnNode::running`.
-- `MoveTable::table_of` gives the table of a bundle by its hash. A hash it does not know is a bundle whose modules are not compiled on this host.
-- Before any deploy an app serves `MoveTable::serving()`. A proposal is a row of the control log, so no deploy is ever at position 0, and a move under control position 0 ran under that first hash.
+- `ServedMachine` is one machine for every actor, the one a node's bundles are served by. It tells a control actor from the others by the name the runtime holds it under, `t<tenant>-a<app>-control`, as its start is told it.
+- `HeldBundle::also_compiled` says which other bundles a node has compiled. A hash it was not told of is a bundle whose modules are not compiled on this node.
+- Before any deploy an app serves the `Serving` of its `HeldBundle`. A proposal is a row of the control log, so no deploy is ever at position 0, and a move under control position 0 ran under that first hash.
 - A deploy's commit and its answer are two replies: `Committed`, then `Answered` to an `AnswerOf`.
 - Admission's outside work is not simulated. Its answer reaches the control actor as `EndAdmission`, with the text of a verdict record made beforehand (S-VERIFY-02's default).
 

@@ -66,12 +66,6 @@ pub trait Txn {
     fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError>;
 }
 
-/// A run as a host gives it: its transaction, and what the host knows of where it runs.
-pub trait OnNode: Txn {
-    /// The scope the host minted for this run from the name the runtime holds this actor under, if that name has one.
-    fn running(&self) -> Option<&RunningScope>;
-}
-
 /// A timer that has come due. It may come again after a crash, so a run must cope with a repeat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DueTimer {
@@ -133,10 +127,6 @@ pub trait ActorMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError>;
     /// Run one due timer.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError>;
-    /// One request as a host runs it. A machine that needs nothing of where it runs just handles it.
-    fn handle_on_node(&mut self, request: &[u8], txn: &mut impl OnNode) -> Result<Vec<u8>, MachineError> {
-        self.handle(request, txn)
-    }
     /// The host has given up on this timer, having spent its retries, and this is the machine reading its
     /// record of that (S-WORK-03). It may come again, so it must cope with a repeat. Says whether its commit
     /// holds the give-up now, in which case the host's record of it goes with this transaction.

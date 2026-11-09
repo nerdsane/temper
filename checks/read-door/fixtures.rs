@@ -334,8 +334,8 @@ impl MoveTable for Served {
     }
 }
 
-struct World<M = MoveMachine> {
-    machine: M,
+struct World {
+    machine: MoveMachine,
     rows: Rows,
     keys: u64,
 }
@@ -348,9 +348,7 @@ impl World {
             keys: 0,
         }
     }
-}
 
-impl<M: ActorMachine> World<M> {
     fn do_move(&mut self, action: &str, who: &str, input: Vec<(String, Value)>) -> Result<Vec<u8>, MachineError> {
         self.keys += 1;
         let asked = MoveRequest {
