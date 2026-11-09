@@ -14,7 +14,9 @@
 //! commits lands exactly the records `step` returns for it, and moves in a row, from no record at all, read
 //! what the ones before them landed, so a group's rule holds on the machine and not only in the step. A move
 //! whose action is on a child, which a parent's intent may name, meets every rule of the child's group. And
-//! a typed view, whatever row it is told, lands on no commit row, so a log's fold never reads one.
+//! a typed view, whatever row it is told, lands on no commit row, so a log's fold never reads one. A move on
+//! another actor of the same app is applied, under every cause, though a group's rules read records it does
+//! not hold: a rule runs on its own actor's moves and on no other's.
 //!
 //! The script builds this file against the real crates and runs it.
 
@@ -414,6 +416,15 @@ fn accounts() -> App {
                 Vec::new(),
                 vec![set("amount", input("amount"))],
             ),
+            // A move on another actor, which holds none of the records the group's rules read.
+            action(
+                "SetTotal",
+                "Ledger",
+                from("Live"),
+                &[("total", Type::Int)],
+                Vec::new(),
+                vec![set("total", input("total"))],
+            ),
         ],
         vec![
             rule(
@@ -492,6 +503,13 @@ fn accounts() -> App {
                             ),
                         ),
                     ),
+                },
+            ),
+            rule(
+                "total_not_negative",
+                RuleForm::SingleRecord {
+                    record: name("Ledger"),
+                    holds: binary(BinaryOp::GreaterOrEqual, this("Ledger", "total"), number(0)),
                 },
             ),
             rule("ledger_covers_accounts", RuleForm::CrossRecord { holds: ledger_cover }),
@@ -1025,6 +1043,10 @@ fn nothing_yet() -> Held {
     Vec::new()
 }
 
+fn a_ledger() -> Held {
+    vec![(name("Ledger"), OpaqueId::new("book".to_string()), stored("Live", &[("total", 10)]))]
+}
+
 fn a_far_one() -> Held {
     vec![(name("Far"), OpaqueId::new("far".to_string()), stored("Live", &[("value", 0)]))]
 }
@@ -1164,6 +1186,16 @@ fn each_rule_breach(broken: &mut Vec<String>) {
             record: FIRST_ENTRY,
             breaks: vec![("amount", int(9))],
             keeps: vec![("amount", int(10))],
+        },
+        // Another actor's move meets its own rule. What it keeps is applied, under every cause and on the
+        // machine, so no rule of the accounts' group ran on it: that group's records are not in this actor.
+        Breach {
+            rule: "total_not_negative",
+            actor: a_ledger,
+            action: "SetTotal",
+            record: "book",
+            breaks: vec![("total", int(-1))],
+            keeps: vec![("total", int(5))],
         },
     ];
     for breach in &breaches {
