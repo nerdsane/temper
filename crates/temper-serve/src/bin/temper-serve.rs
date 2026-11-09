@@ -905,7 +905,8 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let jitter = sha256(&[seed.as_slice(), boot.to_be_bytes().as_slice()].concat()).0;
     outside::start(
         &shell.node,
-        (outside_work, app_of),
+        outside_work,
+        app_of,
         host.deadline_clock(),
         jitter,
         hear_grants,
@@ -981,27 +982,19 @@ mod outside {
         node: ThisNode,
         doors: Vec<Door>,
         door: EgressDoor,
-        /// Every app's modules on this node, each reached only through its app's handle.
-        modules: Arc<ScopedMap<AppModules>>,
-        app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
+        modules: ModulesHere,
         /// What makes each draw of jitter its own: a digest of the root key's file and this boot.
         seed: KeyBytes,
         draws: AtomicU64,
     }
 
     impl OnThisHost {
-        fn of(
-            node: ThisNode,
-            doors: &[Door],
-            (modules, app_of): (Arc<ScopedMap<AppModules>>, fn(&str) -> Option<ScopeHandle<AppScope>>),
-            seed: KeyBytes,
-        ) -> Self {
+        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, seed: KeyBytes) -> Self {
             Self {
                 node,
                 door: EgressDoor::new(Client::on_this_host(), doors, &[]),
                 doors: doors.to_vec(),
                 modules,
-                app_of,
                 seed,
                 draws: AtomicU64::new(0),
             }
@@ -1016,12 +1009,7 @@ mod outside {
 
     impl Clone for OnThisHost {
         fn clone(&self) -> Self {
-            Self::of(
-                self.node.clone(),
-                &self.doors,
-                (Arc::clone(&self.modules), self.app_of),
-                self.drawn(),
-            )
+            Self::of(self.node.clone(), &self.doors, self.modules.clone(), self.drawn())
         }
     }
 
@@ -1060,18 +1048,27 @@ mod outside {
 
         /// A call reaches the modules of its actor's own app, or none, and fails as one that could not be made.
         fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value) -> Running<'a> {
-            let (modules, app, module, input) = (
-                Arc::clone(&self.modules),
-                (self.app_of)(actor),
-                module.clone(),
-                input.clone(),
-            );
-            Box::pin(on_a_thread(move || {
-                match app.as_ref().and_then(|app| modules.get(app)) {
-                    Some(held) => held.run(&module, &input),
-                    None => (ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0)),
-                }
-            }))
+            let (modules, module, input) = (self.modules.clone(), module.clone(), input.clone());
+            let actor = actor.to_owned();
+            Box::pin(on_a_thread(move || modules.run(&actor, &module, &input)))
+        }
+    }
+
+    /// Every app's modules on this node, each reached only through its app's handle, and what says which app an actor's
+    /// name is of, from the one door that reads a name.
+    #[derive(Clone)]
+    struct ModulesHere {
+        held: Arc<ScopedMap<AppModules>>,
+        app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
+    }
+
+    impl ModulesHere {
+        /// A call of a module of this actor's own app, or of none, which fails as a call that could not be made.
+        fn run(&self, actor: &str, module: &Name, input: &Value) -> (ModuleEnded, Count) {
+            match (self.app_of)(actor).and_then(|app| self.held.get(&app)) {
+                Some(modules) => modules.run(module, input),
+                None => (ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0)),
+            }
         }
     }
 
@@ -1090,17 +1087,18 @@ mod outside {
         pub modules: AppModules,
     }
 
-    /// Starts this node's outside work: each app here and what says which app an actor is of, the clock its module calls'
+    /// Starts this node's outside work: each app here, what says which app an actor is of, the clock its module calls'
     /// deadlines count, a seed of jitter, and what else hears of each commit, since a node tells one reader. An app that
     /// declares no destination and no module can ask nothing, so its commits cost nothing here.
     pub fn start(
         node: &ThisNode,
-        (apps, app_of): (Vec<AppHeld>, fn(&str) -> Option<ScopeHandle<AppScope>>),
+        apps: Vec<AppHeld>,
+        app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
         clock: DeadlineClock,
         seed: KeyBytes,
         mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
     ) -> Result<(), WillNotServe> {
-        let mut held = ScopedMap::default();
+        let mut held = ScopedMap::new();
         let mut asking = Vec::new();
         for app in apps {
             if !app.modules.is_empty() || app.doors.iter().any(|door| matches!(door, Door::Destination(..))) {
@@ -1108,17 +1106,15 @@ mod outside {
             }
             held.insert(&app.app, app.modules);
         }
-        let modules = Arc::new(held);
+        let modules = ModulesHere {
+            held: Arc::new(held),
+            app_of,
+        };
         let mut works: Vec<AppsWork> = asking
             .into_iter()
             .map(|(prefix, doors)| AppsWork {
                 control: format!("{prefix}{CONTROL_ACTOR}"),
-                work: NodeWork::new(OnThisHost::of(
-                    node.clone(),
-                    &doors,
-                    (Arc::clone(&modules), app_of),
-                    seed,
-                )),
+                work: NodeWork::new(OnThisHost::of(node.clone(), &doors, modules.clone(), seed)),
                 prefix,
             })
             .collect();
