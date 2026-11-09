@@ -183,7 +183,7 @@ what has run as Lean's `runCommands` has it. `run_proof` promises, of a proof it
 - every step is a row of the table it was given, as that row's text reads (`each_rule_is_a_row`), and every lemma known
   is one it was told counts.
 
-`check_within` calls it with `RULES`.
+`check_by` calls it with `RULES`.
 
 | Rust | Lean | proved |
 |---|---|---|
@@ -204,7 +204,7 @@ only when `Outside::accepted` said so, and `run_proof` promises that of each. `G
 only of a lemma the hash names, whose question as read has the hash its `Acceptance` names, under this checker. What
 SHA-256 computes and which checker this is come through `Hashing`, which takes each to be a function of what it reads,
 and no proof ties a hash to the facts it was taken from, which is what a hash is for. An `Acceptance`'s fields are
-private, so only `check_within` makes one, and `proof-gate judge-as-another-checker` holds the rest. So nothing in Verus
+private, so only `check_by` makes one, and `proof-gate judge-as-another-checker` holds the rest. So nothing in Verus
 says the lemmas in `known` are refuted, which is what Lean's `hknown` asks.
 
 Lean has one signature and one `known` for a whole run, each whole before it starts. A run here reads a lemma's question
