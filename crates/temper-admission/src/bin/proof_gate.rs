@@ -635,10 +635,9 @@ fn run_question(
     };
     let today = verdict_of(&facts);
     let accepted = matches!(facts.proof, ProofOutcome::Accepted(_));
-    let expected_today = Verdict::Rejected(if matches!(row.reach, Reach::AcrossActorsUncovered) && !accepted {
-        RefusedAs::NeedsCoordination
-    } else {
-        RefusedAs::NotYetProven
+    let expected_today = Verdict::Rejected(match row.reach {
+        Reach::AcrossActorsUncovered if !accepted => RefusedAs::NeedsCoordination,
+        Reach::OneActor | Reach::AcrossActorsUnderAClaim | Reach::AcrossActorsUncovered => RefusedAs::NotYetProven,
     });
     if today != expected_today {
         report.fail(format!(
