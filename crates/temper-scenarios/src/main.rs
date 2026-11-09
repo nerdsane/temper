@@ -24,6 +24,8 @@ mod kernel_commit_core;
 mod kernel_confirmed_outcomes;
 #[path = "../../../scenarios/kernel/idempotent-retries/mod.rs"]
 mod kernel_idempotent_retries;
+#[path = "../../../scenarios/kernel/outside-effects/mod.rs"]
+mod kernel_outside_effects;
 #[path = "../../../scenarios/kernel/quint-apps/mod.rs"]
 mod kernel_quint_apps;
 #[path = "../../../scenarios/kernel/start-path/mod.rs"]
@@ -85,6 +87,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_confirmed_outcomes::SCENARIOS)
         .chain(auth_caller_identity::SCENARIOS)
         .chain(kernel_idempotent_retries::SCENARIOS)
+        .chain(kernel_outside_effects::SCENARIOS)
         .chain(kernel_timers::SCENARIOS)
         .chain(kernel_start_path::SCENARIOS)
         .chain(auth_agent_kind::SCENARIOS)

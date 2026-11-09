@@ -124,6 +124,12 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `temper-quint`'s lowering of `==` and `!=`.
 - **Fixed:** the commit after the one that lists this. `==` and `!=` on a record-shaped value compare the fields its type declares, and a comparison of anything else is unchanged.
 
+## 25. A commit a full disk refuses is tried again at once, for as long as the disk stays full
+
+- **Scenario:** `every_asked_effect_reaches_the_door` seeds 34, 147 and 229, in this unit's first runs of it.
+- **Where:** the pinned runtime, `Execution`'s commit failure and `Timers`' reconcile. A due timer's run whose commit fails with "database or disk is full" rolls back and runs again with no wait, and so does the library run that moves its wake entry, each with its own PUT and DELETE of that entry in the bucket. On a real node that is a loop of bucket writes until the disk has room, and in a run a drive with no time passing never ends ("a drive was still going after 20000 steps").
+- **Fixed:** open in the runtime. The simulator's tick now holds a bounded number of steps while a disk is full, so time does pass and the disk's term ends (finding 26).
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1
@@ -211,6 +217,18 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, in the assertion library.
 - **Fixed:** this commit. A holder's entry keeps each run's writes in the order its runs ended, and a check lets go only the run it releases. With one run to a body, which is every scenario before the driver, it says what it said before. `checks/45-assertion-backends` still breaks it on its planted runs.
 - **Reached on the Quint path:** 9 of 280 runs of private ports through `scenarios/kernel/quint-apps`' path, at seeds 1 and 2, before 00569c7a. In all 9 the "lost" write was at a position no reply had told any caller, by that scenario's own restore check, and all 9 pass with 00569c7a on the same schedule. None was a lost answered write.
+
+## 26. A drive could never end while a disk stayed full
+
+- **Scenario:** `every_asked_effect_reaches_the_door` seeds 34, 147 and 229, in this unit's first runs of it.
+- **Where:** `Sim::pass_where`. It drove every step of work between ticks of time, and finding 25's loop has no end with no time passing, so a run that had done nothing wrong failed as wedged.
+- **Fixed:** `Sim::work_of_a_tick`, in the push that adds this line.
+
+## 27. A wake delivered to its own node read as crossing a cut
+
+- **Scenario:** `every_asked_effect_reaches_the_door` seeds 436 and 752, in this unit's first runs of it.
+- **Where:** `watch.rs`, `crosses_the_line`. Scans on two sides of a cut can each hold a wake of one entry, and the check read the first it found, not the delivering node's own, so a run that had done nothing wrong failed with "DeliverWake crossed a partition".
+- **Fixed:** the check now holds it to all of that entry's wakes, in the push that adds this line.
 
 ## 20. A roll going when the faults ended left a node draining for good
 

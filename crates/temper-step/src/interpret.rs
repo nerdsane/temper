@@ -2068,6 +2068,19 @@ pub fn connective_parts(expr: &Expr) -> Option<Vec<(&Expr, bool)>> {
 
 // ---- what the explorer reads of an app ----
 
+/// Does this read the commit's time anywhere?
+#[must_use]
+pub fn reads_commit_time(expr: &Expr) -> bool {
+    let mut pending = alloc::vec![expr];
+    while let Some(current) = pending.pop() {
+        if matches!(current, Expr::Context(Context::Now)) {
+            return true;
+        }
+        pending.extend(current.parts());
+    }
+    false
+}
+
 /// Each literal this expression compares something with, for what a search tries as an input (S-VERIFY-04).
 pub fn compared_literals(expr: &Expr) -> Vec<&Value> {
     let mut literals = Vec::new();

@@ -18,3 +18,7 @@ Two bugs real Quint exposed, each failing on its own assertion at the commit bel
 
 scenario=a_quint_guard_finds_a_child_by_its_id seed=1 commit=581e7bcf2d31756e8bc87775f37efae2318a44d0 assertion=transition 102: a label under a part it has should be refused by "It is a new label.", and it answered Refused { reason: ChildExists { record: Name("Label") } }
 scenario=a_quint_rule_compares_rows_by_their_fields seed=1 commit=581e7bcf2d31756e8bc87775f37efae2318a44d0 assertion=transition 124: scripted-shelf: retire was refused for RuleBroken { rule: Name("retiring_changes_nothing_else"), sentence: Sentence("Retiring a shelf changes nothing else.") } on the log at Some(1), and the step says otherwise
+
+The registry's own file changed for its floor, so it took a new red at the commit below, the machine put back to unfinished for that run, and the second commit after it puts the machine back.
+
+scenario=a_quint_registry_runs_under_faults seed=1 commit=2c79803c70e64315ef6bc45db8e1c9587c8dc192 assertion=transition 90: repository-1: repoint was refused for CouldNotRun { why: "a node does not serve what it holds yet" } on the log at None, and the step says otherwise
