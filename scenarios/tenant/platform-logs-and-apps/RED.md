@@ -38,6 +38,13 @@ Main then changed `crates/temper-scenarios/src/main.rs`, which the line above ca
 
 scenario=platform_facts_live_in_their_logs seed=1 commit=c93f4408c4d1f1d491c5fe6b1051bc37223f5a6b assertion=an identity record is not in the tenant's log
 
+## Two scenarios again, after the workload changed
+
+`load.rs`, which all ten share, now goes on asking for a delete until one is answered, so every red above is out of date. The machine is built, so the commit below removes what two of these scenarios are about: a node's join commits with no record in it, and a tenant's delete commits with no key destroyed. The commits after it put that back exactly. The other eight still owe a red for this change.
+
+scenario=a_deleted_tenant_is_gone_for_good seed=1 commit=b70ccd0e7b3233c81a6f2faaf1afeaebfd0f44d0 assertion=a tenant's delete left its key tdc88c0cdb296e7d50b720b13e951a41c-/data whole
+scenario=platform_facts_live_in_their_logs seed=1 commit=b70ccd0e7b3233c81a6f2faaf1afeaebfd0f44d0 assertion=a node's join is not in the cluster's log
+
 ## What these do not reach yet
 
 Each waits on a machine that is not there, so no scenario here can run it. Whoever counts these rows should know they rest on it.
