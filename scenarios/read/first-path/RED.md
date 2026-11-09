@@ -10,10 +10,26 @@ scenario=a_quint_app_answers_its_own_tenant seed=1 commit=7e2a173e49d89a7d921dea
 
 These say less than each scenario holds. All five stop at the first thing missing, that `MachineFrom<T>` serves no platform log, so no assertion past it has run. A builder may find a script wrong and can say so.
 
+## Red again, on the tree green will have
+
+The lines above can't count any more. The builder found three things wrong in the scenarios, and fixing them changed `world.rs` and `a_quint_app_answers_its_own_tenant.rs`, and `crates/temper-scenarios/src/workload.rs` has changed under another unit since, which the ledger reads as another scenario. The commit below sits on a side branch: the old red, main as of a27bf1fd, so that every Rust file the scenarios share is what green holds, the builder's 8b1ebe57, which puts what the gate decides with no tool in `temper_check::gate`, and the three fixes:
+
+- An answer goes to the exchange that asked that actor. A reply was matched by its body alone, so one tenant's answer to the door's read reached another tenant's identical read and let a stranger's move through.
+- The scenarios read the gate from `temper_check::gate`, as `checks/44-admission-out-of-serve` holds they must.
+- `Turn::Admit` hands back what the API gave it, so `Admitting` may hold private fields.
+
+That tree has none of the builder's machine. Each scenario failed on its own assertion on seeds 0, 1 and 2, and again stops at the first thing missing.
+
+scenario=a_token_acts_in_its_issuers_tenant_alone seed=1 commit=9e9bc92e64656b5186b67234521d44ea1f2f3127 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=two_tenants_race_for_one_pair seed=1 commit=9e9bc92e64656b5186b67234521d44ea1f2f3127 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=marks_say_who_makes_an_app seed=1 commit=9e9bc92e64656b5186b67234521d44ea1f2f3127 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=an_outage_is_no_verdict_on_a_credential seed=1 commit=9e9bc92e64656b5186b67234521d44ea1f2f3127 assertion=the cluster's first start got no answer from the cluster's platform log
+scenario=a_quint_app_answers_its_own_tenant seed=1 commit=9e9bc92e64656b5186b67234521d44ea1f2f3127 assertion=the cluster's first start got no answer from the cluster's platform log
+
 ## What the scenarios need of the production code
 
 - `MachineFrom<T>` is one machine for every actor, the cluster's log and each tenant's platform log among them. A run has one `Sim<MachineFrom<Notes>>`, so one node serves all of them, as a real node must.
-- `Api::begin`, `Api::heard` and `Api::admitted` say what to do next, and a scenario moves bytes and no more. `Turn::Ask` goes to the actor it names, whose reply comes back to `heard`, with `None` when none came. `Turn::Admit` is what the install program does: here `temper_admission::gate::verdict_on` on the bytes it names, with no tools, whose record comes back to `admitted`. So an app that states no rule must be admitted with no solver named. `verdict_on` refuses every bundle at the commit above. `Asking` and `Admitting` may gain private fields.
+- `Api::begin`, `Api::heard` and `Api::admitted` say what to do next, and a scenario moves bytes and no more. `Turn::Ask` goes to the actor it names, whose reply comes back to `heard`, with `None` when none came. `Turn::Admit` is what the install program does: here `temper_check::gate::verdict_on` on the bytes it names, with no tools, whose record comes back to `admitted`. The scenarios link nothing of admission (C-15). So an app that states no rule must be admitted with no solver named. `Asking` and `Admitting` may gain private fields, and a scenario reads only `bundle` of `Admitting`.
 - Paths: `POST /tenants`, `POST /tenants/<id>/issuers`, `POST /apps`, `POST /apps/<id>/bundles`, `POST /apps/<id>/tdata/Note('<id>')/App.<action>`. A set in a path is the record's declared name. Every POST carries an `Idempotency-Key` header, and a platform move takes it as its key too, since a repeat must get its first answer.
 - Request bodies are JSON, except a bundle's, which is the spec's text. A tenant takes `{}`. A binding takes `issuer`, `audience`, `keys`, each key `kid`, `crv` and `x` and `y` in hex, and `signs_people_in` and `manages_apps`, each left out when off. An app takes `readable_name`. A move takes its action's inputs.
 - Answers are JSON. A tenant's answer holds `tenant` and `log`, the name of its platform log. An app's holds `app`, a bundle's `bundle`, the admitted hash, and a move's `position`, that actor's log position. A refusal is 4xx with a typed `code`, and `unavailable` is 503.
