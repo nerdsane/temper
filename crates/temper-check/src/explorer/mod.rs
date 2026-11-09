@@ -18,6 +18,7 @@
 //! - `report`: what a search claims, exactly.
 
 pub mod bounds;
+pub mod coverage;
 pub mod liveness;
 pub mod replay;
 pub mod report;
