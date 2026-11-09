@@ -23,13 +23,25 @@ pub const TRUSTED_BASE: [&str; 11] = [
     "the small checker's Rust, until C-12's Verus proof of it lands",
 ];
 
-/// What of C-12 has not yet been proven. This list only gets shorter, and a verdict says what is on it.
-pub const NOT_YET_PROVEN: [&str; 5] = [
-    "that the checker's Rust applies exactly the rule table (Verus)",
-    "that the table's rules are sound (Lean)",
-    "the translation from an app to its logic questions",
-    "the step function",
-    "the explorer's search",
+/// What of C-12 has not yet been proven, each line saying what is proved of that part, by which check, and what is
+/// left. This list only gets shorter, and a verdict says what is on it. That the table's rules are sound as Lean states
+/// them left it when `checks/49-lean-checker` proved it. What that rests on is in `TRUSTED_BASE`.
+pub const NOT_YET_PROVEN: [&str; 4] = [
+    "that the checker's Rust applies exactly the rule table: checks/49-core-proofs proves one way, that a proof it \
+     accepts Lean's checker accepts; left: that lean.rs says what Lean says, compared only by reading, that the reader \
+     takes all its grammar and reads it as cvc5 and Z3 do, and the calls around run_proof that name SHA-256 and the table",
+    "the translation from an app to its logic questions: checks/49-lean-translation proves valid questions mean the \
+     rule holds in Lean's model of the IR, checks/49-lean-link that an accepted proof makes a question valid, and \
+     checks/49-core-proofs which moves each question asks about and what it asks; left: that sorted_terms.rs writes each \
+     operation's meaning as its text, and that Lean's model is the Rust step, which checks/49-lean-meaning only samples",
+    "the step function: checks/49-core-proofs proves what one action decides and what each check reads, in terms of its \
+     operations, and integers.rs's arithmetic; left: what each other operation gives, in on_values.rs, on_terms.rs and \
+     sorted_terms.rs",
+    "the explorer's search: checks/49-lean-explorer proves the search and its shortcuts for any step function, and \
+     checks/49-core-proofs that the Rust does it as far as its reported runs, what it covers, what its reports hold, \
+     what a liveness search that finds no run has missed, what one search runs over, what each is left of the app's \
+     budget and that it renames only by renamings; left: how a report prints what it holds, Setting::of and OnThisApp, \
+     and explore_app, which tells the search what an app's moves, states and rules are",
 ];
 
 /// How strongly a kernel fact is known today.

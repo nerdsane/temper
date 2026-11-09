@@ -3,10 +3,10 @@ must-say: trace check: G-ACK
 why: A caller hears its answer when the run commits, before its move is durable and before the ownership check.
 
 diff --git a/vendor/temperd/crates/execution/src/core.rs b/vendor/temperd/crates/execution/src/core.rs
-index d85cfc9..02a60ca 100644
+index 3c2d4c150..df0742f38 100644
 --- a/vendor/temperd/crates/execution/src/core.rs
 +++ b/vendor/temperd/crates/execution/src/core.rs
-@@ -1245,10 +1245,16 @@ impl Execution {
+@@ -1448,10 +1448,16 @@ impl Execution {
          }
          let ticket = self.next_ticket;
          self.next_ticket += 1;
@@ -21,6 +21,6 @@ index d85cfc9..02a60ca 100644
              Ticket {
 -                message,
 +                message: None,
+                 paced: run.paced,
                  outcome: Outcome::Ok(reply),
                  sends,
-                 retire: retire.clone(),

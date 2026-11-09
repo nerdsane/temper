@@ -2,6 +2,7 @@
 use std::sync::Arc;
 use temperd_simdisk::SimDisk;
 use temperd_storage::db::{LocalDisk, LocalFiles};
+use temperd_storage::failure::Failure;
 
 #[derive(Debug)]
 struct SimFiles(SimDisk);
@@ -10,18 +11,20 @@ impl LocalFiles for SimFiles {
     fn read(&self, path: &str) -> Vec<u8> {
         self.0.read(path)
     }
-    fn write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+    fn write(&self, path: &str, bytes: &[u8]) -> Result<(), Failure> {
         if !self.0.spend_write() {
-            return Err("the disk failed".to_owned());
+            return Err("the disk failed".into());
         }
-        self.0.write_if_room(path, bytes)
+        self.0
+            .write_if_room(path, bytes)
+            .map_err(|said| Failure::new(temperd_storage::failure::FailureKind::DiskRefused, said))
     }
-    fn create_dir_all(&self, _path: &str) -> Result<(), String> {
+    fn create_dir_all(&self, _path: &str) -> Result<(), Failure> {
         Ok(())
     }
-    fn remove_all(&self, path: &str) -> Result<(), String> {
+    fn remove_all(&self, path: &str) -> Result<(), Failure> {
         if !self.0.spend_write() {
-            return Err("the disk failed".to_owned());
+            return Err("the disk failed".into());
         }
         self.0.remove_all(&format!("{path}/"));
         Ok(())

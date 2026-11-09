@@ -10,6 +10,7 @@
 //! - [`node::Node`] joins this crate's core to the ownership core, for one process.
 pub mod core;
 pub mod db;
+pub mod failure;
 pub mod local;
 pub mod ltx;
 mod lz4_block;

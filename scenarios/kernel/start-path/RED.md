@@ -32,11 +32,13 @@ scenario=a_stored_bundle_that_reads_serves_beside_one_that_does_not seed=1 commi
 scenario=a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there seed=0 commit=fad711fa739a623e8675e2c8888d59fde82b0be3 assertion=transition 95: node 1 is cut off from the bucket, so no listing of nothing-0 can have ended, and its door told a read Some(Absent { reflects: Reflects { actor: "nothing-0", position: None } })
 scenario=a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there seed=1 commit=fad711fa739a623e8675e2c8888d59fde82b0be3 assertion=transition 109: node 1 is cut off from the bucket, so no listing of nothing-0 can have ended, and its door told a read Some(Absent { reflects: Reflects { actor: "nothing-0", position: None } })
 
-What each failure comes to, and so what green has to do:
+`a_failed_control_actor_fails_its_app` isn't in `mod.rs` yet, and its file is at `5476b7aa`'s parent. What its first check holds is built, and its last step can't reach a start: `Step::Load` on a node other than the one the owner record names routes with nothing to carry, and on a stale holder that hasn't heard does nothing, so no start comes to say anything once every life that knew has died. It comes back once its writer has that.
+
+What each failure comes to, and so what green had to do:
 
 - `a_failed_control_actor_fails_its_app`: a holder stalls past its lease with its files rotting behind it, the next start on another node fails, and the stalled node still says ready, so `app_status_of` stands the app as ready. The latest start's ending has to win across nodes, and `StartEnded::Failed` already has its epoch on main. `status_of` and `app_status_of` don't use it, and `StartStatus` carries none.
 - `a_read_of_no_control_actor_claims_nothing`: `ServedMachine::told_on_nothing` sends anything that reads as a `ControlRequest` to the actor, on any actor. The door calls `runs_in` first, so the machine can know whether it is its app's control actor, answer a read from `run_control` on no rows, and leave a proposal to claim as ever. Those bytes are nothing to an ordinary actor, and claim it no more than any other request that doesn't read.
-- `a_request_before_ready_waits_for_its_answer`: this runs as `Options::as_a_node_runs`, which reads `Config::of_a_node`, what `temperd_runtime::node::Node::start` now starts on. That has no seam, so a node with no lease yet refuses with `Fenced`, and a request with no retry ends there. The same request on the seam is held until the node has its lease, by the audit's probe. Either a node's config turns the seam on or a node with no seam waits too: this scenario holds whichever, and it decides neither. That choice is the lead's, and it was open when this ran.
+- `a_request_before_ready_waits_for_its_answer`: this runs as `Options::as_a_node_runs`, which reads `Config::of_a_node`, what `temperd_runtime::node::Node::start` now starts on. That has no seam, so a node with no lease yet refuses with `Fenced`, and a request with no retry ends there. The same request on the seam is held until the node has its lease, by the audit's probe. Either a node's config turns the seam on or a node with no seam waits too: this scenario holds whichever, and it decides neither. That choice is the lead's. `Config::waits_for_its_lease` is the second, on in `Config::of_a_node`, so a real node holds what comes in with the seam still off, and it is one line to take back.
 - `a_stored_bundle_that_reads_serves_beside_one_that_does_not`: `read_stored` said no bytes read when this ran. `2f749abb`, on main since, makes it the one call of `from_ir_bytes`. Merged in at `a9ccf43e`, this scenario passes on 8 seeds, with no code of this unit behind that, and nothing is left for green here.
 - `a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there`: `Sim::call` reads `stored_keys` with no step, so a partition never touches a listing and a node cut off from the bucket answers absent. It may end in a typed failure, or wait for the listing's end, and both pass. It must end once the cut heals.
 
@@ -198,6 +200,16 @@ These scenarios' own files changed for one reason: the IR's text and maps became
 
 scenario=a_bad_row_fails_its_own_start seed=0 commit=401efc9e46664ede165883dd05f60e279a2e23fb assertion=transition 78: Open on t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row from node 1 was told Some(Refused { reason: NoKey, reflects: Reflects { actor: "t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row", position: None } })
 scenario=a_read_of_no_platform_log_claims_nothing seed=0 commit=401efc9e46664ede165883dd05f60e279a2e23fb assertion=transition 52: a first move on the cluster's log was told Refused { reason: NoSuch, read: [] }
+
+## A start's failure, by what the runtime gives by type
+
+`StartFailure` read why a store failed from the words of the runtime's message, so a hook's error that held one of those words, a word its app chose among them, read as a store with no room. At the commit below the rotted record's start ends as it must, and a hook's error that says `fully_paid` stands as `StoreCannotWrite`. This ran on a build workspace, through `ws-run`.
+
+scenario=a_stored_file_that_does_not_read_ends_its_start seed=0 commit=67c3ff4ad5fb39de63b4cb15b0d62e1263b4893f assertion=transition 1801: a hook that ended with "fully_paid is due at a time no seam takes" stands as Failed { why: StoreCannotWrite }
+
+The scenario as it now stands holds the rotted record alone, by the simulator's own fault, and makes up no error of its own. So it took a new red: the commit below reads the runtime's type and took out the runtime's saying that a stored file does not read, so the rotted record's start comes to `RecoveryFailed`. The commit after this line puts that back byte for byte.
+
+scenario=a_stored_file_that_does_not_read_ends_its_start seed=0 commit=64cd194a90854ff6f8dfccc806d0496056bee96e assertion=transition 1801: rotted's stored files do not read, and the nodes say [(1, Starting), (3, Failed { why: RecoveryFailed })]
 
 `a_bad_row_fails_its_own_start`'s own file changed to name a record by its id, at a commit that takes its behaviour out: a bad row reads as a failed store. The commit after next puts it back.
 
