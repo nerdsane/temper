@@ -4,9 +4,11 @@
 //! Many clients over many orders, on the real machine, each asking one thing at a time through the seed's faults,
 //! recovery included, and asking again under the same key when an answer is lost. Every kind of fault a run takes
 //! stays on, at its usual weight: only more of the work comes between two of them. On every transition, inside each
-//! node: every commit a caller was told of is where it was told, in every later restore and every view of its log;
-//! no key is in a log twice; and a repeat is told its first receipt, and is not told again that it applied, whichever
-//! attempt got there first. When the faults end, each ask is made once more and is answered the same way.
+//! node: every commit a caller was told of is where it was told, in every later restore and every view of its log; no
+//! key is in a log twice; and a repeat is told its first receipt, and is not told again that it applied, whichever
+//! attempt got there first. When the faults end, asks from across the run are made once more and are answered the same
+//! way, and each order is asked for its real log, since a view can hold a tail lost with its node, and that log holds
+//! every receipt where it was told.
 //!
 //! The floor is at the bottom. A run that answers too few of them, or crashes too few nodes in recovery, tested less
 //! than this says, and so fails.

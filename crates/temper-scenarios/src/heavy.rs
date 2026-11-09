@@ -2,23 +2,35 @@
 //! [`Promises`] holds what they were told against every view of every log, on every transition inside each node.
 //! A look runs a few seeds, and fails if they asked too little of the system to count, as a load that decays
 //! would (`enough`, as in the platform's `load.rs`).
+//!
+//! A view is a node's database as it stands, and it can hold a tail no one was told of and that will be lost with its
+//! node. So a view only ever breaks a rule that holds of any log, as a key in it twice or a fire before its time would,
+//! and never says that something happened. What a run did is read from the real logs once it is over: each actor is
+//! asked, by a move that writes nothing and goes through the same check as any reply, and what that move read is its
+//! log. The counts a floor stands on come from those, and what must hold at the end is held of them.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 
 use crate::Ending;
 use crate::workload::folded;
 use temper_ir::kinds::principal::Cause;
-use temper_ir::values::{Name, Time, Value};
-use temper_kernel::MakesMachine;
-use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, MoveReply, MoveRequest};
+use temper_ir::values::{Int, Name, Time, Value};
+use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, KernelCause, MoveReply, MoveRequest};
 use temper_kernel::log::{LOG_PREFIX, log_key};
+use temper_kernel::{MakesMachine, Row};
 use temper_sim::clients::{Asks, Clients, Shape};
-use temper_sim::{Event, Failure, NodeView, Options, Scenario, Sim, World};
+use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, WIDEST_SKEW_MS, World};
 use temper_step::Planned;
 
 /// A look runs at least this many seeds, and goes on to the most for as long as it has not seen enough.
 const LEAST_SEEDS: u64 = 1;
 const MOST_SEEDS: u64 = 3;
+/// How many times an actor is asked for its real log, once the faults have ended.
+const LOOKS: usize = 3;
+/// What a move that writes nothing and no app declares is called.
+const LOOK: &str = "Look";
+/// What the harness says once a host has delivered a timer of a scenario's choosing.
+const A_CHOSEN_DELIVERY: &str = "a host delivered a timer of its own choosing";
 
 /// One seed's run, from the first ask to the last look at what it left.
 pub struct RunShape {
@@ -26,6 +38,29 @@ pub struct RunShape {
     pub clients: Shape,
     /// How many of a run's asks are made once more when its faults have ended, spread across them.
     pub asks_again: usize,
+}
+
+/// What a scenario does besides its clients' asking.
+pub struct Besides<M: MakesMachine, A, R> {
+    /// The steps under faults come in this many rounds.
+    pub rounds: usize,
+    /// What it does between two rounds.
+    pub between_rounds: BetweenRounds<M, A, R>,
+    /// How long time passes with nothing asking, once the faults are over and the clients have settled.
+    pub watch_ms: u64,
+}
+
+/// What a scenario does between two rounds, drawing from a stream of its own.
+pub type BetweenRounds<M, A, R> = fn(&mut Schedule, &mut Sim<M>, &mut Clients<A, Promises<R>>) -> Result<(), Failure>;
+
+impl<M: MakesMachine, A, R> Besides<M, A, R> {
+    const fn nothing() -> Self {
+        Self {
+            rounds: 1,
+            between_rounds: |_, _, _| Ok(()),
+            watch_ms: 0,
+        }
+    }
 }
 
 /// What a look showed, over its seeds. The checks hold what must be true. These say it was tried.
@@ -49,8 +84,17 @@ pub struct Shown {
     /// How often any fault did harm, and how much of it was to a node in its own recovery.
     pub harm: u64,
     pub harm_in_recovery: u64,
-    /// Arming and fire pairs read in some log.
+    /// Armings fired, as the real logs hold them.
     pub fires: u64,
+    /// Armings given up on, as the real logs hold them.
+    pub give_ups: u64,
+    /// Those of both that came after the clients stopped asking, so with nothing asking.
+    pub ended_with_nothing_asking: u64,
+    /// Runs in which a host delivered a timer of the scenario's choosing.
+    pub chosen_deliveries: u64,
+    /// Rows in the real logs, and the longest of them.
+    pub real_rows: u64,
+    pub longest_real_log: u64,
     /// Times a node stopped of its own accord, as a lease it could not renew makes it.
     pub stops: u64,
     /// The lease its seeds drew.
@@ -71,6 +115,11 @@ impl Shown {
         self.harm += other.harm;
         self.harm_in_recovery += other.harm_in_recovery;
         self.fires += other.fires;
+        self.give_ups += other.give_ups;
+        self.ended_with_nothing_asking += other.ended_with_nothing_asking;
+        self.chosen_deliveries += other.chosen_deliveries;
+        self.real_rows += other.real_rows;
+        self.longest_real_log = self.longest_real_log.max(other.longest_real_log);
         self.stops += other.stops;
         self.lease_ms += other.lease_ms;
         self.transitions += other.transitions;
@@ -103,6 +152,13 @@ struct Told {
     epoch: u64,
 }
 
+/// One actor's real log: what a move read that a holder's check then found it still owned.
+#[derive(Clone, Debug)]
+pub struct RealLog {
+    pub epoch: u64,
+    pub commits: Vec<CommitRecord>,
+}
+
 /// What callers were told, held against what every node's log holds.
 #[derive(Debug, Default)]
 pub struct Promises<R> {
@@ -117,8 +173,15 @@ pub struct Promises<R> {
     let_go: BTreeMap<(String, Vec<u8>), u64>,
     /// Views to read, by node and actor, with the epoch of the run or restore that changed them.
     unread: BTreeMap<(u64, String), u64>,
-    /// Each arming that fired in some log, by actor, position and timer.
-    fires: BTreeSet<(String, u64, String)>,
+    /// The moves that ask for a real log.
+    looks: BTreeSet<Vec<u8>>,
+    /// What such a move read, by node, actor and body, until a check lets it go.
+    looked_at: BTreeMap<(u64, String, Vec<u8>), Vec<Row>>,
+    /// Each actor's real log, once a look has come back.
+    real: BTreeMap<String, RealLog>,
+    /// When the clients stopped asking, and when the looks began.
+    stopped_asking_ms: u64,
+    looks_began_ms: u64,
     repeats_replayed: u64,
     restores_checked: u64,
     stops: u64,
@@ -142,6 +205,20 @@ impl<R> Promises<R> {
     /// The run no longer ends for the time.
     pub const fn run_on(&mut self) {
         self.until_ms = None;
+    }
+
+    /// Each actor's real log, read after the faults and all the asking were over.
+    #[must_use]
+    pub const fn real_logs(&self) -> &BTreeMap<String, RealLog> {
+        &self.real
+    }
+
+    /// A commit's time from which it may have come only once the looks asked: as late as the asking, less the widest
+    /// a clock can stand behind.
+    #[must_use]
+    pub fn could_follow_the_looks(&self) -> Time {
+        let from_ms = self.looks_began_ms.saturating_sub(WIDEST_SKEW_MS);
+        Time(Int::from_i128(i128::from(from_ms)))
     }
 
     fn answered(&mut self, actor: &str, body: &[u8], reply: &[u8], world: &World<'_>) -> Result<(), String> {
@@ -225,54 +302,58 @@ impl<R> Promises<R> {
     }
 }
 
-impl<R: ViewRule> Promises<R> {
-    /// Each row is a commit in its place, no key is in it twice, each receipt its epoch owes is in it, and each
-    /// arming fired once at most, once it was due.
-    fn read(&mut self, node: &NodeView<'_>, actor: &str, epoch: u64) -> Result<bool, String> {
-        let Some(rows) = node.rows(actor, LOG_PREFIX)? else {
-            return Ok(false);
-        };
-        let here = format!("{actor} on node {} at epoch {epoch}", node.id());
-        let mut commits = Vec::with_capacity(rows.len());
-        let mut keys = BTreeSet::new();
-        let mut armed: BTreeMap<u64, Vec<(Name, Time)>> = BTreeMap::new();
-        let mut fired = BTreeSet::new();
-        for (at, (key, row)) in rows.iter().enumerate() {
-            let commit = CommitRecord::from_row(row)
-                .map_err(|why| format!("{here}: a row of its log does not read: {why:?}"))?;
-            let first = commits
-                .first()
-                .map_or(commit.position, |first: &CommitRecord| first.position);
-            let in_place = u64::try_from(at).is_ok_and(|at| first + at == commit.position);
-            if !in_place || *key != log_key(commit.position) {
-                return Err(format!("{here}: row {at} holds position {}", commit.position));
-            }
-            if matches!(commit.key, CommitKey::Caller(_)) && !keys.insert(commit.key.clone()) {
-                return Err(format!(
-                    "{here}: {:?} is in its log twice, the second time at {}",
-                    commit.key, commit.position
-                ));
-            }
-            if commit.cause == CommitCause::Move(Cause::TimerFire) {
-                fires_once(&here, &commit, &armed, &mut fired)?;
-                if let (Some(armed_at), Some(timer)) = (commit.caused_by(), &commit.fired) {
-                    self.fires
-                        .insert((actor.to_owned(), armed_at, timer.as_str().to_owned()));
-                }
-            }
-            for follow_on in &commit.follow_ons {
-                if let Planned::ArmTimer {
-                    timer,
-                    at: Value::Time(due),
-                    ..
-                } = follow_on
-                {
-                    let armings = armed.entry(commit.position).or_default();
-                    armings.push((timer.clone(), due.clone()));
-                }
-            }
-            commits.push(commit);
+/// The rows of a log, each a commit in its place.
+fn commits_of(here: &str, rows: &[Row]) -> Result<Vec<CommitRecord>, String> {
+    let mut commits = Vec::with_capacity(rows.len());
+    for (at, (key, row)) in rows.iter().enumerate() {
+        let commit =
+            CommitRecord::from_row(row).map_err(|why| format!("{here}: a row of its log does not read: {why:?}"))?;
+        let first = commits
+            .first()
+            .map_or(commit.position, |first: &CommitRecord| first.position);
+        let in_place = u64::try_from(at).is_ok_and(|at| first + at == commit.position);
+        if !in_place || *key != log_key(commit.position) {
+            return Err(format!("{here}: row {at} holds position {}", commit.position));
         }
+        commits.push(commit);
+    }
+    Ok(commits)
+}
+
+/// What holds of any log, however much of it survives: no key is in it twice, and each arming fired once at most, once
+/// it was due.
+fn holds_of_any_log(here: &str, commits: &[CommitRecord]) -> Result<(), String> {
+    let mut keys = BTreeSet::new();
+    let mut armed: BTreeMap<u64, Vec<(Name, Time)>> = BTreeMap::new();
+    let mut fired = BTreeSet::new();
+    for commit in commits {
+        if matches!(commit.key, CommitKey::Caller(_)) && !keys.insert(&commit.key) {
+            return Err(format!(
+                "{here}: {:?} is in its log twice, the second time at {}",
+                commit.key, commit.position
+            ));
+        }
+        if commit.cause == CommitCause::Move(Cause::TimerFire) {
+            fires_once(here, commit, &armed, &mut fired)?;
+        }
+        for follow_on in &commit.follow_ons {
+            if let Planned::ArmTimer {
+                timer,
+                at: Value::Time(due),
+                ..
+            } = follow_on
+            {
+                let armings = armed.entry(commit.position).or_default();
+                armings.push((timer.clone(), due.clone()));
+            }
+        }
+    }
+    Ok(())
+}
+
+impl<R> Promises<R> {
+    /// Each receipt this epoch owes is in this log, under the key it was told to.
+    fn holds_each_receipt(&self, here: &str, actor: &str, epoch: u64, commits: &[CommitRecord]) -> Result<(), String> {
         let first = commits.first().map_or(0, |first| first.position);
         for (position, told) in self.told.get(actor).into_iter().flatten() {
             if told.epoch > epoch || *position < first {
@@ -287,6 +368,40 @@ impl<R: ViewRule> Promises<R> {
                 ));
             }
         }
+        Ok(())
+    }
+
+    /// A check let a look's outcome go, so what that look read is the actor's real log: every row of it is stored, and
+    /// the holder that read it was still the owner.
+    fn real_log(&mut self, node: u64, actor: &str, epoch: u64, rows: &[Row]) -> Result<(), String> {
+        let at = rows.partition_point(|(key, _)| key.as_slice() < LOG_PREFIX);
+        let rows: Vec<Row> = rows[at..]
+            .iter()
+            .take_while(|(key, _)| key.starts_with(LOG_PREFIX))
+            .cloned()
+            .collect();
+        let here = format!("{actor}'s real log, on node {node} at epoch {epoch}");
+        let commits = commits_of(&here, &rows)?;
+        holds_of_any_log(&here, &commits)?;
+        self.holds_each_receipt(&here, actor, epoch, &commits)?;
+        // Two attempts at a look can both come back. The later holder's is the later log.
+        if self.real.get(actor).is_none_or(|real| real.epoch <= epoch) {
+            self.real.insert(actor.to_owned(), RealLog { epoch, commits });
+        }
+        Ok(())
+    }
+}
+
+impl<R: ViewRule> Promises<R> {
+    /// What holds of any log holds of this one, and each receipt its epoch owes is in it.
+    fn read(&mut self, node: &NodeView<'_>, actor: &str, epoch: u64) -> Result<bool, String> {
+        let Some(rows) = node.rows(actor, LOG_PREFIX)? else {
+            return Ok(false);
+        };
+        let here = format!("{actor} on node {} at epoch {epoch}", node.id());
+        let commits = commits_of(&here, &rows)?;
+        holds_of_any_log(&here, &commits)?;
+        self.holds_each_receipt(&here, actor, epoch, &commits)?;
         self.rule.view(&View {
             actor,
             epoch,
@@ -344,16 +459,29 @@ impl<R: ViewRule + Debug> Scenario for Promises<R> {
                 self.restored(*node, actor, *epoch, rows)?;
                 self.unread.insert((*node, actor.clone()), *epoch);
             }
+            Event::Committing {
+                node,
+                actor,
+                request: Some(request),
+                rows: Some(rows),
+                ..
+            } if self.looks.contains(request) => {
+                self.looked_at
+                    .insert((*node, actor.clone(), request.clone()), rows.clone());
+            }
             Event::Released {
+                node,
                 actor,
                 epoch,
                 requests,
                 found_own: true,
-                ..
             } => {
                 for request in requests {
                     let latest = self.let_go.entry((actor.clone(), request.clone())).or_default();
                     *latest = (*latest).max(*epoch);
+                    if let Some(rows) = self.looked_at.remove(&(*node, actor.clone(), request.clone())) {
+                        self.real_log(*node, actor, *epoch, &rows)?;
+                    }
                 }
             }
             Event::Answered { actor, body, reply, .. } => self.answered(actor, body, reply, world)?,
@@ -407,15 +535,112 @@ fn what_the_faults_did<M: MakesMachine>(sim: &Sim<M>, shown: &mut Shown) {
     shown.elapsed_ms = sim.world().elapsed_ms();
 }
 
-/// What a scenario looks at last, with the clients settled.
+/// What a scenario looks at last, with the clients settled and each actor's real log read.
 type LastLook<M, A, R> = fn(u64, &mut Sim<M>, &mut Clients<A, Promises<R>>) -> Result<(), Failure>;
 
-/// One seed: clients ask under its faults for as long as its steps last, the faults end, every ask is made once more
-/// through the real path, and each must be answered. Then whatever a scenario looks at last.
+/// A run's own script stopped on this.
+pub fn stopped<M: MakesMachine>(sim: &Sim<M>, seed: u64, message: String) -> Failure {
+    Failure {
+        seed,
+        transition: sim.world().transition(),
+        message,
+        trace: sim.trace_hash(),
+    }
+}
+
+/// The clients go on until they have settled, and each of them must.
+fn until_settled<M, A, R>(seed: u64, sim: &mut Sim<M>, clients: &mut Clients<A, Promises<R>>) -> Result<(), Failure>
+where
+    M: MakesMachine,
+    A: Asks + Debug,
+    R: ViewRule + Debug,
+{
+    clients.finish();
+    sim.run(clients)?;
+    if clients.settled() {
+        return Ok(());
+    }
+    let waiting = clients.waiting();
+    let tally = clients.tally();
+    Err(stopped(
+        sim,
+        seed,
+        format!("the faults ended, and by this step callers still wait: {waiting:?}, {tally:?}"),
+    ))
+}
+
+/// A move that writes nothing, as the one who first asked of this actor: no app declares it, so it is refused, and its
+/// reply passes the same check as any other.
+fn a_look_at(actor: &str, asked: &MoveRequest, look: usize) -> Option<Request> {
+    let request = MoveRequest {
+        action: Name::parse(LOOK).ok()?,
+        input: vec![],
+        key: format!("the-last-look-at-{actor}-{look}"),
+        ..asked.clone()
+    };
+    let body = request.to_bytes().ok()?;
+    Some(Request {
+        actor: actor.to_owned(),
+        body,
+    })
+}
+
+/// Each actor a client asked of is asked for its real log, and it must give it.
+fn read_real_logs<M, A, R>(seed: u64, sim: &mut Sim<M>, clients: &mut Clients<A, Promises<R>>) -> Result<(), Failure>
+where
+    M: MakesMachine,
+    A: Asks + Debug,
+    R: ViewRule + Debug,
+{
+    let mut asked: BTreeMap<String, MoveRequest> = BTreeMap::new();
+    for one in clients.asked() {
+        if !asked.contains_key(&one.actor)
+            && let Ok(request) = MoveRequest::from_bytes(&one.body)
+        {
+            asked.insert(one.actor.clone(), request);
+        }
+    }
+    clients.checks.looks_began_ms = sim.world().elapsed_ms();
+    for look in 0..LOOKS {
+        let left = asked
+            .iter()
+            .filter(|(actor, _)| !clients.checks.real.contains_key(*actor));
+        let looks: Vec<Request> = left
+            .filter_map(|(actor, asked)| a_look_at(actor, asked, look))
+            .collect();
+        if looks.is_empty() {
+            return Ok(());
+        }
+        clients.checks.looks.extend(looks.iter().map(|one| one.body.clone()));
+        clients.ask_again(looks);
+        until_settled(seed, sim, clients)?;
+    }
+    let left: Vec<&String> = asked
+        .keys()
+        .filter(|actor| !clients.checks.real.contains_key(*actor))
+        .collect();
+    if left.is_empty() {
+        return Ok(());
+    }
+    Err(stopped(
+        sim,
+        seed,
+        format!("{LOOKS} looks came back, and no check let one go for {left:?}"),
+    ))
+}
+
+/// How a run under these clients ended, in its scenario's terms.
+fn failed_on<M: MakesMachine>(sim: &Sim<M>) -> impl Fn(Failure) -> Ending + '_ {
+    move |failure| failed(sim, &failure)
+}
+
+/// One seed: clients ask under its faults for as long as its steps last, the faults end, asks are made once more through
+/// the real path and each must be answered, time passes if the scenario asks, and each actor gives its real log. Then
+/// whatever a scenario looks at last.
 fn one_seed<M, A, R>(
     seed: u64,
-    run: RunShape,
-    asks: A,
+    (run, asks): (RunShape, A),
+    besides: &Besides<M, A, R>,
     last_look: LastLook<M, A, R>,
     total: &mut Shown,
 ) -> Result<String, Ending>
@@ -425,9 +650,17 @@ where
     R: ViewRule + Debug + Default,
 {
     let run_again = run.asks_again;
+    let steps = run.options.steps / besides.rounds.max(1);
     let mut clients = Clients::new(run.clients, asks, Promises::<R>::new());
     let mut sim = Sim::<M>::start(seed, run.options, &mut clients).map_err(|failure| failed_at_boot(seed, &failure))?;
-    sim.run(&mut clients).map_err(|failure| failed(&sim, &failure))?;
+    let mut between = Schedule::stream(seed, "between rounds");
+    for round in 0..besides.rounds.max(1) {
+        if round > 0 {
+            (besides.between_rounds)(&mut between, &mut sim, &mut clients).map_err(|failure| failed(&sim, &failure))?;
+        }
+        sim.run_for(steps, &mut clients)
+            .map_err(|failure| failed(&sim, &failure))?;
+    }
     let mut shown = Shown {
         runs: 1,
         answered: clients.tally().answered,
@@ -442,25 +675,36 @@ where
     let stride = (asked.len() / run_again.max(1)).max(1);
     let again: Vec<_> = asked.iter().step_by(stride).cloned().collect();
     clients.ask_again(again);
-    clients.finish();
-    sim.run(&mut clients).map_err(|failure| failed(&sim, &failure))?;
-    if !clients.settled() {
-        return Err(Ending::failed(
-            sim.trace_hash(),
-            format!(
-                "seed {seed}: the faults ended, every ask was made again, and by step {} callers still wait: {:?}, {:?}",
-                sim.world().transition(),
-                clients.waiting(),
-                clients.tally()
-            ),
-        ));
+    until_settled(seed, &mut sim, &mut clients).map_err(failed_on(&sim))?;
+    clients.checks.stopped_asking_ms = sim.world().elapsed_ms();
+    if besides.watch_ms > 0 {
+        clients.go_on();
+        clients.checks.run_until(sim.world().elapsed_ms() + besides.watch_ms);
+        sim.run(&mut clients).map_err(failed_on(&sim))?;
+        clients.checks.run_on();
     }
-    last_look(seed, &mut sim, &mut clients).map_err(|failure| failed(&sim, &failure))?;
-    shown.receipts = clients.checks.first.len() as u64;
-    shown.repeats_replayed = clients.checks.repeats_replayed;
-    shown.restores_checked = clients.checks.restores_checked;
-    shown.fires = clients.checks.fires.len() as u64;
-    shown.stops = clients.checks.stops;
+    read_real_logs(seed, &mut sim, &mut clients).map_err(failed_on(&sim))?;
+    last_look(seed, &mut sim, &mut clients).map_err(failed_on(&sim))?;
+
+    let checks = &clients.checks;
+    let nothing_asking = Time(Int::from_i128(i128::from(checks.stopped_asking_ms + WIDEST_SKEW_MS)));
+    for log in checks.real.values() {
+        let rows = log.commits.len() as u64;
+        shown.real_rows += rows;
+        shown.longest_real_log = shown.longest_real_log.max(rows);
+        for commit in &log.commits {
+            let fire = commit.cause == CommitCause::Move(Cause::TimerFire);
+            let give_up = matches!(commit.cause, CommitCause::Kernel(KernelCause::GiveUp { .. }));
+            shown.fires += u64::from(fire);
+            shown.give_ups += u64::from(give_up);
+            shown.ended_with_nothing_asking += u64::from((fire || give_up) && commit.commit_time >= nothing_asking);
+        }
+    }
+    shown.chosen_deliveries = u64::from(sim.reached(A_CHOSEN_DELIVERY));
+    shown.receipts = checks.first.len() as u64;
+    shown.repeats_replayed = checks.repeats_replayed;
+    shown.restores_checked = checks.restores_checked;
+    shown.stops = checks.stops;
     shown.lease_ms = sim.lease_ms();
     total.add(shown);
     Ok(sim.trace_hash())
@@ -485,11 +729,26 @@ where
     A: Asks + Debug,
     R: ViewRule + Debug + Default,
 {
+    look_besides(seed, run, &Besides::nothing(), last_look, enough)
+}
+
+/// As [`look`], with what the scenario does besides its clients' asking.
+pub fn look_besides<M, A, R>(
+    seed: u64,
+    run: fn() -> (RunShape, A),
+    besides: &Besides<M, A, R>,
+    last_look: LastLook<M, A, R>,
+    enough: fn(&Shown) -> Result<(), String>,
+) -> Ending
+where
+    M: MakesMachine,
+    A: Asks + Debug,
+    R: ViewRule + Debug + Default,
+{
     let mut shown = Shown::default();
     let mut hashes = vec![];
     for one in seed..seed.saturating_add(MOST_SEEDS) {
-        let (shape, asks) = run();
-        match one_seed::<M, A, R>(one, shape, asks, last_look, &mut shown) {
+        match one_seed::<M, A, R>(one, run(), besides, last_look, &mut shown) {
             Ok(hash) => hashes.push(hash),
             Err(mut failed) => {
                 hashes.push(failed.trace);

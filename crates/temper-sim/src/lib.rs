@@ -1110,7 +1110,12 @@ impl<M: MakesMachine> Sim<M> {
 
     /// Run the seed's schedule under this scenario, until it is done or its steps are used.
     pub fn run(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
-        for _ in 0..self.options.steps {
+        self.run_for(self.options.steps, scenario)
+    }
+
+    /// As [`Self::run`], for this many steps at most.
+    pub fn run_for(&mut self, steps: usize, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        for _ in 0..steps {
             if scenario.done(&self.world()) {
                 return Ok(());
             }
@@ -1559,11 +1564,6 @@ impl<M: MakesMachine> Sim<M> {
     }
     /// A fault, if this transition draws for one, and with no work asked for between faults each does.
     fn drawn_fault(&mut self) -> Option<Step> {
-        if let Some(left) = self.moves_before_a_draw.checked_sub(1) {
-            self.moves_before_a_draw = left;
-            return None;
-        }
-        self.moves_before_a_draw = self.options.work_between_faults;
         self.fault_step()
     }
     /// A fault on this transition, if the seed draws one and one can happen now. Faults come per
