@@ -5,12 +5,17 @@ use crate::Entry;
 mod a_quint_app_answers_its_own_tenant;
 mod a_token_acts_in_its_issuers_tenant_alone;
 mod an_outage_is_no_verdict_on_a_credential;
+mod history_route_walks_a_records_pages;
 mod marks_say_who_makes_an_app;
 mod read_route_answers_what_the_door_minted;
 mod two_tenants_race_for_one_pair;
 mod world;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "history_route_walks_a_records_pages",
+        run: history_route_walks_a_records_pages::run,
+    },
     Entry {
         name: "read_route_answers_what_the_door_minted",
         run: read_route_answers_what_the_door_minted::run,
