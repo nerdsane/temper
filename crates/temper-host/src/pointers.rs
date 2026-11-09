@@ -61,7 +61,9 @@ pub fn board_key(running: &RunningScope, row: NodeRow) -> Option<Vec<u8>> {
     };
     Some(match row {
         NodeRow::Waiting => key_of(row, &actor.runtime_name()),
-        NodeRow::Pointer | NodeRow::Barrier | NodeRow::Wants | NodeRow::Counts | NodeRow::Pass => key_of(row, ""),
+        NodeRow::Pointer | NodeRow::Barrier | NodeRow::Wants | NodeRow::Counts | NodeRow::Pass => {
+            key_of(row, &actor.app().app_key_prefix())
+        }
     })
 }
 
@@ -322,6 +324,14 @@ impl OnNode {
         if swapped {
             let control = format!("{app}{CONTROL_ACTOR}");
             for actor in facts.held_under(app).into_iter().filter(|actor| *actor != control) {
+                work.push(NodeWork::Ask {
+                    asked: Asked::Conversion { app: app.to_owned() },
+                    actor: actor.clone(),
+                    body: KernelMove {
+                        cause: KernelCause::Conversion { deploy: position },
+                    }
+                    .to_bytes(),
+                });
                 let open = facts.open_work(&actor);
                 if !open.messages.is_empty() || open.no_caller {
                     let older = Older {

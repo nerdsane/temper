@@ -286,7 +286,7 @@ impl ActorMachine for ServedMachine {
         doors: &impl MakesDoors,
         running: Option<&RunningScope>,
     ) -> Result<(), MachineError> {
-        let (Some(running), true) = (running, self.follows && !is_control_actor(running)) else {
+        let (Some(running), true) = (running, self.follows && !is_control_actor(running) && row.is_none()) else {
             return Ok(());
         };
         let RunningScope::Actor(actor) = running else {
@@ -347,7 +347,7 @@ impl ActorMachine for ServedMachine {
         if self.unreadable.is_some() {
             return Err(StartFailure::MalformedBundle);
         }
-        if is_control_actor(running) {
+        if is_control_actor(running) && self.moves.is_some() {
             // What an app stands as is what its control actor's start came to, so a bundle that can't be loaded shows.
             if let Some(moves) = &mut self.moves {
                 moves.load_bundle(running)?;
