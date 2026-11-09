@@ -108,3 +108,11 @@ scenario=the_key_table_does_what_a_commit_names seed=0 commit=c4b9f331f8f84508da
 A node joins a second time, and its certificate is replaced.
 
 scenario=a_platform_fact_is_recorded_once seed=0 commit=c4b9f331f8f84508da02327cf463f6b8d9c05789 assertion=join_node by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None, agent_kind: None } on cluster-platform should have been refused, and got Applied { position: 2, read: [PlatformPosition { log: "cluster-platform", position: 1 }], made: {} }
+
+## Another move under one key
+
+A wrong change that passed every scenario, from `docs/DST-STRENGTH.md`. The commit named below had a platform log answer another move under one key with the first move's receipt. The scenario ran there and failed on its own assertion. The commit after these lines puts the code back byte for byte. So it shows that this scenario can fail on what it is for, and not a run before the code was first written. It ran on a build workspace through `ws-run`.
+
+Another move under one key is told the first move's receipt.
+
+scenario=another_move_under_a_key_is_no_second_delivery seed=0 commit=4430f7b22c4a91f12e9f84ee2075aab36c23804f assertion=transition 144: tdc88c0cdb296e7d50b720b13e951a41c-platform answered two moves at position 1: (4, Name("create_app"), Principal { kind: Person, id: OpaqueId("ann"), acting_for: None, agent_kind: None }) and (4, Name("rename_app"), Principal { kind: Person, id: OpaqueId("ann"), acting_for: None, agent_kind: None })
