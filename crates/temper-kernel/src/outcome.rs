@@ -227,8 +227,13 @@ impl ReadReply {
 
 /// A read's reply as its caller's side hears it.
 enum HeardRead {
-    Found { fields: BTreeMap<Name, Value>, position: u64 },
-    Absent { position: Option<u64> },
+    Found {
+        fields: BTreeMap<Name, Value>,
+        position: u64,
+    },
+    Absent {
+        position: Option<u64>,
+    },
     Refused,
     Undecided,
 }

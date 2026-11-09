@@ -1222,13 +1222,7 @@ impl<T: MoveTable> MakesMachine for MachineFrom<T> {
 
 impl MoveMachine {
     /// What the one step makes of this request on these records.
-    fn decide(
-        &self,
-        request: &MoveRequest,
-        cause: Cause,
-        now: &Time,
-        log: &LogSoFar,
-    ) -> Result<Moved, RefusedFor> {
+    fn decide(&self, request: &MoveRequest, cause: Cause, now: &Time, log: &LogSoFar) -> Result<Moved, RefusedFor> {
         let records = &log.records;
         let Some(declared) = self.table.app().action(&request.action) else {
             return Err(RefusedFor::UndeclaredAction);

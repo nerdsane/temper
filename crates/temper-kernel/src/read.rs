@@ -63,7 +63,9 @@ pub(crate) enum Minted {
     /// The policy decided, and this caller may read nothing of it.
     Refused,
     /// The policy could not decide, which withholds everything (S-AUTH-11).
-    Undecided { why: String },
+    Undecided {
+        why: String,
+    },
 }
 
 impl AuthorizedRead {
@@ -165,7 +167,9 @@ pub(crate) enum GuardRead {
     /// The caller may not read something the guard reads, and this says nothing of what.
     Refused,
     /// The policy could not decide.
-    Undecided { why: String },
+    Undecided {
+        why: String,
+    },
 }
 
 /// Is a guard's read of every other record its expressions can reach allowed, for this caller? A guard names a table
