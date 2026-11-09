@@ -80,12 +80,26 @@ pub struct ActionRef(pub Name);
 /*~ verus! { ~*/
 
 /// A typed reference to a declared group.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct GroupRef(pub Name);
 
+impl Clone for GroupRef {
+    fn clone(&self) -> Self /*~ named copy ~*/
+    /*~ ensures copy == *self, ~*/ {
+        Self(self.0.clone())
+    }
+}
+
 /// A typed reference to a declared role.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct RoleRef(pub Name);
+
+impl Clone for RoleRef {
+    fn clone(&self) -> Self /*~ named copy ~*/
+    /*~ ensures copy == *self, ~*/ {
+        Self(self.0.clone())
+    }
+}
 
 /// What the kernel keeps for an app, which the library names and no bundle declares (S-POLICY-02).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,7 +127,7 @@ impl AppPart {
 /*~ verus! { ~*/
 
 /// What a grant gives (S-POLICY-03).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Grantable {
     Group(GroupRef),
     Role(RoleRef),
@@ -125,6 +139,23 @@ pub enum Grantable {
     },
     Ownership,
     Approver,
+}
+
+impl Clone for Grantable {
+    fn clone(&self) -> Self /*~ named copy ~*/
+    /*~ ensures copy == *self, ~*/ {
+        match self {
+            Self::Group(group) => Self::Group(group.clone()),
+            Self::Role(role) => Self::Role(role.clone()),
+            Self::ConsequenceClass(class) => Self::ConsequenceClass(class.clone()),
+            Self::KeyUse { module, destination } => Self::KeyUse {
+                module: module.clone(),
+                destination: destination.clone(),
+            },
+            Self::Ownership => Self::Ownership,
+            Self::Approver => Self::Approver,
+        }
+    }
 }
 
 /*~ } ~*/
