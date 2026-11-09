@@ -7,254 +7,21 @@
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
-use temper_ir::kinds::action::{Action, Effect, Sources, Target};
-use temper_ir::kinds::expr::Expr;
-use temper_ir::kinds::module::{ModuleContract, ModuleForm};
-use temper_ir::kinds::policy::{ActionRef, Decision, GroupRef, Grantable, Policy, ReadFields, RecordRef, Statement, What, Who};
-use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::kinds::record::{Field, Record};
-use temper_ir::kinds::{App, BundleLimit};
+use temper_ir::kinds::BundleLimit;
+use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{
     Bytes, Count, MODULE_CALL_INPUT_CEILING, MODULE_CALL_INSTRUCTIONS_CEILING, MODULE_CALL_MEMORY_CEILING,
-    MODULE_RUN_CALLS_CEILING, POLICY_WORK,
+    MODULE_RUN_CALLS_CEILING,
 };
-use temper_ir::schema::{InputKey, InputSchema, InputSource};
-use temper_ir::values::{Name, OpaqueId, Type, Value};
-use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest};
+use temper_ir::values::{Name, Type, Value};
+use temper_kernel::MachineError;
 use temper_kernel::module_call::{CallLimits, DeclaredInputs, Given, InputRefused, InputRefusedFor};
-use temper_kernel::outcome::{CallEnded, ReadOutcome, ReadRequest, read_outcome};
-use temper_kernel::policy::{Authority, HeldGrant};
-use temper_kernel::{ActorMachine, MachineError, Row, Txn};
-use temper_policy::machine_for;
+use temper_kernel::outcome::ReadOutcome;
 
-const ORDER: &str = "Order";
-const OPEN: &str = "OrderOpen";
-const LIVE: &str = "Live";
-const STATUS: &str = "status";
-const NOTE: &str = "note";
-const BIG: &str = "big";
-const WHO: &str = "who";
-const REPLY: &str = "reply";
-const THE_MODULE: &str = "summarise";
-const CLERKS: &str = "clerks";
-const A_RECORD: &str = "order-1";
-const NO_RECORD: &str = "order-2";
-const A_NOTE: &str = "a small note";
-/// As v1's builder ran out of memory near 4 MB of record text (L2-144).
-const BIG_FIELD_BYTES: usize = 4 * 1024 * 1024;
+#[path = "world.rs"]
+mod world;
 
-fn name(text: &str) -> Name {
-    Name::parse(text).expect("a name in this fixture is a name")
-}
-
-fn id(text: &str) -> OpaqueId {
-    OpaqueId::new(text.to_owned())
-}
-
-fn field(called: &str, ty: Type) -> Field {
-    Field {
-        name: name(called),
-        ty,
-        index: false,
-        server_derived: false,
-        personal_to: None,
-        initial: None,
-        elements_owned_by: None,
-        third_party: None,
-        short_lived: None,
-        sentence: None,
-    }
-}
-
-fn set(called: &str, value: Expr) -> Effect {
-    Effect::Set {
-        on: Target::This,
-        field: name(called),
-        value,
-    }
-}
-
-fn text_key(called: &str) -> InputKey {
-    InputKey {
-        name: name(called),
-        ty: Type::Text,
-        source: InputSource::Caller,
-    }
-}
-
-fn statement(who: Who, what: What) -> Statement {
-    Statement {
-        decision: Decision::Permit,
-        who,
-        what,
-        condition: None,
-    }
-}
-
-/// A person may open an order and read all of one, and a clerk reads only its big field, not its note.
-fn app() -> App {
-    let anyone = Who::Caller(CallerKind::Person);
-    let live: BTreeMap<Name, Option<Type>> = [(name(LIVE), None)].into();
-    let order = Record {
-        name: name(ORDER),
-        fields: vec![field(STATUS, Type::Sum(live)), field(NOTE, Type::Text), field(BIG, Type::Text)],
-        status: name(STATUS),
-        status_sentences: BTreeMap::new(),
-        superstates: vec![],
-        alternate_ids: vec![],
-        parent: None,
-    };
-    let open = Action {
-        name: name(OPEN),
-        record: name(ORDER),
-        sources: Sources::Absent,
-        input: InputSchema {
-            keys: vec![text_key(NOTE), text_key(BIG)],
-        },
-        guard: vec![],
-        effects: vec![
-            set(
-                STATUS,
-                Expr::Variant {
-                    name: name(LIVE),
-                    payload: None,
-                },
-            ),
-            set(NOTE, Expr::Input(name(NOTE))),
-            set(BIG, Expr::Input(name(BIG))),
-        ],
-        follow_ons: vec![],
-        published: false,
-        sentence: None,
-    };
-    let reads = |fields| What::Reads {
-        record: RecordRef(name(ORDER)),
-        fields,
-    };
-    App {
-        records: vec![order],
-        actions: vec![open],
-        rules: vec![],
-        timers: vec![],
-        imports: vec![],
-        doors: vec![],
-        module_contracts: vec![],
-        converters: vec![],
-        policy: Policy {
-            groups: vec![name(CLERKS)],
-            roles: vec![],
-            statements: vec![
-                statement(
-                    anyone.clone(),
-                    What::Moves {
-                        record: RecordRef(name(ORDER)),
-                        actions: vec![ActionRef(name(OPEN))],
-                    },
-                ),
-                statement(Who::Caller(CallerKind::Platform), reads(ReadFields::All)),
-                statement(Who::Group(GroupRef(name(CLERKS))), reads(ReadFields::Only(vec![name(BIG)]))),
-            ],
-        },
-        limits: vec![],
-    }
-}
-
-fn person(called: &str) -> Principal {
-    Principal::verified(CallerKind::Person, id(called), Some(id(called)))
-}
-
-/// One actor's rows, and the clock's one reading: all of the seam a machine needs for this, and no behaviour.
-#[derive(Default)]
-struct Rows(BTreeMap<Vec<u8>, Vec<u8>>);
-
-impl Txn for Rows {
-    fn now(&self) -> u64 {
-        1_000
-    }
-    fn epoch(&self) -> u64 {
-        1
-    }
-    fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
-        Ok(self.0.get(key).cloned())
-    }
-    fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError> {
-        self.0.insert(key.to_vec(), value.to_vec());
-        Ok(())
-    }
-    fn delete(&mut self, key: &[u8]) -> Result<(), MachineError> {
-        self.0.remove(key);
-        Ok(())
-    }
-    fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
-        let under = self.0.iter().filter(|(key, _)| key.starts_with(prefix) && key.as_slice() >= start);
-        Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
-    }
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
-    fn set_timer(&mut self, _: &str, _: u64, _: &[u8], _: u32) -> Result<(), MachineError> {
-        Ok(())
-    }
-    fn cancel_timer(&mut self, _: &str) -> Result<(), MachineError> {
-        Ok(())
-    }
-}
-
-struct World {
-    machine: MoveMachine,
-    rows: Rows,
-}
-
-impl World {
-    fn read(&mut self, record: &str, caller: Principal) -> Result<ReadOutcome, MachineError> {
-        let asked = ReadRequest {
-            record: name(ORDER),
-            id: id(record),
-            principal: caller,
-        };
-        let reply = self.machine.handle(&asked.to_bytes()?, &mut self.rows)?;
-        Ok(read_outcome(A_RECORD, CallEnded::Replied(&reply)))
-    }
-
-    /// An order whose note is small and whose other field is not.
-    fn with_an_order() -> Result<Self, MachineError> {
-        let clerk = HeldGrant {
-            holder: id("clerk"),
-            gives: Grantable::Group(GroupRef(name(CLERKS))),
-        };
-        let machine = machine_for(app(), Authority::of(vec![clerk]), POLICY_WORK.value());
-        let mut world = Self {
-            machine,
-            rows: Rows::default(),
-        };
-        let asked = MoveRequest {
-            action: name(OPEN),
-            record: id(A_RECORD),
-            input: vec![
-                (NOTE.to_owned(), Value::Text(A_NOTE.to_owned())),
-                (BIG.to_owned(), Value::Text("x".repeat(BIG_FIELD_BYTES))),
-            ],
-            principal: person("ann"),
-            key: "key-1".to_owned(),
-            trace_context: vec![],
-            platform_positions: vec![],
-        };
-        let reply = world.machine.handle(&asked.to_bytes()?, &mut world.rows)?;
-        match MoveReply::from_bytes(&reply)? {
-            MoveReply::Applied { .. } => Ok(world),
-            other => Err(MachineError(format!("opening the fixture's order: {other:?}"))),
-        }
-    }
-}
-
-fn contract(input: Type) -> ModuleContract {
-    ModuleContract {
-        name: name(THE_MODULE),
-        source_hash: vec![],
-        form: ModuleForm::Pure,
-        input,
-        answer: Type::Text,
-        constraints: vec![],
-    }
-}
+use world::{A_NOTE, A_RECORD, BIG, BIG_FIELD_BYTES, NO_RECORD, NOTE, REPLY, THE_MODULE, WHO, World, app, contract, id, name, person, the_platform};
 
 fn three_inputs() -> ModuleContract {
     let reply: BTreeMap<Name, Type> = [(name("ok"), Type::Bool)].into();
@@ -279,7 +46,7 @@ fn a_good_response() -> Given<'static> {
 /// A call holds exactly what its contract declares: the record's other 4 MiB stays behind, and so does what the kernel
 /// offered that the contract does not name.
 fn holds_only_what_it_declares(world: &mut World, broken: &mut Vec<String>) -> Result<(), MachineError> {
-    let read = world.read(A_RECORD, Principal::verified(CallerKind::Platform, id("platform"), None))?;
+    let read = world.read(A_RECORD, the_platform())?;
     let ReadOutcome::Found { fields, .. } = &read else {
         return Err(MachineError(format!("the fixture's read: {read:?}")));
     };
@@ -341,7 +108,7 @@ fn each_refusal_names_its_input(world: &mut World, broken: &mut Vec<String>) -> 
     let the_note = || name(NOTE);
     refuses(broken, "an input with no value", NOTE, None, InputRefusedFor::NoValue);
 
-    let absent = world.read(NO_RECORD, Principal::verified(CallerKind::Platform, id("platform"), None))?;
+    let absent = world.read(NO_RECORD, the_platform())?;
     let from_absent = Given::Read {
         outcome: &absent,
         field: the_note(),
