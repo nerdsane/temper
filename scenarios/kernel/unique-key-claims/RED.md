@@ -1,0 +1,30 @@
+# Red
+
+Records are created only by their initial action, and a registry actor keeps each unique value to one record (S-COMMIT-04), on the real machine through the simulator. Each scenario ran at the commit below, through `ws-run`, on a build workspace. There the machine commits a move that gives a value as any other, and the signatures in `crates/temper-kernel/src/claims.rs` exist with their bodies unfinished, each saying so. Each failed on its own assertion on three seeds of three, and `each_value_stays_with_one_record_under_faults` under the seed's faults.
+
+scenario=only_an_initial_action_makes_a_record seed=1 commit=d00746f582657b0e4f6e42a4ab09924655d7458d assertion=transition 52: a create with no id drew none
+scenario=two_creates_of_one_value_make_one_record seed=1 commit=d00746f582657b0e4f6e42a4ab09924655d7458d assertion=transition 108: two creates of one value must be one commit and one typed conflict naming left0: they ended [Some(Applied { position: 0 }), Some(Applied { position: 0 })]
+scenario=a_grant_for_one_value_is_not_taken_for_another seed=1 commit=d00746f582657b0e4f6e42a4ab09924655d7458d assertion=transition 80: a create gives a value of a unique key, and must name its claims before anything else: it answered Some(Ok(Applied { position: 0 }))
+scenario=only_the_attempt_that_asked_takes_a_taken_answer seed=1 commit=d00746f582657b0e4f6e42a4ab09924655d7458d assertion=transition 80: a create gives a value of a unique key, and must name its claims before anything else: it answered Some(Ok(Applied { position: 0 }))
+scenario=a_claim_is_released_only_once_its_move_cannot_commit seed=1 commit=d00746f582657b0e4f6e42a4ab09924655d7458d assertion=transition 80: a create gives a value of a unique key, and must name its claims before anything else: it answered Some(Ok(Applied { position: 0 }))
+scenario=a_value_given_up_is_released_after_its_move seed=1 commit=d00746f582657b0e4f6e42a4ab09924655d7458d assertion=transition 122: a rename onto a value holder holds answered Applied { position: 1 }
+scenario=a_move_whose_position_moved_runs_again seed=1 commit=d00746f582657b0e4f6e42a4ab09924655d7458d assertion=transition 94: a rename gives a value of a unique key, and must name its claims before anything else: it answered Some(Ok(Applied { position: 1 }))
+scenario=each_value_stays_with_one_record_under_faults seed=1 commit=d00746f582657b0e4f6e42a4ab09924655d7458d assertion=transition 168: acct1 at 0: Register gave acct1 a new email and carries no claim on it
+
+## What the builder fills in
+
+`crates/temper-kernel/src/claims.rs` is the contract these run against. A bare `MoveRequest` is how a task asks the actor: it answers `RefusedFor::NeedsClaims` with the claims, its epoch and its position, writing nothing, or refuses, or, for a move that gives no value, commits. `ClaimRequest` and `ClaimAnswer` go to the holder actor, and `GrantedMove` back to the actor. `MoveMachine::handle` sends them to `decide_claim` and `commit_with_grants`, and the one machine serves the registry actor as it does a record's. `ClaimedMove` is the task as a pure step, whose bytes a scenario carries as a node's shell would. `TaskStep::Ask`'s `after_ms` is how it waits for its own earlier claim to settle. `claims_in` says what a commit holds of claims, which is all the scenarios read of them, so how a commit stores them is the builder's.
+
+`only_an_initial_action_makes_a_record` red's on the digest, since an action on an absent id is already not found on this machine. It holds that part anyway, for the plant that puts get-or-create back.
+
+`a_value_given_up_is_released_after_its_move` needs the release message delivered (S-WORK-05), which main does not do yet.
+
+## What no scenario here holds
+
+Each waits on something not on the machine's path, and goes in `docs/NOT-WIRED.md` with the build:
+
+- The conflict names the holder "when the caller may read it". Every caller of this app may, since no read decision reaches the machine (S-READ-01), so withholding the name is untested, and until the door decides it the machine's answer names the record to anyone.
+- A value sealed under an erased user's key no longer counts as held (S-LOG-08). Here only: a registry actor's rows and every actor's name hold no personal value in the clear.
+- A value stays held for good if its release message ends unknown unapplied, which takes a message's whole bound.
+- Each attempt of a re-run move is authorized afresh, since no policy reaches the machine.
+- The typed conflict for an id stays `RecordExists` and `ChildExists`, as the scenarios of other units already match them. `RecordExists` names no record, since the caller gave the id, and `ChildExists` names the type.
