@@ -256,7 +256,7 @@ fn fired(machine: &mut MoveMachine, one: &MoveRequest, rows: &mut Rows) -> Resul
 
 fn version_bytes(version: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
-    temper_ir::encoding::write_bytes(version, &mut bytes);
+    let _ = version.to_vec().encode(&mut bytes, temper_ir::limits::DepthLeft::of(temper_ir::limits::RECURSION));
     bytes
 }
 

@@ -8,7 +8,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use temper_ir::encoding::{Canonical, write_bytes, write_read_back, write_u64};
+use temper_ir::encoding::{Canonical, read_back, write_u64};
 use temper_ir::errors::InputError;
 use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
@@ -45,20 +45,22 @@ const fn malformed(reading: &'static str) -> InputError {
 
 /// Appends a value's one form, by its own encoder, or refuses what does not read back as a value.
 pub(crate) fn write<T: Canonical>(value: &T, out: &mut Vec<u8>) -> Result<(), InputError> {
-    write_read_back(value, out, DepthLeft::of(RECURSION), DepthLeft::of(RECURSION))
+    let from = out.len();
+    value.encode(out, DepthLeft::of(RECURSION))?;
+    read_back::<T>(out, from, DepthLeft::of(RECURSION))
 }
 
-pub(crate) fn put_bytes(bytes: &[u8], out: &mut Vec<u8>) {
-    write_bytes(bytes, out);
+pub(crate) fn put_bytes(bytes: &[u8], out: &mut Vec<u8>) -> Result<(), InputError> {
+    write(&bytes.to_vec(), out)
 }
 
 /// What a commit row starts with.
-pub(crate) fn put_schema_version(out: &mut Vec<u8>) {
-    put_bytes(LOG_SCHEMA_VERSION, out);
+pub(crate) fn put_schema_version(out: &mut Vec<u8>) -> Result<(), InputError> {
+    put_bytes(LOG_SCHEMA_VERSION, out)
 }
 
-pub(crate) fn put_text(text: &str, out: &mut Vec<u8>) {
-    put_bytes(text.as_bytes(), out);
+pub(crate) fn put_text(text: &str, out: &mut Vec<u8>) -> Result<(), InputError> {
+    write(&Text::new(text), out)
 }
 
 pub(crate) fn put_count(count: usize, out: &mut Vec<u8>) {
@@ -320,7 +322,7 @@ pub(crate) fn read_follow_on(reader: &mut Reader<'_>) -> Result<Planned<Value>, 
         let Value::Record(fields) = read_value(reader)? else {
             return Err(malformed("a follow-on's input"));
         };
-        Ok(fields.into_iter().collect())
+        Ok(fields.into_entries().into_iter().collect())
     };
     let paths = |reader: &mut Reader<'_>| {
         let mut path = || -> Result<Option<Name>, InputError> {

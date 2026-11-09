@@ -303,7 +303,7 @@ pub(crate) fn read_u64(input: &[u8], at: usize) -> Result<(u64, usize), InputErr
 }
 
 /// Appends some bytes' form.
-pub fn write_bytes(bytes: &[u8], out: &mut Vec<u8>)
+pub(crate) fn write_bytes(bytes: &[u8], out: &mut Vec<u8>)
 //@ ensures final(out)@ == old(out)@ + counted(bytes@),
 {
     write_count(bytes.len(), out);
@@ -828,10 +828,36 @@ impl IrBytes {
     }
 }
 
-/// Appends a value's form, once the form has read back as a value, or refuses it. A value's type can be built
-/// by code no proof reads (`Int::from_i128`, `SortedMap::insert`), so this takes no one's word that what it is
-/// given is a value: what gets bytes here has the form of a value, and they decode. `depth` writes it, and
-/// `check` reads it back.
+/// Refuses what was written from `from` to the end, unless it is the form of one value. A value's type can be
+/// built by code no proof reads (`Int::from_i128`, `SortedMap::insert`), so a writer takes no one's word that what
+/// it was given is a value: what passes here has the form of a value, and it decodes.
+pub fn read_back<T: Canonical>(written: &[u8], from: usize, check: DepthLeft) -> Result<(), InputError>
+//@ requires from <= written@.len(),
+//@ ensures
+//@     forall|value: T| value.is_value(check.left()) && #[trigger] value.encoded() == written@.subrange(from as int, written@.len() as int)
+//@         ==> result is Ok,
+//@     result is Ok ==> exists|found: T| found.is_value(check.left()) && #[trigger] found.encoded() == written@.subrange(from as int, written@.len() as int),
+{
+    let end = written.len();
+    //@ let ghost levels = check.left();
+    //@ proof {
+    //@     assert forall|value: T| value.is_value(levels) && #[trigger] value.encoded() == written@.subrange(from as int, end as int)
+    //@         implies #[trigger] holds_at(written@, from as int, value.encoded()) by {
+    //@         assert(from + value.encoded().len() == end);
+    //@     }
+    //@ }
+    let (_found, next) = T::decode(written, from, check)?;
+    if next != end {
+        return Err(InputError::Malformed {
+            reading: "a value's form",
+        });
+    }
+    //@ assert(_found.is_value(levels) && _found.encoded() == written@.subrange(from as int, end as int));
+    Ok(())
+}
+
+/// Appends a value's form, once the form has read back as a value (`read_back`), or refuses it. `depth` writes
+/// it, and `check` reads it back.
 pub fn write_read_back<T: Canonical>(
     value: &T,
     out: &mut Vec<u8>,
@@ -844,23 +870,13 @@ pub fn write_read_back<T: Canonical>(
 //@     result is Ok ==> final(out)@ == old(out)@ + value.encoded(),
 //@     result is Ok ==> exists|found: T| found.is_value(depth.left()) && #[trigger] found.encoded() == value.encoded(),
 {
-    //@ let ghost levels = depth.left();
     //@ let ghost before = out@;
     let from = out.len();
     value.encode(out, depth)?;
     //@ assert(out@ == before + value.encoded());
     let written = out.as_slice();
-    let end = written.len();
-    //@ assert(written@.subrange(from as int, end as int) =~= value.encoded());
-    //@ assert(from + value.encoded().len() == end);
-    //@ assert(holds_at(written@, from as int, value.encoded()));
-    let (_found, next) = T::decode(written, from, check)?;
-    if next != end {
-        return Err(InputError::Malformed {
-            reading: "a value's form",
-        });
-    }
-    //@ assert(_found.is_value(levels) && _found.encoded() == value.encoded());
+    //@ assert(written@.subrange(from as int, written@.len() as int) =~= value.encoded());
+    read_back::<T>(written, from, check)?;
     Ok(())
 }
 

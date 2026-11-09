@@ -155,20 +155,14 @@ pub const RECORD_ID: Limit<Bytes> = Limit::new(
 //@ pub open spec fn record_id_most() -> nat { 1024 }
 
 /// Does this many bytes fit `RECORD_ID`? A proof can't read a `Limit`'s value, so this says it in a form a
-/// proof can read, and the line under it holds the two to one number.
+/// proof can read, and `checks/48-typed-ids` holds the two to one number.
 pub const fn fits_a_record_id(length: usize) -> bool
 //@ ensures result == (length <= record_id_most()),
 {
-    match length {
-        0x0..=0x400 => true,
-        _ => false,
-    }
+    matches!(length, 0x0..=0x400)
 }
 
 //@ } // verus!
-
-const _: () =
-    assert!(fits_a_record_id(RECORD_ID.value().0 as usize) && !fits_a_record_id(RECORD_ID.value().0 as usize + 1));
 
 /// How deep kernel code may recurse on what an app gave it. A deep input once overflowed the stack and
 /// took every tenant on the node with it (L2-180).

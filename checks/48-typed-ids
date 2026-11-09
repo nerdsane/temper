@@ -288,7 +288,6 @@ const MUST_COMPILE: &str = "let _ = ActionName::parse(text.as_bytes()); let _ = 
     let _ = temper_ir::encoding::value_to_ir_bytes(&name, temper_ir::limits::DepthLeft::of(temper_ir::limits::RECURSION), temper_ir::limits::DepthLeft::of(temper_ir::limits::RECURSION));";
 /// What must hold of the real machine on an invalid id.
 const RUNS_THE_MACHINE: &str = r#"
-use temper_ir::encoding::write_bytes;
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::Policy;
 use temper_ir::kinds::principal::{CallerKind, Principal};
@@ -358,7 +357,8 @@ fn app() -> App {
 /// These bytes, with the form of `old` at `from` swapped for the form of `new`.
 fn with_id(bytes: &[u8], from: usize, old: &str, new: &[u8]) -> Vec<u8> {
     let mut out = bytes[..from].to_vec();
-    write_bytes(new, &mut out);
+    out.extend_from_slice(&(new.len() as u64).to_be_bytes());
+    out.extend_from_slice(new);
     out.extend_from_slice(&bytes[from + 8 + old.len()..]);
     out
 }
@@ -443,7 +443,8 @@ fn main() {
 "#;
 /// What must hold when it runs.
 const RUNS: &str = r#"
-use temper_ir::encoding::{Canonical, from_ir_bytes, value_to_ir_bytes, write_bytes};
+use temper_ir::encoding::{Canonical, from_ir_bytes, value_to_ir_bytes};
+use temper_ir::limits::RECORD_ID;
 use temper_ir::ids::{ActionName, KernelEvent};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Sources};
@@ -505,6 +506,10 @@ fn the_rule_of_an_id() -> bool {
             }
         }
     }
+    if RECORD_ID.value().0 != 1024 {
+        println!("the rule of an id reads 1024 bytes, and RECORD_ID says {}", RECORD_ID.value().0);
+        failed = true;
+    }
     let too_long = "x".repeat(1025);
     if OpaqueId::parse(&too_long).is_ok() {
         println!("an id past its bound is taken");
@@ -525,8 +530,8 @@ fn the_rule_of_an_id() -> bool {
     }
     // The decoder holds the same rule as `parse`: bytes of an invalid id are no id, however they came.
     for text in [&b""[..], &b"a\x00b"[..], &b"a\xc2\x80"[..], &b"\xff"[..], too_long.as_bytes()] {
-        let mut form = Vec::new();
-        write_bytes(text, &mut form);
+        let mut form = (text.len() as u64).to_be_bytes().to_vec();
+        form.extend_from_slice(text);
         if OpaqueId::decode(&form, 0, depth()).is_ok() {
             println!("the decoder takes the bytes of an invalid id: {text:?}");
             failed = true;

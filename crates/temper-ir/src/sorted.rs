@@ -7,7 +7,6 @@
 //! compare keys one by one, since a map in an IR value is short.
 
 use alloc::collections::{BTreeMap, BTreeSet};
-use alloc::vec;
 use alloc::vec::Vec;
 use core::slice;
 
@@ -41,6 +40,13 @@ impl<K, V> SortedMap<K, V> {
     /// Its entries, in order.
     pub fn entries(&self) -> &[(K, V)] {
         self.entries.as_slice()
+    }
+}
+
+impl<K, V> SortedMap<K, V> {
+    /// Its entries, in the map's own order.
+    pub fn into_entries(self) -> Vec<(K, V)> {
+        self.entries
     }
 }
 
@@ -352,16 +358,6 @@ impl<'a, K, V> IntoIterator for &'a SortedMap<K, V> {
 
     fn into_iter(self) -> Self::IntoIter {
         self.entries.iter()
-    }
-}
-
-/// Its entries, in the map's own order.
-impl<K, V> IntoIterator for SortedMap<K, V> {
-    type Item = (K, V);
-    type IntoIter = vec::IntoIter<(K, V)>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.entries.into_iter()
     }
 }
 

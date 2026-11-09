@@ -58,12 +58,13 @@ pub struct PlatformPosition {
 }
 
 impl PlatformPosition {
-    fn put(positions: &[Self], out: &mut Vec<u8>) {
+    fn put(positions: &[Self], out: &mut Vec<u8>) -> Result<(), InputError> {
         put_count(positions.len(), out);
         for one in positions {
-            put_text(&one.log, out);
+            put_text(&one.log, out)?;
             write_u64(one.position, out);
         }
+        Ok(())
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Vec<Self>, InputError> {
@@ -104,13 +105,13 @@ impl MoveRequest {
         write(&self.record, &mut out)?;
         put_count(self.input.len(), &mut out);
         for (key, value) in &self.input {
-            put_text(key, &mut out);
+            put_text(key, &mut out)?;
             write_value(value, &mut out)?;
         }
         write(&self.principal, &mut out)?;
-        put_text(&self.key, &mut out);
-        put_bytes(&self.trace_context, &mut out);
-        PlatformPosition::put(&self.platform_positions, &mut out);
+        put_text(&self.key, &mut out)?;
+        put_bytes(&self.trace_context, &mut out)?;
+        PlatformPosition::put(&self.platform_positions, &mut out)?;
         Ok(out)
     }
 
@@ -310,7 +311,7 @@ impl RefusedFor {
             write(name, out)?;
         }
         if let Some(text) = text {
-            put_text(text, out);
+            put_text(text, out)?;
         }
         if let Some(sentence) = sentence {
             write(&sentence.0, out)?;
@@ -424,15 +425,15 @@ pub enum CommitKey {
 }
 
 impl CommitKey {
-    fn put(&self, out: &mut Vec<u8>) {
+    fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::Caller(key) => {
                 out.push(b'c');
-                put_text(key, out);
+                put_text(key, out)
             }
             Self::Kernel(key) => {
                 out.push(b'k');
-                put_bytes(key, out);
+                put_bytes(key, out)
             }
         }
     }
@@ -559,7 +560,7 @@ impl CommitRecord {
     /// else or later.
     pub fn to_row(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
-        put_schema_version(&mut out);
+        put_schema_version(&mut out)?;
         write_u64(self.position, &mut out);
         write(&self.action, &mut out)?;
         self.cause.put(&mut out);
@@ -571,16 +572,16 @@ impl CommitRecord {
             write(&written.id, &mut out)?;
             write_value(&Value::Record(written.fields.clone().into()), &mut out)?;
         }
-        self.key.put(&mut out);
-        put_text(&self.bundle, &mut out);
+        self.key.put(&mut out)?;
+        put_text(&self.bundle, &mut out)?;
         write_u64(self.control_position, &mut out);
-        PlatformPosition::put(&self.platform_positions, &mut out);
+        PlatformPosition::put(&self.platform_positions, &mut out)?;
         put_count(self.follow_ons.len(), &mut out);
         for follow_on in &self.follow_ons {
             write_follow_on(follow_on, &mut out)?;
         }
         write_optional(self.next_due.clone().map(Value::Time).as_ref(), &mut out)?;
-        put_bytes(&self.trace_context, &mut out);
+        put_bytes(&self.trace_context, &mut out)?;
         match &self.refused {
             Some(reason) => {
                 out.push(1);
@@ -619,7 +620,7 @@ impl CommitRecord {
             written.push(WrittenRecord {
                 record,
                 id,
-                fields: fields.into_iter().collect(),
+                fields: fields.into_entries().into_iter().collect(),
             });
         }
         let key = CommitKey::read(&mut reader)?;

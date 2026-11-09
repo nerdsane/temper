@@ -205,7 +205,7 @@ impl ReadReply {
                     return Err(malformed("a found record's fields"));
                 };
                 Self::Found {
-                    fields: fields.into_iter().collect(),
+                    fields: fields.into_entries().into_iter().collect(),
                     position,
                 }
             }

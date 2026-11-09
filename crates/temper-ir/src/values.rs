@@ -230,12 +230,9 @@ fn name_string(bytes: &[u8]) -> String
     //@     forall|i: int| #![trigger text@[i]] 0 <= i < done ==> (text@[i] as u32) < 128,
     //@ decreases bytes@.len() - done,
     {
-        match bytes.get(done) {
-            Some(byte) => {
-                //@ assert(starts_a_name(bytes@[done as int]) || (b'0' <= bytes@[done as int] <= b'9'));
-                text.push(name_character(*byte));
-            }
-            None => {}
+        if let Some(byte) = bytes.get(done) {
+            //@ assert(starts_a_name(bytes@[done as int]) || (b'0' <= bytes@[done as int] <= b'9'));
+            text.push(name_character(*byte));
         }
         done = done.saturating_add(1);
     }
@@ -274,9 +271,8 @@ impl OpaqueId {
         //@     utf8@ == text@.take(done as int),
         //@ decreases text@.len() - done,
         {
-            match text.get(done) {
-                Some(byte) => utf8.push(*byte),
-                None => {}
+            if let Some(byte) = text.get(done) {
+                utf8.push(*byte);
             }
             //@ assert(utf8@ =~= text@.take(done + 1));
             done = done.saturating_add(1);

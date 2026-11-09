@@ -185,13 +185,6 @@ impl Canonical for KernelEvent {
 
 //@ } // verus!
 
-impl ActionName {
-    /// Its bytes, for the one other type that names a declaration the same way.
-    pub(crate) fn text_bytes(&self) -> &[u8] {
-        &self.text
-    }
-}
-
 /// The text of a name, its only way out as text.
 impl fmt::Display for ActionName {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
