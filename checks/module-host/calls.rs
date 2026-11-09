@@ -190,7 +190,9 @@ const THE_NOTES_LENGTH: &str = r#"(component
             (i64.store (i32.const 8) (i64.extend_i32_u (local.get $length)))
             (i32.const 0)))
     (core instance $i (instantiate $m))
-    (func (export "call") (param "input" (record (field "note" string))) (result (option s64))
+    (type $just_a_note (record (field "note" string)))
+    (export $input "just-a-note" (type $just_a_note))
+    (func (export "call") (param "input" $input) (result (option s64))
         (canon lift (core func $i "call") (memory (core memory $i "memory")) (realloc (core func $i "realloc")))))"#;
 
 /// `call: func(input: s64) -> option<string>`, which answers a text out of its data.
