@@ -92,10 +92,17 @@ class Run:
             time.sleep(1)
         return None
 
+    def messaging(self):
+        """A node's Messaging port, which the system picks, and its certificate, made once for the run as run.sh makes it."""
+        if not os.path.exists(f"{self.keys}/node.pem"):
+            subprocess.run([f"{REPO}/tools/first-run/node-keys.sh", self.keys], check=True)
+        return ["--messaging", ":0", "--node-authority", f"{self.keys}/node-authority.pem",
+                "--node-certificate", f"{self.keys}/node.pem", "--node-key", f"{self.keys}/node-key.pem"]
+
     def start_once(self, serving=True, ulimit=None, data=None, port=None, log=None, extra=()):
         args = [f"{REPO}/target/debug/temper-serve", "--listen", f":{port or self.port}", "--bucket-endpoint", f"http://127.0.0.1:{self.bucket_port}",
                 "--bucket", self.bucket, "--bucket-keys", f"{self.dir}/secrets/keys", "--node", str(getattr(self, "node", 1)), "--data", data or f"{self.dir}/data",
-                "--root-key", f"{self.keys}/root", "--platform-issuer", f"{self.keys}/operator-issuer"]
+                "--root-key", f"{self.keys}/root", "--platform-issuer", f"{self.keys}/operator-issuer"] + self.messaging()
         if serving:
             args += self.serving()
         args += list(extra)

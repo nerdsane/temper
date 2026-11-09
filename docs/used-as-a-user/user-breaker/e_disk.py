@@ -16,7 +16,7 @@ def up():
             "-v", "/lib/x86_64-linux-gnu:/glibc:ro", "--entrypoint", "/glibc/ld-linux-x86-64.so.2", image,
             "--library-path", "/glibc", "/temper-serve", "--listen", f":{r.port}", "--bucket-endpoint", f"http://127.0.0.1:{r.bucket_port}",
             "--bucket", r.bucket, "--bucket-keys", f"{r.dir}/secrets/keys", "--node", "1", "--data", "/d",
-            "--root-key", f"{r.keys}/root", "--platform-issuer", f"{r.keys}/operator-issuer"] + r.serving()
+            "--root-key", f"{r.keys}/root", "--platform-issuer", f"{r.keys}/operator-issuer"] + r.messaging() + r.serving()
     p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     print("docker run:", p.stdout.strip()[:120])
     for i in range(200):
