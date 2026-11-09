@@ -1263,6 +1263,9 @@ pub struct AppOnTheStep {
     met: Met,
     /// What each move came to, by what the step reads of it (`run_step`), in shards so that workers rarely wait.
     runs: Vec<Shared<ByBytes<Ran>>>,
+    /// What each move came to on records met before, by those records' number and the move (`run_step`). A records
+    /// part's number goes with its bytes and no others, so what the step said of a move on them it says again.
+    runs_on: Vec<Shared<ByBytes<Ran>>>,
     table: TransitionTable,
     facts: AppFacts<Pick>,
     principal: Principal,
@@ -1368,6 +1371,7 @@ impl AppOnTheStep {
             read_rules: facts.rules.iter().map(|_| Shared::default()).collect(),
             offered: Shared::new(None),
             runs: (0..working_shards()).map(|_| Shared::default()).collect(),
+            runs_on: (0..working_shards()).map(|_| Shared::default()).collect(),
             after_records: (0..working_shards()).map(|_| Shared::default()).collect(),
             after_pending: (0..working_shards()).map(|_| Shared::default()).collect(),
             met: Met::default(),
@@ -1496,6 +1500,15 @@ impl AppOnTheStep {
         let Some(declared) = self.app().action(action) else {
             return Ran::Refused;
         };
+        let mut quick = Vec::new();
+        quick.push(cause_tag(cause));
+        quick.extend_from_slice(&state.records.number(&self.met).to_le_bytes());
+        put_name(action, &mut quick);
+        put_id(record, &mut quick);
+        put_fields(input, &mut quick);
+        if let Some(ran) = kept_under(&self.runs_on, &quick) {
+            return ran;
+        }
         let actor = self.actor_of(&declared.record, record);
         let mut key = Vec::new();
         with_room(&mut key, state.records.plain_bytes().len());
@@ -1515,10 +1528,12 @@ impl AppOnTheStep {
             }
         }
         if let Some(ran) = kept_under(&self.runs, &key) {
+            keep_under(&self.runs_on, &quick, ran.clone(), working_kept());
             return ran;
         }
         let ran = self.run_fresh(state, declared, action, record, input, cause);
         keep_under(&self.runs, &key, ran.clone(), working_kept());
+        keep_under(&self.runs_on, &quick, ran.clone(), working_kept());
         ran
     }
 
