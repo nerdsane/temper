@@ -13,6 +13,7 @@
 //!
 //! Not built yet: every body here is unfinished, and answers as if no store could be read.
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -88,7 +89,7 @@ pub enum CallerRefusal {
 /// What verification answers: a store outage is neither a good credential nor a bad one (S-AUTH-02).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verification {
-    Verified(VerifiedCaller),
+    Verified(Box<VerifiedCaller>),
     Refused(CallerRefusal),
     Unavailable,
 }

@@ -20,11 +20,10 @@ const NOTE: &str = "nudged-note";
 const ANN: &str = "subject-ann-51de";
 const BOB: &str = "subject-bob-0e77";
 
-fn verify(
-    world: &mut World<PlatformMachine>,
-    door: &CallerDoor,
-    seed: u64,
-) -> Result<((VerifiedCaller, String), (VerifiedCaller, String)), Stop> {
+/// A verified caller and what it presented.
+type Presented = (VerifiedCaller, String);
+
+fn verify(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> Result<(Presented, Presented), Stop> {
     let tenant = world.tenant()?;
     let site = Issuer::drawn(seed, "https://acme.example/site", 1);
     world.bind(&tenant, &site, "records", Marks::PEOPLE)?;
@@ -46,7 +45,7 @@ fn a_fire_in(commits: &[CommitRecord]) -> Option<&CommitRecord> {
 fn act(
     world: &mut World<Notes>,
     door: &CallerDoor,
-    ((ann, ann_credential), (bob, bob_credential)): &((VerifiedCaller, String), (VerifiedCaller, String)),
+    ((ann, ann_credential), (bob, bob_credential)): &(Presented, Presented),
     seed: u64,
 ) -> Result<(), Stop> {
     let some = || input([("acting_for", text("no one")), ("note", text("n"))]);

@@ -355,7 +355,7 @@ impl<M: MakesMachine> World<M> {
     /// A verification that must find this caller.
     pub fn verified(&mut self, door: &CallerDoor, arrival: &Arrival, who: &str) -> Result<VerifiedCaller, Stop> {
         match self.verify(door, arrival)? {
-            Verification::Verified(caller) => Ok(caller),
+            Verification::Verified(caller) => Ok(*caller),
             other => Err(format!("{who} should have verified, and got {other:?}").into()),
         }
     }
