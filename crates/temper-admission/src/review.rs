@@ -38,7 +38,7 @@ impl StandInReviewer {
         let is_a_hash =
             |line: &&str| line.len() == 64 && line.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
         let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
-        if lines.is_empty() || !lines.iter().all(|line| is_a_hash(line)) {
+        if lines.is_empty() || !lines.iter().all(is_a_hash) {
             return Err(NotAList);
         }
         let mut listed: Vec<String> = lines.into_iter().map(str::to_string).collect();
