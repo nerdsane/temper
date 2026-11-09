@@ -6,12 +6,11 @@
 //! anything, and any other answer says it was not. Whichever it is, a call holds to its destination's deadline: a body
 //! still unread at the deadline is unknown, and an attempt with no time left is not sent.
 //!
-//! A call is a [`DoorCall`], which owns what it needs, because the real network holds its thread while a step is under
+//! A call is a [`DoorCall`], which owns all it says, because the real network holds its thread while a step is under
 //! way: a node runs one where its deadline can still end the wait for it.
 
 use std::future::{Future, poll_fn};
 use std::pin::{Pin, pin};
-use std::sync::Arc;
 use std::task::Poll;
 
 use temper_ir::errors::InputError;
@@ -95,41 +94,59 @@ fn heard_of_door(outcome: Outcome, refused_path: Option<&Name>) -> AttemptHeard 
     }
 }
 
-/// A call through the door, still under way.
-pub type DoorCall = Pin<Box<dyn Future<Output = Outcome> + Send>>;
-
-fn door_call(
-    door: &Arc<EgressDoor>,
-    destination: &Name,
-    key: &str,
-    (method, path, body): (Method, &str, &str),
-) -> DoorCall {
-    let (door, destination, key) = (door.clone(), destination.clone(), key.to_owned());
-    let (path, body) = (path.to_owned(), body.to_owned());
-    Box::pin(async move {
-        let headers = [(KEY_HEADER, key.as_str())];
-        let descriptor = EffectDescriptor {
-            destination: &destination,
-            method,
-            path_and_query: &path,
-            headers: &headers,
-            body: body.as_bytes(),
-        };
-        door.call(&descriptor).await
-    })
+/// One call of the door, which owns all it says, so a node can run it wherever a deadline can end the wait for it.
+pub struct DoorCall {
+    destination: Name,
+    method: Method,
+    path: String,
+    key: String,
+    body: String,
 }
 
-/// The call of one attempt of an effect its node has the go-ahead for, under its stored key. A request a commit stored
-/// in a form no door can send has none, and is a typed failure that leaves nothing.
-pub fn attempt_call(door: &Arc<EgressDoor>, (destination, request): (&Name, &Value), key: &str) -> Option<DoorCall> {
-    let method = field(request, "method").and_then(method_of)?;
-    let parts = (method, field(request, "path")?, field(request, "body")?);
-    Some(door_call(door, destination, key, parts))
+/// A call of the door still under way.
+pub type DoorCalling<'a> = Pin<Box<dyn Future<Output = Outcome> + Send + 'a>>;
+
+impl DoorCall {
+    /// One attempt of an effect its node has the go-ahead for, under its stored key. A request a commit stored in a form
+    /// no door can send has no call, and is a typed failure that leaves nothing.
+    pub fn of_attempt((destination, request): (&Name, &Value), key: &str) -> Option<Self> {
+        Some(Self {
+            destination: destination.clone(),
+            method: field(request, "method").and_then(method_of)?,
+            path: field(request, "path")?.to_owned(),
+            key: key.to_owned(),
+            body: field(request, "body")?.to_owned(),
+        })
+    }
+
+    /// A status query, under the effect's stored key.
+    pub fn of_status(destination: &Name, (path, key): (&str, &str)) -> Self {
+        Self {
+            destination: destination.clone(),
+            method: Method::Get,
+            path: path.to_owned(),
+            key: key.to_owned(),
+            body: String::new(),
+        }
+    }
+
+    /// This call, through this door.
+    pub async fn through(&self, door: &EgressDoor) -> Outcome {
+        let headers = [(KEY_HEADER, self.key.as_str())];
+        let descriptor = EffectDescriptor {
+            destination: &self.destination,
+            method: self.method,
+            path_and_query: &self.path,
+            headers: &headers,
+            body: self.body.as_bytes(),
+        };
+        door.call(&descriptor).await
+    }
 }
 
 /// How an attempt's call ended, held to `deadline`.
 pub async fn attempt_heard(
-    call: DoorCall,
+    call: DoorCalling<'_>,
     refused_path: Option<&Name>,
     deadline: impl Future<Output = ()>,
 ) -> AttemptHeard {
@@ -139,14 +156,9 @@ pub async fn attempt_heard(
     }
 }
 
-/// The call of a status query, under the effect's stored key.
-pub fn status_call(door: &Arc<EgressDoor>, destination: &Name, (path, key): (&str, &str)) -> DoorCall {
-    door_call(door, destination, key, (Method::Get, path, ""))
-}
-
 /// How a status query's call ended, held to `deadline`: with a 2xx's body, which says the effect was done. Any other
 /// ending says it was not.
-pub async fn status_heard(call: DoorCall, deadline: impl Future<Output = ()>) -> Option<Vec<u8>> {
+pub async fn status_heard(call: DoorCalling<'_>, deadline: impl Future<Output = ()>) -> Option<Vec<u8>> {
     let Some(Outcome::Answered(reply)) = within(call, deadline).await else {
         return None;
     };

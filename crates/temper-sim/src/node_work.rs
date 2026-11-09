@@ -10,7 +10,7 @@ use std::task::{Context, Waker};
 
 use temper_egress::client::Client;
 use temper_egress::door::EgressDoor;
-use temper_egress::effects::DoorCall;
+use temper_egress::effects::{DoorCall, DoorCalling};
 use temper_host::node_task::{AskFailed, Asking, NodeSeam, NodeWork, Waiting};
 use temper_ir::limits::Milliseconds;
 use temperd_dst::Schedule;
@@ -46,10 +46,6 @@ impl Seam {
 }
 
 impl NodeSeam for Seam {
-    fn door(&self) -> &EgressDoor {
-        &self.door
-    }
-
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a> {
         let ticket = {
             let mut desk = self.desk();
@@ -87,8 +83,8 @@ impl NodeSeam for Seam {
     }
 
     /// The run's network holds no thread, so a call goes on here, under the seed's schedule.
-    fn elsewhere(&self, call: DoorCall) -> DoorCall {
-        call
+    fn send(&self, call: DoorCall) -> DoorCalling<'_> {
+        Box::pin(async move { call.through(&self.door).await })
     }
 }
 
