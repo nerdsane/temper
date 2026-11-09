@@ -263,6 +263,10 @@ impl ValueSide for OnValues<'_> {
         Ok(truth(self.facts.principal.kind() == kind))
     }
 
+    fn agent_kind_is(&mut self, kind: &Name) -> Step<Value> {
+        Ok(truth(self.facts.principal.agent_kind() == Some(kind)))
+    }
+
     fn may_go_on(&mut self, condition: &Value) -> Step<bool> {
         as_bool(condition, "a condition")
     }

@@ -1,0 +1,37 @@
+check: 49-one-loader
+why: S-IR-01: the skin takes an import from a path outside the bundle, such as a template at ../templates/member, as resolved, where it must refuse it. What that path names is then no part of the bundle or its hash, so a change there could reach an app with no proposal, which G-23 rules out. The loader must refuse it as an import from outside the bundle.
+
+diff --git a/crates/temper-quint/src/program.rs b/crates/temper-quint/src/program.rs
+index b66413a2..a20b6b73 100644
+--- a/crates/temper-quint/src/program.rs
++++ b/crates/temper-quint/src/program.rs
+@@ -387,12 +387,10 @@ fn index_import<'a>(
+     let module_name = name_of(&import.module);
+     let Some(behind) = earlier.iter().position(|module| module.name == module_name) else {
+         // A loader's sources hold the library and this file, and nothing resolves a path to anything else.
+-        let reason = if import.source.is_some() {
+-            Reason::ImportFromOutsideTheBundle
+-        } else {
+-            Reason::UnknownModule
+-        };
+-        return Err(Refusal::at(text, span, reason, module_name));
++        if import.source.is_some() {
++            return Ok(());
++        }
++        return Err(Refusal::at(text, span, Reason::UnknownModule, module_name));
+     };
+     match &import.selection {
+         Selection::Module { alias } => {
+diff --git a/crates/temper-quint/src/shape.rs b/crates/temper-quint/src/shape.rs
+index 31ea121d..81e873c1 100644
+--- a/crates/temper-quint/src/shape.rs
++++ b/crates/temper-quint/src/shape.rs
+@@ -88,7 +88,7 @@ fn check_declaration(
+             if let Some(source) = &import.source
+                 && source.text != LIBRARY_PATH
+             {
+-                return refuse(Reason::ImportFromOutsideTheBundle);
++                return Ok(false);
+             }
+             if imported == LIBRARY_MODULE {
+                 return match (&import.selection, &import.source) {

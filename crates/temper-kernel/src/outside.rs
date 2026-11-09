@@ -16,7 +16,7 @@ use temper_ir::values::{Blob, Name, OpaqueId, Value};
 
 use crate::MachineError;
 use crate::commit::{CommitRecord, WrittenRecord};
-use crate::keys::{KeyId, hex_of};
+use crate::keys::{KeyId, VaultKey, hex_of};
 
 const KEY_MADE: &str = "key_made";
 const KEY_DESTROYED: &str = "key_destroyed";
@@ -34,12 +34,12 @@ pub enum OutsideChange {
     KeyDestroyed {
         key: KeyId,
     },
-    /// A value sealed into the vault, under its handle.
+    /// A value sealed into the vault, under this key.
     VaultSealed {
-        handle: Name,
+        key: VaultKey,
     },
     VaultRemoved {
-        handle: Name,
+        key: VaultKey,
     },
     /// Bytes a record names by hash and size went into the object store.
     BlobStored {
@@ -63,8 +63,8 @@ impl OutsideChange {
         match self {
             Self::KeyMade { key } => (KEY_MADE, key.text()),
             Self::KeyDestroyed { key } => (KEY_DESTROYED, key.text()),
-            Self::VaultSealed { handle } => (VAULT_SEALED, String::from(handle.as_str())),
-            Self::VaultRemoved { handle } => (VAULT_REMOVED, String::from(handle.as_str())),
+            Self::VaultSealed { key } => (VAULT_SEALED, key.text()),
+            Self::VaultRemoved { key } => (VAULT_REMOVED, key.text()),
             Self::BlobStored { blob } => (BLOB_STORED, hex_of(&blob.hash)),
             Self::BlobRemoved { blob } => (BLOB_REMOVED, hex_of(&blob.hash)),
         }
@@ -97,9 +97,9 @@ impl OutsideChange {
             forms.push(Self::KeyMade { key: key.clone() });
             forms.push(Self::KeyDestroyed { key });
         }
-        if let Ok(handle) = Name::parse(named) {
-            forms.push(Self::VaultSealed { handle: handle.clone() });
-            forms.push(Self::VaultRemoved { handle });
+        if let Ok(key) = VaultKey::parse(named) {
+            forms.push(Self::VaultSealed { key: key.clone() });
+            forms.push(Self::VaultRemoved { key });
         }
         if let Some(Value::Blob(blob)) = written.fields.get(&Name::parse(OUTSIDE_BLOB_FIELD)?) {
             forms.push(Self::BlobStored { blob: blob.clone() });

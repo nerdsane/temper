@@ -96,6 +96,16 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the pinned runtime, in our own patch to it.
 - **Fixed:** 8c85b255, on branch `unit/timer-wake-land`. Main's wake has no such limit, so neither the bug nor the fix is on main.
 
+## 20. A frame delivered twice can commit a move its caller is told was refused
+
+- **Scenario:** `a_commit_holds_each_follow_on_as_declared` seed 131, at f12e7d63 on branch `dev/dst-strength-seed-131`, under the seed's faults with a duplicated frame among them. The scenario on main leaves duplicated frames out because of this and of finding 19, and `truth.rs`, which holds what callers are told, has always left them out.
+- **Found at:** f12e7d63.
+- **Wrong:** a request's first delivery runs on a log with no such record and is refused `NoSuchRecord`, which writes nothing. Its second delivery runs after a move has made the record, and commits at position 1. The first run's reply goes out, and the caller hears refused while a log holds its move. So a write is told refused with its move committed, which S-COMMIT-02 says never happens. Nothing dedups a refused request: S-COMMIT-03's index holds only what committed.
+- **Shown:** the event trace of that seed: `Note/work-32` refused at transition 832 to 847, its duplicate committing `commit/...01` at 864, and `answered call32 Note/work-32 Ok(Refused { reason: NoSuchRecord })` at 880.
+- **Not shown:** whether a real network can deliver a frame twice to the machine. The simulator's `MessageDuplicated` fault does.
+- **Where:** our code, `crates/temper-kernel`.
+- **Fixed:** open. No scenario on main holds it, since one would fail.
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1
@@ -171,6 +181,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Shown:** with a print of `let_go` at each reply, h2's reply `Applied { position: 1 }` is credited with commits 1 and 2, k1's `Applied { position: 2 }` with commits 2 and 4, and faulted-ticket's `Applied { position: 6 }` with commits 6 and 7. In those three runs no caller was told positions 2, 4 or 7. With ec833cf7, finding 17's fix, added at 5229417a, all three fail with the same trace, so that disk bug isn't the cause. With the `made_for` changes of finding 18 (b342050b, 918c5666) added at 5229417a, all three still fail, because the property judges a restore before it forgets anything.
 - **Not shown:** why the three seeds pass at main's tip. S-COMMIT-03's dedup, which landed after 5229417a, should stop a repeat from committing again, and a move's second run then writes nothing, but the schedules moved too. No one has run these three seeds at 5229417a with dedup alone added.
 - **Fixed:** open. `ended` and `let_go` still pool by request body at main's tip, so from reading the code, a request whose runs commit more than once can still be credited this way, such as a repeat that commits again after a restore has lost its first commit. That hasn't been run, and no scenario on main is known to reach it now.
+- **Reached again:** `a_commit_holds_each_follow_on_as_declared` seed 131, at f12e7d63 on branch `dev/dst-strength-seed-131`: `f1 restored at epoch 4 without write commit/00000000000000000001, answered in epoch 3`. The reply credited there said `Refused`, and the commit is the duplicate run's. So a first run that writes nothing reaches this too, with no restore involved in making it, as finding 20 shows. Scenarios that came of `docs/DST-STRENGTH.md` leave duplicated frames out until this is settled, unless they ask for one themselves.
 
 # Not sorted
 

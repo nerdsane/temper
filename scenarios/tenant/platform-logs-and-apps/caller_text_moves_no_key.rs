@@ -9,7 +9,7 @@
 use super::load::{LOOK_STEPS, Shown};
 use super::script::{
     Script, Stop, bind_input, claim_input, get, input, keys_made, pair_input, person, scripted_then_under_faults, text,
-    the_platform,
+    the_platform, users_vault_input, vault_input, vault_keys_sealed,
 };
 use crate::Ending;
 use temper_kernel::platform::{CLUSTER_LOG, IssuerAudience, PlatformAction, PlatformReply, app_in, app_value, field};
@@ -25,6 +25,17 @@ const HOSTILE: [&str; 6] = [
     "..\\..\\escape",
     "/escape/commit",
 ];
+
+/// A vault key a commit journals names nothing a caller wrote as a path. Its one user's id goes in hex.
+fn sealed_key_holds_no_caller_text(script: &mut Script, log: &str, position: u64) -> Result<(), Stop> {
+    for key in vault_keys_sealed(&script.commit_at(log, position)?)? {
+        let text = key.text();
+        if text.contains(MARK) || text.contains("..") || text.contains('\\') {
+            return Err(format!("a vault key holds a caller's text: {text}").into());
+        }
+    }
+    Ok(())
+}
 
 /// No key, actor or stored name holds what a caller wrote.
 fn no_key_holds_caller_text(script: &Script) -> Result<(), Stop> {
@@ -50,6 +61,7 @@ fn script(script: &mut Script) -> Result<(), Stop> {
     let other = script.tenant("other")?;
     let (kept, _) = script.app(&other, &person("ann", &other.people), "kept")?;
     let ann = person("ann", &tenant.people);
+    let (own, _) = script.app(&tenant, &ann, "own")?;
 
     for hostile in HOSTILE {
         // As a readable name.
@@ -101,12 +113,24 @@ fn script(script: &mut Script) -> Result<(), Stop> {
             )?;
         }
         no_key_holds_caller_text(script)?;
-        script.ask(
+        let handle = script.ask(
             &tenant.log,
             &the_platform(),
             PlatformAction::RecordVaultEntry,
-            input([(field::HANDLE, text(hostile))]),
+            vault_input(own, hostile),
         )?;
+        if let PlatformReply::Applied { position, .. } = handle {
+            sealed_key_holds_no_caller_text(script, &tenant.log, position)?;
+        }
+        no_key_holds_caller_text(script)?;
+        // A user's id is the caller's text too, and a key may be scoped to it.
+        let for_a_user = script.applied(
+            &tenant.log,
+            &the_platform(),
+            PlatformAction::RecordVaultEntry,
+            users_vault_input(own, hostile, "db_password"),
+        )?;
+        sealed_key_holds_no_caller_text(script, &tenant.log, for_a_user.position)?;
         no_key_holds_caller_text(script)?;
 
         // None of it reached the other tenant, whose facts read as they did.

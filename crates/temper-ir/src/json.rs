@@ -16,7 +16,7 @@
 //! | `Id` | a string, the opaque id, which its type says the record type of |
 //! | `ForeignId` | a string, the opaque id, which its type says the alias of |
 //! | `User` | a string, the opaque id |
-//! | `Principal` | `{"kind": "<kind>", "id": "<id>", "acting_for": "<id>" or null}`, out only |
+//! | `Principal` | `{"kind": "<kind>", "id": "<id>", "acting_for": "<id>" or null}`, and `"agent_kind": "<name>"` for an agent of a kind, out only |
 //!
 //! So a value comes back from its form as the same value, given its type, and nothing else reads as it.
 //! No type's form is `null` on the way in: a left-out optional input key means `None` (S-IR-06), which
@@ -84,11 +84,15 @@ fn kind_word(kind: CallerKind) -> &'static str {
 
 fn principal_form(principal: &Principal) -> Json {
     let acting_for = principal.acting_for().map_or(Json::Null, id_text);
-    Json::Object(vec![
+    let mut form = vec![
         ("kind".to_string(), Json::Text(kind_word(principal.kind()).to_string())),
         ("id".to_string(), id_text(principal.id())),
         ("acting_for".to_string(), acting_for),
-    ])
+    ];
+    if let Some(kind) = principal.agent_kind() {
+        form.push(("agent_kind".to_string(), Json::Text(kind.as_str().to_string())));
+    }
+    Json::Object(form)
 }
 
 fn blob_form(blob: &Blob) -> Json {
