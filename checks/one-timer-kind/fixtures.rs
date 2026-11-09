@@ -16,6 +16,7 @@ use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::commit::{CommitCause, CommitRecord, MoveMachine, MoveReply, MoveRequest, MoveWatch, Serving};
+use temper_kernel::read::UnderPolicy;
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_step::{Planned, TransitionTable};
@@ -392,8 +393,12 @@ fn walk(app: &App, new_machine_each_run: bool) -> Result<Vec<(Vec<Heard>, BTreeM
 }
 
 fn check(broken: &mut Vec<String>) -> Result<(), MachineError> {
-    if size_of::<MoveMachine>() != size_of::<(TransitionTable, Serving, Option<Box<dyn MoveWatch>>)>() {
-        broken.push("a machine holds more than its table, what it serves and its watch, and a timer lives in no machine".to_string());
+    let holds = size_of::<(TransitionTable, Serving, Option<UnderPolicy>, Option<Box<dyn MoveWatch>>)>();
+    if size_of::<MoveMachine>() != holds {
+        broken.push(
+            "a machine holds more than its table, what it serves, its door and its watch, and a timer lives in no machine"
+                .to_string(),
+        );
     }
     let app = app();
     let mut machine = machine_of(app.clone());
