@@ -4,7 +4,8 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use crate::encoding::{Canonical, forms_ascend, read_byte, read_u64, spent, write_count};
+use crate::encoding::fields::{Reads, Wrote};
+use crate::encoding::{Canonical, below_of, forms_ascend, one_down, read_byte, read_u64, spent, write_count};
 //@ use crate::encoding::{
 //@     form_less, highest_first, holds_at, joined, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag,
 //@     lemma_joined_step, lemma_part_holds, lemma_subrange_join,
@@ -1818,14 +1819,11 @@ fn decode_expr_far(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Expr, u
             //@         lemma_expr_at(input@, at as int, other, levels);
             //@     }
             //@ }
-            let (got_map, n1) = decode_expr(input, n0, below.child())?;
-            let (got_key, n2) = decode_expr(input, n1, below.child())?;
-            let (got_value, n3) = decode_expr(input, n2, below.child())?;
-            let found = Expr::Put {
-                map: Box::new(got_map),
-                key: Box::new(got_key),
-                value: Box::new(got_value),
-            };
+            let (map, n1) = decode_expr(input, n0, below.child())?;
+            let (key, n2) = decode_expr(input, n1, below.child())?;
+            let (value, n3) = decode_expr(input, n2, below.child())?;
+            let (map, key, value) = (Box::new(map), Box::new(key), Box::new(value));
+            let found = Expr::Put { map, key, value };
             //@ proof {
             //@     lemma_expr_form(found);
             //@     lemma_expr_ok(found, levels);
@@ -2291,7 +2289,7 @@ pub(crate) fn decode_exprs(input: &[u8], at: usize, depth: DepthLeft) -> Result<
     //@         lemma_exprs_ok(other, levels);
     //@     }
     //@ }
-    let below = spent(depth.deeper())?;
+    let below = below_of(depth)?;
     //@ assert(((levels - 1) as nat) == below.left());
     //@ proof {
     //@     assert forall|other: Vec<Expr>| #[trigger] holds_at(input@, at as int, exprs_form(other))
@@ -2303,7 +2301,7 @@ pub(crate) fn decode_exprs(input: &[u8], at: usize, depth: DepthLeft) -> Result<
     //@ }
     let (count, mut next) = read_u64(input, at)?;
     //@ let ghost start = next;
-    let mut items: Vec<Expr> = Vec::new();
+    let mut items = Vec::new();
     let mut done: u64 = 0;
     //@ proof {
     //@     lemma_exprs_form(items);
@@ -2924,7 +2922,7 @@ pub(crate) fn decode_arms(input: &[u8], at: usize, depth: DepthLeft) -> Result<(
     //@         lemma_arms_ok(other, levels);
     //@     }
     //@ }
-    let below = spent(depth.deeper())?;
+    let below = below_of(depth)?;
     //@ assert(((levels - 1) as nat) == below.left());
     //@ proof {
     //@     assert forall|other: Vec<MatchArm>| #[trigger] holds_at(input@, at as int, arms_form(other))
@@ -2936,7 +2934,7 @@ pub(crate) fn decode_arms(input: &[u8], at: usize, depth: DepthLeft) -> Result<(
     //@ }
     let (count, mut next) = read_u64(input, at)?;
     //@ let ghost start = next;
-    let mut items: Vec<MatchArm> = Vec::new();
+    let mut items = Vec::new();
     let mut done: u64 = 0;
     //@ proof {
     //@     lemma_arms_form(items);
@@ -3045,14 +3043,12 @@ impl Canonical for Expr {
     //@ open spec fn is_value(&self, levels: nat) -> bool { levels > 0 && expr_ok(*self, (levels - 1) as nat) }
     //@ open spec fn same_as(&self, other: &Self) -> bool { expr_same(*self, *other) }
 
-    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
-        let below = spent(depth.deeper())?;
-        encode_expr(self, out, below.child())
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
+        encode_expr(self, out, one_down(depth)?)
     }
 
-    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        let below = spent(depth.deeper())?;
-        decode_expr(input, at, below.child())
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
+        decode_expr(input, at, one_down(depth)?)
     }
 }
 

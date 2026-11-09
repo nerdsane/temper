@@ -29,7 +29,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::errors::{InputError, LimitReached};
-use crate::limits::{DepthLeft, IR_ENCODING_VERSION};
+use crate::limits::{Below, DepthLeft, IR_ENCODING_VERSION};
 //@ use vstd::prelude::*;
 
 //@ verus! {
@@ -194,6 +194,25 @@ pub trait Canonical: Sized {
     //@     forall|value: Self| value.is_value(depth.left()) && #[trigger] holds_at(input@, at as int, value.encoded())
     //@         ==> (result matches Ok((found, next)) && found.same_as(&value) && next == at + value.encoded().len()),
     ;
+}
+
+/// The levels below this call, once it has spent its own.
+pub(crate) fn below_of(depth: DepthLeft) -> Result<Below, InputError>
+//@ ensures
+//@     result matches Ok(below) ==> depth.left() > 0 && below.left() == depth.left() - 1,
+//@     depth.left() > 0 ==> result is Ok,
+{
+    spent(depth.deeper())
+}
+
+/// The levels a child has, once this call has spent its own.
+pub(crate) fn one_down(depth: DepthLeft) -> Result<DepthLeft, InputError>
+//@ ensures
+//@     result matches Ok(child) ==> depth.left() > 0 && child.left() == depth.left() - 1,
+//@     depth.left() > 0 ==> result is Ok,
+{
+    let below = spent(depth.deeper())?;
+    Ok(below.child())
 }
 
 /// The byte at `at`, and where the next one is.

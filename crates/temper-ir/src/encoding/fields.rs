@@ -12,6 +12,12 @@ use crate::limits::DepthLeft;
 
 //@ verus! {
 
+/// What writing a value gives.
+pub(crate) type Wrote = Result<(), InputError>;
+
+/// What reading a value gives: it, and where what follows it starts.
+pub(crate) type Reads<T> = Result<(T, usize), InputError>;
+
 //@ /// One part, under a name that says nothing of its bytes to a kind's proof.
 //@ pub closed spec fn fields1<A: Canonical>(a: A) -> Seq<u8> { a.encoded() }
 

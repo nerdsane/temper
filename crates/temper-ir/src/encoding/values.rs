@@ -6,7 +6,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use crate::encoding::{Canonical, forms_ascend, read_byte, read_u64, spent, write_count};
+use crate::encoding::{Canonical, below_of, forms_ascend, one_down, read_byte, read_u64, spent, write_count};
 //@ use crate::encoding::{
 //@     form_less, highest_first, holds_at, joined, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag,
 //@     lemma_joined_step, lemma_part_holds, lemma_subrange_join,
@@ -2846,7 +2846,7 @@ pub(crate) fn decode_values(input: &[u8], at: usize, depth: DepthLeft) -> Result
     //@         lemma_values_ok(other, levels);
     //@     }
     //@ }
-    let below = spent(depth.deeper())?;
+    let below = below_of(depth)?;
     //@ assert(((levels - 1) as nat) == below.left());
     //@ proof {
     //@     assert forall|other: Vec<Value>| #[trigger] holds_at(input@, at as int, values_form(other))
@@ -2858,7 +2858,7 @@ pub(crate) fn decode_values(input: &[u8], at: usize, depth: DepthLeft) -> Result
     //@ }
     let (count, mut next) = read_u64(input, at)?;
     //@ let ghost start = next;
-    let mut items: Vec<Value> = Vec::new();
+    let mut items = Vec::new();
     let mut done: u64 = 0;
     //@ proof {
     //@     lemma_values_form(items);
@@ -3636,16 +3636,14 @@ impl Canonical for Time {
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.0.same_as(&other.0) }
 
-    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
-        let below = spent(depth.deeper())?;
-        self.0.encode(out, below.child())
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
+        self.0.encode(out, one_down(depth)?)
     }
 
-    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        let below = spent(depth.deeper())?;
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
         //@ assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded())
         //@     implies holds_at(input@, at as int, value.0.encoded()) by {}
-        let (got_0, next) = Int::decode(input, at, below.child())?;
+        let (got_0, next) = Int::decode(input, at, one_down(depth)?)?;
         Ok((Time(got_0), next))
     }
 }
@@ -3680,14 +3678,12 @@ impl Canonical for Type {
     //@ open spec fn is_value(&self, levels: nat) -> bool { levels > 0 && ty_ok(*self, (levels - 1) as nat) }
     //@ open spec fn same_as(&self, other: &Self) -> bool { ty_same(*self, *other) }
 
-    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
-        let below = spent(depth.deeper())?;
-        encode_ty(self, out, below.child())
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
+        encode_ty(self, out, one_down(depth)?)
     }
 
-    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        let below = spent(depth.deeper())?;
-        decode_ty(input, at, below.child())
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
+        decode_ty(input, at, one_down(depth)?)
     }
 }
 
@@ -3696,14 +3692,12 @@ impl Canonical for Value {
     //@ open spec fn is_value(&self, levels: nat) -> bool { levels > 0 && value_ok(*self, (levels - 1) as nat) }
     //@ open spec fn same_as(&self, other: &Self) -> bool { value_same(*self, *other) }
 
-    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
-        let below = spent(depth.deeper())?;
-        encode_value(self, out, below.child())
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
+        encode_value(self, out, one_down(depth)?)
     }
 
-    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        let below = spent(depth.deeper())?;
-        decode_value(input, at, below.child())
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
+        decode_value(input, at, one_down(depth)?)
     }
 }
 
