@@ -5,8 +5,10 @@ use crate::Entry;
 mod a_bad_row_fails_its_own_start;
 mod a_configured_value_that_differs_is_reported_not_applied;
 mod a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there;
+mod a_failed_control_actor_fails_its_app;
 mod a_first_ask_that_fails_is_asked_again;
 mod a_full_store_reports_failed_and_delays_no_one;
+mod a_read_of_no_control_actor_claims_nothing;
 mod a_read_of_no_platform_log_claims_nothing;
 mod a_read_of_nothing_claims_nothing;
 mod a_request_before_ready_waits_for_its_answer;
@@ -84,5 +86,13 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there",
         run: a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there::run,
+    },
+    Entry {
+        name: "a_failed_control_actor_fails_its_app",
+        run: a_failed_control_actor_fails_its_app::run,
+    },
+    Entry {
+        name: "a_read_of_no_control_actor_claims_nothing",
+        run: a_read_of_no_control_actor_claims_nothing::run,
     },
 ];
