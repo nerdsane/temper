@@ -5,7 +5,8 @@
 //! Otherwise it journals its verdict and says what it was. Its exit code says whether the bundle was admitted,
 //! and its last line says the rest: `admission: admitted`, `admission: refused` or `admission: will not run`.
 
-use temper_admission::gate::verdict_on;
+use temper_admission::gate::verdict_with;
+use temper_admission::solvers::Tools;
 use temper_admission::store::journal;
 use temper_admission::tool_lock::compare_with_path;
 use temper_check::checker::table::this_checker;
@@ -49,7 +50,19 @@ fn run(args: &[String]) -> Result<bool, WillNotRun> {
     }
     let bundle = read_bytes(inputs.bundle).map_err(WillNotRun::Bundle)?;
     let pinned = tools.iter().map(|tool| tool.pinned()).collect();
-    let record = verdict_on(&bundle, pinned);
+    let path_of = |name: &str| {
+        let found = tools.iter().find(|tool| tool.row.name == name);
+        found.map(|tool| tool.path.clone()).unwrap_or_default()
+    };
+    let solvers = Tools {
+        cvc5: path_of("cvc5"),
+        z3: path_of("z3"),
+        ethos: String::new(),
+        logos: String::new(),
+        calculus: String::new(),
+        scratch: String::new(),
+    };
+    let record = verdict_with(&bundle, pinned, &solvers);
     let path = journal(inputs.store, &record).map_err(WillNotRun::Store)?;
     match &record.refused_at {
         Some(step) => say(&format!("admission: refused {}: {step}: {path}", record.key.bundle)),

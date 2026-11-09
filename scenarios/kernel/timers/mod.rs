@@ -9,8 +9,13 @@ mod tickets;
 mod timer_fires_on_an_unloaded_actor;
 mod timer_out_of_retries_ends_in_a_journaled_give_up;
 mod timers_fire_after_every_node_restarts;
+mod timers_fire_once_under_heavy_load;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "timers_fire_once_under_heavy_load",
+        run: timers_fire_once_under_heavy_load::run,
+    },
     Entry {
         name: "a_delivery_fires_only_a_live_due_arming",
         run: a_delivery_fires_only_a_live_due_arming::run,
