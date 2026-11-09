@@ -749,3 +749,11 @@ This record starts from what was written down by 9 November, so some details are
 - **`audit_stopped_drain`**, an auditor's scratch scenario at f2d01c76, seed not recorded, not committed. A drained node with its process up swallows wakes too, and this also fails with the wake looped back as the runtime came. The auditor didn't count it, because a real drain ends when the process exits, and the report still lists it as open.
 - **`a_status_says_what_each_app_stands_as`** and **`a_wait_on_a_status_costs_nothing`**, seed 1, at a4a5738b and 3e69e273, which hold main's code as it was then, and again at bc358546: a new app with no bundle reads `"state":"ready"` where the scenario says `asleep`, its control actor loaded by the first owner's write. Not looked into, so the record doesn't say whether the code or the scenario is wrong.
 - **`an_app_is_described_from_what_it_serves`**, seed 1, at the same commits: `POST /apps/{app}/vault/{handle} is on the list and undeclared: 404 {"code":"undeclared_route","names":"POST /apps/1/vault/{handle}"}`. Not looked into either.
+
+## 82. The simulator's nodes took part in Messaging, which no real node did
+
+- **Scenario:** `a_quint_message_reaches_another_actor` seed 1, as a node runs one (`Options::as_a_node_runs`), which passed with the router in place, so its red had to take the router's delivery out (`scenarios/kernel/quint-apps/RED.md`).
+- **Found at:** f09a56e9c, writing that scenario. `docs/NOT-WIRED.md` already said a real node dropped `Event::Deliver`.
+- **Wrong:** every simulated node runs the router and its transport, while `temperd_runtime::node::Node::start` started the engine alone, and its event loop dropped what a handler sent. So each scenario where a handler sends passed on a path no real node ran, `as_a_node_runs` among them, which reads only `seam` and `waits_for_its_lease` from what a node is.
+- **Where:** the simulator's claim to run nodes as a node's program does: `Options::as_a_node_runs`, `crates/temper-sim/src/lib.rs`. The code that was missing was the node's.
+- **Fixed:** this push, by the node: it starts the router and its transport over mutual TLS, and `temper-serve` won't start without its Messaging port and certificate, so the two now run the same path. `docs/used-as-a-user/wire-way-in.md`.
