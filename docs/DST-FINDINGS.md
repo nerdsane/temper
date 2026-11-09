@@ -367,11 +367,11 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 59. A record id within its limit can't be stored on a real disk, and the store retries it without end
 
-- **Scenario:** none: the simulated disk takes a file name of any length (finding 61). Used as a user on a real `temper-serve`: `Loan('<id>')/App.lend` with ids of 150 and 180 bytes answered 200, and with 255 and 300 bytes no answer within curl's 120 s.
+- **Scenario:** `a_long_id_is_kept_as_a_short_one`, seeds 0 to 3 at 8f8ea759, once the simulated disk refused a name past 255 bytes (finding 61): the id of 183 bytes, whose actor's name is 255, made its tag and kept it through its holder's death, and the id of 184 bytes was told 503 `unknown`. Found first by use, as below, so DST reproduced this and did not find it. Used as a user on a real `temper-serve`: `Loan('<id>')/App.lend` with ids of 150 and 180 bytes answered 200, and with 255 and 300 bytes no answer within curl's 120 s.
 - **Found at:** d638a821.
 - **Wrong:** an actor's directory under `--data` is named by its whole name, here 73 bytes before the id, and a real disk refuses a name past 255 bytes. So an id past about 182 bytes in that app could never be written, while `RECORD_ID` allows 1024. The node logged `the store gave up on <actor>: File name too long (os error 36)` 270 times for the 255-byte id and 539 for the 300-byte one, for one request each: an error that can't go away was retried as if it could, and the caller heard nothing.
 - **Where:** the pinned runtime's naming of an actor's files (`vendor/temperd`), with `RECORD_ID` in `crates/temper-ir/src/limits.rs`.
-- **Fixed:** open.
+- **Fixed:** in the push that adds this line, for the disk: `local_segment` in `vendor/temperd/crates/storage/src/local.rs` names an actor's directory by a digest of its name when its segment is past 255 bytes, and keeps every shorter one as it was. With it the scenario passes, ids of 183, 184, 255, 510 and 800 bytes, and six more near 800 under the seed's faults. Still open: S3 takes a key of at most 1,024 bytes, and an actor's stored files are keyed by its whole segment, about 104 bytes past its id in that app, so an id past about 920 bytes there can't be stored in a real bucket, while `RECORD_ID` allows 1,024; the simulated bucket now refuses such a key as S3 does, and no scenario asks for one yet. And a store that meets an error that can't go away still tries again as if it could.
 
 ## 60. A node with no verdict for an app that has records started its actors again and again
 
@@ -413,7 +413,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** d638a821.
 - **Wrong:** a real file system refuses a name past 255 bytes with `File name too long`, and `simdisk` takes any name, so no scenario can reach what a long record id does to a node.
 - **Where:** the simulator's disk, `vendor/temperd/crates/simdisk`.
-- **Fixed:** open.
+- **Fixed:** 8f8ea759. The disk refuses a part of a path past 255 bytes, in a write, a directory's making and SQLite's open, with what the OS says, and the simulated bucket refuses a key past 1,024 bytes, as S3 does.
 
 ## 11. The simulator's wake hid finding 1
 
