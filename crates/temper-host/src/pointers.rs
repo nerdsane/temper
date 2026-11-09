@@ -10,7 +10,10 @@
 //!   move, and every handler started from then on runs under it. So nothing adopts a change that can drop out of
 //!   history. A life's first read is what its waiting start hooks wait for.
 //! - The drain. A handler already running or held behind its check when the row moves may have decided under the
-//!   older position. A deploy is answered once each of those has ended, and new moves carry on meanwhile.
+//!   older position. A deploy is answered once each of those has ended, and new moves carry on meanwhile. Whatever drives
+//!   the node moves the row after a turn, on its own thread, so a handler can start between the two and read the old one.
+//!   So what is open is read on the turn after the one that moved the row, and no answer passes before that (the board
+//!   model's `open_work_is_read_after_the_row_moves`, and its F-1).
 //! - The older life. A process that died may have left a write on its way to the bucket. So before this life gives
 //!   its first answer for an app, each actor an older life still names has been claimed and its first snapshot
 //!   stored, which puts that write where no restore reads it. Being asked for an answer is what starts this, an actor
@@ -139,8 +142,15 @@ pub trait NodeFacts {
 /// What a node asked an actor, for its reply to come back to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Asked {
-    Pointer { app: String },
-    Conversion { app: String },
+    /// What the node wanted when this ask began: a reply says nothing of a position heard after that (the board model's
+    /// `each_ask_remembers_what_it_is_from_before`, and its F-2).
+    Pointer {
+        app: String,
+        wanted: Option<u64>,
+    },
+    Conversion {
+        app: String,
+    },
 }
 
 /// What whoever drives the node does for it.
@@ -188,10 +198,10 @@ struct OnNode {
     wants: Option<u64>,
     /// When its asking for the pointer began, while it is out.
     asking_since_ms: Option<u64>,
-    /// It heard what it wants while it was asking, so that reply may be from before it.
-    heard_while_asking: bool,
     ask_again_ms: u64,
     older: BTreeMap<String, Older>,
+    /// The row was told to move on the last turn, so what is open has yet to be read, once it has.
+    drain_unread: bool,
     /// No older life's write can still land for this app.
     older_life_settled: bool,
     passed: Option<u64>,
@@ -215,6 +225,10 @@ impl Pointers {
         facts: &impl NodeFacts,
     ) -> Result<Vec<NodeWork>, MachineError> {
         let mut work = Vec::new();
+        // Whatever drives the node did the last turn's work before it asked for this one, so a row that turn moved has moved.
+        for (app, on) in &mut self.apps {
+            on.read_what_is_open(app, facts);
+        }
         for (asked, reply) in replies {
             self.heard(asked, reply.as_deref(), board, facts, &mut work)?;
         }
@@ -224,7 +238,6 @@ impl Pointers {
                 Some(NodeSignal::Wants { app, position }) => {
                     let on = self.apps.entry(app.to_owned()).or_default();
                     on.wants = on.wants.max(Some(position));
-                    on.heard_while_asking = on.asking_since_ms.is_some();
                 }
                 Some(NodeSignal::Counts { app }) => self.settle_older_life(app, facts, &mut work),
                 Some(NodeSignal::Pass { app, deploy }) => {
@@ -259,7 +272,7 @@ impl Pointers {
         work: &mut Vec<NodeWork>,
     ) -> Result<(), MachineError> {
         match asked {
-            Asked::Pointer { app } => {
+            Asked::Pointer { app, wanted } => {
                 let on = self.apps.entry(app.clone()).or_default();
                 on.asking_since_ms = None;
                 let read = reply.map(ControlReply::from_bytes).transpose()?;
@@ -267,12 +280,11 @@ impl Pointers {
                     on.ask_again_ms = facts.now_ms().saturating_add(ASK_AGAIN_MS);
                     return Ok(());
                 };
-                on.adopt(&app, body, position, board, facts, work);
+                on.adopt(&app, body, position, board, work);
                 // A position still ahead of a read begun after it was heard was never committed, so nothing is owed.
-                if !on.heard_while_asking && on.wants > on.adopted {
+                if on.wants > on.adopted && on.wants <= wanted {
                     on.wants = None;
                 }
-                on.heard_while_asking = false;
             }
             Asked::Conversion { app } => {
                 let on = self.apps.entry(app).or_default();
@@ -308,16 +320,8 @@ impl Pointers {
 
 impl OnNode {
     /// The swap: from here on, every handler started runs under this. What may have decided under an older position
-    /// is what is open on the app's actors now, and hooks that waited for a first read can go on.
-    fn adopt(
-        &mut self,
-        app: &str,
-        body: &[u8],
-        position: u64,
-        board: &[Row],
-        facts: &impl NodeFacts,
-        work: &mut Vec<NodeWork>,
-    ) {
+    /// is what is open on the app's actors once the row has moved, and hooks that waited for a first read can go on.
+    fn adopt(&mut self, app: &str, body: &[u8], position: u64, board: &[Row], work: &mut Vec<NodeWork>) {
         if self.adopted.is_some_and(|adopted| adopted >= position) {
             return;
         }
@@ -327,22 +331,29 @@ impl OnNode {
             key: key_of(NodeRow::Pointer, app),
             value: body.to_vec(),
         });
-        if swapped {
-            let control = format!("{app}{CONTROL_ACTOR}");
-            for actor in facts.held_under(app).into_iter().filter(|actor| *actor != control) {
-                let open = facts.open_work(&actor);
-                if !open.messages.is_empty() || open.no_caller {
-                    let older = Older {
-                        messages: open.messages,
-                        no_caller: open.no_caller,
-                    };
-                    self.older.insert(actor, older);
-                }
-            }
-        }
+        self.drain_unread |= swapped;
         let waiting = waiting_key(app);
         for (key, _) in board.iter().filter(|(key, _)| key.starts_with(&waiting)) {
             work.push(NodeWork::Remove { key: key.clone() });
+        }
+    }
+
+    /// What is open now, on a turn after the one that moved the row, may have read the old row. What starts from here on
+    /// reads the new one.
+    fn read_what_is_open(&mut self, app: &str, facts: &impl NodeFacts) {
+        if !std::mem::take(&mut self.drain_unread) {
+            return;
+        }
+        let control = format!("{app}{CONTROL_ACTOR}");
+        for actor in facts.held_under(app).into_iter().filter(|actor| *actor != control) {
+            let open = facts.open_work(&actor);
+            if !open.messages.is_empty() || open.no_caller {
+                let older = Older {
+                    messages: open.messages,
+                    no_caller: open.no_caller,
+                };
+                self.older.insert(actor, older);
+            }
         }
     }
 
@@ -360,7 +371,10 @@ impl OnNode {
         };
         self.asking_since_ms = Some(now_ms);
         work.push(NodeWork::Ask {
-            asked: Asked::Pointer { app: app.to_owned() },
+            asked: Asked::Pointer {
+                app: app.to_owned(),
+                wanted: self.wants,
+            },
             actor: format!("{app}{CONTROL_ACTOR}"),
             body,
         });
@@ -373,7 +387,11 @@ impl OnNode {
         let Some(adopted) = self.adopted else {
             return;
         };
-        if self.older.is_empty() && self.older_life_settled && self.passed.is_none_or(|passed| passed < adopted) {
+        if !self.drain_unread
+            && self.older.is_empty()
+            && self.older_life_settled
+            && self.passed.is_none_or(|passed| passed < adopted)
+        {
             self.passed = Some(adopted);
             work.push(NodeWork::Put {
                 key: barrier_key(app),
