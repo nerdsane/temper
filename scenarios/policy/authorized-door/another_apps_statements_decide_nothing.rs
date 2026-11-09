@@ -55,7 +55,8 @@ fn under(statements: Vec<Statement>) -> App {
     }
 }
 
-/// A person may open and touch a note here, and sealing one is forbidden. Nothing here names `NotePin`.
+/// A person may open and touch a note here, and sealing one is forbidden. Nothing here names `NotePin`, which the
+/// other app permits.
 fn one_app() -> App {
     under(vec![
         statement(Decision::Permit, &["NoteOpen", "NoteTouch", "NoteSeal"]),

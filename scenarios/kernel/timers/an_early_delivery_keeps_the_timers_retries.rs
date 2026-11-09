@@ -43,6 +43,7 @@ fn app() -> App {
         action("Soon", "Account", from(&["Active"]), vec![], vec![arm("soon", none())]),
         action("Soonest", "Account", from(&["Active"]), vec![], vec![]),
     ]);
+    // Under a real default deny these moves need their permits. Who may move is not what this scenario asks.
     app.policy = books::everyone_moves(&app.actions);
     app.timers.extend([
         timer("doom", "Account", LATE_MS, "Fall"),

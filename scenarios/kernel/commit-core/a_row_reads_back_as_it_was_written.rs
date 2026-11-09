@@ -291,6 +291,7 @@ fn app() -> App {
     }
     app.actions
         .push(action("Everything", "Account", from(&["Active"]), effects, follow_ons));
+    // Under a real default deny these moves need their permits. Who may move is not what this scenario asks.
     app.policy = books::everyone_moves(&app.actions);
     app
 }

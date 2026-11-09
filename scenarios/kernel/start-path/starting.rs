@@ -153,6 +153,15 @@ pub fn app() -> App {
                     },
                     condition: None,
                 },
+                Statement {
+                    decision: Decision::Permit,
+                    who: Who::Caller(CallerKind::Platform),
+                    what: What::Reads {
+                        record: RecordRef(name("Order")),
+                        fields: ReadFields::All,
+                    },
+                    condition: None,
+                },
             ],
         },
         actions,

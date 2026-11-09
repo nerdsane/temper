@@ -45,6 +45,7 @@ fn app() -> App {
             vec![arm("tick", BTreeMap::new())],
         ),
     ]);
+    // Under a real default deny these moves need their permits. Who may move is not what this scenario asks.
     app.policy = books::everyone_moves(&app.actions);
     app.timers.push(timer("tick", "Account", TICK_MS, "Tick"));
     app
