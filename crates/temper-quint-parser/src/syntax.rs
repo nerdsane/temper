@@ -11,12 +11,16 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::iter;
 
+/*@ verus! { @*/
+
 /// A stretch of the authored file, in bytes from its start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
     pub start: usize,
     pub end: usize,
 }
+
+/*@ } @*/
 
 impl Span {
     /// Where this starts in the authored file.
@@ -25,12 +29,16 @@ impl Span {
     }
 }
 
+/*@ verus! { @*/
+
 /// A line and a column in the authored file, both counted from 1. A column counts characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Location {
     pub line: usize,
     pub column: usize,
 }
+
+/*@ } @*/
 
 impl Location {
     /// The line and column of a byte offset.
@@ -44,6 +52,8 @@ impl Location {
         }
     }
 }
+
+/*@ data { @*/
 
 /// One name as the author wrote it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,15 +70,31 @@ pub struct QualifiedName<'text> {
     pub rest: Vec<Name<'text>>,
 }
 
+/*@ } @*/
+
+/*@ verus! { @*/
+
+impl<'text> QualifiedName<'text> {
+    /// The last part, which is the name itself, without its qualifiers.
+    pub fn last(&self) -> &Name<'text> {
+        match self.rest.last() {
+            Some(last) => last,
+            None => &self.first,
+        }
+    }
+
+    /// The name, if it has no qualifier.
+    pub fn as_plain(&self) -> Option<&Name<'text>> {
+        if self.rest.is_empty() { Some(&self.first) } else { None }
+    }
+}
+
+/*@ } @*/
+
 impl<'text> QualifiedName<'text> {
     /// Each part, in order.
     pub fn parts(&self) -> impl Iterator<Item = &Name<'text>> {
         iter::once(&self.first).chain(self.rest.iter())
-    }
-
-    /// The last part, which is the name itself, without its qualifiers.
-    pub fn last(&self) -> &Name<'text> {
-        self.rest.last().unwrap_or(&self.first)
     }
 
     /// The whole, from the first part to the last.
@@ -78,12 +104,9 @@ impl<'text> QualifiedName<'text> {
             end: self.last().span.end,
         }
     }
-
-    /// The name, if it has no qualifier.
-    pub fn as_plain(&self) -> Option<&Name<'text>> {
-        self.rest.is_empty().then_some(&self.first)
-    }
 }
+
+/*@ data { @*/
 
 /// What a binding position holds: a name, or `_`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -455,12 +478,16 @@ pub struct IntegerLiteral<'text> {
     pub written: &'text str,
 }
 
+/*@ } @*/
+
 impl IntegerLiteral<'_> {
     /// Its digits, most significant first.
     pub fn digits(&self) -> impl Iterator<Item = char> {
         self.written.chars().filter(|c| *c != '_')
     }
 }
+
+/*@ data { @*/
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Radix {
@@ -547,3 +574,5 @@ pub struct IfBranch<'text> {
     pub condition: Expr<'text>,
     pub then: Expr<'text>,
 }
+
+/*@ } @*/
