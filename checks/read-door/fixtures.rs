@@ -385,7 +385,8 @@ fn fields_of(outcome: &ReadOutcome) -> Option<Vec<String>> {
 fn run_reads(broken: &mut Vec<String>) -> Result<(), MachineError> {
     let mut world = World::new(app());
     world.made(OPEN, "ann", owner_input("ann"))?;
-    let every: Vec<String> = [OWNER, SECRET, STATUS, TITLE].iter().map(|one| (*one).to_owned()).collect();
+    let every_field = ["created", OWNER, SECRET, STATUS, TITLE, "updated"];
+    let every: Vec<String> = every_field.iter().map(|one| (*one).to_owned()).collect();
     let owners = world.read(ORDER, ACTOR, "ann")?;
     if fields_of(&owners) != Some(every.clone()) {
         broken.push(format!("the owner, whose statement reads every field, heard {owners:?}"));
