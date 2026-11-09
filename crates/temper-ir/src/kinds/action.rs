@@ -4,6 +4,7 @@
 //! the prover reads directly, and the guard and effects read only the records of the action's own
 //! actor. An action reaches anything else by a follow-on, a later move or a call after the commit.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::kinds::Sentence;
@@ -120,7 +121,7 @@ pub enum FollowOn {
         paths: OutcomePaths,
     },
     /// The only way an action gives or takes a grant (S-POLICY-03).
-    Grant(GrantChange),
+    Grant(Box<GrantChange>),
 }
 
 /*~ } ~*/
