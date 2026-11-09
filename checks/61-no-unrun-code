@@ -253,11 +253,12 @@ plain_paths='
 '
 
 # A const fn the compiler evaluates runs with no counter, so a table of them looks unrun. It ran if the compiler's own
-# interpreter entered it, which is what its log says of every frame it pushes, by the whole path. What the log says of a
-# branch not taken is nothing. A kernel crate's own items print with no crate's name in front, so each path is
-# written both ways, and only the same whole path as a function's own symbol counts. An item of another crate prints by
-# the path that crate shows, so one behind a `pub use` and evaluated only from another crate stays named, which is the
-# safe way to be wrong.
+# interpreter entered it, which its log says of every frame it pushes, by the whole path, and says nothing of a branch not
+# taken. Only a frame inside another counts: a frame at the root is a const or static item, or a promoted constant, which
+# the log names by the function around it, so a const fn holding `&[1, 2]` shows one with nobody calling it. A kernel
+# crate's own items print with no crate's name in front, so each path is written both ways, and only the same whole path
+# as a function's own symbol counts. An item of another crate prints by the path that crate shows, so one behind a
+# `pub use` and evaluated only from another crate stays named, which is the safe way to be wrong.
 compiler_ran() {
     [ -f "$work/evaluated" ] && return
     local crate kind one
@@ -273,7 +274,7 @@ compiler_ran() {
         RUSTC_BOOTSTRAP=1 RUSTC_LOG=rustc_const_eval::interpret=info \
             cargo rustc -q --locked -p "$crate" "${kind[@]}" -- -Ztrim-diagnostic-paths=no </dev/null 2>"$work/said-$crate" ||
             { tail -n 5 "$work/said-$crate" >&2; cannot_tell "$crate did not compile for its compiler's log"; }
-        grep -oE 'interpret::stack::frame frame=.*' "$work/said-$crate" | sed 's/^[^=]*=//' |
+        sed -nE 's/^ {3,}rustc_const_eval::interpret::stack::frame frame=//p' "$work/said-$crate" |
             awk -v crate="$one" "$plain_paths"'{ print plain($0); print crate "::" plain($0) }' >>"$work/entered"
     done
     [ -s "$work/entered" ] || cannot_tell "no compiler said it evaluated anything, so this measured nothing"
