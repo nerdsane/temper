@@ -27,6 +27,7 @@ use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load, verdicts_among};
 use temper_kernel::commit::{MoveReply, Serving};
 use temper_kernel::control::{CONTROL_ACTOR, ControlRequest};
+use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
 use temper_kernel::outcome::ReadRequest;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine, PlatformRequest};
 use temper_kernel::scope::{RunningScope, mint_running};
