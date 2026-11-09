@@ -16,7 +16,7 @@ use temper_step::explore::{
 
 use crate::budget::{
     a_refused_send_spends_only_the_start_it_keeps, a_refused_send_spends_what_it_keeps, compare_instructions,
-    has_instruction_counter, heap_during, no_search_stops_at_a_silent_cap,
+    compare_by_valgrind, has_instruction_counter, has_valgrind, heap_during, no_search_stops_at_a_silent_cap,
 };
 use crate::compare::{Log, compare, no_limits};
 use crate::fixtures::altered::{Altered, Lie};
@@ -74,10 +74,12 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     // generate the same states, so no count of our own work can stand in for it.
     if has_instruction_counter()? {
         compare_instructions(log)?;
+    } else if has_valgrind() {
+        compare_by_valgrind(&tlc.scratch.display().to_string(), log)?;
     } else {
         println!(
             "judged elsewhere: B-04's instructions per generated state beside Stateright's. This machine has no \
-             hardware counter, so the laptop judges them hourly, and its result is in run/corpus-latest"
+             hardware counter and no valgrind, so the laptop judges them hourly, and its result is in run/corpus-latest"
         );
     }
     println!(
