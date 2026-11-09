@@ -1,9 +1,19 @@
 //! v2's simulator as a backend: the only one whose outcomes can fail a run, and so gate a change.
 //!
-//! What a simulated run shows comes from what the harness already reads of it. A machine shows what its
-//! commits did by the keys it writes: `row/<id>` and `pair/<id>` for a write made of two rows. One that
-//! writes neither shows nothing of them.
+//! What a simulated run shows comes from what the harness already reads of it: what a run wrote and sent
+//! from its commit, and what a restore gave from the restore, each read as it happens. A machine shows what its
+//! commits did by the keys it writes: `row/<id>` and `pair/<id>` for a write made of two rows, and the
+//! kernel's own `commit/<position>` for a write that is one whole row: there, a row that reads as the
+//! commit at its own position is its own pair. One that writes none of these shows nothing of them.
+//!
+//! A log row that reads as no commit at all shows nothing of a commit either. A scenario's machine commits
+//! one on purpose, to see what the kernel makes of a log it can't read, and nothing here can tell that from
+//! a torn row, so this says nothing of either.
 use std::collections::{BTreeMap, BTreeSet};
+
+use temper_kernel::Row;
+use temper_kernel::commit::CommitRecord;
+use temper_kernel::log::{LOG_PREFIX, log_key};
 
 use super::sealed::Sealed;
 use super::{Backend, Judged, Library, Outcome, Sighting};
@@ -44,8 +54,7 @@ impl Backend for Simulator {
 }
 
 /// What every run of the simulator does, whatever its scenario. A broken property ends the run as a
-/// failure, as any other check does. A scenario's own check speaks first, so what it says of a
-/// transition stays what that transition fails on.
+/// failure, as any other check does, and it speaks before a scenario's own check of that transition.
 impl Library<Simulator> {
     pub(crate) fn hear_event(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         show_event(self, event, world);
@@ -61,7 +70,43 @@ impl Library<Simulator> {
 /// a run or a restore left after that.
 pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, world: &World<'_>) {
     match event {
-        Event::Started { node, actor, epoch, .. } => show_holder(library, *node, actor, *epoch, world),
+        Event::Called { actor, body } => library.see(&Sighting::Called { actor, request: body }),
+        Event::Started {
+            node,
+            actor,
+            epoch,
+            body,
+        } => {
+            show_holder(library, *node, actor, *epoch, world);
+            library.see(&Sighting::Arrived { actor, message: body });
+        }
+        Event::Committing {
+            node,
+            actor,
+            request,
+            rows,
+            made,
+            sends,
+        } => {
+            // What can't be read shows no writes, and what the run sends still goes with its commit.
+            let writes = rows
+                .as_ref()
+                .map_or_else(Vec::new, |rows| show_stored(library, *node, actor, rows));
+            let sends: Vec<(&str, &[u8])> = sends.iter().map(|(to, body)| (to.as_str(), body.as_slice())).collect();
+            library.see(&Sighting::Committing {
+                node: *node,
+                actor,
+                request: request.as_deref(),
+                writes: &words(&writes),
+                made: &words(&write_names(made)),
+                sends: &sends,
+            });
+        }
+        Event::RolledBack { node, actor, left } => library.see(&Sighting::RolledBack {
+            node: *node,
+            actor,
+            left: &words(left),
+        }),
         Event::Finished {
             node,
             actor,
@@ -70,26 +115,44 @@ pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, wo
             replaced,
         } => {
             show_holder(library, *node, actor, *epoch, world);
-            show_stored(library, *node, actor, world);
-            if let Some(request) = body {
-                library.see(&Sighting::RunEnded {
-                    node: *node,
-                    actor,
-                    epoch: *epoch,
-                    request,
-                    replaced: *replaced,
-                });
-            }
+            library.see(&Sighting::RunEnded {
+                node: *node,
+                actor,
+                epoch: *epoch,
+                request: body.as_deref(),
+                replaced: *replaced,
+            });
         }
-        Event::Restored { node, actor, epoch, .. } => {
+        Event::Released {
+            node,
+            actor,
+            epoch,
+            requests,
+            found_own,
+        } => {
+            let requests: Vec<&[u8]> = requests.iter().map(Vec::as_slice).collect();
+            library.see(&Sighting::Released {
+                node: *node,
+                actor,
+                epoch: *epoch,
+                requests: &requests,
+                found_own: *found_own,
+            });
+        }
+        Event::Restored {
+            node,
+            actor,
+            epoch,
+            rows,
+        } => {
             show_holder(library, *node, actor, *epoch, world);
-            if let Some(writes) = show_stored(library, *node, actor, world) {
-                library.see(&Sighting::Restored {
-                    actor,
-                    epoch: *epoch,
-                    writes: &words(&writes),
-                });
-            }
+            let writes = show_stored(library, *node, actor, rows);
+            library.see(&Sighting::Restored {
+                node: *node,
+                actor,
+                epoch: *epoch,
+                writes: &words(&writes),
+            });
         }
         Event::Answered { actor, body, .. } => library.see(&Sighting::Replied { actor, request: body }),
         Event::TimerStarted {
@@ -126,27 +189,43 @@ fn show_owner_record<B: Backend>(library: &mut Library<B>, actor: &str, world: &
     }
 }
 
-/// What the node's database holds for the actor now, and its writes, if it can be read now.
-fn show_stored<B: Backend>(library: &mut Library<B>, node: u64, actor: &str, world: &World<'_>) -> Option<Vec<String>> {
-    let view = world.nodes().into_iter().find(|view| view.id() == node)?;
-    let writes = rest_of_keys(&view, actor, WRITES)?;
-    let pairs = rest_of_keys(&view, actor, PAIRS)?;
+/// What these rows of a node's database show of the actor, and its writes.
+fn show_stored<B: Backend>(library: &mut Library<B>, node: u64, actor: &str, rows: &[Row]) -> Vec<String> {
+    let commits = rows
+        .iter()
+        .filter(|(key, value)| !key.starts_with(LOG_PREFIX) || CommitRecord::from_row(value).is_ok());
+    let writes = write_names(commits.map(|(key, _)| key));
+    let pairs = pair_names(rows);
     library.see(&Sighting::Stored {
         node,
         actor,
         writes: &words(&writes),
         pairs: &words(&pairs),
     });
-    Some(writes)
+    writes
 }
 
-/// What follows the prefix in each key under it, or nothing if the database can't be read now.
-fn rest_of_keys(view: &NodeView<'_>, actor: &str, prefix: &[u8]) -> Option<Vec<String>> {
-    let rows = view.rows(actor, prefix).ok()??;
-    let rest = rows
-        .iter()
-        .map(|(key, _)| String::from_utf8_lossy(&key[prefix.len()..]).into_owned());
-    Some(rest.collect())
+/// The name of the write each of these keys is, if it is one: what follows `row/`, or a commit row's key.
+fn write_names<'k>(keys: impl IntoIterator<Item = &'k Vec<u8>>) -> Vec<String> {
+    let name = |key: &'k Vec<u8>| {
+        let of_a_commit = key.starts_with(LOG_PREFIX).then_some(key.as_slice());
+        let name = key.strip_prefix(WRITES).or(of_a_commit)?;
+        Some(String::from_utf8_lossy(name).into_owned())
+    };
+    keys.into_iter().filter_map(name).collect()
+}
+
+/// The name of each write's pair among these rows: what follows `pair/`, or a commit row's key if the row
+/// reads whole as the commit at that position. In the order `write_names` gives a write's.
+fn pair_names(rows: &[Row]) -> Vec<String> {
+    let name = |(key, value): &Row| {
+        if key.starts_with(LOG_PREFIX) {
+            let whole = CommitRecord::from_row(value).is_ok_and(|commit| log_key(commit.position) == *key);
+            return whole.then(|| String::from_utf8_lossy(key).into_owned());
+        }
+        Some(String::from_utf8_lossy(key.strip_prefix(PAIRS)?).into_owned())
+    };
+    rows.iter().filter_map(name).collect()
 }
 
 fn words(strings: &[String]) -> Vec<&str> {

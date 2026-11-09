@@ -19,6 +19,7 @@ pub mod protocol;
 pub mod protocol_log;
 mod recording;
 mod roll;
+mod runs;
 mod sustained;
 mod watch;
 
@@ -28,8 +29,9 @@ use std::future::Future;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
-use protocol::{Protocol, ProtocolStep};
+use protocol::{EpochRecord, Protocol, ProtocolStep, ReadId};
 use recording::Recording;
+use runs::Runs;
 pub use temper_host::Hosted;
 use temper_kernel::commit::MoveRequest;
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, read_outcome, write_outcome};
@@ -228,6 +230,12 @@ pub enum Plant {
     CrashesReturnedAsErrors(fn()),
     /// While a node is down no partition or full disk is on, so none meets a restart.
     LastingFaultsOffWhileANodeIsDown,
+    /// Every commit is read as the rollback of a failed run, so what it wrote and the timers it set read
+    /// as what a failed run left, which the assertion library must call broken.
+    RunsTakenAsFailed,
+    /// Only a run no message started, a timer's or a library run, is read so. What a request set then
+    /// reads as set, so its timer can come due and be that run.
+    TimerRunsTakenAsFailed,
 }
 impl Debug for Plant {
     /// By name. A derive would print the function's address, which differs on every run.
@@ -238,6 +246,8 @@ impl Debug for Plant {
             Self::OwnRecoverySpared => "OwnRecoverySpared",
             Self::CrashesReturnedAsErrors(_) => "CrashesReturnedAsErrors",
             Self::LastingFaultsOffWhileANodeIsDown => "LastingFaultsOffWhileANodeIsDown",
+            Self::RunsTakenAsFailed => "RunsTakenAsFailed",
+            Self::TimerRunsTakenAsFailed => "TimerRunsTakenAsFailed",
         })
     }
 }
@@ -438,12 +448,33 @@ pub enum Event {
         epoch: u64,
         body: Vec<u8>,
     },
-    /// A run of this timer began on this node, and `set` says if the actor's rows held the timer then.
+    /// A run of this timer began on this node. `set` is false if a failed run left this setting of it
+    /// behind its rollback, which only a commit may set.
     TimerStarted {
         node: u64,
         actor: String,
         timer: String,
         set: bool,
+    },
+    /// A caller sent this request. A handler may start on it from here on, any number of times.
+    Called { actor: String, body: Vec<u8> },
+    /// A run's transaction is about to commit on this node. `rows` is every row it will leave, if they could
+    /// be read, `made` the keys of those it wrote, `request` a message's body if a message started it, and
+    /// `sends` what it sends and to whom.
+    Committing {
+        node: u64,
+        actor: String,
+        request: Option<Vec<u8>>,
+        rows: Option<Vec<Row>>,
+        made: Vec<Vec<u8>>,
+        sends: Vec<(String, Vec<u8>)>,
+    },
+    /// A failed run's transaction rolled back on this node, and these keys show now that did not, or held
+    /// something else, when it began.
+    RolledBack {
+        node: u64,
+        actor: String,
+        left: Vec<String>,
     },
     /// A run's transaction ended on this holder, and its outcome waits behind the ownership check.
     /// A message's run has its body.
@@ -455,6 +486,15 @@ pub enum Event {
         /// The bucket's owner record had already moved past this holder, so no reply to this run may
         /// ever reach its caller.
         replaced: bool,
+    },
+    /// This holder's ownership check let its waiting outcomes go. `requests` is the body of each that had a
+    /// message, and `found_own` whether the read the check rests on found this holder still the owner.
+    Released {
+        node: u64,
+        actor: String,
+        epoch: u64,
+        requests: Vec<Vec<u8>>,
+        found_own: bool,
     },
     /// This node's claim went through and it is restoring the actor.
     RestoreBegan { node: u64, actor: String, epoch: u64 },
@@ -790,8 +830,13 @@ pub struct Sim<M: MakesMachine> {
     next_call: u64,
     /// Each caller's message still out, by its call number.
     calls: BTreeMap<u64, Request>,
-    /// What each message Execution knows by a name holds, by the process that named it.
-    bodies: BTreeMap<(u64, u64), Vec<u8>>,
+    /// What each message Execution knows by a name holds, by the process that named it and the actor it is
+    /// for, since a caller's call number and a message's id can be the same number.
+    bodies: BTreeMap<(u64, String, u64), Vec<u8>>,
+    /// The body of each outcome that waits behind a check, by the process and its ticket.
+    tickets: BTreeMap<(u64, u64), Vec<u8>>,
+    /// What each read of an epoch record found when it reached the bucket.
+    epoch_reads: BTreeMap<ReadId, Option<EpochRecord>>,
     /// How often each kind did harm, as far as `landed_seen` of the harness's records say.
     fired: BTreeMap<FaultKind, u64>,
     landed_seen: usize,
@@ -844,6 +889,7 @@ pub struct Sim<M: MakesMachine> {
     news: Vec<Event>,
     /// The assertion library (C-10): every property judges every transition, whatever the scenario.
     assertions: assertions::Library<assertions::Simulator>,
+    runs: Runs,
     /// The trace check (C-11): every step of the run goes through it, whatever the scenario.
     protocol: Protocol,
     recording: Recording,
@@ -892,6 +938,8 @@ impl<M: MakesMachine> Sim<M> {
             next_call: 0,
             calls: BTreeMap::new(),
             bodies: BTreeMap::new(),
+            tickets: BTreeMap::new(),
+            epoch_reads: BTreeMap::new(),
             fired: BTreeMap::new(),
             landed_seen: 0,
             deaths: 0,
@@ -923,6 +971,7 @@ impl<M: MakesMachine> Sim<M> {
             woke_late: BTreeMap::new(),
             news: vec![],
             assertions: assertions::Library::ready(assertions::Simulator::default()),
+            runs: Runs::default(),
             protocol: Protocol::default(),
             recording: Recording::default(),
             plant_fired: false,
@@ -1870,12 +1919,14 @@ impl<M: MakesMachine> Sim<M> {
         let up = self.options.nodes.iter().copied().filter(|n| self.cluster.booted(*n));
         let up: Vec<u64> = up.collect();
         let before = recording::before_step(&step, &self.cluster);
+        let transactions = self.runs.before_step(&step, &self.cluster, self.options.plant);
         let ran = self.cluster.step(step);
         self.deaths += up.into_iter().filter(|n| !self.cluster.booted(*n)).count() as u64;
         let outputs = self.cluster.take_outputs();
         for output in &outputs {
             self.trace.absorb(output);
         }
+        self.runs.after_step(&outputs, &self.cluster);
         // The trace check speaks first: whatever else this step broke, what it did is judged.
         self.check_trace(&seen, before, &outputs)
             .map_err(|message| self.failure(message))?;
@@ -1887,10 +1938,8 @@ impl<M: MakesMachine> Sim<M> {
         }
         self.note_landed();
         self.advance_roll();
-        let mut events: Vec<Event> = outputs
-            .into_iter()
-            .flat_map(|(node, output)| self.event(node, output))
-            .collect();
+        let mut events = transactions;
+        events.extend(outputs.into_iter().flat_map(|(node, output)| self.event(node, output)));
         events.extend(self.callers_gone());
         self.note_overdue();
         events.append(&mut self.news);
@@ -1927,6 +1976,9 @@ impl<M: MakesMachine> Sim<M> {
         for step in &steps {
             if self.options.keep_log {
                 self.log.push(protocol_log::line_of(step));
+            }
+            if let ProtocolStep::ReadEpochRecord { read, found, .. } = step {
+                self.epoch_reads.insert(*read, *found);
             }
             self.protocol.take_step(step).map_err(|illegal| illegal.to_string())?;
             self.plant_after(step)?;
@@ -1965,20 +2017,30 @@ impl<M: MakesMachine> Sim<M> {
         // The pinned runtime does not keep its facts once a disk has been damaged, and the known-failing
         // list holds how such a run fails.
         let judged = !self.fired.contains_key(&FaultKind::DiskCorrupted);
+        // The library decides first, and a scenario still hears what the library judged: a backend it
+        // holds must hear the same run, and what the scenario says of it comes second.
         for event in events {
-            scenario.heard(event, &world)?;
-            if judged {
-                self.assertions.hear_event(event, &world)?;
-            }
+            let verdict = if judged {
+                self.assertions.hear_event(event, &world)
+            } else {
+                Ok(())
+            };
+            let said = scenario.heard(event, &world);
+            verdict?;
+            said?;
         }
-        for node in world.nodes() {
-            scenario.in_node(&node)?;
-        }
-        scenario.across_nodes(&world)?;
-        if judged {
-            self.assertions.hear_world(&world)?;
-        }
-        Ok(())
+        let verdict = if judged {
+            self.assertions.hear_world(&world)
+        } else {
+            Ok(())
+        };
+        let said = world
+            .nodes()
+            .iter()
+            .try_for_each(|node| scenario.in_node(node))
+            .and_then(|()| scenario.across_nodes(&world));
+        verdict?;
+        said
     }
     /// A caller on a node that died hears nothing. The message may still have run.
     fn callers_gone(&mut self) -> Vec<Event> {
@@ -2041,7 +2103,8 @@ impl<M: MakesMachine> Sim<M> {
             })) => {
                 self.handlers += 1;
                 self.nodes_that_ran.insert(node);
-                self.bodies.insert((node, message.id), message.body.clone());
+                self.bodies
+                    .insert((node, activation.actor.clone(), message.id), message.body.clone());
                 Some(Event::Started {
                     node,
                     actor: scenario_name(&activation.actor),
@@ -2051,10 +2114,7 @@ impl<M: MakesMachine> Sim<M> {
             }
             Output::Engine(EngineOutput::Work(Work::StartTimer { work, activation, .. })) => {
                 let firing = self.cluster.firing_of(node, work)?;
-                let rows = self.cluster.timers_now(node, &activation.actor).unwrap_or_default();
-                let set = rows
-                    .iter()
-                    .any(|row| row.name == firing.name && row.generation == firing.generation);
+                let set = !self.runs.a_failed_run_left(&activation.actor, firing);
                 Some(Event::TimerStarted {
                     node,
                     actor: scenario_name(&activation.actor),
@@ -2063,9 +2123,17 @@ impl<M: MakesMachine> Sim<M> {
                 })
             }
             Output::Engine(EngineOutput::Held {
-                activation, message, ..
+                activation,
+                ticket,
+                message,
+                ..
             }) => {
-                let body = message.and_then(|m| self.bodies.get(&(node, m)).cloned());
+                let body = message.and_then(|m| self.bodies.get(&(node, activation.actor.clone(), m)).cloned());
+                // A ticket is the process's number, so one left by the boot before it may have this one's.
+                self.tickets.remove(&(node, ticket));
+                if let Some(body) = &body {
+                    self.tickets.insert((node, ticket), body.clone());
+                }
                 let owner = self.cluster.owner_of(&activation.actor);
                 let replaced = owner.is_some_and(|owner| owner.epoch > activation.epoch);
                 Some(Event::Finished {
@@ -2074,6 +2142,23 @@ impl<M: MakesMachine> Sim<M> {
                     epoch: activation.epoch,
                     body,
                     replaced,
+                })
+            }
+            Output::Engine(EngineOutput::Owner(Effect::Release {
+                check,
+                activation,
+                replies,
+            })) => {
+                let found = self.epoch_reads.remove(&recording::read_id(check)).flatten();
+                let requests = replies
+                    .iter()
+                    .filter_map(|ticket| self.tickets.remove(&(node, *ticket)));
+                Some(Event::Released {
+                    requests: requests.collect(),
+                    found_own: found.is_some_and(|found| recording::is_own_record(found, &activation)),
+                    node,
+                    epoch: activation.epoch,
+                    actor: scenario_name(&activation.actor),
                 })
             }
             Output::Engine(EngineOutput::Owner(Effect::Restore(activation))) => Some(Event::RestoreBegan {
