@@ -437,7 +437,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-kernel/src/served.rs`, since fb8c055f.
 - **Fixed:** in the push that adds this line. The door decides under the grants the node has adopted, and until it has adopted any it starts following them and sends the request to the actor, which says it hasn't heard them yet.
 
-## 73. A move's answer names no chain head
+## 74. A move's answer names no chain head
 
 - **Scenario:** `a_receipt_names_its_head` seed 0, red at 1406620b, on the local branch `work/uft-red`: `a move's answer names no chain head: {"actor":"...-Note-n1","position":0,"chain_head":"", ...}`. Used as a user on a real `temper-serve` at 18c715b1: every `"mark":"recorded"` and `"mark":"replayed"` answer said `"chain_head":""`, while each read named a head.
 - **Found at:** 1406620b.
@@ -445,7 +445,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** open.
 
-## 74. A node served a version its app's owner was refused, and named the old one
+## 75. A node served a version its app's owner was refused, and named the old one
 
 - **Scenario:** none. Used as a user on a real `temper-serve` at 18c715b1.
 - **Found at:** 18c715b1.
