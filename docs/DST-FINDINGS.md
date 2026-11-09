@@ -243,7 +243,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Shown:** `a path naming a set no app declares made a second note n1`, and `a move naming a record of no actor here committed`.
 - **Not shown:** what a second record does to a read of the first, or to anything that reads across a set. No scenario on main asks this.
 - **Where:** our code, `crates/temper-api/src/lib.rs` and `crates/temper-kernel/src/commit.rs`.
-- **Fixed:** open. Which of the route and the machine reads it is more than a small change, so it's reported here and not fixed.
+- **Fixed:** a real caller's path, in the commit that adds this line. Its route tells the actor the set its path names, and the machine refuses a set other than its action's record as `undeclared_action`, with or without `Api::hold`. `a_path_names_its_actions_record` holds it, and its seeds 0 to 3 failed at 03e121a8 with `Elsewhere('one')/App.make_tag` committing a second tag. A raw move that names a record of no actor here is open: it comes by no route, and this changes nothing there.
 
 # Part 2: bugs in the DST harness itself
 

@@ -59,14 +59,14 @@ use core::marker::PhantomData;
 
 use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
-use temper_ir::json::as_its_type;
+use temper_ir::json::{field_keeping_text, key_as_its_type};
 use temper_ir::kinds::action::Action;
 use temper_ir::kinds::door::Destination;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::{CLAIM_CHECK_AFTER, EFFECT_WAKE_AFTER, IDEMPOTENCY_KEY, TIMER_DELIVERY_RETRIES};
-use temper_ir::schema::{InputRefusal, InputSource, ServerValues};
+use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 /*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
@@ -209,6 +209,47 @@ impl MoveRequest {
             CommitCause::Move(_) => CommitKey::Kernel(self.key.clone().into_bytes()),
             CommitCause::Kernel(cause) => kernel_move_key(&KernelMove { cause }),
         }
+    }
+}
+
+/// What a route asks of a record's actor: a move or a conditional one, under the set its path names, which it picked this
+/// actor by. A route holds no app's table, so the machine that holds the one its moves run under holds the set to the
+/// record its action moves, in the transaction that decides the move (S-COMMIT-04).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AskedOfASet {
+    pub set: Name,
+    /// The form of the move it asks.
+    pub asked: Vec<u8>,
+}
+
+impl AskedOfASet {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
+        let mut out = alloc::vec![b'j'];
+        write(&self.set, &mut out)?;
+        put_bytes(&self.asked, &mut out)?;
+        Ok(out)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        let mut reader = Reader::over(bytes);
+        let b'j' = reader.byte()? else {
+            return Err(InputError::Malformed {
+                reading: "what a route asks of a set",
+            }
+            .into());
+        };
+        let set = reader.name()?;
+        let asked = reader.bytes()?;
+        reader.finished()?;
+        Ok(Self { set, asked })
+    }
+
+    /// The move it asks.
+    fn request(&self) -> Result<MoveRequest, MachineError> {
+        if self.asked.first() == Some(&b'c') {
+            return Ok(Conditional::from_bytes(&self.asked)?.request);
+        }
+        MoveRequest::from_bytes(&self.asked)
     }
 }
 
@@ -1685,15 +1726,17 @@ impl core::fmt::Debug for BundleOf {
     }
 }
 
+/// The key of this action a request's text names, if it is the caller's to give.
+fn callers_key<'a>(declared: &'a Action, key: &str) -> Option<&'a InputKey> {
+    let key = declared.input.keys.iter().find(|one| one.name.as_str() == key)?;
+    matches!(key.source, InputSource::Caller).then_some(key)
+}
+
 /// Each of a request's values as its key's type reads it. A key the schema does not give the caller stays as it came, for
 /// the schema to refuse by name.
-fn read_by_its_schema(declared: &Action, given: &[(String, Value)]) -> Vec<(String, Value)> {
-    let of_a_key = |key: &str| {
-        let key = declared.input.keys.iter().find(|one| one.name.as_str() == key)?;
-        matches!(key.source, InputSource::Caller).then_some(&key.ty)
-    };
-    let read = given.iter().map(|(key, value)| match of_a_key(key) {
-        Some(ty) => (key.clone(), as_its_type(value.clone(), ty)),
+fn read_by_its_schema(app: &App, declared: &Action, given: &[(String, Value)]) -> Vec<(String, Value)> {
+    let read = given.iter().map(|(key, value)| match callers_key(declared, key) {
+        Some(declared_key) => (key.clone(), key_as_its_type(app, declared, declared_key, value.clone())),
         None => (key.clone(), value.clone()),
     });
     read.collect()
@@ -1814,7 +1857,13 @@ impl<T: MoveTable> MakesMachine for MachineFrom<T> {
 }
 
 /// The move this request asks of this action, if its action's closed schema takes its input.
-fn move_of(request: &MoveRequest, declared: &Action, cause: Cause, now: &Time) -> Result<Move, InputRefusal> {
+fn move_of(
+    app: &App,
+    request: &MoveRequest,
+    declared: &Action,
+    cause: Cause,
+    now: &Time,
+) -> Result<Move, InputRefusal> {
     let server = ServerValues {
         principal: request.principal.clone(),
         commit_time: now.clone(),
@@ -1824,7 +1873,7 @@ fn move_of(request: &MoveRequest, declared: &Action, cause: Cause, now: &Time) -
     // itself is typed already.
     let read: Vec<(String, Value)>;
     let given = if cause == Cause::Request {
-        read = read_by_its_schema(declared, &request.input);
+        read = read_by_its_schema(app, declared, &request.input);
         &read
     } else {
         &request.input
@@ -1866,7 +1915,7 @@ impl MoveMachine {
         let Some(declared) = self.table.app().action(&request.action) else {
             return Err(RefusedFor::UndeclaredAction);
         };
-        let one = move_of(request, declared, cause, now).map_err(|why| RefusedFor::BadInput {
+        let one = move_of(self.table.app(), request, declared, cause, now).map_err(|why| RefusedFor::BadInput {
             why: format!("{why:?}"),
         })?;
         self.guard_reads(declared, &one, log)?;
@@ -1965,6 +2014,67 @@ impl MoveMachine {
             }
         };
         answer.to_bytes()
+    }
+
+    /// A caller's write, as its form asks: an id no record can have is refused first, and then it runs with what it
+    /// depends on, if anything.
+    fn run_asked_write(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        if names_an_invalid_id(request) {
+            return MoveReply::Refused {
+                reason: RefusedFor::InvalidId,
+            }
+            .to_bytes(None);
+        }
+        if request.first() == Some(&b'c') {
+            let asked = Conditional::from_bytes(request)?;
+            let log = LogSoFar::read(self.table.app(), txn)?;
+            let reply = self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
+            return self.replying(&asked.request, reply, txn);
+        }
+        let asked = MoveRequest::from_bytes(request)?;
+        let log = LogSoFar::read(self.table.app(), txn)?;
+        let reply = self.run_write(log.next_position, log, &asked, None, txn)?;
+        self.replying(&asked, reply, txn)
+    }
+
+    /// What a route's move can't be, by what this bundle declares: its path's set is not the record its action moves
+    /// (S-COMMIT-04), or a key of a field that keeps a text form came in another form (S-IR-06). A kernel's own move has
+    /// no path and no form, so neither is asked of it. A repeat of a committed key gets its first receipt whatever this
+    /// version says (S-COMMIT-03), so what it answers is the write's own.
+    fn refused_on_its_route(&self, asked: &AskedOfASet, txn: &mut impl Txn) -> Result<Option<Vec<u8>>, MachineError> {
+        let request = asked.request()?;
+        let app = self.table.app();
+        let Some(declared) = app.action(&request.action) else {
+            return Ok(None);
+        };
+        let (reason, input) = if declared.record != asked.set {
+            (RefusedFor::UndeclaredAction, None)
+        } else {
+            let not_its_digits = |(key, value): &&(String, Value)| {
+                !matches!(value, Value::Text(_))
+                    && callers_key(declared, key).is_some_and(|one| field_keeping_text(app, declared, one).is_some())
+            };
+            let Some((key, _)) = request.input.iter().find(not_its_digits) else {
+                return Ok(None);
+            };
+            let why = InputRefusal {
+                key: key.clone(),
+                reason: InputRefusalReason::WrongType,
+            };
+            let reason = RefusedFor::BadInput {
+                why: format!("{why:?}"),
+            };
+            (reason, Some(why))
+        };
+        let log = LogSoFar::read(app, txn)?;
+        let now = log.commit_time(txn.now());
+        if Self::repeat_of(&log, &request, &now)?.is_some() {
+            return Ok(None);
+        }
+        let told = refusal::of_move(app, &request, &reason, None, input.as_ref());
+        MoveReply::Refused { reason }
+            .telling(log.last_position(), told.as_ref())
+            .map(Some)
     }
 
     /// A caller's write. A write with no key is refused, then a repeat of a committed key is answered from its
@@ -2597,7 +2707,7 @@ impl MoveMachine {
         let log = LogSoFar::read(app, txn)?;
         let now = log.commit_time(txn.now());
         let declared = app.action(&asked.action);
-        let one = declared.map(|declared| (declared, move_of(asked, declared, Cause::Request, &now)));
+        let one = declared.map(|declared| (declared, move_of(app, asked, declared, Cause::Request, &now)));
         let (said, input) = match &one {
             Some((declared, Ok(one))) => (self.decided_of(one, declared, &log), None),
             Some((_, Err(input))) => (None, Some(input)),
@@ -2983,6 +3093,13 @@ impl ActorMachine for MoveMachine {
                 let (reply, decided_on) = self.run_write(log.next_position, log, &asked.request, None, txn)?;
                 reply.to_bytes(decided_on)
             }
+            Some(b'j') => {
+                let asked = AskedOfASet::from_bytes(request)?;
+                match self.refused_on_its_route(&asked, txn)? {
+                    Some(told) => Ok(told),
+                    None => self.run_asked_write(&asked.asked, txn),
+                }
+            }
             Some(b'q') => {
                 self.rule_on_claim(&ClaimCheck::from_bytes(request)?, txn)?;
                 Ok(Vec::new())
@@ -2992,22 +3109,7 @@ impl ActorMachine for MoveMachine {
                 Ok(Vec::new())
             }
             Some(b'e') => self.run_effect_ask(EffectAsk::from_bytes(request)?, txn),
-            _ if names_an_invalid_id(request) => MoveReply::Refused {
-                reason: RefusedFor::InvalidId,
-            }
-            .to_bytes(None),
-            Some(b'c') => {
-                let asked = Conditional::from_bytes(request)?;
-                let log = LogSoFar::read(self.table.app(), txn)?;
-                let reply = self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
-                self.replying(&asked.request, reply, txn)
-            }
-            _ => {
-                let asked = MoveRequest::from_bytes(request)?;
-                let log = LogSoFar::read(self.table.app(), txn)?;
-                let reply = self.run_write(log.next_position, log, &asked, None, txn)?;
-                self.replying(&asked, reply, txn)
-            }
+            _ => self.run_asked_write(request, txn),
         }
     }
 
