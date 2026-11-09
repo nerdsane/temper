@@ -48,9 +48,10 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 
 | Piece | What it is | What should call it | Unit | Route |
 |---|---|---|---|---|
-| `EgressDoor`, `Client`, `Target`, `Refused`, `RefusedFor::word` | The one way out. Only scenarios go through it | `temper-egress/src/effects.rs`, `temper-host/src/node_task.rs` | outside-effects | yes |
-| `OsNetwork`, `OsStream` | The real sockets. Only `Client::on_this_host` names them | the same | outside-effects | yes |
-| `Destination::may_repeat` | The "may repeat" label (S-DOOR-12). Only a check reads it | the door's answer and the sheet | outside-effects; policy-sheet | yes; no |
+| `NodeWork`, `NodeSeam`, `EgressDoor`, `Client::on_this_host`, `OsNetwork`, `OsStream` | A node's outside work over the one way out (S-WORK-07). Only the simulator runs a `NodeWork`, over its own `NodeSeam` and network. A node's `main` builds one from `Client::on_this_host` and answers `NodeSeam` from the runtime: `ask` by `Runtime::call` and `Event::Finished`, `after` by a sleep, and `NodeWork::heard` from each commit the runtime confirms. The engine says so in `Output::Confirmed`, and `Runtime` does not pass that on to its owner yet, so a node's `main` needs that one line in `vendor/temperd/crates/runtime` | a node's `main`, `crates/temper-serve` | start-path, deploy-one-node | yes |
+| `Refused`, `RefusedFor::word` | The door's typed refusal. Only `temper-egress/src/effects.rs` reads one, for the `refused` path's move | the same node's `main` | start-path | yes |
+| `Destination::may_repeat` on the sheet | The "may repeat" label (S-DOOR-12). A commit stores it. The policy sheet does not show it yet, and nothing counts it as irreversible yet | the sheet, the consequence class | policy-sheet | no |
+| An effect's budget, a contract's key from named input fields, and a bound on one node's attempts in flight | S-WORK-09 charges each effect to its app's budget, S-WORK-07's default lets a contract declare a key, and each node takes effects in turn across destinations. No effect is charged yet, no contract declares a key, and one attempt per actor with an effect waiting goes at once, so nothing delays anything but its own actor | the follow-on budget, calling modules | typed-refusals, the module units | no |
 | `Secret`, `send_with_key`, `presented`, `matches`, `unsealed` | The secret type's few doors (S-DOOR-09) | the vault's and the inbound routes' code | vault, routes-and-webhooks | no |
 | `TelemetryWriter`, `LogWriter`, `View::encoded` | The writers of typed views. Nothing writes a log or a telemetry line yet | `temper-serve/src/telemetry.rs` | telemetry | no |
 
