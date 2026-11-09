@@ -326,9 +326,10 @@ pub enum Verdict {
     Shorter(Pos),
 }
 
-fn seal(body: &Body) -> u64 {
+/// A commit's sealed bytes, which name its position, so no two commits of a log are the same bytes.
+fn seal(pos: usize, body: &Body) -> u64 {
     let mut hasher = DefaultHasher::new();
-    body.hash(&mut hasher);
+    (pos, body).hash(&mut hasher);
     hasher.finish()
 }
 
@@ -612,7 +613,7 @@ impl IndexModel {
     fn stage(&self, s: &mut State, a: Actor, body: Body) {
         let log = &mut s.logs[a];
         let prev = log.entries.last().map_or(0, |e| self.head_of(e));
-        log.entries.push(Entry { prev, sealed: seal(&body), body });
+        log.entries.push(Entry { prev, sealed: seal(log.entries.len() + 1, &body), body });
     }
 
     fn can_commit(&self, s: &State, a: Actor) -> bool {

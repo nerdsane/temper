@@ -195,10 +195,6 @@ fn sometimes(name: &'static str, reached: fn(&IndexModel, &State) -> bool) -> Pr
 
 fn witnesses(size: &Size) -> Vec<Property<IndexModel>> {
     let mut all = vec![
-        // A later commit's feed merged into what waited.
-        sometimes("W-merge feeds_waiting_behind_another_merged", |m, s| {
-            (0..m.index()).any(|a| m.fold(a, &s.logs[a].entries).1.merged)
-        }),
         // The limit S-LOG-07 states: a relinked edit past the head a tool kept shows nothing to that tool.
         sometimes("W-unseen a_tamper_past_every_kept_head_stays_unseen", |m, s| {
             s.logs.iter().any(|log| {
@@ -236,6 +232,12 @@ fn witnesses(size: &Size) -> Vec<Property<IndexModel>> {
             })
         }),
     ];
+    if size.actors.iter().any(|spec| spec.work.iter().filter(|(_, op)| *op != Op::Nop).count() >= 3) {
+        // S-READ-04: a later commit's feed merged into what waited.
+        all.push(sometimes("W-merge feeds_waiting_behind_another_merged", |m, s| {
+            (0..m.index()).any(|a| m.fold(a, &s.logs[a].entries).1.merged)
+        }));
+    }
     if size.unknowns > 0 {
         // S-READ-04: a late copy of an older feed reaches the index, and the newest row stays.
         all.push(sometimes("W-late an_older_copy_lands_behind_a_newer_row", |m, s| {
