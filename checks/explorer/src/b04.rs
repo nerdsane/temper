@@ -630,7 +630,7 @@ fn a_rule_needing_three_times_is_refused(tools: &Tools, log: &mut Log) -> Result
 fn a_solver_stops_at_what_is_left(tools: &Tools, log: &mut Log) -> Result<(), String> {
     let calibrated = ProofBudget::CALIBRATED;
     let rules: Vec<RuleQuestions> = (0..6)
-        .map(|at| rule_of(&format!("pigeons_{at}"), vec![pigeons(&format!("p{at}"), 8)]))
+        .map(|at| rule_of(&format!("pigeons_{at}"), vec![pigeons(&format!("p{at}"), 10)]))
         .collect();
     let began = Instant::now();
     let refused = prove(tools, &rules, &calibrated, &mut ProofStore::default())?;
