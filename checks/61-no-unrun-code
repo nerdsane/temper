@@ -38,7 +38,7 @@ run_on_no_real_path=(49-paths-nothing-else-runs)
 seeds="1 2 3"
 list=checks/no-unrun-code/not-yet-run.txt
 # The list only shrinks from this commit's version of it on.
-list_from=886b35e7831cdc54af2731480930c3d6e248d75e
+list_from=1124f7c341da74c1702c2eb9750e11c84c91d23d
 
 cannot_tell() {
     echo "no-unrun-code: $*" >&2
