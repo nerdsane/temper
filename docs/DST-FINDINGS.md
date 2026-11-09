@@ -451,6 +451,21 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** 18c715b1.
 - **Wrong:** `POST /apps/<id>/bundles` with a second admitted version of an app with records answered 422 `new_version_not_checked_yet`. A node then started with `--app <prefix> <that hash> <its verdicts>` served it: a `renew` the first version's guard refuses went through at position 3, and the next was refused with the second version's sentence. Each answer said `"bundle":"445b391d..."`, the first version's hash. So what a node runs is what its command line names, whatever the app's log says was deployed, and a receipt names a bundle that didn't decide it.
 - **Where:** our code: `temper-serve`'s `--app`, and what a node loads beside the app's pointer.
+
+## 76. A program's id that is no text made a person
+
+- **Scenario:** `a_program_id_that_is_no_text_is_no_person` seed 0, in `scenarios/read/real-app-inputs/RED.md`. Used as a user, `docs/used-as-a-user/user-team.md`.
+- **Found at:** 63b8ed80, as a user, and again at a2a55cb3 (main's 60f66b38), where the scenario went red.
+- **Wrong:** under a binding that signs people in, a credential its issuer signed whose `client_id` was `7`, `null`, a list or an object was read as the person its subject names, where S-AUTH-02 says no person is the default. On a real node it read every field of a loan only people read, and made `take_out`, which only the borrower in person may make. `text_in` in `crates/temper-kernel/src/presentation.rs` reads a claim that is no text as no claim, so `CallerDoor::found` saw no client id. Left as it was: an `agent_kind` that is no text is no kind, which `a_kind_comes_from_its_credential_alone` holds, so a forbid on that kind doesn't reach such a program, though no permit of the kind does either.
+- **Where:** our code.
+- **Fixed:** in the push that adds this line: a `client_id` that is there and is no text makes no presentation, so the caller hears `401 malformed`.
+
+## 77. A pending decision was taken for what the app doesn't declare
+
+- **Scenario:** none. Used as a user, `docs/used-as-a-user/user-team.md`.
+- **Found at:** 63b8ed80, and again at a2a55cb3.
+- **Wrong:** `POST /apps/<id>/decisions` took `{"action":"nonesuch","record":"there"}`, `{"read":"Nonesuch","record":"x"}` and `{"action":"ask","record":"not-there"}`, a move its caller may already make, each `200 {"decision":<n>}`. The move route says of the same `nonesuch` "Refused by the app, which declares no nonesuch; nothing in this version would pass. No decision would change this.", so one route files what the other says no decision changes. Nothing answers a decision yet (`docs/NOT-WIRED.md`), so none of these allowed anything.
+- **Where:** our code, the decisions route in `crates/temper-api`. Not looked into further.
 - **Fixed:** open.
 
 ## 76. A child a move made could be reached by no request, and a conflict over its value named no one
