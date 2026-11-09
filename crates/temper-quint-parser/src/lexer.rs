@@ -739,17 +739,22 @@ fn spells_at(bytes: &[u8], at: usize, spelling: &[u8]) -> bool /*@ named spelled
     while one < spelling.len()
     /*@
         invariant
+            bytes@.len() <= usize::MAX,
             at + spelling@.len() <= bytes@.len(),
             one <= spelling@.len(),
             forall|before: int| 0 <= before < one ==> bytes@[at + before] == spelling@[before],
         decreases spelling@.len() - one,
     @*/
     {
-        let same = match bytes.get(at.wrapping_add(one)) {
-            Some(byte) => spelling.get(one).copied() == Some(*byte),
-            None => false,
+        let byte = match bytes.get(at.wrapping_add(one)) {
+            Some(byte) => *byte,
+            None => return false,
         };
-        if !same {
+        let spelled = match spelling.get(one) {
+            Some(spelled) => *spelled,
+            None => return false,
+        };
+        if byte != spelled {
             /*@ proof { assert(bytes@.subrange(at as int, at + spelling@.len())[one as int] != spelling@[one as int]); } @*/
             return false;
         }
@@ -757,6 +762,31 @@ fn spells_at(bytes: &[u8], at: usize, spelling: &[u8]) -> bool /*@ named spelled
     }
     /*@ proof { assert(bytes@.subrange(at as int, at + spelling@.len()) =~= spelling@); } @*/
     true
+}
+
+/// Whether this one byte is spelled at this place.
+fn spells_byte_at(bytes: &[u8], at: usize, byte: u8) -> bool /*@ named spelled @*/
+/*@
+    requires
+        at <= bytes@.len(),
+    ensures
+        spelled == spelled_at(bytes@, at as int, seq![byte]),
+@*/
+{
+    let found = holds(bytes, at, byte);
+    /*@
+    proof {
+        if at < bytes@.len() {
+            let here = bytes@.subrange(at as int, at + 1);
+            assert(here[0] == bytes@[at as int]);
+            assert(seq![byte][0] == byte);
+            if found {
+                assert(here =~= seq![byte]);
+            }
+        }
+    }
+    @*/
+    found
 }
 
 /// Whether the word from here to there is spelled so.
@@ -886,7 +916,9 @@ fn word_kind_of(bytes: &[u8], start: usize, end: usize) -> TokenKind /*@ named k
     {
         return TokenKind::Boolean;
     }
-    if word_is(bytes, start, end, &[b'_']) {
+    let hole = [b'_'];
+    /*@ proof { assert(hole@ =~= seq![b'_']); } @*/
+    if word_is(bytes, start, end, &hole) {
         return TokenKind::Hole;
     }
     let upper = match bytes.get(start) {
@@ -941,89 +973,68 @@ fn punctuation_of(bytes: &[u8], at: usize) -> Option<(TokenKind, usize)> /*@ nam
     if spells_at(bytes, at, spelling) {
         return Some((TokenKind::DoubleEqual, spelling.len()));
     }
-    let spelling = &[b'{'];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::LeftBrace, spelling.len()));
+    if spells_byte_at(bytes, at, b'{') {
+        return Some((TokenKind::LeftBrace, 1));
     }
-    let spelling = &[b'}'];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::RightBrace, spelling.len()));
+    if spells_byte_at(bytes, at, b'}') {
+        return Some((TokenKind::RightBrace, 1));
     }
-    let spelling = &[b'['];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::LeftBracket, spelling.len()));
+    if spells_byte_at(bytes, at, b'[') {
+        return Some((TokenKind::LeftBracket, 1));
     }
-    let spelling = &[b']'];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::RightBracket, spelling.len()));
+    if spells_byte_at(bytes, at, b']') {
+        return Some((TokenKind::RightBracket, 1));
     }
-    let spelling = &[b'('];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::LeftParen, spelling.len()));
+    if spells_byte_at(bytes, at, b'(') {
+        return Some((TokenKind::LeftParen, 1));
     }
-    let spelling = &[b')'];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::RightParen, spelling.len()));
+    if spells_byte_at(bytes, at, b')') {
+        return Some((TokenKind::RightParen, 1));
     }
-    let spelling = &[b':'];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::Colon, spelling.len()));
+    if spells_byte_at(bytes, at, b':') {
+        return Some((TokenKind::Colon, 1));
     }
-    let spelling = &[b','];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::Comma, spelling.len()));
+    if spells_byte_at(bytes, at, b',') {
+        return Some((TokenKind::Comma, 1));
     }
-    let spelling = &[b';'];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::Semicolon, spelling.len()));
+    if spells_byte_at(bytes, at, b';') {
+        return Some((TokenKind::Semicolon, 1));
     }
-    let spelling = &[b'|'];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::Pipe, spelling.len()));
+    if spells_byte_at(bytes, at, b'|') {
+        return Some((TokenKind::Pipe, 1));
     }
-    let spelling = &[b'.'];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::Dot, spelling.len()));
+    if spells_byte_at(bytes, at, b'.') {
+        return Some((TokenKind::Dot, 1));
     }
-    let spelling = &[b'^'];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::Caret, spelling.len()));
+    if spells_byte_at(bytes, at, b'^') {
+        return Some((TokenKind::Caret, 1));
     }
-    let spelling = &[b'\''];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::Prime, spelling.len()));
+    if spells_byte_at(bytes, at, b'\'') {
+        return Some((TokenKind::Prime, 1));
     }
-    let spelling = &[b'+'];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::Plus, spelling.len()));
+    if spells_byte_at(bytes, at, b'+') {
+        return Some((TokenKind::Plus, 1));
     }
-    let spelling = &[b'-'];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::Minus, spelling.len()));
+    if spells_byte_at(bytes, at, b'-') {
+        return Some((TokenKind::Minus, 1));
     }
-    let spelling = &[b'*'];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::Star, spelling.len()));
+    if spells_byte_at(bytes, at, b'*') {
+        return Some((TokenKind::Star, 1));
     }
-    let spelling = &[b'/'];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::Slash, spelling.len()));
+    if spells_byte_at(bytes, at, b'/') {
+        return Some((TokenKind::Slash, 1));
     }
-    let spelling = &[b'%'];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::Percent, spelling.len()));
+    if spells_byte_at(bytes, at, b'%') {
+        return Some((TokenKind::Percent, 1));
     }
-    let spelling = &[b'>'];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::Greater, spelling.len()));
+    if spells_byte_at(bytes, at, b'>') {
+        return Some((TokenKind::Greater, 1));
     }
-    let spelling = &[b'<'];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::Less, spelling.len()));
+    if spells_byte_at(bytes, at, b'<') {
+        return Some((TokenKind::Less, 1));
     }
-    let spelling = &[b'='];
-    if spells_at(bytes, at, spelling) {
-        return Some((TokenKind::Equal, spelling.len()));
+    if spells_byte_at(bytes, at, b'=') {
+        return Some((TokenKind::Equal, 1));
     }
     None
 }
