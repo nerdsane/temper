@@ -82,22 +82,22 @@ PLANTS = [
     ("tight-wrong-way",AR,"        bound.checked_sub(1)\n","        bound.checked_add(1)\n"),
     ("sum-always-strict",AR,"let relation = if strict { Op::Lt } else { Op::Le };","let relation = if strict || true { Op::Lt } else { Op::Le };"),
     ("distinct-any-call",AR,"            if !is_constructor(*left_symbol) || !is_constructor(*right_symbol) {\n                return Ok(false);\n            }\n",""),
-    ("assume-any",M,"                if !self.facts.contains(&fact) {\n                    return Err(Why::AssumptionNotInQuestion);\n                }\n",""),
+    ("assume-any",M,"        if !self.facts.contains(&fact) {\n            return Err(Why::AssumptionNotInQuestion);\n        }\n",""),
     ("scope-names-stay",ST,"            self.visible.remove(gone);\n","            let _ = gone;\n"),
-    ("discharge-no-implication",M,"        let implication = self\n            .terms\n            .op(temper_step::terms::Op::Implies, alloc::vec![assumption, concluded])?;\n        self.conclude(name, implication)","        let _ = assumption;\n        self.conclude(name, concluded)"),
+    ("discharge-no-implication",M,"        let implication = self.terms.op(Op::Implies, parts)?;","        let implication = { let _ = (assumption, parts); concluded };"),
     ("no-end-check",ST,"            ends_on_false,\n","            ends_on_false: { let _ = ends_on_false; true },\n"),
     ("no-scope-check",ST,"no_scope_open: self.scopes.is_empty(),","no_scope_open: true,"),
     ("no-hash-check",M,"Some([Sexp::Word(\"proves\"), Sexp::Word(hash)]) => *hash == read.obligation.hex(),","Some([Sexp::Word(\"proves\"), Sexp::Word(_)]) => true,"),
     ("stated-ignored",M,"                if self.term(stated)? != concluded {\n                    return Err(Why::ConclusionDiffers);\n                }\n","                let _ = self.term(stated)?;\n"),
     ("subst-may-capture",T,"                                return Err(TermError::WouldCapture);","                                let _ = TermError::WouldCapture;"),
     ("subst-under-binder",T,"                for var in &vars {\n                    inner.remove(var);\n                }\n",""),
-    ("witness-of-open",T,"        if !self.free_vars(of)?.is_empty() {\n            return Err(TermError::WitnessOfOpenFormula);\n        }\n",""),
-    ("binder-repeat",T,"if !matches!(self.node(*var)?, Node::Var { .. }) || !distinct.insert(*var) {","if !matches!(self.node(*var)?, Node::Var { .. }) || (!distinct.insert(*var) && false) {"),
-    ("binder-empty",T,"if vars.is_empty() || self.sort_of(body)? != BOOL {","if self.sort_of(body)? != BOOL {"),
-    ("witness-keeps-frees-wrong",T,"            .filter(|free| !distinct.contains(free))\n",""),
-    ("ite-branches-any",T,"let ok = self.sort_of(*condition)? == BOOL && self.sort_of(*otherwise)? == sort;","let ok = self.sort_of(*condition)? == BOOL;"),
-    ("eq-any-sorts",T,"(Op::Eq, [left, right]) => fits(self.sort_of(*left)? == self.sort_of(*right)?, BOOL),","(Op::Eq, [_, _]) => Ok(BOOL),"),
-    ("select-any-index",T,"fits(self.sort_of(*index)? == *index_sort, *element)","{ let _ = index_sort; let _ = index; Ok(*element) }"),
+    ("witness-of-open",T,"        if held.len() != 0 {\n            return Err(TermError::WitnessOfOpenFormula);\n        }\n","        let _ = held;\n"),
+    ("binder-repeat",T,"if !is_var || !distinct.insert(vars[at]) {","if !is_var || (!distinct.insert(vars[at]) && false) {"),
+    ("binder-empty",T,"if vars.len() == 0 || self.sort_of(body)? != BOOL {","if self.sort_of(body)? != BOOL {"),
+    ("witness-keeps-frees-wrong",T,"            if !distinct.contains(&next) {\n                free.push(next);\n            }\n","            free.push(next);\n"),
+    ("ite-branches-any",T,"if self.sort_of(args[0])? == BOOL && self.sort_of(args[2])? == sort {","if self.sort_of(args[0])? == BOOL {"),
+    ("eq-any-sorts",T,"                if left == right {\n","                if { let _ = (left, right); true } {\n"),
+    ("select-any-index",T,"if self.sort_of(args[1])? == *index {","if { let _ = index; true } {"),
     ("question-may-say-var",X,"[Sexp::Word(\"var\"), Sexp::Word(name), sort] if !self.in_question => {","[Sexp::Word(\"var\"), Sexp::Word(name), sort] => {"),
     ("question-may-purify",X,"[Sexp::Word(\"purify\"), of] if !self.in_question => {","[Sexp::Word(\"purify\"), of] => {"),
     ("question-may-witness",X,"[Sexp::Word(\"witness\"), of, Sexp::Word(index)] if !self.in_question => {","[Sexp::Word(\"witness\"), of, Sexp::Word(index)] => {"),
@@ -134,11 +134,11 @@ PLANTS = [
     ("mult-pos-condition-negative",AR,"let sign = if positive { Op::Gt } else { Op::Lt };","let sign = if positive { Op::Ge } else { Op::Lt };"),
     ("sum-ub-eq-any",AR,"} else if !matches!(op, Op::Le | Op::Eq) {","} else if !matches!(op, Op::Le | Op::Eq | Op::Ge) {"),
     ("question-facts-any-sort",X,"                if reader.terms.sort_of(fact)? != temper_step::terms::BOOL {\n                    return Err(Why::Term(temper_step::terms::TermError::IllSorted));\n                }\n",""),
-    ("suppose-any-sort",M,"                if self.terms.sort_of(supposed)? != BOOL {\n                    return Err(Why::Term(TermError::IllSorted));\n                }\n",""),
+    ("suppose-any-sort",M,"        if self.terms.sort_of(supposed)? != BOOL {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n",""),
     ("lemma-any-checker",M,"        if read.obligation != lemma.accepted.obligation || lemma.accepted.checker != this_checker() {","        if read.obligation != lemma.accepted.obligation {"),
     ("datatype-redeclare-any",T,"        if let Some(existing) = self.constructors.get(&datatype)\n            && *existing != names\n        {\n            return Err(TermError::DeclaredTwice);\n        }\n",""),
     ("declare-any-twice",T,"            return if *existing == symbol {\n                Ok(())\n            } else {\n                Err(TermError::DeclaredTwice)\n            };","            return Ok(());"),
-    ("tester-any-sort",T,"Some(Symbol::Constructor { datatype, .. }) if *datatype == self.sort_of(of)? => {}","Some(Symbol::Constructor { .. }) => {}"),
+    ("tester-any-sort",T,"Some(Symbol::Constructor { datatype, .. }) => *datatype == self.sort_of(of)?,","Some(Symbol::Constructor { .. }) => true,"),
     # ---- A signature Lean can't say, or that has no model ----
     ("a-selector-said-twice", T, """                if !names.insert(field.selector.as_str()) {
                     return Err(TermError::BadDatatype);
@@ -175,7 +175,7 @@ PLANTS = [
                             }
 """, ""),
     ("a-name-past-a-number-is-a-name", X, "        || is_number_of_any_size(word)\n", ""),
-    ("a-step-concludes-what-is-no-formula", M, """        if self.terms.sort_of(concluded)? != BOOL {
+    ("a-step-concludes-what-is-no-formula", M, """        if self.judge.terms.sort_of(concluded)? != BOOL {
             return Err(Why::Term(TermError::IllSorted));
         }
         self.steps.push""", "        self.steps.push"),

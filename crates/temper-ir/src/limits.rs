@@ -24,15 +24,13 @@ pub enum Unit {
     Levels,
 }
 
-/*~ } ~*/
+/*~ verus! { ~*/
 
 /// An amount in one unit, which only a limit in that unit can be asked about.
 pub trait Amount: Copy + PartialOrd {
-    const UNIT: Unit;
+    fn unit() -> Unit;
     fn get(self) -> u64;
 }
-
-/*~ verus! { ~*/
 
 /// A number of bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -55,7 +53,9 @@ pub struct Levels(pub u64);
 macro_rules! amount {
     ($name:ident) => {
         impl Amount for $name {
-            const UNIT: Unit = Unit::$name;
+            fn unit() -> Unit {
+                Unit::$name
+            }
             fn get(self) -> u64 {
                 self.0
             }
@@ -67,8 +67,6 @@ amount!(Bytes);
 amount!(Milliseconds);
 amount!(Count);
 amount!(Levels);
-
-/*~ verus! { ~*/
 
 /// Why a limit is what it is. A number with none of these reasons is an invented limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +85,22 @@ pub struct Limit<A> {
     resource: &'static str,
     value: A,
     reason: Reason,
+}
+
+impl<A: Amount> Limit<A> {
+    /// The amount, if this limit allows it, or else the typed refusal to show.
+    pub fn within(&self, amount: A) -> Result<A, LimitReached> {
+        if amount > self.value {
+            return Err(LimitReached {
+                resource: self.resource,
+                unit: A::unit(),
+                limit: self.value.get(),
+                amount: amount.get(),
+                reason: self.reason,
+            });
+        }
+        Ok(amount)
+    }
 }
 
 /*~ } ~*/
@@ -111,20 +125,6 @@ impl<A: Amount> Limit<A> {
 
     pub const fn reason(&self) -> Reason {
         self.reason
-    }
-
-    /// The amount, if this limit allows it, or else the typed refusal to show.
-    pub fn within(&self, amount: A) -> Result<A, LimitReached> {
-        if amount > self.value {
-            return Err(LimitReached {
-                resource: self.resource,
-                unit: A::UNIT,
-                limit: self.value.get(),
-                amount: amount.get(),
-                reason: self.reason,
-            });
-        }
-        Ok(amount)
     }
 }
 
@@ -221,8 +221,6 @@ impl Below {
     }
 }
 
-/*~ } ~*/
-
 impl DepthLeft {
     /// All of a limit's levels, for the outermost call.
     pub const fn of(limit: Limit<Levels>) -> Self {
@@ -232,6 +230,8 @@ impl DepthLeft {
         }
     }
 }
+
+/*~ } ~*/
 
 /// How many nodes the skin may write while it lowers one spec, helpers inlined. A helper that uses its
 /// argument twice doubles what it is given, so a short file could ask for more than the admission's memory
