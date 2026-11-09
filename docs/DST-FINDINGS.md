@@ -227,6 +227,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** this push. The door tells the machine its scope and its app's bundle as a start does, and a platform log answers for itself.
 
+## 45. A move that claims failed behind the door, and a message there left for an actor no door reads
+
+- **Scenario:** `a_value_is_claimed_under_the_name_the_door_gives_its_actor` seed 1, and `a_message_reaches_the_name_the_door_gives_its_receiver` seed 1.
+- **Found at:** 18bdfa73, after a probe of a stricter check on every move showed a Quint app's first move answering 503 for a name it did not expect.
+- **Wrong:** the door names a record's actor `<Set>-<id>`, and the machine took an actor's name for its record's id. So behind the door, a granted move failed its check of which actor it was for, and every move that gives a value of a unique key ended unknown. A conflict read the holder by its actor's name, found nothing, and named no one. A value given up was never released, since the release named the sender by its record's id and the hold named it by its actor's. A message went to its receiver's id, on an actor the door never reads, so what it moved or made was out of every caller's reach, and its answer came back to a third name, so the sender journaled it unknown. No scenario ran any of this: the scenarios of claims and messages each name an actor by its record's id.
+- **Where:** our code: `MoveMachine::handle`, `MoveMachine::claims_needed`, `Pending::copy_from`, and `ClaimedMove::heard`.
+- **Fixed:** in the commit before this entry. `claims::name_at_the_door` is the one place that says what the door calls an actor, and the route calls it. A granted move is held to either of an actor's two names, a claim and a copy of a message go by the name the actor's start was told, a message from an actor the door named goes to what the door would ask, and a conflict reads and names the record by its id.
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1
