@@ -54,3 +54,8 @@ A caller's attempts under one key, each answering for itself. The code this hold
 
 scenario=each_attempt_answers_for_itself seed=0 commit=8214fab7e184f60a7b34e8592036156bf810bea8 assertion=a second attempt finds the record: transition 119: a second attempt once the record is there was told Some(Refused { reason: NoSuchRecord, reflects: Reflects { actor: "attempted", position: Some(1) } })
 scenario=each_attempt_answers_for_itself seed=1 commit=8214fab7e184f60a7b34e8592036156bf810bea8 assertion=a second attempt finds the record: transition 119: a second attempt once the record is there was told Some(Refused { reason: NoSuchRecord, reflects: Reflects { actor: "attempted", position: Some(1) } })
+
+A copy that comes after the boot it belongs to has gone from what a holder keeps. The code exists and the bug is on main, so this is a first failure: the first read of the frame is refused, its sender restarts past what the holder remembers of it, the record is made, and the copy commits the move its caller was told was refused.
+
+scenario=a_copy_outlasts_the_boots_a_node_remembers seed=0 commit=46c4f525702eae06270d8a380180dc3e471c0c00 assertion=the copy outlasts its boot: transition 298: move 2 was told Some(Refused { reason: NoSuchRecord, reflects: Reflects { actor: "outlasted", position: None } }), and outlasted's log holds it at position 1
+scenario=a_copy_outlasts_the_boots_a_node_remembers seed=1 commit=46c4f525702eae06270d8a380180dc3e471c0c00 assertion=the copy outlasts its boot: transition 298: move 2 was told Some(Refused { reason: NoSuchRecord, reflects: Reflects { actor: "outlasted", position: None } }), and outlasted's log holds it at position 1
