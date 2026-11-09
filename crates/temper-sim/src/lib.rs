@@ -53,7 +53,7 @@ use temper_kernel::grants::{AdoptedGrants, FollowedGrants, HeldGrants};
 use temper_kernel::history::{HistoryOutcome, history_outcome};
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, heard_refusal, read_outcome, write_outcome};
 use temper_kernel::overdue::StatedOverdue;
-use temper_kernel::platform::CLUSTER_LOG;
+use temper_kernel::platform::{CLUSTER_LOG, PlatformRequest};
 use temper_kernel::refusal::TypedRefusal;
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, ScopedMap, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
@@ -75,9 +75,8 @@ use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind as AnswerKind;
 use temperd_messaging::{NeverRan, SendError};
-use temperd_ownership::store::{Operation, Response};
-use temperd_ownership::{APP_MARK, Effect, Now, Process, Timing};
-use temperd_storage::names::list_prefix;
+use temperd_ownership::store::Operation;
+use temperd_ownership::{APP_MARK, Effect, Now, Process, RequestId, Timing};
 use temperd_storage::node::Notice;
 pub use watch::{
     BootSeen, CutSeen, CutShape, ENDED_EARLY, FullBootSeen, FullSeen, HeldBack, InstallSeen, LossSeen, RollSeen,
@@ -453,7 +452,7 @@ pub struct Options {
     /// each of which reads every actor. One by default. A budget that measures many thousands of actors reads what it came
     /// for from what they do.
     pub steps_between_whole_looks: u64,
-    /// The bucket answers a door's listings with a failure.
+    /// Each of a door's listings is dropped on its way to the bucket, as a fault of the network does, by a scenario's word.
     pub listings_fail: bool,
     /// The runtime runs with what the actor machine's seam asks of a node turned on, and the run goes as
     /// S-LOG-06's kit needs. Off, a run is the pinned runtime's as it stands, lapsed leases ending it.
@@ -641,10 +640,11 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
-/// Is this a move on a record that is its own actor? A takeover's fault can't aim it at another actor,
-/// where its record is not, as a real caller's routing never would.
-fn is_a_move_on_its_own_actor(request: &Request) -> bool {
+/// Does this request's actor come with it? A takeover's fault can't aim it at another actor, as a real caller's
+/// routing never would: a move on a record that is its own actor, or an ask of the one platform log it means.
+fn keeps_its_actor(request: &Request) -> bool {
     MoveRequest::from_bytes(&request.body).is_ok_and(|asked| asked.record.as_str() == request.actor)
+        || PlatformRequest::from_bytes(&request.body).is_ok()
 }
 
 /// Does this request name its actor whole, as the runtime holds it? Its sender aimed it at that actor, so a takeover's
@@ -800,6 +800,18 @@ impl Event {
             _ => None,
         }
     }
+    /// Its caller was told there was no connection: a door's listing failed, or the node it asked died with it out.
+    #[must_use]
+    pub const fn found_no_connection(&self) -> bool {
+        matches!(
+            self,
+            Self::NotAnswered {
+                told: SendError::NeverRan(NeverRan::NoConnection),
+                ..
+            }
+        )
+    }
+
     /// What a caller hears of this call if it was a write (S-COMMIT-02).
     #[must_use]
     pub fn write_outcome(&self) -> Option<WriteOutcome> {
@@ -1280,6 +1292,8 @@ pub struct Sim<M: MakesMachine> {
     trace: Trace,
     transitions: usize,
     next_call: u64,
+    /// How many requests of the bucket the nodes' doors have made.
+    door_asks: u64,
     /// Each caller's message still out, by its call number.
     calls: BTreeMap<u64, Request>,
     /// What each message Execution knows by a name holds, by the process that named it and the actor it is
@@ -1442,6 +1456,7 @@ impl<M: MakesMachine> Sim<M> {
             trace: Trace(0xcbf2_9ce4_8422_2325),
             transitions: 0,
             next_call: 0,
+            door_asks: 0,
             calls: BTreeMap::new(),
             bodies: BTreeMap::new(),
             tickets: BTreeMap::new(),
@@ -1696,25 +1711,25 @@ impl<M: MakesMachine> Sim<M> {
         self.take(step, scenario)
     }
 
-    /// A caller's request as a node's door takes it, which lists an unloaded actor's files first, and with none
-    /// answers absent and claims nothing (S-CLUSTER-02). The listing reads the bucket, so behind a cut it sits where it
-    /// is, as any request of the bucket does, and the seed's schedule goes on until it can end.
+    /// A caller's request as a node's door takes it, through what a real node's door runs: `temperd_storage::names::Listing`
+    /// asks the bucket and [`at_the_door`] says what comes of that (S-CLUSTER-02). Only the bucket is the simulator's, so
+    /// whatever the seed does to a request it does to a listing. A real node keeps which actors it has seen a file of, to
+    /// pay for no second listing, and this lists every time, which only costs more. A caller of a node that is down hears
+    /// what a connection refused says, and so does one whose node died with its listing out.
     pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
+        let up = self.up().first().copied();
+        let lost = self.gone.contains(&from) || self.options.stay_dead.contains(&from);
+        let from = up.filter(|_| lost).unwrap_or(from);
+        if self.options.seam && self.cluster.paused(from) {
+            self.take(Step::Resume(from), scenario)?;
+        }
         let name = runtime_name(actor);
-        if self.holds(from, &name) {
-            return self.send(from, actor, body, scenario);
-        }
-        let from = self.where_a_listing_can_end(from, scenario)?;
-        if self.holds(from, &name) {
-            return self.send(from, actor, body, scenario);
-        }
-        // What a real node's door asks the bucket (`temperd_runtime::node::Node::has_files`): one page under the
-        // actor's own folder of files, and any key there is a file.
-        let has_files = match self.cluster.first_page(&list_prefix(&name)) {
-            Response::Listed { keys, .. } if !self.options.listings_fail => Some(!keys.is_empty()),
-            _ => None,
-        };
-        let now_ms = self.cluster.elapsed_ms();
+        let has_files = self.door_lists(from, &name, scenario)?;
+        // The door reads its node's own clock, as a real node's reads `Node::now_ms` and a handler here reads its node's.
+        let now_ms = self
+            .cluster
+            .now_on(from)
+            .map_or_else(|| self.cluster.elapsed_ms(), |now| now.wall_ms);
         let on_board = |key: &[u8]| self.cluster.board_get(from, key);
         // The door is the node's, so what it decides under is what that life of the node was started with.
         let given = self.cluster.given_of(from);
@@ -1749,26 +1764,34 @@ impl<M: MakesMachine> Sim<M> {
         said.map_err(|message| self.failure(message))
     }
 
-    /// This node has a place for this actor, so a caller's request needs no listing.
-    fn holds(&self, node: u64, actor: &str) -> bool {
-        let engine = self.cluster.engine(node);
-        engine.is_some_and(|engine| engine.execution().view(actor).is_some())
-    }
-
-    /// The node whose listing ends now: this one, once it is up and no cut keeps it from the bucket. A node that dies
-    /// with its listing out asks again when it is back. One that won't be back has no callers left, so once no cut names
-    /// it they ask from the first node up.
-    fn where_a_listing_can_end(&mut self, from: u64, scenario: &mut impl Scenario) -> Result<u64, Failure> {
+    /// What this node's door finds of this actor's files, each page a real request of the bucket while the seed's schedule
+    /// goes on: `None` if the listing failed, or if the process that asked is gone before it ended.
+    fn door_lists(&mut self, node: u64, actor: &str, scenario: &mut impl Scenario) -> Result<Option<bool>, Failure> {
+        // A stalled node asks nothing until it runs again, as any code on it.
         for _ in 0..DRIVE_STEPS {
-            if !self.cut_off_from_the_bucket().contains(&from) {
-                if self.cluster.booted(from) {
-                    return Ok(from);
-                }
-                if (self.gone.contains(&from) || self.options.stay_dead.contains(&from))
-                    && let Some(up) = self.up().first().copied()
-                {
-                    return Ok(up);
-                }
+            if !self.cluster.paused(node) {
+                break;
+            }
+            self.scheduled_step(scenario)?;
+        }
+        let Some(process) = self.cluster.engine(node).map(|engine| engine.node().process()) else {
+            return Ok(None);
+        };
+        self.door_asks += 1;
+        let sequence = self.door_asks;
+        let actor = actor.to_owned();
+        self.take(Step::ListFiles { node, sequence, actor }, scenario)?;
+        let id = IoId::Door(RequestId { process, sequence });
+        if self.options.listings_fail {
+            self.take(Step::Drop(id), scenario)?;
+        }
+        for _ in 0..DRIVE_STEPS {
+            if let Some(has_files) = self.cluster.listing_ended(id) {
+                return Ok(has_files);
+            }
+            let engine = self.cluster.engine(node);
+            if !engine.is_some_and(|engine| engine.node().process() == process) {
+                return Ok(None);
             }
             self.scheduled_step(scenario)?;
         }
@@ -1792,9 +1815,15 @@ impl<M: MakesMachine> Sim<M> {
         self.options.operator = operator;
     }
 
-    /// From now on the bucket fails a door's listings, or it stops failing them.
+    /// From now on each of a door's listings is dropped on its way to the bucket, or none is by this.
     pub const fn fail_listings(&mut self, fail: bool) {
         self.options.listings_fail = fail;
+    }
+
+    /// A scenario has said each of a door's listings is dropped.
+    #[must_use]
+    pub const fn listings_fail(&self) -> bool {
+        self.options.listings_fail
     }
 
     /// Take one step exactly as written, a bare actor's name in it as the runtime holds that actor.
@@ -2665,7 +2694,7 @@ impl<M: MakesMachine> Sim<M> {
             && let Some(request) = scenario.next_request(&mut self.work)
         {
             let epoch = self.cluster.owner_of(&actor).map(|owner| owner.epoch);
-            let request = if is_a_move_on_its_own_actor(&request) || names_its_actor_whole(&request) {
+            let request = if keeps_its_actor(&request) || names_its_actor_whole(&request) {
                 request
             } else {
                 Request {
