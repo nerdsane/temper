@@ -450,6 +450,14 @@ pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
     Reason::Resource("less than any question costs a solver, so that its budget always runs out"),
 );
 
+/// How many attempts a move that needs claims gets as its position keeps moving, before it is refused with a typed
+/// retryable outcome. Each is authorized afresh and keeps the request's key and caller.
+pub const MOVE_ATTEMPTS: Limit<Count> = Limit::new(
+    "attempts of a move that needs claims",
+    Count(8),
+    Reason::Spec("S-COMMIT-04: a busy record's move ends in a 503 its caller retries, and no task runs for good"),
+);
+
 /// How many times a timer's delivery that could not run is tried again before the host gives up on it. With the host's
 /// backoff, 2 s doubling to 2 minutes, that is about six minutes of failing.
 pub const TIMER_DELIVERY_RETRIES: Limit<Count> = Limit::new(

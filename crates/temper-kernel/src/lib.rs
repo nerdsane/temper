@@ -13,6 +13,7 @@ extern crate alloc;
 /*@ use vstd::prelude::*; @*/
 
 pub mod admitted;
+pub mod claims;
 pub mod commit;
 pub mod deploy;
 pub mod journal;

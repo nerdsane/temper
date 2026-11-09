@@ -15,6 +15,8 @@ mod kernel_commit_core;
 mod kernel_confirmed_outcomes;
 #[path = "../../../scenarios/kernel/timers/mod.rs"]
 mod kernel_timers;
+#[path = "../../../scenarios/kernel/unique-key-claims/mod.rs"]
+mod kernel_unique_key_claims;
 mod sample;
 #[path = "../../../scenarios/sim/foundation/mod.rs"]
 mod sim_foundation;
@@ -58,6 +60,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(kernel_commit_core::SCENARIOS)
         .chain(kernel_confirmed_outcomes::SCENARIOS)
         .chain(kernel_timers::SCENARIOS)
+        .chain(kernel_unique_key_claims::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {

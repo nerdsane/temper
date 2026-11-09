@@ -47,6 +47,7 @@ use temper_ir::schema::ServerValues;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, TransitionTable, step};
 
+use crate::claims::{ClaimRequest, GrantedMove, commit_with_grants, decide_claim};
 use crate::log::{
     LOG_PREFIX, Reader, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
     read_optional, read_position, read_value, write_follow_on, write_optional, write_value,
@@ -252,6 +253,28 @@ impl KernelMove {
     }
 }
 
+/*@ data { @*/
+
+/// A claim's id: a digest of the claiming actor, the key, the holder actor, the slot, the epoch and the position
+/// (S-COMMIT-04), so a resend is the same claim, a new attempt a new one, and a grant for one slot is never taken
+/// for a move on another.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ClaimId(pub String);
+
+/// What a holder actor keeps one claim on: a value of a unique key, only sealed as the record's field is.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Slot(pub Vec<u8>);
+
+/// One claim a move needs: which one, from which holder actor, on which slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NeededClaim {
+    pub claim: ClaimId,
+    pub holder: String,
+    pub slot: Slot,
+}
+
+/*@ } @*/
+
 /*@ verus! { @*/
 
 /// Why a move did not happen, as a reply says it and a commit row holds it: the step's [`Refusal`] in a
@@ -293,6 +316,22 @@ pub enum RefusedFor {
     CouldNotRun {
         why: String,
     },
+    /// The move gives a value of a declared unique key, so a node-local task must claim it first. It wrote
+    /// nothing, and these are the claims, at this epoch and this position of the log (S-COMMIT-04).
+    NeedsClaims {
+        epoch: u64,
+        position: u64,
+        claims: Vec<NeededClaim>,
+    },
+    /// Another record holds this value of this unique key: the typed conflict, naming that record when the
+    /// caller may read it, and every record is untouched (S-COMMIT-04).
+    KeyHeld {
+        key: Name,
+        by: Option<OpaqueId>,
+    },
+    /// The move ran out of attempts as its position kept moving: a typed retryable outcome, a 503 to the caller
+    /// (S-COMMIT-04, `temper_ir::limits::MOVE_ATTEMPTS`).
+    DispatchTransient,
 }
 
 /*@ } @*/
@@ -335,6 +374,35 @@ impl RefusedFor {
             Self::RuleUnreadable { rule, why } => (b'R', Some(rule), Some(why)),
             Self::EffectCannotApply { effect } => (b'E', Some(effect), None),
             Self::CouldNotRun { why } => (b'f', None, Some(why)),
+            Self::DispatchTransient => (b'D', None, None),
+            Self::NeedsClaims {
+                epoch,
+                position,
+                claims,
+            } => {
+                out.push(b'C');
+                epoch.encode(out);
+                position.encode(out);
+                put_count(claims.len(), out);
+                for one in claims {
+                    put_text(&one.claim.0, out);
+                    put_text(&one.holder, out);
+                    put_bytes(&one.slot.0, out);
+                }
+                return;
+            }
+            Self::KeyHeld { key, by } => {
+                out.push(b'H');
+                put_text(key.as_str(), out);
+                match by {
+                    Some(by) => {
+                        out.push(1);
+                        put_text(by.as_str(), out);
+                    }
+                    None => out.push(0),
+                }
+                return;
+            }
         };
         out.push(tag);
         if let Some(name) = name {
@@ -367,6 +435,28 @@ impl RefusedFor {
             },
             b'E' => Self::EffectCannotApply { effect: reader.name()? },
             b'f' => Self::CouldNotRun { why: reader.text()? },
+            b'D' => Self::DispatchTransient,
+            b'C' => {
+                let epoch = reader.number()?;
+                let position = reader.number()?;
+                let mut claims = Vec::new();
+                for _ in 0..reader.number()? {
+                    claims.push(NeededClaim {
+                        claim: ClaimId(reader.text()?),
+                        holder: reader.text()?,
+                        slot: Slot(reader.bytes()?),
+                    });
+                }
+                Self::NeedsClaims {
+                    epoch,
+                    position,
+                    claims,
+                }
+            }
+            b'H' => Self::KeyHeld {
+                key: reader.name()?,
+                by: if reader.present()? { Some(reader.id()?) } else { None },
+            },
             _ => {
                 return Err(InputError::Malformed {
                     reading: "why a move was refused",
@@ -1390,6 +1480,11 @@ impl ActorMachine for MoveMachine {
             Some(b'r') => self.run_read(&ReadRequest::from_bytes(request)?, txn),
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
+                Ok(reply.to_bytes(None))
+            }
+            Some(&ClaimRequest::TAG) => Ok(decide_claim(&ClaimRequest::from_bytes(request)?, txn)?.to_bytes()),
+            Some(&GrantedMove::TAG) => {
+                let reply = commit_with_grants(&GrantedMove::from_bytes(request)?, txn)?;
                 Ok(reply.to_bytes(None))
             }
             _ => {
