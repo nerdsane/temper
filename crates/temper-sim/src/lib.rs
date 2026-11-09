@@ -40,6 +40,7 @@ pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::node_task;
 use temper_host::Given;
+pub use temper_host::BundleStore;
 use temper_host::pointers::{Asked, NodeFacts, NodeWork, OpenWork, Pointers, Standing, waiting_key};
 use temper_ir::limits::ACTOR_IDLE_PERIOD;
 use temper_kernel::commit::{MoveRequest, Serving};
@@ -48,7 +49,7 @@ use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, heard_refusal
 use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::refusal::TypedRefusal;
 use temper_kernel::scope::{RunningScope, mint_running};
-use temper_kernel::served::{BundleStore, HeldBundle, NodeBundles};
+use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{
     AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, app_status_of,
 };
@@ -1347,11 +1348,12 @@ impl<M: MakesMachine> Sim<M> {
                 holds_any = true;
             }
         }
+        let mut held = Given::from(held);
         if let Some(store) = sim.options.store.clone() {
-            held.find_others_in(store);
+            held = held.finding_others_in(store);
             holds_any = true;
         }
-        let held = Arc::new(Given::from(held));
+        let held = Arc::new(held);
         if holds_any {
             sim.cluster.start_nodes_with(Arc::clone(&held));
         }
@@ -1496,7 +1498,7 @@ impl<M: MakesMachine> Sim<M> {
         let now_ms = self.cluster.elapsed_ms();
         let on_board = |key: &[u8]| self.cluster.board_get(from, key);
         let told = match at_the_door::<M>(
-            self.bundles.bundles(),
+            self.bundles.as_ref(),
             mint_running(&name),
             (has_files, on_board),
             body,

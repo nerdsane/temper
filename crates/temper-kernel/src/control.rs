@@ -39,7 +39,7 @@ use crate::log::{Reader, put_text, read_value, write_value};
 use crate::refusal::{Asked, may_ask};
 use crate::scope::{AppScope, RunningScope, ScopeHandle};
 use crate::start::{ReadAnswer, StartFailure};
-use crate::served::NodeBundles;
+use crate::served::FindsTables;
 use crate::{MachineError, NodeRow, OnNode, Txn};
 
 /// What an app's control actor is called, under the app's prefix.
@@ -594,18 +594,18 @@ pub fn position_on_board(row: &[u8]) -> Option<u64> {
 }
 
 /// What one request of a control actor reads and writes under.
-struct Control<'a> {
+struct Control<'a, G> {
     log: ControlLog,
     head: Serving,
     holds: &'a NodeHolds,
     /// What its node can find of this app's bundles, and that app's handle, if a host minted one.
-    given: &'a NodeBundles,
+    given: &'a G,
     app: Option<ScopeHandle<AppScope>>,
     /// More than one bundle can serve this app on this node, so its actors follow the pointer.
     follows: bool,
 }
 
-impl Control<'_> {
+impl<G: FindsTables> Control<'_, G> {
     /// One move of this log, under what the pointer names now.
     fn append(
         &self,
@@ -944,7 +944,7 @@ pub(crate) fn serving_of_row(row: &[u8]) -> Result<Serving, MachineError> {
 /// not adopted.
 pub(crate) fn run_control(
     holds: &NodeHolds,
-    (given, follows): (&NodeBundles, bool),
+    (given, follows): (&impl FindsTables, bool),
     request: &[u8],
     txn: &mut impl OnNode,
 ) -> Result<Vec<u8>, MachineError> {

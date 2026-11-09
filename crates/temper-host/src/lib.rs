@@ -15,9 +15,10 @@ use temperd_execution::actor::NodeBoard;
 use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
-use temper_kernel::scope::{InputError, RunningScope};
-use temper_kernel::served::NodeBundles;
-use temper_kernel::start::{StartRead, said_at_start};
+use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle};
+use temper_kernel::served::{FindsTables, HeldBundle, NodeBundles, table_of_stored};
+use temper_kernel::start::{BundleUnreadable, StartRead, said_at_start};
+use temper_step::TransitionTable;
 
 use crate::pointers::board_key;
 use crate::scope::{name_under, running_scope};
@@ -32,22 +33,65 @@ pub struct Hosted<M: temper_kernel::MakesMachine> {
     given: Given,
 }
 
-/// What a node's program starts its actors' code with: the bundles it can serve. Every activation on that node holds the
-/// one set, and a deploy can name any of them.
+/// Where a node finds a bundle it was not started with: a store only admission writes to (C-15). It holds where that is,
+/// and how the node's program reads it, and nothing it read.
+#[derive(Clone)]
+pub struct BundleStore {
+    /// Where its program keeps it.
+    pub at: String,
+    /// The bytes of this bundle of this app there, as the IR's one encoder wrote them, if a verdict lets this node load it.
+    pub read: fn(at: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<u8>>,
+}
+
+/// It prints without its function, whose address differs on every run.
+impl core::fmt::Debug for BundleStore {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("BundleStore").field("at", &self.at).finish_non_exhaustive()
+    }
+}
+
+/// What a node's program starts its actors' code with: the bundles it holds and where it finds others. Every activation on
+/// that node holds the one set, and a deploy can name any of them.
 #[derive(Clone, Debug, Default)]
-pub struct Given(Arc<NodeBundles>);
+pub struct Given {
+    bundles: Arc<NodeBundles>,
+    store: Option<BundleStore>,
+}
 
 impl From<NodeBundles> for Given {
     fn from(bundles: NodeBundles) -> Self {
-        Self(Arc::new(bundles))
+        Self {
+            bundles: Arc::new(bundles),
+            store: None,
+        }
     }
 }
 
 impl Given {
-    /// What these bundles are.
+    /// From here on a bundle this node was not started with is found in this store.
     #[must_use]
-    pub fn bundles(&self) -> &NodeBundles {
-        &self.0
+    pub fn finding_others_in(mut self, store: BundleStore) -> Self {
+        self.store = Some(store);
+        self
+    }
+}
+
+impl FindsTables for Given {
+    fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
+        self.bundles.held(app)
+    }
+
+    fn follows(&self, app: &ScopeHandle<AppScope>) -> bool {
+        self.store.is_some() || self.bundles.follows(app)
+    }
+
+    fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
+        if let Some(table) = self.bundles.table_of(app, bundle) {
+            return Some(table);
+        }
+        let store = self.store.as_ref()?;
+        let stored = (store.read)(&store.at, app, bundle)?;
+        Some(table_of_stored(&stored))
     }
 }
 
@@ -133,7 +177,7 @@ impl OnNode for HandlerTxn<'_> {
 /// Runs under what its node has adopted of its app's pointer, before this transaction decides anything.
 fn following_the_pointer(
     machine: &mut impl ActorMachine,
-    given: &NodeBundles,
+    given: &Given,
     txn: &HandlerTxn<'_>,
 ) -> Result<(), MachineError> {
     let row = txn.on_node(NodeRow::Pointer);
@@ -190,7 +234,7 @@ impl Txn for StartTxn<'_, '_> {
 /// a door says of an actor is what that actor's own machine would.
 pub(crate) fn told_what_it_serves(
     machine: &mut impl ActorMachine,
-    given: &NodeBundles,
+    given: &impl FindsTables,
     running: &Result<RunningScope, InputError>,
 ) {
     if let Ok(RunningScope::Actor(actor)) = running {
@@ -206,7 +250,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         let mut machine = M::machine();
         let mut txn = HandlerTxn::new(ctx);
         machine.runs_in(txn.scope.clone()).map_err(|e| e.0)?;
-        told_what_it_serves(&mut machine, given.bundles(), &txn.scope);
+        told_what_it_serves(&mut machine, given, &txn.scope);
         // The node wakes this once what it waits for is there. Past the runtime's limit on a hook, it gives up.
         poll_fn(|waiting| {
             if machine.can_serve(&mut txn) {
@@ -216,7 +260,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             Poll::Pending
         })
         .await;
-        following_the_pointer(&mut machine, given.bundles(), &txn).map_err(|e| e.0)?;
+        following_the_pointer(&mut machine, given, &txn).map_err(|e| e.0)?;
         if let Ok(running) = &txn.scope {
             machine.answers_through(&temper_policy::CedarDoors, running);
         }
@@ -245,9 +289,9 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     }
     async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         let mut txn = HandlerTxn::new(ctx);
-        following_the_pointer(&mut self.machine, self.given.bundles(), &txn).map_err(|e| e.0)?;
+        following_the_pointer(&mut self.machine, &self.given, &txn).map_err(|e| e.0)?;
         self.machine
-            .handle_on_node(&message, self.given.bundles(), &mut txn)
+            .handle_on_node(&message, &self.given, &mut txn)
             .map_err(|e| e.0)
     }
     async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
@@ -258,7 +302,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             payload: timer.payload,
         };
         let mut txn = HandlerTxn::new(ctx);
-        following_the_pointer(&mut self.machine, self.given.bundles(), &txn).map_err(|e| e.0)?;
+        following_the_pointer(&mut self.machine, &self.given, &txn).map_err(|e| e.0)?;
         self.machine.on_timer(&timer, &mut txn).map_err(|e| e.0)
     }
     async fn on_give_up(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
@@ -269,7 +313,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             payload: timer.payload,
         };
         let mut txn = HandlerTxn::new(ctx);
-        following_the_pointer(&mut self.machine, self.given.bundles(), &txn).map_err(|e| e.0)?;
+        following_the_pointer(&mut self.machine, &self.given, &txn).map_err(|e| e.0)?;
         let journaled = self.machine.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
         if journaled {
             txn.ctx.forget_give_up(&timer.name)?;

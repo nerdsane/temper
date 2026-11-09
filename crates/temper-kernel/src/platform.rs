@@ -50,7 +50,7 @@ use crate::outside::OutsideChange;
 use crate::policy::MakesDoors;
 pub use crate::presentation::is_a_key_set;
 use crate::scope::{AppScope, RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
-use crate::served::{NodeBundles, ServedMachine};
+use crate::served::{FindsTables, ServedMachine};
 use crate::start::{NothingStored, ReadAnswer, StartFailure, StartRead};
 use crate::{ActorMachine, DueTimer, MachineError, OnNode, Txn};
 
@@ -1637,7 +1637,7 @@ impl ActorMachine for PlatformMachine {
         Ok((!nothing.wrote).then_some(reply))
     }
 
-    fn serves(&mut self, given: &NodeBundles, app: &ScopeHandle<AppScope>) {
+    fn serves(&mut self, given: &impl FindsTables, app: &ScopeHandle<AppScope>) {
         if let Some(machine) = self.of_an_app() {
             machine.serves(given, app);
         }
@@ -1650,7 +1650,7 @@ impl ActorMachine for PlatformMachine {
     fn follow_the_pointer(
         &mut self,
         row: Option<&[u8]>,
-        given: &NodeBundles,
+        given: &impl FindsTables,
         doors: &impl MakesDoors,
         running: Option<&RunningScope>,
     ) -> Result<(), MachineError> {
@@ -1664,7 +1664,7 @@ impl ActorMachine for PlatformMachine {
     fn handle_on_node(
         &mut self,
         request: &[u8],
-        given: &NodeBundles,
+        given: &impl FindsTables,
         txn: &mut impl OnNode,
     ) -> Result<Vec<u8>, MachineError> {
         match self.of_an_app() {

@@ -21,8 +21,7 @@ use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_kernel::commit::MoveReply;
 use temper_kernel::control::{ControlRefusal, ControlReply};
 use temper_kernel::scope::{AppScope, ScopeHandle};
-use temper_kernel::served::BundleStore;
-use temper_sim::{Failure, Options, Request, Schedule, Step};
+use temper_sim::{BundleStore, Failure, Options, Request, Schedule, Step};
 
 /// A hash whose stored bytes read as no bundle.
 const MALFORMED: &str = "bundle-malformed";

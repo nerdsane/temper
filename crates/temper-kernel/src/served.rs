@@ -102,29 +102,28 @@ fn read_stored(stored: &[u8]) -> Result<App, BundleUnreadable> {
     from_ir_bytes(stored, DepthLeft::of(RECURSION)).map_err(|_| BundleUnreadable::Malformed)
 }
 
-/// Where a node finds a bundle it was not started with: a store only admission writes to (C-15). It holds where that is,
-/// and how a program reads it, and nothing it read.
-#[derive(Clone)]
-pub struct BundleStore {
-    /// Where its program keeps it.
-    pub at: String,
-    /// The bytes of this bundle of this app there, as the IR's one encoder wrote them, if a verdict lets this node load it.
-    pub read: fn(at: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<u8>>,
+/// What a node can find of the bundles it can serve, as a machine asks. A node's program answers beyond what it was started
+/// with, from a store only admission writes to (C-15). A machine asks only for its own app, by the handle minted for it.
+pub trait FindsTables {
+    /// What this node was started with for this app, if anything.
+    fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle>;
+    /// Does this app have more than one bundle it can serve here, so its actors follow its pointer? One bundle for good has
+    /// nothing to follow.
+    fn follows(&self, app: &ScopeHandle<AppScope>) -> bool;
+    /// The table of this bundle of this app, if this node can find it, or why what it found is none.
+    fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>>;
 }
 
-/// It prints without its function, whose address differs on every run.
-impl core::fmt::Debug for BundleStore {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("BundleStore").field("at", &self.at).finish_non_exhaustive()
-    }
+/// The table these bytes are, as a node's store holds a bundle, through the IR's one decoder (S-EVOLVE-08).
+pub fn table_of_stored(stored: &[u8]) -> Result<TransitionTable, BundleUnreadable> {
+    read_stored(stored).map(TransitionTable::new)
 }
 
-/// The bundles one node can serve: what it was started with, one for each app it names, each reached only through the
-/// handle of its app, and where it finds any others.
+/// What one node is started with: the bundles it holds, one for each app it serves, each reached only through the handle
+/// of its app.
 #[derive(Default)]
 pub struct NodeBundles {
     held: ScopedMap<HeldBundle>,
-    store: Option<BundleStore>,
 }
 
 impl core::fmt::Debug for NodeBundles {
@@ -146,39 +145,24 @@ impl NodeBundles {
         self.held.insert(app, HeldBundle::of_stored(stored, serving));
     }
 
-    pub fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
+}
+
+impl FindsTables for NodeBundles {
+    fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
         self.held.get(app)
     }
 
-    /// From here on a bundle this node was not started with is found in this store.
-    pub fn find_others_in(&mut self, store: BundleStore) {
-        self.store = Some(store);
+    fn follows(&self, app: &ScopeHandle<AppScope>) -> bool {
+        self.held(app).is_some_and(|bundle| !bundle.also.is_empty())
     }
 
-    /// Does this app have more than one bundle it can serve here, so its actors follow its pointer? One bundle for good
-    /// has nothing to follow.
-    #[must_use]
-    pub fn follows(&self, app: &ScopeHandle<AppScope>) -> bool {
-        self.store.is_some() || self.held(app).is_some_and(|bundle| !bundle.also.is_empty())
-    }
-
-    /// The table of this bundle of this app, if this node can find it, or why what it found is none.
-    pub(crate) fn table_of(
-        &self,
-        app: &ScopeHandle<AppScope>,
-        bundle: &str,
-    ) -> Option<Result<TransitionTable, BundleUnreadable>> {
-        if let Some(held) = self.held(app) {
-            if held.serving.bundle == bundle {
-                return Some(held.table.clone());
-            }
-            if let Some(also) = held.also.iter().find(|one| one.bundle == bundle) {
-                return Some(Ok(also.table.clone()));
-            }
+    fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
+        let held = self.held(app)?;
+        if held.serving.bundle == bundle {
+            return Some(held.table.clone());
         }
-        let store = self.store.as_ref()?;
-        let stored = (store.read)(&store.at, app, bundle)?;
-        Some(read_stored(&stored).map(TransitionTable::new))
+        let also = held.also.iter().find(|one| one.bundle == bundle)?;
+        Some(Ok(also.table.clone()))
     }
 }
 
@@ -241,7 +225,7 @@ impl ActorMachine for ServedMachine {
     const STARTS_ON_ITS_FIRST_SNAPSHOT: bool = true;
 
     /// What its node was started with for this actor's app, over anything it was made knowing.
-    fn serves(&mut self, given: &NodeBundles, app: &ScopeHandle<AppScope>) {
+    fn serves(&mut self, given: &impl FindsTables, app: &ScopeHandle<AppScope>) {
         self.follows = given.follows(app);
         if let Some(bundle) = given.held(app) {
             self.holds = Some(bundle.holds());
@@ -270,7 +254,7 @@ impl ActorMachine for ServedMachine {
     fn follow_the_pointer(
         &mut self,
         row: Option<&[u8]>,
-        given: &NodeBundles,
+        given: &impl FindsTables,
         doors: &impl MakesDoors,
         running: Option<&RunningScope>,
     ) -> Result<(), MachineError> {
@@ -310,7 +294,7 @@ impl ActorMachine for ServedMachine {
     fn handle_on_node(
         &mut self,
         request: &[u8],
-        given: &NodeBundles,
+        given: &impl FindsTables,
         txn: &mut impl OnNode,
     ) -> Result<Vec<u8>, MachineError> {
         if self.control_read.is_some() {

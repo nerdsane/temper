@@ -20,7 +20,7 @@ use std::path::Path;
 use temper_api::http::{Framing, frame, framed};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, Turn};
 use temper_host::pointers::{Asked as AskedOfActor, NodeFacts, NodeWork, OpenWork, Pointers, Standing};
-use temper_host::{Given, Hosted};
+use temper_host::{BundleStore, Given, Hosted};
 use temper_io::listen::{Reading, take_requests};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::encoding::from_ir_bytes;
@@ -36,7 +36,7 @@ use temper_kernel::outcome::ReadRequest;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine, PlatformRequest};
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
-use temper_kernel::served::{BundleStore, NodeBundles};
+use temper_kernel::served::NodeBundles;
 use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport};
 use temperd_runtime::node::{Asked, Node, NodeSettings, Standing as NodeStanding};
 use temperd_s3::PlainSettings;
@@ -483,9 +483,9 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let bucket_keys = bucket_keys_of(&read("the bucket's keys", &settings.bucket_keys)?)?;
     let issuer = configured_issuer_of(&read("the platform issuer", &settings.platform_issuer)?)?;
     let mut api = Api::new(KeyMaterial::from_bytes(seed));
-    let mut bundles = bundles_of(&settings.apps, &mut api)?;
+    let mut given = Given::from(bundles_of(&settings.apps, &mut api)?);
     if let Some(stores) = &settings.stores {
-        bundles.find_others_in(BundleStore {
+        given = given.finding_others_in(BundleStore {
             at: stores.clone(),
             read: stored_in,
         });
@@ -499,7 +499,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             bucket_name: settings.bucket.clone(),
             bucket_keys,
         },
-        Given::from(bundles),
+        given,
     )
     .map_err(|_| WillNotServe::Node)?;
     keep_the_pointers(&node)?;

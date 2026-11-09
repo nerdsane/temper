@@ -5,7 +5,7 @@
 //! failure and never absent.
 
 use temper_kernel::scope::{InputError, RunningScope};
-use temper_kernel::served::NodeBundles;
+use temper_kernel::served::FindsTables;
 use temper_kernel::{ActorMachine, MachineError, MakesMachine, NodeRow};
 
 use crate::pointers::board_key;
@@ -29,7 +29,7 @@ pub enum AtTheDoor {
 /// say, under the bundle this node has adopted of its app's pointer, on no rows. Before it has read that pointer it has
 /// nothing to say, so what is asked goes to the actor, whose start waits for the read.
 pub fn at_the_door<M: MakesMachine>(
-    given: &NodeBundles,
+    given: &impl FindsTables,
     running: Result<RunningScope, InputError>,
     (has_files, on_board): (Option<bool>, impl Fn(&[u8]) -> Option<Vec<u8>>),
     request: &[u8],

@@ -142,7 +142,7 @@ pub trait ActorMachine {
     }
     /// Told, before it starts, what its node holds of this actor's app. Most machines were made knowing what they serve,
     /// and have no use for it.
-    fn serves(&mut self, _given: &served::NodeBundles, _app: &ScopeHandle<AppScope>) {}
+    fn serves(&mut self, _given: &impl served::FindsTables, _app: &ScopeHandle<AppScope>) {}
     /// Whether this holder knows what it serves under. Until it does its start hook waits, and it serves nothing. A
     /// machine that says no has told its node what it waits for.
     fn can_serve(&mut self, _txn: &mut impl OnNode) -> bool {
@@ -154,7 +154,7 @@ pub trait ActorMachine {
     fn follow_the_pointer(
         &mut self,
         _row: Option<&[u8]>,
-        _given: &served::NodeBundles,
+        _given: &impl served::FindsTables,
         _doors: &impl MakesDoors,
         _running: Option<&RunningScope>,
     ) -> Result<(), MachineError> {
@@ -198,7 +198,7 @@ pub trait ActorMachine {
     fn handle_on_node(
         &mut self,
         request: &[u8],
-        _given: &served::NodeBundles,
+        _given: &impl served::FindsTables,
         txn: &mut impl OnNode,
     ) -> Result<Vec<u8>, MachineError> {
         self.handle(request, txn)
