@@ -3,13 +3,16 @@
 //!
 //! A principal id is one word of lower-case letters and digits, a keyed digest of issuer and subject. So it
 //! holds neither, stays the same however often and wherever it is worked out, is the same under two audiences
-//! of one issuer, and differs with the issuer or the subject. The link to the person is an identity record,
-//! made with a user key at the first write, and no row of any log holds the subject in the clear.
+//! of one issuer, and differs with the issuer or the subject. The digest's key is the tenant's identity key, so one
+//! issuer and subject has another id in another tenant and under another cluster's root key. The link to the person is
+//! an identity record, made with a user key at the first write, and no row of any log holds the subject in the clear,
+//! as text or as hex: it opens under that person's key and no one else's.
 use super::world::{
-    Claims, Issuer, Marks, Stop, World, door_of, ended, in_a_world, input, keys_of, opaque, platform_touch, presenting,
-    user, user_key_tail, with_faults,
+    Claims, Issuer, Marks, Stop, World, door_of, ended, hex, in_a_world, input, keys_of, name, opaque, platform_touch,
+    presenting, user, user_key_tail, with_faults,
 };
 use crate::Ending;
+use temper_ir::values::Value;
 use temper_kernel::caller::{CallerDoor, Verification};
 use temper_kernel::platform::{PlatformAction, PlatformMachine, PlatformReply, field};
 
@@ -75,6 +78,24 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
         .into());
     }
 
+    // The same issuer and subject is someone else in another tenant, and under another cluster's root key.
+    let other_tenant = world.tenant()?;
+    world.bind(&other_tenant, &site, "elsewhere", Marks::PEOPLE)?;
+    let there = world.verified(
+        door,
+        &presenting(&site.signed(&Claims::of("elsewhere", ANN, now))),
+        "ann in another tenant",
+    )?;
+    if *there.principal.id() == ann_id {
+        return Err(format!("ann has the one id {ann_id:?} in two tenants, so it is no tenant's own digest").into());
+    }
+    opaque(there.principal.id(), &[ANN, site_name])?;
+    let other_door = door_of(seed.wrapping_add(1));
+    let other_root = world.verified(&other_door, &presenting(&ann_token), "ann under another root key")?;
+    if *other_root.principal.id() == ann_id {
+        return Err(format!("ann has the one id {ann_id:?} under two root keys, so it is no keyed digest").into());
+    }
+
     // The first write makes the record and the key, and holds the subject only sealed.
     let before = world.log_of(&tenant.log)?.len();
     world.first_write(door, &ann)?;
@@ -100,8 +121,34 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
     let PlatformReply::Found { fact, .. } = world.answer(&tenant.log, &read)? else {
         return Err("no identity record after a first write".into());
     };
-    if format!("{fact:?}").contains(ANN) {
+    let read = format!("{fact:?}");
+    if read.contains(ANN) || read.contains(&hex(ANN.as_bytes())) {
         return Err(format!("the identity record reads {fact:?}, with the subject in the clear").into());
+    }
+
+    // It is sealed under that person's key: it opens to her subject under that, and to nothing under anyone else's.
+    let Some(Value::Text(sealed)) = fact.get(&name(field::SEALED_SUBJECT)) else {
+        return Err(format!("the identity record reads {fact:?}, with no sealed subject").into());
+    };
+    let opened = door.subject_in(tenant.id, &ann_id, sealed);
+    if opened.as_deref() != Some(ANN.as_bytes()) {
+        return Err(format!("ann's identity record opens under her key to {opened:?}").into());
+    }
+    let under_others = [
+        ("bob's key", door.subject_in(tenant.id, bob.principal.id(), sealed)),
+        (
+            "her id's key in another tenant",
+            door.subject_in(other_tenant.id, &ann_id, sealed),
+        ),
+        (
+            "her id's key under another root",
+            other_door.subject_in(tenant.id, &ann_id, sealed),
+        ),
+    ];
+    for (whose, opened) in &under_others {
+        if opened.is_some() {
+            return Err(format!("ann's identity record opens under {whose}, to {opened:?}").into());
+        }
     }
     if world.ask_now(&tenant.log, &platform_touch())?.is_none() {
         return Err("the log stopped answering".into());
