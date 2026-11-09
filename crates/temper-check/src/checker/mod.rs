@@ -28,6 +28,10 @@ mod apply;
 mod arith;
 pub mod basis;
 mod coefficients;
+mod grows;
+mod judge;
+mod ledger;
+mod plain;
 pub use temper_ir::hash;
 mod lean;
 pub mod schema;
@@ -41,15 +45,13 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
-use temper_ir::limits::{Count, DepthLeft, RECURSION};
-use temper_step::terms::{BOOL, Op, TermError, TermId, Terms};
+use temper_ir::limits::{Count, Levels, Limit, RECURSION};
+use temper_step::terms::{TermError, TermId, Terms, id_at};
 
-use apply::{Context, apply_proved};
-use hash::Hash;
-use schema::apply_row;
-use steps::Steps;
-use table::{CheckerId, Computed, Form, row_named, this_checker};
-use text::{Sexp, TermReader, read_question, read_sexps};
+use hash::{Hash, sha256};
+use judge::Judge;
+use table::{CheckerId, Form, RULES, Row, row_among, this_checker};
+use text::{BySlicing, Cut, Sexp, read_proof_term, read_question_by, read_sexps_by};
 use verdict::ProofAccepted;
 
 /*@ verus! { @*/
@@ -125,12 +127,16 @@ impl vstd::std_specs::convert::FromSpecImpl<LimitReached> for Why {
 
 /*@ } @*/
 
+/*@ verus! { @*/
+
 /// A refused proof: the command that failed, counted from the first, and why.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Refusal {
     pub command: usize,
     pub why: Why,
 }
+
+/*@ } @*/
 
 /*@ data { @*/
 
@@ -190,12 +196,16 @@ pub struct Lemma<'a> {
     pub accepted: &'a Acceptance,
 }
 
+/*@ verus! { @*/
+
 /// One rule applied in a proof.
 pub struct TracedStep {
     pub rule: &'static str,
     pub premises: Vec<TermId>,
     pub conclusion: TermId,
 }
+
+/*@ } @*/
 
 /// What a proof's run did, for a gate that re-judges its steps with no trust in this code: the rules it
 /// applied, and the arena its terms are in.
@@ -231,1084 +241,565 @@ pub fn check_within(
     trace: &mut Trace,
     most_steps: Count,
 ) -> Result<Acceptance, Refusal> {
-    let at_start = |why: Why| Refusal { command: 0, why };
-    let terms = &mut trace.terms;
-    let read = read_question(terms, question).map_err(at_start)?;
-    let commands = read_sexps(proof).map_err(at_start)?;
-    let mut run = Run {
-        judge: Judge::starting(terms, read.facts.iter().copied().collect()),
-        names: BTreeMap::new(),
-        lemma_facts: BTreeMap::new(),
-        lemmas,
-        steps: &mut trace.steps,
+    let outside = GivenLemmas { lemmas };
+    let Trace {
+        terms,
+        steps,
+        commands_run,
+    } = trace;
+    let world = World {
+        cut: &BySlicing,
+        outside: &outside,
+        rows: &RULES,
+        top: RECURSION,
     };
-    let [first, rest @ ..] = commands.as_slice() else {
-        return Err(at_start(Why::NoRefutation));
-    };
-    let names_this_obligation = match first.list() {
-        Some([Sexp::Word("proves"), Sexp::Word(hash)]) => *hash == read.obligation.hex(),
-        _ => return Err(at_start(Why::Malformed)),
-    };
-    if !names_this_obligation {
-        return Err(at_start(Why::ObligationDiffers));
-    }
-    for (index, command) in rest.iter().enumerate() {
-        let command_number = index.saturating_add(1);
-        if trace.commands_run >= most_steps.0 {
-            return Err(Refusal {
-                command: command_number,
-                why: Why::StepsPastBudget,
-            });
-        }
-        trace.commands_run = trace.commands_run.saturating_add(1);
-        run.command(command).map_err(|why| Refusal {
-            command: command_number,
-            why,
-        })?;
-    }
-    let token = run.judge.earned(names_this_obligation).ok_or(Refusal {
-        command: commands.len(),
-        why: Why::NoRefutation,
-    })?;
+    let earned = run_proof(world, terms, steps, commands_run, question, proof, most_steps)?;
     Ok(Acceptance {
-        token,
-        obligation: read.obligation,
+        token: earned.token,
+        obligation: sha256(earned.canonical.as_bytes()),
         checker: this_checker(),
     })
 }
 
+/// A run's lemmas, as the stored proofs a caller gives it. Only this reads a hash and which checker accepted what, none
+/// of which Verus reads: it is one function each, and `Acceptance` can be made nowhere else.
+struct GivenLemmas<'l, 'a> {
+    lemmas: &'l [Lemma<'a>],
+}
+
+impl GivenLemmas<'_, '_> {
+    fn lemma_named(&self, hash: &str) -> Option<&Lemma<'_>> {
+        self.lemmas.iter().find(|lemma| lemma.accepted.obligation.hex() == hash)
+    }
+}
+
+impl Outside for GivenLemmas<'_, '_> {
+    fn obligation(&self, canonical: &str) -> String {
+        sha256(canonical.as_bytes()).hex()
+    }
+
+    fn question_named(&self, hash: &str) -> Option<&str> {
+        self.lemma_named(hash).map(|lemma| lemma.question)
+    }
+
+    fn accepted(&self, hash: &str, canonical: &str) -> bool {
+        self.lemma_named(hash).is_some_and(|lemma| {
+            sha256(canonical.as_bytes()) == lemma.accepted.obligation && lemma.accepted.checker == this_checker()
+        })
+    }
+}
+
+/*@ use grows::*; @*/
+/*@ use lean::*; @*/
+/*@ use ledger::*; @*/
+/*@ use plain::*; @*/
+/*@ use steps::names_are_ordered; @*/
+/*@ use temper_step::terms::*; @*/
+/*@ use text::{Read, a_list_reads_as_its_items, a_word_reads_as_itself, all_at, are_the_facts_of, is_a_question, lets_are_held, reading_is_ordered, says, shapes_hold_each}; @*/
+/*@ use vstd::string::*; @*/
+
 /*@ verus! { @*/
 
-/*@
-use lean::*;
-use steps::{Scope, names_are_ordered};
-use temper_step::terms::*;
-@*/
+/// What a run asks of what Verus doesn't read: a text's hash, and what a stored lemma is. Whatever these answer, what
+/// `run_proof` promises holds: an answer can only say which question a lemma is and whether it counts.
+trait Outside {
+    /// The hash of a question as it was read, in hex.
+    fn obligation(&self, canonical: &str) -> String;
+    /// The text of the question this hash names.
+    fn question_named(&self, hash: &str) -> Option<&str>;
+    /// Whether a proof of a question with this hash was accepted by this checker, the question being read as this.
+    fn accepted(&self, hash: &str, canonical: &str) -> bool;
+}
 
-/// What a proof has shown so far, with what each command does to it. The rest of a run reads text and works out
-/// what a rule concludes. What is here is what `checkCommand` in `Checker/Proof.lean` does with that, and
-/// `Judge::mirrors` holds the two together.
-struct Judge<'t, 'l> {
-    terms: &'l mut Terms,
-    facts: BTreeSet<TermId>,
-    shown: Steps<'t>,
-    /*@ state: Ghost<State>, @*/
-    /*@ numbers: Ghost<Map<&'t str, nat>>, @*/
+/// What a run works with that isn't the text it reads: how to cut words, what is outside, the table, and how deep to read.
+struct World<'l, C, O> {
+    cut: &'l C,
+    outside: &'l O,
+    rows: &'l [Row],
+    top: Limit<Levels>,
+}
+
+/// What a run earned: the token, and what it proved.
+struct Earned {
+    token: ProofAccepted,
+    /// The question as it was read, which its hash is of.
+    canonical: String,
+    /*@ ledger: Ghost<Ledger>, @*/
+    // The question's facts, in the arena as it stood when it had read them.
+    /*@ facts: Ghost<Seq<TermId>>, @*/
+    /*@ read_into: Ghost<Terms>, @*/
+    // The hash the world gave for the question as it was read, which the proof's first line must name.
+    /*@ hash: Ghost<String>, @*/
+    // The arena the run ended with, whose signature Lean's `accepts` is held to, and what it knew of lemmas.
+    /*@ ended_in: Ghost<Terms>, @*/
+    /*@ known: Ghost<Map<String, Seq<Tm>>>, @*/
+}
+
+/// One proof being checked.
+struct Run<'t, 'l, C, O> {
+    judge: Judge<'t, 'l>,
+    /// What `let` named.
+    names: BTreeMap<String, TermId>,
+    lemma_facts: BTreeMap<String, Vec<TermId>>,
+    steps: &'l mut Vec<TracedStep>,
+    rows: &'l [Row],
+    cut: &'l C,
+    outside: &'l O,
+    top: Limit<Levels>,
+    /*@ ledger: Ghost<Ledger>, @*/
+    /*@ last: Ghost<Command<'static>>, @*/
+    /*@ started: Ghost<Terms>, @*/
 }
 
 /*@
-/// A list's first number with this number is what `lookup` finds.
-proof fn lemma_lookup_in(lines: Seq<(nat, Tm)>, i: nat)
+/// This is the line a proof starts with, and it names this hash.
+spec fn proves_this(read: Read, hash: Seq<char>) -> bool {
+    &&& read is List
+    &&& read->List_0.len() == 2
+    &&& says(read->List_0[0], "proves"@)
+    &&& says(read->List_0[1], hash)
+}
+
+/// Each argument of a step is something Lean's `argumentExists` takes.
+proof fn lemma_args_exist(terms: Terms, given: Seq<Arg>)
     requires
-        lookup(lines, i) is Some,
+        terms.well(),
+        args_held(terms, given),
     ensures
-        exists|j: int| 0 <= j < lines.len() && #[trigger] lines[j].0 == i,
-    decreases lines.len(),
+        forall|i: int| 0 <= i < given.len() ==> argument_exists(terms.sig(), #[trigger] arg_trees(terms, given)[i]),
 {
-    if lines[0].0 != i {
-        lemma_lookup_in(lines.drop_first(), i);
-        let j = choose|j: int| 0 <= j < lines.drop_first().len() && #[trigger] lines.drop_first()[j].0 == i;
-        assert(lines[j + 1].0 == i);
-    }
-}
-
-/// A list of visible steps is what `premisesOf` gives.
-proof fn lemma_premises_of(s: State, numbers: Seq<nat>, ts: Seq<Tm>)
-    requires
-        numbers.len() == ts.len(),
-        forall|i: int| 0 <= i < numbers.len() ==> visible(s, #[trigger] numbers[i]) == Some(ts[i]),
-    ensures
-        premises_of(s, numbers) == Some(ts),
-    decreases numbers.len(),
-{
-    if numbers.len() > 0 {
-        let (n, t) = (numbers.drop_first(), ts.drop_first());
-        assert forall|i: int| 0 <= i < n.len() implies visible(s, #[trigger] n[i]) == Some(t[i]) by {
-            assert(n[i] == numbers[i + 1]);
-            assert(t[i] == ts[i + 1]);
-        }
-        lemma_premises_of(s, n, t);
-        assert(visible(s, numbers[0]) == Some(ts[0]));
-        assert(seq![ts[0]] + t =~= ts);
-    }
-}
-
-/// `cong` asks only whether each variable is free in some open scope, so which order they are read in makes no
-/// difference, and no other row asks.
-proof fn lemma_lean_rule_reads_any_order(
-    rule: Computed,
-    sig: Sig,
-    open: Seq<Tm>,
-    frames: Seq<Tm>,
-    lemmas: Map<String, Seq<Tm>>,
-    ps: Seq<Tm>,
-    given: Seq<Arg>,
-    args: Seq<Tm>,
-)
-    requires
-        frames =~= open.reverse(),
-    ensures
-        computed_conclude(rule, sig, open, lemmas, ps, given, args) == computed_conclude(rule, sig, frames, lemmas, ps, given, args),
-{
-    if rule is Cong && args.len() == 1 && args[0] is Quant {
-        let vs = args[0]->Quant_1;
-        assert((forall|i: int, j: int| 0 <= i < vs.len() && 0 <= j < open.len() ==> !has_free(#[trigger] vs[i], #[trigger] open[j]))
-            == (forall|i: int, j: int| 0 <= i < vs.len() && 0 <= j < frames.len() ==> !has_free(#[trigger] vs[i], #[trigger] frames[j]))) by {
-            assert forall|j: int| 0 <= j < frames.len() implies #[trigger] frames[j] == open[open.len() - 1 - j] by {}
-            assert forall|j: int| 0 <= j < open.len() implies #[trigger] open[j] == frames[frames.len() - 1 - j] by {}
-        }
-    }
-}
-
-/// What a scope's lookup finds is on one of its lines.
-proof fn lemma_frames_lookup_in(frames: Seq<Frame>, i: nat)
-    requires
-        frames_lookup(frames, i) is Some,
-    ensures
-        exists|k: int, j: int| 0 <= k < frames.len() && 0 <= j < frames[k].lines.len() && #[trigger] frames[k].lines[j].0 == i,
-    decreases frames.len(),
-{
-    if lookup(frames[0].lines, i) is Some {
-        lemma_lookup_in(frames[0].lines, i);
-        let j = choose|j: int| 0 <= j < frames[0].lines.len() && #[trigger] frames[0].lines[j].0 == i;
-        assert(frames[0].lines[j].0 == i);
-    } else {
-        lemma_frames_lookup_in(frames.drop_first(), i);
-        let (k, j) = choose|k: int, j: int| 0 <= k < frames.drop_first().len() && 0 <= j < frames.drop_first()[k].lines.len()
-            && #[trigger] frames.drop_first()[k].lines[j].0 == i;
-        assert(frames[k + 1] == frames.drop_first()[k]);
-        assert(frames[k + 1].lines[j].0 == i);
-    }
-}
-
-/// Recording a conclusion changes what no other number names.
-proof fn lemma_conclude_visible(s: State, c: Tm, i: nat)
-    ensures
-        i != s.next ==> visible(conclude(s, c), i) == visible(s, i),
-        i == s.next && frames_lookup(s.frames, i) is None ==> visible(conclude(s, c), i) == Some(c),
-{
-    if s.frames.len() > 0 {
-        let f = s.frames[0];
-        let new_head = Frame { lines: seq![(s.next, c)] + f.lines, ..f };
-        let after = seq![new_head] + s.frames.drop_first();
-        assert(after[0] == new_head);
-        assert(after.drop_first() =~= s.frames.drop_first());
-        assert(new_head.lines[0] == (s.next, c));
-        assert(new_head.lines.drop_first() =~= f.lines);
-    } else {
-        let after = seq![(s.next, c)] + s.top;
-        assert(after[0] == (s.next, c));
-        assert(after.drop_first() =~= s.top);
-    }
-}
-
-/// Opening a scope whose one line is the next number changes what no other number names.
-proof fn lemma_open_visible(s: State, f: Tm, i: nat)
-    ensures
-        i != s.next ==> visible(State { frames: seq![Frame { assumption: f, lines: seq![(s.next, f)] }] + s.frames, next: s.next + 1, ..s }, i)
-            == visible(s, i),
-        i == s.next ==> visible(State { frames: seq![Frame { assumption: f, lines: seq![(s.next, f)] }] + s.frames, next: s.next + 1, ..s }, i)
-            == Some(f),
-{
-    let head = Frame { assumption: f, lines: seq![(s.next, f)] };
-    let after = seq![head] + s.frames;
-    assert(after[0] == head);
-    assert(after.drop_first() =~= s.frames);
-    assert(head.lines[0] == (s.next, f));
-    assert(head.lines.drop_first() =~= Seq::<(nat, Tm)>::empty());
-    assert(lookup(Seq::<(nat, Tm)>::empty(), i) is None);
-    if i != s.next {
-        assert(lookup(head.lines, i) == lookup(head.lines.drop_first(), i));
-    }
-}
-
-/// A step of a scope that stays open stays visible when another scope closes.
-proof fn lemma_kept_when_not_closed<'t>(before: Steps<'t>, after: Steps<'t>, closed: Scope<'t>, name: &'t str, at: int)
-    requires
-        before.visible@.contains_key(name),
-        0 <= at < before.scopes@.len() - 1,
-        closed == before.scopes@.last(),
-        before.scopes@[at].names@.contains(name),
-        !closed.names@.contains(name),
-        forall|kept: &'t str| before.visible@.contains_key(kept) && !closed.names@.contains(kept)
-            ==> #[trigger] after.visible@.contains_key(kept),
-    ensures
-        after.visible@.contains_key(name),
-{
-}
-
-/// Closing the innermost scope changes what no line of it names.
-proof fn lemma_close_visible(s: State, i: nat)
-    requires
-        s.frames.len() > 0,
-        forall|j: int| 0 <= j < s.frames[0].lines.len() ==> #[trigger] s.frames[0].lines[j].0 != i,
-    ensures
-        visible(State { frames: s.frames.drop_first(), ..s }, i) == visible(s, i),
-{
-    if lookup(s.frames[0].lines, i) is Some {
-        lemma_lookup_in(s.frames[0].lines, i);
-    }
-}
-
-impl<'t, 'l> Judge<'t, 'l> {
-    /// This id is the arena's.
-    spec fn holds_term(&self, id: TermId) -> bool {
-        self.terms.holds(id)
-    }
-
-    /// What this id stands for.
-    spec fn tree_of(&self, id: TermId) -> Tm {
-        self.terms.tm(id)
-    }
-
-    /// These ids are the arena's.
-    spec fn holds_all(&self, ids: Seq<TermId>) -> bool {
-        self.terms.all_held(ids)
-    }
-
-    /// The trees these ids stand for.
-    spec fn trees_of(&self, ids: Seq<TermId>) -> Seq<Tm> {
-        self.terms.tms(ids)
-    }
-
-    /// What is open here, as Lean's `opens` says it, innermost first. A rule asks only whether a variable is free in
-    /// one of them, so their order makes no difference.
-    proof fn lemma_opens_say(&self, open: Seq<TermId>)
-        requires
-            self.mirrors(),
-            open.len() == self.shown.scopes@.len(),
-            forall|at: int| 0 <= at < open.len() ==> open[at] == #[trigger] self.shown.scopes@[at].assumption,
-        ensures
-            opens(self.state@) =~= self.trees_of(open).reverse(),
-    {
-        assert forall|k: int| 0 <= k < self.state@.frames.len() implies opens(self.state@)[k] == self.trees_of(open).reverse()[k] by {
-            assert(self.scope_of(k) == self.shown.scopes@[self.shown.scopes@.len() - 1 - k]);
-            assert(self.terms.holds(self.scope_of(k).assumption));
-        }
-    }
-
-    /// What these question's facts say.
-    spec fn facts_said(&self) -> Set<Tm> {
-        self.facts@.map(|id: TermId| self.terms.tm(id))
-    }
-
-    /// Which scope the `k`th of Lean's frames is: Lean keeps the innermost first, and a run the last.
-    spec fn scope_of(&self, k: int) -> Scope<'t> {
-        self.shown.scopes@[self.shown.scopes@.len() - 1 - k]
-    }
-
-    /// The arena growing changes nothing this says of what it already held.
-    proof fn lemma_terms_grew(&self, before: Judge<'t, 'l>)
-        requires
-            before.mirrors(),
-            self.terms.well(),
-            before.terms.keeps(self.terms),
-            self.facts == before.facts,
-            self.shown == before.shown,
-            self.state == before.state,
-            self.numbers == before.numbers,
-        ensures
-            self.mirrors(),
-            self.facts_said() == before.facts_said(),
-    {
-        let keeps = before.terms.keeps(self.terms);
-        assert forall|k: int| 0 <= k < self.state@.frames.len() implies self.terms.holds(#[trigger] self.scope_of(k).assumption)
-            && self.state@.frames[k].assumption == self.terms.tm(self.scope_of(k).assumption) by {
-            assert(self.scope_of(k) == before.scope_of(k));
-            assert(before.terms.holds(before.scope_of(k).assumption));
-        }
-        assert forall|k: int, j: int| #[trigger] self.has_line(k, j) implies self.line_is_a_step(k, j) by {
-            assert(before.has_line(k, j));
-            assert(before.line_is_a_step(k, j));
-            let witness = choose|witness: &'t str| {
-                &&& #[trigger] before.shown.visible@.contains_key(witness)
-                &&& before.scope_of(k).names@.contains(witness)
-                &&& before.numbers@[witness] == before.state@.frames[k].lines[j].0
-            };
-            assert(self.shown.visible@.contains_key(witness));
-        }
-        assert forall|name: &'t str| #[trigger] self.shown.visible@.contains_key(name) implies {
-            &&& self.numbers@.contains_key(name)
-            &&& self.numbers@[name] < self.state@.next
-            &&& self.terms.holds(self.shown.visible@[name])
-            &&& visible(self.state@, self.numbers@[name]) == Some(self.terms.tm(self.shown.visible@[name]))
-        } by {
-            assert(before.shown.visible@.contains_key(name));
-            assert(before.terms.holds(before.shown.visible@[name]));
-        }
-        assert(self.facts_said() =~= before.facts_said()) by {
-            assert forall|t: Tm| self.facts_said().contains(t) <==> before.facts_said().contains(t) by {
-                if self.facts_said().contains(t) {
-                    let id = choose|id: TermId| self.facts@.contains(id) && self.terms.tm(id) == t;
-                    assert(before.terms.holds(id));
-                    assert(before.facts@.contains(id) && before.terms.tm(id) == t);
-                }
-                if before.facts_said().contains(t) {
-                    let id = choose|id: TermId| before.facts@.contains(id) && before.terms.tm(id) == t;
-                    assert(before.terms.holds(id));
-                    assert(self.facts@.contains(id) && self.terms.tm(id) == t);
+    assert forall|i: int| 0 <= i < given.len() implies argument_exists(terms.sig(), #[trigger] arg_trees(terms, given)[i]) by {
+        let t = arg_trees(terms, given)[i];
+        assert(t == arg_tree(terms, given[i]));
+        match given[i] {
+            Arg::Term(id) => {
+                assert(terms.holds(id));
+                terms.lemma_held_sorted(id);
+            }
+            Arg::List(ids) => {
+                assert(terms.all_held(ids@));
+                assert forall|k: int| 0 <= k < terms.tms(ids@).len() implies sort_of(terms.sig(), #[trigger] terms.tms(ids@)[k]) is Some by {
+                    assert(terms.holds(ids@[k]));
+                    terms.lemma_held_sorted(ids@[k]);
                 }
             }
-        }
-        assert(self.shown.last_at_top == before.shown.last_at_top);
-        if self.shown.last_at_top is Some {
-            assert(before.terms.holds(self.shown.last_at_top->0));
+            Arg::Named(_) => {}
         }
     }
+}
 
-    /// The `k`th frame has this line.
-    spec fn has_line(&self, k: int, j: int) -> bool {
-        0 <= k < self.state@.frames.len() && 0 <= j < self.state@.frames[k].lines.len()
-    }
-
-    /// Some step of the `k`th frame's scope is this line of it.
-    spec fn line_is_a_step(&self, k: int, j: int) -> bool {
-        exists|name: &'t str| {
-            &&& #[trigger] self.shown.visible@.contains_key(name)
-            &&& self.scope_of(k).names@.contains(name)
-            &&& self.numbers@[name] == self.state@.frames[k].lines[j].0
+/// What an arena held, one that grew from it holds.
+proof fn lemma_args_stay(before: Terms, after: Terms, given: Seq<Arg>)
+    requires
+        args_held(before, given),
+        after.keeps_terms_of(&before),
+    ensures
+        args_held(after, given),
+{
+    assert forall|i: int| 0 <= i < given.len() implies match #[trigger] given[i] {
+        Arg::Term(t) => after.holds(t),
+        Arg::List(ids) => after.all_held(ids@),
+        Arg::Named(_) => true,
+    } by {
+        match given[i] {
+            Arg::Term(t) => {
+                assert(before.holds(t));
+            }
+            Arg::List(ids) => {
+                assert(before.all_held(ids@));
+                assert forall|k: int| 0 <= k < ids@.len() implies after.holds(#[trigger] ids@[k]) by {
+                    assert(before.holds(ids@[k]));
+                }
+            }
+            Arg::Named(_) => {}
         }
     }
+}
 
-    /// A run's steps say what Lean's state says.
-    spec fn mirrors(&self) -> bool {
-        let state = self.state@;
-        let numbers = self.numbers@;
-        let shown = self.shown;
-        &&& self.terms.well()
-        &&& names_are_ordered()
-        &&& forall|id: TermId| #[trigger] self.facts@.contains(id) ==> self.terms.holds(id)
-        // Each scope is its frame.
-        &&& state.frames.len() == shown.scopes@.len()
-        &&& forall|k: int| 0 <= k < state.frames.len() ==> self.terms.holds(#[trigger] self.scope_of(k).assumption)
-            && state.frames[k].assumption == self.terms.tm(self.scope_of(k).assumption)
-        // The last conclusion at the top is Lean's.
-        &&& match shown.last_at_top {
-            Some(last) => self.terms.holds(last) && state.last_at_top == Some(self.terms.tm(last)),
-            None => state.last_at_top is None,
+/// These ids are held, in an arena that grew from one that held them.
+proof fn lemma_ids_stay(before: Terms, after: Terms, ids: Seq<TermId>)
+    requires
+        before.all_held(ids),
+        after.keeps_terms_of(&before),
+    ensures
+        after.all_held(ids),
+        after.tms(ids) == before.tms(ids),
+{
+    assert forall|i: int| 0 <= i < ids.len() implies after.holds(#[trigger] ids[i]) by {
+        assert(before.holds(ids[i]));
+    }
+    assert forall|i: int| 0 <= i < ids.len() implies #[trigger] after.tms(ids)[i] == before.tms(ids)[i] by {
+        assert(before.holds(ids[i]));
+    }
+    assert(after.tms(ids) =~= before.tms(ids));
+}
+
+/// What the lemmas a run holds say, in this arena.
+spec fn known_in(terms: Terms, lemmas: Map<String, Vec<TermId>>) -> Map<String, Seq<Tm>> {
+    lemmas.map_values(|facts: Vec<TermId>| terms.tms(facts@))
+}
+
+/// Each lemma a run holds is this arena's.
+spec fn lemmas_held(terms: Terms, lemmas: Map<String, Vec<TermId>>) -> bool {
+    forall|hash: String| #[trigger] lemmas.contains_key(hash) ==> terms.all_held(lemmas[hash]@)
+}
+
+proof fn lemma_lemmas_stay(before: Terms, after: Terms, lemmas: Map<String, Vec<TermId>>)
+    requires
+        lemmas_held(before, lemmas),
+        after.keeps_terms_of(&before),
+    ensures
+        lemmas_held(after, lemmas),
+{
+    assert forall|hash: String| #[trigger] lemmas.contains_key(hash) implies after.all_held(lemmas[hash]@) by {
+        lemma_ids_stay(before, after, lemmas[hash]@);
+    }
+}
+
+impl<'t, 'l, C, O> Run<'t, 'l, C, O> {
+    /// What this arena declares.
+    spec fn sig(&self) -> Sig {
+        self.judge.terms.sig()
+    }
+
+    /// What these lemmas say in this arena.
+    spec fn known(&self) -> Map<String, Seq<Tm>> {
+        known_in(*self.judge.terms, self.lemma_facts@)
+    }
+
+    /// A run says what Lean's says on the commands it has run.
+    spec fn ran_well(&self) -> bool {
+        &&& self.judge.mirrors()
+        &&& self.judge.terms.ready()
+        &&& reading_is_ordered()
+        &&& lemmas_held(*self.judge.terms, self.lemma_facts@)
+        &&& lets_are_held(self.names@, self.judge.terms)
+        &&& self.lemma_facts@.dom().subset_of(self.ledger@.told)
+        &&& self.ledger@.said == self.judge.facts_said()
+        &&& self.started@.ready()
+        &&& self.judge.terms.extends(&self.started@)
+        &&& ledger_holds(self.ledger@, self.judge.terms.sig(), self.known(), self.rows@, self.top.levels(), self.judge.state@)
+    }
+
+    /// The arena read more, or a rule made terms in it, and nothing else changed. So all that has run still checks.
+    proof fn lemma_arena_grew(&self, before: Self)
+        requires
+            before.ran_well(),
+            self.judge.terms.ready(),
+            self.judge.terms.extends(before.judge.terms),
+            self.judge.terms.keeps_terms_of(before.judge.terms),
+            self.judge.facts == before.judge.facts,
+            self.judge.shown == before.judge.shown,
+            self.judge.state == before.judge.state,
+            self.judge.numbers == before.judge.numbers,
+            self.lemma_facts == before.lemma_facts,
+            self.names == before.names,
+            self.rows == before.rows,
+            self.top == before.top,
+            self.ledger == before.ledger,
+            self.started == before.started,
+        ensures
+            self.ran_well(),
+            sig_grows(before.sig(), self.sig()),
+            self.known() == before.known(),
+    {
+        self.judge.terms.ready_holds();
+        before.judge.terms.ready_holds();
+        self.judge.lemma_terms_grew(before.judge);
+        lemma_lemmas_stay(*before.judge.terms, *self.judge.terms, self.lemma_facts@);
+        assert forall|key: String| #[trigger] self.names@.contains_key(key) implies self.judge.terms.holds(self.names@[key]) by {
+            assert(before.judge.terms.holds(self.names@[key]));
         }
-        // Each step visible is a line Lean can see, under a number of its own.
-        &&& forall|name: &'t str| #[trigger] shown.visible@.contains_key(name) ==> {
-            &&& numbers.contains_key(name)
-            &&& numbers[name] < state.next
-            &&& self.terms.holds(shown.visible@[name])
-            &&& visible(state, numbers[name]) == Some(self.terms.tm(shown.visible@[name]))
+        self.judge.terms.sig_grew_from(before.judge.terms);
+        self.judge.terms.extends_on(before.judge.terms, &self.started@);
+        let (lemmas, was, now) = (self.lemma_facts@, *before.judge.terms, *self.judge.terms);
+        assert(self.known() =~= before.known()) by {
+            assert forall|hash: String| #[trigger] lemmas.contains_key(hash) implies self.known()[hash] == before.known()[hash] by {
+                lemma_ids_stay(was, now, lemmas[hash]@);
+            }
         }
-        &&& forall|a: &'t str, b: &'t str| #[trigger] shown.visible@.contains_key(a) && #[trigger] shown.visible@.contains_key(b)
-            && numbers[a] == numbers[b] ==> a == b
-        // Each line of a scope is a step of it.
-        &&& forall|k: int, j: int| #[trigger] self.has_line(k, j) ==> self.line_is_a_step(k, j)
-        // Each step of a scope is visible, and of that scope alone.
-        &&& forall|at: int, name: &'t str| 0 <= at < shown.scopes@.len() && #[trigger] shown.scopes@[at].names@.contains(name)
-            ==> shown.visible@.contains_key(name)
-        &&& forall|a: int, b: int, name: &'t str| 0 <= a < b < shown.scopes@.len()
-            && #[trigger] shown.scopes@[a].names@.contains(name) ==> !#[trigger] shown.scopes@[b].names@.contains(name)
-        // Numbers given are behind the next one.
-        &&& forall|j: int| 0 <= j < state.top.len() ==> #[trigger] state.top[j].0 < state.next
+        lemma_ledger_grows(self.ledger@, self.ledger@.told, was.sig(), now.sig(), self.known(), self.known(), self.rows@, self.top.levels(), self.judge.state@);
+        assert(Ledger { told: self.ledger@.told, ..self.ledger@ } == self.ledger@);
+    }
+
+    /// It ran on, over the table it was running over.
+    spec fn ran_on(&self, before: Self) -> bool {
+        &&& self.ran_well()
+        &&& self.rows == before.rows
+        &&& self.top == before.top
+        &&& self.ledger@.said == before.ledger@.said
+        &&& self.started == before.started
+    }
+
+    /// Nothing changed that a command answers to, and the arena has grown from what it was.
+    spec fn grew_from(&self, before: Self) -> bool {
+        &&& self.judge.facts == before.judge.facts
+        &&& self.judge.shown == before.judge.shown
+        &&& self.judge.state == before.judge.state
+        &&& self.judge.numbers == before.judge.numbers
+        &&& self.rows == before.rows
+        &&& self.top == before.top
+        &&& self.ledger@.said == before.ledger@.said
+        &&& self.ledger@.commands == before.ledger@.commands
+        &&& before.ledger@.told.subset_of(self.ledger@.told)
+        &&& self.judge.terms.keeps_terms_of(before.judge.terms)
+        &&& self.started == before.started
     }
 }
 @*/
 
-impl<'t, 'l> Judge<'t, 'l> {
-    /// A proof at its start, over a question's facts.
-    fn starting(terms: &'l mut Terms, facts: BTreeSet<TermId>) -> Self /*@ named fresh @*/
+impl<'t, 'l, C: Cut, O: Outside> Run<'t, 'l, C, O> {
+    /// Reads one term of a proof, which this arena holds.
+    fn term(&mut self, sexp: &Sexp<'t>) -> Result<TermId, Why> /*@ named read @*/
     /*@
         requires
-            old(terms).well(),
-            names_are_ordered(),
-            forall|id: TermId| #[trigger] facts@.contains(id) ==> old(terms).holds(id),
+            old(self).ran_well(),
         ensures
-            fresh.mirrors(),
-            fresh.state@ == state_start(),
-    @*/ {
-        /*@ let ghost state = state_start(); let ghost numbers = Map::<&'t str, nat>::empty(); @*/
-        let shown = Steps::new();
-        Judge {
-            terms,
-            facts,
-            shown,
-            /*@ state: Ghost(state), @*/
-            /*@ numbers: Ghost(numbers), @*/
-        }
-    }
-
-    /// Records a step's conclusion under its name, in the innermost scope open.
-    fn conclude(&mut self, name: &'t str, concluded: TermId) -> Result<(), Why> /*@ named done @*/
-    /*@
-        requires
-            old(self).mirrors(),
-            old(self).terms.holds(concluded),
-        ensures
-            done is Ok ==> final(self).mirrors()
-                && old(self).terms.keeps(final(self).terms)
-                && final(self).state@ == conclude(old(self).state@, old(self).terms.tm(concluded))
-                && final(self).numbers@ == old(self).numbers@.insert(name, old(self).state@.next),
-            done is Ok <==> !old(self).shown.visible@.contains_key(name),
-            old(self).terms == final(self).terms,
-            final(self).facts == old(self).facts,
-    @*/ {
-        /*@ let ghost before = *self; @*/
-        if !self.shown.conclude(name, concluded) {
-            return Err(Why::RepeatedName);
-        }
-        /*@
-        proof {
-            let next = before.state@.next;
-            let c = before.terms.tm(concluded);
-            let state = conclude(before.state@, c);
-            let numbers = before.numbers@.insert(name, next);
-            self.state = Ghost(state);
-            self.numbers = Ghost(numbers);
-            assert(state.frames.len() == self.shown.scopes@.len());
-            let n = self.shown.scopes@.len() as int;
-            if n > 0 {
-                assert forall|k: int| 0 <= k < n implies #[trigger] self.scope_of(k).assumption == before.scope_of(k).assumption by {
-                    if k > 0 {
-                        assert(self.shown.scopes@[n - 1 - k] == self.shown.scopes@.drop_last()[n - 1 - k]);
-                        assert(before.shown.scopes@[n - 1 - k] == before.shown.scopes@.drop_last()[n - 1 - k]);
-                    }
-                }
-                assert forall|k: int| 1 <= k < state.frames.len() implies state.frames[k] == #[trigger] before.state@.frames[k] by {
-                    assert(state.frames[k] == before.state@.frames.drop_first()[k - 1]);
-                }
-                assert forall|at: int| 0 <= at < n - 1 implies #[trigger] self.shown.scopes@[at] == before.shown.scopes@[at] by {
-                    assert(self.shown.scopes@[at] == self.shown.scopes@.drop_last()[at]);
-                    assert(before.shown.scopes@[at] == before.shown.scopes@.drop_last()[at]);
-                }
-                assert(state.frames[0].assumption == before.state@.frames[0].assumption);
-            }
-            assert forall|other: &'t str| #[trigger] self.shown.visible@.contains_key(other)
-                implies visible(state, numbers[other]) == Some(self.terms.tm(self.shown.visible@[other])) by {
-                if other == name {
-                    assert(self.shown.visible@[other] == concluded);
-                    if frames_lookup(before.state@.frames, next) is Some {
-                        lemma_frames_lookup_in(before.state@.frames, next);
-                        let (k, j) = choose|k: int, j: int| 0 <= k < before.state@.frames.len() && 0 <= j < before.state@.frames[k].lines.len()
-                            && #[trigger] before.state@.frames[k].lines[j].0 == next;
-                        assert(before.has_line(k, j));
-                        assert(before.line_is_a_step(k, j));
-                        let witness = choose|witness: &'t str| {
-                            &&& #[trigger] before.shown.visible@.contains_key(witness)
-                            &&& before.scope_of(k).names@.contains(witness)
-                            &&& before.numbers@[witness] == before.state@.frames[k].lines[j].0
-                        };
-                        assert(before.shown.visible@.contains_key(witness));
-                    }
-                    lemma_conclude_visible(before.state@, c, next);
-                } else {
-                    assert(before.shown.visible@.contains_key(other));
-                    lemma_conclude_visible(before.state@, c, numbers[other]);
-                }
-            }
-            assert forall|k: int, j: int| #[trigger] self.has_line(k, j) implies self.line_is_a_step(k, j) by {
-                if k == 0 && j == 0 {
-                    assert(self.shown.visible@.contains_key(name));
-                    assert(self.scope_of(0).names@ == before.scope_of(0).names@.push(name));
-                    assert(self.scope_of(0).names@[before.scope_of(0).names@.len() as int] == name);
-                    assert(self.scope_of(k).names@.contains(name));
-                    assert(numbers[name] == state.frames[k].lines[j].0);
-                } else {
-                    let (k0, j0) = if k == 0 { (0, j - 1) } else { (k, j) };
-                    if k == 0 {
-                        assert(state.frames[0].lines[j] == before.state@.frames[0].lines[j - 1]);
-                        assert(before.scope_of(0).names@ =~= self.scope_of(0).names@.drop_last());
-                    } else {
-                        assert(state.frames[k] == before.state@.frames[k]);
-                    }
-                    assert(before.has_line(k0, j0));
-                    assert(before.line_is_a_step(k0, j0));
-                    let other = choose|other: &'t str| {
-                        &&& #[trigger] before.shown.visible@.contains_key(other)
-                        &&& before.scope_of(k0).names@.contains(other)
-                        &&& before.numbers@[other] == before.state@.frames[k0].lines[j0].0
-                    };
-                    assert(other != name);
-                    assert(self.shown.visible@.contains_key(other));
-                    assert(numbers[other] == state.frames[k].lines[j].0);
-                    if k == 0 {
-                        let p = choose|p: int| 0 <= p < before.scope_of(0).names@.len() && before.scope_of(0).names@[p] == other;
-                        assert(self.scope_of(0).names@[p] == other);
-                    } else {
-                        assert(self.scope_of(k) == before.scope_of(k)) by {
-                            assert(self.shown.scopes@[n - 1 - k] == self.shown.scopes@.drop_last()[n - 1 - k]);
-                            assert(before.shown.scopes@[n - 1 - k] == before.shown.scopes@.drop_last()[n - 1 - k]);
-                        }
-                    }
-                    assert(self.scope_of(k).names@.contains(other));
-                }
-            }
-            assert forall|at: int, other: &'t str| 0 <= at < self.shown.scopes@.len() && #[trigger] self.shown.scopes@[at].names@.contains(other)
-                implies self.shown.visible@.contains_key(other) by {
-                if at == n - 1 {
-                    assert(self.shown.scopes@.last().names@ == before.shown.scopes@.last().names@.push(name));
-                    if other != name {
-                        let p = choose|p: int| 0 <= p < self.shown.scopes@.last().names@.len() && self.shown.scopes@.last().names@[p] == other;
-                        assert(before.shown.scopes@.last().names@[p] == other);
-                        assert(before.shown.scopes@[at].names@.contains(other));
-                    }
-                } else {
-                    assert(before.shown.scopes@[at] == self.shown.scopes@[at]);
-                }
-            }
-            assert forall|a: int, b: int, other: &'t str| 0 <= a < b < self.shown.scopes@.len()
-                && #[trigger] self.shown.scopes@[a].names@.contains(other)
-                implies !#[trigger] self.shown.scopes@[b].names@.contains(other) by {
-                assert(before.shown.scopes@[a] == self.shown.scopes@[a]);
-                assert(before.shown.scopes@[a].names@.contains(other));
-                assert(before.shown.visible@.contains_key(other));
-                if b == n - 1 {
-                    assert(self.shown.scopes@.last().names@ == before.shown.scopes@.last().names@.push(name));
-                    if self.shown.scopes@[b].names@.contains(other) {
-                        let p = choose|p: int| 0 <= p < self.shown.scopes@[b].names@.len() && self.shown.scopes@[b].names@[p] == other;
-                        if p < before.shown.scopes@[b].names@.len() {
-                            assert(before.shown.scopes@[b].names@[p] == other);
-                            assert(before.shown.scopes@[b].names@.contains(other));
-                        } else {
-                            assert(other == name);
-                        }
-                    }
-                } else {
-                    assert(before.shown.scopes@[b] == self.shown.scopes@[b]);
-                }
-            }
-            assert forall|j: int| 0 <= j < state.top.len() implies #[trigger] state.top[j].0 < state.next by {
-                if n == 0 && j > 0 {
-                    assert(state.top[j] == before.state@.top[j - 1]);
-                }
-            }
-        }
-        @*/
-        Ok(())
-    }
-
-    /// What this visible step concluded.
-    fn premise(&self, name: &'t str) -> Result<TermId, Why> /*@ named found @*/
-    /*@
-        requires
-            self.mirrors(),
-        ensures
-            found matches Ok(concluded) ==> self.holds_term(concluded)
-                && self.numbers@.contains_key(name)
-                && visible(self.state@, self.numbers@[name]) == Some(self.tree_of(concluded)),
-    @*/ {
-        match self.shown.visible(name) {
-            Some(concluded) => Ok(concluded),
-            None => Err(Why::UnknownStep),
-        }
-    }
-
-    /// `assume`: only what is one of the question's facts.
-    fn take_fact(&mut self, name: &'t str, fact: TermId) -> Result<(), Why> /*@ named done @*/
-    /*@
-        requires
-            old(self).mirrors(),
-            old(self).terms.holds(fact),
-        ensures
-            done is Ok ==> final(self).mirrors()
-                && check_command(old(self).terms.sig(), old(self).facts_said(), old(self).state@,
-                    Command::Assume(old(self).terms.tm(fact))) == Some(final(self).state@),
-    @*/ {
-        /*@ proof { term_ids_are_ordered(); } @*/
-        if !self.facts.contains(&fact) {
-            return Err(Why::AssumptionNotInQuestion);
-        }
-        /*@
-        proof {
-            assert(self.facts_said().contains(self.terms.tm(fact))) by {
-                assert(self.facts@.contains(fact));
-            }
-        }
-        @*/
-        self.conclude(name, fact)
-    }
-
-    /// `suppose`: opens a scope, and the supposed term is its first step.
-    fn suppose(&mut self, name: &'t str, supposed: TermId) -> Result<(), Why> /*@ named done @*/
-    /*@
-        requires
-            old(self).mirrors(),
-            old(self).terms.holds(supposed),
-        ensures
-            done is Ok ==> final(self).mirrors()
-                && check_command(old(self).terms.sig(), old(self).facts_said(), old(self).state@,
-                    Command::Suppose(old(self).terms.tm(supposed))) == Some(final(self).state@),
-    @*/ {
-        /*@ let ghost before = *self; @*/
-        if self.terms.sort_of(supposed)? != BOOL {
-            return Err(Why::Term(TermError::IllSorted));
-        }
-        self.shown.open(supposed);
-        if !self.shown.conclude(name, supposed) {
-            return Err(Why::RepeatedName);
-        }
-        /*@
-        proof {
-            let next = before.state@.next;
-            let c = before.terms.tm(supposed);
-            let head = Frame { assumption: c, lines: seq![(next, c)] };
-            let state = State { frames: seq![head] + before.state@.frames, next: next + 1, ..before.state@ };
-            let numbers = before.numbers@.insert(name, next);
-            self.state = Ghost(state);
-            self.numbers = Ghost(numbers);
-            let n = self.shown.scopes@.len() as int;
-            assert(n == before.shown.scopes@.len() + 1);
-            assert(self.shown.scopes@.drop_last() == before.shown.scopes@);
-            assert forall|at: int| 0 <= at < n - 1 implies #[trigger] self.shown.scopes@[at] == before.shown.scopes@[at] by {
-                assert(self.shown.scopes@[at] == self.shown.scopes@.drop_last()[at]);
-            }
-            assert(self.scope_of(0).assumption == supposed);
-            assert(self.scope_of(0).names@ =~= seq![name]);
-            assert forall|k: int| 0 <= k < state.frames.len() implies self.terms.holds(#[trigger] self.scope_of(k).assumption)
-                && state.frames[k].assumption == self.terms.tm(self.scope_of(k).assumption) by {
-                if k > 0 {
-                    assert(self.scope_of(k) == before.scope_of(k - 1));
-                    assert(state.frames[k] == before.state@.frames[k - 1]);
-                    assert(before.terms.holds(before.scope_of(k - 1).assumption));
-                }
-            }
-            assert forall|other: &'t str| #[trigger] self.shown.visible@.contains_key(other)
-                implies visible(state, numbers[other]) == Some(self.terms.tm(self.shown.visible@[other])) by {
-                if other == name {
-                    assert(self.shown.visible@[other] == supposed);
-                    lemma_open_visible(before.state@, c, next);
-                } else {
-                    assert(before.shown.visible@.contains_key(other));
-                    lemma_open_visible(before.state@, c, numbers[other]);
-                }
-            }
-            assert forall|k: int, j: int| #[trigger] self.has_line(k, j) implies self.line_is_a_step(k, j) by {
-                if k == 0 {
-                    assert(j == 0);
-                    assert(self.shown.visible@.contains_key(name));
-                    assert(self.scope_of(0).names@.contains(name)) by {
-                        assert(self.scope_of(0).names@[0] == name);
-                    }
-                    assert(numbers[name] == state.frames[k].lines[j].0);
-                } else {
-                    assert(state.frames[k] == before.state@.frames[k - 1]);
-                    assert(before.has_line(k - 1, j));
-                    assert(before.line_is_a_step(k - 1, j));
-                    let other = choose|other: &'t str| {
-                        &&& #[trigger] before.shown.visible@.contains_key(other)
-                        &&& before.scope_of(k - 1).names@.contains(other)
-                        &&& before.numbers@[other] == before.state@.frames[k - 1].lines[j].0
-                    };
-                    assert(self.shown.visible@.contains_key(other));
-                    assert(other != name);
-                    assert(self.scope_of(k) == before.scope_of(k - 1));
-                    assert(numbers[other] == state.frames[k].lines[j].0);
-                }
-            }
-            assert forall|at: int, other: &'t str| 0 <= at < self.shown.scopes@.len() && #[trigger] self.shown.scopes@[at].names@.contains(other)
-                implies self.shown.visible@.contains_key(other) by {
-                if at == n - 1 {
-                    assert(self.shown.scopes@[at].names@ =~= seq![name]);
-                } else {
-                    assert(before.shown.scopes@[at] == self.shown.scopes@[at]);
-                }
-            }
-            assert forall|a: int, b: int, other: &'t str| 0 <= a < b < self.shown.scopes@.len()
-                && #[trigger] self.shown.scopes@[a].names@.contains(other)
-                implies !#[trigger] self.shown.scopes@[b].names@.contains(other) by {
-                assert(before.shown.scopes@[a] == self.shown.scopes@[a]);
-                if b == n - 1 {
-                    assert(self.shown.scopes@[b].names@ =~= seq![name]);
-                    if self.shown.scopes@[b].names@.contains(other) {
-                        assert(other == name);
-                        assert(before.shown.scopes@[a].names@.contains(other));
-                        assert(before.shown.visible@.contains_key(name));
-                    }
-                } else {
-                    assert(before.shown.scopes@[b] == self.shown.scopes@[b]);
-                }
-            }
-        }
-        @*/
-        Ok(())
-    }
-
-    /// `discharge`: closes the innermost scope. What it held is gone, and what it showed is now conditional.
-    fn discharge(&mut self, name: &'t str, premise: &'t str) -> Result<(), Why> /*@ named done @*/
-    /*@
-        requires
-            old(self).mirrors(),
-        ensures
-            done is Ok ==> final(self).mirrors()
-                && check_command(old(self).terms.sig(), old(self).facts_said(), old(self).state@,
-                    Command::Discharge(old(self).numbers@[premise])) == Some(final(self).state@),
-    @*/ {
-        /*@ let ghost before = *self; @*/
-        let concluded = self.premise(premise)?;
-        let assumption = match self.shown.close() {
-            Some(assumption) => assumption,
-            None => return Err(Why::NoScopeOpen),
-        };
-        /*@
-        proof {
-            let n = before.shown.scopes@.len() as int;
-            let state = State { frames: before.state@.frames.drop_first(), ..before.state@ };
-            let closed = before.shown.scopes@[n - 1];
-            assert(closed == before.scope_of(0));
-            assert(self.shown.scopes@ =~= before.shown.scopes@.drop_last());
-            assert forall|at: int| 0 <= at < n - 1 implies #[trigger] self.shown.scopes@[at] == before.shown.scopes@[at] by {
-                assert(self.shown.scopes@[at] == before.shown.scopes@.drop_last()[at]);
-            }
-            self.state = Ghost(state);
-            assert forall|k: int| 0 <= k < state.frames.len() implies #[trigger] self.scope_of(k) == before.scope_of(k + 1) by {
-                assert(self.shown.scopes@[n - 2 - k] == before.shown.scopes@[n - 2 - k]);
-            }
-            assert forall|k: int| 0 <= k < state.frames.len() implies self.terms.holds(#[trigger] self.scope_of(k).assumption)
-                && state.frames[k].assumption == self.terms.tm(self.scope_of(k).assumption) by {
-                assert(self.scope_of(k) == before.scope_of(k + 1));
-                assert(state.frames[k] == before.state@.frames[k + 1]);
-            }
-            assert forall|other: &'t str| #[trigger] self.shown.visible@.contains_key(other)
-                implies visible(state, self.numbers@[other]) == Some(self.terms.tm(self.shown.visible@[other])) by {
-                assert(before.shown.visible@.contains_key(other));
-                assert(self.shown.visible@[other] == before.shown.visible@[other]);
-                let i = before.numbers@[other];
-                assert forall|j: int| 0 <= j < before.state@.frames[0].lines.len() implies #[trigger] before.state@.frames[0].lines[j].0 != i by {
-                    assert(before.has_line(0, j));
-                    assert(before.line_is_a_step(0, j));
-                    let witness = choose|witness: &'t str| {
-                        &&& #[trigger] before.shown.visible@.contains_key(witness)
-                        &&& before.scope_of(0).names@.contains(witness)
-                        &&& before.numbers@[witness] == before.state@.frames[0].lines[j].0
-                    };
-                    if before.state@.frames[0].lines[j].0 == i {
-                        assert(witness == other);
-                        assert(closed.names@.contains(other));
-                        assert(!self.shown.visible@.contains_key(other));
-                    }
-                }
-                lemma_close_visible(before.state@, i);
-            }
-            assert forall|k: int, j: int| #[trigger] self.has_line(k, j) implies self.line_is_a_step(k, j) by {
-                assert(state.frames[k] == before.state@.frames[k + 1]);
-                assert(before.has_line(k + 1, j));
-                assert(before.line_is_a_step(k + 1, j));
-                let witness = choose|witness: &'t str| {
-                    &&& #[trigger] before.shown.visible@.contains_key(witness)
-                    &&& before.scope_of(k + 1).names@.contains(witness)
-                    &&& before.numbers@[witness] == before.state@.frames[k + 1].lines[j].0
-                };
-                assert(self.scope_of(k) == before.scope_of(k + 1));
-                assert(self.shown.visible@.contains_key(witness)) by {
-                    assert(before.shown.scopes@[n - 2 - k].names@.contains(witness));
-                    assert(!closed.names@.contains(witness)) by {
-                        assert(!before.shown.scopes@[n - 1].names@.contains(witness));
-                    }
-                    lemma_kept_when_not_closed(before.shown, self.shown, closed, witness, n - 2 - k);
-                }
-            }
-            assert forall|at: int, other: &'t str| 0 <= at < self.shown.scopes@.len() && #[trigger] self.shown.scopes@[at].names@.contains(other)
-                implies self.shown.visible@.contains_key(other) by {
-                assert(before.shown.scopes@[at] == self.shown.scopes@[at]);
-                assert(before.shown.scopes@[at].names@.contains(other));
-                assert(!closed.names@.contains(other)) by {
-                    assert(!before.shown.scopes@[n - 1].names@.contains(other));
-                }
-                lemma_kept_when_not_closed(before.shown, self.shown, closed, other, at);
-            }
-            assert forall|a: int, b: int, other: &'t str| 0 <= a < b < self.shown.scopes@.len()
-                && #[trigger] self.shown.scopes@[a].names@.contains(other)
-                implies !#[trigger] self.shown.scopes@[b].names@.contains(other) by {
-                assert(before.shown.scopes@[a] == self.shown.scopes@[a]);
-                assert(before.shown.scopes@[b] == self.shown.scopes@[b]);
-            }
-        }
-        @*/
-        let parts = Terms::list_of(&[assumption, concluded]);
-        /*@ let ghost after_close = *self; let ghost a0 = self.terms.tm(assumption); let ghost c0 = self.terms.tm(concluded); @*/
-        let implication = self.terms.op(Op::Implies, parts)?;
-        /*@
-        proof {
-            let terms_before = after_close.terms;
-            assert(terms_before.tms(parts@) =~= seq![a0, c0]);
-            assert(self.terms.tm(implication) == tm_implies(a0, c0));
-            self.terms.lemma_held_sorted(implication);
-            self.lemma_terms_grew(after_close);
-        }
-        @*/
-        self.conclude(name, implication)
-    }
-
-    /// What each of these visible steps concluded.
-    fn premises(&self, names: &[&'t str]) -> Result<Vec<TermId>, Why> /*@ named found @*/
-    /*@
-        requires
-            self.mirrors(),
-        ensures
-            found matches Ok(concluded) ==> {
-                &&& self.holds_all(concluded@)
-                &&& forall|i: int| 0 <= i < names@.len() ==> self.numbers@.contains_key(#[trigger] names@[i])
-                &&& premises_of(self.state@, names@.map_values(|name: &'t str| self.numbers@[name])) == Some(self.trees_of(concluded@))
+            read matches Ok(id) ==> {
+                &&& final(self).ran_well()
+                &&& final(self).grew_from(*old(self))
+                &&& final(self).judge.holds_term(id)
+                &&& final(self).ledger == old(self).ledger
+                &&& final(self).lemma_facts == old(self).lemma_facts
+                &&& final(self).last == old(self).last
+                &&& sig_grows(old(self).judge.terms.sig(), final(self).judge.terms.sig())
+                &&& final(self).known() == old(self).known()
             },
     @*/ {
+        /*@ let ghost before = *self; @*/
+        let depth = self.judge.terms.depth();
+        let read = read_proof_term(self.judge.terms, &self.names, sexp, depth)?;
+        /*@ proof { self.judge.terms.ready_holds(); self.judge.terms.a_read_extends(before.judge.terms); self.lemma_arena_grew(before); } @*/
+        Ok(read)
+    }
+
+    /// Reads a cited lemma's question into this arena. It counts only if the world says a proof of exactly this
+    /// question was accepted, and a declaration it can't share with this question refuses it, so it can't be read as
+    /// being about something else.
+    fn hold_lemma(&mut self, hash: &str) -> Result<(), Why> /*@ named done @*/
+    /*@
+        requires
+            old(self).ran_well(),
+        ensures
+            done is Ok ==> final(self).ran_well() && final(self).grew_from(*old(self)),
+    @*/ {
+        /*@ let ghost before = *self; @*/
+        let key = hash.to_string();
+        if self.lemma_facts.contains_key(&key) {
+            /*@ proof { assert(self.ledger@.told.subset_of(self.ledger@.told)); } @*/
+            return Ok(());
+        }
+        let Some(question) = self.outside.question_named(hash) else {
+            return Err(Why::LemmaNotHeld);
+        };
+        let read = read_question_by(self.cut, self.top, self.judge.terms, question);
+        let Ok(read) = read else {
+            return Err(Why::LemmaNotHeld);
+        };
+        if !self.outside.accepted(hash, read.canonical.as_str()) {
+            return Err(Why::LemmaNotHeld);
+        }
         /*@
-        let ghost numbers = names@.map_values(|name: &'t str| self.numbers@[name]);
-        proof { assert(numbers.skip(0) =~= numbers); }
+        proof {
+            self.judge.terms.ready_holds();
+            self.lemma_arena_grew(before);
+            assert forall|at: int| 0 <= at < read.facts@.len() implies self.judge.terms.holds(#[trigger] read.facts@[at]) by {
+                assert(self.judge.terms.is_a_formula(read.facts@[at]));
+            }
+        }
+        let ghost grown = *self;
+        let ghost sig = self.judge.terms.sig();
         @*/
-        let mut concluded: Vec<TermId> = Vec::new();
-        let mut at: usize = 0;
-        while at < names.len()
+        self.lemma_facts.insert(key, read.facts);
         /*@
-            invariant
-                self.mirrors(),
-                0 <= at <= names@.len(),
-                numbers == names@.map_values(|name: &'t str| self.numbers@[name]),
-                self.holds_all(concluded@),
-                forall|i: int| 0 <= i < at ==> self.numbers@.contains_key(#[trigger] names@[i]),
-                concluded@.len() == at,
-                forall|i: int| 0 <= i < at ==> visible(self.state@, numbers[i]) == Some(self.tree_of(#[trigger] concluded@[i])),
-            decreases names@.len() - at,
-        @*/
-        {
-            /*@ let ghost was = concluded@; @*/
-            let Some(held) = names.get(at) else {
-                return Err(Why::PremisesDoNotFit);
-            };
-            let name = *held;
-            let one = self.premise(name)?;
-            concluded.push(one);
-            at = at.saturating_add(1);
-            /*@
-            proof {
-                assert forall|i: int| 0 <= i < concluded@.len() implies self.holds_term(#[trigger] concluded@[i]) by {
-                    if i < was.len() {
-                        assert(concluded@[i] == was[i]);
+        proof {
+            let told = self.ledger@.told.insert(key);
+            self.judge.terms.extends_itself();
+            self.judge.terms.sig_grew_from(self.judge.terms);
+            assert forall|hash: String| #[trigger] grown.known().contains_key(hash)
+                implies self.known().contains_key(hash) && self.known()[hash] == grown.known()[hash] by {
+                assert(hash != key);
+            }
+            lemma_ledger_grows(self.ledger@, told, sig, sig, grown.known(), self.known(), self.rows@, self.top.levels(), self.judge.state@);
+            self.ledger = Ghost(Ledger { told, ..self.ledger@ });
+            assert forall|other: String| #[trigger] self.lemma_facts@.contains_key(other) implies self.judge.terms.all_held(self.lemma_facts@[other]@) by {
+                if other != key {
+                    assert(grown.lemma_facts@.contains_key(other));
+                }
+            }
+            assert(self.lemma_facts@.dom().subset_of(self.ledger@.told)) by {
+                assert forall|other: String| self.lemma_facts@.contains_key(other) implies self.ledger@.told.contains(other) by {
+                    if other != key {
+                        assert(grown.lemma_facts@.dom().contains(other));
                     }
                 }
-                assert forall|i: int| 0 <= i < at implies visible(self.state@, numbers[i]) == Some(self.tree_of(#[trigger] concluded@[i])) by {
-                    if i < was.len() {
-                        assert(concluded@[i] == was[i]);
+            }
+        }
+        @*/
+        Ok(())
+    }
+
+    /// One term as a step's argument.
+    fn term_argument(&mut self, arg: &Sexp<'t>) -> Result<Arg, Why> /*@ named read @*/
+    /*@
+        requires
+            old(self).ran_well(),
+        ensures
+            read matches Ok(given) ==> final(self).ran_well() && final(self).grew_from(*old(self))
+                && args_held(*final(self).judge.terms, seq![given]),
+    @*/ {
+        let term = self.term(arg)?;
+        /*@ proof { assert(seq![Arg::Term(term)][0] == Arg::Term(term)); } @*/
+        Ok(Arg::Term(term))
+    }
+
+    /// What a step's argument is, in this arena.
+    fn argument(&mut self, arg: &Sexp<'t>) -> Result<Arg, Why> /*@ named read @*/
+    /*@
+        requires
+            old(self).ran_well(),
+        ensures
+            read matches Ok(given) ==> final(self).ran_well() && final(self).grew_from(*old(self))
+                && args_held(*final(self).judge.terms, seq![given]),
+    @*/ {
+        let Some(items) = arg.list() else {
+            return self.term_argument(arg);
+        };
+        let head = head_word(items).unwrap_or("");
+        if head == "list" {
+            /*@ let ghost before = *self; @*/
+            let mut read: Vec<TermId> = Vec::new();
+            let mut at: usize = 1;
+            /*@ proof { assert(self.judge.terms.all_held(read@)); assert(before.ledger@.told.subset_of(self.ledger@.told)); } @*/
+            while at < items.len()
+            /*@
+                invariant
+                    self.ran_well(),
+                    self.grew_from(before),
+                    self.ledger == before.ledger,
+                    self.lemma_facts == before.lemma_facts,
+                    self.judge.terms.all_held(read@),
+                    1 <= at,
+                decreases items@.len() - at,
+            @*/
+            {
+                /*@ let ghost was = *self; let ghost held = read@; @*/
+                let Some(item) = items.get(at) else {
+                    return Err(Why::Malformed);
+                };
+                let term = self.term(item)?;
+                read.push(term);
+                at = at.saturating_add(1);
+                /*@
+                proof {
+                    lemma_ids_stay(*was.judge.terms, *self.judge.terms, held);
+                    assert forall|i: int| 0 <= i < read@.len() implies self.judge.terms.holds(#[trigger] read@[i]) by {
+                        if i < held.len() {
+                            assert(read@[i] == held[i]);
+                        }
+                    }
+                }
+                @*/
+            }
+            /*@ proof { assert(seq![Arg::List(read)][0] == Arg::List(read)); } @*/
+            Ok(Arg::List(read))
+        } else if head == "hash" {
+            let [_, Sexp::Word(hash)] = items else {
+                return self.term_argument(arg);
+            };
+            self.hold_lemma(hash)?;
+            let named = (*hash).to_string();
+            /*@ proof { assert(seq![Arg::Named(named)][0] == Arg::Named(named)); } @*/
+            Ok(Arg::Named(named))
+        } else {
+            self.term_argument(arg)
+        }
+    }
+
+    /// A step's arguments, in this arena.
+    fn arguments(&mut self, args: &[Sexp<'t>]) -> Result<Vec<Arg>, Why> /*@ named read @*/
+    /*@
+        requires
+            old(self).ran_well(),
+        ensures
+            read matches Ok(given) ==> final(self).ran_well() && final(self).grew_from(*old(self))
+                && args_held(*final(self).judge.terms, given@),
+    @*/ {
+        /*@ let ghost before = *self; @*/
+        let mut given: Vec<Arg> = Vec::new();
+        let mut next: usize = 0;
+        /*@ proof { assert(before.ledger@.told.subset_of(self.ledger@.told)); } @*/
+        while next < args.len()
+        /*@
+            invariant
+                self.ran_well(),
+                self.grew_from(before),
+                args_held(*self.judge.terms, given@),
+                0 <= next <= args@.len(),
+            decreases args@.len() - next,
+        @*/
+        {
+            /*@ let ghost was = *self; let ghost held = given@; @*/
+            let Some(item) = args.get(next) else {
+                return Err(Why::Malformed);
+            };
+            let arg = self.argument(item)?;
+            given.push(arg);
+            next = next.saturating_add(1);
+            /*@
+            proof {
+                lemma_args_stay(*was.judge.terms, *self.judge.terms, held);
+                assert(seq![arg][0] == arg);
+                assert forall|i: int| 0 <= i < given@.len() implies match #[trigger] given@[i] {
+                    Arg::Term(t) => self.judge.terms.holds(t),
+                    Arg::List(ids) => self.judge.terms.all_held(ids@),
+                    Arg::Named(_) => true,
+                } by {
+                    if i < held.len() {
+                        assert(given@[i] == held[i]);
                     }
                 }
             }
             @*/
         }
-        /*@
-        proof {
-            lemma_premises_of(self.state@, numbers, self.trees_of(concluded@));
-        }
-        @*/
-        Ok(concluded)
+        Ok(given)
     }
 
-    /// What this row, written by hand, concludes on what a step gives, if it is a formula.
-    fn by_computed(
-        &mut self,
-        rule: Computed,
-        given_premises: &[TermId],
-        given_args: &[Arg],
-        lemmas: &BTreeMap<String, Vec<TermId>>,
-    ) -> Result<TermId, Why> /*@ named made @*/
+    /// What a step concludes, by the row of that name, of the premises and arguments it gives.
+    fn rule_conclusion(&mut self, rule: &str, premises: &[Sexp<'t>], args: &[Sexp<'t>]) -> Result<TermId, Why> /*@ named made @*/
     /*@
         requires
-            old(self).mirrors(),
-            old(self).holds_all(given_premises@),
-            args_held(*old(self).terms, given_args@),
-            vstd::std_specs::btree::key_obeys_cmp_spec::<String>(),
-            forall|hash: String| #[trigger] lemmas@.contains_key(hash) ==> old(self).holds_all(lemmas@[hash]@),
+            old(self).ran_well(),
         ensures
-            made is Ok ==> final(self).mirrors(),
-            made is Ok ==> old(self).terms.keeps(final(self).terms),
-            made is Ok ==> final(self).shown == old(self).shown,
-            made is Ok ==> final(self).state == old(self).state,
-            made is Ok ==> final(self).numbers == old(self).numbers,
-            made is Ok ==> final(self).facts == old(self).facts,
             made matches Ok(c) ==> {
-                &&& final(self).holds_term(c)
-                &&& sort_of(final(self).terms.sig(), final(self).tree_of(c)) == Some(BOOL)
-                &&& computed_conclude(
-                    rule,
-                    old(self).terms.sig(),
-                    opens(old(self).state@),
-                    lemmas@.map_values(|facts: Vec<TermId>| old(self).trees_of(facts@)),
-                    old(self).trees_of(given_premises@),
-                    given_args@,
-                    arg_trees(*old(self).terms, given_args@),
-                ) == Some(final(self).tree_of(c))
+                &&& final(self).ran_well()
+                &&& final(self).grew_from(*old(self))
+                &&& final(self).judge.holds_term(c)
+                &&& step_gives(final(self).last@, final(self).judge.terms.sig(), final(self).known(), final(self).judge.state@, final(self).judge.tree_of(c))
+                &&& rule_of_table(final(self).last@, final(self).rows@, final(self).top.levels())
             },
     @*/ {
-        /*@ let ghost before = *self; @*/
-        let open = self.shown.open_assumptions();
+        /*@ let ghost at_start = *self; @*/
+        let Some(row) = row_among(self.rows, rule) else {
+            return Err(Why::UnknownRule);
+        };
+        let names = premise_names(premises)?;
+        let given_premises = self.judge.premises(names.as_slice())?;
         /*@
+        let ghost numbers = names@.map_values(|name: &'t str| self.judge.numbers@[name]);
+        let ghost premise_trees = self.judge.trees_of(given_premises@);
+        @*/
+        let given_args = self.arguments(args)?;
+        /*@
+        let ghost before = *self;
+        let ghost known = self.known();
+        let ghost arg_terms = arg_trees(*self.judge.terms, given_args@);
         proof {
-            assert forall|i: int| 0 <= i < open@.len() implies self.terms.holds(#[trigger] open@[i]) by {
-                assert(open@[i] == self.shown.scopes@[i].assumption);
-                let k = open@.len() - 1 - i;
-                assert(self.scope_of(k) == self.shown.scopes@[i]);
-                assert(self.terms.holds(self.scope_of(k).assumption));
-            }
+            self.judge.terms.ready_holds();
+            lemma_ids_stay(*at_start.judge.terms, *self.judge.terms, given_premises@);
+            lemma_args_exist(*self.judge.terms, given_args@);
         }
         @*/
-        let context = Context {
-            open_assumptions: open.as_slice(),
-            lemmas,
-        };
-        let concluded = apply_proved(self.terms, rule, given_premises, given_args, &context)?;
-        /*@
-        proof {
-            self.lemma_terms_grew(before);
-            before.lemma_opens_say(open@);
-            lemma_lean_rule_reads_any_order(rule, before.terms.sig(), before.terms.tms(open@), opens(before.state@),
-                lemmas@.map_values(|facts: Vec<TermId>| before.trees_of(facts@)), before.trees_of(given_premises@), given_args@, arg_trees(*before.terms, given_args@));
-        }
-        @*/
-        // `reordering` and `chain_m_resolution` return their argument, of any sort. What is no formula
-        // is no conclusion, as Lean's checker has it.
-        if self.terms.sort_of(concluded)? != BOOL {
-            return Err(Why::Term(TermError::IllSorted));
-        }
-        Ok(concluded)
-    }
-
-    /// What this row of data concludes on what a step gives, if it is a formula.
-    fn by_row<'r>(
-        &mut self,
-        var_sexps: &[Sexp<'r>],
-        premise_shapes: &[Sexp<'r>],
-        arg_shapes: &[Sexp<'r>],
-        conclusions: &[Sexp<'r>],
-        given_premises: &[TermId],
-        given_args: &[Arg],
-    ) -> Result<TermId, Why> /*@ named made @*/
-    /*@
-        requires
-            old(self).mirrors(),
-            old(self).holds_all(given_premises@),
-            args_held(*old(self).terms, given_args@),
-        ensures
-            made is Ok ==> final(self).mirrors(),
-            made is Ok ==> old(self).terms.keeps(final(self).terms),
-            made is Ok ==> final(self).shown == old(self).shown,
-            made is Ok ==> final(self).state == old(self).state,
-            made is Ok ==> final(self).numbers == old(self).numbers,
-            made is Ok ==> final(self).facts == old(self).facts,
-            made matches Ok(c) ==> {
-                &&& final(self).holds_term(c)
-                &&& sort_of(final(self).terms.sig(), final(self).tree_of(c)) == Some(BOOL)
-                &&& lean::row_text_apply(
-                    var_sexps@,
-                    premise_shapes@,
-                    arg_shapes@,
-                    conclusions@,
-                    old(self).terms.sig(),
-                    old(self).trees_of(given_premises@),
-                    arg_trees(*old(self).terms, given_args@),
-                ) == Some(final(self).tree_of(c))
-            },
-    @*/ {
-        /*@ let ghost before = *self; @*/
-        let concluded = apply_row(
-            self.terms,
-            var_sexps,
-            premise_shapes,
-            arg_shapes,
-            conclusions,
-            given_premises,
-            given_args,
-        )?;
-        /*@ proof { self.lemma_terms_grew(before); } @*/
-        if self.terms.sort_of(concluded)? != BOOL {
-            return Err(Why::Term(TermError::IllSorted));
-        }
-        Ok(concluded)
-    }
-
-    /// The token a proof earns, if it has ended as a proof must.
-    fn earned(&self, names_this_obligation: bool) -> Option<ProofAccepted> /*@ named token @*/
-    /*@
-        requires
-            self.mirrors(),
-        ensures
-            token is Some ==> names_this_obligation && ends_as_a_proof_must(self.state@),
-    @*/ {
-        /*@ proof { self.terms.lemma_truths(); } @*/
-        self.shown.earned(names_this_obligation)
-    }
-}
-
-/*@ } @*/
-
-/// One proof being checked.
-struct Run<'t, 'l> {
-    judge: Judge<'t, 'l>,
-    /// What `let` named.
-    names: BTreeMap<String, TermId>,
-    lemma_facts: BTreeMap<String, Vec<TermId>>,
-    lemmas: &'l [Lemma<'l>],
-    steps: &'l mut Vec<TracedStep>,
-}
-
-impl<'t> Run<'t, '_> {
-    fn command(&mut self, command: &Sexp<'t>) -> Result<(), Why> {
-        match command.list().ok_or(Why::Malformed)? {
-            [Sexp::Word("let"), Sexp::Word(name), term] => {
-                let term = self.term(term)?;
-                if self.names.insert((*name).to_string(), term).is_some() {
-                    return Err(Why::RepeatedName);
-                }
-                Ok(())
-            }
-            [Sexp::Word("assume"), Sexp::Word(name), fact] => {
-                let fact = self.term(fact)?;
-                self.judge.take_fact(name, fact)
-            }
-            [Sexp::Word("suppose"), Sexp::Word(name), supposed] => {
-                let supposed = self.term(supposed)?;
-                self.judge.suppose(name, supposed)
-            }
-            [
-                Sexp::Word("step"),
-                Sexp::Word(name),
-                Sexp::Word(rule),
-                Sexp::List(premises),
-                Sexp::List(args),
-            ] => {
-                let concluded = self.rule_conclusion(rule, premises, args)?;
-                self.judge.conclude(name, concluded)
-            }
-            [
-                Sexp::Word("step"),
-                Sexp::Word(name),
-                Sexp::Word(rule),
-                Sexp::List(premises),
-                Sexp::List(args),
-                stated,
-            ] => {
-                let concluded = self.rule_conclusion(rule, premises, args)?;
-                if self.term(stated)? != concluded {
-                    return Err(Why::ConclusionDiffers);
-                }
-                self.judge.conclude(name, concluded)
-            }
-            [Sexp::Word("discharge"), Sexp::Word(name), Sexp::Word(premise)] => self.judge.discharge(name, premise),
-            _ => Err(Why::Malformed),
-        }
-    }
-
-    fn term(&mut self, sexp: &Sexp<'_>) -> Result<TermId, Why> {
-        let mut reader = TermReader {
-            terms: self.judge.terms,
-            lets: &self.names,
-            in_question: false,
-        };
-        reader.read(sexp, &mut Vec::new(), DepthLeft::of(RECURSION))
-    }
-
-    fn rule_conclusion(&mut self, rule: &str, premises: &[Sexp<'t>], args: &[Sexp<'_>]) -> Result<TermId, Why> {
-        let row = row_named(rule).ok_or(Why::UnknownRule)?;
-        let mut names = Vec::new();
-        for premise in premises {
-            names.push(premise.word().ok_or(Why::Malformed)?);
-        }
-        let given_premises = self.judge.premises(&names)?;
-        let mut given_args = Vec::new();
-        for arg in args {
-            given_args.push(self.argument(arg)?);
-        }
         let concluded = match row.form {
             Form::Schema {
                 vars,
@@ -1316,24 +807,54 @@ impl<'t> Run<'t, '_> {
                 args,
                 conclusion,
             } => {
-                let var_sexps = read_sexps(vars)?;
-                let premise_shapes = read_sexps(premises)?;
-                let arg_shapes = read_sexps(args)?;
-                let conclusions = read_sexps(conclusion)?;
-                self.judge.by_row(
-                    &var_sexps,
-                    &premise_shapes,
-                    &arg_shapes,
-                    &conclusions,
-                    &given_premises,
-                    &given_args,
-                )?
+                let var_sexps = read_sexps_by(self.cut, self.top, vars)?;
+                let premise_shapes = read_sexps_by(self.cut, self.top, premises)?;
+                let arg_shapes = read_sexps_by(self.cut, self.top, args)?;
+                let conclusions = read_sexps_by(self.cut, self.top, conclusion)?;
+                let concluded = self.judge.by_row(
+                    var_sexps.as_slice(),
+                    premise_shapes.as_slice(),
+                    arg_shapes.as_slice(),
+                    conclusions.as_slice(),
+                    given_premises.as_slice(),
+                    given_args.as_slice(),
+                )?;
+                /*@
+                proof {
+                    let text = row_of(var_sexps@, premise_shapes@, arg_shapes@, conclusions@)->0;
+                    self.last = Ghost(Command::Step { rule: Rule::Row(text), premises: numbers, given: given_args@, args: arg_terms, stated: None });
+                    assert(row_says(*row, Rule::Row(text), self.top.levels()));
+                }
+                @*/
+                concluded
             }
             Form::Computed { rule, .. } => {
-                self.judge
-                    .by_computed(rule, &given_premises, &given_args, &self.lemma_facts)?
+                let concluded = self.judge.by_computed(
+                    rule,
+                    given_premises.as_slice(),
+                    given_args.as_slice(),
+                    &self.lemma_facts,
+                )?;
+                /*@
+                proof {
+                    self.last = Ghost(Command::Step { rule: Rule::Computed(rule), premises: numbers, given: given_args@, args: arg_terms, stated: None });
+                    assert(row_says(*row, Rule::Computed(rule), self.top.levels()));
+                    assert(known =~= self.lemma_facts@.map_values(|facts: Vec<TermId>| before.judge.trees_of(facts@)));
+                }
+                @*/
+                concluded
             }
         };
+        /*@
+        proof {
+            self.judge.lemma_well();
+            self.judge.terms.kept_stays_ready(before.judge.terms);
+            self.judge.terms.a_read_extends(before.judge.terms);
+            self.lemma_arena_grew(before);
+            let at_row = choose|at_row: int| 0 <= at_row < self.rows@.len() && self.rows@[at_row] == *row;
+            assert(row_says(self.rows@[at_row], self.last@->rule, self.top.levels()));
+        }
+        @*/
         self.steps.push(TracedStep {
             rule: row.name,
             premises: given_premises,
@@ -1342,40 +863,518 @@ impl<'t> Run<'t, '_> {
         Ok(concluded)
     }
 
-    fn argument(&mut self, arg: &Sexp<'_>) -> Result<Arg, Why> {
-        match arg.list() {
-            Some([Sexp::Word("list"), items @ ..]) => {
-                let mut read = Vec::new();
-                for item in items {
-                    read.push(self.term(item)?);
+    /// Adds what a step did to what has run, and concludes it.
+    fn conclude_step(
+        &mut self,
+        name: &'t str,
+        /*@ Ghost(stated): Ghost<Option<Tm>>, @*/ concluded: TermId,
+    ) -> Result<(), Why> /*@ named done @*/
+    /*@
+        requires
+            old(self).ran_well(),
+            old(self).judge.holds_term(concluded),
+            step_gives(old(self).last@, old(self).judge.terms.sig(), old(self).known(), old(self).judge.state@, old(self).judge.tree_of(concluded)),
+            stated is None || stated == Some(old(self).judge.tree_of(concluded)),
+            rule_of_table(old(self).last@, old(self).rows@, old(self).top.levels()),
+        ensures
+            done is Ok ==> final(self).ran_on(*old(self)),
+    @*/ {
+        /*@ let ghost before = *self; @*/
+        let done = self.judge.conclude(name, concluded);
+        /*@
+        proof {
+            if done is Ok {
+                let c = before.judge.tree_of(concluded);
+                let one = stating(before.last@, stated);
+                lemma_step_checks(before.last@, before.judge.terms.sig(), before.known(), before.ledger@.said, before.judge.state@, c, stated);
+                lemma_ledger_one_more(before.ledger@, before.judge.terms.sig(), before.known(), self.rows@, self.top.levels(), before.judge.state@, one, self.judge.state@);
+                self.ledger = Ghost(Ledger { commands: before.ledger@.commands.push(one), ..before.ledger@ });
+            }
+        }
+        @*/
+        done
+    }
+
+    /// `assume`, added to what has run.
+    fn fact_command(&mut self, name: &'t str, fact: TermId) -> Result<(), Why> /*@ named done @*/
+    /*@
+        requires
+            old(self).ran_well(),
+            old(self).judge.holds_term(fact),
+        ensures
+            done is Ok ==> final(self).ran_on(*old(self)),
+    @*/ {
+        /*@ let ghost before = *self; @*/
+        let done = self.judge.take_fact(name, fact);
+        /*@
+        proof {
+            if done is Ok {
+                let one = Command::Assume(before.judge.tree_of(fact));
+                lemma_ledger_one_more(before.ledger@, before.judge.terms.sig(), before.known(), self.rows@, self.top.levels(), before.judge.state@, one, self.judge.state@);
+                self.ledger = Ghost(Ledger { commands: before.ledger@.commands.push(one), ..before.ledger@ });
+            }
+        }
+        @*/
+        done
+    }
+
+    /// `suppose`, added to what has run.
+    fn suppose_command(&mut self, name: &'t str, supposed: TermId) -> Result<(), Why> /*@ named done @*/
+    /*@
+        requires
+            old(self).ran_well(),
+            old(self).judge.holds_term(supposed),
+        ensures
+            done is Ok ==> final(self).ran_on(*old(self)),
+    @*/ {
+        /*@ let ghost before = *self; @*/
+        let done = self.judge.suppose(name, supposed);
+        /*@
+        proof {
+            if done is Ok {
+                let one = Command::Suppose(before.judge.tree_of(supposed));
+                lemma_ledger_one_more(before.ledger@, before.judge.terms.sig(), before.known(), self.rows@, self.top.levels(), before.judge.state@, one, self.judge.state@);
+                self.ledger = Ghost(Ledger { commands: before.ledger@.commands.push(one), ..before.ledger@ });
+            }
+        }
+        @*/
+        done
+    }
+
+    /// `discharge`, added to what has run. Making the implication makes a term, and declares nothing.
+    fn discharge_command(&mut self, name: &'t str, premise: &'t str) -> Result<(), Why> /*@ named done @*/
+    /*@
+        requires
+            old(self).ran_well(),
+        ensures
+            done is Ok ==> final(self).ran_on(*old(self)),
+    @*/ {
+        /*@ let ghost before = *self; @*/
+        let done = self.judge.discharge(name, premise);
+        /*@
+        proof {
+            if done is Ok {
+                self.judge.lemma_well();
+                self.judge.terms.kept_stays_ready(before.judge.terms);
+                self.judge.terms.a_read_extends(before.judge.terms);
+                self.judge.terms.extends_on(before.judge.terms, &self.started@);
+                lemma_lemmas_stay(*before.judge.terms, *self.judge.terms, self.lemma_facts@);
+                assert forall|key: String| #[trigger] self.names@.contains_key(key) implies self.judge.terms.holds(self.names@[key]) by {
+                    assert(before.judge.terms.holds(self.names@[key]));
                 }
-                Ok(Arg::List(read))
+                let (lemmas, was, now) = (self.lemma_facts@, *before.judge.terms, *self.judge.terms);
+                assert(self.known() =~= before.known()) by {
+                    assert forall|hash: String| #[trigger] lemmas.contains_key(hash) implies self.known()[hash] == before.known()[hash] by {
+                        lemma_ids_stay(was, now, lemmas[hash]@);
+                    }
+                }
+                let one = Command::Discharge(before.judge.numbers@[premise]);
+                lemma_ledger_one_more(before.ledger@, before.judge.terms.sig(), before.known(), self.rows@, self.top.levels(), before.judge.state@, one, self.judge.state@);
+                self.ledger = Ghost(Ledger { commands: before.ledger@.commands.push(one), ..before.ledger@ });
             }
-            Some([Sexp::Word("hash"), Sexp::Word(hash)]) => {
-                self.hold_lemma(hash)?;
-                Ok(Arg::Named((*hash).to_string()))
+        }
+        @*/
+        done
+    }
+
+    /// A command that is a word, a name and one more thing.
+    fn three_words(&mut self, head: &str, name: &'t str, third: &Sexp<'t>) -> Result<(), Why> /*@ named done @*/
+    /*@
+        requires
+            old(self).ran_well(),
+        ensures
+            done is Ok ==> final(self).ran_on(*old(self)),
+    @*/ {
+        if head == "let" {
+            let term = self.term(third)?;
+            let key = name.to_string();
+            /*@ let ghost names = self.names@; @*/
+            if self.names.insert(key, term).is_some() {
+                return Err(Why::RepeatedName);
             }
-            _ => Ok(Arg::Term(self.term(arg)?)),
+            /*@
+            proof {
+                assert forall|other: String| #[trigger] self.names@.contains_key(other) implies self.judge.terms.holds(self.names@[other]) by {
+                    if other != key {
+                        assert(names.contains_key(other));
+                    }
+                }
+            }
+            @*/
+            Ok(())
+        } else if head == "assume" {
+            let fact = self.term(third)?;
+            self.fact_command(name, fact)
+        } else if head == "suppose" {
+            let supposed = self.term(third)?;
+            self.suppose_command(name, supposed)
+        } else if head == "discharge" {
+            let Sexp::Word(premise) = third else {
+                return Err(Why::Malformed);
+            };
+            self.discharge_command(name, premise)
+        } else {
+            Err(Why::Malformed)
         }
     }
 
-    /// Reads a cited lemma's question into this arena. It counts only if this checker accepted a proof
-    /// of exactly this question in this run, and a declaration it can't share with this question refuses
-    /// it, so it can't be read as being about something else.
-    fn hold_lemma(&mut self, hash: &str) -> Result<(), Why> {
-        if self.lemma_facts.contains_key(hash) {
-            return Ok(());
+    /// A step that states nothing.
+    fn step(&mut self, name: &'t str, rule: &str, premises: &[Sexp<'t>], args: &[Sexp<'t>]) -> Result<(), Why> /*@ named done @*/
+    /*@
+        requires
+            old(self).ran_well(),
+        ensures
+            done is Ok ==> final(self).ran_on(*old(self)),
+    @*/ {
+        let concluded = self.rule_conclusion(rule, premises, args)?;
+        self.conclude_step(name, /*@ Ghost(None), @*/ concluded)
+    }
+
+    /// A step that states what it concludes, which must be what its rule gives.
+    fn step_stating(
+        &mut self,
+        name: &'t str,
+        rule: &str,
+        premises: &[Sexp<'t>],
+        args: &[Sexp<'t>],
+        stated: &Sexp<'t>,
+    ) -> Result<(), Why> /*@ named done @*/
+    /*@
+        requires
+            old(self).ran_well(),
+        ensures
+            done is Ok ==> final(self).ran_on(*old(self)),
+    @*/ {
+        let concluded = self.rule_conclusion(rule, premises, args)?;
+        /*@ let ghost was = *self; @*/
+        let said = self.term(stated)?;
+        if said != concluded {
+            return Err(Why::ConclusionDiffers);
         }
-        let lemma = self
-            .lemmas
-            .iter()
-            .find(|lemma| lemma.accepted.obligation.hex() == hash)
-            .ok_or(Why::LemmaNotHeld)?;
-        let read = read_question(self.judge.terms, lemma.question).map_err(|_| Why::LemmaNotHeld)?;
-        if read.obligation != lemma.accepted.obligation || lemma.accepted.checker != this_checker() {
-            return Err(Why::LemmaNotHeld);
+        /*@
+        proof {
+            assert(was.judge.holds_term(concluded));
+            assert(self.judge.tree_of(concluded) == was.judge.tree_of(concluded));
+            lemma_step_gives_grows(was.last@, was.judge.terms.sig(), self.judge.terms.sig(), was.known(), self.known(), self.judge.state@, self.judge.tree_of(concluded));
         }
-        self.lemma_facts.insert(hash.to_string(), read.facts);
-        Ok(())
+        @*/
+        self.conclude_step(name, /*@ Ghost(Some(self.judge.tree_of(said))), @*/ concluded)
+    }
+
+    /// One command of a proof.
+    fn command(&mut self, command: &Sexp<'t>) -> Result<(), Why> /*@ named done @*/
+    /*@
+        requires
+            old(self).ran_well(),
+        ensures
+            done is Ok ==> final(self).ran_on(*old(self)),
+    @*/ {
+        let Some(items) = command.list() else {
+            return Err(Why::Malformed);
+        };
+        match items {
+            [Sexp::Word(head), Sexp::Word(name), third] => self.three_words(head, name, third),
+            [
+                Sexp::Word(head),
+                Sexp::Word(name),
+                Sexp::Word(rule),
+                Sexp::List(premises),
+                Sexp::List(args),
+            ] => {
+                if *head != "step" {
+                    return Err(Why::Malformed);
+                }
+                self.step(name, rule, premises.as_slice(), args.as_slice())
+            }
+            [
+                Sexp::Word(head),
+                Sexp::Word(name),
+                Sexp::Word(rule),
+                Sexp::List(premises),
+                Sexp::List(args),
+                stated,
+            ] => {
+                if *head != "step" {
+                    return Err(Why::Malformed);
+                }
+                self.step_stating(name, rule, premises.as_slice(), args.as_slice(), stated)
+            }
+            _ => Err(Why::Malformed),
+        }
     }
 }
+
+/// The names a step's premises give.
+fn premise_names<'t>(premises: &[Sexp<'t>]) -> Result<Vec<&'t str>, Why> {
+    let mut names: Vec<&'t str> = Vec::new();
+    let mut at: usize = 0;
+    while at < premises.len()
+    /*@
+        invariant
+            0 <= at <= premises@.len(),
+        decreases premises@.len() - at,
+    @*/
+    {
+        let Some(premise) = premises.get(at) else {
+            return Err(Why::Malformed);
+        };
+        let Some(name) = premise.word() else {
+            return Err(Why::Malformed);
+        };
+        names.push(name);
+        at = at.saturating_add(1);
+    }
+    Ok(names)
+}
+
+/// The word a list starts with, if it starts with one.
+fn head_word<'w>(items: &[Sexp<'w>]) -> Option<&'w str> {
+    match items.first() {
+        Some(first) => first.word(),
+        None => None,
+    }
+}
+
+/// A list as a set.
+fn set_of(ids: &[TermId]) -> BTreeSet<TermId> /*@ named set @*/
+/*@
+    ensures
+        forall|id: TermId| #[trigger] set@.contains(id) ==> ids@.contains(id),
+@*/ {
+    /*@ proof { term_ids_are_ordered(); } @*/
+    let mut set = BTreeSet::new();
+    let mut at: usize = 0;
+    while at < ids.len()
+    /*@
+        invariant
+            vstd::laws_cmp::obeys_cmp::<TermId>(),
+            0 <= at <= ids@.len(),
+            forall|id: TermId| #[trigger] set@.contains(id) ==> ids@.take(at as int).contains(id),
+        decreases ids@.len() - at,
+    @*/
+    {
+        /*@ let ghost was = set@; let ghost upto = at as int; @*/
+        set.insert(id_at(ids, at));
+        at = at.saturating_add(1);
+        /*@
+        proof {
+            assert forall|id: TermId| #[trigger] set@.contains(id) implies ids@.take(at as int).contains(id) by {
+                if id == ids@[upto] {
+                    assert(ids@.take(at as int)[upto] == id);
+                } else {
+                    assert(was.contains(id));
+                    let k = choose|k: int| 0 <= k < upto && ids@.take(upto)[k] == id;
+                    assert(ids@.take(at as int)[k] == id);
+                }
+            }
+        }
+        @*/
+    }
+    /*@ proof { assert(ids@.take(at as int) =~= ids@); } @*/
+    set
+}
+
+/// Checks a proof of a question: every command does what Lean's `checkCommand` does, and it ends as `accepts` asks.
+/// What the world says of a lemma is the one thing this takes on its word.
+fn run_proof<'l, C: Cut, O: Outside>(
+    world: World<'l, C, O>,
+    terms: &'l mut Terms,
+    steps: &'l mut Vec<TracedStep>,
+    commands_run: &mut u64,
+    question: &str,
+    proof: &str,
+    most_steps: Count,
+) -> Result<Earned, Refusal> /*@ named out @*/
+/*@
+    requires
+        old(terms).ready(),
+        reading_is_ordered(),
+    ensures
+        out matches Ok(earned) ==> {
+            &&& is_a_question(question, world.top.levels())
+            &&& proves_this(all_at(proof.spec_bytes(), 0, world.top.levels())->0[0], earned.hash@@)
+            &&& are_the_facts_of(earned.facts@, all_at(question.spec_bytes(), 0, world.top.levels())->0, &earned.read_into@)
+            &&& forall|t: Tm| #[trigger] earned.ledger@.said.contains(t)
+                ==> exists|at: int| 0 <= at < earned.facts@.len() && earned.read_into@.tm(earned.facts@[at]) == t
+            &&& forall|at: int| 0 <= at < earned.facts@.len() ==> is_plain_fact(earned.read_into@.tm(#[trigger] earned.facts@[at]))
+            &&& accepts(earned.ended_in@.sig(), earned.known@, earned.ledger@.said, earned.ledger@.commands)
+            &&& earned.ended_in@.says_only_what_lean_can()
+            &&& forall|t: Tm| #[trigger] earned.ledger@.said.contains(t) ==> sort_of(earned.ended_in@.sig(), t) == Some(BOOL)
+            &&& each_rule_is_a_row(earned.ledger@.commands, world.rows@, world.top.levels())
+            &&& earned.known@.dom().subset_of(earned.ledger@.told)
+        },
+@*/ {
+    let World {
+        cut,
+        outside,
+        rows,
+        top,
+    } = world;
+    let read = match read_question_by(cut, top, terms, question) {
+        Ok(read) => read,
+        Err(why) => return Err(Refusal { command: 0, why }),
+    };
+    let commands = match read_sexps_by(cut, top, proof) {
+        Ok(commands) => commands,
+        Err(why) => return Err(Refusal { command: 0, why }),
+    };
+    let hash = outside.obligation(read.canonical.as_str());
+    /*@
+    proof {
+        terms.ready_holds();
+        assert forall|id: TermId| #[trigger] read.facts@.contains(id) implies terms.holds(id) by {
+            let at = choose|at: int| 0 <= at < read.facts@.len() && read.facts@[at] == id;
+            assert(terms.is_a_formula(read.facts@[at]));
+        }
+    }
+    @*/
+    /*@ let ghost read_into = *terms; let ghost facts = read.facts@; @*/
+    let judge = Judge::starting(terms, set_of(read.facts.as_slice()));
+    /*@
+    let ghost ledger = Ledger { said: judge.facts_said(), commands: Seq::empty(), told: Set::empty() };
+    proof {
+        lemma_ledger_starts(ledger.said, read_into.sig(), Map::empty(), rows@, top.levels());
+        assert forall|t: Tm| #[trigger] ledger.said.contains(t)
+            implies exists|at: int| 0 <= at < facts.len() && read_into.tm(facts[at]) == t by {
+            let id = choose|id: TermId| judge.facts@.contains(id) && judge.terms.tm(id) == t;
+            let at = choose|at: int| 0 <= at < facts.len() && facts[at] == id;
+            assert(read_into.tm(facts[at]) == t);
+        }
+    }
+    @*/
+    let mut run = Run {
+        judge,
+        names: BTreeMap::new(),
+        lemma_facts: BTreeMap::new(),
+        steps,
+        rows,
+        cut,
+        outside,
+        top,
+        /*@ ledger: Ghost(ledger), @*/
+        /*@ last: Ghost(arbitrary()), @*/
+        /*@ started: Ghost(read_into), @*/
+    };
+    /*@
+    proof {
+        assert(run.lemma_facts@ =~= Map::<String, Vec<TermId>>::empty());
+        assert(run.lemma_facts@.dom().subset_of(ledger.told));
+        assert(run.judge.terms.ready());
+        assert(run.known() =~= Map::<String, Seq<Tm>>::empty());
+        assert(run.names@ =~= Map::<String, TermId>::empty());
+        read_into.extends_itself();
+    }
+    @*/
+    let Some(first) = commands.first() else {
+        return Err(Refusal {
+            command: 0,
+            why: Why::NoRefutation,
+        });
+    };
+    let Some([Sexp::Word(head), Sexp::Word(named)]) = first.list() else {
+        return Err(Refusal {
+            command: 0,
+            why: Why::Malformed,
+        });
+    };
+    if *head != "proves" {
+        return Err(Refusal {
+            command: 0,
+            why: Why::Malformed,
+        });
+    }
+    let names_this_obligation = *named == hash.as_str();
+    if !names_this_obligation {
+        return Err(Refusal {
+            command: 0,
+            why: Why::ObligationDiffers,
+        });
+    }
+    /*@
+    proof {
+        let items = first->List_0@;
+        shapes_hold_each(commands@, commands@.len() as int);
+        a_list_reads_as_its_items(*first);
+        assert(items[0] == Sexp::Word(*head));
+        assert(items[1] == Sexp::Word(*named));
+        a_word_reads_as_itself(*head);
+        a_word_reads_as_itself(*named);
+    }
+    @*/
+    let mut at: usize = 1;
+    while at < commands.len()
+    /*@
+        invariant
+            proves_this(all_at(proof.spec_bytes(), 0, top.levels())->0[0], hash@),
+            run.ran_well(),
+            run.rows == rows,
+            run.top == top,
+            1 <= at <= commands@.len(),
+            is_a_question(question, world.top.levels()),
+            are_the_facts_of(facts, all_at(question.spec_bytes(), 0, world.top.levels())->0, &read_into),
+            run.ledger@.said == ledger.said,
+            run.started@ == read_into,
+            forall|t: Tm| #[trigger] ledger.said.contains(t)
+                ==> exists|at: int| 0 <= at < facts.len() && read_into.tm(facts[at]) == t,
+        decreases commands@.len() - at,
+    @*/
+    {
+        if *commands_run >= most_steps.0 {
+            return Err(Refusal {
+                command: at,
+                why: Why::StepsPastBudget,
+            });
+        }
+        *commands_run = commands_run.saturating_add(1);
+        let Some(command) = commands.as_slice().get(at) else {
+            return Err(Refusal {
+                command: at,
+                why: Why::Malformed,
+            });
+        };
+        if let Err(why) = run.command(command) {
+            return Err(Refusal { command: at, why });
+        }
+        at = at.saturating_add(1);
+    }
+    let Some(token) = run.judge.earned(names_this_obligation) else {
+        return Err(Refusal {
+            command: commands.len(),
+            why: Why::NoRefutation,
+        });
+    };
+    /*@
+    let ghost ended_in = *run.judge.terms;
+    let ghost sig = ended_in.sig();
+    let ghost known = run.known();
+    proof {
+        lemma_ledger_accepts(run.ledger@, sig, known, rows@, top.levels(), run.judge.state@);
+        run.judge.terms.ready_holds();
+        run.judge.terms.says_it_as_lean_can();
+        run.judge.terms.sig_grew_from(&read_into);
+        facts_are_plain(facts, all_at(question.spec_bytes(), 0, top.levels())->0, &read_into);
+        assert forall|t: Tm| #[trigger] run.ledger@.said.contains(t) implies sort_of(sig, t) == Some(BOOL) by {
+            let at = choose|at: int| 0 <= at < facts.len() && read_into.tm(facts[at]) == t;
+            assert(read_into.is_a_formula(facts[at]));
+            sort_of_grows(read_into.sig(), sig, t);
+        }
+        assert(known.dom().subset_of(run.ledger@.told)) by {
+            assert forall|hash: String| known.contains_key(hash) implies run.ledger@.told.contains(hash) by {
+                assert(run.lemma_facts@.dom().contains(hash));
+            }
+        }
+    }
+    @*/
+    Ok(Earned {
+        token,
+        canonical: read.canonical,
+        /*@ ledger: run.ledger, @*/
+        /*@ facts: Ghost(facts), @*/
+        /*@ read_into: Ghost(read_into), @*/
+        /*@ hash: Ghost(hash), @*/
+        /*@ ended_in: Ghost(ended_in), @*/
+        /*@ known: Ghost(known), @*/
+    })
+}
+
+/*@ } @*/

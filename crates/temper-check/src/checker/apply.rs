@@ -2562,7 +2562,15 @@ fn instantiate(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> Result<T
     if vars.len() != values.len() {
         return Err(Why::ArgumentsDoNotFit);
     }
-    /*@ let ghost vs = vars_of(before.tms(vars@)); let ghost ts = before.tms(values@); @*/
+    /*@
+    let ghost vs = vars_of(before.tms(vars@));
+    let ghost ts = before.tms(values@);
+    proof {
+        before.lemma_held_sorted(*quantified);
+        assert(before.tm(*quantified)->Quant_1 == vs);
+        assert(distinct_vars(vs));
+    }
+    @*/
     let mut at: usize = 0;
     while at < vars.len()
     /*@
