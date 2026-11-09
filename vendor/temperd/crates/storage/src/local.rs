@@ -368,7 +368,7 @@ fn decode_objects(plan: Option<&Plan>, objects: &[Vec<u8>]) -> Result<Vec<Change
         .iter()
         .zip(objects)
         .map(|(name, bytes)| {
-            let unreadable = |said| Failure::new(FailureKind::Other, said);
+            let unreadable = |said| Failure::new(FailureKind::FileUnreadable, said);
             let file = ChangeFile::decode(bytes).map_err(|why| {
                 unreadable(format!("a stored file does not read: {name:?}: {why}"))
             })?;
