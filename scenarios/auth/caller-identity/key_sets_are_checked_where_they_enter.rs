@@ -153,6 +153,21 @@ fn script(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64) -> R
             &format!("a first-start record with {what}"),
         )?;
     }
+    for blank in [" ", ""] {
+        let asked = input([(field::ISSUER, text(blank)), (field::KEYS, operator.keys())]);
+        let key = world.key();
+        let request = PlatformRequest {
+            key,
+            action: PlatformAction::RecordPlatformIssuer,
+            input: asked,
+            principal: the_platform(),
+            verified_under: None,
+        };
+        refused_as_bad_input(
+            world.answer(CLUSTER_LOG, &request)?,
+            &format!("a first-start record with the issuer {blank:?}"),
+        )?;
+    }
     world.platform_issuer(&operator)?;
     let person = Issuer::drawn(seed, "https://acme.example/people", 1);
     world.bind(&tenant, &person, "records", Marks::PEOPLE)?;

@@ -21,6 +21,7 @@
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::mem::size_of;
 
 use temper_ir::encoding::Canonical;
 use temper_ir::kinds::policy::{Decision, Policy, What, Who};
@@ -29,14 +30,14 @@ use temper_ir::scope::{AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 
 use crate::commit::{MoveRequest, PlatformPosition, platform_principal};
-use crate::keys::hex_of;
+use crate::keys::{bytes_of_hex, hex_of};
 use crate::log::{put_bytes, put_text};
 use crate::platform::{
     CLUSTER_LOG, IssuerAudience, PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, a_position, app_in,
     field, field_in, is_set, tenant_in,
 };
 use crate::presentation::{Presented, presented_in};
-use crate::seal::{KeyMaterial, Nonce, keyed_digest, seal};
+use crate::seal::{KeyMaterial, Nonce, NonceBytes, keyed_digest, open, seal};
 
 const AUTHORIZATION: &str = "authorization";
 const TENANT_HEADER: &str = "x-tenant-id";
@@ -638,6 +639,20 @@ impl CallerDoor {
             log: person.log.clone(),
             body: asked.to_bytes().ok()?,
         })
+    }
+
+    /// The subject an identity record holds, as the record's `sealed_subject` writes it, opened under the key of the
+    /// person it says it is for (S-AUTH-01). What was sealed under anyone else's key opens to nothing.
+    #[must_use]
+    pub fn subject_in(&self, tenant: TenantId, person: &OpaqueId, sealed: &str) -> Option<Vec<u8>> {
+        let held = bytes_of_hex(sealed)?;
+        let (nonce, sealed) = held.split_first_chunk::<{ size_of::<NonceBytes>() }>()?;
+        open(
+            &self.user_key_of(tenant, person),
+            &Nonce(*nonce),
+            person.as_str().as_bytes(),
+            sealed,
+        )
     }
 
     /// The move a verified caller's request makes: who it runs as comes from the verification alone, never from
