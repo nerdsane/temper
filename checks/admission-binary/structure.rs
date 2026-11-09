@@ -46,14 +46,18 @@ const SEEDS: &str = "temper-seeds";
 const STAMP_MARK: &[u8] = b"TEMPER-V2-BUILT-FROM:";
 const STAMP_ROOM: usize = 146;
 /// What the admission crate may name of the I/O crate: its declared inputs (its arguments, its bundle, the
-/// search path that finds its pinned tools), the store it journals to and the tools it runs.
-const ADMISSION_MAY_NAME: [&str; 10] = [
+/// search path that finds its pinned tools), the store it journals to and the tools it runs, and the two ways it
+/// shares work among threads, `at_once` for rechecking stored proofs and `shared` for a search's working, each of
+/// which gives the same answer whatever the threads do (Sesh, decision 143, item 3).
+const ADMISSION_MAY_NAME: [&str; 12] = [
     "arguments",
+    "at_once",
     "find_on_path",
     "make_directories",
     "read_bytes",
     "run_with_input",
     "say",
+    "shared",
     "write_durably",
     "write_text",
     "Finished",
