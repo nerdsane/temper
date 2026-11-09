@@ -467,6 +467,40 @@ fn every_other_app_in_the_tree(
     Ok(())
 }
 
+/// The paths' comparison has to fail where Quint reads the app otherwise than the explorer did: here the explorer reads a
+/// lamp's mending as written, and Quint a line that leaves its `exp` alone, so the run that breaks `exp_stays_zero` is no
+/// such run to Quint.
+fn a_path_fails_where_quint_reads_otherwise(scratch: &Path, broken: &mut Vec<String>) -> Result<(), String> {
+    let path = "checks/explorer/gate_apps/lamps.qnt";
+    let spec = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let spec = generate_marked_part(&spec).map_err(|why| format!("{path}: {why:?}"))?;
+    let (line, changed) = ("status: Off, exp: 1 }", "status: Off, exp: 0 }");
+    if !spec.contains(line) {
+        return Err(format!("{path} no longer holds {line}"));
+    }
+    let files = [BundleFile {
+        path: "app.qnt".to_owned(),
+        text: spec.clone(),
+    }];
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    let admitted = load(&files, &ceilings).map_err(|why| format!("{path}: {why:?}"))?;
+    let dir = scratch.join("read_otherwise");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    fs::write(dir.join("temper.qnt"), LIBRARY).map_err(|e| e.to_string())?;
+    let mut tally = PathTally::default();
+    let read_otherwise = spec.replace(line, changed);
+    reported_paths_as_tests(&dir, "app.qnt", "lamps", &read_otherwise, &admitted.ir, &mut tally)?;
+    if !tally.broken.iter().any(|said| said.contains("exp_stays_zero")) {
+        broken.push(format!(
+            "a path still ran as a Quint test where Quint reads {path} otherwise: {:?}",
+            tally.broken
+        ));
+    }
+    Ok(())
+}
+
 /// That these two parts read something: `checks/explorer/gate_apps/lamps.qnt` holds rules false on requests alone, and
 /// `checks/one-meaning/bells.qnt` rules false only past each kind of follow-on, and the tree's apps hold rules a solver proves.
 fn paths_and_proofs_were_read(tallies: (PathTally, ProofTally), broken: &mut Vec<String>) {
@@ -629,6 +663,7 @@ fn judge(fixtures: &Path, scratch: &Path, solvers: &str) -> Result<Vec<String>, 
     quint_against_the_fixture(fixtures, scratch, &tools, &mut tallies, &mut broken)?;
     every_other_app_in_the_tree(scratch, &tools, &mut tallies, &mut broken)?;
     paths_and_proofs_were_read(tallies, &mut broken);
+    a_path_fails_where_quint_reads_otherwise(scratch, &mut broken)?;
     println!(
         "one-meaning: {RECORD} and {CHILD}, {} actions",
         table.app().actions.len()
