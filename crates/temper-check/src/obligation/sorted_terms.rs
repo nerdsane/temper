@@ -22,9 +22,10 @@
 //! proven: S-VERIFY-03's unsupported construct. Each step of a move that can stop on a value says what would
 //! stop it, as a condition of the move, so a question asks nothing of a move that stops, as `moveAllowed` does.
 //!
-//! `checks/49-core-proofs` proves what this writes for arithmetic, a comparison, a negation, a moment a wait later, two
-//! moments apart, a count left and a truth's `not`: of texts that stand for values, a text that stands for what the step
-//! over values gives of them (`stands_for`), and for a count left, a condition that holds exactly when that step goes on.
+//! `checks/49-core-proofs` proves what this writes for a literal truth or a number an `i128` holds, arithmetic, a
+//! comparison, a negation, a moment a wait later, two moments apart, a count left and a truth's `not`: a literal stands
+//! for its value (`stands_for`), and of texts that stand for values, what an operation writes stands for what the step
+//! over values gives of them, and for a count left, a condition that holds exactly when that step goes on.
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -41,15 +42,15 @@ use temper_ir::kinds::record::{Record, STAMP_NAMES, Stamp};
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::schema::{InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
-use temper_ir::values::{Name, Text, Type, Value};
+use temper_ir::values::{Int, Name, Text, Type, Value};
 use temper_step::integers::decimal;
 use temper_step::interpret::Tables;
 use temper_step::value_side::{Step, StepError, ValueSide};
 
 use super::truth_text::{
     all_of, any_of, arithmetic_text, as_texts, at_least_none_text, between_text, bound_text, call_text_of,
-    choose_truth, comparison_text, equal_words, implies_text, ite_text, not_text, one_call_text, tester_text,
-    two_call_text,
+    choose_truth, comparison_text, equal_words, implies_text, ite_text, not_text, number_text, one_call_text,
+    tester_text, two_call_text,
 };
 
 /*@ data { @*/
@@ -97,8 +98,8 @@ pub struct Written {
 
 /*@ } @*/
 
-/*@ use super::text_means::{Model, Val, a_negation_means, a_sum_means, arithmetic_means, at_least_none_means, between_means, comparison_means, holds, is_term_text, means, not_means}; @*/
-/*@ use super::truth_text::{arithmetic_of, at_least_none_of, between_of, comparison_of, not_of, one_call, two_call}; @*/
+/*@ use super::text_means::{Model, Val, a_negation_means, a_sum_means, a_written_number_means, arithmetic_means, at_least_none_means, between_means, comparison_means, holds, is_term_text, means, not_means, truth_words_mean}; @*/
+/*@ use super::truth_text::{arithmetic_of, at_least_none_of, between_of, comparison_of, not_of, number_written, one_call, two_call}; @*/
 /*@ use temper_step::{compares, gives_number, is_truth, number_in as value_number, one_kind}; @*/
 /*@ use vstd::prelude::*; @*/
 /*@ use vstd::string::*; @*/
@@ -251,6 +252,77 @@ fn between_written(first: &Written, second: &Written) -> Option<Written> /*@ nam
         text: between_text(first.text.as_str(), second.text.as_str()),
         sort: Sort::Count,
     })
+}
+
+/// `true` or `false`.
+fn truth_word(holds: bool) -> String /*@ named text @*/
+/*@ ensures text@ == (if holds { "true"@ } else { "false"@ }), @*/
+{
+    if holds { "true".to_string() } else { "false".to_string() }
+}
+
+/// A number in its one form that an `i128` holds, as a solver's word or a minus over one.
+fn small_number_text(number: &Int) -> Option<String> /*@ named text @*/
+/*@ ensures text matches Some(written) ==> number.is_well() && written@ == number_written(number.number()), @*/
+{
+    if !number.in_its_one_form() {
+        return None;
+    }
+    let small = number.small()?;
+    Some(number_text(small))
+}
+
+/// A truth, or a number in its one form that an `i128` holds, as a literal: what it stands for is that value, in any
+/// model and under any binders.
+fn literal_written(value: &Value) -> Option<Written> /*@ named made @*/
+/*@
+    ensures
+        made matches Some(written) ==> forall|m: Model, scope: Seq<(Seq<char>, Val)>| #[trigger] stands_for(m, scope, written, *value),
+@*/
+{
+    let written = match value {
+        Value::Bool(holds) => Written {
+            text: truth_word(*holds),
+            sort: Sort::Bool,
+        },
+        Value::Int(number) => Written {
+            text: small_number_text(number)?,
+            sort: Sort::Int,
+        },
+        Value::Milliseconds(number) => Written {
+            text: small_number_text(number)?,
+            sort: Sort::Count,
+        },
+        Value::Time(moment) => Written {
+            text: small_number_text(&moment.0)?,
+            sort: Sort::Time,
+        },
+        Value::Text(_)
+        | Value::Sum { .. }
+        | Value::Record(_)
+        | Value::List(_)
+        | Value::Set(_)
+        | Value::Blob(_)
+        | Value::Map(_)
+        | Value::Id { .. }
+        | Value::ForeignId { .. }
+        | Value::User(_)
+        | Value::Principal(_) => return None,
+    };
+    /*@
+    proof {
+        assert forall|m: Model, scope: Seq<(Seq<char>, Val)>| #[trigger] stands_for(m, scope, written, *value) by {
+            truth_words_mean(m, scope);
+            match *value {
+                Value::Int(number) => a_written_number_means(m, scope, number.number()),
+                Value::Milliseconds(number) => a_written_number_means(m, scope, number.number()),
+                Value::Time(moment) => a_written_number_means(m, scope, moment.0.number()),
+                _ => {},
+            }
+        }
+    }
+    @*/
+    Some(written)
 }
 
 /*@
@@ -1202,6 +1274,9 @@ impl<'a> OnSortedTerms<'a> {
     /// A literal of the app, as deep as it goes.
     fn literal_within(&mut self, value: &Value, depth: DepthLeft) -> Step<Term> {
         let below = depth.deeper().map_err(StepError::Limit)?;
+        if let Some(written) = literal_written(value) {
+            return Ok(Term::Written(written));
+        }
         Ok(match value {
             Value::Bool(holds) => truth(*holds),
             Value::Int(number) => Term::Written(Written {
@@ -1445,7 +1520,7 @@ fn equal_texts(one: &Written, two: &Written) -> String {
     equal_words(&one.text, &two.text, one.sort == Sort::Bool)
 }
 
-fn number_literal(number: &temper_ir::values::Int) -> String {
+fn number_literal(number: &Int) -> String {
     let text = decimal(number);
     match text.strip_prefix('-') {
         Some(digits) => format!("(- {digits})"),
