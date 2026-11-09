@@ -16,7 +16,7 @@ use temper_ir::limits::{Bytes, DepthLeft, RECURSION};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Value};
 use temper_step::Planned;
 
-use crate::MachineError;
+use crate::{MachineError, Row, Txn};
 
 /// The version of the log's one schema (S-LOG-04), the first thing in every commit row. A row of any other
 /// version is refused, never read as this one. Every actor's log holds this form, a kernel-run actor's and a
@@ -34,6 +34,11 @@ pub const DEDUP_PREFIX: &[u8] = LOG_PREFIX;
 /// The key of the commit row at this position of the actor's log.
 pub fn log_key(position: u64) -> Vec<u8> {
     format!("commit/{position:020}").into_bytes()
+}
+
+/// Every commit row of this actor's log, in position order, as this transaction sees them.
+pub(crate) fn commit_rows(txn: &mut impl Txn) -> Result<Vec<Row>, MachineError> {
+    txn.list(LOG_PREFIX, b"", usize::MAX)
 }
 
 impl From<InputError> for MachineError {

@@ -38,11 +38,9 @@ use temper_ir::values::Time;
 pub use temper_ir::values::{Int, Name, OpaqueId, Value};
 
 pub use crate::commit::PlatformPosition as LogPosition;
-use crate::commit::{
-    CommitKey, CommitRecord, MoveRequest, WrittenRecord, append_platform_move, commit_time_after, commits_of_the_log,
-};
+use crate::commit::{CommitKey, CommitRecord, MoveRequest, WrittenRecord, append_platform_move, commit_time_after};
 use crate::keys::{KeyId, TenantKey, VaultKey};
-use crate::log::{Reader, put_count, put_text, read_value, write_value};
+use crate::log::{Reader, commit_rows, put_count, put_text, read_value, write_value};
 use crate::outside::OutsideChange;
 use crate::presented::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
@@ -571,7 +569,8 @@ impl Facts {
     /// rows before it.
     fn fold(txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut facts = Self::default();
-        for commit in commits_of_the_log(txn)? {
+        for (_, row) in commit_rows(txn)? {
+            let commit = CommitRecord::from_row(&row)?;
             facts.next_position = commit
                 .position
                 .checked_add(1)

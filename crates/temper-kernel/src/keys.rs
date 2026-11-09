@@ -212,7 +212,7 @@ impl KeyId {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct VaultKey {
     /// The key prefix of the app it is named in, as its data key holds it.
-    app: String,
+    prefix: String,
     /// The one user it is scoped to. With none it is scoped to the app.
     user: Option<OpaqueId>,
     name: Name,
@@ -222,7 +222,7 @@ impl VaultKey {
     /// A key in the app this data key is of, and no other key has an app to give.
     fn in_app(app: &KeyId, user: Option<OpaqueId>, name: Name) -> Option<Self> {
         matches!(app.kind, KeyKind::App).then(|| Self {
-            app: app.scope.clone(),
+            prefix: app.scope.clone(),
             user,
             name,
         })
@@ -243,8 +243,8 @@ impl VaultKey {
     pub fn text(&self) -> String {
         let name = self.name.as_str();
         match &self.user {
-            None => format!("{}/app/{name}", self.app),
-            Some(user) => format!("{}/user/{}/{name}", self.app, hex_of_opaque(user)),
+            None => format!("{}/app/{name}", self.prefix),
+            Some(user) => format!("{}/user/{}/{name}", self.prefix, hex_of_opaque(user)),
         }
     }
 
@@ -253,7 +253,7 @@ impl VaultKey {
     /// comes here, so nothing a caller sends picks a key.
     pub(crate) fn parse(text: &str) -> Result<Self, InputError> {
         let misread = InputError::Malformed { reading: "a vault key" };
-        let (app, tail) = text.split_once('/').ok_or(misread)?;
+        let (prefix, tail) = text.split_once('/').ok_or(misread)?;
         let parts: Vec<&str> = tail.split('/').collect();
         let (user, name) = match parts.as_slice() {
             [_, name] => (None, *name),
@@ -261,11 +261,11 @@ impl VaultKey {
             _ => return Err(misread),
         };
         let key = Self {
-            app: String::from(app),
+            prefix: String::from(prefix),
             user,
             name: Name::parse(name)?,
         };
-        if is_scope_prefix(app, true) && key.text() == text {
+        if is_scope_prefix(prefix, true) && key.text() == text {
             Ok(key)
         } else {
             Err(misread)
