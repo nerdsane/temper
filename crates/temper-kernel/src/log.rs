@@ -444,6 +444,52 @@ pub(crate) fn read_optional(reader: &mut Reader<'_>) -> Result<Option<Value>, In
     }
 }
 
+/// What a grant gives, as a follow-on and a control request write it.
+pub(crate) fn write_grantable(what: &Grantable, out: &mut Vec<u8>) -> Result<(), InputError> {
+    match what {
+        Grantable::Group(GroupRef(group)) => {
+            out.push(b'g');
+            write(group, out)?;
+        }
+        Grantable::Role(RoleRef(role)) => {
+            out.push(b'r');
+            write(role, out)?;
+        }
+        Grantable::ConsequenceClass(class) => {
+            out.push(b'c');
+            write(class, out)?;
+        }
+        Grantable::KeyUse { module, destination } => {
+            out.push(b'k');
+            write(module, out)?;
+            write(destination, out)?;
+        }
+        Grantable::Ownership => out.push(b'o'),
+        Grantable::Approver => out.push(b'a'),
+    }
+    Ok(())
+}
+
+/// Reads the form [`write_grantable`] writes.
+pub(crate) fn read_grantable(reader: &mut Reader<'_>) -> Result<Grantable, InputError> {
+    Ok(match reader.byte()? {
+        b'g' => Grantable::Group(GroupRef(reader.name()?)),
+        b'r' => Grantable::Role(RoleRef(reader.name()?)),
+        b'c' => Grantable::ConsequenceClass(reader.name()?),
+        b'k' => Grantable::KeyUse {
+            module: reader.name()?,
+            destination: reader.name()?,
+        },
+        b'o' => Grantable::Ownership,
+        b'a' => Grantable::Approver,
+        _ => {
+            return Err(InputError::Malformed {
+                reading: "what a grant gives",
+            });
+        }
+    })
+}
+
 /// One follow-on's form, as a commit keeps it: a letter for its kind, then what it holds. A map of names
 /// to values goes as a record, and a follow-on's four outcome paths each as a name or none.
 pub(crate) fn write_follow_on(follow_on: &Planned<Value>, out: &mut Vec<u8>) -> Result<(), InputError> {
@@ -542,27 +588,7 @@ pub(crate) fn write_follow_on(follow_on: &Planned<Value>, out: &mut Vec<u8>) -> 
         } => {
             out.extend([b'g', u8::from(*gives)]);
             write_value(holder, out)?;
-            match what {
-                Grantable::Group(GroupRef(group)) => {
-                    out.push(b'g');
-                    write(group, out)?;
-                }
-                Grantable::Role(RoleRef(role)) => {
-                    out.push(b'r');
-                    write(role, out)?;
-                }
-                Grantable::ConsequenceClass(class) => {
-                    out.push(b'c');
-                    write(class, out)?;
-                }
-                Grantable::KeyUse { module, destination } => {
-                    out.push(b'k');
-                    write(module, out)?;
-                    write(destination, out)?;
-                }
-                Grantable::Ownership => out.push(b'o'),
-                Grantable::Approver => out.push(b'a'),
-            }
+            write_grantable(what, out)?;
             write_optional(scope.as_ref(), out)?;
             write_optional(expiry.as_ref(), out)?;
             write_optional(budget.as_ref(), out)?;
@@ -642,18 +668,7 @@ pub(crate) fn read_follow_on(reader: &mut Reader<'_>) -> Result<Planned<Value>, 
         b'g' => Planned::Grant {
             gives: reader.present()?,
             holder: read_value(reader)?,
-            what: match reader.byte()? {
-                b'g' => Grantable::Group(GroupRef(reader.name()?)),
-                b'r' => Grantable::Role(RoleRef(reader.name()?)),
-                b'c' => Grantable::ConsequenceClass(reader.name()?),
-                b'k' => Grantable::KeyUse {
-                    module: reader.name()?,
-                    destination: reader.name()?,
-                },
-                b'o' => Grantable::Ownership,
-                b'a' => Grantable::Approver,
-                _ => return Err(malformed("what a grant gives")),
-            },
+            what: read_grantable(reader)?,
             scope: read_optional(reader)?,
             expiry: read_optional(reader)?,
             budget: read_optional(reader)?,
