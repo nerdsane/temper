@@ -257,3 +257,45 @@ scenario=a_bad_row_fails_its_own_start seed=0 commit=d12ffc164c6d475281dfc4dd76a
 Again beside main as it stood before this landed, since the Rust these scenarios share moved under the reds above: at a commit that takes the behaviour out. The commit after next puts it back.
 
 scenario=a_bad_row_fails_its_own_start seed=0 commit=2de9acf12874aa3942c7bab2c97298db3fc38865 assertion=transition 7122: t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row's row went bad before its start read it, and the nodes say [(2, Failed { why: RecoveryFailed }), (3, Starting), (1, Starting)]
+
+The door read another actor's files as its own in the simulator (docs/DST-FINDINGS.md), on the simulator as it stood:
+
+scenario=a_door_lists_its_own_actors_files_alone seed=0 commit=4812b81e05d2e7f886b54a7b9b706d4670ac6358 assertion=transition 110: a read on alone, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }, StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
+Again with the scenario as rustfmt writes it, at a commit that takes the fix out. The commit after next puts it back:
+
+scenario=a_door_lists_its_own_actors_files_alone seed=0 commit=80db15dfca409b095165afbd57e8af9bf2e849f6 assertion=transition 110: a read on alone, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }, StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
+Again with each neighbour made before the faults' stretches, at a commit that takes the fix out. The commit after next puts it back:
+
+scenario=a_door_lists_its_own_actors_files_alone seed=0 commit=334152254353594f7305beac7694e58c46ac2835 assertion=transition 110: a read on alone, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }, StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
+## Red of a door's listing having no request behind it (DST review R-7)
+
+`a_drawn_fault_reaches_a_doors_listing` ran on 4 seeds at the commit below through `ws-run`, on main's code with nothing taken out, and failed on an assertion on all 4: `Sim::call` reads the bucket's keys straight, so nothing asks the bucket for a listing, and no drawn fault can reach one.
+
+scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=7b3fd5eaefcacbdeeeb88b9908a718bcec623c4a assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=7b3fd5eaefcacbdeeeb88b9908a718bcec623c4a assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=7b3fd5eaefcacbdeeeb88b9908a718bcec623c4a assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=7b3fd5eaefcacbdeeeb88b9908a718bcec623c4a assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+
+The lines above can't count: `starting.rs` gained the caller's asking again after them, and the scenario was formatted. The same scenario ran again on the same 4 seeds at the commit below, through `ws-run`, on main's code with nothing taken out, and failed the same way.
+
+scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=4299ad596892080787d99ae18dbf2203f27ddb0b assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=4299ad596892080787d99ae18dbf2203f27ddb0b assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=4299ad596892080787d99ae18dbf2203f27ddb0b assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=4299ad596892080787d99ae18dbf2203f27ddb0b assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+
+Again beside main as it stood before this landed, since `starting.rs` moved under the lines above: at the commit below, on main's code with nothing taken out, on the same 4 seeds, the same way.
+
+scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=173a2e2e7a1f1aa4ce3032b575215273675ec25c assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=173a2e2e7a1f1aa4ce3032b575215273675ec25c assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=173a2e2e7a1f1aa4ce3032b575215273675ec25c assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=173a2e2e7a1f1aa4ce3032b575215273675ec25c assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+
+Main took `a_read_of_no_control_actor_claims_nothing` out of this folder's `mod.rs` after the lines above, so they stop counting. The commit below is main's tree with `Sim::call`'s listing back to reading the bucket's keys for one commit, and the scenario failed on the same 4 seeds the same way, through `ws-run`. The next commit puts the listing's request back.
+
+scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=804e7ea7420f6c9ceb33fbf86a38e38763672708 assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing

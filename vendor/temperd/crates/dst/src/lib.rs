@@ -59,6 +59,7 @@ use temperd_simdisk::{RunGuard, SimDisk, begin_run};
 use temperd_storage::core::Built;
 pub use temperd_storage::core::Status;
 use temperd_storage::local::LocalActors;
+use temperd_storage::names::{Listed, Listing};
 use temperd_storage::node::{Input, Node, Output};
 pub use temperd_storage::node::{IoId, Notice};
 
@@ -167,6 +168,13 @@ pub enum Step {
         node: u64,
         actor: String,
         entry: String,
+    },
+    /// This node asks the bucket whether this actor has any files, as a node's door does before anything claims it. Each
+    /// page of that listing is in the network like any other request, for the seed to carry, lose or drop.
+    ListFiles {
+        node: u64,
+        sequence: u64,
+        actor: String,
     },
     /// The next timer run of this actor, on whichever node, delivers this timer whatever its row says,
     /// as a host may: "the code may run again after a crash". `again` is the row this name last ran
@@ -618,6 +626,10 @@ pub struct Cluster<A: Actor = exec::TestActor> {
     pub landed: Vec<Landed>,
     /// Every row each holder held when its database was ready, while outputs are being recorded.
     pub restored_rows: Vec<(Activation, Vec<Row>)>,
+    /// The listings nodes' doors have out, by the request of the page each is on, as a real node's own loop holds one.
+    listings: BTreeMap<IoId, Listing>,
+    /// What came of those that ended, for whatever asked to read.
+    listings_ended: BTreeMap<IoId, Option<bool>>,
     /// Each crash that came inside a piece of work, in order.
     pub work_crashes: Vec<WorkCrash>,
     /// The most writes any commit took.
@@ -722,6 +734,8 @@ impl<A: Actor> Cluster<A> {
             entries_contended: 0,
             landed: vec![],
             restored_rows: vec![],
+            listings: BTreeMap::new(),
+            listings_ended: BTreeMap::new(),
             work_crashes: vec![],
             largest_commit_writes: 0,
             _run: begin_run(0).expect("one simulator run at a time"),
@@ -935,7 +949,8 @@ impl<A: Actor> Cluster<A> {
     }
     /// The bucket's copy of this actor's change files rots, and its owner record stays. Says how many files did.
     pub fn rot_stored_files(&mut self, actor: &str) -> usize {
-        let prefix = actor_prefix(actor);
+        // Under the actor's own folder: an actor whose name starts with this one's is another actor.
+        let prefix = format!("{}/", actor_prefix(actor));
         self.bucket
             .rot(&prefix, |key| replay::parse_file_key(key).is_some())
     }
@@ -1101,14 +1116,25 @@ impl<A: Actor> Cluster<A> {
         let rows = h.local.slot(actor)?.call(true, |txn| txn.timers())?;
         Ok(Some(rows.into_iter().map(|row| row.name).collect()))
     }
-    /// Every object the bucket holds for this actor.
+    /// What this node's listing of an actor's files found, once it has ended: `None` inside if it failed. Told once.
+    pub fn listing_ended(&mut self, id: IoId) -> Option<Option<bool>> {
+        self.listings_ended.remove(&id)
+    }
+    /// Every object the bucket holds for this actor, under its own folder: an actor whose name starts with this
+    /// one's is another actor.
     #[must_use]
     pub fn stored_keys(&self, actor: &str) -> Vec<String> {
-        let prefix = actor_prefix(actor);
+        let prefix = format!("{}/", actor_prefix(actor));
         self.bucket
             .under(&prefix)
             .map(|(key, _)| key.to_owned())
             .collect()
+    }
+    /// The first page of a listing under this prefix, as the bucket answers a request for it now. What a node's door
+    /// reads before anything claims an actor (`temperd_runtime::node::Node::has_files`).
+    #[must_use]
+    pub fn first_page(&self, prefix: &str) -> Response {
+        self.bucket.list_page(prefix, None)
     }
     /// The actors whose names start with this, that the bucket has an owner record for.
     #[must_use]
@@ -1488,6 +1514,24 @@ impl<A: Actor> Cluster<A> {
                 write,
             } => self.audit.invoke(node, actor, id, write, self.trace.len()),
             Step::Handle(id) => self.handle(id),
+            Step::ListFiles {
+                node,
+                sequence,
+                actor,
+            } => {
+                let h = self.nodes.get(&node).ok_or("node not booted")?;
+                if h.paused {
+                    return Err("node paused".into());
+                }
+                let id = IoId::Door(temperd_ownership::RequestId {
+                    process: h.node.process(),
+                    sequence,
+                });
+                let listing = Listing::of(&actor);
+                let first = listing.next_ask();
+                self.listings.insert(id, listing);
+                self.process(node, vec![Output::Send(id, first)])
+            }
             Step::Apply(id) => self.apply(id),
             Step::Deliver(id) => self.deliver(id, Outcome::Delivered),
             Step::Lose(id) => self.deliver(id, Outcome::Lost),
@@ -2490,6 +2534,22 @@ impl<A: Actor> Cluster<A> {
                 if matches!(r, Response::Failed(_)) {
                     self.coverage.insert("a lookup failed");
                 }
+            }
+            IoId::Door(_) => {
+                let Some(mut listing) = self.listings.remove(&id) else {
+                    return Ok(());
+                };
+                return match listing.heard(r) {
+                    Listed::GoesOn => {
+                        let next = listing.next_ask();
+                        self.listings.insert(id, listing);
+                        self.process(process.node, vec![Output::Send(id, next)])
+                    }
+                    Listed::Ended(has_files) => {
+                        self.listings_ended.insert(id, has_files);
+                        Ok(())
+                    }
+                };
             }
         }
         self.dispatch(process.node, Input::Completed(id, r))

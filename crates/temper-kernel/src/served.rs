@@ -26,13 +26,13 @@ use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::{Int, Time};
 use temper_step::TransitionTable;
 
-use crate::commit::{MoveMachine, Serving};
-use crate::control::{NodeHolds, is_control_actor, read_of_its_log, run_control, serving_of_row};
+use crate::commit::{MoveMachine, Serving, blamed_on_a_row, commits_of_the_tail};
+use crate::control::{NodeHolds, is_control_actor, run_control, serving_of_row};
 use crate::grants::{HeldGrants, reads_grants};
 use crate::overdue::{OverduePace, StatedOverdue};
 use crate::policy::MakesDoors;
 use crate::scope::{ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
-use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
+use crate::start::{BundleUnreadable, NotRecovered, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Txn};
 
 /// One app's bundle as a node holds it: its table, or why what its store holds is none, and what its moves run under.
@@ -295,27 +295,24 @@ impl ServedMachine {
         }
     }
 
-    /// Its moves, deciding under what its node has adopted of its app's grants by now, at this time (S-POLICY-04). Until it
+    /// Its moves decide under what its node has adopted of its app's grants by now, at this time (S-POLICY-04). Until it
     /// has adopted any they decide nothing: that fails, so nothing commits and a caller or a timer's retry comes again.
-    fn moves_under_the_grants(&mut self, now_ms: u64) -> Result<&mut MoveMachine, MachineError> {
-        let adopted = self.grants.as_ref().map(|grants| {
-            let adopted = grants.adopted();
-            if adopted.is_none() {
-                grants.need();
-            }
-            adopted
-        });
-        let Some(adopted) = adopted else {
-            return self.moves();
+    /// What fails says so in words, and the moves its caller runs next are reached apart from them.
+    fn decide_under_the_grants(&mut self, now_ms: u64) -> Result<(), MachineError> {
+        let Some(grants) = &self.grants else {
+            return Ok(());
         };
-        let Some(adopted) = adopted else {
+        let Some(adopted) = grants.adopted() else {
+            grants.need();
             return Err(MachineError(String::from(
                 "this node has not yet heard what this app's control actor holds of its grants",
             )));
         };
-        let moves = self.moves()?;
-        moves.decides_under(adopted.authority_at(&Time(Int::from_i128(i128::from(now_ms)))));
-        Ok(moves)
+        let authority = adopted.authority_at(&Time(Int::from_i128(i128::from(now_ms))));
+        if let Some(moves) = &mut self.moves {
+            moves.decides_under(authority);
+        }
+        Ok(())
     }
 
     fn moves(&mut self) -> Result<&mut MoveMachine, MachineError> {
@@ -440,22 +437,31 @@ impl ActorMachine for ServedMachine {
         }
     }
 
-    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), NotRecovered> {
         // Its control actor stands as this too, since what an app stands as is what that actor's start came to.
         if self.unreadable.is_some() {
-            return Err(StartFailure::MalformedBundle);
+            return Err(StartFailure::MalformedBundle.into());
         }
         if is_control_actor(running) {
             // What an app stands as is what its control actor's start came to, so a bundle that can't be loaded shows.
             if let Some(moves) = &mut self.moves {
                 moves.load_bundle(running)?;
             }
-            self.control_read = Some(read_of_its_log(txn)?);
+            // Its start reads the end of its log, which holds no record of the app's, so no read door has anything to
+            // decide (S-CLUSTER-06).
+            self.control_read = Some(match commits_of_the_tail(txn) {
+                Ok(commits) if commits.is_empty() => Ok(ReadAnswer::Absent),
+                Ok(_) => Ok(ReadAnswer::Found),
+                Err(why) => {
+                    blamed_on_a_row(why, txn)?;
+                    Err(StartFailure::CorruptRecord)
+                }
+            });
             return Ok(());
         }
         match &mut self.moves {
             Some(moves) => moves.recovered(running, txn),
-            None => Err(StartFailure::RecoveryFailed),
+            None => Err(StartFailure::RecoveryFailed.into()),
         }
     }
 
@@ -490,19 +496,22 @@ impl ActorMachine for ServedMachine {
             grants.need();
             return Ok(None);
         }
-        self.moves_under_the_grants(now_ms)?
-            .told_on_nothing(running, request, now_ms)
+        self.decide_under_the_grants(now_ms)?;
+        self.moves()?.told_on_nothing(running, request, now_ms)
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        self.moves_under_the_grants(txn.now())?.handle(request, txn)
+        self.decide_under_the_grants(txn.now())?;
+        self.moves()?.handle(request, txn)
     }
 
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
-        self.moves_under_the_grants(txn.now())?.on_timer(timer, txn)
+        self.decide_under_the_grants(txn.now())?;
+        self.moves()?.on_timer(timer, txn)
     }
 
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
-        self.moves_under_the_grants(txn.now())?.on_give_up(timer, txn)
+        self.decide_under_the_grants(txn.now())?;
+        self.moves()?.on_give_up(timer, txn)
     }
 }
