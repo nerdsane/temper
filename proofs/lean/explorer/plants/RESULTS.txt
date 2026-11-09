@@ -14,6 +14,7 @@ caught encoding-not-one-to-one: hashTable_is_lawful
 caught initial-state-dropped: first_level
 caught line-ignores-the-action: enables_iff
 caught line-reads-only-the-first-move: enables_iff
+caught line-reads-what-it-did-not-expand: expanded_is_stored the_lines_agree_when_exhausted never_enabled_expanded_is_exact never_enabled_expanded_is_exact_up_to_renaming
 caught move-dropped: mem_successors
 caught moves-not-renamed-back: undoRenamings_replays
 caught new-state-not-kept: keepNew_holds kept_is_new new_is_kept kept_has_no_duplicates
@@ -43,4 +44,4 @@ caught swap-may-land-elsewhere: bring_to_front
 caught table-compares-only-the-hash: hashTable_is_lawful
 caught trail-in-wrong-order: Trail.IsReal.extend
 caught tried-may-all-be-stuck: one_order_keeps_a_violation_counting one_order_keeps_what_can_run_counting
-45 of 45 plants caught
+46 of 46 plants caught
