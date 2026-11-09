@@ -313,14 +313,24 @@ impl App {
     pub fn group_root<'a>(&'a self, record: &'a Name) -> &'a Name /*~ named top ~*/
     /*~ ensures *top == group_top(*self, *record), ~*/ {
         let mut current = record;
+        // A type with no parent stays the top however many more steps are taken, so none of them looks it up again.
+        let mut at_the_top = false;
         for _ in /*~ it: ~*/ self.records.iter()
-        /*~ invariant *current == gone_up(*self, *record, it.index@ as nat), ~*/
+        /*~
+            invariant
+                *current == gone_up(*self, *record, it.index@ as nat),
+                at_the_top ==> !(first_record(self.records@, *current) matches Some(Record { parent: Some(_), .. })),
+        ~*/
         {
-            if let Some(Record {
-                parent: Some(parent), ..
-            }) = self.record(current)
-            {
-                current = parent;
+            if !at_the_top {
+                if let Some(Record {
+                    parent: Some(parent), ..
+                }) = self.record(current)
+                {
+                    current = parent;
+                } else {
+                    at_the_top = true;
+                }
             }
         }
         current
