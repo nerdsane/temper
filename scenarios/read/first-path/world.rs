@@ -12,7 +12,7 @@ use p256::ecdsa::{Signature, SigningKey};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::mem;
 use temper_admission::gate::{bundle_hash, verdict_on};
-use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, Asking, Turn};
+use temper_api::{Api, ApiAnswer, ApiRequest, Asking, Turn};
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::principal::{CallerKind, Principal};
@@ -277,9 +277,9 @@ impl Shell {
                     self.out[index].at = At::Asking { asking, out: false };
                     return Ok(());
                 }
-                Turn::Admit(Admitting { bundle }) => {
-                    let verdict = verdict_on(&bundle, Vec::new());
-                    turn = self.api.admitted(Admitting { bundle }, Some(&verdict), now_ms);
+                Turn::Admit(asked) => {
+                    let verdict = verdict_on(&asked.bundle, Vec::new());
+                    turn = self.api.admitted(asked, Some(&verdict), now_ms);
                 }
                 Turn::Done(answer) => {
                     self.judge(index, &answer)?;
