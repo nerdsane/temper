@@ -87,7 +87,7 @@ The node was started again told of the app and `46411c69...`, as `tools/first-ru
 
 ## Run 3, at `18c715b1`: the same path, as printed
 
-`18c715b1` is main at `b57684ee` with one scenario added and no product code changed, after `user-big-app` moved the checker's key again (finding 64). It ran from 18:41 to 18:50 UTC on `workspace-temper-v2-9` at a load of 99 to 131 on 16 threads, with the node's start up on its first try each time. It is one script, `user-first-time/journey.sh` with `user-first-time/lib.sh`, on the apps in `user-first-time/apps/`, and what it printed is `user-first-time/run3.txt`, whole.
+A first try at `1fd834e6`, main at `11c17197`, stopped where run 1 did: admission said `the proof checker is not the one this release's key names` of all three apps, in 28 to 37 s, and the node's start then stopped 8 times in a row at its bucket probe on a host at load 109 (finding 62). `18c715b1` is main at `b57684ee` with one scenario added and no product code changed, after `user-big-app` moved the checker's key again (finding 64). It ran from 18:41 to 18:50 UTC on `workspace-temper-v2-9` at a load of 99 to 131 on 16 threads, with the node's start up on its first try each time. It is one script, `user-first-time/journey.sh` with `user-first-time/lib.sh`, on the apps in `user-first-time/apps/`, and what it printed is `user-first-time/run3.txt`, whole.
 
 | Tried | Answered |
 |---|---|
@@ -126,7 +126,7 @@ The node was started again told of the app and `46411c69...`, as `tools/first-ru
 | A read and a `lend` of a 1025-byte id | 404 `undeclared_route` each |
 | `GET Loan('hammer')`, and `lend` and `GET` of `plane` | 200 each, as before, the `lend` still with `"chain_head":""` |
 
-`what_is_no_id_is_no_outage` was red at `18c715b1` on seed 0, with `a read of an empty id should have been refused with a typed reason, and got 503 {"code":"unavailable"}`, and passed seeds 0, 1 and 2 twice at `4405175b`, with `cargo build --workspace` and `cargo fmt --all --check` passing there.
+`what_is_no_id_is_no_outage` was red at `18c715b1` on seed 0, with `a read of an empty id should have been refused with a typed reason, and got 503 {"code":"unavailable"}`, and passed seeds 0, 1 and 2 twice at `4405175b`, and again at `87aae69c`, main at `bc309b9a` merged in, with `cargo build --workspace` and `cargo fmt --all --check` passing at each.
 
 ## What `docs/` doesn't tell a person
 
