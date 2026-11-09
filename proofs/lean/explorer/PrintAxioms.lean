@@ -32,6 +32,14 @@ import Explorer
 #print axioms Explorer.explore_finds_a_violation_within_its_bounds
 #print axioms Explorer.explore_never_enabled_is_exact
 
+-- What the line the Rust prints reads
+#print axioms Explorer.search_expanded
+#print axioms Explorer.this_line_says_less
+#print axioms Explorer.the_lines_agree_when_exhausted
+#print axioms Explorer.never_enabled_expanded_is_exact
+#print axioms Explorer.never_enabled_expanded_is_exact_up_to_renaming
+#print axioms Explorer.explore_never_enabled_expanded_is_exact
+
 -- Trying one order
 #print axioms Explorer.one_order_keeps_a_violation
 #print axioms Explorer.one_order_finds_a_violation

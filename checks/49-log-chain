@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Each actor's log is hash-chained, a receipt and a read name the head at what they reflect, and the owner-only read of a
+# range gives a tool what it verifies from. This runs the real machine and walks what it answers, an
+# honest log and each way root can change one. A live cluster under QA's hands is S-LOG-07's own route, and this is what
+# holds the code it runs on.
+# covers = ["S-LOG-07"]
+# route = "structure"
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+mkdir -p "$libs" || exit 2
+CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-step -p temper-kernel -p temper-policy || exit 2
+debug="$libs/debug"
+rustc --edition 2024 --cap-lints allow -o "$built/chain" -L "dependency=$debug/deps" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    --extern "temper_step=$debug/libtemper_step.rlib" \
+    --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+    --extern "temper_policy=$debug/libtemper_policy.rlib" \
+    checks/log-chain/chain.rs || exit 2
+"$built/chain"

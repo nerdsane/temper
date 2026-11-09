@@ -1,0 +1,11 @@
+wrong: the line the Rust prints reads every state it holds, the level it never went on from too
+must-break: never_enabled_expanded_is_exact
+--- a/Explorer/Expanded.lean
++++ b/Explorer/Expanded.lean
+@@ -23,5 +23,5 @@
+ /-- The states it went on from: every level before the one it stopped at. -/
+ def Report.expandedStates (report : Report State Move) : List State :=
+-  (report.visited.filter fun trail => trail.newestFirst.length < report.depthReached).map Trail.last
++  report.visited.map Trail.last
+ 
+ /-- The actions on `actions` that no state it went on from enables: the line the Rust prints. -/
