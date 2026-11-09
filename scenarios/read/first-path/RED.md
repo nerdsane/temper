@@ -66,6 +66,10 @@ Again beside main as it stood before this landed, since the Rust these scenarios
 
 scenario=a_path_names_the_record_it_moves seed=1 commit=2de9acf12874aa3942c7bab2c97298db3fc38865 assertion=a path naming a set no app declares made a second note n1, at Some("teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Elsewhere-n1") beside Some("teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Note-n1"): {"actor":"teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Elsewhere-n1","position":0,"chain_head":"","bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","mark":"recorded"}
 
+What is no id (S-IR-05), found used as a user (`docs/used-as-a-user/user-first-time.md`, finding 58): the route kept an id as text, and an id it couldn't parse reached the kernel as no bytes, which read as an outage.
+
+scenario=what_is_no_id_is_no_outage seed=0 commit=18c715b177ddb947e0a4e4649f0aa0f482c0a7d3 assertion=a read of an empty id should have been refused with a typed reason, and got 503 {"code":"unavailable"}
+
 ## The read route, red at last, and under the seed's faults
 
 `read_route_answers_what_the_door_minted` landed with its code in ab971864b and had no line here, so it counted for nothing, and it drew no fault but the holder deaths a script draws. It now runs its reads again under the seed's faults and reads the record once more after them. The commit below made the read route name the position after the one it read, so the owner's read no longer reflects the move's position, and each seed failed on that. The next commit puts the line back exactly.
