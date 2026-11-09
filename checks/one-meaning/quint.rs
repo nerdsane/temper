@@ -6,14 +6,15 @@
 //!   records must be Quint's, and no move Quint takes may be one the step refuses, unless a generated rule check does,
 //!   which Quint's wrapper has no copy of and where a trace stops counting.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use temper_ir::kinds::App;
+use temper_ir::kinds::action::Action;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
-use temper_ir::kinds::record::STAMP_NAMES;
-use temper_ir::schema::ServerValues;
+use temper_ir::schema::{InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_step::interpret::Refusal;
 use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable, step};
@@ -271,63 +272,166 @@ fn principal_of(json: &Json) -> Option<Principal> {
     })
 }
 
-fn without_stamps(fields: &BTreeMap<Name, Value>) -> BTreeMap<Name, Value> {
-    let mut left = fields.clone();
-    left.retain(|field, _| !STAMP_NAMES.contains(&field.as_str()));
-    left
-}
-
 fn pick<'a>(picks: &'a Json, key: &str) -> Option<&'a Json> {
     let (present, value) = tag(picks.get(key)?)?;
     (present == "Some").then_some(value)
 }
 
-/// What one trace came to against the step.
+/// What the traces of one file came to against the step.
 #[derive(Debug, Default)]
 pub struct TraceTally {
     pub moves: u64,
     pub stopped_at_a_rule: u64,
+    /// Traces given up at a move this can't ask the step: one whose input only the kernel can give.
+    pub stopped_at_what_cant_be_asked: u64,
     pub broken: Vec<String>,
 }
 
-/// Replays one trace of one record type's table through the step. `table_var` holds the rows of `record`.
+/// Each record type's field this can read back from Quint: a blob's hash and a principal Quint only stands in for.
+fn fields_compared(app: &App, record: &Name) -> BTreeMap<Name, Type> {
+    let fields = app
+        .record(record)
+        .map(|declared| declared.fields.as_slice())
+        .unwrap_or_default();
+    fields
+        .iter()
+        .filter(|field| !field.ty.holds_server_only_value())
+        .map(|field| (field.name.clone(), field.ty.clone()))
+        .collect()
+}
+
+/// The actor of the top record of this id: the first part of an `IdOf`.
+fn actor_of(json: &Json) -> Option<String> {
+    let (_, parts) = tag(json)?;
+    Some(parts.as_array()?.first()?.as_str()?.to_owned())
+}
+
+/// Each record of this type the step's actors hold, by id, with the fields this compares and what is left out here.
+fn rows_of_the_step(
+    app: &App,
+    actors: &BTreeMap<String, ActorRecords>,
+    record: &Name,
+    compared: &BTreeMap<Name, Type>,
+) -> BTreeMap<OpaqueId, BTreeMap<Name, Value>> {
+    let mut rows = BTreeMap::new();
+    for actor in actors.values() {
+        if let Some(Value::Map(held)) = actor.tables_for_group(app, record).get(record) {
+            for (id, row) in held {
+                if let (Value::Id { id, .. }, Value::Record(fields)) = (id, row) {
+                    let mut fields = fields.clone();
+                    fields.retain(|field, _| compared.contains_key(field));
+                    rows.insert(id.clone(), fields);
+                }
+            }
+        }
+    }
+    rows
+}
+
+/// Each record of a table in Quint's state, as the same.
+fn rows_in_quint(
+    state: &Json,
+    var: &str,
+    compared: &BTreeMap<Name, Type>,
+) -> Option<BTreeMap<OpaqueId, BTreeMap<Name, Value>>> {
+    let row_type = Type::Record(compared.clone());
+    let mut rows = BTreeMap::new();
+    for pair in state.get(var)?.get("#map")?.as_array()? {
+        let [key, row] = pair.as_array()? else {
+            return None;
+        };
+        let Value::Record(fields) = value_of(row, &row_type)? else {
+            return None;
+        };
+        rows.insert(opaque_id(key)?, fields);
+    }
+    Some(rows)
+}
+
+/// The action a wrapper's move names: its own name, or for a first move on an absent id, that with `_first` after it.
+fn action_taken<'a>(app: &'a App, taken: &str) -> Option<&'a Action> {
+    let named = taken.strip_prefix("do_")?;
+    app.action(&name(named))
+        .or_else(|| app.action(&name(named.strip_suffix("_first")?)))
+}
+
+/// Does this action compute what Quint's stubs can't, the library's format or a cron's next time? What those give stays
+/// out of the comparison.
+fn holds_what_quint_stubs(action: &Action) -> bool {
+    let read = format!("{action:?}");
+    read.contains("Format {") || read.contains("CronNext {")
+}
+
+/// Takes out of the comparison the text and time fields that differ, after such an action.
+fn leave_out_what_was_stubbed(
+    left_out: &mut BTreeSet<(OpaqueId, Name)>,
+    compared: &BTreeMap<Name, Type>,
+    in_quint: &BTreeMap<OpaqueId, BTreeMap<Name, Value>>,
+    of_the_step: &BTreeMap<OpaqueId, BTreeMap<Name, Value>>,
+) {
+    for (id, row) in in_quint {
+        let Some(other) = of_the_step.get(id) else {
+            continue;
+        };
+        for (field, value) in row {
+            let is_stubbed_type = matches!(compared.get(field), Some(Type::Text | Type::Time));
+            if is_stubbed_type && other.get(field) != Some(value) {
+                left_out.insert((id.clone(), field.clone()));
+            }
+        }
+    }
+}
+
+fn without_left_out(
+    rows: &BTreeMap<OpaqueId, BTreeMap<Name, Value>>,
+    left_out: &BTreeSet<(OpaqueId, Name)>,
+) -> BTreeMap<OpaqueId, BTreeMap<Name, Value>> {
+    let mut kept = rows.clone();
+    for (id, row) in &mut kept {
+        row.retain(|field, _| !left_out.contains(&(id.clone(), field.clone())));
+    }
+    kept
+}
+
+/// Replays one trace through the step, every table after each move. `tables` says which variable holds which type.
 pub fn replay_trace(
     table: &TransitionTable,
-    table_var: &str,
-    record: &Name,
+    tables: &BTreeMap<Name, String>,
     trace: &Json,
     tally: &mut TraceTally,
 ) -> Option<()> {
     let app = table.app();
-    let declared = app.record(record)?;
-    let fields: BTreeMap<Name, Type> = declared
-        .fields
-        .iter()
-        .map(|field| (field.name.clone(), field.ty.clone()))
-        .collect();
-    let row_type = Type::Record(fields);
     let states = trace.get("states")?.as_array()?;
-    let mut actors: BTreeMap<OpaqueId, ActorRecords> = BTreeMap::new();
+    let mut actors: BTreeMap<String, ActorRecords> = BTreeMap::new();
+    let mut left_out: BTreeSet<(OpaqueId, Name)> = BTreeSet::new();
     for pair in states.windows(2) {
         let [before, after] = pair else {
             return None;
         };
         let taken = after.get("mbt::actionTaken")?.as_str()?;
-        let Some(action_name) = taken.strip_prefix("do_") else {
-            continue;
-        };
-        let Some(action) = app.action(&name(action_name)) else {
+        let Some(action) = action_taken(app, taken) else {
             continue;
         };
         let picks = after.get("mbt::nondetPicks")?;
-        let id = opaque_id(pick(picks, "id")?)?;
+        let id_picked = pick(picks, "id")?;
+        let id = opaque_id(id_picked)?;
         let principal = principal_of(pick(picks, "principal")?)?;
         let now = Time(Int::from_i128(number(before.get("now")?)?));
         let mut given = Vec::new();
+        let mut only_the_kernel = false;
         for key in &action.input.keys {
-            if let Some(value) = pick(picks, &format!("k_{}", key.name.as_str())) {
-                given.push((key.name.as_str().to_owned(), value_of(value, &key.ty)?));
+            only_the_kernel |= matches!(key.source, InputSource::Server(_));
+            match pick(picks, &format!("k_{}", key.name.as_str())).map(|value| value_of(value, &key.ty)) {
+                Some(Some(value)) if matches!(key.source, InputSource::Caller) => {
+                    given.push((key.name.as_str().to_owned(), value));
+                }
+                Some(None) => only_the_kernel = true,
+                Some(Some(_)) | None => {}
             }
+        }
+        if only_the_kernel {
+            tally.stopped_at_what_cant_be_asked = tally.stopped_at_what_cant_be_asked.saturating_add(1);
+            return Some(());
         }
         let server = ServerValues {
             principal: principal.clone(),
@@ -348,7 +452,7 @@ pub fn replay_trace(
             principal,
             cause: Cause::Request,
         };
-        let records = actors.entry(id.clone()).or_default();
+        let records = actors.entry(actor_of(id_picked)?).or_default();
         tally.moves = tally.moves.saturating_add(1);
         match step(table, records, &one) {
             StepOutcome::Refused(refused) => {
@@ -359,6 +463,10 @@ pub fn replay_trace(
                     tally.stopped_at_a_rule = tally.stopped_at_a_rule.saturating_add(1);
                     return Some(());
                 }
+                if !left_out.is_empty() {
+                    tally.stopped_at_what_cant_be_asked = tally.stopped_at_what_cant_be_asked.saturating_add(1);
+                    return Some(());
+                }
                 tally.broken.push(format!(
                     "{taken} on {}: Quint took it, and the step refused it for {:?}",
                     id.as_str(),
@@ -366,30 +474,47 @@ pub fn replay_trace(
                 ));
                 return Some(());
             }
-            StepOutcome::Applied(moved) => {
-                let next = moved.next_records().clone();
-                let fields = next.record(record, &id)?;
-                let rows = after.get(table_var)?.get("#map")?.as_array()?;
-                let row = rows.iter().find_map(|pair| {
-                    let [key, row] = pair.as_array()? else {
-                        return None;
-                    };
-                    (opaque_id(key)? == id).then_some(row)
-                })?;
-                let in_quint = value_of(row, &row_type)?;
-                if in_quint != Value::Record(without_stamps(fields)) {
-                    tally.broken.push(format!(
-                        "{taken} on {}: Quint left {in_quint:?}, and the step {:?}",
-                        id.as_str(),
-                        without_stamps(fields)
-                    ));
-                    return Some(());
-                }
-                *records = next;
+            StepOutcome::Applied(moved) => *records = moved.next_records().clone(),
+        }
+        for (record, var) in tables {
+            let compared = fields_compared(app, record);
+            let in_quint = rows_in_quint(after, var, &compared)?;
+            let of_the_step = rows_of_the_step(app, &actors, record, &compared);
+            if holds_what_quint_stubs(action) {
+                leave_out_what_was_stubbed(&mut left_out, &compared, &in_quint, &of_the_step);
+            }
+            let (in_quint, of_the_step) = (
+                without_left_out(&in_quint, &left_out),
+                without_left_out(&of_the_step, &left_out),
+            );
+            if in_quint != of_the_step {
+                tally.broken.push(format!(
+                    "{taken} on {}: Quint's {} are {in_quint:?}, and the step's {of_the_step:?}",
+                    id.as_str(),
+                    record.as_str()
+                ));
+                return Some(());
             }
         }
     }
     Some(())
+}
+
+/// Which module's table holds which record type: `module <name> {` and the `RecordDecl` under it.
+pub fn tables_of(spec: &str) -> BTreeMap<Name, String> {
+    let mut tables = BTreeMap::new();
+    let mut module = None;
+    for line in spec.lines() {
+        if let Some(rest) = line.strip_prefix("module ") {
+            module = rest.split_whitespace().next();
+        }
+        if let (Some(module), Some(rest)) = (module, line.split_once("RecordDecl = { name: \"")) {
+            if let Some((record, _)) = rest.1.split_once('"') {
+                tables.insert(name(record), format!("{module}_rows"));
+            }
+        }
+    }
+    tables
 }
 
 /// Random traces of one file on Quint's TypeScript backend, as files in `dir`.
