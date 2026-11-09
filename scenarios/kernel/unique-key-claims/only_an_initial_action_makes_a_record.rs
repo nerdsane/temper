@@ -107,6 +107,7 @@ fn ids_name_their_actors(run: &mut Run) -> Result<(), Failure> {
 }
 
 fn nothing_else_makes_a_record(run: &mut Run) -> Result<(), Failure> {
+    let claims_before = run.facts(&super::accounts::the_registry())?.len();
     let mut turns = Schedule::stream(run.seed, "absent ids");
     for at in 0..2 * NOT_INITIAL.len() {
         let (called, email) = NOT_INITIAL[turns.choose(NOT_INITIAL.len())];
@@ -151,7 +152,7 @@ fn nothing_else_makes_a_record(run: &mut Run) -> Result<(), Failure> {
     holds(
         run,
         "a move that could not commit claimed a value",
-        run.facts(&registry)?.is_empty(),
+        run.facts(&registry)?.len() == claims_before,
     )
 }
 
