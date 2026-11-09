@@ -54,7 +54,7 @@ pub struct Raises {
 /// Each least thing this statement lets its principal do, with the condition it holds under.
 fn powers_of<'a>(app: &App, statement: &'a Statement) -> Vec<(Power, Option<&'a Expr>)> {
     let condition = statement.condition.as_ref();
-    let powers = match &statement.what {
+    let powers: Vec<Power> = match &statement.what {
         What::Moves { actions, .. } => actions.iter().map(|one| Power::Move(one.0.clone())).collect(),
         What::Reads { record, fields } => {
             let fields: Vec<Name> = match fields {
@@ -72,8 +72,7 @@ fn powers_of<'a>(app: &App, statement: &'a Statement) -> Vec<(Power, Option<&'a 
         }
         What::ReadsOfApp(part) => alloc::vec![Power::ReadOfApp(*part)],
     };
-    let with_condition = |power| (power, condition);
-    Vec::into_iter(powers).map(with_condition).collect()
+    powers.into_iter().map(|power| (power, condition)).collect()
 }
 
 /// What this decision's statements say of this principal.
@@ -93,8 +92,7 @@ fn beyond(app: &App, who: &Who, grant: &Who) -> Option<Power> {
             .any(|(held, under)| held == power && (under.is_none() || *under == condition));
         permitted && !taken_back.iter().any(|(forbidden, _)| forbidden == power)
     };
-    let gained = said_of(app, grant, Decision::Permit).into_iter();
-    gained
+    said_of(app, grant, Decision::Permit)
         .into_iter()
         .find(|(power, condition)| !covered(power, *condition))
         .map(|(power, _)| power)

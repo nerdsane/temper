@@ -28,8 +28,8 @@ use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
-use temper_ir::scope::AppId;
 use temper_ir::limits::IDEMPOTENCY_KEY;
+use temper_ir::scope::AppId;
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 
@@ -652,9 +652,10 @@ fn gives_value(gives: &Grantable) -> Result<Value, MachineError> {
         Grantable::Group(GroupRef(group)) => sum(GROUP, Some(named(group))),
         Grantable::Role(RoleRef(role)) => sum(ROLE, Some(named(role))),
         Grantable::ConsequenceClass(class) => sum(CLASS, Some(named(class))),
-        Grantable::KeyUse { module, destination } => {
-            sum(KEY_USE, Some(Value::List(alloc::vec![named(module), named(destination)])))
-        }
+        Grantable::KeyUse { module, destination } => sum(
+            KEY_USE,
+            Some(Value::List(alloc::vec![named(module), named(destination)])),
+        ),
         Grantable::Ownership => sum(OWNERSHIP, None),
         Grantable::Approver => sum(APPROVER, None),
     }
@@ -737,7 +738,8 @@ impl Held {
 
     fn apply(&mut self, commit: &CommitRecord, row: &WrittenRecord) {
         let word = |word: &str| Name::parse(word).ok().and_then(|word| row.fields.get(&word).cloned());
-        let (Some(holder), Some(gives)) = (user_of(&row.fields, HOLDER), word(GIVES).as_ref().and_then(gives_in)) else {
+        let (Some(holder), Some(gives)) = (user_of(&row.fields, HOLDER), word(GIVES).as_ref().and_then(gives_in))
+        else {
             return;
         };
         let scope = word(SCOPE);
@@ -779,7 +781,9 @@ pub fn grants_in(log: &[CommitRecord]) -> Vec<Grant> {
 /// The current owners at the end of this control actor's log, one each however often they were given it: whoever holds
 /// an ownership grant it holds and has not been erased (S-POLICY-09).
 pub fn owners_in(log: &[CommitRecord]) -> Vec<OpaqueId> {
-    let holders = grants_in(log).into_iter().filter(|one| one.gives == Grantable::Ownership);
+    let holders = grants_in(log)
+        .into_iter()
+        .filter(|one| one.gives == Grantable::Ownership);
     let owners: BTreeSet<OpaqueId> = holders.map(|one| one.holder).collect();
     owners.into_iter().collect()
 }
@@ -826,7 +830,10 @@ pub fn owner_news(commit: &CommitRecord, app: AppId) -> Option<ControlRequest> {
         });
     }
     if action == PlatformAction::EraseUser {
-        let person = commit.written.iter().find_map(|row| user_of(&row.fields, field::USER))?;
+        let person = commit
+            .written
+            .iter()
+            .find_map(|row| user_of(&row.fields, field::USER))?;
         return Some(ControlRequest::OwnerErased { person, principal, key });
     }
     None
