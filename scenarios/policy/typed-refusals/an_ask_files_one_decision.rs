@@ -76,12 +76,15 @@ fn waiting_on(decision: &PendingDecision) -> Waiting {
 }
 
 fn asking(asked: &Asked, record: &OpaqueId, caller: &Principal) -> Vec<u8> {
-    let request = ControlRequest::AskDecision {
+    control_body(&ControlRequest::AskDecision {
         asked: asked.clone(),
         record: record.clone(),
         principal: caller.clone(),
-    };
-    request.to_bytes().expect("an ask has a form")
+    })
+}
+
+fn control_body(request: &ControlRequest) -> Vec<u8> {
+    request.to_bytes().expect("a control request has a form")
 }
 
 fn logged(rows: &[(Vec<u8>, Vec<u8>)]) -> Result<Vec<CommitRecord>, String> {
@@ -185,15 +188,15 @@ impl Run {
         }
     }
 
+    /// The control actor's log as its node has it, which a script reads right after asking it something.
     fn log(&self) -> Result<Vec<CommitRecord>, Failure> {
         let world = self.sim.world();
         let view = world.nodes().into_iter().find(|node| node.id() == NODE);
-        let rows = view.map_or(Ok(None), |node| node.rows(&control(), LOG_PREFIX));
-        match rows {
-            Ok(Some(rows)) => logged(&rows).or_else(|why| self.fail(why)),
-            Ok(None) => Ok(vec![]),
-            Err(why) => self.fail(why),
-        }
+        let rows = view.map(|node| node.rows(&control(), LOG_PREFIX));
+        let Some(Ok(Some(rows))) = rows else {
+            return self.fail(format!("the node has no control log to read: {rows:?}"));
+        };
+        logged(&rows).or_else(|why| self.fail(why))
     }
 
     fn decisions_filed(&self) -> Result<Vec<PendingDecision>, Failure> {
@@ -201,6 +204,7 @@ impl Run {
     }
 
     fn refusals_file_nothing(&mut self) -> Result<(), Failure> {
+        self.answer(&control(), &control_body(&ControlRequest::Pointer))?;
         let ticket = actor_of("t1");
         let refused_move = MoveRequest {
             action: name("Hold"),
@@ -220,6 +224,7 @@ impl Run {
         };
         let body = read.to_bytes().expect("a read has a form");
         self.answer(&ticket, &body)?;
+        self.answer(&control(), &control_body(&ControlRequest::Pointer))?;
         let filed = self.decisions_filed()?;
         if !filed.is_empty() {
             return self.fail(format!("nothing asked, and these decisions wait: {filed:?}"));
@@ -290,9 +295,10 @@ impl Run {
         self.sim.run(&mut self.decisions)?;
         self.sim.quiet(&mut self.decisions)?;
         self.decisions.load.clear();
-        let filed = self.decisions_filed()?;
-        for (body, decision) in self.decisions.heard.clone() {
-            let reply = self.answer(&control(), &body)?;
+        let heard = self.decisions.heard.clone();
+        for (body, decision) in &heard {
+            let decision = *decision;
+            let reply = self.answer(&control(), body)?;
             match ControlReply::from_bytes(&reply) {
                 Ok(ControlReply::DecisionWaits { decision: again }) if again == decision => {}
                 other => {
@@ -301,11 +307,15 @@ impl Run {
                     ));
                 }
             }
-            if !filed.iter().any(|one| one.id == decision) {
-                return self.fail(format!("an ask heard decision {decision}, and the log lost it"));
-            }
         }
-        Ok(())
+        let filed = self.decisions_filed()?;
+        match heard
+            .values()
+            .find(|decision| !filed.iter().any(|one| one.id == **decision))
+        {
+            Some(lost) => self.fail(format!("an ask heard decision {lost}, and the log lost it")),
+            None => Ok(()),
+        }
     }
 }
 

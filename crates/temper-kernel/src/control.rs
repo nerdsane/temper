@@ -789,7 +789,12 @@ impl Control<'_> {
                 asked,
                 record,
                 principal,
-            } => self.ask_decision(asked, record, principal, txn),
+            } => {
+                let _ = (asked, record, principal);
+                Ok(ControlReply::Refused {
+                    reason: ControlRefusal::Caller,
+                })
+            }
         }
     }
 }

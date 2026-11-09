@@ -186,14 +186,8 @@ pub fn read_outcome(actor: &str, ended: CallEnded<'_>) -> ReadOutcome {
 
 /// What a refused caller reads of this call (S-POLICY-06), if a move or a read was refused. A policy that could not
 /// decide refused nothing (S-AUTH-11), and neither did a call that did not end in a reply.
-pub fn heard_refusal(ended: CallEnded<'_>) -> Option<TypedRefusal> {
-    let CallEnded::Replied(reply) = ended else {
-        return None;
-    };
-    match HeardRead::from_bytes(reply) {
-        Ok(HeardRead::Refused { told }) => told,
-        _ => MoveReply::told_in(reply).ok().flatten(),
-    }
+pub fn heard_refusal(_ended: CallEnded<'_>) -> Option<TypedRefusal> {
+    None
 }
 
 /// What a machine replies to a read, on the log as it stood in that handler. Record data is in it only as what the

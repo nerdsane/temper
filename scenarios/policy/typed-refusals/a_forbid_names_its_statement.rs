@@ -12,8 +12,8 @@ use temper_kernel::commit::MoveTable;
 use temper_kernel::refusal::{HowToAsk, RefusedBy, TypedRefusal, WouldPass};
 use temper_sim::{Failure, Schedule};
 
-/// The name a forbid of `Purge` gets under this table, and how the run came to it.
-fn name_of_the_forbid<T: MoveTable>(seed: u64) -> Result<String, Ending> {
+/// The name a forbid of `Purge` gets under this table, which must say this of what would pass.
+fn name_of_the_forbid<T: MoveTable>(seed: u64, would_pass: WouldPass) -> Result<String, Ending> {
     let mut script = Script::<T>::start(seed, one_node()).map_err(could_not_start)?;
     let mut held = None;
     let went = (|| -> Result<(), Failure> {
@@ -24,7 +24,7 @@ fn name_of_the_forbid<T: MoveTable>(seed: u64) -> Result<String, Ending> {
         };
         let wanted = TypedRefusal {
             refused_by: told.refused_by.clone(),
-            would_pass: WouldPass::Nothing,
+            would_pass,
             how_to_ask: HowToAsk::NoDecisionHelps,
         };
         script.is(&told, &wanted)?;
@@ -66,15 +66,15 @@ fn a_condition_can_stop_holding(seed: u64) -> Ending {
 }
 
 pub fn run(seed: u64) -> Ending {
-    let first = match name_of_the_forbid::<Served>(seed) {
+    let first = match name_of_the_forbid::<Served>(seed, WouldPass::Nothing) {
         Ok(name) => name,
         Err(ending) => return ending,
     };
-    let moved = match name_of_the_forbid::<ServedMoved>(seed) {
+    let moved = match name_of_the_forbid::<ServedMoved>(seed, WouldPass::Nothing) {
         Ok(name) => name,
         Err(ending) => return ending,
     };
-    let changed = match name_of_the_forbid::<ServedChanged>(seed) {
+    let changed = match name_of_the_forbid::<ServedChanged>(seed, WouldPass::ForbidNoLongerHolding) {
         Ok(name) => name,
         Err(ending) => return ending,
     };
