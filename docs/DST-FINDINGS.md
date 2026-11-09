@@ -116,7 +116,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the promise, not the code. The code does what the model's `Request` and S-1(c) say.
 - **Fixed:** not fixed. A default on S-COMMIT-03 reads a refusal as answering only its own attempt, as of the position it names, and that waits on Sesh. So a receipt settles a key and a refusal does not, while a caller has another attempt out. Nothing holds a client to any way of retrying.
 
-## 21. A rule that compared two rows whole refused every move once the clock had moved
+## 22. A rule that compared two rows whole refused every move once the clock had moved
 
 - **Scenario:** `a_quint_rule_compares_rows_by_their_fields` seed 1. First seen in 6 of 280 runs of private ports through the same path, on 3 apps, whose ids are in `work/`.
 - **Found at:** 581e7bcf for the public scenario. What first said so was `scenarios/kernel/quint-apps/watching.rs`, comparing a refusal with the one step.
@@ -210,6 +210,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** `a_restore_holds_every_answered_write` said `load-0 restored at epoch 4 without write commit/00000000000000000003, answered in epoch 2`, and no caller was told of that commit. On one holder, `FinishLine/c6-25` ran and was refused, and a repeat of it ran after the line existed and committed at position 3. The library kept what both runs made under one entry, so the check that let the first run's refusal go also let go position 3, which was not yet durable. The node died before it was, and losing it was legal.
 - **Where:** the simulator, in the assertion library.
 - **Fixed:** this commit. A holder's entry keeps each run's writes in the order its runs ended, and a check lets go only the run it releases. With one run to a body, which is every scenario before the driver, it says what it said before. `checks/45-assertion-backends` still breaks it on its planted runs.
+- **Reached on the Quint path:** 9 of 280 runs of private ports through `scenarios/kernel/quint-apps`' path, at seeds 1 and 2, before 00569c7a. In all 9 the "lost" write was at a position no reply had told any caller, by that scenario's own restore check, and all 9 pass with 00569c7a on the same schedule. None was a lost answered write.
 
 ## 20. A roll going when the faults ended left a node draining for good
 
