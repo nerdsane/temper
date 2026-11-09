@@ -231,7 +231,7 @@ This record starts from what was written down by 9 November, so some details are
 
 ## 21. A node that woke in quiet with its lease gone stayed stopped
 
-- **Scenario:** `first_start_records_the_platform_issuer_once` seeds 6 and 8.
+- **Scenario:** `first_start_records_the_platform_issuer_once` seeds 6 and 8. Before that, `moves_run_under_the_hash_their_position_named` seeds 10, 31 and 32 of 40, at 6ea10c0b on the branch `unit/deploy-one-node`, fixed there at e20e62c6.
 - **Found at:** on the way to S-CLUSTER-02's green, on a commit that did not reach main. The seeds may have moved since.
 - **Wrong:** `Sim::quiet` replaced what had stopped and then let time pass. A node that woke from a stall with its lease long gone looked at it only during that time, and stopped, so nothing replaced it, and every ask sent through it was refused as `ShuttingDown`.
 - **Where:** the simulator.
