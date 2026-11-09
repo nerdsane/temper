@@ -16,6 +16,7 @@ mod determinism;
 mod dst;
 mod gate;
 mod json;
+mod kept;
 mod ledger;
 mod plant;
 mod push;
@@ -566,7 +567,7 @@ fn run_batch(
                     let Some(script) = batch.get(at).filter(|_| !stop.load(Ordering::Relaxed)) else {
                         return;
                     };
-                    let run = run_one_check(tree, script, boxed, workers == 1);
+                    let run = run_one_check(tree, script, boxed, workers == 1, commit);
                     stop.fetch_or(
                         run.as_ref().map_or(true, |run| !run.ok && stop_at_red),
                         Ordering::Relaxed,
@@ -629,7 +630,7 @@ fn what_a_failure_keeps(lines: &[&str]) -> String {
 }
 
 /// One check, in a scope of its own if `boxed`. Alone it says its name as it starts, and side by side, as it ends.
-fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool) -> Result<CheckRun> {
+fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool, commit: Option<&str>) -> Result<CheckRun> {
     let file_name = script.file_name().unwrap_or_default().to_string_lossy().to_string();
     // A name is a word in the results, so anything else in it could write a result of its own.
     let name: String = file_name
@@ -650,6 +651,24 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool) -> Result
     }
     if !is_executable(script) {
         return Ok(refused("it is not executable, so it cannot run"));
+    }
+    // A check that passed on inputs the same as these, byte for byte, gives that answer: decision 116.
+    let kept = commit.and_then(|commit| kept::lookup(tree, commit, &name, script));
+    if let Some(kept::Kept {
+        passed_at: Some(at), ..
+    }) = &kept
+    {
+        let said = format!(
+            "kept: it passed at {} on inputs the same as these",
+            &at[..at.len().min(12)]
+        );
+        println!("  {name} ... ok (0.0s, {said})");
+        return Ok(CheckRun {
+            name,
+            ok: true,
+            secs: 0.0,
+            said,
+        });
     }
     if alone {
         print!("  {name} ... ");
@@ -685,6 +704,9 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool) -> Result
         println!("{shown}");
     } else {
         println!("  {name} ... {shown}");
+    }
+    if let (true, Some(kept), Some(commit)) = (ok, &kept, commit) {
+        kept.record(commit);
     }
     Ok(CheckRun {
         name,
