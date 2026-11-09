@@ -90,7 +90,7 @@ fn id_value(record: &Name, id: &OpaqueId) -> Value {
 
 impl ActorRecords {
     /// These tables with an empty one for each type of this entity group that has no record yet.
-    fn tables_for_group(&self, app: &App, record: &Name) -> Tables<Value>
+    pub fn tables_for_group(&self, app: &App, record: &Name) -> Tables<Value>
 /*@ requires names_are_ordered(), @*/ {
         let mut tables = self.tables.clone();
         for declared in app.records.iter() {

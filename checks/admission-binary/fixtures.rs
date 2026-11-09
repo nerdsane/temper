@@ -1,6 +1,6 @@
 //! The real journal and the real load decision on fixture verdicts (C-15), and what a tool run for admission
-//! is given (S-VERIFY-07). Today's admission refuses a bundle the loader takes at the next step, since the
-//! verifier has not landed, so these records are made here, and then go through the only code that writes one
+//! is given (S-VERIFY-07). Today's admission gives no bundle an admitting record, since the steps after its rules'
+//! verdicts have not landed, so these records are made here, and then go through the only code that writes one
 //! and the only code that decides on one. The serving binary has no crate yet, so this reads the store as it
 //! will, through the I/O crate.
 //! Prints each finding on a line and exits 1 if there is one.
@@ -44,10 +44,11 @@ const BUDGET_RELEASES: [(u64, &str); 2] = [
     (1, "4fa25804a24e8ffe9e6c878d0a36ff51401a07d0f9eefd8d63c5417f2ce98da5"),
     (2, "17d5953eb6b1052a90899d1752cc8a29db31300a7399fa1eccdc5579204c46b1"),
 ];
-const LIBRARY_RELEASES: [(u64, &str); 3] = [
+const LIBRARY_RELEASES: [(u64, &str); 4] = [
     (1, "348ffe7917708aef8232bca2f45c7cdf87d71738c945b33f88cb23d8d0848dda"),
     (2, "678d1ea8de980c313b0aa0e307b9db077892f20b41b9a06ff2ee0fd4ba0e7623"),
     (3, "1c39fdf0ef6a551c3d0e0e6dc046a788a456843acff44b1a3df1e21c8592c8a6"),
+    (4, "aad05b17881369472e3044476cc26470ed76367a434b73bde429a399e8db1974"),
 ];
 
 /// An app the one loader takes, before the real generator writes its marked part.

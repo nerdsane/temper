@@ -38,6 +38,7 @@
 //! the machine from the host, and a refused kernel move takes no declared path, is charged no budget and keeps
 //! no count (S-WORK-09).
 
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
@@ -46,6 +47,7 @@ use core::marker::PhantomData;
 
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
+use temper_ir::kinds::action::Action;
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
@@ -58,11 +60,13 @@ use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, Tran
 use crate::control::AppMachine;
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::log::{
-    LOG_PREFIX, Reader, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
+    Reader, commit_rows, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
     read_optional, read_position, read_value, write_follow_on, write_optional, write_value,
 };
 use crate::outcome::{ReadReply, ReadRequest};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
+use crate::policy::{Authority, PolicyAnswer, PolicyDoor, PolicyRequest};
+use crate::read_models::store_rows_of;
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 
 /*@ data { @*/
@@ -370,6 +374,13 @@ pub enum RefusedFor {
     CouldNotRun {
         why: String,
     },
+    /// The app's policy decided, and it did not permit (S-POLICY-02).
+    PolicyRefused,
+    /// The app's policy could not decide: an evaluation error or an exhausted budget. It is distinct from a
+    /// refusal, and never a permit (S-AUTH-11).
+    EngineError {
+        why: String,
+    },
     /// It came with no idempotency key, or with one past the limit, which counts as none (S-COMMIT-03).
     NoKey,
     /// Its key already names another write on this actor: another action, other params or another principal
@@ -419,6 +430,8 @@ impl RefusedFor {
             Self::RuleUnreadable { rule, why } => (b'R', Some(rule), Some(why)),
             Self::EffectCannotApply { effect } => (b'E', Some(effect), None),
             Self::CouldNotRun { why } => (b'f', None, Some(why)),
+            Self::PolicyRefused => (b'p', None, None),
+            Self::EngineError { why } => (b'P', None, Some(why)),
             Self::NoKey => (b'K', None, None),
             Self::KeyConflict => (b'C', None, None),
             Self::RecordMoved => (b'M', None, None),
@@ -454,6 +467,8 @@ impl RefusedFor {
             },
             b'E' => Self::EffectCannotApply { effect: reader.name()? },
             b'f' => Self::CouldNotRun { why: reader.text()? },
+            b'p' => Self::PolicyRefused,
+            b'P' => Self::EngineError { why: reader.text()? },
             b'K' => Self::NoKey,
             b'C' => Self::KeyConflict,
             b'M' => Self::RecordMoved,
@@ -1012,7 +1027,7 @@ impl LogSoFar {
     /// is said from the rows before it.
     fn read(app: &App, txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut log = Self::default();
-        for (_, row) in txn.list(LOG_PREFIX, b"", usize::MAX)? {
+        for (_, row) in commit_rows(txn)? {
             let commit = CommitRecord::from_row(&row)?;
             log.next_position = commit
                 .position
@@ -1277,26 +1292,70 @@ pub struct Serving {
     pub control_position: u64,
 }
 
+/// What hears each move the one step decided, with what it was decided on, whatever caused it. S-VERIFY-05's
+/// invariant listens here in the simulator, and a serving node has none.
+pub trait MoveWatch: core::fmt::Debug + Send {
+    fn decided(&mut self, before: &ActorRecords, one: &Move, outcome: &StepOutcome);
+}
+
 /// Decide and fold for an actor of an app's records: each request one move, each move one commit row.
 #[derive(Debug)]
 pub struct MoveMachine {
     table: TransitionTable,
     serving: Serving,
+    door: Option<UnderPolicy>,
+    watch: Option<Box<dyn MoveWatch>>,
+}
+
+/// The door a machine's moves pass through, and the grants it reads.
+#[derive(Debug)]
+struct UnderPolicy {
+    door: Box<dyn PolicyDoor>,
+    authority: Authority,
 }
 
 impl MoveMachine {
     pub const fn new(table: TransitionTable, serving: Serving) -> Self {
-        Self { table, serving }
+        Self {
+            table,
+            serving,
+            door: None,
+            watch: None,
+        }
+    }
+
+    /// Every move of this machine goes through this door, under these grants.
+    #[must_use]
+    pub fn under_policy(mut self, door: Box<dyn PolicyDoor>, authority: Authority) -> Self {
+        self.door = Some(UnderPolicy { door, authority });
+        self
+    }
+
+    /// Does the app's policy let this move go on?
+    fn ask_policy(&self, one: &Move, action: &Action, records: &ActorRecords, moved: &Moved) -> Result<(), RefusedFor> {
+        let Some(under) = &self.door else {
+            return Ok(());
+        };
+        let request = PolicyRequest::for_move(one, action, records, moved, &under.authority);
+        match under.door.decide(&request) {
+            PolicyAnswer::Permit => Ok(()),
+            PolicyAnswer::Refuse => Err(RefusedFor::PolicyRefused),
+            PolicyAnswer::EngineError { why } => Err(RefusedFor::EngineError { why }),
+        }
     }
 }
 
 /// Which app a machine serves: its table and what it runs under. That is all it can say, so whoever writes one
-/// supplies data and no behaviour, and [`MoveMachine`] decides everything.
+/// supplies data and no behaviour, and [`MoveMachine`] decides everything. A watch only hears.
 pub trait MoveTable: Send + 'static {
     fn table() -> TransitionTable;
     fn serving() -> Serving;
     /// The table of the bundle under this hash, if this host holds it with its modules compiled (S-EVOLVE-03).
     fn table_of(_bundle: &str) -> Option<TransitionTable> {
+        None
+    }
+    /// What hears this machine's moves.
+    fn watch() -> Option<Box<dyn MoveWatch>> {
         None
     }
 }
@@ -1309,7 +1368,9 @@ pub struct MachineFrom<T>(PhantomData<T>);
 impl<T: MoveTable> MakesMachine for MachineFrom<T> {
     type Machine = AppMachine;
     fn machine() -> AppMachine {
-        AppMachine::new(MoveMachine::new(T::table(), T::serving()), T::table_of)
+        let mut machine = MoveMachine::new(T::table(), T::serving());
+        machine.watch = T::watch();
+        AppMachine::new(machine, T::table_of)
     }
 }
 
@@ -1397,7 +1458,7 @@ impl MoveMachine {
 
     /// What the one step makes of this request on these records.
     fn decide(
-        &self,
+        &mut self,
         request: &MoveRequest,
         cause: Cause,
         now: &Time,
@@ -1425,11 +1486,18 @@ impl MoveMachine {
             principal: request.principal.clone(),
             cause,
         };
-        match step(&self.table, records, &one) {
+        let outcome = step(&self.table, records, &one);
+        if let Some(watch) = &mut self.watch {
+            watch.decided(records, &one, &outcome);
+        }
+        match outcome {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
             StepOutcome::Applied(moved) => match timer_changes(moved.follow_ons()) {
                 Err(timer) => Err(RefusedFor::EffectCannotApply { effect: timer.clone() }),
-                Ok(_) => Ok(moved),
+                Ok(_) => {
+                    self.ask_policy(&one, declared, records, &moved)?;
+                    Ok(moved)
+                }
             },
         }
     }
@@ -1470,7 +1538,7 @@ impl MoveMachine {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let log = self.converted_first(log, txn)?;
         let (reply, _) = if cause == Cause::Request {
-            self.run_write(log, request, None, txn)?
+            self.run_write(log.next_position, log, request, None, txn)?
         } else {
             self.commit_move(log.next_position, log, request, cause, None, txn)?
         };
@@ -1482,6 +1550,7 @@ impl MoveMachine {
     /// does the write run. Comes back with its reply and the last position of the log it was decided on.
     fn run_write(
         &mut self,
+        position: u64,
         log: LogSoFar,
         request: &MoveRequest,
         if_match: Option<u64>,
@@ -1508,7 +1577,7 @@ impl MoveMachine {
                 return refused(RefusedFor::RecordMoved);
             }
         }
-        self.commit_move(log.next_position, log, request, Cause::Request, None, txn)
+        self.commit_move(position, log, request, Cause::Request, None, txn)
     }
 
     /// One move as one append on this log, at the position after it, and if it is a timer's fire, that timer's
@@ -1614,6 +1683,7 @@ impl MoveMachine {
         let commit = CommitRecord::of_move(position, cause, stored, asked);
         let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
         txn.put(&log_key(position), &commit.to_row()?)?;
+        store_rows_of(&commit, txn)?;
         Ok(reply)
     }
 
@@ -1669,7 +1739,7 @@ impl MoveMachine {
 
 /// Every commit of this actor's log, as the transaction sees it.
 pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, MachineError> {
-    let rows = txn.list(LOG_PREFIX, b"", usize::MAX)?;
+    let rows = commit_rows(txn)?;
     rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect()
 }
 
@@ -1713,6 +1783,11 @@ pub(crate) fn append_platform_move(
 /// The id of the platform principal a kernel commit acts as.
 const PLATFORM: &str = "platform";
 
+/// The platform principal, which a kernel commit and a verified platform credential both act as.
+pub(crate) fn platform_principal() -> Principal {
+    Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None)
+}
+
 /// What a commit the kernel makes on its own asks for: no action of an app and no record, as the platform. Its
 /// key is a digest of its cause, which the machine stores.
 pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
@@ -1720,7 +1795,7 @@ pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, Mach
         action: Name::parse(KERNEL_COMMIT_ACTION)?,
         record: OpaqueId::new(String::new()),
         input: Vec::new(),
-        principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+        principal: platform_principal(),
         key: String::new(),
         trace_context,
         platform_positions: Vec::new(),
@@ -1739,14 +1814,15 @@ impl ActorMachine for MoveMachine {
                 let asked = Conditional::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
                 let log = self.converted_first(log, txn)?;
-                let (reply, decided_on) = self.run_write(log, &asked.request, asked.if_match, txn)?;
+                let (reply, decided_on) =
+                    self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
                 Ok(reply.to_bytes(decided_on))
             }
             _ => {
                 let asked = MoveRequest::from_bytes(request)?;
                 let log = LogSoFar::read(self.table.app(), txn)?;
                 let log = self.converted_first(log, txn)?;
-                let (reply, decided_on) = self.run_write(log, &asked, None, txn)?;
+                let (reply, decided_on) = self.run_write(log.next_position, log, &asked, None, txn)?;
                 Ok(reply.to_bytes(decided_on))
             }
         }

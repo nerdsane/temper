@@ -1,0 +1,20 @@
+//! One meaning (S-VERIFY-05): the step over solver terms against the step over values on every move the
+//! simulator drives, and the fixture's readings against a key written by hand.
+use crate::Entry;
+
+mod a_second_meaning_fails_the_run;
+mod fixture;
+mod fixture_app;
+mod fixture_key;
+mod fixture_readings_match_the_key;
+
+pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_second_meaning_fails_the_run",
+        run: a_second_meaning_fails_the_run::run,
+    },
+    Entry {
+        name: "fixture_readings_match_the_key",
+        run: fixture_readings_match_the_key::run,
+    },
+];

@@ -590,7 +590,8 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 Some(product) => product <= self.limits.max_states.0,
                 None => false,
             };
-            if !fits {
+            // An action this instance holds no record of has none of its assignments tried.
+            if !fits && self.step.action_runs_in(action, self.instance) {
                 return Some(LevelsEnd::AssignmentsPastBudget { action, product });
             }
         }
@@ -958,14 +959,12 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
                 }
                 if let Some(next) = next {
                     self.generated = self.generated.saturating_add(1);
-                    // Past the actions, so it marks none: a move refused and journaled enabled nothing.
-                    let action = if refused_action {
-                        usize::MAX
-                    } else {
-                        self.step.action_of(one_move)
-                    };
-                    if let Some(enabled) = self.enabled.get_mut(action) {
-                        *enabled = true;
+                    // A move refused and journaled enabled nothing.
+                    if !refused_action {
+                        let action = self.step.action_of(one_move);
+                        if let Some(enabled) = self.enabled.get_mut(action) {
+                            *enabled = true;
+                        }
                     }
                     self.canonicalize(&next);
                     let mut best = Vec::new();

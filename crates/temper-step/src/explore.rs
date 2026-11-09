@@ -570,6 +570,12 @@ pub trait ExploreStep: Sized {
             next is None ==> forall|other: Self::State| !self.gives(*state, *one_move, other),
     @*/;
 
+    /// Can this action run at all in this instance? One on a type the instance holds none of has none of its
+    /// assignments tried, so they count against no budget. `AppFacts` says only what an app takes as a whole.
+    fn action_runs_in(&self, _action: usize, _instance: &Instance<Self::Value>) -> bool {
+        true
+    }
+
     /// Which of `AppFacts::actions` this move belongs to.
     fn action_of(&self, one_move: &Self::Move) -> usize;
 

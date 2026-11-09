@@ -19,5 +19,5 @@ set -uo pipefail
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT
 # Exit 1 means a rule is broken, so a build that fails has to say something else.
-rustc --edition 2024 --cap-lints allow -o "$built/structure" checks/admission-binary/structure.rs || exit 2
+rustc --edition 2024 -C opt-level=2 -C debug-assertions=on --cap-lints allow -o "$built/structure" checks/admission-binary/structure.rs || exit 2
 "$built/structure" no-modes "$built"

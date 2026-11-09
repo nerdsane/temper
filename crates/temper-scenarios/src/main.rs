@@ -5,8 +5,13 @@
 
 use std::process::ExitCode;
 
+#[path = "../../../scenarios/auth/agent-kind/mod.rs"]
+mod auth_agent_kind;
+#[path = "../../../scenarios/auth/caller-identity/mod.rs"]
+mod auth_caller_identity;
 #[path = "../../../scenarios/door/declared-destinations/mod.rs"]
 mod door_declared_destinations;
+mod heavy;
 #[path = "../../../scenarios/host/conformance/mod.rs"]
 mod host_conformance;
 #[path = "../../../scenarios/kernel/app-input/mod.rs"]
@@ -21,6 +26,8 @@ mod kernel_deploy_one_node;
 mod kernel_idempotent_retries;
 #[path = "../../../scenarios/kernel/timers/mod.rs"]
 mod kernel_timers;
+#[path = "../../../scenarios/policy/policy-engine/mod.rs"]
+mod policy_policy_engine;
 mod sample;
 #[path = "../../../scenarios/sim/foundation/mod.rs"]
 mod sim_foundation;
@@ -29,6 +36,8 @@ mod sim_trace_check;
 #[path = "../../../scenarios/tenant/platform-logs-and-apps/mod.rs"]
 mod tenant_platform_logs_and_apps;
 mod trace_check;
+#[path = "../../../scenarios/verify/one-meaning-cross-checks/mod.rs"]
+mod verify_one_meaning;
 mod workload;
 
 /// A scenario's ending: its trace hash, and what failed if something did.
@@ -61,12 +70,16 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(sim_trace_check::SCENARIOS)
         .chain(tenant_platform_logs_and_apps::SCENARIOS)
         .chain(door_declared_destinations::SCENARIOS)
+        .chain(policy_policy_engine::SCENARIOS)
         .chain(kernel_app_input::SCENARIOS)
         .chain(kernel_commit_core::SCENARIOS)
+        .chain(verify_one_meaning::SCENARIOS)
         .chain(kernel_confirmed_outcomes::SCENARIOS)
         .chain(kernel_deploy_one_node::SCENARIOS)
+        .chain(auth_caller_identity::SCENARIOS)
         .chain(kernel_idempotent_retries::SCENARIOS)
         .chain(kernel_timers::SCENARIOS)
+        .chain(auth_agent_kind::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {
