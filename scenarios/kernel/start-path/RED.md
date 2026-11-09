@@ -18,6 +18,11 @@ Main brought a change to `crates/temper-scenarios/src/heavy.rs`, a Rust file of 
 scenario=a_read_of_no_control_actor_claims_nothing seed=0 commit=af371904a4596b373ca8c0f826079a7284d75f8e assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
 scenario=a_read_of_no_control_actor_claims_nothing seed=1 commit=af371904a4596b373ca8c0f826079a7284d75f8e assertion=transition 78: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
 
+Before that green was pushed, main changed `starting.rs` beside it (`through_the_door` asks a door again, at `4812b81e` and the commits before it), so those two lines no longer count either. It ran again at the commit below, main merged in at `d7ea0249` with the door taken out the same way, on seeds 0 and 1, and failed on an assertion on both. The commit after these lines puts the door back byte for byte. These are the lines that count.
+
+scenario=a_read_of_no_control_actor_claims_nothing seed=0 commit=6ca1f2ecdbc97ab25e28a52cd9badf8416d37d40 assertion=transition 81: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+scenario=a_read_of_no_control_actor_claims_nothing seed=1 commit=6ca1f2ecdbc97ab25e28a52cd9badf8416d37d40 assertion=transition 82: a read of its pointer on t00000000000000000000000000000003-a00000000000000000000000000000029-control, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
 ## The two that stayed out, back in
 
 `a_failed_control_actor_fails_its_app` and `a_read_of_no_control_actor_claims_nothing` are back in `mod.rs`, each changed for the reason that kept it out.
