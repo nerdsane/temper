@@ -787,7 +787,7 @@ fn an_answer_tries_what_the_report_prints(log: &mut Log) {
         return;
     };
     let printed = settling.to_string();
-    for bound in ["settle.score in [9, 10, 11, 12]", "pair_up.partner in [s0, s1, s2]"] {
+    for bound in ["score of settle in [9, 10, 11, 12]", "partner of pair_up in [s0, s1, s2]"] {
         log.check(
             printed.contains(bound),
             format!("answer bound, on the step: it prints {bound}:\n{printed}"),
@@ -964,7 +964,7 @@ fn bounds_come_from_the_rules(log: &mut Log) {
     };
     let printed = never_forty.to_string();
     log.check(
-        printed.contains("open_tally.amount in [39, 40, 41, 42]"),
+        printed.contains("amount of open_tally in [39, 40, 41, 42]"),
         format!("bound by rules, on the step: an input no guard compares tries what a rule compares it with:\n{printed}"),
     );
     log.check(
@@ -994,8 +994,8 @@ fn a_time_input_reaches_both_sides(log: &mut Log) {
     };
     let printed = rule.to_string();
     for bound in [
-        "book_late.at in [-1, 0, 1, 99, 100, 101, 102]",
-        "book_past.at in [-1, 0, 1, 99, 100, 101, 102]",
+        "at of book_late in [-1, 0, 1, 99, 100, 101, 102]",
+        "at of book_past in [-1, 0, 1, 99, 100, 101, 102]",
     ] {
         log.check(
             printed.contains(bound),
