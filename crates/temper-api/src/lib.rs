@@ -310,9 +310,10 @@ fn input_of(body: &[u8]) -> Option<Vec<(String, Value)>> {
 }
 
 fn text_of(fact: &std::collections::BTreeMap<Name, Value>, word: &str) -> Option<String> {
-    match fact.get(&Name::parse(word).ok()?)? {
-        Value::Text(text) => Some(text.clone()),
-        _ => None,
+    if let Value::Text(text) = fact.get(&Name::parse(word).ok()?)? {
+        Some(text.clone())
+    } else {
+        None
     }
 }
 
