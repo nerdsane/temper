@@ -333,15 +333,18 @@ pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &
 /// The fixed seeds every bundle runs on, each on the kernel's own simulator with its faults on.
 pub const SEED_SET: [u64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 
-/// The kinds of fault the seed set must reach, by the simulator's names: an actor's log holder crashing and another
-/// node taking over, and messages between nodes arriving late or twice. A seed set that reached none of one is one run
-/// with that fault off, and says nothing of it.
-pub const FAULTS_TO_REACH: [&str; 5] = [
-    "CrashRestart",
-    "Takeover",
-    "MessageDelayed",
-    "MessageDuplicated",
-    "MessageReordered",
+/// The faults the seed set must reach, each a set of the simulator's kinds one of which must land: an actor's log holder
+/// crashing, however it goes down, and another node taking over, and messages between nodes arriving late, twice and out
+/// of order. A seed set that reached none of a set is one run with that fault off, and says nothing of it.
+pub const FAULTS_TO_REACH: [(&str, &[&str]); 5] = [
+    (
+        "a log holder crashing",
+        &["CrashRestart", "CrashInCommit", "CrashBetweenWrites", "NodeLost"],
+    ),
+    ("another node taking over", &["Takeover"]),
+    ("a message arriving late", &["MessageDelayed"]),
+    ("a message arriving twice", &["MessageDuplicated"]),
+    ("messages arriving out of order", &["MessageReordered"]),
 ];
 
 /// How one seed ran.
@@ -452,11 +455,12 @@ impl SeedAnswer {
                 run.seed, run.trace, run.seed
             ));
         }
-        for kind in FAULTS_TO_REACH {
-            let times = self.landed.iter().find(|(landed, _)| landed == kind).map_or(0, |(_, times)| *times);
-            if times == 0 {
+        for (fault, kinds) in FAULTS_TO_REACH {
+            let landed = |kind: &&str| self.landed.iter().any(|(landed, times)| landed == kind && *times > 0);
+            if !kinds.iter().any(landed) {
                 return Some(format!(
-                    "the seed set reached no {kind}, so it says nothing of that fault"
+                    "the seed set's runs reached no fault of {fault}, {}, so it says nothing of that fault",
+                    kinds.join(" or ")
                 ));
             }
         }

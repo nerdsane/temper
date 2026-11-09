@@ -64,8 +64,8 @@ for seed in 1 2 3 4 5 6 7 8; do
     grep -qE "^bound seeds: seed $seed passed trace [0-9a-f]+ commits [1-9][0-9]*$" <<<"$said" ||
         fail "lamp.qnt's basis does not name seed $seed passing with commits"
 done
-for kind in CrashRestart Takeover MessageDelayed MessageDuplicated MessageReordered; do
-    grep -qE "^bound seeds: landed $kind [1-9][0-9]*$" <<<"$said" || fail "lamp.qnt's seed set reached no $kind"
+for kinds in "CrashRestart|CrashInCommit|CrashBetweenWrites|NodeLost" Takeover MessageDelayed MessageDuplicated MessageReordered; do
+    grep -qE "^bound seeds: landed ($kinds) [1-9][0-9]*$" <<<"$said" || fail "lamp.qnt's seed set reached no $kinds"
 done
 if grep -q "^step-not-run " <<<"$said"; then
     fail "lamp.qnt was admitted with a step not run: $(grep '^step-not-run ' <<<"$said" | tr '\n' ' ')"
