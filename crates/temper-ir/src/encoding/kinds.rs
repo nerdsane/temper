@@ -3461,12 +3461,13 @@ impl Canonical for BindOp {
     //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        out.push(match self {
+        let tag = match self {
             BindOp::ForAll => b'\x00',
             BindOp::Exists => b'\x01',
             BindOp::Filter => b'\x02',
             BindOp::Transform => b'\x03',
-        });
+        };
+        out.push(tag);
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
         Ok(())
     }
@@ -3591,10 +3592,11 @@ impl Canonical for Decision {
     //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        out.push(match self {
+        let tag = match self {
             Decision::Permit => b'\x00',
             Decision::Forbid => b'\x01',
-        });
+        };
+        out.push(tag);
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
         Ok(())
     }
@@ -3618,10 +3620,10 @@ impl Canonical for Scheme {
     //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
 
     fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
-        out.push(match self {
-            Scheme::Http => b'\x00',
-            Scheme::Https => b'\x01',
-        });
+        match self {
+            Scheme::Http => out.push(b'\x00'),
+            Scheme::Https => out.push(b'\x01'),
+        }
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
         Ok(())
     }

@@ -6,7 +6,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use crate::encoding::{Canonical, forms_ascend, read_byte, read_u64, spent, write_count};
+use crate::encoding::{Canonical, forms_ascend, key_follows, read_byte, read_u64, spent, write_count};
 //@ use crate::encoding::{
 //@     form_less, highest_first, holds_at, joined, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag,
 //@     lemma_joined_step, lemma_part_holds, lemma_subrange_join,
@@ -2269,7 +2269,7 @@ pub(crate) fn decode_value_payload(
             //@         lemma_value_payload_at(input@, at as int, other, levels);
             //@     }
             //@ }
-            let found = Option::None;
+            let found = None;
             //@ proof {
             //@     lemma_value_payload_form(found);
             //@     lemma_value_payload_ok(found, levels);
@@ -2288,7 +2288,7 @@ pub(crate) fn decode_value_payload(
             //@     }
             //@ }
             let (got_p0, n1) = decode_value(input, n0, below.child())?;
-            let found = Option::Some(Box::new(got_p0));
+            let found = Some(Box::new(got_p0));
             //@ proof {
             //@     lemma_value_payload_form(found);
             //@     lemma_value_payload_ok(found, levels);
@@ -2358,16 +2358,9 @@ pub(crate) fn encode_ty_entries(
         //@         lemma_ty_entries_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@     }
         //@ }
-        match list.as_slice().get(done) {
-            Some(entry) => {
-                entry.0.encode(out, below.child())?;
-                encode_ty(&entry.1, out, below.child())?;
-            }
-            None => {
-                return Err(InputError::Malformed {
-                    reading: "a record type",
-                });
-            }
+        if let Some(entry) = list.as_slice().get(done) {
+            entry.0.encode(out, below.child())?;
+            encode_ty(&entry.1, out, below.child())?;
         }
         //@ proof {
         //@     lemma_joined_step(ty_entries_forms(*list), done as int);
@@ -2412,7 +2405,7 @@ pub(crate) fn decode_ty_entries(
     //@ }
     let (count, mut next) = read_u64(input, at)?;
     //@ let ghost start = next;
-    let mut items: Vec<(Name, Type)> = Vec::new();
+    let mut items = Vec::new();
     let mut done: u64 = 0;
     let (mut key_from, mut key_to) = (next, next);
     //@ proof {
@@ -2469,11 +2462,13 @@ pub(crate) fn decode_ty_entries(
         //@     }
         //@ }
         let (key, after_key) = Name::decode(input, next, below.child())?;
-        if done > 0 && !forms_ascend(input, key_from, key_to, next, after_key) {
-            return Err(InputError::Malformed {
-                reading: "a record type's order",
-            });
-        }
+        key_follows(
+            input,
+            (key_from, key_to),
+            (next, after_key),
+            done,
+            "a record type's order",
+        )?;
         let (value, after_value) = decode_ty(input, after_key, below.child())?;
         //@ proof {
         //@     lemma_subrange_join(input@, next as int, after_key as int, after_value as int);
@@ -2697,11 +2692,7 @@ pub(crate) fn decode_variant_entries(
         //@     }
         //@ }
         let (key, after_key) = Name::decode(input, next, below.child())?;
-        if done > 0 && !forms_ascend(input, key_from, key_to, next, after_key) {
-            return Err(InputError::Malformed {
-                reading: "a sum type's order",
-            });
-        }
+        key_follows(input, (key_from, key_to), (next, after_key), done, "a sum type's order")?;
         let (value, after_value) = decode_ty_option(input, after_key, below.child())?;
         //@ proof {
         //@     lemma_subrange_join(input@, next as int, after_key as int, after_value as int);
@@ -3001,11 +2992,8 @@ pub(crate) fn encode_value_set(list: &Vec<Value>, out: &mut Vec<u8>, depth: Dept
         //@         assert(value_ok(list@[done as int], below.left()));
         //@     }
         //@ }
-        match list.as_slice().get(done) {
-            Some(entry) => {
-                encode_value(entry, out, below.child())?;
-            }
-            None => return Err(InputError::Malformed { reading: "a set" }),
+        if let Some(entry) = list.as_slice().get(done) {
+            encode_value(entry, out, below.child())?;
         }
         //@ proof {
         //@     lemma_joined_step(value_set_forms(*list), done as int);
@@ -3217,13 +3205,11 @@ pub(crate) fn encode_value_entries(
         //@         lemma_value_entries_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@     }
         //@ }
-        match list.as_slice().get(done) {
-            Some(entry) => {
-                entry.0.encode(out, below.child())?;
-                encode_value(&entry.1, out, below.child())?;
-            }
-            None => return Err(InputError::Malformed { reading: "a record" }),
-        }
+        let Some(entry) = list.as_slice().get(done) else {
+            return Err(InputError::Malformed { reading: "a record" });
+        };
+        entry.0.encode(out, below.child())?;
+        encode_value(&entry.1, out, below.child())?;
         //@ proof {
         //@     lemma_joined_step(value_entries_forms(*list), done as int);
         //@     assert(value_entries_forms(*list)[done as int] == list@[done as int].0.encoded() + value_form(list@[done as int].1));
@@ -3267,7 +3253,7 @@ pub(crate) fn decode_value_entries(
     //@ }
     let (count, mut next) = read_u64(input, at)?;
     //@ let ghost start = next;
-    let mut items: Vec<(Name, Value)> = Vec::new();
+    let mut items = Vec::<(Name, Value)>::new();
     let mut done: u64 = 0;
     let (mut key_from, mut key_to) = (next, next);
     //@ proof {
@@ -3324,11 +3310,7 @@ pub(crate) fn decode_value_entries(
         //@     }
         //@ }
         let (key, after_key) = Name::decode(input, next, below.child())?;
-        if done > 0 && !forms_ascend(input, key_from, key_to, next, after_key) {
-            return Err(InputError::Malformed {
-                reading: "a record's order",
-            });
-        }
+        key_follows(input, (key_from, key_to), (next, after_key), done, "a record's order")?;
         let (value, after_value) = decode_value(input, after_key, below.child())?;
         //@ proof {
         //@     lemma_subrange_join(input@, next as int, after_key as int, after_value as int);
@@ -3445,12 +3427,9 @@ pub(crate) fn encode_value_pairs(
         //@         lemma_value_pairs_item(list@[done as int], below.left(), list@[done as int], list@[done as int]);
         //@     }
         //@ }
-        match list.as_slice().get(done) {
-            Some(entry) => {
-                encode_value(&entry.0, out, below.child())?;
-                encode_value(&entry.1, out, below.child())?;
-            }
-            None => return Err(InputError::Malformed { reading: "a map" }),
+        if let Some(entry) = list.as_slice().get(done) {
+            encode_value(&entry.0, out, below.child())?;
+            encode_value(&entry.1, out, below.child())?;
         }
         //@ proof {
         //@     lemma_joined_step(value_pairs_forms(*list), done as int);
@@ -3552,11 +3531,7 @@ pub(crate) fn decode_value_pairs(
         //@     }
         //@ }
         let (key, after_key) = decode_value(input, next, below.child())?;
-        if done > 0 && !forms_ascend(input, key_from, key_to, next, after_key) {
-            return Err(InputError::Malformed {
-                reading: "a map's order",
-            });
-        }
+        key_follows(input, (key_from, key_to), (next, after_key), done, "a map's order")?;
         let (value, after_value) = decode_value(input, after_key, below.child())?;
         //@ proof {
         //@     lemma_subrange_join(input@, next as int, after_key as int, after_value as int);

@@ -5,7 +5,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::encoding::fields::{Reads, Wrote};
-use crate::encoding::{Canonical, forms_ascend, read_byte, read_u64, spent, write_count};
+use crate::encoding::{Canonical, key_follows, read_byte, read_u64, spent, write_count};
 //@ use crate::encoding::{
 //@     form_less, highest_first, holds_at, joined, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag,
 //@     lemma_joined_step, lemma_part_holds, lemma_subrange_join,
@@ -2585,11 +2585,13 @@ pub(crate) fn decode_expr_entries(
         //@     }
         //@ }
         let (key, after_key) = Name::decode(input, next, below.child())?;
-        if done > 0 && !forms_ascend(input, key_from, key_to, next, after_key) {
-            return Err(InputError::Malformed {
-                reading: "a record expression's order",
-            });
-        }
+        key_follows(
+            input,
+            (key_from, key_to),
+            (next, after_key),
+            done,
+            "a record expression's order",
+        )?;
         let (value, after_value) = decode_expr(input, after_key, below.child())?;
         //@ proof {
         //@     lemma_subrange_join(input@, next as int, after_key as int, after_value as int);
@@ -2910,15 +2912,8 @@ pub(crate) fn encode_arms(list: &Vec<MatchArm>, out: &mut Vec<u8>, depth: DepthL
         //@         assert(arm_ok(list@[done as int], below.left()));
         //@     }
         //@ }
-        match list.as_slice().get(done) {
-            Some(entry) => {
-                encode_arm(entry, out, below.child())?;
-            }
-            None => {
-                return Err(InputError::Malformed {
-                    reading: "a match's arms",
-                });
-            }
+        if let Some(entry) = list.as_slice().get(done) {
+            encode_arm(entry, out, below.child())?;
         }
         //@ proof {
         //@     lemma_joined_step(arms_forms(*list), done as int);

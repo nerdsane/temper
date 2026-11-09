@@ -355,6 +355,25 @@ pub(crate) fn read_bytes(input: &[u8], at: usize) -> Result<(Vec<u8>, usize), In
     Ok((bytes, next))
 }
 
+/// Refuses a key whose form does not come after the last one's.
+pub(crate) fn key_follows(
+    input: &[u8],
+    (key_from, key_to): (usize, usize),
+    (next, after_key): (usize, usize),
+    done: u64,
+    reading: &'static str,
+) -> Result<(), InputError>
+//@ requires key_from <= key_to <= input@.len(), next <= after_key <= input@.len(), input@.len() <= usize::MAX,
+//@ ensures
+//@     result is Ok <==> (done > 0 ==> form_less(input@.subrange(key_from as int, key_to as int),
+//@         input@.subrange(next as int, after_key as int))),
+{
+    if done > 0 && !forms_ascend(input, key_from, key_to, next, after_key) {
+        return Err(InputError::Malformed { reading });
+    }
+    Ok(())
+}
+
 /// Is `one`'s form before `two`'s, in the order a set's items and a map's keys keep?
 pub(crate) fn forms_ascend(input: &[u8], one_from: usize, one_to: usize, two_from: usize, two_to: usize) -> bool
 //@ requires one_from <= one_to <= input@.len(), two_from <= two_to <= input@.len(), input@.len() <= usize::MAX,
