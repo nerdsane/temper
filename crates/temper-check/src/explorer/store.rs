@@ -55,7 +55,7 @@ pub enum Inserted {
 
 /// Where an index sits in a list. One a `usize` can't hold misses whatever it is used on.
 pub(super) fn place_of(index: u32) -> usize /*@ named place @*/
-/*@ ensures index as int == place as int || place == usize::MAX, @*/
+/*@ ensures index as int == place as int, @*/
 {
     usize::try_from(index).ok().unwrap_or(usize::MAX)
 }
@@ -171,6 +171,7 @@ impl StateStore {
     /*@
         ensures
             state matches Some(state) ==> index < self.held() && state@ == self.state_at(index as int),
+            self.well() && index < self.held() ==> state is Some,
     @*/ {
         let place = place_of(index);
         if place >= self.entries.len() {

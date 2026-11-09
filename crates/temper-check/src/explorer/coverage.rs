@@ -81,6 +81,141 @@ pub closed spec fn gone_on_from<S: ExploreStep>(
             && gives_only_stored(step, renamings, store, state, one_move)
 }
 
+/// This move takes this state somewhere, and not only to journal that it was refused.
+pub open spec fn goes_through<S: ExploreStep>(step: S, state: S::State, one_move: S::Move) -> bool {
+    &&& exists|next: S::State| #[trigger] step.gives(state, one_move, next)
+    &&& !step.journals_a_refusal(state, one_move)
+}
+
+/// If this move goes through here, the search has said its action is enabled.
+pub open spec fn says_it_is_enabled<S: ExploreStep>(step: S, enabled: Seq<bool>, state: S::State, one_move: S::Move) -> bool {
+    goes_through(step, state, one_move) && step.action_is(one_move) < enabled.len()
+        ==> enabled[step.action_is(one_move) as int]
+}
+
+/// The search has said so of every way on from this state: every move of the app's, and a copy of what every row
+/// S-WORK-12 lets go delivers.
+pub open spec fn notes_each_way_on<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    enabled: Seq<bool>,
+    state: S::State,
+) -> bool {
+    &&& forall|one_move: S::Move| #[trigger] step.app_moves_at(instance, state).contains(one_move)
+        ==> says_it_is_enabled(step, enabled, state, one_move)
+    &&& forall|row: PendingRow<S::Move>|
+        #[trigger] step.pending_at(state).contains(row) && may_go(step.pending_at(state), row)
+        ==> exists|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
+            && says_it_is_enabled(step, enabled, state, one_move)
+}
+
+/// An action not said to be enabled is enabled by no state among the first this many stored: S-VERIFY-04's "actions
+/// never enabled", which is a claim about every state the report claims.
+pub open spec fn enabled_says_all_of<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    enabled: Seq<bool>,
+    store: StateStore,
+    upto: int,
+) -> bool {
+    forall|at: int| 0 <= at < upto ==> match step.decoded(#[trigger] store.state_at(at)) {
+        Some(state) => notes_each_way_on(step, instance, enabled, state),
+        None => true,
+    }
+}
+
+/// These hold all those do.
+pub open spec fn keeps_said<S: ExploreStep>(step: S, before: Seq<bool>, after: Seq<bool>) -> bool {
+    &&& after.len() == before.len()
+    &&& forall|action: int| 0 <= action < before.len() && #[trigger] before[action] ==> after[action]
+}
+
+/// What the search said of a state it stays saying.
+pub proof fn saying_stays<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    before: Seq<bool>,
+    after: Seq<bool>,
+    state: S::State,
+)
+    requires
+        keeps_said(step, before, after),
+        notes_each_way_on(step, instance, before, state),
+    ensures
+        notes_each_way_on(step, instance, after, state),
+{
+    assert forall|one_move: S::Move| #[trigger] step.app_moves_at(instance, state).contains(one_move)
+        implies says_it_is_enabled(step, after, state, one_move) by {
+        assert(says_it_is_enabled(step, before, state, one_move));
+    }
+    assert forall|row: PendingRow<S::Move>|
+        #[trigger] step.pending_at(state).contains(row) && may_go(step.pending_at(state), row)
+        implies exists|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
+            && says_it_is_enabled(step, after, state, one_move) by {
+        let one_move = choose|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
+            && says_it_is_enabled(step, before, state, one_move);
+        assert(says_it_is_enabled(step, after, state, one_move));
+    }
+}
+
+/// What the search said of the states before it stays saying, of those states.
+pub proof fn saying_stays_of_all<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    before: Seq<bool>,
+    after: Seq<bool>,
+    store_before: StateStore,
+    store_after: StateStore,
+    upto: int,
+)
+    requires
+        keeps_said(step, before, after),
+        enabled_says_all_of(step, instance, before, store_before, upto),
+        store_after.keeps(store_before),
+        upto <= store_before.held(),
+    ensures
+        enabled_says_all_of(step, instance, after, store_after, upto),
+{
+    assert forall|at: int| 0 <= at < upto implies match step.decoded(#[trigger] store_after.state_at(at)) {
+        Some(state) => notes_each_way_on(step, instance, after, state),
+        None => true,
+    } by {
+        assert(store_after.state_at(at) == store_before.state_at(at));
+        if let Some(state) = step.decoded(store_before.state_at(at)) {
+            saying_stays(step, instance, before, after, state);
+        }
+    }
+}
+
+/// What it said of each move of this state's offered list, it said of every way on from the state.
+pub proof fn saying_by_these_moves<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    enabled: Seq<bool>,
+    state: S::State,
+    moves: Seq<S::Move>,
+)
+    requires
+        offers_all(step, instance, state, moves),
+        forall|at: int| 0 <= at < moves.len() ==> says_it_is_enabled(step, enabled, state, #[trigger] moves[at]),
+    ensures
+        notes_each_way_on(step, instance, enabled, state),
+{
+    assert forall|one_move: S::Move| #[trigger] step.app_moves_at(instance, state).contains(one_move)
+        implies says_it_is_enabled(step, enabled, state, one_move) by {
+        let at = choose|at: int| 0 <= at < moves.len() && moves[at] == one_move;
+        assert(says_it_is_enabled(step, enabled, state, moves[at]));
+    }
+    assert forall|row: PendingRow<S::Move>|
+        #[trigger] step.pending_at(state).contains(row) && may_go(step.pending_at(state), row)
+        implies exists|one_move: S::Move| #[trigger] call_ensures(S::Move::clone, (&row.delivers,), one_move)
+            && says_it_is_enabled(step, enabled, state, one_move) by {
+        let at = choose|at: int| 0 <= at < moves.len()
+            && #[trigger] call_ensures(S::Move::clone, (&row.delivers,), moves[at]);
+        assert(says_it_is_enabled(step, enabled, state, moves[at]));
+    }
+}
+
 /// The search has gone on from the state stored at this index.
 pub closed spec fn gone_on_from_index<S: ExploreStep>(
     step: S,

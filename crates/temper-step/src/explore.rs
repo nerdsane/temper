@@ -313,6 +313,13 @@ impl Taken {
 /*@ verus! { @*/
 
 impl Taken {
+    /*@
+    /// An action was refused since this was last asked.
+    pub closed spec fn holds_a_refused_action(&self) -> bool {
+        self.refused_action
+    }
+    @*/
+
     /// Whether a send was refused since this was last asked.
     pub fn take_refused_send(&mut self) -> bool {
         let refused = self.refused_send;
@@ -321,7 +328,12 @@ impl Taken {
     }
 
     /// Whether an action was refused since this was last asked.
-    pub fn take_refused_action(&mut self) -> bool {
+    pub fn take_refused_action(&mut self) -> bool /*@ named refused @*/
+    /*@
+        ensures
+            refused == old(self).holds_a_refused_action(),
+            !final(self).holds_a_refused_action(),
+    @*/ {
         let refused = self.refused_action;
         self.refused_action = false;
         refused
@@ -652,6 +664,12 @@ pub trait ExploreStep: Sized {
     /// `rule_at`, as a proof reads it.
     spec fn says_of(&self, rule: usize, state: Self::State) -> RuleAt;
 
+    /// `action_of`, as a proof reads it.
+    spec fn action_is(&self, one_move: Self::Move) -> usize;
+
+    /// The step takes this move only to journal that it refuses it, which `Taken::refuse_action` says.
+    spec fn journals_a_refusal(&self, state: Self::State, one_move: Self::Move) -> bool;
+
     /// `encode`, as a proof reads it.
     spec fn encoded(&self, state: Self::State, renaming: Renaming) -> Seq<u8>;
 
@@ -687,6 +705,8 @@ pub trait ExploreStep: Sized {
             next matches Some(next) ==> self.gives(*state, *one_move, next),
             next matches Some(next) ==> forall|other: Self::State| self.gives(*state, *one_move, other) ==> other == next,
             next is None ==> forall|other: Self::State| !self.gives(*state, *one_move, other),
+            final(taken).holds_a_refused_action()
+                == (old(taken).holds_a_refused_action() || self.journals_a_refusal(*state, *one_move)),
     @*/;
 
     /// Can this action run at all in this instance? One on a type the instance holds none of has none of its
@@ -696,7 +716,8 @@ pub trait ExploreStep: Sized {
     }
 
     /// Which of `AppFacts::actions` this move belongs to.
-    fn action_of(&self, one_move: &Self::Move) -> usize;
+    fn action_of(&self, one_move: &Self::Move) -> usize /*@ named action @*/
+    /*@ ensures action == self.action_is(*one_move), @*/;
 
     /// What one of `AppFacts::rules` says of this state.
     fn rule_at(&self, rule: usize, state: &Self::State) -> RuleAt /*@ named says @*/
