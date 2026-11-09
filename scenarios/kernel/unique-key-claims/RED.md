@@ -19,6 +19,10 @@ The builder found two of these could not pass on any correct machine, so both we
 scenario=only_an_initial_action_makes_a_record seed=1 commit=0130875c29b6c95703ee34db8b46e0dc8abd9978 assertion=transition 52: a create with no id drew none
 scenario=each_value_stays_with_one_record_under_faults seed=1 commit=0130875c29b6c95703ee34db8b46e0dc8abd9978 assertion=transition 168: acct1 at 0: Register gave acct1 a new email and carries no claim on it
 
+The builder found the machine held a move only to an actor named by its record's id, and the door names an actor `<Set>-<id>` (`crates/temper-api/src/route.rs`), so a move that claims failed there and no scenario ran it. `a_value_is_claimed_under_the_name_the_door_gives_its_actor` runs the same claims under the door's names, and at the commit below it fails on its own assertion on four seeds of four, through `ws-run`.
+
+scenario=a_value_is_claimed_under_the_name_the_door_gives_its_actor seed=1 commit=d8475218b100bb8c53b0be79dd6b6f5fe056e130 assertion=transition 179: two creates of one value, and neither committed: [Some(Refused { reason: KeyHeld { key: Name("email"), by: None } }), None]
+
 ## What the builder fills in
 
 `crates/temper-kernel/src/claims.rs` is the contract these run against. A bare `MoveRequest` is how a task asks the actor: it answers `RefusedFor::NeedsClaims` with the claims, its epoch and its position, writing nothing, or refuses, or, for a move that gives no value, commits. `ClaimRequest` and `ClaimAnswer` go to the holder actor, and `GrantedMove` back to the actor. `MoveMachine::handle` sends them to `decide_claim` and `commit_with_grants`, and the one machine serves the registry actor as it does a record's. `ClaimedMove` is the task as a pure step, whose bytes a scenario carries as a node's shell would. `TaskStep::Ask`'s `after_ms` is how it waits for its own earlier claim to settle. `claims_in` says what a commit holds of claims, which is all the scenarios read of them, so how a commit stores them is the builder's.
