@@ -62,7 +62,7 @@ impl ExploreStep for Rounds {
         }
     }
 
-    fn pending(&self, state: &Vec<Record>, rows: &mut Vec<PendingRow<Move>>) {
+    fn pending(&self, _: &Instance<Self::Value>, state: &Vec<Record>, rows: &mut Vec<PendingRow<Move>>) {
         for (slot, record) in state.iter().enumerate().filter(|(_, record)| record.phase != 0) {
             rows.push(PendingRow {
                 follow_on: FollowOn::Timer,

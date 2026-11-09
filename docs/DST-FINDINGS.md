@@ -106,22 +106,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the pinned runtime, `crates/messaging` under `vendor/temperd`. A frame that arrives twice ran its message twice, and the machine can't tell: both runs are one body, and it may keep nothing of a refusal.
 - **Fixed:** d58fcf1e. A frame is its sender's process, its sequence and its try, and a copy of one a process has read runs nothing and adds nothing to what its caller hears. A refusal still writes nothing and keeps no key, so a caller's own retry is still a new send, decided on the log it finds. With the fix, that seed passes at `dev/dst-strength-seed-131`, as does every seed from 0 to 199 of that scenario and of the eight beside it there.
 
-## 21. A caller told unknown who retries and hears refused can still have its first frame commit
+## 21. A caller's own attempts under one key can end refused and committed
 
-- **Scenario:** none on main. A scratch script on the real machine at d58fcf1e, seeds 0 and 1, not kept: a caller's frame is on its way, the connection breaks, and the caller hears `Unknown`. It retries under the same key, and the retry's frame passes the first and is refused `NoSuchRecord`. `Open` commits at position 0. The first frame then arrives and commits `Note` at position 1.
-- **Found at:** d58fcf1e, by asking whether finding 20's fix was the whole of it.
-- **Wrong:** S-COMMIT-02 says a refused write has nothing of its move committed, and that a repeat settles a remaining unknown, and here the repeat's refusal says nothing of the frame still on its way. These are two sends, each run once, so finding 20's fix does not reach it. The model allows it: `Request` can deliver a request at any time, and S-1(c) holds a refusal true only of the log it was decided on. No scenario on main holds this, since `truth.rs` never retries a move it was told about.
-- **Not shown:** how often this could happen on the real transport, where a frame a node has read but not run is the only way to be late past a broken connection.
-- **Where:** our promise and the pinned runtime, and which of them should move is Sesh's to say.
-- **Fixed:** open.
-
-## 22. A due timer on a full disk runs again at once for as long as the disk stays full
-
-- **Scenario:** `armings_end_under_every_fault` seed 87 with the full disk put back in its faults, 1 of 101 seeds, on a scratch change at efedf049: "a drive was still going after 20000 steps". The timer scenarios leave a full disk out of their faults for this reason (`faults_here`).
-- **Found at:** b9ecc0c1, which left it out and said why. efedf049 is the first traced run on record.
-- **Wrong:** the timer's run fails at its commit, and the retry's own write fails too, so no retry is spent and no backoff is stored, and the run starts again at once. On that seed node 1 went round w2's `expiry` from `StartTimer` to `Rollback` to `StartLibrary(Retry)` to `Rollback` with the clock standing at 423802 ms and the work numbers climbing, until the drive gave up. So nothing holds a due timer under every fault but this one.
-- **Where:** the pinned runtime.
-- **Fixed:** open.
+- **Scenario:** `answers_hold_under_heavy_load` seed 176 at 9ddc2246 on `scratch/heavy-try`, `FinishLine/c6-25`, with no duplicated frame needed. `each_attempt_answers_for_itself` holds what stays true of it, on every seed.
+- **Found at:** 9ddc2246, for a client out of patience. d58fcf1e, for a first attempt that comes last.
+- **Wrong:** a refusal stores nothing, so it says nothing of another attempt under its key. A client sends a second attempt with its first still out: the first is refused, the record is made, and the second commits. Or a caller told unknown asks again, and its retry passes the first attempt on the way and is refused: the record is made, and the first attempt arrives and commits. These are two sends, each run once, so finding 20's fix does not reach them. Read across a caller's attempts, S-COMMIT-02's "nothing of its move was committed" and its "a repeat settles a remaining unknown" don't hold here. A refusal that stores nothing, which section 0 and the model's `Request` require, and those can't both hold.
+- **Shown:** both shapes, in that scenario's two scripts, seeds 0 to 199. In a scratch count at b80d8db3, a caller heard a commit on a key it had heard refused 493 times, in 184 of 200 seeds of `answers_hold_under_heavy_load`, all with finding 20's fix in, so none of them from a copy. That count includes the asks made once more when the faults end, so it doesn't say how many overlapped. No refusal was decided on a log holding its key's commit: `Promises` in `crates/temper-scenarios/src/heavy.rs` fails a run for that, and every seed passed.
+- **Not shown:** how often a first attempt can come last on the real transport, where a frame a node has read but not run is the only way to be late past a broken connection.
+- **Where:** the promise, not the code. The code does what the model's `Request` and S-1(c) say.
+- **Fixed:** not fixed. A default on S-COMMIT-03 reads a refusal as answering only its own attempt, as of the position it names, and that waits on Sesh. So a receipt settles a key and a refusal does not, while a caller has another attempt out. Nothing holds a client to any way of retrying.
 
 # Part 2: bugs in the DST harness itself
 
