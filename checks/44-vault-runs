@@ -57,6 +57,7 @@ for _ in $(seq 1 90); do
     up --config "$work/secrets/curl.conf" -T "$work/ready" "http://127.0.0.1:$port/run/ready" && break
     sleep 1
 done
+curl -s --config "$work/secrets/curl.conf" -o /dev/null -X DELETE "http://127.0.0.1:$port/run/ready"
 for _ in $(seq 1 90); do
     curl -s -o /dev/null -X PUT "http://127.0.0.1:$store_port/vault"
     up -T "$work/ready" "http://127.0.0.1:$store_port/vault/ready" && break
