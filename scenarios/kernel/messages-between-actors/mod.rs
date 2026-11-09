@@ -6,6 +6,7 @@ mod every_follow_on_ends_once_under_faults;
 mod failed_receiver_is_never_a_refusal;
 mod fan_out_is_not_cut_at_an_invented_limit;
 mod message_no_receiver_answers_ends_unknown;
+mod messages_land_in_their_senders_log_order;
 mod parcels;
 mod refusal_behind_a_success_is_journaled;
 mod refused_intent_and_fire_are_journaled_with_their_cause;
@@ -49,5 +50,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "every_follow_on_ends_once_under_faults",
         run: every_follow_on_ends_once_under_faults::run,
+    },
+    Entry {
+        name: "messages_land_in_their_senders_log_order",
+        run: messages_land_in_their_senders_log_order::run,
     },
 ];
