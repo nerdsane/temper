@@ -334,7 +334,9 @@ pub struct AppModulesRefused {
 /// Every module of one app a node runs, each loaded from what a verdict named, reached only through that app's handle. A
 /// module the app's contracts declare with no artefact, or with one that does not load, leaves the app with none (C-15).
 pub struct AppModules {
-    loaded: BTreeMap<Name, (ModuleContract, LoadedModule)>,
+    /// The app's contracts as its bundle declares them, copied whole and never changed here (S-EVOLVE-08).
+    contracts: Vec<ModuleContract>,
+    loaded: BTreeMap<Name, LoadedModule>,
 }
 
 impl Scoped for AppModules {
@@ -354,15 +356,19 @@ impl AppModules {
             let module = host
                 .load(app, contract, &artefact.named, &artefact.bytes)
                 .map_err(refused)?;
-            loaded.insert(contract.name.clone(), (contract.clone(), module));
+            loaded.insert(contract.name.clone(), module);
         }
-        Ok(Self { loaded })
+        Ok(Self {
+            contracts: app.module_contracts.clone(),
+            loaded,
+        })
     }
 
     /// One call of this module on what its asking commit stored, and what it ran. Its inputs are gathered here, so a call
     /// that can't start from them is refused by name and nothing runs (S-MODULE-04).
     pub fn run(&self, module: &Name, stored: &Value) -> (ModuleEnded, Count) {
-        let Some((contract, loaded)) = self.loaded.get(module) else {
+        let contract = self.contracts.iter().find(|contract| contract.name == *module);
+        let (Some(contract), Some(loaded)) = (contract, self.loaded.get(module)) else {
             return (ModuleEnded::Failed(FailedCall::CouldNotCall), Count(0));
         };
         let inputs = match DeclaredInputs::of_stored(contract, stored) {
