@@ -52,3 +52,7 @@ scenario=a_fire_commits_its_writes_and_follow_ons seed=1 commit=ecaf2a14000593e0
 A kernel commit keeps its holder's clock alone:
 
 scenario=a_kernel_commit_holds_its_time_due_and_bundle seed=1 commit=f89bb92c6350a8f6fcafa30bf24745f210efdf4e assertion=transition 117: ledgered on node 1, kernel_commit at position 2: its commit time 3000 is before the actor's last, 5000
+
+A kernel commit names no next due time:
+
+scenario=a_kernel_commit_holds_its_time_due_and_bundle seed=1 commit=94d7c9baf6865e2800212b2b3e54f4e83f94d439 assertion=transition 102: ledgered on node 1, kernel_commit at position 1: its commit says the actor is next due at None, and its log holds {"deadline", "expiry"} armed, the soonest at Some(7000)
