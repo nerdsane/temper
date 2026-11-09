@@ -13,7 +13,7 @@ pub enum Sighting<'a> {
     Holder { node: u64, actor: &'a str, epoch: u64 },
     /// The actor's owner record names this epoch. A rig shows this before the work of a holder.
     OwnerRecord { actor: &'a str, epoch: u64 },
-    /// What a node's database holds for an actor as committed, read as a run ends or a restore does.
+    /// What a node's database holds for an actor as committed, read as a commit goes in or a restore ends.
     /// A write and its pair are made in one commit. A write that is one row whole has itself for its pair,
     /// so what a rig shows of it here is the same in both. A rig that makes no pairs shows them empty.
     Stored {

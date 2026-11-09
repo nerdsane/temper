@@ -269,19 +269,21 @@ fn kernel_machine() -> MoveMachine {
     <KernelMoves as MakesMachine>::machine()
 }
 
-/// A move at a position ending in 3 leaves its commit row half written.
+/// A move at a position ending in 3 leaves its commit row, whole, at the position after its own.
 #[derive(Debug)]
-struct TearsACommit(MoveMachine);
-impl Default for TearsACommit {
+struct MisplacesACommit(MoveMachine);
+impl Default for MisplacesACommit {
     fn default() -> Self {
         Self(kernel_machine())
     }
 }
-impl ActorMachine for TearsACommit {
+impl ActorMachine for MisplacesACommit {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let reply = self.0.handle(request, txn)?;
-        if let Some(last) = keys_under(LOG_PREFIX, txn)?.last().filter(|last| last.ends_with(b"3")) {
-            txn.put(last, b"half")?;
+        let rows = txn.list(LOG_PREFIX, b"", usize::MAX)?;
+        if let Some((last, row)) = rows.last().filter(|(last, _)| last.ends_with(b"3")) {
+            let position = u64::try_from(rows.len()).map_err(|_| MachineError(format!("{last:?} is too far")))?;
+            txn.put(&log_key(position), row)?;
         }
         Ok(reply)
     }
@@ -919,8 +921,8 @@ fn every_property_breaks_on_a_real_run(report: &mut Report) {
     });
     case(
         "a_commit_is_all_or_nothing",
-        "the kernel's machine with its commit row torn",
-        &|p| breaks::<TearsACommit>(p, &plain, moves),
+        "the kernel's machine with a commit row at the wrong position",
+        &|p| breaks::<MisplacesACommit>(p, &plain, moves),
     );
     case(
         "a_restore_holds_every_answered_write",

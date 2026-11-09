@@ -5,6 +5,10 @@
 //! commits did by the keys it writes: `row/<id>` and `pair/<id>` for a write made of two rows, and the
 //! kernel's own `commit/<position>` for a write that is one whole row: there, a row that reads as the
 //! commit at its own position is its own pair. One that writes none of these shows nothing of them.
+//!
+//! A log row that reads as no commit at all shows nothing of a commit either. A scenario's machine commits
+//! one on purpose, to see what the kernel makes of a log it can't read, and nothing here can tell that from
+//! a torn row, so this says nothing of either.
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_kernel::Row;
@@ -87,7 +91,7 @@ pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, wo
             // What can't be read shows no writes, and what the run sends still goes with its commit.
             let writes = rows
                 .as_ref()
-                .map_or_else(Vec::new, |rows| write_names(rows.iter().map(|(key, _)| key)));
+                .map_or_else(Vec::new, |rows| show_stored(library, *node, actor, rows));
             let sends: Vec<(&str, &[u8])> = sends.iter().map(|(to, body)| (to.as_str(), body.as_slice())).collect();
             library.see(&Sighting::Committing {
                 node: *node,
@@ -111,7 +115,6 @@ pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, wo
             replaced,
         } => {
             show_holder(library, *node, actor, *epoch, world);
-            show_stored(library, *node, actor, world);
             library.see(&Sighting::RunEnded {
                 node: *node,
                 actor,
@@ -143,12 +146,12 @@ pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, wo
             rows,
         } => {
             show_holder(library, *node, actor, *epoch, world);
-            show_stored(library, *node, actor, world);
+            let writes = show_stored(library, *node, actor, rows);
             library.see(&Sighting::Restored {
                 node: *node,
                 actor,
                 epoch: *epoch,
-                writes: &words(&write_names(rows.iter().map(|(key, _)| key))),
+                writes: &words(&writes),
             });
         }
         Event::Answered { actor, body, .. } => library.see(&Sighting::Replied { actor, request: body }),
@@ -186,25 +189,20 @@ fn show_owner_record<B: Backend>(library: &mut Library<B>, actor: &str, world: &
     }
 }
 
-/// What the node's database holds for the actor now, if it can be read now: not once the next run has
-/// started. So this says what a commit left only some of the time, which is why nothing owed rests on it.
-/// All that does is the pairing: a machine of a scenario may commit a log row that reads as nothing, to see
-/// what the kernel makes of one, and only a read at this point has so far let that through.
-fn show_stored<B: Backend>(library: &mut Library<B>, node: u64, actor: &str, world: &World<'_>) {
-    let Some(view) = world.nodes().into_iter().find(|view| view.id() == node) else {
-        return;
-    };
-    let Ok(Some(rows)) = view.rows(actor, b"") else {
-        return;
-    };
-    let writes = write_names(rows.iter().map(|(key, _)| key));
-    let pairs = pair_names(&rows);
+/// What these rows of a node's database show of the actor, and its writes.
+fn show_stored<B: Backend>(library: &mut Library<B>, node: u64, actor: &str, rows: &[Row]) -> Vec<String> {
+    let commits = rows
+        .iter()
+        .filter(|(key, value)| !key.starts_with(LOG_PREFIX) || CommitRecord::from_row(value).is_ok());
+    let writes = write_names(commits.map(|(key, _)| key));
+    let pairs = pair_names(rows);
     library.see(&Sighting::Stored {
         node,
         actor,
         writes: &words(&writes),
         pairs: &words(&pairs),
     });
+    writes
 }
 
 /// The name of the write each of these keys is, if it is one: what follows `row/`, or a commit row's key.
