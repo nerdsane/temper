@@ -480,9 +480,7 @@ pub const MOVE_ATTEMPTS: Limit<Count> = Limit::new(
 pub const CLAIM_CHECK_AFTER: Limit<Milliseconds> = Limit::new(
     "time from a claim to its holder asking about it",
     Milliseconds(60_000),
-    Reason::Spec(
-        "S-COMMIT-04: a claim is released once its move can no longer commit, and a move's task ends well before this",
-    ),
+    Reason::Spec("S-COMMIT-04: a move's task ends well before its claim is asked about, and one cut short runs again"),
 );
 
 /// How far apart two nodes' clocks may be, the one thing a message's at most once rests on.

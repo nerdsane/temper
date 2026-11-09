@@ -1455,9 +1455,6 @@ fn fire_key(armed_at: u64, timer: &Name) -> String {
     format!("fire/{armed_at}/{}", timer.as_str())
 }
 
-/// What a claim's own messages carry as their id: nothing reads it, and their bodies say what they are.
-const CLAIM_MESSAGE: u64 = 0;
-
 /// The key and cause of a kernel commit about a claim: what it makes (`b'c'`, `b'a'`, `b'b'` or `b'r'`) and which.
 fn of_claim(making: u8, claim: &ClaimId) -> (CommitKey, CommitCause) {
     (claim_commit_key(making, claim), CommitCause::Kernel(KernelCause::Claim))
@@ -1973,7 +1970,7 @@ impl MoveMachine {
             claim: wake.claim.clone(),
             holder: wake.holder.clone(),
         };
-        txn.send(claiming, CLAIM_MESSAGE, check.to_bytes());
+        txn.send(claiming, log.next_position, check.to_bytes());
         wake_to_ask(wake, txn)
     }
 
@@ -1993,7 +1990,7 @@ impl MoveMachine {
             claim: asked.claim.clone(),
             bound,
         };
-        txn.send(&asked.holder, CLAIM_MESSAGE, ruling.to_bytes());
+        txn.send(&asked.holder, log.next_position, ruling.to_bytes());
         Ok(())
     }
 

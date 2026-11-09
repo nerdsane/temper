@@ -336,9 +336,6 @@ pub(crate) struct ClaimWake {
     pub(crate) holder: String,
 }
 
-/// The first byte of a claim wake-up's payload, which no timer's move starts with.
-const CLAIM_WAKE: u8 = b'w';
-
 impl ClaimWake {
     /// The name of this claim's wake-up: one per claim, so a stream of claims never pushes another's check back.
     pub(crate) fn name(&self) -> String {
@@ -346,7 +343,8 @@ impl ClaimWake {
     }
 
     pub(crate) fn to_bytes(&self) -> Vec<u8> {
-        let mut out = alloc::vec![CLAIM_WAKE];
+        // A first byte no timer's move starts with.
+        let mut out = alloc::vec![b'w'];
         put_text(&self.claim.0, &mut out);
         put_text(&self.holder, &mut out);
         out
@@ -354,7 +352,7 @@ impl ClaimWake {
 
     /// The wake-up this timer's payload is, if it is one.
     pub(crate) fn from_payload(payload: &[u8]) -> Result<Option<Self>, MachineError> {
-        if payload.first() != Some(&CLAIM_WAKE) {
+        if payload.first() != Some(&b'w') {
             return Ok(None);
         }
         let mut reader = Reader::over(payload);
