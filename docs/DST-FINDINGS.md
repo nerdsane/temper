@@ -104,7 +104,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Shown:** the event trace of that seed: `Note/work-32` refused at transition 832 to 847, its duplicate committing `commit/...01` at 864, and `answered call32 Note/work-32 Ok(Refused { reason: NoSuchRecord })` at 880. The same trace has `Open/work-28` told `NeverRan(Refused(Fenced))` at 669, and the same body committing `commit/...00` at 850, with its send already ended, so that run can only be a copy's.
 - **Not shown:** whether a real network can deliver a frame twice to the machine. The simulator's `MessageDuplicated` fault does, as a proxy that retries would.
 - **Where:** the pinned runtime, `crates/messaging` under `vendor/temperd`. A frame that arrives twice ran its message twice, and the machine can't tell: both runs are one body, and it may keep nothing of a refusal.
-- **Fixed:** d58fcf1e. A frame is its sender's process, its sequence and its try, and a copy of one a process has read runs nothing and adds nothing to what its caller hears. A refusal still writes nothing and keeps no key, so a caller's own retry is still a new send, decided on the log it finds. With the fix, that seed passes at `dev/dst-strength-seed-131`, as does every seed from 0 to 199 of that scenario and of the eight beside it there.
+- **Fixed:** d58fcf1e. A frame is its sender's process, its sequence and its try, and a copy of one a process has read runs nothing and adds nothing to what its caller hears. A refusal still writes nothing and keeps no key, so a caller's own retry is still a new send, decided on the log it finds. With the fix, that seed passes at `dev/dst-strength-seed-131`, as does every seed from 0 to 199 of that scenario and of the eight beside it there. A copy past the boots it kept still ran: finding 32.
 
 ## 21. A caller's own attempts under one key can end refused and committed
 
@@ -130,6 +130,26 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the pinned runtime, `Execution`'s commit failure and `Timers`' reconcile. A due timer's run whose commit fails with "database or disk is full" rolls back and runs again with no wait, and so does the library run that moves its wake entry, each with its own PUT and DELETE of that entry in the bucket. On a real node that is a loop of bucket writes until the disk has room, and in a run a drive with no time passing never ends ("a drive was still going after 20000 steps").
 - **Fixed:** open in the runtime. The simulator's tick now holds a bounded number of steps while a disk is full, so time does pass and the disk's term ends (finding 26).
 
+## 28. A real person read as no person in a policy statement
+
+- **Scenario:** `acting_for_is_the_person_behind_the_move` seeds 1, 2 and 3, each on its own assertion. An audit of the policy engine found the same bug by a scratch scenario.
+- **Found at:** 44f5abb5, in the second round of wrong changes in `docs/DST-STRENGTH.md`.
+- **Wrong:** `crates/temper-kernel/src/policy.rs` read the commit's stored `acting_for`, and the real door stores none for a person calling for themselves. So Cedar read a verified person as the typed value meaning no person, while a guard and the library's `acting_for` read them as themselves. A forbid naming that person stopped no one, which lets them past policy, and a permit naming a record's owner refused its owner.
+- **Shown:** on seed 1, `NotBanned by <the banned person's id> is in its log at 1, and nothing that policy lets through asked it`. On seed 3, `<the owner's id> moving Mine on c0 must end as Applied, and it answered Refused { reason: PolicyRefused }`.
+- **Not shown:** this reaches no node yet, since `ServedMachine` runs no policy door until `work/authorized-door` lands.
+- **Why nothing caught it:** `twins.rs`, `ledger.rs`, `orders_under_a_door.rs` and the fixtures of `checks/49-policy-typed` and `checks/49-read-door` build a person with themselves as `acting_for`, which the door never does.
+- **Where:** our code.
+- **Fixed:** in the commit that adds this entry. It reads `Principal::person()`, as the step does.
+
+## 32. A copy that outlasted the boots a node keeps ran as a frame never read
+
+- **Scenario:** `a_copy_outlasts_the_boots_a_node_remembers`, every seed tried, at 46c4f525.
+- **Found at:** 46c4f525, by an audit of d58fcf1e, which brought it in.
+- **Wrong:** d58fcf1e kept the frames of a sending node's four newest boots and dropped any older one whole, so a copy of a frame of a dropped boot found nothing and ran as a frame never read. A caller's move is refused, its node restarts four more times with a copy still on its way, the record is made, and the copy commits the move its caller was told was refused, which is finding 20 again. "Newest" went by a boot's number, and the runtime asks only that a boot's number be fresh. So a live boot with the lowest number lost what it had read on every frame: with a harness whose boots count down, the copy of a frame of the newest boot ran too, every seed tried.
+- **Not shown:** that a real network can do this. It takes a frame that outlives four restarts of its sender, on top of finding 20's question of whether a frame can arrive twice at all.
+- **Where:** the pinned runtime, `crates/messaging` under `vendor/temperd`.
+- **Fixed:** 67924c51. A boot pushed out keeps a line above all it ever sent, so nothing of it runs, and the boot that goes is the one first read longest ago.
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1
@@ -146,7 +166,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** 801f9157, the first gate on main.
 - **Wrong:** a frame that arrives twice runs a relay twice, and each run sends its own copy. The audit kept only the last run to send each message, so it failed a released send because the second run's reply was still waiting. The runtime did nothing wrong.
 - **Where:** the simulator, in the harness's audit.
-- **Fixed:** a0cf4622.
+- **Fixed:** a0cf4622. Since d58fcf1e a frame no longer runs a relay twice, so nothing tried reaches this now: with the old audit put back, 100 seeds each of `rare_steps_are_judged`, `a_log_replays_as_the_run_did` and `answers_hold_under_heavy_load` all pass.
 
 ## 13. A script's lost node could be gone for good
 
@@ -206,9 +226,16 @@ This record starts from what was written down by 9 November, so some details are
 - **Also seen:** at d69b3f55, on a branch before S-COMMIT-03, `cause_is_in_every_request`, `engine_error_on_a_fire_is_journaled`, `erroring_statement_is_never_skipped`, `exhausted_budget_is_an_engine_error` and `over_large_request_is_an_engine_error`, 7 of 36 seed runs. In the one seed traced, `exhausted_budget_is_an_engine_error` seed 4, a duplicated request committed `commit/3` and `commit/4`, the first run's reply was credited with both, and a restore held `commit/3`, the one really answered. With S-COMMIT-03 on main and each ask under a key of its own, all 13 of those door scenarios pass 200 seeds, at 66b219f5. That shows the door's scenarios no longer reach it, not that it is gone.
 - **Also seen:** at d69b3f55, on a branch before S-COMMIT-03, `cause_is_in_every_request`, `engine_error_on_a_fire_is_journaled`, `erroring_statement_is_never_skipped`, `exhausted_budget_is_an_engine_error` and `over_large_request_is_an_engine_error`, 7 of 36 seed runs. In the one seed traced, `exhausted_budget_is_an_engine_error` seed 4, a duplicated request committed `commit/3` and `commit/4`, the first run's reply was credited with both, and a restore held `commit/3`, the one really answered. With S-COMMIT-03 merged and each ask under a key of its own, all 13 of those door scenarios pass 200 seeds, at d76d5dd7. That shows the door's scenarios no longer reach it, not that it is gone.
 - **Not shown:** why the three seeds pass at main's tip. S-COMMIT-03's dedup, which landed after 5229417a, should stop a repeat from committing again, and a move's second run then writes nothing, but the schedules moved too. No one has run these three seeds at 5229417a with dedup alone added.
-- **Fixed:** 00569c7a. `ended` keeps what each run of a request left, oldest first, and a check lets go only the run it releases, so a reply can no longer be credited with another run's write. With one run to a body it says what it said before. `checks/45-assertion-backends` still breaks it on its planted runs. Duplicated frames need no leaving out for this finding now: finding 20 still stands.
+- **Fixed:** 00569c7a, under finding 29: `ended` keeps what each run of a request left, oldest first, and a check lets go only the run it releases, so a reply can no longer be credited with another run's write. Finding 20 still stands of itself.
 - **Reached again:** `a_commit_holds_each_follow_on_as_declared` seed 131, at f12e7d63 on branch `dev/dst-strength-seed-131`: `f1 restored at epoch 4 without write commit/00000000000000000001, answered in epoch 3`. The reply credited there said `Refused`, and the commit is the duplicate run's. So a first run that writes nothing reaches this too, with no restore involved in making it, as finding 20 shows. Scenarios that came of `docs/DST-STRENGTH.md` leave duplicated frames out until this is settled, unless they ask for one themselves. Since d58fcf1e a copy of a frame runs nothing, so a copy no longer reaches this and that seed passes.
-- **Reached with no duplicated frame:** `answers_hold_under_heavy_load` seed 176 at 9ddc2246 on `scratch/heavy-try`, 1 of 200 seeds: `load-0 restored at epoch 4 without write commit/00000000000000000003, answered in epoch 2`. A client that had waited as long as it would sent `FinishLine/c6-25` again. On one holder the first attempt ran and was refused, the second ran after the line existed and committed at position 3, and the check that let the refusal go credited it with position 3, which was not yet stored. The node died before it was, and losing it was legal.
+
+## 29. The assertion library credited a reply with a later run of its request
+
+- **Scenario:** `answers_hold_under_heavy_load` seed 176 at 9ddc2246 on `scratch/heavy-try`, 1 of 200 seeds. No scenario on main could reach it before this one, since it takes one body running twice in one epoch.
+- **Found at:** 9ddc2246.
+- **Wrong:** `a_restore_holds_every_answered_write` said `load-0 restored at epoch 4 without write commit/00000000000000000003, answered in epoch 2`, and no caller was told of that commit. On one holder, `FinishLine/c6-25` ran and was refused, and a repeat of it ran after the line existed and committed at position 3. The library kept what both runs made under one entry, so the check that let the first run's refusal go also let go position 3, which was not yet durable. The node died before it was, and losing it was legal.
+- **Where:** the simulator, in the assertion library.
+- **Fixed:** 00569c7a. A holder's entry keeps each run's writes in the order its runs ended, and a check lets go only the run it releases. With one run to a body, which is every scenario before the driver, it says what it said before. `checks/45-assertion-backends` still breaks it on its planted runs.
 - **Reached on the Quint path:** 9 of 280 runs of private ports through `scenarios/kernel/quint-apps`' path, at seeds 1 and 2, before 00569c7a. In all 9 the "lost" write was at a position no reply had told any caller, by that scenario's own restore check, and all 9 pass with 00569c7a on the same schedule. None was a lost answered write.
 
 ## 26. A drive could never end while a disk stayed full
@@ -223,7 +250,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** `watch.rs`, `crosses_the_line`. Scans on two sides of a cut can each hold a wake of one entry, and the check read the first it found, not the delivering node's own, so a run that had done nothing wrong failed with "DeliverWake crossed a partition".
 - **Fixed:** the check now holds it to all of that entry's wakes, in the push that adds this line.
 
-## 20. A roll going when the faults ended left a node draining for good
+## 30. A roll going when the faults ended left a node draining for good
 
 - **Scenario:** `ready_means_recovered` seed 51.
 - **Found at:** on the way to S-CLUSTER-03's green, on a commit that did not reach main. The seed may have moved since.
@@ -231,7 +258,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator.
 - **Fixed:** in the push that holds this line: `quiet` takes a roll under way to its end, by the roll's own moves.
 
-## 21. A node that woke in quiet with its lease gone stayed stopped
+## 31. A node that woke in quiet with its lease gone stayed stopped
 
 - **Scenario:** `first_start_records_the_platform_issuer_once` seeds 6 and 8. Before that, `moves_run_under_the_hash_their_position_named` seeds 10, 31 and 32 of 40, at 6ea10c0b on the branch `unit/deploy-one-node`, fixed there at e20e62c6.
 - **Found at:** on the way to S-CLUSTER-02's green, on a commit that did not reach main. The seeds may have moved since.
@@ -243,7 +270,6 @@ This record starts from what was written down by 9 November, so some details are
 
 ## Not sure
 
-- **Nodes stopped of their own accord under heavy load, with no fault left**, on a shape of `timers_fire_once_under_heavy_load` that did not land (twice the tickets, 5 seconds idle, every ask made again), seeds 8 and 9 at 9ddc2246 on `scratch/heavy-try`, both on a lease of 3 seconds. Seed 9 had 97 stops: 46 `lease expired`, 43 `S3 startup conditional-write probe failed`, and the rest near them. After the faults ended it still had boots and crashes, and callers were waiting 24,000 steps later. Bucket steps were 61% of all steps. A bucket request waits for a random pick among those outstanding while time moves per transition, so the simulated bucket slows as load grows, which a real one may not, and a node gives up on a lease or a startup probe after a fifth of its lease. So this could be a real overload collapse or the simulator's clock, and nobody has told them apart. The shape that landed sends less and passes.
 - **`one_handler_at_a_time`**, every seed from 0 to 199, first listed at fd857a42. A stalled node and its replacement each ran the same actor. No code changed: 3d5a9abc changed the promise to one handler per node. So the code or the promise may have been wrong, and the record doesn't say which.
 - **`replaced_holder_work_stays_invisible`**, every seed from 0 to 199, first listed at fd857a42. A replaced holder's write was visible after a restore. No code changed here either: 3d5a9abc changed the promise to allow it until the next owner's first snapshot. Same doubt.
 - **`answered_writes_are_in_every_later_restore`**, seeds 119, 163 and 170 at 257e97c6, "node not booted". Fixed in the simulator at c6ceb303. That commit calls it the simulator's mistake, and the report from the same work says the wrong assumption is in the scenario.
