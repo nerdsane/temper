@@ -1067,7 +1067,16 @@ impl Value {
                     }
                     ~*/
                 }
-                /*~ proof { assert(has_type(*self, *expected, levels)); } ~*/
+                /*~
+                proof {
+                    assert(below.levels() == (levels - 1) as nat);
+                    assert(values@.len() == fields@.len());
+                    assert forall|at: int| 0 <= at < fields@.len() implies #[trigger] field_is_held(values@, fields@[at], (levels - 1) as nat) by {
+                        assert(field_is_held(values@, fields@[at], below.levels()));
+                    }
+                    assert(has_type(*self, *expected, levels));
+                }
+                ~*/
                 Ok(true)
             }
             Type::List(item) => {
