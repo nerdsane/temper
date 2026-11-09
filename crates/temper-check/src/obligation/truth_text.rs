@@ -677,30 +677,60 @@ fn digit_character(digit: u128) -> char /*@ named letter @*/
     }
 }
 
-/// Writes a number not below zero in decimal digits.
+/// Writes a number not below zero in decimal digits: the digits past the first gathered from the last, then all of them in
+/// order, with no call to itself.
 fn push_decimal(number: u128, out: &mut String)
 /*@
     ensures
         final(out)@ == old(out)@ + decimal_of(number as nat),
-    decreases number,
 @*/
 {
-    let before_the_last = number / 10;
-    if before_the_last > 0 {
-        push_decimal(before_the_last, out);
-    }
-    /*@ let ghost before = out@; @*/
-    out.push(digit_character(number % 10));
+    let mut rest = number;
+    let mut after: Vec<char> = Vec::new();
+    while rest / 10 > 0
     /*@
-    proof {
-        if number >= 10 {
-            assert(out@ =~= old(out)@ + decimal_of(number as nat));
-        } else {
-            assert(number % 10 == number);
-            assert(out@ =~= old(out)@ + decimal_of(number as nat));
-        }
-    }
+        invariant
+            decimal_of(number as nat) == decimal_of(rest as nat) + after@,
+        decreases rest,
     @*/
+    {
+        /*@ let ghost (was, held) = (rest, after@); @*/
+        let digit = digit_character(rest % 10);
+        after.insert(0, digit);
+        rest /= 10;
+        /*@
+        proof {
+            assert(was >= 10);
+            assert((rest as nat) == (was as nat) / 10);
+            assert(((was % 10) as nat) == (was as nat) % 10);
+            assert(decimal_of(was as nat) == decimal_of(rest as nat).push(digit));
+            assert(after@ =~= seq![digit] + held);
+            assert(decimal_of(rest as nat) + after@ =~= decimal_of(rest as nat).push(digit) + held);
+        }
+        @*/
+    }
+    /*@ proof { assert(rest < 10); } @*/
+    let first = digit_character(rest);
+    /*@ proof { assert(decimal_of(rest as nat) =~= seq![first]); } @*/
+    out.push(first);
+    let mut at: usize = 0;
+    while at < after.len()
+    /*@
+        invariant
+            at <= after@.len(),
+            decimal_of(number as nat) == seq![first] + after@,
+            out@ == old(out)@ + seq![first] + after@.take(at as int),
+        decreases after@.len() - at,
+    @*/
+    {
+        if let Some(digit) = after.get(at) {
+            /*@ let ghost before = out@; @*/
+            out.push(*digit);
+            /*@ proof { assert(after@.take(at + 1) =~= after@.take(at as int).push(*digit)); } @*/
+        }
+        at = at.saturating_add(1);
+    }
+    /*@ proof { assert(after@.take(after@.len() as int) =~= after@); } @*/
 }
 
 /// A number as the text of a literal.

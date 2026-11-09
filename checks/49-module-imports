@@ -7,6 +7,8 @@
 # modules from Rust (S-MODULE-03) is not there yet.
 # covers = ["S-MODULE-01"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/module-host", "tools/module-compile", "crate:temper-ir", "crate:temper-wasm", ".cargo"]
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
