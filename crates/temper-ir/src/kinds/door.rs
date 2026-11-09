@@ -68,6 +68,33 @@ impl Door {
     }
 }
 
+impl KeyHandle {
+    /// A key that goes only to this destination, in this header behind this fixed prefix (S-DOOR-10).
+    pub fn in_header(name: Name, destination: Name, header: &str, prefix: &str) -> Self {
+        Self {
+            name,
+            place: KeyPlace::HeaderOf {
+                destination,
+                header: header.into(),
+                prefix: prefix.into(),
+            },
+        }
+    }
+}
+
+impl KeyPlace {
+    /// The one destination a key in this place goes to. A place that names none takes it to no call at all.
+    pub fn destination(&self) -> Option<&Name> {
+        match self {
+            Self::Header(_) | Self::QueryParameter(_) => None,
+            Self::HeaderOf { destination, .. }
+            | Self::BasicPasswordOf { destination, .. }
+            | Self::JsonFieldOf { destination, .. }
+            | Self::FormFieldOf { destination, .. } => Some(destination),
+        }
+    }
+}
+
 //@ verus! {
 
 /*~ data { ~*/
@@ -103,11 +130,34 @@ pub struct KeyHandle {
     pub place: KeyPlace,
 }
 
-/// Where a key goes in a call.
+/// Where a key sits. The four places that name a destination are the closed set a key leaves the kernel by, and none
+/// of them is in an address (S-DOOR-10). The two that name none are what an inbound route's verifier reads, and the
+/// door attaches a key held in either to no call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyPlace {
     Header(Text),
     QueryParameter(Text),
+    /// A header of a call to this destination, behind this fixed prefix.
+    HeaderOf {
+        destination: Name,
+        header: Text,
+        prefix: Text,
+    },
+    /// The password of basic auth on a call to this destination, under this fixed user.
+    BasicPasswordOf {
+        destination: Name,
+        user: Text,
+    },
+    /// One named field of the JSON body of a call to this destination.
+    JsonFieldOf {
+        destination: Name,
+        field: Text,
+    },
+    /// One named field of the form body of a call to this destination.
+    FormFieldOf {
+        destination: Name,
+        field: Text,
+    },
 }
 
 /// A declared way out, with what the app declares of its target. Every destination states these marks,

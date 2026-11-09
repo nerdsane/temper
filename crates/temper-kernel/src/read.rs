@@ -150,6 +150,63 @@ pub(crate) fn decided_read(stored: StoredRecord, caller: &Principal, at: ReadAt<
     under.door.read_decided_by(&asked)
 }
 
+/// What the door makes of a read of a record its actor's log doesn't hold.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ReadOfNothing {
+    /// This caller may read such a record, so it may hear that it isn't there.
+    MayHear,
+    /// This caller may not, and hears what it would of a record it may not read.
+    Refused,
+    /// The policy could not decide, which withholds everything (S-AUTH-11).
+    Undecided,
+}
+
+fn request_of_nothing(
+    record: &Name,
+    id: &OpaqueId,
+    caller: &Principal,
+    at: ReadAt<'_>,
+    under: &UnderPolicy,
+) -> ReadRequest {
+    let resource = RequestResource {
+        record: record.clone(),
+        id: id.clone(),
+        fields: BTreeMap::new(),
+    };
+    ReadRequest::for_record(caller, at.cause, at.now.clone(), resource, &under.authority)
+}
+
+/// May this caller hear that this record isn't there? It is asked of the policy first, as a read of a record that is
+/// there, so what a caller it refuses hears says nothing of which it is, or of how far its log has come. A machine under
+/// no door has no statements to ask, as in [`AuthorizedRead::mint`].
+pub(crate) fn read_of_nothing(
+    (record, id): (&Name, &OpaqueId),
+    caller: &Principal,
+    at: ReadAt<'_>,
+    under: Option<&UnderPolicy>,
+) -> ReadOfNothing {
+    let Some(under) = under else {
+        return ReadOfNothing::MayHear;
+    };
+    let asked = request_of_nothing(record, id, caller, at, under);
+    match under.door.of_nothing().readable(&asked) {
+        ReadAnswer::Fields(readable) if readable.is_empty() => ReadOfNothing::Refused,
+        ReadAnswer::Fields(_) => ReadOfNothing::MayHear,
+        ReadAnswer::EngineError { .. } => ReadOfNothing::Undecided,
+    }
+}
+
+/// What decided a read of a record that isn't there, which is all its refusal may say of it (S-POLICY-06).
+pub(crate) fn decided_read_of_nothing(
+    (record, id): (&Name, &OpaqueId),
+    caller: &Principal,
+    at: ReadAt<'_>,
+    under: &UnderPolicy,
+) -> DecidedBy {
+    let asked = request_of_nothing(record, id, caller, at, under);
+    under.door.of_nothing().read_decided_by(&asked)
+}
+
 /// What the door says of a guard's reads.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum GuardRead {

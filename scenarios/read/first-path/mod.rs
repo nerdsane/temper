@@ -3,6 +3,7 @@
 use crate::Entry;
 
 mod a_caller_no_statement_permits_reaches_nothing;
+mod a_caller_the_policy_refuses_hears_only_that;
 mod a_path_names_the_record_it_moves;
 mod a_quint_app_answers_its_own_tenant;
 mod a_route_says_what_a_refusal_says;
@@ -16,6 +17,10 @@ mod world;
 pub use world::{Claims, Issuer, Marks, bind_body};
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_caller_the_policy_refuses_hears_only_that",
+        run: a_caller_the_policy_refuses_hears_only_that::run,
+    },
     Entry {
         name: "a_path_names_the_record_it_moves",
         run: a_path_names_the_record_it_moves::run,

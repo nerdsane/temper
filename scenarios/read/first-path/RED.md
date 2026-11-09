@@ -56,6 +56,11 @@ scenario=history_route_walks_a_records_pages seed=0 commit=0fbc72c5a9bbe8ce094ab
 Main's code as it stood, finding 60, through the production API: an agent no statement names asks about a move on a closed note and hears `wrong_status`. `docs/DST-STRENGTH.md`, "The door round". Through `ws-run`, on seed 1.
 
 scenario=a_caller_no_statement_permits_reaches_nothing seed=1 commit=0a7dcf86f5684a848265cec5685077638773ebd8 assertion=an ask about amend on closed-one from an agent no statement names heard {"caller":"8457c15a4cb033693026816a29468b0e0fdbc06cc9ae10ca1fdd0613ebd9db36","answers":[{"set":"Note","id":"closed-one","action":"amend","allowed":false,"position":1,"refusal":{"code":"wrong_status"}}]}
+Sesh, decision 99: policy decides first. `a_caller_the_policy_refuses_hears_only_that` came after the code it holds, so its red is at the commit below, with the machine's asking of the policy taken out for that one commit and restored byte for byte at the next, as the lead asked (decision 106).
+
+scenario=a_caller_the_policy_refuses_hears_only_that seed=0 commit=e85902ed31ddf72930cf43b1796766db64ef378b assertion=with no permit, a read answered no_such_record: {"code":"no_such_record"}
+scenario=a_caller_the_policy_refuses_hears_only_that seed=1 commit=e85902ed31ddf72930cf43b1796766db64ef378b assertion=with no permit, a read answered no_such_record: {"code":"no_such_record"}
+
 A path whose set isn't its action's record (S-COMMIT-04), at a commit that takes its behaviour out: the route's set isn't read. The commit after next puts it back.
 
 scenario=a_path_names_the_record_it_moves seed=1 commit=d12ffc164c6d475281dfc4dd76ae8f2ffd2773ea assertion=a path naming a set no app declares made a second note n1, at Some("teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Elsewhere-n1") beside Some("teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Note-n1"): {"actor":"teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Elsewhere-n1","position":0,"bundle":"b9a553982cc32f81e4b583255ea041100bb02521daf21a1b45dd36a95b7fe3be","mark":"recorded"}
