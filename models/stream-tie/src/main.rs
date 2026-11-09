@@ -634,7 +634,16 @@ fn main() -> ExitCode {
          takes refused"
     );
     // Walks that never got there would agree with anything.
-    if pages < 150 || after_a_cursor < 50 || refused_with_a_cursor < 50 || refused_after_the_answer < 50 || empty < 10 || absent < 50 || with_a_write_on_its_way < 50 || takes_refused < 20 {
+    if pages < 700
+        || after_a_cursor < 500
+        || refused_with_a_cursor < 300
+        || refused_after_the_answer < 1000
+        || empty < 1000
+        || absent < 100
+        || with_a_write_on_its_way < 300
+        || takes < 300
+        || takes_refused < 1000
+    {
         println!("stream-tie: {said} say too little");
         return ExitCode::from(1);
     }
