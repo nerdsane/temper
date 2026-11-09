@@ -186,3 +186,12 @@ scenario=a_create_with_no_id_gets_one_by_its_key seed=0 commit=d45e66b87d053fb06
 scenario=a_create_with_no_id_gets_one_by_its_key seed=1 commit=d45e66b87d053fb061b37b533beb5f13ff7bf508 assertion=a first move that names no id should have gone through, and got 404 {"code":"undeclared_route","names":"POST /apps/d43f9971da3f83f9f2c9332a15d2328c/tdata/Note/App.write"}
 scenario=a_refused_page_says_why seed=0 commit=d45e66b87d053fb061b37b533beb5f13ff7bf508 assertion=a refused page says no refused_by: 403 {"code":"not_allowed"}
 scenario=a_refused_page_says_why seed=1 commit=d45e66b87d053fb061b37b533beb5f13ff7bf508 assertion=a refused page says no refused_by: 403 {"code":"not_allowed"}
+
+## A long id
+
+`a_long_id_is_kept_as_a_short_one` ran through `temper-v2 dst` on workspace 5 at the commit below, the first where the simulated disk refuses a part of a path past 255 bytes as a real disk does (DST findings 61), and failed on its own assertion on seeds 0 to 3. On each, the id of 183 bytes, whose actor's name is 255, made its tag, was found made, and was found made again once its holder had died; the id of 184 bytes was told 503 `unknown`, as a real node told a caller nothing for an id that long (DST findings 59).
+
+scenario=a_long_id_is_kept_as_a_short_one seed=0 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
+scenario=a_long_id_is_kept_as_a_short_one seed=1 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
+scenario=a_long_id_is_kept_as_a_short_one seed=2 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
+scenario=a_long_id_is_kept_as_a_short_one seed=3 commit=8f8ea75904894738e756f35a14fe882b1033a399 assertion=a tag under an id of 184 bytes should have gone through, and got 503 {"code":"unknown"}
