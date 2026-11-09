@@ -144,7 +144,6 @@ impl NodeBundles {
     pub fn hold_stored(&mut self, app: &ScopeHandle<AppScope>, stored: &[u8], serving: Serving) {
         self.held.insert(app, HeldBundle::of_stored(stored, serving));
     }
-
 }
 
 impl NodeBundles {
@@ -161,7 +160,11 @@ impl NodeBundles {
 
     /// The table of this bundle of this app, if it holds one, or why what it holds is none.
     #[must_use]
-    pub fn table_held(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
+    pub fn table_held(
+        &self,
+        app: &ScopeHandle<AppScope>,
+        bundle: &str,
+    ) -> Option<Result<TransitionTable, BundleUnreadable>> {
         let held = self.of_app(app)?;
         if held.serving.bundle == bundle {
             return Some(held.table.clone());
@@ -329,7 +332,8 @@ impl ActorMachine for ServedMachine {
         let nothing = NodeHolds::nothing();
         let holds = self.holds.as_ref().unwrap_or(&nothing);
         let follows = self.follows;
-        self.control_read.map(|_| run_control(holds, (given, follows), request, txn))
+        self.control_read
+            .map(|_| run_control(holds, (given, follows), request, txn))
     }
 
     fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {

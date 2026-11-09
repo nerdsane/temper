@@ -1469,7 +1469,9 @@ impl LogSoFar {
                     .with_stored(&written.record, &written.id, under_this_bundle(app, written));
                 log.converts.remove(&(written.record.clone(), written.id.clone()));
                 for (at, converter) in app.converters.iter().enumerate() {
-                    if converter.record == written.record && converter.from_version.as_slice() == commit.bundle.as_bytes() {
+                    if converter.record == written.record
+                        && converter.from_version.as_slice() == commit.bundle.as_bytes()
+                    {
                         log.converts.insert((written.record.clone(), written.id.clone()), at);
                     }
                 }
@@ -2019,7 +2021,10 @@ impl MoveMachine {
             return Ok(None);
         }
         let app = self.table.app();
-        let taken = log.converts.iter().filter_map(|((_, id), at)| Some((app.converters.get(*at)?, id)));
+        let taken = log
+            .converts
+            .iter()
+            .filter_map(|((_, id), at)| Some((app.converters.get(*at)?, id)));
         let taken: Vec<(&Converter, &OpaqueId)> = taken.collect();
         let asked = kernel_request(Vec::new())?;
         let moved = log

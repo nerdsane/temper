@@ -164,10 +164,20 @@ fn ask(
     }
 }
 
-fn reads(sim: &mut Sim<Reaching>, checks: &mut OwnRowsOnly, seed: u64, actor: &str, wanted: &str) -> Result<(), Failure> {
+fn reads(
+    sim: &mut Sim<Reaching>,
+    checks: &mut OwnRowsOnly,
+    seed: u64,
+    actor: &str,
+    wanted: &str,
+) -> Result<(), Failure> {
     let read = ask(sim, checks, seed, (actor, WHAT_A_READ_ASKS))?;
     if read != wanted {
-        return Err(failed(sim, seed, format!("{actor} read {read:?}, and must read {wanted:?}")));
+        return Err(failed(
+            sim,
+            seed,
+            format!("{actor} read {read:?}, and must read {wanted:?}"),
+        ));
     }
     Ok(())
 }

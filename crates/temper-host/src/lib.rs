@@ -41,7 +41,9 @@ pub struct BundleStore {
 /// It prints without its function, whose address differs on every run.
 impl core::fmt::Debug for BundleStore {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("BundleStore").field("at", &self.at).finish_non_exhaustive()
+        f.debug_struct("BundleStore")
+            .field("at", &self.at)
+            .finish_non_exhaustive()
     }
 }
 

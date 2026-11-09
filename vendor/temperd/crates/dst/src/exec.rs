@@ -1616,7 +1616,12 @@ impl<A: Actor> Cluster<A> {
                     Ok(slot) => {
                         let future = Box::pin(run::activate::<A>(
                             h.given.clone(),
-                            Ctx::hook(actor.clone(), activation.epoch, slot.clone(), h.board.clone()),
+                            Ctx::hook(
+                                actor.clone(),
+                                activation.epoch,
+                                slot.clone(),
+                                h.board.clone(),
+                            ),
                         ));
                         h.exec.tasks.insert(
                             work,

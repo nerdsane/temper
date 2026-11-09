@@ -196,8 +196,13 @@ fn a_move(
     let key = checks.key();
     let body = move_body(called, actor, Person, &key);
     let reply = asked(sim, checks, seed, (actor, &body))?;
-    MoveReply::from_bytes(&reply)
-        .map_err(|why| stopped(sim, seed, format!("{called} on {actor} got a reply that does not read: {why:?}")))
+    MoveReply::from_bytes(&reply).map_err(|why| {
+        stopped(
+            sim,
+            seed,
+            format!("{called} on {actor} got a reply that does not read: {why:?}"),
+        )
+    })
 }
 
 fn applies(sim: &mut Machine, checks: &mut UnderItsOwnBundle, seed: u64, one: (&str, &str)) -> Result<(), Failure> {
@@ -206,7 +211,10 @@ fn applies(sim: &mut Machine, checks: &mut UnderItsOwnBundle, seed: u64, one: (&
         refused => Err(stopped(
             sim,
             seed,
-            format!("{} on {} is what its bundle permits, and it answered {refused:?}", one.0, one.1),
+            format!(
+                "{} on {} is what its bundle permits, and it answered {refused:?}",
+                one.0, one.1
+            ),
         )),
     }
 }
@@ -219,7 +227,10 @@ fn refused(sim: &mut Machine, checks: &mut UnderItsOwnBundle, seed: u64, one: (&
         answered => Err(stopped(
             sim,
             seed,
-            format!("{} on {} is what its bundle forbids, and it answered {answered:?}", one.0, one.1),
+            format!(
+                "{} on {} is what its bundle forbids, and it answered {answered:?}",
+                one.0, one.1
+            ),
         )),
     }
 }
@@ -236,7 +247,8 @@ fn of_control(
         .to_bytes()
         .map_err(|why| stopped(sim, seed, format!("a control request has no form: {why:?}")))?;
     let reply = asked(sim, checks, seed, (&control, &body))?;
-    ControlReply::from_bytes(&reply).map_err(|why| stopped(sim, seed, format!("a control reply does not read: {why:?}")))
+    ControlReply::from_bytes(&reply)
+        .map_err(|why| stopped(sim, seed, format!("a control reply does not read: {why:?}")))
 }
 
 fn a_person() -> Principal {
@@ -279,7 +291,11 @@ fn deploys(sim: &mut Machine, checks: &mut UnderItsOwnBundle, seed: u64) -> Resu
             outcome: AdmissionOutcome::Admitted
         }
     ) {
-        return Err(stopped(sim, seed, format!("the verdict admits it, and it ended {ended:?}")));
+        return Err(stopped(
+            sim,
+            seed,
+            format!("the verdict admits it, and it ended {ended:?}"),
+        ));
     }
     let deploy = ControlRequest::Deploy {
         proposal,
@@ -287,13 +303,23 @@ fn deploys(sim: &mut Machine, checks: &mut UnderItsOwnBundle, seed: u64) -> Resu
         key: checks.key(),
     };
     let ControlReply::Committed { position } = of_control(sim, checks, seed, &deploy)? else {
-        return Err(stopped(sim, seed, "a deploy of an admitted bundle did not commit".to_owned()));
+        return Err(stopped(
+            sim,
+            seed,
+            "a deploy of an admitted bundle did not commit".to_owned(),
+        ));
     };
     for _ in 0..MOST_SECONDS {
         match of_control(sim, checks, seed, &ControlRequest::AnswerOf { deploy: position })? {
             ControlReply::Answered { .. } => return Ok(()),
             ControlReply::Waiting { .. } => sim.pass(A_SECOND_MS, &[NODE], checks)?,
-            other => return Err(stopped(sim, seed, format!("a deploy's answer was asked for: {other:?}"))),
+            other => {
+                return Err(stopped(
+                    sim,
+                    seed,
+                    format!("a deploy's answer was asked for: {other:?}"),
+                ));
+            }
         }
     }
     Err(stopped(sim, seed, "a deploy was never answered".to_owned()))
@@ -341,7 +367,10 @@ fn script(sim: &mut Machine, checks: &mut UnderItsOwnBundle, seed: u64) -> Resul
 pub fn run(seed: u64) -> Ending {
     let options = Options {
         nodes: vec![NODE],
-        apps: vec![(actor_of(APP, CONTROL_ACTOR), held()), (actor_of(OTHER_APP, CONTROL_ACTOR), held())],
+        apps: vec![
+            (actor_of(APP, CONTROL_ACTOR), held()),
+            (actor_of(OTHER_APP, CONTROL_ACTOR), held()),
+        ],
         ..under_faults()
     };
     let mut checks = UnderItsOwnBundle::default();

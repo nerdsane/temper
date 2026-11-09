@@ -38,8 +38,8 @@ use crate::commit::{
 use crate::log::{Reader, put_text, read_value, write_value};
 use crate::refusal::{Asked, may_ask};
 use crate::scope::{AppScope, RunningScope, ScopeHandle};
-use crate::start::{ReadAnswer, StartFailure};
 use crate::served::FindsTables;
+use crate::start::{ReadAnswer, StartFailure};
 use crate::{MachineError, NodeRow, OnNode, Txn};
 
 /// What an app's control actor is called, under the app's prefix.
@@ -839,7 +839,10 @@ impl<G: FindsTables> Control<'_, G> {
     /// What the pointer names. If that bundle has converters, a background pass follows it on this node.
     fn pointer(&self, txn: &mut impl OnNode) -> ControlReply {
         let position = self.head.control_position;
-        let table = self.app.as_ref().and_then(|app| self.given.table_of(app, &self.head.bundle));
+        let table = self
+            .app
+            .as_ref()
+            .and_then(|app| self.given.table_of(app, &self.head.bundle));
         let converts = matches!(table, Some(Ok(table)) if !table.app().converters.is_empty());
         if converts {
             txn.tell_node(NodeRow::Pass, &position.to_be_bytes());
@@ -850,7 +853,12 @@ impl<G: FindsTables> Control<'_, G> {
         }
     }
 
-    fn run(&self, position: u64, request: &ControlRequest, txn: &mut impl OnNode) -> Result<ControlReply, MachineError> {
+    fn run(
+        &self,
+        position: u64,
+        request: &ControlRequest,
+        txn: &mut impl OnNode,
+    ) -> Result<ControlReply, MachineError> {
         match request {
             ControlRequest::Propose {
                 bundle,

@@ -152,13 +152,21 @@ impl ActorRecords {
             principal,
             cause: Cause::Request,
         });
-        let this = Value::Record(fields.iter().map(|(name, value)| (name.clone(), value.clone())).collect());
+        let this = Value::Record(
+            fields
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+        );
         let tables = self.tables_for_group(app, record);
         let own = id_value(record, id);
         let frame = Frame::over(app, &tables).reading_this(&this, &own);
         let mut next = fields.clone();
         for (field, value) in converter.fields.iter() {
-            next.insert(field.clone(), evaluate(&mut side, value, &frame, DepthLeft::of(RECURSION))?);
+            next.insert(
+                field.clone(),
+                evaluate(&mut side, value, &frame, DepthLeft::of(RECURSION))?,
+            );
         }
         let time = side.now()?;
         side.stamped(&Value::Record(next.into_iter().collect()), Stamp::Updated, &time)

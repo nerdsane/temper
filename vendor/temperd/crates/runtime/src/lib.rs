@@ -1155,9 +1155,14 @@ impl<A: Actor> Executor<A> {
         // Taking the lock for `begin` may wait, so this happens on the handler's own thread.
         let handler = spawn::task(&self.handlers(), async move {
             slot.begin().map_err(Stopped::CouldNotBegin)?;
-            run::start(instance, given, body, Ctx::handler(name, epoch, slot, board))
-                .await
-                .map_err(Stopped::Panicked)
+            run::start(
+                instance,
+                given,
+                body,
+                Ctx::handler(name, epoch, slot, board),
+            )
+            .await
+            .map_err(Stopped::Panicked)
         });
         self.tasks.insert(work, handler.abort_handle());
         let to_core = self.to_core.clone();

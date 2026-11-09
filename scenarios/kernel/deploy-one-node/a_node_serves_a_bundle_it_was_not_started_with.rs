@@ -58,7 +58,9 @@ fn stored_app() -> App {
 fn read_the_store(_at: &str, _app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<u8>> {
     let depth = || DepthLeft::of(RECURSION);
     match bundle {
-        FROM_THE_STORE => value_to_ir_bytes(&stored_app(), depth(), depth()).ok().map(|bytes| bytes.as_slice().to_vec()),
+        FROM_THE_STORE => value_to_ir_bytes(&stored_app(), depth(), depth())
+            .ok()
+            .map(|bytes| bytes.as_slice().to_vec()),
         MALFORMED => Some(b"no bundle".to_vec()),
         _ => None,
     }
@@ -105,7 +107,11 @@ fn not_compiled(run: &mut Run<Moves>, bundle: &str) -> Result<(), Failure> {
         ControlReply::Refused {
             reason: ControlRefusal::NotCompiled,
         } => {}
-        other => return run.fail(format!("a deploy of {bundle} must be refused as not compiled, and answered {other:?}")),
+        other => {
+            return run.fail(format!(
+                "a deploy of {bundle} must be refused as not compiled, and answered {other:?}"
+            ));
+        }
     }
     let pointer = run.pointer(STORED_APP)?;
     if pointer != (String::new(), 0) {
@@ -149,7 +155,9 @@ fn script(run: &mut Run<Moves>) -> Result<(), Failure> {
     let order = actor_of(STORED_APP, "o0");
     let pointer = run.pointer(STORED_APP)?;
     if pointer != (String::new(), 0) {
-        return run.fail(format!("a node started with nothing of this app has a pointer at {pointer:?}"));
+        return run.fail(format!(
+            "a node started with nothing of this app has a pointer at {pointer:?}"
+        ));
     }
     not_compiled(run, NOT_THERE)?;
     not_compiled(run, MALFORMED)?;

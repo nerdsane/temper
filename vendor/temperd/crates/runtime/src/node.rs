@@ -305,7 +305,11 @@ impl<A: Actor> Node<A> {
     }
 
     /// Runs `work` for as long as this node does, on a thread of its own, this long after each time it ends.
-    pub fn keep_running(&self, every_ms: u64, mut work: impl FnMut(&Self) + Send + 'static) -> io::Result<()> {
+    pub fn keep_running(
+        &self,
+        every_ms: u64,
+        mut work: impl FnMut(&Self) + Send + 'static,
+    ) -> io::Result<()> {
         let node = self.clone();
         spawn::thread("node-turns".to_owned(), move || {
             loop {
@@ -364,9 +368,9 @@ impl<A: Actor> Node<A> {
     #[must_use]
     pub fn stored_under(&self, start: &str) -> Vec<String> {
         let keys = self.listed(&actor_prefix(start));
-        let names = keys.iter().filter_map(|key| {
-            key.strip_prefix("actors/")?.strip_suffix("/owner.json")
-        });
+        let names = keys
+            .iter()
+            .filter_map(|key| key.strip_prefix("actors/")?.strip_suffix("/owner.json"));
         names.map(str::to_owned).collect()
     }
 

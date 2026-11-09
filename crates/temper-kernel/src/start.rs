@@ -13,8 +13,8 @@ use temper_ir::limits::BOOT_ASK_AGAIN;
 use temper_ir::values::{Name, OpaqueId, Value};
 
 use crate::log::Reader;
-use crate::scope::RunningScope;
 use crate::platform::{PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, field, key_named};
+use crate::scope::RunningScope;
 use crate::status::{ActorReport, Placed};
 use crate::{MachineError, NodeRow, OnNode, Row, Txn};
 
