@@ -8,7 +8,6 @@ pub mod scope;
 
 use core::future::poll_fn;
 use core::task::Poll;
-use std::sync::Arc;
 
 use temper_kernel::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Row, Txn};
 use temperd_execution::actor::NodeBoard;
@@ -30,7 +29,7 @@ pub mod pointers;
 pub struct Hosted<M: temper_kernel::MakesMachine> {
     machine: M::Machine,
     /// What its node can find of its app's bundles, which each of its moves may come to need.
-    given: Given,
+    of_its_app: OfItsApp,
 }
 
 /// Where a node finds a bundle it was not started with: a store only admission writes to (C-15). It holds where that is,
@@ -50,20 +49,16 @@ impl core::fmt::Debug for BundleStore {
     }
 }
 
-/// What a node's program starts its actors' code with: the bundles it holds and where it finds others. Every activation on
-/// that node holds the one set, and a deploy can name any of them.
-#[derive(Clone, Debug, Default)]
+/// What a node's program starts its actors' code with: the bundles it holds, and where it finds others.
+#[derive(Debug, Default)]
 pub struct Given {
-    bundles: Arc<NodeBundles>,
+    bundles: NodeBundles,
     store: Option<BundleStore>,
 }
 
 impl From<NodeBundles> for Given {
     fn from(bundles: NodeBundles) -> Self {
-        Self {
-            bundles: Arc::new(bundles),
-            store: None,
-        }
+        Self { bundles, store: None }
     }
 }
 
@@ -76,6 +71,17 @@ impl Given {
     }
 }
 
+/// The table in this store of this bundle of this app, if it holds one, or why what it holds is none.
+fn table_in(
+    store: Option<&BundleStore>,
+    app: &ScopeHandle<AppScope>,
+    bundle: &str,
+) -> Option<Result<TransitionTable, BundleUnreadable>> {
+    let store = store?;
+    let stored = (store.read)(&store.at, app, bundle)?;
+    Some(table_of_stored(&stored))
+}
+
 impl FindsTables for Given {
     fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
         self.bundles.held(app)
@@ -86,12 +92,48 @@ impl FindsTables for Given {
     }
 
     fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
-        if let Some(table) = self.bundles.table_of(app, bundle) {
-            return Some(table);
+        let held = self.bundles.table_of(app, bundle);
+        held.or_else(|| table_in(self.store.as_ref(), app, bundle))
+    }
+}
+
+/// What an actor keeps of what its node was started with: its own app's bundles and where to find others, and nothing of
+/// any other app's. An actor no handle names keeps nothing.
+#[derive(Debug, Default)]
+struct OfItsApp {
+    held: NodeBundles,
+    store: Option<BundleStore>,
+}
+
+impl OfItsApp {
+    fn of(given: &Given, running: &Result<RunningScope, InputError>) -> Self {
+        let Ok(RunningScope::Actor(actor)) = running else {
+            return Self::default();
+        };
+        let app = actor.app();
+        let mut held = NodeBundles::default();
+        if let Some(bundle) = given.held(&app) {
+            held.hold(&app, bundle.clone());
         }
-        let store = self.store.as_ref()?;
-        let stored = (store.read)(&store.at, app, bundle)?;
-        Some(table_of_stored(&stored))
+        Self {
+            held,
+            store: given.store.clone(),
+        }
+    }
+}
+
+impl FindsTables for OfItsApp {
+    fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
+        self.held.held(app)
+    }
+
+    fn follows(&self, app: &ScopeHandle<AppScope>) -> bool {
+        self.store.is_some() || self.held.follows(app)
+    }
+
+    fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
+        let held = self.held.table_of(app, bundle);
+        held.or_else(|| table_in(self.store.as_ref(), app, bundle))
     }
 }
 
@@ -177,7 +219,7 @@ impl OnNode for HandlerTxn<'_> {
 /// Runs under what its node has adopted of its app's pointer, before this transaction decides anything.
 fn following_the_pointer(
     machine: &mut impl ActorMachine,
-    given: &Given,
+    given: &impl FindsTables,
     txn: &HandlerTxn<'_>,
 ) -> Result<(), MachineError> {
     let row = txn.on_node(NodeRow::Pointer);
@@ -250,6 +292,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         let mut machine = M::machine();
         let mut txn = HandlerTxn::new(ctx);
         machine.runs_in(txn.scope.clone()).map_err(|e| e.0)?;
+        let of_its_app = OfItsApp::of(given, &txn.scope);
         told_what_it_serves(&mut machine, given, &txn.scope);
         // The node wakes this once what it waits for is there. Past the runtime's limit on a hook, it gives up.
         poll_fn(|waiting| {
@@ -277,7 +320,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         machine.started_on(read);
         Ok(Self {
             machine,
-            given: given.clone(),
+            of_its_app,
         })
     }
     /// What this start's read through the read door came to, which is what its node reports it by.
@@ -289,9 +332,9 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     }
     async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         let mut txn = HandlerTxn::new(ctx);
-        following_the_pointer(&mut self.machine, &self.given, &txn).map_err(|e| e.0)?;
+        following_the_pointer(&mut self.machine, &self.of_its_app, &txn).map_err(|e| e.0)?;
         self.machine
-            .handle_on_node(&message, &self.given, &mut txn)
+            .handle_on_node(&message, &self.of_its_app, &mut txn)
             .map_err(|e| e.0)
     }
     async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
@@ -302,7 +345,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             payload: timer.payload,
         };
         let mut txn = HandlerTxn::new(ctx);
-        following_the_pointer(&mut self.machine, &self.given, &txn).map_err(|e| e.0)?;
+        following_the_pointer(&mut self.machine, &self.of_its_app, &txn).map_err(|e| e.0)?;
         self.machine.on_timer(&timer, &mut txn).map_err(|e| e.0)
     }
     async fn on_give_up(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
@@ -313,7 +356,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             payload: timer.payload,
         };
         let mut txn = HandlerTxn::new(ctx);
-        following_the_pointer(&mut self.machine, &self.given, &txn).map_err(|e| e.0)?;
+        following_the_pointer(&mut self.machine, &self.of_its_app, &txn).map_err(|e| e.0)?;
         let journaled = self.machine.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
         if journaled {
             txn.ctx.forget_give_up(&timer.name)?;
