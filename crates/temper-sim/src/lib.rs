@@ -72,8 +72,9 @@ use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind as AnswerKind;
 use temperd_messaging::{NeverRan, SendError};
-use temperd_ownership::store::Operation;
+use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{APP_MARK, Effect, Now, Process, Timing};
+use temperd_storage::names::list_prefix;
 use temperd_storage::node::Notice;
 pub use watch::{
     BootSeen, CutSeen, CutShape, ENDED_EARLY, FullBootSeen, FullSeen, HeldBack, InstallSeen, LossSeen, RollSeen,
@@ -1615,8 +1616,12 @@ impl<M: MakesMachine> Sim<M> {
         if self.holds(from, &name) {
             return self.send(from, actor, body, scenario);
         }
-        let keys = self.cluster.stored_keys(&name);
-        let has_files = (!self.options.listings_fail).then(|| keys.iter().any(|key| parse_file_key(key).is_some()));
+        // What a real node's door asks the bucket (`temperd_runtime::node::Node::has_files`): one page under the
+        // actor's own folder of files, and any key there is a file.
+        let has_files = match self.cluster.first_page(&list_prefix(&name)) {
+            Response::Listed { keys, .. } if !self.options.listings_fail => Some(!keys.is_empty()),
+            _ => None,
+        };
         let now_ms = self.cluster.elapsed_ms();
         let on_board = |key: &[u8]| self.cluster.board_get(from, key);
         let told = match at_the_door::<M>(
