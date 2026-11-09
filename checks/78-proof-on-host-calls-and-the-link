@@ -20,6 +20,8 @@
 # The files change only with the protocol, so what passed is kept under the hash of what it read.
 # covers = ["C-11", "S-CLUSTER-05"]
 # route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["models/kernel/verus/on-host", "version:verus"]
 set -uo pipefail
 
 proofs=models/kernel/verus/on-host
