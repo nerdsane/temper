@@ -16,7 +16,6 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use temper_ir::encoding::Canonical;
 use temper_ir::limits::LOG_TAIL_COMMITS;
 
 use crate::log::Reader;
@@ -32,9 +31,7 @@ pub fn rows_of(position: u64) -> Vec<Row> {
     if position == 0 || position.checked_rem(LOG_TAIL_COMMITS.value().0) != Some(0) {
         return Vec::new();
     }
-    let mut value = Vec::new();
-    position.encode(&mut value);
-    vec![(TAIL_FROM.to_vec(), value)]
+    vec![(TAIL_FROM.to_vec(), position.to_be_bytes().to_vec())]
 }
 
 /// The position a read of the log's end starts from: at most [`LOG_TAIL_COMMITS`] commits before the end.

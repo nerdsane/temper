@@ -12,7 +12,7 @@ use temperd_ownership::Now;
 
 use temper_kernel::scope::{InputError, RunningScope};
 use temper_kernel::served::NodeBundles;
-use temper_kernel::start::{StartRead, StartTxn, said_at_start};
+use temper_kernel::start::{StartRead, said_at_start};
 
 use crate::scope::{name_under, running_scope};
 
@@ -82,6 +82,52 @@ impl Txn for HandlerTxn<'_> {
     }
 }
 
+/// The transaction a start runs in: it reads what a move's does, counts what it read, and writes nothing, which a start
+/// hook's refuses anyway (S-CLUSTER-02, S-CLUSTER-06).
+struct StartTxn<'a, 'b> {
+    txn: &'a mut HandlerTxn<'b>,
+    read: StartRead,
+}
+
+/// What a start that tries to write hears.
+fn a_start_writes_nothing() -> MachineError {
+    MachineError("a start writes nothing".to_owned())
+}
+
+impl Txn for StartTxn<'_, '_> {
+    fn now(&self) -> u64 {
+        self.txn.now()
+    }
+    fn epoch(&self) -> u64 {
+        self.txn.epoch()
+    }
+    fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
+        let row = self.txn.get(key)?;
+        self.read.read_row(row.as_ref().map_or(0, Vec::len));
+        Ok(row)
+    }
+    fn put(&mut self, _key: &[u8], _value: &[u8]) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
+    fn delete(&mut self, _key: &[u8]) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
+    fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
+        let rows = self.txn.list(prefix, start, most)?;
+        for (key, value) in &rows {
+            self.read.read_row(key.len().saturating_add(value.len()));
+        }
+        Ok(rows)
+    }
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
+    fn set_timer(&mut self, _name: &str, _deadline: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
+    fn cancel_timer(&mut self, _name: &str) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
+}
+
 impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     /// What this node's program started it with.
     type Given = NodeBundles;
@@ -94,12 +140,15 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             machine.serves(given.held(&actor.app()));
         }
         let running = txn.scope.clone().ok();
-        let mut starting = StartTxn::over(&mut txn);
+        let mut starting = StartTxn {
+            txn: &mut txn,
+            read: StartRead::default(),
+        };
         machine.start(&mut starting).map_err(|e| e.0)?;
         machine
             .recovered(running.as_ref(), &mut starting)
             .map_err(|why| why.word().to_owned())?;
-        let start_read = starting.read();
+        let start_read = starting.read;
         Ok(Self { machine, start_read })
     }
     /// What this start's read through the read door came to, which is what its node reports it by.

@@ -69,68 +69,6 @@ impl StartRead {
     }
 }
 
-/// The transaction a start runs in: it reads what the host's does, counts what it read, and writes nothing, which a
-/// start hook's refuses anyway (S-CLUSTER-02).
-#[derive(Debug)]
-pub struct StartTxn<'a, T: Txn> {
-    txn: &'a mut T,
-    read: StartRead,
-}
-
-impl<'a, T: Txn> StartTxn<'a, T> {
-    /// A start, in this transaction.
-    pub fn over(txn: &'a mut T) -> Self {
-        Self {
-            txn,
-            read: StartRead::default(),
-        }
-    }
-
-    /// What it has read so far.
-    pub const fn read(&self) -> StartRead {
-        self.read
-    }
-}
-
-/// What a start that tries to write hears.
-fn a_start_writes_nothing() -> MachineError {
-    MachineError(String::from("a start writes nothing"))
-}
-
-impl<T: Txn> Txn for StartTxn<'_, T> {
-    fn now(&self) -> u64 {
-        self.txn.now()
-    }
-    fn epoch(&self) -> u64 {
-        self.txn.epoch()
-    }
-    fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
-        let row = self.txn.get(key)?;
-        self.read.read_row(row.as_ref().map_or(0, Vec::len));
-        Ok(row)
-    }
-    fn put(&mut self, _key: &[u8], _value: &[u8]) -> Result<(), MachineError> {
-        Err(a_start_writes_nothing())
-    }
-    fn delete(&mut self, _key: &[u8]) -> Result<(), MachineError> {
-        Err(a_start_writes_nothing())
-    }
-    fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
-        let rows = self.txn.list(prefix, start, most)?;
-        for (key, value) in &rows {
-            self.read.read_row(key.len().saturating_add(value.len()));
-        }
-        Ok(rows)
-    }
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
-    fn set_timer(&mut self, _name: &str, _deadline: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
-        Err(a_start_writes_nothing())
-    }
-    fn cancel_timer(&mut self, _name: &str) -> Result<(), MachineError> {
-        Err(a_start_writes_nothing())
-    }
-}
-
 /// How an instance says how its start went and what it read, to whoever runs its node.
 pub fn said_at_start(read: ReadAnswer, cost: StartRead) -> Vec<u8> {
     let mut said = vec![read.said()];
