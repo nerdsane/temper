@@ -221,10 +221,9 @@ impl VerdictRecord {
             line(&mut text, "rule", &format!("{} {}", rule.rule, rule.outcome.word()))?;
         }
         for read in &self.log_positions {
-            if read.actor.contains(' ') {
-                return Err(NoText::NotOneWord {
-                    value: read.actor.clone(),
-                });
+            let actor = read.actor.to_string();
+            if actor.contains(' ') {
+                return Err(NoText::NotOneWord { value: actor });
             }
             line(&mut text, "log-position", &format!("{} {}", read.actor, read.position))?;
         }
