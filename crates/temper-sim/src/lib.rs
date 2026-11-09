@@ -1234,6 +1234,8 @@ pub struct Sim<M: MakesMachine> {
     grant_calls: BTreeMap<u64, (u64, u64, String)>,
     /// What came of those asks, for that life's next turn.
     grant_replies: Vec<(u64, String, Option<Vec<u8>>)>,
+    /// What each node runs of each app's modules, as a verdict named them.
+    modules: Arc<node_work::HeldModules>,
     /// What each life of each node keeps of its starts. A boot starts its node's over.
     starts: BTreeMap<u64, NodeStarts>,
     /// The asks of the cluster's log out now, by call: the node, and its life, each was made on.
@@ -1355,6 +1357,7 @@ impl<M: MakesMachine> Sim<M> {
             followed: BTreeMap::new(),
             grant_calls: BTreeMap::new(),
             grant_replies: vec![],
+            modules: Arc::default(),
         };
         sim.cluster.record_outputs();
         sim.cluster.validate_cores_every(sim.options.steps_between_whole_looks);
@@ -1409,6 +1412,29 @@ impl<M: MakesMachine> Sim<M> {
                 holds_any = true;
             }
         }
+        // What each node finds of an app's modules is what its verdict named, or that app is one no node can serve (C-15).
+        let mut modules = ScopedMap::new();
+        if !sim.options.modules.is_empty() {
+            let host = ModuleHost::new().map_err(|refused| sim.failure(format!("no module engine: {refused:?}")))?;
+            for of_app in sim.options.modules.clone() {
+                if let Ok(RunningScope::Actor(actor)) = mint_running(&of_app.of) {
+                    match AppModules::load(&host, &of_app.app, &of_app.artefacts) {
+                        Ok(loaded) => {
+                            modules.insert(&actor.app(), loaded);
+                        }
+                        Err(_) => {
+                            let serving = Serving {
+                                bundle: String::new(),
+                                control_position: 0,
+                            };
+                            held.hold(&actor.app(), HeldBundle::modules_refused(serving));
+                            holds_any = true;
+                        }
+                    }
+                }
+            }
+        }
+        sim.modules = Arc::new(node_work::HeldModules(modules));
         let held = Arc::new(held);
         if holds_any {
             sim.cluster.start_nodes_with(Arc::clone(&held));
@@ -1963,6 +1989,12 @@ impl<M: MakesMachine> Sim<M> {
     #[must_use]
     pub const fn bucket_work(&self) -> &BTreeMap<String, BucketWork> {
         &self.bucket_work
+    }
+    /// Every object in the bucket, as stored, for a scan of every byte a run left there.
+    #[must_use]
+    pub fn stored_objects(&self) -> Vec<(String, Vec<u8>)> {
+        let stored = self.cluster.stored_objects("");
+        stored.map(|(key, bytes)| (key.to_owned(), bytes.to_vec())).collect()
     }
     /// The name this actor's files sit under in the bucket.
     #[must_use]

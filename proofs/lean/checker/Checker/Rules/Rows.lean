@@ -601,6 +601,22 @@ theorem trueIntro_valid : trueIntro.Valid := by
   simp only [trueIntro, rowVar] at hp ⊢
   cases vF <;> simp_all [holds_ite, hvF] <;> row_arith
 
+/-- `(= (ite c x y) (= c x))`, from `(= (not y) x)` -/
+def iteNegBranch : Row where
+  name := "ite-neg-branch"
+  vars := [("c", .bool), ("x", .bool), ("y", .bool)]
+  premises := [(.eq (.not (rowVar "y")) (rowVar "x"))]
+  args := [(rowVar "c"), (rowVar "x"), (rowVar "y")]
+  conclusion := (.eq (.ite (rowVar "c") (rowVar "x") (rowVar "y")) (.eq (rowVar "c") (rowVar "x")))
+
+theorem iteNegBranch_valid : iteNegBranch.Valid := by
+  intro sig m ρ hk hp
+  obtain ⟨vc, hvc⟩ := hk "c" .bool (by simp [iteNegBranch])
+  obtain ⟨vx, hvx⟩ := hk "x" .bool (by simp [iteNegBranch])
+  obtain ⟨vy, hvy⟩ := hk "y" .bool (by simp [iteNegBranch])
+  simp only [iteNegBranch, rowVar] at hp ⊢
+  cases vc <;> cases vx <;> cases vy <;> simp_all [holds_ite, hvc, hvx, hvy] <;> row_arith
+
 /-- `F`, from `(= F true)` -/
 def trueElim : Row where
   name := "true_elim"

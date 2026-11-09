@@ -81,6 +81,11 @@ impl Hash {
     pub fn hex(&self) -> String {
         hex_of(&self.0)
     }
+
+    /// The hash this lower-case hex is, and nothing for anything else.
+    pub fn of_hex(text: &str) -> Option<Self> {
+        bytes_of_hex(text)?.try_into().ok().map(Self)
+    }
 }
 
 /// A bundle's content hash, in hex. It is taken over the IR's canonical form, which starts with the encoding's
@@ -91,23 +96,29 @@ pub fn bundle_hash(bundle: &[u8]) -> String {
 
 /// The SHA-256 of these bytes.
 pub fn sha256(bytes: &[u8]) -> Hash {
-    let mut message = bytes.to_vec();
+    let (blocks, rest) = bytes.as_chunks::<{ PADDING.len() }>();
+    let mut state = START;
+    for block in blocks {
+        state = one_block(state, block);
+    }
+    // What's left, a one bit, then zeros up to where the length still fits in the last block, which may be the next.
     let bits = u64::try_from(bytes.len())
         .unwrap_or(u64::MAX)
         .wrapping_mul(u64::from(u8::BITS));
-    // A one bit, then zeros up to where the length still fits in the last block.
+    let mut last = [0u8; PADDING.len() + PADDING.len()];
+    for (place, byte) in last.iter_mut().zip(rest.iter().chain(PADDING.first())) {
+        *place = *byte;
+    }
     let room = PADDING.len().saturating_sub(size_of::<u64>());
-    let used = bytes.as_chunks::<{ PADDING.len() }>().1.len().saturating_add(1);
-    let zeros = if used <= room {
-        room.saturating_sub(used)
+    let (end, length_at) = if rest.len() < room {
+        (PADDING.len(), room)
     } else {
-        PADDING.len().saturating_add(room).saturating_sub(used)
+        (last.len(), PADDING.len().saturating_add(room))
     };
-    message.extend(PADDING.iter().take(zeros.saturating_add(1)));
-    message.extend(bits.to_be_bytes());
-
-    let mut state = START;
-    for block in message.as_chunks::<{ PADDING.len() }>().0 {
+    for (place, byte) in last.iter_mut().skip(length_at).zip(bits.to_be_bytes()) {
+        *place = byte;
+    }
+    for block in last.get(..end).unwrap_or(&last).as_chunks::<{ PADDING.len() }>().0 {
         state = one_block(state, block);
     }
     let mut hash = [0u8; START.len() * size_of::<u32>()];
@@ -117,47 +128,76 @@ pub fn sha256(bytes: &[u8]) -> Hash {
     Hash(hash)
 }
 
+/// The words of a block, and of the schedule at each turn of it.
+type Words = [u32; PADDING.len() / size_of::<u32>()];
+
+/// The schedule's next words, from its last: each is made from the words 16, 15, 7 and 2 places back.
+fn next_words(words: Words) -> Words {
+    let [w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15] = words;
+    let n0 = word_after(w0, w1, w9, w14);
+    let n1 = word_after(w1, w2, w10, w15);
+    let n2 = word_after(w2, w3, w11, n0);
+    let n3 = word_after(w3, w4, w12, n1);
+    let n4 = word_after(w4, w5, w13, n2);
+    let n5 = word_after(w5, w6, w14, n3);
+    let n6 = word_after(w6, w7, w15, n4);
+    let n7 = word_after(w7, w8, n0, n5);
+    let n8 = word_after(w8, w9, n1, n6);
+    let n9 = word_after(w9, w10, n2, n7);
+    let n10 = word_after(w10, w11, n3, n8);
+    let n11 = word_after(w11, w12, n4, n9);
+    let n12 = word_after(w12, w13, n5, n10);
+    let n13 = word_after(w13, w14, n6, n11);
+    let n14 = word_after(w14, w15, n7, n12);
+    let n15 = word_after(w15, n0, n8, n13);
+    [n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15]
+}
+
+/// A word of the schedule, from those 16, 15, 7 and 2 places back.
+fn word_after(w16: u32, w15: u32, w7: u32, w2: u32) -> u32 {
+    let small0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
+    let small1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
+    w16.wrapping_add(small0).wrapping_add(w7).wrapping_add(small1)
+}
+
+/// One round, with the state's words in the places this round has them, and what it adds of the block. Taking turns
+/// at the places does what shifting the eight of them along would, with nothing moved.
+fn round((a, b, c): (u32, u32, u32), d: &mut u32, (e, f, g): (u32, u32, u32), h: &mut u32, added: u32) {
+    let big1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+    let choice = (e & f) ^ (!e & g);
+    let first = h.wrapping_add(big1).wrapping_add(choice).wrapping_add(added);
+    let big0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+    let majority = (a & b) ^ (a & c) ^ (b & c);
+    *d = d.wrapping_add(first);
+    *h = first.wrapping_add(big0.wrapping_add(majority));
+}
+
 fn one_block(state: [u32; START.len()], block: &[u8; PADDING.len()]) -> [u32; START.len()] {
-    let mut schedule: Vec<u32> = Vec::new();
-    for word in block.as_chunks::<{ size_of::<u32>() }>().0 {
-        schedule.push(u32::from_be_bytes(*word));
+    let mut words: Words = Default::default();
+    for (place, word) in words.iter_mut().zip(block.as_chunks::<{ size_of::<u32>() }>().0) {
+        *place = u32::from_be_bytes(*word);
     }
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
-    for (round, constant) in ROUNDS.iter().enumerate() {
-        let scheduled = match schedule.get(round) {
-            Some(word) => *word,
-            // The word 16, 15, 7 and 2 places back, by where they sit in the last 16.
-            None => {
-                let word = match schedule.as_slice() {
-                    [.., w16, w15, _, _, _, _, _, _, _, w7, _, _, _, _, w2, _] => {
-                        let small0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
-                        let small1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
-                        w16.wrapping_add(small0).wrapping_add(*w7).wrapping_add(small1)
-                    }
-                    _ => 0,
-                };
-                schedule.push(word);
-                word
-            }
-        };
-        let big1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-        let choice = (e & f) ^ (!e & g);
-        let first = h
-            .wrapping_add(big1)
-            .wrapping_add(choice)
-            .wrapping_add(*constant)
-            .wrapping_add(scheduled);
-        let big0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-        let majority = (a & b) ^ (a & c) ^ (b & c);
-        let second = big0.wrapping_add(majority);
-        h = g;
-        g = f;
-        f = e;
-        e = d.wrapping_add(first);
-        d = c;
-        c = b;
-        b = a;
-        a = first.wrapping_add(second);
+    for constants in ROUNDS.as_chunks::<{ PADDING.len() / size_of::<u32>() }>().0 {
+        let [k0, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15] = *constants;
+        let [w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15] = words;
+        round((a, b, c), &mut d, (e, f, g), &mut h, k0.wrapping_add(w0));
+        round((h, a, b), &mut c, (d, e, f), &mut g, k1.wrapping_add(w1));
+        round((g, h, a), &mut b, (c, d, e), &mut f, k2.wrapping_add(w2));
+        round((f, g, h), &mut a, (b, c, d), &mut e, k3.wrapping_add(w3));
+        round((e, f, g), &mut h, (a, b, c), &mut d, k4.wrapping_add(w4));
+        round((d, e, f), &mut g, (h, a, b), &mut c, k5.wrapping_add(w5));
+        round((c, d, e), &mut f, (g, h, a), &mut b, k6.wrapping_add(w6));
+        round((b, c, d), &mut e, (f, g, h), &mut a, k7.wrapping_add(w7));
+        round((a, b, c), &mut d, (e, f, g), &mut h, k8.wrapping_add(w8));
+        round((h, a, b), &mut c, (d, e, f), &mut g, k9.wrapping_add(w9));
+        round((g, h, a), &mut b, (c, d, e), &mut f, k10.wrapping_add(w10));
+        round((f, g, h), &mut a, (b, c, d), &mut e, k11.wrapping_add(w11));
+        round((e, f, g), &mut h, (a, b, c), &mut d, k12.wrapping_add(w12));
+        round((d, e, f), &mut g, (h, a, b), &mut c, k13.wrapping_add(w13));
+        round((c, d, e), &mut f, (g, h, a), &mut b, k14.wrapping_add(w14));
+        round((b, c, d), &mut e, (f, g, h), &mut a, k15.wrapping_add(w15));
+        words = next_words(words);
     }
     let [s0, s1, s2, s3, s4, s5, s6, s7] = state;
     [

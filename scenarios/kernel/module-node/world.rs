@@ -18,6 +18,7 @@ use temper_kernel::commit::{CommitCause, CommitRecord, MoveReply, MoveRequest, S
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::module_call::{FailedCall, ModuleEnded, ModuleEntry};
 use temper_kernel::outcome::ReadRequest;
+use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, ServedMachine};
 use temper_sim::outside::Outside;
 use temper_sim::{
@@ -106,7 +107,15 @@ pub fn int(number: i64) -> Value {
     Value::Int(Int::from_i128(i128::from(number)))
 }
 
-/// The name the runtime holds an order of this app under, which is its record's id.
+/// The id of the record an actor of this name holds: the name past its scope, which is the kernel's and no part of an id.
+pub fn id_held_by(actor: &str) -> OpaqueId {
+    match mint_running(actor) {
+        Ok(RunningScope::Actor(actor)) => OpaqueId::new(actor.scope().actor().as_str().to_owned()),
+        Ok(RunningScope::PlatformLog(_)) | Err(_) => OpaqueId::new(actor.to_owned()),
+    }
+}
+
+/// The name the runtime holds an order of this app under.
 pub fn order_of(app: u128, order: &str) -> String {
     format!("t{TENANT:032x}-a{app:032x}-{order}")
 }
@@ -395,7 +404,7 @@ pub fn the_agent() -> Principal {
 fn move_of(called: &str, record: &str, key: &str, input: Vec<(String, Value)>) -> MoveRequest {
     MoveRequest {
         action: name(called),
-        record: OpaqueId::new(record.to_owned()),
+        record: id_held_by(record),
         input,
         principal: the_agent(),
         key: key.to_owned(),
@@ -788,11 +797,12 @@ impl Run {
     /// The record's value of this field, as the log that lasted has it.
     pub fn field_of(&self, record: &str, called: &str) -> Option<Value> {
         let log = self.ledger.log(record);
+        let id = id_held_by(record);
         let wrote = log.iter().rev().find_map(|commit| {
             commit
                 .written
                 .iter()
-                .find(|written| written.id.as_str() == record)
+                .find(|written| written.id == id)
                 .map(|written| written.fields.clone())
         })?;
         wrote.get(&name(called)).cloned()
@@ -836,7 +846,7 @@ impl Run {
     pub fn read_through(&mut self, actor: &str) -> Going<()> {
         let read = ReadRequest {
             record: name("Order"),
-            id: OpaqueId::new(actor.to_owned()),
+            id: id_held_by(actor),
             principal: the_agent(),
         };
         let body = read.to_bytes().map_err(|why| Stop::Said(why.0))?;
