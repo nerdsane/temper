@@ -1,7 +1,8 @@
 //! `temper-serve`: one real node on a real bucket and real disk, answering the routes over plain HTTP.
 //!
 //! It starts as `temper-serve --node <number> --listen <address> --bucket-endpoint <url> --bucket <name>
-//! --bucket-keys <file> --data <directory> --root-key <file> --platform-issuer <file>`, with `--stores <directory>`,
+//! --bucket-keys <file> --data <directory> --root-key <file> --platform-issuer <file> --messaging <address>
+//! --node-authority <file> --node-certificate <file> --node-key <file>`, with `--stores <directory>`,
 //! `--vault-store <url>` and any number of `--app <app's key prefix> <bundle's hash> <verdicts directory>` if told.
 //!
 //! It decides nothing: [`temper_api`] says what a request asks, the node's actors say what comes of it, and a verdict
@@ -49,7 +50,7 @@ use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport};
 use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
-    Asked, Confirmed, Latest, Node, NodeSettings, Standing as NodeStanding, file_under, run_here,
+    Asked, Confirmed, Latest, Node, NodeMessaging, NodeSettings, Standing as NodeStanding, file_under, run_here,
 };
 use temperd_s3::PlainSettings;
 
@@ -125,6 +126,10 @@ struct Settings {
     data: String,
     root_key: String,
     platform_issuer: String,
+    messaging: String,
+    node_authority: String,
+    node_certificate: String,
+    node_key: String,
     /// Where admission keeps each app's store, by the app's key prefix.
     stores: Option<String>,
     /// The operator's store that holds the key table and the vault's sealed values. A node told of none keeps neither,
@@ -148,6 +153,10 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
             "--data" => settings.data = next("--data takes a directory")?,
             "--root-key" => settings.root_key = next("--root-key takes a file")?,
             "--platform-issuer" => settings.platform_issuer = next("--platform-issuer takes a file")?,
+            "--messaging" => settings.messaging = next("--messaging takes an address")?,
+            "--node-authority" => settings.node_authority = next("--node-authority takes a file")?,
+            "--node-certificate" => settings.node_certificate = next("--node-certificate takes a file")?,
+            "--node-key" => settings.node_key = next("--node-key takes a file")?,
             "--stores" => settings.stores = Some(next("--stores takes a directory")?),
             "--vault-store" => settings.vault_store = Some(next("--vault-store takes a URL")?),
             "--app" => settings.apps.push(NamedApp {
@@ -174,6 +183,10 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
         &settings.data,
         &settings.root_key,
         &settings.platform_issuer,
+        &settings.messaging,
+        &settings.node_authority,
+        &settings.node_certificate,
+        &settings.node_key,
     ];
     if told.iter().any(|setting| setting.is_empty()) {
         return Err(WillNotServe::Usage(
@@ -850,6 +863,12 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         .map_err(|_| WillNotServe::Usage("--node takes a number"))?;
     let bucket_keys = bucket_keys_of(&read("the bucket's keys", &settings.bucket_keys)?)?;
     let issuer = configured_issuer_of(&read("the platform issuer", &settings.platform_issuer)?)?;
+    let messaging = NodeMessaging {
+        listen: settings.messaging.clone(),
+        authority: read("the node's authority", &settings.node_authority)?.into_bytes(),
+        certificate: read("the node's certificate", &settings.node_certificate)?.into_bytes(),
+        key: read("the node's key", &settings.node_key)?.into_bytes(),
+    };
     let mut api = Api::new(KeyMaterial::from_bytes(seed));
     let host = ModuleHost::new().map_err(|_| WillNotServe::Node)?;
     let (bundles, followed, outside_work) = bundles_of(&settings.apps, &settings.overdue_fires, &mut api, &host)?;
@@ -874,6 +893,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             bucket_name: settings.bucket.clone(),
             bucket_keys,
             scan_ms: WAKE_SCAN_EVERY.value().0,
+            messaging,
         },
         given,
     )
