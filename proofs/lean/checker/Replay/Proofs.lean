@@ -20,6 +20,8 @@ import Replay.EachValueIsThatOneOrIsNot
 import Replay.EachValueIsNotThatOneOrIs
 import Replay.TwoWaysInAndBothAreShut
 import Replay.EitherClauseLeavesTheSameThing
+import Replay.AddingInEitherOrderForEveryPair
+import Replay.SomePairAlikeAndNot
 import Replay.TimerRankGoesDown
 import Replay.ApprovalWaitsForAPerson
 import Replay.AgentNoNumberIsBoth
