@@ -316,6 +316,9 @@ pub struct ExecTuning {
     /// An activation's hook waits for its first snapshot in the bucket.
     #[serde(default)]
     pub start_after_snapshot: bool,
+    /// A node that has not had its lease yet holds what comes in until it has.
+    #[serde(default)]
+    pub waits_for_its_lease: bool,
 }
 impl Default for ExecTuning {
     fn default() -> Self {
@@ -334,6 +337,7 @@ impl Default for ExecTuning {
             wake_limit: None,
             seam: false,
             start_after_snapshot: false,
+            waits_for_its_lease: false,
         }
     }
 }
@@ -360,6 +364,7 @@ impl ExecTuning {
             },
             seam: self.seam,
             start_after_snapshot: self.start_after_snapshot,
+            waits_for_its_lease: self.waits_for_its_lease,
             ..ExecConfig::default()
         }
     }
