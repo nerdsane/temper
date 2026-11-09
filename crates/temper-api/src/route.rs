@@ -7,6 +7,7 @@ use temper_ir::values::{Name, Value};
 use temper_kernel::platform::{app_in, tenant_in};
 
 const POST: &str = "POST";
+const GET: &str = "GET";
 /// What a tenant's route starts with, and what follows its id.
 const TENANTS: &str = "tenants";
 const ISSUERS: &str = "issuers";
@@ -35,13 +36,22 @@ pub enum Route {
         actor: ActorId,
         action: Name,
     },
+    /// One record, read through its actor.
+    Read {
+        app: AppId,
+        set: Name,
+        /// A record's id, as a read names it.
+        record: String,
+        /// What its actor is called under its app.
+        actor: ActorId,
+    },
 }
 
 impl Route {
     /// The app this route names, if it names one.
     pub const fn app(&self) -> Option<AppId> {
         match self {
-            Self::ProposeBundle { app } | Self::Move { app, .. } => Some(*app),
+            Self::ProposeBundle { app } | Self::Move { app, .. } | Self::Read { app, .. } => Some(*app),
             Self::MakeTenant | Self::BindIssuer { .. } | Self::MakeApp => None,
         }
     }
@@ -102,12 +112,30 @@ fn move_route(id_of_app: &str, record_segment: &str, action_segment: &str) -> Op
     })
 }
 
+/// A read's route, whose actor is named as a move's is.
+fn read_route(app: &str, record: &str) -> Option<Route> {
+    let (set, id) = record_of(&decoded(record)?)?;
+    let actor = ActorId::new(&format!("{}-{id}", set.as_str())).ok()?;
+    Some(Route::Read {
+        app: app_id(app)?,
+        set,
+        record: id,
+        actor,
+    })
+}
+
 /// The route of this method and path, if it is one.
 pub fn route_of(method: &str, path: &str) -> Option<Route> {
+    let segments: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
+    if method == GET {
+        return match segments.as_slice() {
+            [APPS, app, RECORDS, record] => read_route(app, record),
+            _ => None,
+        };
+    }
     if method != POST {
         return None;
     }
-    let segments: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
     match segments.as_slice() {
         [TENANTS] => Some(Route::MakeTenant),
         [TENANTS, id, ISSUERS] => Some(Route::BindIssuer {

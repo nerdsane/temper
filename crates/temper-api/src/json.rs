@@ -195,6 +195,23 @@ impl Reader<'_> {
     }
 }
 
+/// One value's JSON form as text.
+pub fn written(json: &Json) -> String {
+    match json {
+        Json::Null => "null".to_owned(),
+        Json::Bool(value) => value.to_string(),
+        Json::Number(value) => value.to_decimal(),
+        Json::Text(value) => quoted(value),
+        Json::Array(values) => format!("[{}]", values.iter().map(written).collect::<Vec<_>>().join(",")),
+        Json::Object(fields) => {
+            let parts = fields
+                .iter()
+                .map(|(key, value)| format!("{}:{}", quoted(key), written(value)));
+            format!("{{{}}}", parts.collect::<Vec<_>>().join(","))
+        }
+    }
+}
+
 /// One text as JSON writes it.
 pub fn quoted(text: &str) -> String {
     let mut out = String::from("\"");

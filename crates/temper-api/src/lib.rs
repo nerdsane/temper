@@ -5,7 +5,9 @@
 //!
 //! The routes are `POST /tenants` and `POST /tenants/<id>/issuers`, under the platform's credential alone, and
 //! `POST /apps`, `POST /apps/<id>/bundles` and `POST /apps/<id>/tdata/<Set>('<id>')/App.<Action>`, never under it.
-//! Anything else is a typed refusal. An answer is a move's receipt or its typed outcome, and holds no record data.
+//! `GET /apps/<id>/tdata/<Set>('<id>')` reads one record. Anything else is a typed refusal. A move's answer is its
+//! receipt or its typed outcome and holds no record data, and a read's holds only what the read door minted for its
+//! caller, which this crate can't make: it has only the bytes that came back (S-READ-01).
 //!
 //! Who a caller is comes from the door alone, `temper_kernel::caller`, and each scope's name comes from the platform
 //! log that holds it, as the handle of its create move wrote it, so no text from a request picks a scope: an id a
@@ -21,9 +23,9 @@ mod route;
 
 use temper_ir::encoding::Canonical;
 use temper_ir::hash::{bundle_hash, sha256};
-use temper_ir::json::Json;
+use temper_ir::json::{Json, to_json};
 use temper_ir::kinds::principal::Principal;
-use temper_ir::limits::{Bytes, Count, IDEMPOTENCY_KEY, Limit, PROPOSALS_OF_ONE_REQUEST, REQUEST_BODY};
+use temper_ir::limits::{Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit, PROPOSALS_OF_ONE_REQUEST, RECURSION, REQUEST_BODY};
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 use temper_ir::verdict_record::VerdictRecord;
@@ -32,13 +34,15 @@ use temper_kernel::caller::{
 };
 use temper_kernel::commit::{MoveReply, MoveRequest, PlatformPosition};
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest};
-use temper_kernel::outcome::{CallEnded, WriteOutcome, write_outcome};
+use temper_kernel::outcome::{
+    CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, read_outcome, write_outcome,
+};
 use temper_kernel::platform::{
     CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, app_value, field, is_a_key_set, tenant_value,
 };
 use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes};
 
-use crate::json::{as_value, parse, quoted};
+use crate::json::{as_value, parse, quoted, written};
 use crate::refusal::{Status, answer, of_caller, of_move, of_platform, refused, refused_for, unavailable};
 use crate::route::{Route, route_of};
 
@@ -136,6 +140,12 @@ enum Job {
         action: Name,
         key: String,
     },
+    Read {
+        app: AppId,
+        actor: ActorId,
+        set: Name,
+        record: String,
+    },
 }
 
 /// What binds a pair: what the tenant's log takes beside the claim's position.
@@ -216,6 +226,26 @@ enum At {
         actor: String,
         bundle: String,
     },
+    AppToRead {
+        reading: Box<Reading>,
+    },
+    PointerOfRead {
+        reading: Box<Reading>,
+        actors: String,
+    },
+    Reading {
+        actor: String,
+        bundle: String,
+    },
+}
+
+/// A read on its way to its actor, which is where the door decides it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Reading {
+    principal: Principal,
+    actor: ActorId,
+    set: Name,
+    record: String,
 }
 
 /// A move on its way to its actor.
@@ -423,7 +453,13 @@ impl Api {
         if REQUEST_BODY.within(body_bytes).is_err() {
             return done(refused(Status::Malformed, "body_past_its_limit"));
         }
-        let Some(key) = key_of(request) else {
+        // A read is no write, and has no key to repeat under.
+        let key = if matches!(route, Route::Read { .. }) {
+            Some(String::new())
+        } else {
+            key_of(request)
+        };
+        let Some(key) = key else {
             return done(refused(Status::Malformed, "no_idempotency_key"));
         };
         let Some(job) = Self::job_of(route, key, request, nonce) else {
@@ -472,6 +508,20 @@ impl Api {
                 action,
                 key,
             },
+            Route::Read {
+                app,
+                set,
+                record,
+                actor,
+            } => {
+                body.is_empty().then_some(())?;
+                Job::Read {
+                    app,
+                    actor,
+                    set,
+                    record,
+                }
+            }
         })
     }
 
@@ -591,6 +641,30 @@ impl Api {
                 };
                 asking(log, body, at)
             }
+            Job::Read {
+                app,
+                actor,
+                set,
+                record,
+            } => {
+                let Some(log) = caller.tenant_log().map(str::to_owned) else {
+                    return not_allowed();
+                };
+                let reading = Reading {
+                    principal: caller.principal,
+                    actor,
+                    set,
+                    record,
+                };
+                let at = At::AppToRead {
+                    reading: Box::new(reading),
+                };
+                let read = platform_read(PlatformAction::ReadApp, vec![(field::APP.to_owned(), app_value(app))]);
+                let Some(body) = read else {
+                    return done(unavailable());
+                };
+                asking(log, body, at)
+            }
         }
     }
 
@@ -632,6 +706,11 @@ impl Api {
             At::AppToMove { moving } => Self::heard_app_to_move(platform_reply(reply), moving),
             At::PointerOfMove { moving, actors } => Self::heard_pointer_of_move(control_reply(reply), moving, &actors),
             At::Moving { actor, bundle } => Self::heard_move(reply, &actor, &bundle),
+            At::AppToRead { reading } => Self::heard_app_to_read(platform_reply(reply), reading),
+            At::PointerOfRead { reading, actors } => {
+                Self::heard_pointer_of_read(control_reply(reply), reading, &actors)
+            }
+            At::Reading { actor, bundle } => Self::heard_read(reply, &actor, &bundle),
         }
     }
 
@@ -916,6 +995,74 @@ impl Api {
             Ok(body) => asking(actor.clone(), body, At::Moving { actor, bundle }),
             Err(_) => done(unavailable()),
         }
+    }
+
+    fn heard_app_to_read(reply: Option<PlatformReply>, reading: Box<Reading>) -> Turn {
+        let fact = match reply {
+            Some(PlatformReply::Found { fact, .. }) => fact,
+            Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
+            Some(PlatformReply::Applied { .. }) | None => return done(unavailable()),
+        };
+        let Some(actors) = text_of(&fact, field::ACTORS) else {
+            return done(unavailable());
+        };
+        let at = At::PointerOfRead {
+            reading,
+            actors: actors.clone(),
+        };
+        Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &ControlRequest::Pointer, at)
+    }
+
+    /// With no deploy yet, no record has anything to be read under. The caller's id goes to the actor, whose door
+    /// decides on what its log holds.
+    fn heard_pointer_of_read(reply: Option<ControlReply>, reading: Box<Reading>, actors: &str) -> Turn {
+        let Some(ControlReply::Pointer { bundle, position }) = reply else {
+            return done(unavailable());
+        };
+        if position == 0 {
+            return done(refused(Status::Refused, "no_bundle"));
+        }
+        let actor = format!("{actors}{}", reading.actor.as_str());
+        let Reading {
+            principal, set, record, ..
+        } = *reading;
+        let asked = ReadRequest {
+            record: set,
+            id: OpaqueId::new(record),
+            principal,
+        };
+        match asked.to_bytes() {
+            Ok(body) => asking(actor.clone(), body, At::Reading { actor, bundle }),
+            Err(_) => done(unavailable()),
+        }
+    }
+
+    /// What the door let this caller have, at the position it names, or the outcome that says why not.
+    fn heard_read(reply: Option<&[u8]>, actor: &str, bundle: &str) -> Turn {
+        let ended = reply.map_or(CallEnded::MayHaveRun, CallEnded::Replied);
+        done(match read_outcome(actor, ended) {
+            ReadOutcome::Found { fields, reflects } => {
+                let form = to_json(&Value::Record(fields), DepthLeft::of(RECURSION));
+                match (form, reflects.position) {
+                    (Ok(form), Some(position)) => answer(
+                        Status::Done,
+                        &[
+                            ("actor", quoted(&reflects.actor)),
+                            ("position", position.to_string()),
+                            ("bundle", quoted(bundle)),
+                            ("fields", written(&form)),
+                        ],
+                    ),
+                    (Ok(_) | Err(_), _) => unavailable(),
+                }
+            }
+            ReadOutcome::Absent { .. } => refused(Status::NotFound, "no_such_record"),
+            ReadOutcome::Failed {
+                code: FailureCode::ReadRefused,
+                ..
+            } => refused(Status::NotAllowed, "not_allowed"),
+            ReadOutcome::Failed { .. } => unavailable(),
+        })
     }
 
     /// The move's receipt, or its typed outcome, and never its record's data.
