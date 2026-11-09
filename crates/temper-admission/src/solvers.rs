@@ -411,7 +411,11 @@ pub fn translate(solver_proof: &str, obligation: &str) -> Result<String, Why> {
         translation.command(command)?;
     }
     // A step the language can't write and nothing here read back is a step this translation would lose.
-    if translation.held_back.keys().any(|name| !translation.read_back.contains(name)) {
+    if translation
+        .held_back
+        .keys()
+        .any(|name| !translation.read_back.contains(name))
+    {
         return Err(Why::Unsupported);
     }
     Ok(translation.out)
@@ -721,17 +725,24 @@ impl<'a> Translation<'a> {
         ) else {
             return Ok(false);
         };
-        if q.0.checked_rem_euclid(q.1) == Some(0) || q.0.checked_div_euclid(q.1).and_then(|f| f.checked_add(1)) != Some(n_is)
+        if q.0.checked_rem_euclid(q.1) == Some(0)
+            || q.0.checked_div_euclid(q.1).and_then(|f| f.checked_add(1)) != Some(n_is)
         {
             return Ok(false);
         }
         // c = b / a, and m = c * q. Dividing by a is multiplying by what it is upside down, kept over a positive number.
         let upside_down = if a.0 < 0 {
-            (a.1.checked_neg().ok_or(Why::NumberTooLarge)?, a.0.checked_neg().ok_or(Why::NumberTooLarge)?)
+            (
+                a.1.checked_neg().ok_or(Why::NumberTooLarge)?,
+                a.0.checked_neg().ok_or(Why::NumberTooLarge)?,
+            )
         } else {
             (a.1, a.0)
         };
-        let (Some(c), Some(m)) = (whole_product(b, upside_down), whole_product(b, upside_down).and_then(|c| whole_product((c, 1), q))) else {
+        let (Some(c), Some(m)) = (
+            whole_product(b, upside_down),
+            whole_product(b, upside_down).and_then(|c| whole_product((c, 1), q)),
+        ) else {
             return Ok(false);
         };
         let text = |sexp: &Sexp<'a>| -> Result<String, Why> {
@@ -747,7 +758,14 @@ impl<'a> Translation<'a> {
              (step {name}.tight int_geq_scaled () ((= {scaled} (>= {x} {n}))))\n\
              (step {name} trans ({name}.moved {name}.tight) ())\n"
         ));
-        let read: [&'a str; 6] = [norm_name, tighten_name, scaling_name, not_whole_name, next_name, added_name];
+        let read: [&'a str; 6] = [
+            norm_name,
+            tighten_name,
+            scaling_name,
+            not_whole_name,
+            next_name,
+            added_name,
+        ];
         self.read_back.extend(read);
         Ok(true)
     }

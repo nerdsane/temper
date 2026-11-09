@@ -2184,7 +2184,8 @@ pub fn int_geq_scaled(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*
     let Some((scaled, plain)) = terms.eq_sides(*equality)? else {
         return Err(Why::ArgumentsDoNotFit);
     };
-    let (Some(scaled_sides), Some(plain_sides)) = (terms.op_args(scaled, Op::Ge)?, terms.op_args(plain, Op::Ge)?) else {
+    let (Some(scaled_sides), Some(plain_sides)) = (terms.op_args(scaled, Op::Ge)?, terms.op_args(plain, Op::Ge)?)
+    else {
         return Err(Why::ArgumentsDoNotFit);
     };
     let ([product, bound], [variable, least]) = (scaled_sides, plain_sides) else {
