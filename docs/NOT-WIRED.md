@@ -136,24 +136,19 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 
 | Piece | What it is | What should call it | Unit | Route |
 |---|---|---|---|---|
-| `verdict_of`, `issue`, `Issued`, `Basis::today`, `Acceptance`, `instances_of_row`, `solver_input`, `cvc5_version`, `ask_cvc5`, `ask_cvc5_counted`, `second_opinion_counted`, `translate`, `judge_claims`, `ethos_accepts`, `logos_accepts`, `mutants_of`, `compare_at`, `suggested_fix`, `Op::word`, `Terms::name_text`, `temper_io::read_text`, `write_text`, `files_in`, `run_with_input` | A rule's verdict from real solvers and the small checker. Only `proof-gate` runs them (S-VERIFY-03, held) | the same | first-path, small-checker | yes |
-| `Kind::proof_method`, `AggregateForm::proof_method` | The proof method a rule's kind gets (S-IR-04). Only a check reads it | the same | first-path | yes |
-| `Problem::suggestion` | What a refusal suggests instead (S-VERIFY-03). The gate prints a refusal with no suggestion | the gate's refused line, `temper-admission/src/gate.rs` | first-path | yes |
-| `OnTerms`, `move_over_terms`, `Fact::on`, `Terms::depth`, `Terms::monomials` | The step over solver terms. Only scenarios and `checks/one-meaning` run it | the gate's obligations | first-path | yes |
+| `OnTerms`, `move_over_terms`, `Fact::on` | The step over solver terms as S-VERIFY-05's comparison reads it. The gate's obligations run the step over `OnSortedTerms`, and only `one_meaning` runs this one, from scenarios and `checks/one-meaning` | the invariant S-VERIFY-05 asks of every move the simulator drives, and the gate's comparison | one-meaning-cross-checks | no |
 | `Evaluator`, `compare_move`, `values_of_the_move`, `replay_moves` | The one-meaning comparison (S-VERIFY-05). Only scenarios and checks run it, which is what it is for, and the gate's own comparison is to come | the gate's rule step | first-path; one-meaning-cross-checks | yes; no |
-| `table::computed`, `rewrite`, `from_premise` | The small checker's rule table's forms. Only checks read them | the same | first-path, small-checker | yes |
-| `generate_marked_part`, `write_generated`, `with_generated_parts`, `types::show`, `Typed::shown` | A spec's generated part (S-IR-01). Only checks run it | `temper-bundle`, on branch `work/bundle-tool` | quint-skin | yes |
+| `generate_marked_part`, `write_generated`, `with_generated_parts`, `types::show`, `Typed::shown` | A spec's generated part (S-IR-01). Only checks and scenarios run it, so an author has no command to write a marked part, which the loader refuses a spec without. `temper-bundle` is built on `work/bundle-tool`, at `ae6f37be`, and decision 80 brings it back, but `checks/41-crate-graph` refuses it: `tools/temper-v2/src/structure.rs`, `if class == "tool"`, says "temper-bundle is std-only but depends on temper-check". It needs Sesh's word that this one program may depend on `temper-check`, `temper-io` and `temper-ir` | `temper-bundle` | Sesh's words, then quint-skin | yes |
 | `gate::compared_with`, `evolution::compare` | The evolution step against the version a proposal replaces (S-EVOLVE-02), with each refusal naming its type, what it fails and the converter that would fix it (S-EVOLVE-13). Only `checks/49-evolution-check` runs it. Admission's binary takes a bundle's bytes alone, so it has no parent's IR to compare with, and a new version over a deployed one is refused at its route, `new_version_not_checked_yet`. A version whose records would strand is refused, since nothing sends them to Quarantine after a deploy, and so is one whose rules changed, since a new rule over the old version's states needs the prover over both. The refusal names types and counts nothing: listing the records a proposer may read needs admission's one kernel call for stored state, below | the gate's step after the rules, in place of `FIRST_VERSION_COMPARED`, when `temper-admission` runs a proposal with its parent's verdict record from the app's store, and the route that sends it there | evolution-check, with api-and-install for the route | yes |
 | `checks/authoring-pilot/sessions.py` | B-15's scripted fresh-agent sessions, which only ever ran by hand. A rise goes to Sesh only if something runs them again, and the two sets cost $24 and $35, with `claude` on the laptop and the pinned tools on a workspace. `fill.rs` beside it does what `temper-bundle` will, and an author's refusals are Rust's debug form of the typed reason | the build's own schedule, when the skin, the library or a refusal's words change; `temper-bundle` | none names the schedule; bundle-tool | no |
 
 ## The chain (S-LOG-07)
 
-Every commit row holds its previous hash, and the action and read routes say the chain head of what they answer, on the real path. These have no caller yet.
+Every commit row holds its previous hash, and the action and read routes say the chain head of what they answer, on the real path, as do a platform log's and a control actor's receipts. On a real node a move's receipt has named an empty head, which `docs/DST-FINDINGS.md` has as finding 74. These have no caller yet.
 
 | Piece | What it is | What should call it | Unit | Route |
 |---|---|---|---|---|
 | `links_from_reply`'s answer to an owner, `chain::verify` | `GET .../tdata/<Set>('<id>')/$commits?from=<position>` asks the record's actor for its range and answers what its door lets through: an owner by the grants that node's door holds, anyone else `not_allowed`. No scenario reads a range as an owner yet, the answer holds no anchor until the index actor builds one, and no tool QA uses walks it | an owner's read in a scenario whose node follows grants; the anchor; the tool | grants-and-owners, index-actor-and-chain | no |
-| A chain head in a platform log's or a control actor's reply | Their commits are chained as any actor's, and `PlatformReply` and `ControlReply` name no head | the platform and bundle routes | platform-logs-and-apps, deploy-one-node | yes |
 
 ## Run only by `checks/49-paths-nothing-else-runs` (decision 109)
 
@@ -185,6 +180,8 @@ Each is named by a check, so it stays. A caller would add nothing.
 | `App::final_statuses`, `App::reply_short_lived`, `CheckedInput::keys` | `checks/ir-vocabulary` | ir-vocabulary | yes |
 | `MoveMachine::run_move` (a follow-on's move runs under the key its commit stored, which this has no way to take) | `checks/one-step`, `checks/kernel-generic` | one-step | yes |
 | `QualifiedName::parts` | `checks/quint-parser` | quint-parser | yes |
+| `instances_of_row`, `cvc5_version`, `ask_cvc5`, `second_opinion`, `judge_claims`, `ethos_accepts`, `logos_accepts`, `mutants_of`, `compare_at`, `temper_io::write_text` (S-VERIFY-03 has "the gate" run the checker on a mutation corpus, and S-VERIFY-05 has Ethos and Logos re-check stored proofs "at the gate": that is the build's gate, `proof-gate`, not an install. An install asks cvc5 and Z3 through the counted calls alone) | `checks/43-small-checker` | small-checker | yes |
+| `Kind::proof_method`, `AggregateForm::proof_method` (S-IR-04 asks that each kind has a stated proof method, by route structure: every rule goes the one way a rule goes, and nothing picks a step by it) | `checks/ir-vocabulary` | ir-vocabulary | yes |
 
 ## What the read door doesn't reach yet (S-READ-01)
 
@@ -264,6 +261,10 @@ A registry actor holds each value, a move commits only while holding its claim, 
 
 | Piece | Now called by | Held by |
 |---|---|---|
+| `verdict_of`, `issue`, `Issued`, `Issued::suggested_fix`, `Basis::today`, `Acceptance`, `solver_input`, `ask_cvc5_counted`, `second_opinion_counted`, `translate`, `Op::word`, `Terms::name_text`, `Terms::depth`, `Terms::monomials`, `temper_io::run_with_input` | `temper-admission`'s `main`, by `verdict_with` and `judge_rules`, on every bundle with a rule. A rejected rule's fix is in the gate's refused line, which `docs/used-as-a-user/wire-door.md` read from the real program | `checks/82-proof-budget`, `checks/44-admission-no-modes` |
+| `HeadNamed`, `PlatformReply::head_named`, `ControlReply::head_named` (a platform log's and a control actor's chain head, S-LOG-07) | `PlatformMachine` and `run_control` say it after each receipt, and `temper-api` puts `chain_head` beside `position` in what a new tenant, a binding, a new app, a deploy, a read of a proposal and a grant answer, which `docs/used-as-a-user/wire-door.md` heard from the real program. A refusal names none | `each_log_names_its_head_on_a_receipt` |
+| `Problem::suggestion` | `LoadRefusal::instead`, from `temper_check::gate::judge`, for what the first step says of a refused spec, which the program prints and a proposal's route answers | `a_refusal_says_what_to_do_instead` |
+| `table::computed`, `rewrite`, `from_premise` | `checker::table::RULES`, a `const`, which is why MIR shows no call; every run of the small checker reads it | `checks/43-small-checker` |
 | `HandlerTxn::send`, `name_under` | `MoveMachine`'s delivery, for a message and for its answer | `messages_land_in_their_senders_log_order`, `refusal_behind_a_success_is_journaled` |
 | `may_go_next` | `MoveMachine`'s delivery, which reads what goes next from it as the explorer does | `messages_land_in_their_senders_log_order`, `checks/49-messages-between-actors` |
 | `ActorScope::actor`, `ActorId::as_str` | `MoveMachine::recovered`, for the name a message's answer comes back to | `refusal_behind_a_success_is_journaled` |
