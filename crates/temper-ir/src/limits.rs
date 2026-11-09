@@ -471,6 +471,53 @@ pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-LOG-10: the one 30-day history window, which dedup shares"),
 );
 
+/// How many attempts one outside effect makes, its first among them. With its backoff they all fit inside
+/// [`EFFECT_RETRY_SPAN`], so a log holds a bounded number of them, as the kernel's model counts them (`CALL_TRIES`).
+pub const EFFECT_ATTEMPTS: Limit<Count> = Limit::new(
+    "attempts of one outside effect",
+    Count(64),
+    Reason::Spec("S-WORK-07: a retried effect stops at a stated bound, and then ends unknown"),
+);
+
+/// How long the kernel waits before its first resend of an effect. Each next wait is twice the last.
+pub const EFFECT_BACKOFF_FIRST: Limit<Milliseconds> = Limit::new(
+    "the wait before an effect's first resend",
+    Milliseconds(1_000),
+    Reason::Spec("S-WORK-07: an effect is resent at a stated backoff"),
+);
+
+/// The longest wait between two attempts of one effect, before its jitter.
+pub const EFFECT_BACKOFF_CAP: Limit<Milliseconds> = Limit::new(
+    "the longest wait between an effect's attempts",
+    Milliseconds(21_600_000),
+    Reason::Spec("S-WORK-07: an effect is resent at a stated backoff, so a long outage costs few attempts"),
+);
+
+/// How long after its commit an effect may begin an attempt, 29 days, so no attempt outlives v2's record of its key.
+pub const EFFECT_RETRY_SPAN: Limit<Milliseconds> = Limit::new(
+    "how long after its commit an effect's attempts may begin",
+    Milliseconds(2_505_600_000),
+    Reason::Spec("S-WORK-07: retries end inside the dedup window"),
+);
+
+const _: () = assert!(EFFECT_RETRY_SPAN.value().0 < HISTORY_WINDOW.value().0);
+
+/// How long a holder gives its node's outside work to take the next step of a pending effect before its wake-up
+/// comes due, on top of the destination's deadline where one is running. It is what a lost node's pending effect waits.
+pub const EFFECT_WAKE_AFTER: Limit<Milliseconds> = Limit::new(
+    "how long an effect's next step may wait before its actor wakes",
+    Milliseconds(30_000),
+    Reason::Spec("S-WORK-01: a machine's wake-up behind pending work lets a takeover see it with nothing else asking"),
+);
+
+/// How many times a node's outside work asks its actor to journal what it knows, before leaving that to the next
+/// holder's unknown.
+pub const EFFECT_ASK_TRIES: Limit<Count> = Limit::new(
+    "tries to journal an attempt's end",
+    Count(3),
+    Reason::Resource("a node cut off from its actor's holder, whose attempt then ends unknown, so waiting longer buys little"),
+);
+
 /// How many times a timer's delivery that could not run is tried again before the host gives up on it. With the host's
 /// backoff, 2 s doubling to 2 minutes, that is about six minutes of failing.
 pub const TIMER_DELIVERY_RETRIES: Limit<Count> = Limit::new(

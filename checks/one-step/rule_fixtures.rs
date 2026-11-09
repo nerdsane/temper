@@ -783,6 +783,8 @@ fn rows_holding(held: &Held) -> Result<Rows, MachineError> {
         refused: None,
         fired: None,
         caused_by: None,
+        asked_effects: Vec::new(),
+        effect_journal: Vec::new(),
     };
     rows.put(&log_key(0), &seed.to_row()?)?;
     Ok(rows)
@@ -917,6 +919,8 @@ fn refused_on_the_machine(
                 refused: Some(wanted.clone()),
                 fired: (cause == Cause::TimerFire).then(|| name(FIRE)),
                 caused_by: None,
+                asked_effects: Vec::new(),
+                effect_journal: Vec::new(),
             };
             if journaled != wanted_row {
                 broken.push(format!("{action}'s refused move under {cause:?} journaled {journaled:?}"));

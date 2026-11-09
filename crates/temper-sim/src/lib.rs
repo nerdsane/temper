@@ -17,6 +17,7 @@ pub mod assertions;
 pub mod outside;
 pub mod protocol;
 pub mod protocol_log;
+mod node_work;
 mod recording;
 mod roll;
 mod runs;
@@ -33,6 +34,7 @@ use protocol::{EpochRecord, Protocol, ProtocolStep, ReadId};
 use recording::Recording;
 use runs::Runs;
 pub use temper_host::Hosted;
+use temper_host::node_task;
 use temper_kernel::commit::MoveRequest;
 use temper_kernel::outcome::{CallEnded, ReadOutcome, WriteOutcome, read_outcome, write_outcome};
 use temper_kernel::platform::CLUSTER_LOG;
@@ -350,7 +352,7 @@ pub struct Options {
     pub keep_log: bool,
     /// The outside world this run's nodes reach. With it, every node up runs its outside work as a node does
     /// (S-WORK-07), and that work takes a turn on every transition, unless its node is stalled. Its node's death
-    /// takes it, and a node that boots starts it again. Not yet: only the world's clock runs.
+    /// takes it, and a node that boots starts it again.
     pub outside: Option<OutsideWork>,
 }
 
@@ -890,6 +892,11 @@ pub struct Sim<M: MakesMachine> {
     recording: Recording,
     plant_fired: bool,
     log: Vec<String>,
+    /// Every node's outside work, if this run gives it any (`Options::outside`).
+    outside_work: node_work::NodesWork,
+    /// Whose commits each node has heard are durable and has yet to tell its work.
+    durable_heard: Vec<(u64, String, u64)>,
+    taking_outside_turns: bool,
 }
 
 /// The ordinary moves, against which a fault's weight counts.
@@ -974,6 +981,9 @@ impl<M: MakesMachine> Sim<M> {
             recording: Recording::default(),
             plant_fired: false,
             log: vec![],
+            outside_work: node_work::NodesWork::default(),
+            durable_heard: vec![],
+            taking_outside_turns: false,
         };
         sim.cluster.record_outputs();
         let lease_ms = [3_000, 10_000, 10_000, 20_000][Schedule::stream(seed, "lease").choose(4)];
@@ -1926,6 +1936,58 @@ impl<M: MakesMachine> Sim<M> {
         }
     }
     fn take(&mut self, step: Step, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        self.take_alone(step, scenario)?;
+        self.outside_turns(scenario)
+    }
+    /// Each node up and not stalled moves its outside work along, and what that asks are steps of their own, which
+    /// themselves let it move again. A node that is down has none, and a node that boots starts with none.
+    fn outside_turns(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        let Some(outside) = self.options.outside.clone() else {
+            return Ok(());
+        };
+        if self.taking_outside_turns {
+            return Ok(());
+        }
+        self.taking_outside_turns = true;
+        let went = self.outside_turns_of(&outside, scenario);
+        self.taking_outside_turns = false;
+        went
+    }
+    fn outside_turns_of(&mut self, outside: &OutsideWork, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        loop {
+            for node in self.options.nodes.clone() {
+                if !self.cluster.booted(node) {
+                    self.outside_work.node_down(node);
+                }
+            }
+            for (node, actor, epoch) in std::mem::take(&mut self.durable_heard) {
+                if self.cluster.booted(node) {
+                    self.outside_work.heard((node, self.seed), outside, &actor, epoch);
+                }
+            }
+            let mut asked = vec![];
+            for node in self.options.nodes.clone() {
+                if self.cluster.booted(node) && !self.cluster.paused(node) {
+                    let asks = self.outside_work.turn(node, self.cluster.elapsed_ms());
+                    asked.extend(asks.into_iter().map(|ask| (node, ask)));
+                }
+            }
+            if asked.is_empty() {
+                return Ok(());
+            }
+            for (node, ask) in asked {
+                let call = self.next_call + 1;
+                self.outside_work.asked(call, node, ask.ticket);
+                let request = Request {
+                    actor: ask.actor,
+                    body: ask.body,
+                };
+                let step = self.send_step(node, call, request);
+                self.take_alone(step, scenario)?;
+            }
+        }
+    }
+    fn take_alone(&mut self, step: Step, scenario: &mut impl Scenario) -> Result<(), Failure> {
         let step = self.crash_as_planted(step);
         if self.crosses(&step) {
             return Err(self.failure(format!("{step:?} crossed a partition")));
@@ -1954,6 +2016,10 @@ impl<M: MakesMachine> Sim<M> {
         let outputs = self.cluster.take_outputs();
         for output in &outputs {
             self.trace.absorb(output);
+            if let (node, Output::Engine(EngineOutput::Notice(Notice::Durable { activation, .. }))) = output {
+                self.durable_heard
+                    .push((*node, scenario_name(&activation.actor), activation.epoch));
+            }
         }
         self.runs.after_step(&outputs, &self.cluster);
         // The trace check speaks first: whatever else this step broke, what it did is judged.
@@ -2101,6 +2167,8 @@ impl<M: MakesMachine> Sim<M> {
     fn event(&mut self, node: u64, output: Output) -> Option<Event> {
         match output {
             Output::Finish { call, result } => {
+                self.outside_work
+                    .answered(call, result.as_deref().map_err(|_| node_task::AskFailed));
                 let Request { actor, body } = self.calls.remove(&call)?;
                 Some(match result {
                     Ok(reply) => Event::Answered {
