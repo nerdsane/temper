@@ -18,7 +18,7 @@ use temper_step::integers::add;
 
 use crate::MachineError;
 use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply, RefusedFor};
-use crate::log::{LOG_PREFIX, put_bytes, put_count, write_value};
+use crate::log::{LOG_PREFIX, put_bytes, put_count, put_text, write};
 
 /// Every row of the dedup index starts with this: its rows are the log's, each holding its commit's entry.
 pub const DEDUP_PREFIX: &[u8] = LOG_PREFIX;
@@ -95,11 +95,11 @@ pub(crate) fn params_digest(record: &OpaqueId, input: &[(String, Value)]) -> Res
     let mut ordered: Vec<_> = input.iter().collect();
     ordered.sort_by(|one, two| one.0.cmp(&two.0));
     let mut fed = Vec::new();
-    put_text(record.as_str(), &mut fed);
+    write(record, &mut fed)?;
     put_count(ordered.len(), &mut fed);
     for (key, value) in ordered {
-        put_text(key, &mut fed);
-        write_value(value, &mut fed)?;
+        put_text(key, &mut fed)?;
+        write(value, &mut fed)?;
     }
     Ok(sha256(&fed).0.to_vec())
 }
