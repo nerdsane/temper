@@ -23,6 +23,9 @@ import Replay.EitherClauseLeavesTheSameThing
 import Replay.TimerRankGoesDown
 import Replay.ApprovalWaitsForAPerson
 import Replay.BudgetWithMultiplication
+import Replay.NoWholeNumberHalvesAnOddOne
+import Replay.FourTruthsCannotDiffer
+import Replay.ABranchAndItsNegation
 import Replay.AgentNoNumberIsBoth
 import Replay.AgentCitesALemma
 import Replay.AgentEveryRowNoSolverReaches
