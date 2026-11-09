@@ -122,7 +122,7 @@ Every row with route `proven` is here, and every row whose promise is about orde
 | S-EVOLVE-15 | dst | `conversion` | No move, fire or intent but its release, an intent refused naming Quarantine, an outcome held, a release to a valid state | A hold on the app, by S-EVOLVE-15's default; a run's pause |
 | S-OBSERVE-03 | dst | `telemetry` | One event per confirmed commit, re-sent under its id, with no commit of its own and no delay to a move, an outage losing none | What's in it |
 | S-OBSERVE-07 | dst | `refusal-counts` | One commit a period, each key once, only a crash loses a count | Causes, and a refusal from another tenant |
-| C-11 | proven | Every model above | This page | A row names held reasons in `promises/held.txt`: an independent plant round on the `on-host` models and on these new ones |
+| C-11 | proven | Every model above | This page | `promises/held.txt` holds this row. An independent plant round on the `on-host` models and on these new ones is still owed |
 | C-12 | proven | None: `checks/49-core-proofs`, `49-lean-*` | The core's code | Its own not-yet list |
 | B-01 | budget | `log` SC-5r, proof | No confirmed move lost, by design | The number is the simulator's |
 
@@ -138,14 +138,15 @@ A model is a design. These are the only ways the program is held to one, and mos
 
 | Tie | What it is | Which models | What it can't see |
 |---|---|---|---|
+| A walk of the real code | `models/board-tie` compiles `board`'s own source with `temper-kernel`, and walks its control steps against the real `ServedMachine`, in `79`. Each must agree on whether a row was written, what the pointer names and how each admission stands | `board`: `only_an_admitted_bundle_deploys`, `a_deploy_commits_only_from_its_parent`, `a_start_with_no_end_ends_unknown` | The rest of `board`, whose code isn't on `main`. It's no scenario and draws no faults. Tried with those guards taken out of `control.rs`, and of the model: each fails it |
 | The trace check | `crates/temper-sim/src/protocol.rs` judges each step the program takes, and `checks/72` walks it against the log model's own source | `log`, by `models/trace-tie` | `scenarios/sim/trace_check/README.md:51`: G-DEDUP, G-FP, G-FRESH, G-CP, G-WAKE, `fold` and `Request`'s answers aren't judged yet. `dst-one-path` owns that |
 | One check over proof, model and program | `checks/49-a-fire-applies-once`, `49-messages-between-actors` and `49-log-checked-at-its-position` each run the proof, the model and a scenario of the real machine, for one row | `timers`, `on-host/messages`, the proof | That the scenario and the model mean the same rule: a reader's. It's what `S-WORK-02`, `S-WORK-05` and `S-LOG-01` have. The new models' `proven` rows should go this way when their code lands |
 | A scenario named for the rule | `checks/models-of-the-rest/ties.txt` names the scenario on `main` that holds a rule, and `79` fails if either name stops standing | 14 rules of the new models | The check reads names, and what's in the scenario is the reader's |
 | Named in the README | The README names the code each rule stands for, on `main` or on the branch that brings it | All the new ones | Only a reader can check it |
 
-So nothing today walks any model but `log` against the program, and each new model's README says what it has. These five stand on code on `main` or close to it, so they're where a walk is worth writing first: `board`'s `Control::deploy` and `pointer_moves`, `policy-first`'s `door` against `MoveMachine::policy_first`, `grants`' `fold` against `grants_in` and `owners_in`, `stream`'s pages against `history.rs`, and `platform`'s bindings against `claim_pair`.
+So only `log` and three rules of `board` are walked against the program, and each new model's README says what it has. These stand on code on `main` or close to it, so they're where the next walks are worth writing: `policy-first`'s `door` against `MoveMachine::policy_first`, `grants`' `fold` against `grants_in` and `owners_in`, `board`'s row against `temper_host::pointers`, `stream`'s pages against `history.rs`, and `platform`'s bindings against `claim_pair`.
 
-Of the new models' rules (163 in all), 14 have a scenario named. The rest have no scenario on `main` because the code isn't: their units are in each README. **That's the biggest gap on this page**, and only those units close it.
+Of the new models' rules (163 in all), three are walked and 14 have a scenario named. The rest have none named, most because their code isn't on `main` yet: each README says which unit brings it. **That's the biggest gap on this page**, and only those units close it.
 
 ## What the models found
 
@@ -160,6 +161,6 @@ Of the new models' rules (163 in all), 14 have a scenario named. The rest have n
 
 ## What ran
 
-On 9 November 2026, on a workspace, each at the commit its `RESULTS.md` names. `checks/79-models-of-the-rest` ran on all 19 new models, on `index-chain` and on `isolation`: 59 sizes, with the new models' 163 rules, `index-chain`'s 14 and `isolation`'s 58 taken out, and took 7 min 7 s of wall clock (5 min 7 s of CPU) on a machine sharing its 16 cores at load 60 or more, with its builds cached from a run before. That is what it adds to a gate run. Larger sizes than the check's ran where a README says. No plant agent has tried the new models, so each rule's removal is the author's own, as the older models' first rounds were: C-11's row stays held for that, and `promises/held.txt` is unchanged by this.
+On 9 November 2026, on a workspace, each at the commit its `RESULTS.md` names. `checks/79-models-of-the-rest` ran on all 19 new models, on `index-chain` and on `isolation`: 59 sizes, with the new models' 163 rules, `index-chain`'s 14 and `isolation`'s 58 taken out, and walked `board` against the real control actor. All of it passed at `254e2c6bb`, in 9 min 29 s of wall clock (8 min 56 s of CPU) on a shared workspace, with the models and `temper-kernel` built from cold there. That is about what it adds to a gate run. Larger sizes than the check's ran where a README says. No plant agent has tried the new models, so each rule's removal is the author's own, as the older models' first rounds were: C-11's row stays held for that, and `promises/held.txt` is unchanged by this.
 
 Not run: an independent plant round; the Quint models, which this work didn't touch; `index-chain`'s `actors` and `full` sizes and four of its rules, which take a minute or more each; `barrier` for a store that fences, whose results stand from `BASELINE.md`. The Verus proof wasn't changed.

@@ -9,6 +9,13 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 #[derive(Debug, Default)]
 pub struct Shared<T>(Mutex<T>);
 
+/// A copy starts empty: what this holds can be worked out again, of what the copy holds.
+impl<T: Default> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 impl<T> Shared<T> {
     pub const fn new(value: T) -> Self {
         Self(Mutex::new(value))
@@ -28,6 +35,13 @@ pub struct Once<T>(OnceLock<T>);
 impl<T> Default for Once<T> {
     fn default() -> Self {
         Self(OnceLock::new())
+    }
+}
+
+/// A copy starts empty: what this holds can be worked out again, of what the copy holds.
+impl<T> Clone for Once<T> {
+    fn clone(&self) -> Self {
+        Self::default()
     }
 }
 

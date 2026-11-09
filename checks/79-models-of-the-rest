@@ -8,6 +8,9 @@
 # Like checks/76-models-on-host-every-rule, this builds a copy of the models outside any tree, so a plant of one can be
 # caught at a plant's bench.
 #
+# models/board-tie then walks the board model against the real control actor, so a guard changed on either side fails: it stands
+# on code on main, which is what makes it the first of these that can. `docs/MODELS.md` says what's next.
+#
 # checks/models-of-the-rest/ties.txt names which scenario holds the program to which rule, and a name there that no longer
 # stands fails too, so a tie can't go stale in silence.
 #
@@ -126,6 +129,25 @@ def judge_size(crate, arguments, pinned, results, copy, target):
     print(f"79-models-of-the-rest: {crate} {arguments}: {states} states, as {RESULTS} says", flush=True)
 
 
+def judge_board_tie(target):
+    """The board model's own source against the real control actor. It's built where it stands, since it needs the kernel's crates."""
+    built = subprocess.run(
+        ["cargo", "build", "--offline", "--locked", "-q", "--manifest-path", "models/board-tie/Cargo.toml"],
+        env=dict(os.environ, CARGO_TARGET_DIR=target),
+        capture_output=True,
+        text=True,
+    )
+    if built.returncode != 0:
+        stop(2, f"board-tie does not build:\n{built.stderr}")
+    try:
+        out = subprocess.run([Path(target) / "debug" / "board-tie", "walk"], capture_output=True, text=True, timeout=LIMIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        stop(2, f"board-tie stopped at {LIMIT_SECONDS} s: no result")
+    print(out.stdout.strip(), flush=True)
+    if out.returncode != 0:
+        stop(out.returncode, "the board model and the real control actor differ")
+
+
 def judge_ties(copy, target):
     """Each tie's rule is a rule of its model, and its scenario stands under scenarios/."""
     rows = [line for line in TIES.read_text().splitlines() if line.strip() and not line.startswith("#")]
@@ -162,6 +184,7 @@ def main():
             else:
                 judge_size(crate, arguments, pinned, results, copy, target)
         judge_ties(copy, target)
+    judge_board_tie(target + "-tie")
 
 
 try:
