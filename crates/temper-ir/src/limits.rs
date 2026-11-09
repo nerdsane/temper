@@ -507,7 +507,7 @@ pub const RUN_OUT_WORK: Limit<Count> = Limit::new(
 /// retryable outcome. Each is authorized afresh and keeps the request's key and caller.
 pub const MOVE_ATTEMPTS: Limit<Count> = Limit::new(
     "attempts of a move that needs claims",
-    Count(6),
+    Count(5),
     Reason::Spec("S-COMMIT-04: a busy record's move ends in a 503 its caller retries, and no task runs for good"),
 );
 
