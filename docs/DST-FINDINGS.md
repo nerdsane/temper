@@ -283,7 +283,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** cd57ccf9, by an audit's probe, on every seed it ran. On record at fad711fa.
 - **Wrong:** `app_status_of` said ready if any node said ready, and `status_of` kept `(Ready, NotHeld)` and a same-epoch `Serving` with no order between nodes. So a holder that stalled past its lease still said ready after the next start, on another node, had failed: `[(2, Failed { why: CorruptRecord }), (3, Starting), (1, Ready { read: Absent })]`, and the app stood as ready. S-TENANT-05 says a failure of an app's control actor fails that app.
 - **Where:** our code, `crates/temper-kernel/src/start.rs`.
-- **Fixed:** open, until the push that makes this scenario pass.
+- **Fixed:** this push. `app_status_of` goes by the latest start that has ended, by its epoch, and one still going takes nothing back. The scenario itself is left out of this push: its last step is a `Load`, which no correct machine can turn into a start when another node's record or a stale holder stands in the way, and its writer has that.
 
 ## 51. A read of a control actor with no files claimed it
 
@@ -291,7 +291,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** cd57ccf9, by an audit's probe, on every seed it ran. On record at fad711fa.
 - **Wrong:** `ServedMachine::told_on_nothing` sent anything that read as a `ControlRequest` to the actor, so a read of the pointer through the door left owner epoch 1 and a first snapshot, against S-CLUSTER-02's default. It went by the bytes alone, so the same bytes claimed an ordinary actor with no files too.
 - **Where:** our code, `crates/temper-kernel/src/served.rs`.
-- **Fixed:** open, until the push that makes this scenario pass.
+- **Fixed:** this push. A machine is told the scope it runs in before a door asks it, as `runs_in` always was, so its app's control actor answers on no rows what leaves nothing, and those bytes are nothing to any other actor.
 
 ## 52. A real node's configuration refused requests as it came back
 
@@ -299,7 +299,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Found at:** cd57ccf9, by an audit's probe of a read on 8 seeds with the seam off, which failed on 2. On record at fad711fa, with a read and a move for each of three orders, on all 4 seeds run.
 - **Wrong:** `Node::start` leaves the seam off, so `booting` is false, and a node with no lease yet refuses with `Fenced`. A request sent as the nodes come back, with nothing gone wrong, ends `NeverRan(Refused(Fenced))`, against S-CLUSTER-03's "wait". Nothing saw it because the scenarios run with the seam on, and because `ready_means_recovered` accepts a failure for its early read.
 - **Where:** our code: what `vendor/temperd/crates/runtime/src/node.rs` starts a node on.
-- **Fixed:** open. Whether a node's config turns the seam on or a node with no seam waits too is the lead's to say.
+- **Fixed:** this push. `Config::waits_for_its_lease`, on in `Config::of_a_node`, holds what comes in until the node has its lease, as the seam does. It leaves the seam off on a real node, whose runtime answers no `PointerWanted`, and it is one line to take back if the lead turns the seam on there.
 
 # Part 2: bugs in the DST harness itself
 
@@ -443,13 +443,13 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, in the harness.
 - **Fixed:** 50f08cb0.
 
-## 51. The seed's faults could not reach a door's listing
+## 53. The seed's faults could not reach a door's listing
 
 - **Scenario:** `a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there` seed 0.
 - **Found at:** cd57ccf9, by an audit reading `Sim::call`. On record at fad711fa.
 - **Wrong:** `Sim::call` read `stored_keys` with no step, and failed only on a script's `fail_listings`, so a partition or a lost reply never touched a listing. A node cut off from the bucket told a read of an actor with no files it was absent, which a real listing could not have said. So the door's "never absent" had been checked only when a script asked.
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
-- **Fixed:** open, until the push that makes this scenario pass.
+- **Fixed:** this push. A listing behind a cut sits where it is, as any request of the bucket does, and the seed's schedule goes on until it can end. On a node that dies with one out, it asks again when the node is back.
 
 # Not sorted
 
