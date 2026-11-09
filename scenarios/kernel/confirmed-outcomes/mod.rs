@@ -3,10 +3,12 @@
 //! machine through the simulator.
 use crate::Entry;
 
+mod a_copied_frame_changes_no_answer;
 mod answers_name_their_actor_and_position;
 mod armed_work_takes_what_its_commit_stored;
 mod blocked_reply_is_unknown_never_failed;
 mod confirmed_moves_survive_losing_any_node_and_its_disk;
+mod each_attempt_answers_for_itself;
 mod effect_that_cannot_apply_is_refused_by_name;
 mod failed_read_is_never_absent_or_a_create;
 mod failures_hold_a_code_and_a_fixed_sentence;
@@ -19,6 +21,14 @@ mod truth;
 mod unreadable_commit_row_fails_the_request;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "each_attempt_answers_for_itself",
+        run: each_attempt_answers_for_itself::run,
+    },
+    Entry {
+        name: "a_copied_frame_changes_no_answer",
+        run: a_copied_frame_changes_no_answer::run,
+    },
     Entry {
         name: "failed_read_is_never_absent_or_a_create",
         run: failed_read_is_never_absent_or_a_create::run,

@@ -36,9 +36,10 @@ use temper_ir::kinds::record::{Field, OUTSIDE_CHANGE_RECORD, Record};
 use temper_ir::limits::{Bytes, Milliseconds};
 use temper_ir::schema::InputSchema;
 use temper_ir::scope::{AppScope, TenantScope};
-use temper_ir::values::{Blob, Name, OpaqueId, Type, Value};
+use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::commit::{
-    CommitCause, CommitRecord, KernelCause, KernelMove, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving,
+    CommitCause, CommitKey, CommitRecord, KernelCause, KernelMove, MoveMachine, MoveReply, MoveRequest, RefusedFor,
+    Serving, fire_key,
 };
 use temper_kernel::keys::{KeyId, KeyTable, KeyTableError, KeyWrapper, ObjectStep, RootKey, TenantKey, VaultKey};
 use temper_kernel::scope::{RunningScope, ScopeHandle, mint_running};
@@ -48,7 +49,7 @@ use temper_kernel::platform::PlatformMachine;
 use temper_kernel::read_models;
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, open, seal};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
-use temper_step::TransitionTable;
+use temper_step::{Planned, TransitionTable};
 
 const NOW: u64 = 5_000;
 const ROOT: KeyBytes = [0x11; 32];
@@ -250,15 +251,49 @@ fn asked(machine: &mut MoveMachine, one: &MoveRequest, rows: &mut Rows) -> Resul
     MoveReply::from_bytes(&machine.handle(&one.to_bytes()?, rows)?)
 }
 
-/// Fires a timer through the seam, as a host does.
+/// Fires a timer through the seam, as a host does. A commit arms it first, due by now and writing nothing, since a
+/// delivery with no arming fires nothing, and the fire comes under that arming's key.
 fn fired(machine: &mut MoveMachine, one: &MoveRequest, rows: &mut Rows) -> Result<(), MachineError> {
-    let timer = DueTimer {
-        name: "fire".to_string(),
+    const FIRE: &str = "fire";
+    let timer = name(FIRE);
+    let armed_at = u64::try_from(rows.rows.keys().filter(|key| key.starts_with(LOG_PREFIX)).count()).expect("few rows");
+    let due = Time(Int::from_i128(i128::from(NOW)));
+    let arming = CommitRecord {
+        position: armed_at,
+        action: one.action.clone(),
+        cause: CommitCause::Move(Cause::Request),
+        principal: someone(),
+        commit_time: due.clone(),
+        written: Vec::new(),
+        key: CommitKey::Caller("a fixture's arming".to_string()),
+        params_digest: Vec::new(),
+        bundle: serving().bundle,
+        control_position: serving().control_position,
+        platform_positions: Vec::new(),
+        follow_ons: vec![Planned::ArmTimer {
+            timer: timer.clone(),
+            at: Value::Time(due.clone()),
+            input: BTreeMap::new(),
+        }],
+        follow_on_keys: vec![CommitKey::Kernel(b"a fixture's fire".to_vec())],
+        next_due: Some(due),
+        trace_context: Vec::new(),
+        refused: None,
+        fired: None,
+        caused_by: None,
+    };
+    rows.put(&log_key(armed_at), &arming.to_row()?)?;
+    let fire = MoveRequest {
+        key: fire_key(armed_at, &timer),
+        ..one.clone()
+    };
+    let delivered = DueTimer {
+        name: FIRE.to_string(),
         deadline_ms: 0,
         attempt: 0,
-        payload: one.to_bytes()?,
+        payload: fire.to_bytes()?,
     };
-    machine.on_timer(&timer, rows)
+    machine.on_timer(&delivered, rows)
 }
 
 // ---- the log's one schema ----

@@ -5,8 +5,10 @@ mod a_delivery_fires_only_a_live_due_arming;
 mod a_give_up_is_one_commit_of_its_arming;
 mod actor_that_cannot_run_delays_only_its_own_timers;
 mod an_early_delivery_keeps_the_timers_retries;
+mod armings_end_under_every_fault;
 mod log_with_a_live_arming_has_its_timer;
 mod lost_nodes_timers_fire_with_nothing_asking;
+mod real_log;
 mod tickets;
 mod timer_fires_on_an_unloaded_actor;
 mod timer_out_of_retries_ends_in_a_journaled_give_up;
@@ -41,6 +43,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "lost_nodes_timers_fire_with_nothing_asking",
         run: lost_nodes_timers_fire_with_nothing_asking::run,
+    },
+    Entry {
+        name: "armings_end_under_every_fault",
+        run: armings_end_under_every_fault::run,
     },
     Entry {
         name: "log_with_a_live_arming_has_its_timer",
