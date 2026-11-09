@@ -15,6 +15,11 @@
 # loopback of its own, and must come out as what is checked in. Where they aren't, this says so and goes on with the hashes.
 # `checks/85-quint-models-on-tlc --compile` writes the modules and compiled.txt from the text, where the compiler runs.
 #
+# Decision 116 keeps the per-commit gate light: a check whose inputs a commit didn't change keeps its last answer. So, as
+# checks/77 does, a pass is kept under the hash of what it read: this file, results.txt, the Quint text and the modules under
+# tla/, the TLC on PATH and the jar it runs, and whether a compiler was here to compare with. A commit that changes none of those
+# runs no TLC and passes on that; one that changes any runs all of results.txt again. --larger keeps nothing.
+#
 # A rule taken out that's caught by another property, or no longer caught, a property that stops holding and a witness no longer
 # reached exit 1. A count that moved with every result in place, a stale compile, a compile that differs, a TLC that isn't the
 # pinned one and a run that stopped exit 2: none says anything about the protocol by itself, and a stopped run is no result.
@@ -281,6 +286,30 @@ def tlc_run(model, settings, workers, heap, scratch, final):
     return found, len(re.findall(r"^State \d+:", text, re.M)), None, seconds, cpu
 
 
+def kept_passes():
+    """Where a pass is kept, beside the repository's own state, as checks/77 keeps its own."""
+    common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
+    if common.returncode != 0:
+        stop(2, f"git can't say where this repository keeps its state: {common.stderr.strip()}")
+    kept = Path(common.stdout.strip()) / "temper-v2" / f"{NAME}-passed"
+    kept.mkdir(parents=True, exist_ok=True)
+    return kept
+
+
+def what_it_read(compiles):
+    """The hash of every input of a run of results.txt: a pass under it stands for any run on the same inputs."""
+    digest = hashlib.sha256()
+    tlc = Path(shutil.which("tlc")).resolve()
+    wrapper = tlc.read_bytes()
+    jars = [Path(os.path.expandvars(jar)) for jar in re.findall(r"[^\s\"']+\.jar", wrapper.decode(errors="replace"))]
+    read = [Path(__file__), RESULTS, tlc, *jars, *sorted(QUINT_DIR.glob("*.qnt")), *sorted(COMPILED_DIR.iterdir())]
+    for path in read:
+        digest.update(str(path).encode() + b"\0")
+        digest.update(path.read_bytes() if path.is_file() else b"missing")
+    digest.update(b"compiled here" if compiles else b"not compiled here")
+    return digest.hexdigest()
+
+
 def read_rows(path):
     rows = []
     for line in path.read_text().splitlines():
@@ -317,6 +346,10 @@ def main():
     rows = read_rows(results)
     # The larger sizes run the same modules, so only the run of results.txt compiles them again.
     tool, why = compiler() if results == RESULTS else (None, "the larger sizes run the modules the gate's run compares")
+    kept = kept_passes() / what_it_read(tool is not None) if results == RESULTS else None
+    if kept is not None and kept.exists():
+        say(f"what this reads is what a run that passed read ({kept.name[:16]}), so TLC does not run again")
+        return
     started = time.monotonic()
     at_once, workers, heap = MODES[results]
     with tempfile.TemporaryDirectory() as scratch, concurrent.futures.ThreadPoolExecutor(at_once) as lanes:
@@ -370,6 +403,8 @@ def main():
                 else f"no compile here, since {why}: the text's hashes are what {COMPILED} names")
     say(f"{len(rows)} runs as {results} says; {compiled}; {time.monotonic() - started:.0f} s of wall clock,"
         f" {used.ru_utime + used.ru_stime:.0f} s of CPU, {tlc_cpu:.0f} s of it TLC's, largest process {used.ru_maxrss // 1024} MB")
+    if kept is not None:
+        kept.touch()
 
 
 try:
