@@ -5,10 +5,8 @@
 # second spec, CSDL, TOML, Cedar, a missing module and an unnamed module are each refused for their reason, as
 # are a template from outside the bundle and one pasted with no prefix, whose names take the app's own. And through
 # admission's own verdict: what only the loader's rules or its check of the IR refuse stops at the loader's step, so
-# admission reads a bundle through the whole loader and not around it.
-#
-# It prints what is not yet: serve decoding stored IR with the IR crate's one decoder, which waits on S-IR-03's
-# encoder of the whole `App`.
+# admission reads a bundle through the whole loader and not around it. And what a node serves: the verdict that admits
+# a bundle, read back from its text, holds bytes that the IR crate's one decoder reads as exactly what the loader made.
 # covers = ["S-IR-01"]
 # route = "structure"
 set -euo pipefail
