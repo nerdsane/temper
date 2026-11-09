@@ -1962,6 +1962,11 @@ impl MoveMachine {
         let Some(declared) = self.table.app().action(&request.action) else {
             return Err(RefusedFor::UndeclaredAction);
         };
+        // A record is committed in the actor its id names, so a move here of another's finds nothing and makes nothing
+        // (S-COMMIT-04).
+        if !self.may_hold(declared, request, records) {
+            return Err(RefusedFor::NoSuchRecord);
+        }
         let one = move_of(self.table.app(), request, declared, cause, now).map_err(|why| RefusedFor::BadInput {
             why: format!("{why:?}"),
         })?;
@@ -2171,6 +2176,15 @@ impl MoveMachine {
             Some(me) if me != named => Err(MachineError(format!("{what} for {named} reached {me}"))),
             Some(_) | None => Ok(()),
         }
+    }
+
+    /// Whether this move's record can be in this actor: its id names this actor, or its log holds it, as it holds a child
+    /// a move made here under an id no code reads back. A transaction with no host behind it has no name to compare.
+    fn may_hold(&self, declared: &Action, request: &MoveRequest, records: &ActorRecords) -> bool {
+        self.own_name.as_deref().is_none_or(|me| {
+            is_actor_of(me, self.table.app(), &declared.record, &request.record)
+                || records.ids_of(&declared.record).any(|id| *id == request.record)
+        })
     }
 
     /// The same of a move, whose record's actor has its id's name or the one the door gives it.
