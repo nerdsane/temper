@@ -18,7 +18,7 @@ Sesh, 8 November: "dont keep stuff build but not wired, keep moving". This lists
 |---|---|---|---|---|
 | `TransitionTable::new`, `generate_checks`, `GeneratedCheck`, `MoveMachine::new`, `MachineFrom`, `MoveTable` | A machine from an app's table. Only scenarios make one | what serves an admitted bundle on a node | deploy-one-node | yes |
 | `PlatformMachine`, `PlatformRequest::to_bytes`, `PlatformReply::from_bytes` | The platform logs, and how a caller speaks to them | `temper-host/src/platform.rs`, `temper-serve/src/tenants.rs` | platform-logs-and-apps | yes |
-| `write_outcome`, `read_outcome`, `CallEnded`, `MoveReply::from_bytes`, `MoveReply::reflecting`, `FailureCode::sentence` | What a caller hears of a call. Only `temper_sim::Event` reads one, which also holds the only mapping of the runtime's `SendError` to `CallEnded` | the action routes, by way of `temper-host/src/confirm.rs` | first-path, confirmed-outcomes | yes |
+| `write_outcome`, `read_outcome`, `CallEnded`, `MoveReply::from_bytes`, `MoveReply::reflecting`, `FailureCode::sentence` | What a caller hears of a call. Only `temper_sim::Event` reads one, which also holds the only mapping of the runtime's `SendError` to `CallEnded`. Moving that mapping to `temper-host/src/confirm.rs` was tried on a commit not on main, and `checks/47-determinism` refuses it: the linter's `HOST` row reaches neither `temperd_messaging::SendError` nor `NeverRan`, and changing that row needs Sesh's words, so it goes with its caller | the action routes and the read door, by way of `temper-host/src/confirm.rs` | first-path, read-door | yes |
 | `ReadRequest::to_bytes` | Asks an actor for a record | the read door | read-door | yes |
 | `temper_policy::machine_for`, `CedarDoor::new`, `MoveMachine::under_policy`, `Authority::of` | A machine whose moves go through the Cedar door (S-POLICY-02, S-AUTH-05, S-AUTH-11). Only scenarios and `checks/49-policy-typed` make one | what serves an admitted bundle on a node, with the grants its control actor's log holds | deploy-one-node | yes |
 | `PolicyDoor::readable`, `part_readable`, `ReadRequest::for_record`, `PartRequest::for_part` | What the door says of a read, of a record's fields and of a part of the app. Only `checks/49-policy-typed` asks | the read door | read-door, authorized-door | yes |
@@ -71,14 +71,6 @@ Each is named by a check, so it stays. A caller would add nothing.
 | `App::final_statuses`, `CheckedInput::keys` | `checks/ir-vocabulary` | ir-vocabulary | yes |
 | `QualifiedName::parts` | `checks/quint-parser` | quint-parser | yes |
 
-## Nothing names them
-
-No check, scenario or SPEC entry names these, and nothing needs them, so they can go.
-
-| Piece | What it is | Unit | Route |
-|---|---|---|---|
-| `Span::location`, `QualifiedName::span` | The parser's accessors, which nothing calls | quint-parser | yes |
-
 ## Can't be wired as the checks stand
 
 | Piece | Why | Unit | Route |
@@ -102,4 +94,12 @@ No check, scenario or SPEC entry names these, and nothing needs them, so they ca
 
 ## Wired
 
-Nothing yet.
+| Piece | Now called by | Held by |
+|---|---|---|
+| `Span::location` | `temper_quint::refusal`, for every refusal's line and column | `checks/49-quint-skin`, which holds each refused file to the line it marks |
+
+## Gone
+
+| Piece | Why |
+|---|---|
+| `QualifiedName::span` | Nothing called it, and no check or SPEC entry named it |
