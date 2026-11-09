@@ -10,6 +10,7 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use temperd_ownership::{Activation, Now};
 use temperd_probe::Reached;
+use temperd_timers::names;
 
 mod probe;
 pub use probe::Probe;
@@ -331,6 +332,8 @@ struct Slot {
     timer_due: bool,
     /// A failed firing's retry run comes before anything else.
     retry: Option<Firing>,
+    /// A retry run that could not commit stored no wait, so the timer's next run waits until this time here.
+    timer_held_until_ms: Option<u64>,
     reconcile: bool,
     cleanups: VecDeque<String>,
     last_turn: Turn,
@@ -362,6 +365,7 @@ impl Slot {
             woken: false,
             timer_due: false,
             retry: None,
+            timer_held_until_ms: None,
             reconcile: false,
             cleanups: VecDeque::new(),
             last_turn: Turn::None,
@@ -373,6 +377,7 @@ impl Slot {
     fn forget_timers(&mut self) {
         self.timer_due = false;
         self.retry = None;
+        self.timer_held_until_ms = None;
         self.reconcile = false;
         self.cleanups.clear();
         self.last_turn = Turn::None;
@@ -591,6 +596,9 @@ impl Execution {
                 due(at + self.config.room_wait_ms);
             }
             if let Some(at) = s.close_retry_at_ms {
+                due(at);
+            }
+            if let Some(at) = s.timer_held_until_ms {
                 due(at);
             }
             if s.idle() && s.close_retry_at_ms.is_none() {
@@ -1121,9 +1129,10 @@ impl Execution {
                 .pop_front()
                 .map(|entry| LibraryRun::Cleanup { entry })
         };
+        let timer_may_run = s.timer_due && s.timer_held_until_ms.is_none();
         let kind = match library {
             Some(run) => RunKind::Library(run),
-            None => match (s.mailbox.is_empty(), s.timer_due) {
+            None => match (s.mailbox.is_empty(), timer_may_run) {
                 (true, false) => return,
                 (false, false) => RunKind::Message,
                 (true, true) => RunKind::Timer,
@@ -1483,8 +1492,12 @@ impl Execution {
                 self.finish_part(now_ms, work, Part::Disk);
                 self.build(now_ms, &activation);
             }
-            // A library run holds no instance, so nothing needs rebuilding.
-            RunKind::Library(_) => {
+            // A library run holds no instance, so nothing needs rebuilding. A retry that could not commit moved
+            // no deadline, so the timer it was for is still due, and waits here rather than run again at once.
+            RunKind::Library(library) => {
+                if matches!(library, LibraryRun::Retry(_)) {
+                    s.timer_held_until_ms = Some(now_ms + names::backoff_ms(0));
+                }
                 self.finish_part(now_ms, work, Part::Disk);
                 self.try_start(now_ms, &actor);
             }
@@ -1788,6 +1801,13 @@ impl Execution {
             self.remove_if_done(actor);
             return;
         }
+        if s.timer_held_until_ms.is_some_and(|at| now_ms >= at) {
+            s.timer_held_until_ms = None;
+            self.try_start(now_ms, actor);
+        }
+        let Some(s) = self.actors.get_mut(actor) else {
+            return;
+        };
         let retry_due = s.close_retry_at_ms.is_some_and(|at| now_ms >= at);
         if retry_due {
             self.reached.hit(Probe::CloseRetried);
