@@ -42,6 +42,7 @@ use crate::commit::{
     CommitKey, CommitRecord, MoveRequest, WrittenRecord, append_platform_move, commit_time_after,
     read_that_did_not_answer,
 };
+use crate::dedup::{DedupEntry, fingerprint, params_digest};
 use crate::keys::{KeyId, TenantKey, VaultKey};
 use crate::log::{Reader, commit_rows, put_count, put_text, read_value, write_value};
 use crate::outside::OutsideChange;
@@ -197,6 +198,22 @@ impl PlatformAction {
 
     fn from_word(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|action| action.word() == word)
+    }
+
+    /// Whether this only reads. A read commits nothing, so it has no receipt and no write's key is its business: the
+    /// door's reads all go under one key, and a start's read under the key of the record it may go on to make.
+    const fn only_reads(self) -> bool {
+        matches!(
+            self,
+            Self::ReadPlatformIssuer
+                | Self::ReadNode
+                | Self::ReadBinding
+                | Self::ReadIdentity
+                | Self::ReadVaultEntry
+                | Self::ReadApp
+                | Self::ResolveIssuer
+                | Self::ReadStanding
+        )
     }
 }
 
@@ -569,7 +586,7 @@ struct Facts {
     vault: BTreeSet<VaultKey>,
     /// The keys each app's create move made, by the app's id.
     app_keys: BTreeMap<OpaqueId, Vec<KeyId>>,
-    /// The commit each key made, which is what an earlier delivery of a request finds.
+    /// The first commit under each key, which is what a later write under that key is held to.
     receipts: BTreeMap<CommitKey, CommitRecord>,
     /// A delete-tenant committed here.
     gone: bool,
@@ -609,7 +626,7 @@ impl Facts {
                 facts.app_keys.insert(app.id.clone(), made);
             }
             facts.last_time = Some(commit.commit_time.clone());
-            facts.receipts.insert(commit.key.clone(), commit);
+            facts.receipts.entry(commit.key.clone()).or_insert(commit);
         }
         Ok(facts)
     }
@@ -1454,26 +1471,35 @@ impl ActorMachine for PlatformMachine {
         self.read_at_start
     }
 
-    /// One delivery of a request: what its first delivery committed, if one did, or else one decision, on this
-    /// log as this transaction sees it, that commits one row or writes nothing.
+    /// One delivery of a request. Under a key that holds a commit, a write is that commit's own, told its first
+    /// receipt, or is another, a typed conflict that writes nothing and hears nothing of the first (S-COMMIT-03).
+    /// Anything else is one decision, on this log as this transaction sees it, that commits one row or writes nothing.
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let request = PlatformRequest::from_bytes(request)?;
         let log = self.log()?;
         let key = format!("{}", request.key);
         let facts = Facts::fold(txn)?;
         let word = Name::parse(request.action.word())?;
-        if let Some(first) = facts.receipts.get(&CommitKey::Caller(key.clone()))
-            && first.action == word
-            && first.principal == request.principal
-        {
-            return PlatformReply::Applied {
-                position: first.position,
-                read: first.platform_positions.clone(),
-                made: made_by(request.action, first),
-            }
-            .to_bytes();
-        }
+        let record = OpaqueId::new(String::new());
         let mut read = facts.read_by_a_decision(log);
+        if !request.action.only_reads()
+            && let Some(first) = facts.receipts.get(&CommitKey::Caller(key.clone()))
+        {
+            let digest = params_digest(&record, &request.input)?;
+            let reply = if DedupEntry::of(first)?.fingerprint == fingerprint(&word, &digest, &request.principal)? {
+                PlatformReply::Applied {
+                    position: first.position,
+                    read: first.platform_positions.clone(),
+                    made: made_by(request.action, first),
+                }
+            } else {
+                PlatformReply::Refused {
+                    reason: PlatformRefusal::KeyConflict,
+                    read,
+                }
+            };
+            return reply.to_bytes();
+        }
         let asked = Asked {
             request: &request,
             log,
@@ -1492,8 +1518,8 @@ impl ActorMachine for PlatformMachine {
                 read.extend(also_read);
                 let commit = MoveRequest {
                     action: word,
-                    record: OpaqueId::new(String::new()),
-                    input: Vec::new(),
+                    record,
+                    input: request.input.clone(),
                     principal: request.principal.clone(),
                     key,
                     trace_context: Vec::new(),
