@@ -92,6 +92,8 @@ const HOST: &[Rule] = &[
     NoWorld(&[]),
     ListedReach(&[
         "temperd_execution::actor",
+        "temperd_messaging::NeverRan",
+        "temperd_messaging::SendError",
         "temperd_ownership::actor_prefix",
         "temperd_ownership::Now",
     ]),
