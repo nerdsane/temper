@@ -1602,7 +1602,7 @@ impl MoveMachine {
         match self.decide(request, cause, &stored.commit_time, &log) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => return Ok((MoveReply::Refused { reason }, decided_on)),
-            Err(_) => {}
+            Err(reason) => stored.refused = Some(reason),
             Ok(moved) => {
                 let changes = timer_changes(moved.follow_ons())
                     .map_err(|_| MachineError(format!("{} arms a timer no seam takes", request.action.as_str())))?;
