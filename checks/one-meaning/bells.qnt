@@ -16,7 +16,7 @@ module bell_record {
     { name: "hang", from: FirstMove },
     { name: "tick", from: Statuses([Hung]) },
     { name: "ring", from: Statuses([Hung]) },
-    { name: "strike", from: Statuses([Ringing]) },
+    { name: "strike", from: Statuses([Hung]) },
   ]
   pure val timers: List[TimerDecl] = [
     { name: "clock", fires: "tick", when: WaitFor(seconds(1)) },
@@ -45,7 +45,7 @@ module bell_record {
 
   /// False past a fire and an intent.
   val no_bell_rings: bool = rule(every(bell_record_rows, bell => bell.rings == 0), "No bell rings.")
-  /// False past a fire, an intent and a message its receiver takes.
+  /// False past a message its receiver takes.
   val no_bell_is_struck: bool = rule(every(bell_record_rows, bell => bell.struck == 0), "No bell is struck.")
   // temper:generated begin
   // temper:generated end
@@ -109,7 +109,7 @@ module ringer_record {
     follow: [],
   }
 
-  /// False past a message its receiver refuses, whose refusal comes back as a move.
+  /// False past a message to a bell not hung, which refuses it, and whose refusal comes back as a move.
   val no_ringer_is_told_no: bool = rule(every(ringer_record_rows, ringer => ringer.told_no == 0), "No ringer is told no.")
   /// False past an outside call's answer.
   val no_ringer_hears: bool = rule(every(ringer_record_rows, ringer => ringer.heard == 0), "No ringer hears.")
