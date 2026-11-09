@@ -147,7 +147,7 @@ pub fn divide(one: &Int, two: &Int) -> Result<Option<(Int, Int)>, InputError> {
     }
     let (quotient, remainder) = divide_magnitudes(one.magnitude(), two.magnitude());
     Ok(Some((
-        signed(one.is_negative(), quotient)?,
+        signed(one.is_negative() != two.is_negative(), quotient)?,
         signed(one.is_negative(), remainder)?,
     )))
 }
