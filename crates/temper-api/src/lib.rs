@@ -78,9 +78,10 @@ impl Api {
     }
 }
 
+/// The one answer until the routes are built, which names no status yet.
 fn not_built() -> Turn {
     Turn::Done(ApiAnswer {
-        status: 501,
+        status: 0,
         headers: Vec::new(),
         body: br#"{"code":"not_built"}"#.to_vec(),
     })

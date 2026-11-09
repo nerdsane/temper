@@ -18,7 +18,7 @@ use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::values::{Name, OpaqueId, Value};
-use temper_kernel::MachineError;
+use temper_kernel::{MachineError, Row};
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveTable, Serving};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, field};
@@ -382,7 +382,7 @@ impl Shell {
     }
 
     /// What every row of an actor is held to, and every commit of its log.
-    fn hold(&mut self, actor: &str, rows: &[(Vec<u8>, Vec<u8>)]) -> Result<(), String> {
+    fn hold(&mut self, actor: &str, rows: &[Row]) -> Result<(), String> {
         let holds = |row: &[u8], held: &str| row.windows(held.len()).any(|bytes| bytes == held.as_bytes());
         for (key, row) in rows {
             let at = String::from_utf8_lossy(key);
@@ -461,10 +461,9 @@ impl Scenario for Shell {
             .count();
         if going < MOST_OUT
             && let Some(next) = self.work.pop_front()
+            && let Err(broken) = self.open(&next.request, next.expect, self.clock_ms)
         {
-            if let Err(broken) = self.open(&next.request, next.expect, self.clock_ms) {
-                self.broken = Some(broken);
-            }
+            self.broken = Some(broken);
         }
         let ready = self.ready();
         let index = *ready.get(rng.choose(ready.len().max(1)))?;
@@ -788,7 +787,7 @@ impl World {
     /// The commits of every record of this app, as the longest copy of each actor's log has them.
     pub fn commits_of_app(&self, app: &str) -> Result<Vec<CommitRecord>, Stop> {
         let world = self.sim.world();
-        let mut longest: BTreeMap<String, Vec<(Vec<u8>, Vec<u8>)>> = BTreeMap::new();
+        let mut longest: BTreeMap<String, Vec<Row>> = BTreeMap::new();
         for node in world.nodes() {
             for actor in node.actors() {
                 if actor.contains(app) && !actor.ends_with("-control") {
