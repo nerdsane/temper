@@ -2,6 +2,7 @@
 //! through the simulator.
 use crate::Entry;
 
+mod a_control_key_stops_at_its_type;
 mod a_deploy_answers_after_moves_already_sent;
 mod a_deploy_is_one_small_move;
 mod a_deploy_on_an_old_base_is_a_conflict;
@@ -26,6 +27,10 @@ mod the_old_hash_serves_through_admission_and_the_flip;
 mod the_pointer_moves_from_its_head_under_faults;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_control_key_stops_at_its_type",
+        run: a_control_key_stops_at_its_type::run,
+    },
     Entry {
         name: "a_proposal_holds_only_bundle_hashes",
         run: a_proposal_holds_only_bundle_hashes::run,

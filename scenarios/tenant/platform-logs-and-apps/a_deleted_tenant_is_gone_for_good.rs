@@ -4,7 +4,9 @@
 //! Deleting a tenant is one journaled move by the platform principal, which destroys its keys and its apps'.
 //! A delete that only removes a registry entry, so a new tenant can come back to the old state, is L2-010.
 //! After it no reader returns what the tenant held, its log takes nothing more, across every change of
-//! holder, and a new tenant has a new id and none of the old credentials, grants, secrets or records.
+//! holder, and a new tenant has a new id and none of the old credentials, grants, secrets or records. The script
+//! holds that across holders it stops itself, and the look holds it while the seed's faults are still on: the log of a
+//! tenant whose delete was answered, asked for a read or a move, answers that it is gone, and it was asked.
 use super::load::{LOOK_STEPS, Shown};
 use super::script::{
     Script, Stop, TenantMade, agent_for, an_app, anonymous, holds, input, keys_destroyed, keys_made, pair_input,
@@ -146,6 +148,8 @@ fn enough(shown: &Shown) -> Result<(), String> {
         Err("no tenant's delete was answered".to_owned())
     } else if shown.gone_refused == 0 {
         Err("nothing was refused after an answered delete".to_owned())
+    } else if shown.deleted_tenant_refused_under_faults == 0 {
+        Err("no deleted tenant's log was asked, and refused as gone, while the faults were on".to_owned())
     } else {
         Ok(())
     }

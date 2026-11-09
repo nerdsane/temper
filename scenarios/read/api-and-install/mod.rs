@@ -3,6 +3,7 @@ use crate::Entry;
 
 mod a_first_version_is_compared_with_nothing_stored;
 mod a_proposal_may_only_check;
+mod a_range_of_commits_is_an_owners_alone;
 mod a_read_takes_what_the_subset_lets_it;
 mod a_request_says_what_it_was_built_for;
 mod an_app_is_described_from_what_it_serves;
@@ -26,6 +27,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_proposal_may_only_check",
         run: a_proposal_may_only_check::run,
+    },
+    Entry {
+        name: "a_range_of_commits_is_an_owners_alone",
+        run: a_range_of_commits_is_an_owners_alone::run,
     },
     Entry {
         name: "a_read_takes_what_the_subset_lets_it",

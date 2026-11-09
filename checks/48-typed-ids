@@ -4,6 +4,8 @@
 # It reads every kernel crate's source, and compiles and runs small programs against the real temper-ir.
 # covers = ["S-IR-05"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/crates.txt", "crates", ".cargo"]
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 built="$(mktemp -d)"

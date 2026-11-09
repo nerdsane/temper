@@ -67,9 +67,7 @@ use temper_ir::kinds::policy::Policy;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::{
-    CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, EFFECT_WAKE_AFTER, IDEMPOTENCY_KEY, TIMER_DELIVERY_RETRIES,
-};
+use temper_ir::limits::{CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, EFFECT_WAKE_AFTER, TIMER_DELIVERY_RETRIES};
 use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 /*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
@@ -82,8 +80,8 @@ use crate::asked::{AskedAnswer, AskedMove};
 use crate::chain::{CommitRange, head_at, head_before, range_bytes};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
-    GrantedMove, KeyChanges, actor_of_record, claim_commit_key, claim_id, give_up_message, is_actor_of, key_changes,
-    names_a_registry,
+    GrantedMove, KeyChanges, WhoHolds, actor_of_record, claim_commit_key, claim_id, give_up_message, is_actor_of,
+    key_changes, names_a_registry,
 };
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::effects::{
@@ -91,7 +89,7 @@ use crate::effects::{
     WAKE_TIMER, WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text,
     effect_step_key, put_effects, read_effects,
 };
-use crate::facts::Fact;
+use crate::facts::{CallerKey, Fact, TraceContext};
 use crate::history::{HistoryReply, HistoryRequest, history_page};
 use crate::log::{
     LOG_PREFIX, Reader, commit_rows, commit_rows_from, log_key, put_bytes, put_count, put_position, put_schema_version,
@@ -219,12 +217,17 @@ impl MoveRequest {
 
     /// The key this commit keeps, built here for every kind of commit but a fire of an arming, whose key is
     /// stored. Only a request's is a caller's, so no caller can send one of the kernel's.
-    fn commit_key(&self, cause: CommitCause) -> CommitKey {
-        match cause {
-            CommitCause::Move(Cause::Request) => CommitKey::Caller(self.key.clone()),
+    fn commit_key(&self, cause: CommitCause) -> Result<CommitKey, InputError> {
+        Ok(match cause {
+            CommitCause::Move(Cause::Request) => {
+                let key = CallerKey::parse(&self.key).ok_or(InputError::Malformed {
+                    reading: "a caller's key",
+                })?;
+                CommitKey::of_caller(&key)
+            }
             CommitCause::Move(_) => CommitKey::Kernel(self.key.clone().into_bytes()),
             CommitCause::Kernel(cause) => kernel_move_key(&KernelMove { cause }),
-        }
+        })
     }
 }
 
@@ -856,6 +859,12 @@ pub enum CommitKey {
 /*@ } @*/
 
 impl CommitKey {
+    /// A caller's key as a commit keeps it, and the one way a key of a caller's is made, past the row's reader: it has
+    /// been through its type (S-DOOR-09).
+    pub(crate) fn of_caller(key: &CallerKey) -> Self {
+        Self::Caller(key.text())
+    }
+
     pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::Caller(key) => {
@@ -2223,7 +2232,7 @@ impl MoveMachine {
         let request = kernel_request(Vec::new())?;
         let deploy = self.serving.control_position;
         let cause = CommitCause::Kernel(KernelCause::Conversion { deploy });
-        let mut stored = Stored::at(request.commit_key(cause), commit_time.clone(), log.next_due());
+        let mut stored = Stored::at(request.commit_key(cause)?, commit_time.clone(), log.next_due());
         stored.written = written.clone();
         Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
         for one in written {
@@ -2310,27 +2319,13 @@ impl MoveMachine {
         })
     }
 
-    /// One move under its cause: a caller's request, or a kernel move any follow-on delivers.
-    pub fn run_move(
-        &mut self,
-        request: &MoveRequest,
-        cause: Cause,
-        txn: &mut impl Txn,
-    ) -> Result<MoveReply, MachineError> {
-        let log = LogSoFar::read(self.table.app(), txn)?;
-        let log = self.converted_first(log.next_position, log, txn)?;
-        let (reply, _) = if cause == Cause::Request {
-            self.run_write(log.next_position, log, request, None, txn)?
-        } else {
-            self.commit_move(log.next_position, log, request, cause, None, txn)?
-        };
-        Ok(reply)
-    }
-
     /// What this request gets as a repeat, if a commit of this log holds its key: its first receipt, or the typed conflict
     /// if that commit was another write, which only who may make this move hears ([`Self::refused_first`]) (S-COMMIT-03).
     fn repeat_of(log: &LogSoFar, request: &MoveRequest, now: &Time) -> Result<Option<MoveReply>, MachineError> {
-        let key = request.commit_key(CommitCause::Move(Cause::Request));
+        // What is no key is no commit's, so it repeats none.
+        let Ok(key) = request.commit_key(CommitCause::Move(Cause::Request)) else {
+            return Ok(None);
+        };
         let Some(entry) = log.answering(&key, now)? else {
             return Ok(None);
         };
@@ -2512,8 +2507,7 @@ impl MoveMachine {
             let told = decided_on.filter(|_| may_hear(&reason));
             Ok((MoveReply::Refused { reason }, told))
         };
-        let bytes = u64::try_from(request.key.len()).unwrap_or(u64::MAX);
-        if request.key.is_empty() || bytes > IDEMPOTENCY_KEY.value().0 {
+        if CallerKey::parse(&request.key).is_none() {
             let told = match self.refused_first(request, &now, &log) {
                 Some(first) => decided_on.filter(|_| first.says_how_far_its_log_is() && may_hear(&first)),
                 None => decided_on,
@@ -2561,8 +2555,8 @@ impl MoveMachine {
         }
     }
 
-    /// Whether this move's record can be in this actor: its id names this actor, or its log wrote it, as it wrote a child
-    /// a move made here under an id no code reads back. A transaction with no host behind it has no name to compare.
+    /// Whether this move's record can be in this actor: its id names this actor, or its log wrote it, as a move may make a
+    /// child under an id its own expression gives. A transaction with no host behind it has no name to compare.
     fn may_hold(&self, declared: &Action, request: &MoveRequest, log: &LogSoFar) -> bool {
         self.own_name.as_deref().is_none_or(|me| {
             is_actor_of(me, self.table.app(), &declared.record, &request.record)
@@ -2633,7 +2627,7 @@ impl MoveMachine {
 
     /// The same, and this commit also journals these of outside effects, whatever becomes of its move. Whatever
     /// effects its move asks are stored with their keys and labels, and the actor's one wake-up in this same
-    /// transaction looks after the first effect still waiting (S-WORK-01).
+    /// transaction looks after each record's first effect still waiting (S-WORK-01).
     fn commit_journaling(
         &mut self,
         position: u64,
@@ -2646,7 +2640,7 @@ impl MoveMachine {
         let decided_on = log.last_position();
         let armed = log.spend_arming(fired);
         let caused_by = armed.as_ref().map(|armed| armed.armed_at).or(answers);
-        let key = armed.map_or_else(|| request.commit_key(CommitCause::Move(cause)), |armed| armed.key);
+        let key = armed.map_or_else(|| request.commit_key(CommitCause::Move(cause)), |armed| Ok(armed.key))?;
         let commit_time = log.commit_time(txn.now());
         let time_ms = seam_ms(&commit_time).unwrap_or(0);
         log.effects.journal(&journal, time_ms);
@@ -2791,17 +2785,20 @@ impl MoveMachine {
             EffectAsk::Next => {
                 let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
                 // A module call waits on nothing and an effect may wait a long time, so a call goes first.
-                let work = log.calls.first().map_or_else(
+                let slots = log.calls.first().map_or_else(
                     || log.effects.next_work(now, self.table.app()),
-                    |call| EffectWork::RunModule {
-                        key: call.asked.key.clone(),
-                        module: call.module.clone(),
-                        input: call.input.clone(),
+                    |call| {
+                        let work = EffectWork::RunModule {
+                            key: call.asked.key.clone(),
+                            module: call.module.clone(),
+                            input: call.input.clone(),
+                        };
+                        alloc::vec![(call.asked.record.clone(), work)]
                     },
                 );
                 Working {
                     epoch: txn.epoch(),
-                    work,
+                    slots,
                 }
                 .to_bytes()
             }
@@ -3199,7 +3196,7 @@ impl MoveMachine {
         if log.has_work_pending() {
             return self.run_work(log, txn);
         }
-        if log.effects.first().is_none() && log.calls.first().is_none() {
+        if !log.effects.waits() && log.calls.first().is_none() {
             return Ok(());
         }
         let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
@@ -3274,6 +3271,32 @@ impl MoveMachine {
             put_bytes(&head.flatten().unwrap_or_default(), &mut answer)?;
         }
         Ok(answer)
+    }
+
+    /// Which of this actor's records holds a value a conflict is over, if the door lets its caller read that record: a value
+    /// is named only to one who may read what holds it (S-COMMIT-04, S-READ-01). It writes nothing.
+    fn run_who_holds(&self, asked: &WhoHolds, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let log = LogSoFar::read(self.table.app(), txn)?;
+        let now = log.commit_time(txn.now());
+        let at = ReadAt {
+            cause: Cause::Request,
+            now: &now,
+        };
+        let declared = self.table.app().record(&asked.record);
+        let keys = declared.map_or(&[][..], |record| record.alternate_ids.as_slice());
+        let stored = |id: &OpaqueId| log.stored(&asked.record, id);
+        let holds_it =
+            |id: &&OpaqueId| stored(id).is_some_and(|one| keys.iter().any(|key| asked.holds_it(key, &one.fields)));
+        let may_read = |id: &&OpaqueId| {
+            stored(id).is_some_and(|one| {
+                matches!(
+                    AuthorizedRead::mint(one, &asked.principal, at, self.door.as_ref()),
+                    Minted::Read(_)
+                )
+            })
+        };
+        let holder = log.records.ids_of(&asked.record).find(holds_it).filter(may_read);
+        Ok(WhoHolds::answer_to_bytes(holder)?)
     }
 
     /// A range of this actor's commits, for one of its app's owners: each one's bytes as stored and its previous hash,
@@ -3393,7 +3416,7 @@ impl MoveMachine {
             bundle: serving.bundle.clone(),
             control_position: serving.control_position,
             platform_positions: request.platform_positions.clone(),
-            trace_context: request.trace_context.clone(),
+            trace_context: TraceContext::held(TraceContext::of(&request.trace_context)),
         };
         let mut commit = CommitRecord::of_move(position, cause, stored, asked);
         commit.previous_hash = head_before(position, txn)?;
@@ -3416,7 +3439,7 @@ impl MoveMachine {
         let commit_time = log.commit_time(txn.now());
         let cause = CommitCause::Kernel(asked.cause);
         let request = kernel_request(Vec::new())?;
-        let key = request.commit_key(cause);
+        let key = request.commit_key(cause)?;
         if let Some(entry) = log.answering(&key, &commit_time)? {
             return Ok(entry.receipt(Mark::Replayed));
         }
@@ -3539,7 +3562,7 @@ impl MoveMachine {
         txn: &mut impl Txn,
     ) -> Result<Vec<Journaled>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
-        let key = request.commit_key(CommitCause::Move(cause));
+        let key = request.commit_key(CommitCause::Move(cause))?;
         let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
         stored.written = changes
             .iter()
@@ -3619,7 +3642,7 @@ pub(crate) fn append_fact_move(
     txn: &mut impl Txn,
 ) -> Result<(), MachineError> {
     let cause = CommitCause::Move(cause);
-    let mut stored = Stored::at(request.commit_key(cause), commit_time, None);
+    let mut stored = Stored::at(request.commit_key(cause)?, commit_time, None);
     stored.written = facts.iter().map(written).collect::<Result<Vec<_>, InputError>>()?;
     MoveMachine::append_commit(serving, request, cause, position, stored, txn)?;
     Ok(())
@@ -3701,7 +3724,7 @@ impl ActorMachine for MoveMachine {
                 return Ok(());
             }
         };
-        let newest = tail.iter().rev().find_map(|commit| commit.written.last());
+        let newest = tail.iter().rev().find_map(|commit| commit.written.iter().next_back());
         let asked = match newest {
             Some(written) => Ok((written.record.clone(), written.id.clone())),
             None => OpaqueId::parse(actor.map_or("", |actor| actor.actor().as_str()))
@@ -3776,6 +3799,7 @@ impl ActorMachine for MoveMachine {
             Some(b'd') => self.receive(request, txn),
             Some(b'o') => self.hear(request, txn),
             Some(b'h') => self.run_history(&HistoryRequest::from_bytes(request)?, txn),
+            Some(b'n') => self.run_who_holds(&WhoHolds::from_bytes(request)?, txn),
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 naming_its_head(&reply, reply.to_bytes(None)?, txn)
