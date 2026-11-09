@@ -277,7 +277,7 @@ fn no_form_in_cedar() -> cedar::Expr {
 /// Cedar's node for each node of what a condition says, and nothing more. A record that repeats a key, or an empty
 /// join, can't come from the step, and if one did it would end as what has no form, not as a value.
 fn expr_of(types: &Types, form: CedarForm<'_>) -> cedar::Expr {
-    let say = |part: Box<CedarForm<'_>>| expr_of(types, *part);
+    let node = |part: Box<CedarForm<'_>>| expr_of(types, *part);
     match form {
         CedarForm::NoForm => no_form_in_cedar(),
         CedarForm::Literal(value) => {
@@ -289,12 +289,12 @@ fn expr_of(types: &Types, form: CedarForm<'_>) -> cedar::Expr {
         CedarForm::Principal => variable(cedar::Var::Principal),
         CedarForm::Resource => variable(cedar::Var::Resource),
         CedarForm::Context => variable(cedar::Var::Context),
-        CedarForm::Attribute(of, key) => cedar::Expr::get_attr(say(of), key.into()),
-        CedarForm::IsCaller(who, kind) => cedar::Expr::is_entity_type(say(who), types.of_kind(kind).clone()),
-        CedarForm::Not(one) => cedar::Expr::not(say(one)),
-        CedarForm::Negate(one) => cedar::Expr::neg(say(one)),
-        CedarForm::Two(op, one, other) => two(op, say(one), say(other)),
-        CedarForm::If(condition, then, otherwise) => cedar::Expr::ite(say(condition), say(then), say(otherwise)),
+        CedarForm::Attribute(of, key) => cedar::Expr::get_attr(node(of), key.into()),
+        CedarForm::IsCaller(who, kind) => cedar::Expr::is_entity_type(node(who), types.of_kind(kind).clone()),
+        CedarForm::Not(one) => cedar::Expr::not(node(one)),
+        CedarForm::Negate(one) => cedar::Expr::neg(node(one)),
+        CedarForm::Two(op, one, other) => two(op, node(one), node(other)),
+        CedarForm::If(condition, then, otherwise) => cedar::Expr::ite(node(condition), node(then), node(otherwise)),
         CedarForm::And(items) => joined(types, items, cedar::Expr::and),
         CedarForm::Or(items) => joined(types, items, cedar::Expr::or),
         CedarForm::Set(items) => cedar::Expr::set(items.into_iter().map(|item| expr_of(types, item))),
@@ -385,6 +385,11 @@ pub fn policy_of(
         .map(|one| expr_of(types, form_of(one, DepthLeft::of(RECURSION))));
     let principal = match &statement.who {
         Who::Caller(kind) => cedar::PrincipalConstraint::is_entity_type(types.of_kind(*kind).clone().into()),
+        // A request holds no agent's kind yet, and a statement that can't say who it means is never skipped.
+        Who::AgentOfKind(_) => {
+            says = Some(no_form_in_cedar());
+            cedar::PrincipalConstraint::any()
+        }
         Who::Group(group) => cedar::PrincipalConstraint::is_in(types.group(&group.0).into()),
         Who::Role(role) => cedar::PrincipalConstraint::is_in(types.role(&role.0).into()),
         Who::Owners => cedar::PrincipalConstraint::is_in(types.owners().into()),

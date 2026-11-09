@@ -18,14 +18,15 @@ trap 'rm -rf "$built"' EXIT
 libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
 mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
 # Exit 1 means a rule is broken, so a build that fails has to say something else.
-rustc --edition 2024 -o "$built/structure" checks/kernel-generic/structure.rs || exit 2
+rustc --edition 2024 -C opt-level=2 -C debug-assertions=on -o "$built/structure" checks/kernel-generic/structure.rs || exit 2
 "$built/structure" no-evolution
-CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-check -p temper-quint -p temper-ir -p temper-step -p temper-kernel || exit 2
+CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-check -p temper-quint -p temper-ir -p temper-step -p temper-kernel -p temper-policy || exit 2
 rustc --edition 2024 -o "$built/run" -L "dependency=$built/target/debug/deps" \
     --extern "temper_check=$built/target/debug/libtemper_check.rlib" \
     --extern "temper_quint=$built/target/debug/libtemper_quint.rlib" \
     --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
     --extern "temper_step=$built/target/debug/libtemper_step.rlib" \
     --extern "temper_kernel=$built/target/debug/libtemper_kernel.rlib" \
+    --extern "temper_policy=$built/target/debug/libtemper_policy.rlib" \
     checks/kernel-generic/rename.rs || exit 2
 "$built/run" reads "$PWD/checks/kernel-generic/registry" "$PWD/checks/quint-skin/shop"

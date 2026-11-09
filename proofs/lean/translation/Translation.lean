@@ -98,8 +98,8 @@ model leaves out, and it samples: a difference no sample reaches stays unseen.
   `Meaning` with the Rust step, `checks/49-lean-meaning`, which does. Nothing compares it with Quint yet.
 - An accepted proof means `Question.Valid`. S-VERIFY-03 makes the small checker the only judge, and no
   theorem here links `accepted_proof_means_the_claim_holds` (`proofs/lean/checker`) to `Question.Valid`,
-  so the main theorem's hypothesis is not yet what admission would establish. Nothing prints a question
-  for the checker or a solver, and the two don't range over the same values: `Valid` takes every string
+  so the main theorem's hypothesis is not yet what admission would establish. The question the checker and
+  a solver read comes from `crates/temper-check/src/obligation/questions.rs`, and the two don't range over the same values: `Valid` takes every string
   for a status or a text field, while `crates/temper-step/src/terms.rs` has no text sort and its
   datatypes are closed. So a question could be accepted over a closed status type and not be valid here,
   as `a_question_about_declared_statuses_is_not_valid` shows, and then this theorem would not apply. That
@@ -190,7 +190,8 @@ value, even where it would stop on a count below zero: the real rule check would
 - Value types beyond Booleans, integers, text, statuses and record ids: time, blobs, lists, sets, maps,
   records and sums. Rules over three or more records.
 - Liveness outlines of more than one hop.
-- Vacuity witnesses, and printing a question for a solver.
+- Vacuity witnesses. Printing a question for a solver is `crates/temper-check/src/obligation/questions.rs`, which says
+  where it differs from `Questions`: one question per rule, closed sums, and tables as functions of an id.
 - The other direction. An invalid question does not mean a false rule:
   `without_its_helper_the_rule_has_an_invalid_question` shows one that is true.
 

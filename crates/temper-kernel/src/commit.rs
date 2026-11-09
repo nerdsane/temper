@@ -28,7 +28,7 @@
 //! A caller's write is answered from the dedup index the same fold gives, before anything reads the move, so a
 //! repeat of a committed write gets its first receipt (S-COMMIT-03, see [`dedup`](crate::dedup)).
 //!
-//! What other units build on this: a read asks no policy yet (S-READ-01), a commit holds no claim yet
+//! What other units build on this: a commit holds no claim yet
 //! (S-COMMIT-04), nothing delivers a follow-on yet (S-WORK-05), of the follow-ons only a timer's fire reaches
 //! the machine from the host, and a refused kernel move takes no declared path, is charged no budget and keeps
 //! no count (S-WORK-09).
@@ -42,6 +42,7 @@ use core::marker::PhantomData;
 
 use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
+use temper_ir::kinds::action::Action;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
@@ -55,12 +56,14 @@ use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, Tran
 
 use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
 use crate::log::{
-    LOG_PREFIX, Reader, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
+    Reader, commit_rows, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
     read_optional, read_position, read_value, write_follow_on, write_optional, write_value,
 };
 use crate::outcome::{ReadReply, ReadRequest};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::policy::{Authority, MakesDoors, PolicyDoor, PolicyRequest};
+use crate::read::{AuthorizedRead, GuardRead, ReadAt, StoredRecord, UnderPolicy, guard_may_read};
+use crate::read_models::store_rows_of;
 use crate::scope::RunningScope;
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 
@@ -1010,7 +1013,7 @@ impl LogSoFar {
     /// is said from the rows before it.
     fn read(app: &App, txn: &mut impl Txn) -> Result<Self, MachineError> {
         let mut log = Self::default();
-        for (_, row) in txn.list(LOG_PREFIX, b"", usize::MAX)? {
+        for (_, row) in commit_rows(txn)? {
             let commit = CommitRecord::from_row(&row)?;
             log.next_position = commit
                 .position
@@ -1110,6 +1113,23 @@ impl LogSoFar {
     /// The last position the log holds, which is what an answer that fills none reflects.
     fn last_position(&self) -> Option<u64> {
         self.next_position.checked_sub(1)
+    }
+
+    /// This record's value at the last position, which is all the read door takes (S-READ-01).
+    fn stored(&self, record: &Name, id: &OpaqueId) -> Option<StoredRecord> {
+        Some(StoredRecord {
+            record: record.clone(),
+            id: id.clone(),
+            position: self.last_position()?,
+            fields: self.records.record(record, id)?.clone(),
+        })
+    }
+
+    /// Every record of this type at the last position, but the one this names.
+    fn others_of_type(&self, table: &Name, own_type: &Name, own: &OpaqueId) -> Vec<StoredRecord> {
+        let ids = self.records.ids_of(table);
+        let others = ids.filter(|id| table != own_type || *id != own);
+        others.filter_map(|id| self.stored(table, id)).collect()
     }
 }
 
@@ -1288,15 +1308,8 @@ pub trait MoveWatch: core::fmt::Debug + Send {
 pub struct MoveMachine {
     table: TransitionTable,
     serving: Serving,
-    watch: Option<Box<dyn MoveWatch>>,
     door: Option<UnderPolicy>,
-}
-
-/// The door a machine's moves pass through, and the grants it reads.
-#[derive(Debug)]
-struct UnderPolicy {
-    door: Box<dyn PolicyDoor>,
-    authority: Authority,
+    watch: Option<Box<dyn MoveWatch>>,
 }
 
 impl PolicySide for UnderPolicy {
@@ -1311,8 +1324,8 @@ impl MoveMachine {
         Self {
             table,
             serving,
-            watch: None,
             door: None,
+            watch: None,
         }
     }
 
@@ -1321,6 +1334,22 @@ impl MoveMachine {
     pub fn under_policy(mut self, door: Box<dyn PolicyDoor>, authority: Authority) -> Self {
         self.door = Some(UnderPolicy { door, authority });
         self
+    }
+
+    /// Does the read door let this move's principal read what its guard reads of the other records of this actor? It
+    /// asks before the guard runs, so a false guard can't say anything of a record this caller may not read
+    /// (S-READ-01).
+    fn guard_reads(&self, declared: &Action, one: &Move, log: &LogSoFar) -> Result<(), RefusedFor> {
+        let others = |table: &Name| log.others_of_type(table, &declared.record, &one.record);
+        let at = ReadAt {
+            cause: one.cause,
+            now: &one.now,
+        };
+        match guard_may_read(&declared.guard, others, &one.principal, at, self.door.as_ref()) {
+            GuardRead::Allowed => Ok(()),
+            GuardRead::Refused => Err(RefusedFor::PolicyRefused),
+            GuardRead::Undecided { why } => Err(RefusedFor::EngineError { why }),
+        }
     }
 
     /// The last of a move's step: what the app's policy says of each record it wrote. A machine no host has handed a
@@ -1349,6 +1378,11 @@ impl MoveMachine {
 pub trait MoveTable: Send + 'static {
     fn table() -> TransitionTable;
     fn serving() -> Serving;
+    /// The door this app's moves and reads go through and the grants it reads. A machine with none is decided by
+    /// no statement, so `checks/49-read-door` refuses a crate of a node's that serves a table without one.
+    fn policy() -> Option<(Box<dyn PolicyDoor>, Authority)> {
+        None
+    }
     /// What hears this machine's moves.
     fn watch() -> Option<Box<dyn MoveWatch>> {
         None
@@ -1365,19 +1399,23 @@ impl<T: MoveTable> MakesMachine for MachineFrom<T> {
     fn machine() -> MoveMachine {
         let mut machine = MoveMachine::new(T::table(), T::serving());
         machine.watch = T::watch();
-        machine
+        match T::policy() {
+            Some((door, authority)) => machine.under_policy(door, authority),
+            None => machine,
+        }
     }
 }
 
 impl MoveMachine {
-    /// What the one step makes of this request on these records, for the commit at this position.
+    /// What the one step makes of this request on this log, for the commit at this position.
     fn decide(
         &mut self,
         request: &MoveRequest,
         (cause, position): (Cause, u64),
         now: &Time,
-        records: &ActorRecords,
+        log: &LogSoFar,
     ) -> Result<AuthorizedMove, RefusedFor> {
+        let records = &log.records;
         let Some(declared) = self.table.app().action(&request.action) else {
             return Err(RefusedFor::UndeclaredAction);
         };
@@ -1400,6 +1438,7 @@ impl MoveMachine {
             principal: request.principal.clone(),
             cause,
         };
+        self.guard_reads(declared, &one, log)?;
         let outcome = step(&self.table, records, &one);
         if let Some(watch) = &mut self.watch {
             watch.decided(records, &one, &outcome);
@@ -1510,7 +1549,7 @@ impl MoveMachine {
         let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
         stored.fired = fired.cloned();
         stored.caused_by = caused_by;
-        match self.decide(request, (cause, position), &stored.commit_time, &log.records) {
+        match self.decide(request, (cause, position), &stored.commit_time, &log) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => return Ok((MoveReply::Refused { reason }, decided_on)),
             Err(reason) => stored.refused = Some(reason),
@@ -1549,16 +1588,22 @@ impl MoveMachine {
     }
 
     /// One read, of the log as this transaction sees it, which it leaves as it found it. Absent comes only from
-    /// a fold that read every row, so no error is ever said as absent (S-COMMIT-02).
+    /// a fold that read every row, so no error is ever said as absent (S-COMMIT-02). A record leaves only through the
+    /// one door, decided for this caller on the value this fold holds (S-READ-01).
     fn run_read(&self, request: &ReadRequest, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
-        let position = log.last_position();
-        let reply = match (log.records.record(&request.record, &request.id), position) {
-            (Some(fields), Some(position)) => ReadReply::Found {
-                fields: fields.clone(),
-                position,
+        let reply = match log.stored(&request.record, &request.id) {
+            Some(stored) => {
+                let now = log.commit_time(txn.now());
+                let at = ReadAt {
+                    cause: Cause::Request,
+                    now: &now,
+                };
+                ReadReply::of(AuthorizedRead::mint(stored, &request.principal, at, self.door.as_ref()))
+            }
+            None => ReadReply::Absent {
+                position: log.last_position(),
             },
-            _ => ReadReply::Absent { position },
         };
         reply.to_bytes()
     }
@@ -1591,6 +1636,7 @@ impl MoveMachine {
         let commit = CommitRecord::of_move(position, cause, stored, asked);
         let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
         txn.put(&log_key(position), &commit.to_row()?)?;
+        store_rows_of(&commit, txn)?;
         Ok(reply)
     }
 
@@ -1663,6 +1709,11 @@ pub(crate) fn append_platform_move(
 /// The id of the platform principal a kernel commit acts as.
 const PLATFORM: &str = "platform";
 
+/// The platform principal, which a kernel commit and a verified platform credential both act as.
+pub(crate) fn platform_principal() -> Principal {
+    Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None)
+}
+
 /// What a commit the kernel makes on its own asks for: no action of an app and no record, as the platform. Its
 /// key is a digest of its cause, which the machine stores.
 fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
@@ -1670,7 +1721,7 @@ fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
         action: Name::parse(KERNEL_COMMIT_ACTION)?,
         record: OpaqueId::new(String::new()),
         input: Vec::new(),
-        principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+        principal: platform_principal(),
         key: String::new(),
         trace_context,
         platform_positions: Vec::new(),
