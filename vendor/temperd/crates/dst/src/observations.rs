@@ -380,8 +380,8 @@ impl Journal {
                         self.file_sent(c, n, key, bytes)?;
                     }
                 }
-                // A lookup is one read, with no effect on what ownership does.
-                IoId::Messaging(_) => {}
+                // A lookup is one read, with no effect on what ownership does, and so is a door's listing.
+                IoId::Messaging(_) | IoId::Door(_) => {}
             }
         }
         Ok(())

@@ -213,9 +213,13 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     if let Some(why) = structure::scenarios_miss_the_simulator(&root, BINARY)? {
         return Err(format!("{why}, so what it runs is not a simulation"));
     }
-    let binary = target_dir.join("debug").join(BINARY);
     build(&root)?;
     let state = state_dir(&root)?;
+    // The run is of a copy of what this build left, so a build beside it that links the program anew cannot change
+    // the bytes between one seed and the next: the checks below 60 run beside it.
+    let own = Nowhere::make_named(&state, "dst-binary")?;
+    let binary = own.0.join(BINARY);
+    fs::copy(target_dir.join("debug").join(BINARY), &binary).map_err(|e| format!("a copy of {BINARY}: {e}"))?;
     let nowhere = Nowhere::make(&state)?;
     let listed = list(&binary, &nowhere.0)?;
 
@@ -404,12 +408,16 @@ fn build(root: &Path) -> Result<()> {
     ))
 }
 
-/// An empty directory the binary runs in, gone when the run ends.
+/// A directory of this run's own, empty for the binary to run in, gone when the run ends.
 struct Nowhere(PathBuf);
 
 impl Nowhere {
     fn make(state: &Path) -> Result<Nowhere> {
-        let dir = state.join(format!("dst-nowhere-{}", std::process::id()));
+        Nowhere::make_named(state, "dst-nowhere")
+    }
+
+    fn make_named(state: &Path, name: &str) -> Result<Nowhere> {
+        let dir = state.join(format!("{name}-{}", std::process::id()));
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         Ok(Nowhere(dir))
     }

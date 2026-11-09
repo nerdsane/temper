@@ -493,6 +493,22 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `key_of` and its caller in `crates/temper-api/src/lib.rs`.
 - **Fixed:** open.
 
+## 84. A node of newer main can't read a bucket an older main wrote, and one life of it neither listens nor stops
+
+- **Scenario:** none: the simulator runs one commit's code over its own bucket, and never starts a newer program over what an older one wrote. Used as a user, `docs/used-as-a-user/user-breaker.md`.
+- **Found at:** f417f8ad, over a SeaweedFS bucket that `temper-serve` at 8fafb5b8 had written: a cluster, two tenants, two apps, their bundles and a few hundred moves.
+- **Wrong:** started again with the newer program on the same bucket and disk, the node said `node: a handler of cluster-platform failed: Malformed { reading: "a byte" }` and stopped, twice; its third life wrote that line 614 times in under a minute and neither listened nor stopped, so a supervisor waiting on its exit waits for good. Admission at f417f8ad admitted both apps again under the new key `1-1-6-0-4`, so the bundles were not what failed: the cluster's platform log was. The same program on a new bucket came up first time and served. Which commit between 8fafb5b8 and f417f8ad changed what that log's commits are read as was not bisected; `crates/temper-kernel/src/platform.rs` and the IR's readers moved in that range.
+- **Where:** our code, or how a log's commits are read across commits: not looked into further. Whether a development build owes a bucket an earlier one wrote is for the lead; a node that loops on a log it can't read, with no exit, is wrong either way.
+- **Fixed:** open.
+
+## 85. Two nodes could seal under one key with the same nonce
+
+- **Scenario:** none yet. Found by reading, in the DST audit of 9 November, because `temper-serve`'s shell runs in no scenario (that audit's finding 1). A scenario is owed with the shell library: two nodes that boot in the same simulated millisecond, red on the old derivation.
+- **Found at:** reading main 7bd8c3ea, `Shell::nonce` in `crates/temper-serve/src/main.rs`.
+- **Wrong:** a request's nonce was a digest of the root key's file, the boot's clock and a count, and left out which node made it. Every node of a cluster seals under the same root key, so two nodes that booted in the same millisecond drew the same nonces in the same order, and the same caller's sealed subject (`identity_ask`) sealed on each could use one nonce twice under one key, which `temper_kernel::seal` says gives both values away.
+- **Where:** our code, `crates/temper-serve/src/main.rs`.
+- **Fixed:** in the push that adds this line. The nonce is a digest of `nonce`, the root key's file, the node's number, the boot's clock and a count, so it is also never the vault's draw from the same inputs. One node's clock set back to the same millisecond can still repeat one, as `docs/NOT-WIRED.md` says.
+
 # Part 2: bugs in the DST harness itself
 
 ## 73. The simulator's node asks its grants again only on a clock, where a real node asks on each control commit
@@ -684,6 +700,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
 - **Fixed:** this push. A listing behind a cut sits where it is, as any request of the bucket does, and the seed's schedule goes on until it can end. On a node that dies with one out, it asks again when the node is back.
 
+## 86. A door's listing in the simulator was code no node ran
+
+- **Scenario:** `a_drawn_fault_reaches_a_doors_listing` seeds 0 to 3 at 4299ad59, and the DST review's R-7.
+- **Found at:** ddf7b982, 3663cb3e and 1ee9bdc6, by the DST review reading `Sim::call`.
+- **Wrong:** after finding 53 `Sim::call` still took `has_files` from `stored_keys`, and rules of its own said what a listing did behind a cut and when its node died, and that a node holding an actor needs no listing. No request reached the simulated bucket, so no fault drawn could reach a listing but a cut, and `listings_fail` was a flag read in the same place.
+- **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
+- **Fixed:** this push. A real node has asked through its door since 30bd3500. Both now go through `temperd_storage::names::Listing` and `temper_host::door::at_the_door`, and each page is a request of the bucket: `Node::has_files` on a real node, `Step::ListFiles` in the simulator, where the seed carries, loses or drops it. `listings_fail` now drops that request. What a caller does when a door has failed is the caller's own, in `Run::through_the_door`.
+
 ## 50. The simulated bucket serves about 30 requests a simulated second, however many wait
 
 - **Scenario:** `timers_fire_once_under_heavy_load` seed 995 at ff96bf73 and seed 255 at 0815ff12, both on a lease of 3 seconds, which fail on a 20-minute watch. The same stops on seeds 8, 9 and 20 of earlier shapes.
@@ -725,6 +749,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs` and `vendor/temperd/crates/dst/src/lib.rs`.
 - **Fixed:** this push. Each reads under the actor's own folder, and the door's listing is one page under `names::list_prefix`, as the real door asks. Still open: the listing takes no fault from the seed but a partition, and `fail_listings` is a script's stand-in, until the node's core asks the listing itself (one-executor).
 
+## 83. 47-determinism's structure lints read nothing above a crate with a finding
+
+- **Scenario:** none. A gate check went blind. It showed when module-node planted `temper_egress::client::ClientError` in `temper-serve` to test its row, and no run of `checks/47-determinism` named it.
+- **Found at:** main 001d8e01, where the structure lints named `resume_unwind` in `temper-io` (from c1a38c88a) and a `HashMap` in `temper-policy`, and nothing in any crate above either.
+- **Wrong:** under `DETERMINISM_STRUCTURE` the driver forbids every structure lint, so a finding fails its crate. cargo compiles nothing on a crate that failed, `--keep-going` or not. So from the first commit with either finding, `temper-serve`, `temper-host`, `temper-sim`, `temper-egress`, `temper-scenarios` and every other crate above `temper-io` or `temper-policy` went unlinted, and the check named only the four findings below them. Its comment said one crate's finding "does not hide another's", which held for crates side by side, not above. `checks/20-lint` had the same shape the same day: clippy stopped at `temper-egress`, and then at `temper-quint`, and lints above each showed only once that crate passed. That check is unchanged here.
+- **Where:** the check, `lint_structure` in `tools/temper-v2/src/determinism.rs`.
+- **Fixed:** this push. Each crate with a finding is built by plain rustc on the next pass, behind a wrapper whose path names that set, and the passes go on until one finds no crate it had not judged. cargo keeps a crate's output apart by that path (cargo 1.95, the linter's toolchain: two wrappers gave two `-C metadata` hashes of one crate, and going back to the first rebuilt nothing), so a plain build is never taken for a linted one. Shown on ws-10 with `temper-io`'s `resume_unwind` kept and a `HashMap` planted in `temper-serve`. Main's check named 4 structure findings (`temper-io` 1, `temper-policy` 3) and nothing of `temper-serve`; it failed on the plant only through its determinism half. The new check names 490, the plant at `temper-serve/src/main.rs:795` among them, and the same 490 again on a second run over the kept build. Without the plant, and with `temper-io` fixed, it names 485: `temper-egress` 11, `temper-host` 47, `temper-policy` 3, `temper-scenarios` 325, `temper-serve` 23 and `temper-sim` 76, which no run had read. Their owners are in the red-owner's `run/reds.md`. A red run now costs a check of the workspace's crates for each level of crates that fail.
+
 # Not sorted
 
 ## 42. The simulator's node under the seam served before its first snapshot
@@ -747,3 +779,11 @@ This record starts from what was written down by 9 November, so some details are
 - **`timers_fire_after_every_node_restarts`**, seed 58 and seed 34 on the timer branch's schedules, seed 838 on main at 095d54a9, and **`lost_nodes_timers_fire_with_nothing_asking`**, seed 179 on the timer branch, seed 1386 on main at 095d54a9. "Had not fired", with the fire in the log. Traced on seed 58: the fire commits, the next timer run starts in the same step and holds the database, a crash lands inside that run, and nothing brings the actor back, so `Watching` in `tickets.rs` never reads the row. About 1 run in 400. Seeds 0 to 199 miss it on today's schedule, and it can come back when a schedule moves. It came back: `lost_nodes_timers_fire_with_nothing_asking` seed 184, on the gate at 29baab93 and again at 229d3186, said node 1 lost `l2` and no other node fired it. Traced at 229d3186: node 3 takes `l2` by its wake entry at 60474 ms and commits the fire at 60924 ms, and `CrashInWork` lands on node 3 at 74704 ms. Every read of `l2` from the fire until the end of the run gets nothing, and asked at the end its log holds the request and one fire, with one delivery, so the fire happened and the watch could not see it. Not shown on this seed: what held the database between the fire and the crash. Since the push that holds this line, that scenario and `timer_out_of_retries_ends_in_a_journaled_give_up` read what no view saw from the real log, as `timers_fire_after_every_node_restarts` already did, so a view that can't be read fails none of them. `actor_that_cannot_run_delays_only_its_own_timers` and `timer_fires_on_an_unloaded_actor` still read `first_fire_ms` from views, with no crash in their faults to my reading, and `log_with_a_live_arming_has_its_timer` needs a view, since only one shows the timer beside the arming. It came back again: seeds 184 and 865 at ff96bf73, and 567 and 822 at c66f35bb, each with one fire in the log, from before anything asked. On seed 184 at ff96bf73, `l1` on the same node shows the window: reads got nothing from its fire's commit at 61,368 ms until a later run that wrote nothing at 74,704 ms, and then read both rows. Since 77ab99d2 the scenario reads the fire from the log, as `timers_fire_after_every_node_restarts` does, and it passed 1,000 of 1,000 at 0815ff12.
 - **`a_restore_holds_every_answered_write`**, in `a_fire_is_one_append_of_the_whole_move` seed 106 and `a_delivery_fires_only_a_live_due_arming` seed 131 on the timer branch, and in `commit_holds_the_whole_move` seed 165 and `kernel_commit_is_one_append_as_the_platform` seed 64 on main at 52a52618. Traced on the first: a copied frame ran one request twice, the first run's check let go, and the second run's write, not yet in the bucket, was counted as answered, because what a request made is kept by request and not by run. So a false alarm in the assertion library. Not seen since main's d58fcf1e runs a frame once.
 - **`audit_stopped_drain`**, an auditor's scratch scenario at f2d01c76, seed not recorded, not committed. A drained node with its process up swallows wakes too, and this also fails with the wake looped back as the runtime came. The auditor didn't count it, because a real drain ends when the process exits, and the report still lists it as open.
+
+## 82. The simulator's nodes took part in Messaging, which no real node did
+
+- **Scenario:** `a_quint_message_reaches_another_actor` seed 1, as a node runs one (`Options::as_a_node_runs`), which passed with the router in place, so its red had to take the router's delivery out (`scenarios/kernel/quint-apps/RED.md`).
+- **Found at:** f09a56e9c, writing that scenario. `docs/NOT-WIRED.md` already said a real node dropped `Event::Deliver`.
+- **Wrong:** every simulated node runs the router and its transport, while `temperd_runtime::node::Node::start` started the engine alone, and its event loop dropped what a handler sent. So each scenario where a handler sends passed on a path no real node ran, `as_a_node_runs` among them, which reads only `seam` and `waits_for_its_lease` from what a node is.
+- **Where:** the simulator's claim to run nodes as a node's program does: `Options::as_a_node_runs`, `crates/temper-sim/src/lib.rs`. The code that was missing was the node's.
+- **Fixed:** this push, by the node: it starts the router and its transport over mutual TLS, and `temper-serve` won't start without its Messaging port and certificate, so the two now run the same path. `docs/used-as-a-user/wire-way-in.md`.
