@@ -24,9 +24,10 @@ use temper_ir::limits::{BOOT_ASK_AGAIN, DepthLeft, RECURSION};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load, verdicts_among};
-use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, Serving};
-use temper_kernel::control::CONTROL_ACTOR;
-use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine};
+use temper_kernel::commit::{MoveReply, Serving};
+use temper_kernel::control::{CONTROL_ACTOR, ControlRequest};
+use temper_kernel::outcome::ReadRequest;
+use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine, PlatformRequest};
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::NodeBundles;
@@ -268,7 +269,7 @@ impl Shell {
                 Turn::Done(answer) => return answer,
                 Turn::Ask(asking) => {
                     let reply = reply_of(self.node.ask(&asking.actor, &asking.body));
-                    if Conditional::from_bytes(&asking.body).is_ok() || MoveRequest::from_bytes(&asking.body).is_ok() {
+                    if is_of_a_move(&asking.body) {
                         tell_a_moves_end(&asking.actor, reply.as_deref());
                     }
                     turn = self
@@ -296,6 +297,13 @@ impl Shell {
             Load::Refused => records.into_iter().last(),
         }
     }
+}
+
+/// Whether this ask is of a move's: none of what else an actor is asked, by the forms those are in.
+fn is_of_a_move(body: &[u8]) -> bool {
+    PlatformRequest::from_bytes(body).is_err()
+        && ControlRequest::from_bytes(body).is_err()
+        && ReadRequest::from_bytes(body).is_err()
 }
 
 /// What a move came to, in the kernel's own terms, for whoever runs this node: only that, as its reply holds no
