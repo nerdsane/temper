@@ -1,0 +1,3 @@
+; `bool-or-taut`: a list is an `or`, or `false` for none, and `q` is neither.
+(proves @this)
+(step @s bool-or-taut () (q p false false))

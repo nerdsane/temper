@@ -20,6 +20,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
 use temper_kernel::MakesMachine;
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveReply, MoveRequest, MoveTable, RefusedFor, Serving};
 use temper_kernel::log::LOG_PREFIX;
+use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 use temper_step::TransitionTable;
 
@@ -257,11 +258,20 @@ pub fn caller(kind: CallerKind) -> Principal {
     Principal::verified(kind, OpaqueId::new(format!("{kind:?}-1")), person)
 }
 
+/// The id of the record an actor of this name holds, which is the name past its scope: the scope is the kernel's, and no
+/// part of an id.
+fn id_held_by(actor: &str) -> OpaqueId {
+    match mint_running(actor) {
+        Ok(RunningScope::Actor(actor)) => OpaqueId::new(actor.scope().actor().as_str().to_owned()),
+        Ok(RunningScope::PlatformLog(_)) | Err(_) => OpaqueId::new(actor.to_owned()),
+    }
+}
+
 /// A move of this action on this record, by a caller of this kind, under this key.
 pub fn move_body(called: &str, record: &str, kind: CallerKind, key: &str) -> Vec<u8> {
     let request = MoveRequest {
         action: name(called),
-        record: OpaqueId::new(record.to_owned()),
+        record: id_held_by(record),
         input: vec![],
         principal: caller(kind),
         key: key.to_owned(),
