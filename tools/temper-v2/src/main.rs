@@ -516,11 +516,22 @@ fn run_part(tree: &Path, stop_at_red: bool, part: &Part) -> Result<Vec<CheckRun>
     Ok(runs)
 }
 
-/// The build comes first, alone, since the rest build on what it leaves. From 60 up each wants every core
-/// there is. Those between take a few cores each, for a compile or a read of what one dumps, so they share.
+/// The build comes first, alone, since the rest build on what it leaves. The coverage, the plants and the trace
+/// canaries, 61 to 71, each want every core there is, and build the tree anew besides. The others take a core or a
+/// few each, for a compile, a read of what one dumps, a model on four threads or one simulated measurement, so they
+/// share: none measures wall-clock time, and each search's limit is many times what it takes. The checks from 72 up
+/// ran one at a time on 16 cores in 2,702 s at 1f1a329f, mostly on one core each. The simulator, 60, shares too: it
+/// runs a copy of the program the build left, one seed a process, and a seed's trace is of simulated time alone.
 fn runs_beside_others(script: &Path) -> bool {
     let name = script.file_name().unwrap_or_default().to_string_lossy();
-    *name >= *"20" && *name < *"60"
+    (*name >= *"20" && *name < *"61") || *name >= *"72"
+}
+
+/// The simulator takes every core it is given for as long as the others together, so it starts first, on a worker of
+/// its own, and the others share what is left: 797 s of seeds at 6f208e2f7 on 16 cores, and 50 checks in 350 s.
+fn starts_first(script: &Path) -> bool {
+    let name = script.file_name().unwrap_or_default().to_string_lossy();
+    *name >= *"60" && *name < *"61"
 }
 
 /// Runs these checks, side by side if there are many, and returns them in this order. The tree is hashed
@@ -535,7 +546,13 @@ fn run_batch(
     stop_at_red: bool,
 ) -> Result<Vec<CheckRun>> {
     let cores = thread::available_parallelism().map_or(1, |n| n.get());
-    let workers = (cores / 3).clamp(1, batch.len());
+    let first = batch.iter().filter(|script| starts_first(script)).count();
+    let workers = (cores / 3 + first).clamp(1, batch.len());
+    // Where each worker takes its next check from: those that start first, then the rest in their order.
+    let order: Vec<usize> = (0..batch.len())
+        .filter(|&at| starts_first(&batch[at]))
+        .chain((0..batch.len()).filter(|&at| !starts_first(&batch[at])))
+        .collect();
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let done = Mutex::new(Vec::new());
@@ -543,7 +560,9 @@ fn run_batch(
         for _ in 0..workers {
             scope.spawn(|| {
                 loop {
-                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&at) = order.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                        return;
+                    };
                     let Some(script) = batch.get(at).filter(|_| !stop.load(Ordering::Relaxed)) else {
                         return;
                     };
