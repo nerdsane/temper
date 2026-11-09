@@ -7,7 +7,8 @@ module order_record {
   type Phase = Asked | Answered | Failed | Refused
   type Row = { phase: Phase, amount: int, answer: int }
   type Msg = NoMsgs
-  type Ask = NoAsks
+  // What a move asks of a module is that module's input as its contract declares it: here one number.
+  type Ask = int
   type AskIn = { amount: int }
   type TookIn = { answer: int }
 
