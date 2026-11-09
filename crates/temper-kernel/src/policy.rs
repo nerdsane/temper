@@ -64,6 +64,7 @@ impl Authority {
         RequestPrincipal {
             kind: who.kind(),
             id: who.id().clone(),
+            agent_kind: who.agent_kind().cloned(),
             groups,
             roles,
             owner,
@@ -81,6 +82,8 @@ fn acting_for(who: &Principal) -> ActingFor {
 pub struct RequestPrincipal {
     pub kind: CallerKind,
     pub id: OpaqueId,
+    /// The agent type apps read, from a verified claim its binding's list holds (S-AUTH-08). Nothing else gives one.
+    pub agent_kind: Option<Name>,
     pub groups: Vec<Name>,
     pub roles: Vec<Name>,
     /// Does a grant make this principal one of the app's owners?

@@ -102,6 +102,12 @@ impl TermId {
     }
     @*/
 
+    /// Whether this id comes before that one, or is it.
+    pub fn comes_before(self, other: TermId) -> bool /*@ named before @*/
+    /*@ ensures before == (self.at() <= other.at()), @*/ {
+        self.0 <= other.0
+    }
+
     /// Is this the term `false`? Terms share an arena, so a term is `false` exactly when its id is.
     pub fn is_false(self) -> bool /*@ named is_false @*/
     /*@ ensures is_false == self.means_false(), @*/ {
@@ -852,6 +858,7 @@ pub open spec fn frees_match(trees: Seq<Tm>, free: Seq<TermId>, t: Tm, bound: in
 /// lists with the same items are one key. Lists of sorts, terms and names are no more than their items.
 pub open spec fn keys_are_lawful() -> bool {
     &&& vstd::std_specs::btree::key_obeys_cmp_spec::<Node>()
+    &&& vstd::std_specs::btree::key_obeys_cmp_spec::<Vec<TermId>>()
     &&& forall|a: Vec<TermId>, b: Vec<TermId>| #[trigger] same_ids(a, b) ==> a == b
 }
 
@@ -1125,6 +1132,15 @@ impl Terms {
             self.tm(a) == self.tm(b),
         ensures
             a == b,
+    {
+    }
+
+    /// What a well arena rests on holds.
+    pub proof fn lemma_keys_lawful(&self)
+        requires
+            self.well(),
+        ensures
+            keys_are_lawful(),
     {
     }
 

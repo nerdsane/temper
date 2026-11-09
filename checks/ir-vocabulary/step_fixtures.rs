@@ -34,7 +34,9 @@ use temper_ir::kinds::App;
 use temper_ir::limits::Milliseconds;
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
-use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving};
+use temper_kernel::commit::{
+    CommitCause, CommitKey, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving, fire_key,
+};
 use temper_kernel::log::log_key;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_step::interpret::Planned;
@@ -1186,15 +1188,45 @@ fn through_the_machine(broken: &mut Vec<String>) -> Result<(), String> {
     }
 
     // A kernel move with an undeclared key has no caller, so its refusal is journaled, and it changes no record.
-    let fired = request("Touch", &with_key(note_keys(4), "surprise", int(1)));
+    // A commit arms the fire first, due by now and writing nothing, since a delivery with no arming fires nothing.
+    let fire = Name::parse("fire").map_err(|why| format!("{why:?}"))?;
+    let due = commit_at(&rows, 2)?.commit_time;
+    let arming = CommitRecord {
+        position: 3,
+        action: Name::parse("Touch").map_err(|why| format!("{why:?}"))?,
+        cause: CommitCause::Move(Cause::Request),
+        principal: someone(),
+        commit_time: due.clone(),
+        written: Vec::new(),
+        key: CommitKey::Caller("a fixture's arming".to_string()),
+        params_digest: Vec::new(),
+        bundle: "the note app".to_string(),
+        control_position: 0,
+        platform_positions: Vec::new(),
+        follow_ons: vec![Planned::ArmTimer {
+            timer: fire.clone(),
+            at: Value::Time(due.clone()),
+            input: BTreeMap::new(),
+        }],
+        follow_on_keys: vec![CommitKey::Kernel(b"a fixture's fire".to_vec())],
+        next_due: Some(due),
+        trace_context: Vec::new(),
+        refused: None,
+        fired: None,
+        caused_by: None,
+    };
+    let row = arming.to_row().map_err(|why| format!("{why:?}"))?;
+    rows.put(&log_key(3), &row).map_err(|why| format!("{why:?}"))?;
+    let mut fired = request("Touch", &with_key(note_keys(4), "surprise", int(1)));
+    fired.key = fire_key(3, &fire);
     let timer = DueTimer {
-        name: "fire".to_string(),
+        name: fire.as_str().to_string(),
         deadline_ms: u64::try_from(NOW).unwrap_or_default(),
         attempt: 0,
         payload: fired.to_bytes().map_err(|why| format!("{why:?}"))?,
     };
     machine.on_timer(&timer, &mut rows).map_err(|why| format!("{why:?}"))?;
-    let journaled = commit_at(&rows, 3)?;
+    let journaled = commit_at(&rows, 4)?;
     if !journaled.written.is_empty() || !matches!(journaled.refused, Some(RefusedFor::BadInput { .. })) {
         broken.push(format!(
             "a kernel move's undeclared key must be journaled as refused and write nothing: {journaled:?}"

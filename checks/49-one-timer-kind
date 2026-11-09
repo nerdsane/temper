@@ -7,8 +7,8 @@
 # the timers it arms as absolute times, with who armed them, its position and what the fire takes, and the seam
 # hears exactly those, by declared name, in that run; moving the declarations about changes nothing; no status
 # arms on entry, so a move back to the same status leaves the timer alone; a child's timer is in the commit that
-# makes it; a refused move touches nothing; and a machine keeps nothing of a timer between runs, so a new one does
-# exactly what an old one would.
+# makes it; a refused move touches nothing; a machine keeps nothing of a timer between runs, so a new one does
+# exactly what an old one would; and a delivery of a name no commit armed is no fire.
 #
 # Not yet: the machine's own wake-ups behind pending work. No pending work exists in the machine yet, so
 # nothing sets one, and the unit that adds the first adds it here.

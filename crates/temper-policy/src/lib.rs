@@ -140,6 +140,7 @@ impl Asked<'_> {
     /// the evaluator and walking it costs no more than the limit.
     fn values(&self) -> Result<u64, LimitReached> {
         let identity = self.principal.groups.len().saturating_add(self.principal.roles.len());
+        let identity = identity.saturating_add(self.principal.agent_kind.iter().count());
         let mut counted = u64::try_from(identity).unwrap_or(u64::MAX);
         POLICY_REQUEST_VALUES.within(Count(counted))?;
         let fields = self.resource.into_iter().flat_map(|resource| resource.fields.values());
@@ -163,6 +164,11 @@ impl Asked<'_> {
         }
         if self.principal.owner {
             principal.add_parent(types.owners());
+        }
+        match (&self.principal.agent_kind, self.principal.kind) {
+            (Some(kind), _) => principal.add_parent(types.agent_kind(kind)),
+            (None, CallerKind::AgentForPerson) => principal.add_parent(types.no_agent_kind()),
+            (None, CallerKind::Person | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous) => {}
         }
         let entities = Entities::from_entities(
             [principal],

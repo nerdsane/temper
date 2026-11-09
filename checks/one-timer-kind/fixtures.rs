@@ -470,6 +470,36 @@ fn check(broken: &mut Vec<String>) -> Result<(), MachineError> {
     if walk(&app, false)? != walk(&app, true)? {
         broken.push("a machine kept something between runs that changed what a later run did".to_string());
     }
+    // Only a commit arms a timer, so a delivery of a name no commit armed is no fire, on a log with no commit or any.
+    a_delivery_no_commit_armed_fires_nothing(&app, broken)
+}
+
+fn a_delivery_no_commit_armed_fires_nothing(app: &App, broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let mut machine = machine_of(app.clone());
+    let mut seam = Seam {
+        now_ms: STARTS_AT_MS,
+        ..Seam::default()
+    };
+    let timer = DueTimer {
+        name: "no_commit_armed_this".to_string(),
+        deadline_ms: seam.now_ms,
+        attempt: 0,
+        payload: request("Expire", "a key no arming stored").to_bytes()?,
+    };
+    for log in ["no commit", "a commit"] {
+        let before = seam.rows.clone();
+        seam.heard.clear();
+        machine.on_timer(&timer, &mut seam)?;
+        if seam.rows != before || !seam.heard.is_empty() {
+            broken.push(format!(
+                "a delivery no commit armed, on a log with {log}, ran as a move: the seam heard {:?}",
+                seam.heard
+            ));
+        }
+        if log == "no commit" {
+            run(&mut machine, &mut seam, "Hold")?;
+        }
+    }
     Ok(())
 }
 

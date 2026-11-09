@@ -2,16 +2,19 @@
 //! every answer and every commit row to what each caller's move must end as, on every transition, whatever the faults
 //! do. Each kind of caller walks every move once with no fault drawn, and then the seed draws them again under faults.
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
-use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
-use temper_ir::values::{Name, OpaqueId};
+use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, POLICY_WORK};
+use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::MakesMachine;
-use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor};
+use temper_kernel::commit::{CommitCause, CommitKey, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor};
 use temper_kernel::log::LOG_PREFIX;
+use temper_kernel::policy::Authority;
+use temper_policy::machine_for;
 use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World};
 
 use crate::Ending;
@@ -35,10 +38,19 @@ pub const ARM: &str = "arm";
 /// What the guards below stand for.
 pub const CAPPED: &str = "capped";
 pub const PERSON_OR_HELPER: &str = "person_or_helper";
+/// What the statements of `POLICED` stand for.
+pub const CAPPED_BY_FORBID: &str = "capped_by_forbid";
+pub const FORBIDS_A_KIND: &str = "forbids_a_kind";
+pub const FORBIDS_ON_A_CONDITION: &str = "forbids_on_a_condition";
+pub const FOR_REVIEWERS: &str = "for_reviewers";
+pub const TOLD_ITS_KIND: &str = "told_its_kind";
 
 pub const HELPER: &str = "helper";
 pub const SERVICE: &str = "service";
 pub const REVIEWER: &str = "reviewer";
+pub const PLATFORM_TOKEN: &str = "platform_token";
+/// What `POLICED`'s record and a move's input call a field that is no authority.
+pub const AGENT_KIND: &str = "agent_kind";
 
 /// One app a seed runs: the moves `capped` and `person_or_helper` read the caller's kind in their guards, as the
 /// library says it may be read, and `arm` arms a timer that fires `capped` as whoever armed it.
@@ -90,6 +102,167 @@ module notes {
   // temper:generated end
 }
 "#;
+
+/// An app whose moves all pass their guards, and whose policy says who moves by an agent's kind, each way the library
+/// has: the cap as a permit (`capped`) and as a forbid (`capped_by_forbid`), a forbid naming a kind (`forbids_a_kind`)
+/// and a permit naming one (`for_reviewers`). A record's field and a move's input key are named like the kind, and
+/// neither is any authority.
+pub const POLICED: &str = r#"module note_record {
+  import temper.* from "./temper"
+
+  type NoteId = Id
+  type Phase = | Standing
+  type Row = { phase: Phase, moves: int, agent_kind: str }
+  type Msg = NoMsgs
+  type Ask = NoAsks
+  type Saying = { agent_kind: str }
+
+  pure val record: RecordDecl = { name: "Note", status: "phase" }
+  pure val moves: List[MoveDecl[Phase]] = [
+    { name: "open", from: FirstMove },
+    { name: "arm", from: FirstMove },
+    { name: "capped", from: Statuses([Standing]) },
+    { name: "capped_by_forbid", from: Statuses([Standing]) },
+    { name: "forbids_a_kind", from: Statuses([Standing]) },
+    { name: "forbids_on_a_condition", from: Statuses([Standing]) },
+    { name: "for_reviewers", from: Statuses([Standing]) },
+    { name: "told_its_kind", from: Statuses([Standing]) },
+  ]
+  pure val timers: List[TimerDecl] = [{ name: "soon", fires: "capped", when: WaitFor(seconds(2)) }]
+
+  pure def in_the_cap(t: Row, c: Ctx): bool = agent_kind_is(c, "helper") or agent_kind_is(c, "service")
+  pure def outside_the_cap(t: Row, c: Ctx): bool = not(agent_kind_is(c, "helper") or agent_kind_is(c, "service"))
+  pure def holds(t: Row, c: Ctx): bool = t.moves >= 0
+  pure def does_not_hold(t: Row, c: Ctx): bool = t.moves < 0
+
+  pure def open_guard(i: Saying, c: Ctx): bool = true
+  pure def open_apply(i: Saying, c: Ctx): Move[Row, Do, Msg, Ask] = {
+    next: { phase: Standing, moves: 0, agent_kind: i.agent_kind },
+    follow: [],
+  }
+  pure def arm_guard(i: NoInput, c: Ctx): bool = true
+  pure def arm_apply(i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = {
+    next: { phase: Standing, moves: 0, agent_kind: "" },
+    follow: [ArmTimer({ timer: "soon", input: DoCapped(Nothing) })],
+  }
+  pure def capped_guard(t: Row, i: NoInput, c: Ctx): bool = true
+  pure def capped_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, moves: t.moves + 1 }, follow: [] }
+  pure def capped_by_forbid_guard(t: Row, i: NoInput, c: Ctx): bool = true
+  pure def capped_by_forbid_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, moves: t.moves + 1 }, follow: [] }
+  pure def forbids_a_kind_guard(t: Row, i: NoInput, c: Ctx): bool = true
+  pure def forbids_a_kind_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, moves: t.moves + 1 }, follow: [] }
+  pure def forbids_on_a_condition_guard(t: Row, i: NoInput, c: Ctx): bool = true
+  pure def forbids_on_a_condition_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, moves: t.moves + 1 }, follow: [] }
+  pure def for_reviewers_guard(t: Row, i: NoInput, c: Ctx): bool = true
+  pure def for_reviewers_apply(t: Row, i: NoInput, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, moves: t.moves + 1 }, follow: [] }
+  pure def told_its_kind_guard(t: Row, i: Saying, c: Ctx): bool = true
+  pure def told_its_kind_apply(t: Row, i: Saying, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, moves: t.moves + 1 }, follow: [] }
+  // temper:generated begin
+  // temper:generated end
+}
+
+module notes {
+  import temper.* from "./temper"
+  import note_record as note_record
+
+  pure val agent_kinds: List[str] = ["helper", "service", "reviewer", "platform_token"]
+  pure val statements: List[Statement] = [
+    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Note", moves: ["open", "arm", "capped", "capped_by_forbid", "forbids_a_kind", "forbids_on_a_condition", "told_its_kind"] }), when: Always },
+    { decide: Permit, who: CallerAgent, what: MovesOf({ record: "Note", moves: ["arm", "capped_by_forbid", "forbids_a_kind", "forbids_on_a_condition"] }), when: Always },
+    { decide: Permit, who: CallerApp, what: MovesOf({ record: "Note", moves: ["arm"] }), when: Always },
+    { decide: Permit, who: CallerPlatform, what: MovesOf({ record: "Note", moves: ["arm"] }), when: Always },
+    { decide: Permit, who: CallerAnonymous, what: MovesOf({ record: "Note", moves: ["arm"] }), when: Always },
+    { decide: Permit, who: CallerAgent, what: MovesOf({ record: "Note", moves: ["capped", "told_its_kind"] }), when: WhenHolds("in_the_cap") },
+    { decide: Forbid, who: CallerAgent, what: MovesOf({ record: "Note", moves: ["capped_by_forbid"] }), when: WhenHolds("outside_the_cap") },
+    { decide: Forbid, who: CallerAgentOfKind("platform_token"), what: MovesOf({ record: "Note", moves: ["forbids_a_kind"] }), when: Always },
+    { decide: Forbid, who: CallerAgentOfKind("reviewer"), what: MovesOf({ record: "Note", moves: ["forbids_on_a_condition"] }), when: WhenHolds("holds") },
+    { decide: Forbid, who: CallerAgentOfKind("service"), what: MovesOf({ record: "Note", moves: ["forbids_on_a_condition"] }), when: WhenHolds("does_not_hold") },
+    { decide: Permit, who: CallerAgentOfKind("reviewer"), what: MovesOf({ record: "Note", moves: ["for_reviewers"] }), when: Always },
+  ]
+  // temper:generated begin
+  // temper:generated end
+}
+"#;
+
+/// How each of `POLICED`'s moves must end for one caller.
+#[derive(Clone, Copy, Debug)]
+pub struct Decides {
+    pub capped: Ends,
+    pub capped_by_forbid: Ends,
+    pub forbids_a_kind: Ends,
+    pub forbids_on_a_condition: Ends,
+    pub for_reviewers: Ends,
+}
+
+const LET: Ends = Ends::Applied;
+const STOP: Ends = Ends::PolicyRefused;
+
+impl Decides {
+    /// In the cap: a person's helper, or a service.
+    pub const IN_THE_CAP: Self = Self {
+        capped: LET,
+        capped_by_forbid: LET,
+        forbids_a_kind: LET,
+        forbids_on_a_condition: LET,
+        for_reviewers: STOP,
+    };
+    /// A person, whom a statement about an agent's kind neither lets through nor stops.
+    pub const A_PERSON: Self = Self::IN_THE_CAP;
+    pub const A_REVIEWER: Self = Self {
+        capped: STOP,
+        capped_by_forbid: STOP,
+        forbids_a_kind: LET,
+        forbids_on_a_condition: STOP,
+        for_reviewers: LET,
+    };
+    /// What the plain forbid names, which the conditional ones do not.
+    pub const A_PLATFORM_TOKEN: Self = Self {
+        capped: STOP,
+        capped_by_forbid: STOP,
+        forbids_a_kind: STOP,
+        forbids_on_a_condition: LET,
+        for_reviewers: STOP,
+    };
+    /// An agent of no known kind, which could be whichever kind a forbid names, and a caller no statement names.
+    pub const STOPPED: Self = Self {
+        capped: STOP,
+        capped_by_forbid: STOP,
+        forbids_a_kind: STOP,
+        forbids_on_a_condition: STOP,
+        for_reviewers: STOP,
+    };
+
+    /// Each move with how it must end.
+    pub const fn moves(self) -> [(&'static str, Ends); 5] {
+        [
+            (CAPPED, self.capped),
+            (CAPPED_BY_FORBID, self.capped_by_forbid),
+            (FORBIDS_A_KIND, self.forbids_a_kind),
+            (FORBIDS_ON_A_CONDITION, self.forbids_on_a_condition),
+            (FOR_REVIEWERS, self.for_reviewers),
+        ]
+    }
+}
+
+static POLICED_APP: OnceLock<Result<App, String>> = OnceLock::new();
+
+/// `POLICED`, as the one loader reads it.
+pub fn policed_app() -> &'static Result<App, String> {
+    POLICED_APP.get_or_init(|| loaded(POLICED))
+}
+
+/// The machine of `POLICED` under its door, as a host makes one.
+#[derive(Debug)]
+pub struct Policed;
+impl MakesMachine for Policed {
+    type Machine = MoveMachine;
+    fn machine() -> MoveMachine {
+        let served = policed_app()
+            .clone()
+            .expect("a scenario reads the app before any machine is made");
+        machine_for(served, Authority::default(), POLICY_WORK.value())
+    }
+}
 
 fn ceilings() -> Ceilings {
     Ceilings {
@@ -155,6 +328,8 @@ pub enum Ends {
     Applied,
     /// A guard refused it.
     Guarded,
+    /// Policy decided, and did not permit it.
+    PolicyRefused,
 }
 
 impl Ends {
@@ -162,6 +337,7 @@ impl Ends {
         match self {
             Self::Applied => false,
             Self::Guarded => matches!(reason, RefusedFor::Guard { .. }),
+            Self::PolicyRefused => matches!(reason, RefusedFor::PolicyRefused),
         }
     }
 
@@ -186,6 +362,7 @@ pub struct Asked {
     pub action: String,
     pub actor: String,
     pub principal: Principal,
+    pub input: Vec<(String, Value)>,
     pub ends: Ends,
 }
 
@@ -195,8 +372,15 @@ impl Asked {
             action: action.to_owned(),
             actor: actor.to_owned(),
             principal: principal.clone(),
+            input: vec![],
             ends,
         }
+    }
+
+    /// The same move, with this in its input.
+    pub fn saying(mut self, key: &str, value: &str) -> Self {
+        self.input.push((key.to_owned(), Value::Text(value.to_owned())));
+        self
     }
 
     /// How a failure names this. It holds no input.
@@ -211,7 +395,7 @@ impl Asked {
         MoveRequest {
             action: name(&self.action),
             record: opaque(&self.actor),
-            input: vec![],
+            input: self.input.clone(),
             principal: self.principal.clone(),
             key: key.to_owned(),
             trace_context: vec![],
@@ -465,14 +649,16 @@ fn every_node_restarts<M: MakesMachine>(sim: &mut Sim<M>, judge: &mut Judge, see
     sim.pass(PAST_ANY_LEASE_MS, &nodes, judge)
 }
 
-fn settle<M: MakesMachine>(sim: &mut Sim<M>, judge: &mut Judge, seed: u64) -> Result<(), Failure> {
-    sim.quiet(judge)?;
+/// The faults end, and what they left is over: only the scheduler's own moves take a version roll under way to its
+/// end, and a node it left draining would turn requests away for good.
+pub fn settle<M: MakesMachine>(sim: &mut Sim<M>, watching: &mut impl Scenario, seed: u64) -> Result<(), Failure> {
+    sim.quiet(watching)?;
     for _ in 0..SETTLING_RUNS {
         if sim.watch().rolls.iter().all(|roll| roll.finished_ms.is_some()) {
             return Ok(());
         }
-        sim.run(judge)?;
-        sim.quiet(judge)?;
+        sim.run(watching)?;
+        sim.quiet(watching)?;
     }
     Err(stopped(
         sim,
