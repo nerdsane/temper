@@ -63,7 +63,7 @@ fn id(text: &str) -> OpaqueId {
 }
 
 fn text(value: &str) -> Value {
-    Value::Text(value.to_owned())
+    Value::Text(value.to_owned().into())
 }
 
 fn number(value: i128) -> Value {
@@ -91,13 +91,13 @@ fn field(called: &str, ty: Type) -> Field {
 
 fn record_type(called: &str, more: Vec<Field>) -> Record {
     let live: BTreeMap<Name, Option<Type>> = [(name(LIVE), None)].into();
-    let mut fields = vec![field("status", Type::Sum(live)), field("owner", Type::User)];
+    let mut fields = vec![field("status", Type::Sum(live.into())), field("owner", Type::User)];
     fields.extend(more);
     Record {
         name: name(called),
         fields,
         status: name("status"),
-        status_sentences: BTreeMap::new(),
+        status_sentences: BTreeMap::new().into(),
         superstates: vec![],
         alternate_ids: vec![],
         parent: None,
