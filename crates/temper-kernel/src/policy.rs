@@ -77,8 +77,7 @@ impl Authority {
         let mut groups = Vec::new();
         let mut roles = Vec::new();
         let mut owner = false;
-        let holder = Some(who.id()).filter(|_| true);
-        let _ = holds_the_grants_of;
+        let holder = holds_the_grants_of(who);
         for grant in self.grants.iter().filter(|grant| Some(&grant.holder) == holder) {
             match &grant.gives {
                 Grantable::Group(group) => groups.push(group.0.clone()),
