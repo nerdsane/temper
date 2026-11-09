@@ -424,7 +424,6 @@ impl MoveMachine {
             return Ok(());
         }
         let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
-        stored.caused_by = Some(message.position);
         stored.message_outcome = Some(outcome);
         let request = kernel_request(message.trace_context.clone())?;
         let cause = CommitCause::Kernel(KernelCause::Move {
