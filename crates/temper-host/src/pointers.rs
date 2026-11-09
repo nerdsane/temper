@@ -264,14 +264,6 @@ impl OnNode {
         if swapped {
             let control = format!("{app}{CONTROL_ACTOR}");
             for actor in facts.held_under(app).into_iter().filter(|actor| *actor != control) {
-                work.push(NodeWork::Ask {
-                    asked: Asked::Conversion { app: app.to_owned() },
-                    actor: actor.clone(),
-                    body: KernelMove {
-                        cause: KernelCause::Conversion { deploy: position },
-                    }
-                    .to_bytes(),
-                });
                 let open = facts.open_work(&actor);
                 if !open.messages.is_empty() || open.no_caller {
                     let older = Older {
