@@ -6,11 +6,10 @@
 //! so a message's outcome takes a position of its sender's log when it comes back, and what a later move fills
 //! depends on when that was.
 //!
-//! The pointer that names an app's bundle, and its barrier, are not built, so a deploy here is what a node can see
-//! of one: [`Script::deploy`] changes the table and bundle [`Accounts`] gives, and every node starts again, so each
-//! machine from then on is the real machine made from the version after it.
+//! A deploy here is a real one, through the app's control actor ([`Script::deploy`]), and then every node starts again,
+//! since beyond one node the barrier waits on `cluster-and-barrier`, so a node that holds no control actor hears of it at
+//! its next start.
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, Context, Expr};
@@ -22,12 +21,15 @@ use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::KERNEL_DIGEST;
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
+use temper_ir::verdict_record::THIS_RELEASE;
 use temper_kernel::MakesMachine;
 use temper_kernel::commit::{
     CommitKey, CommitRecord, Conditional, MachineFrom, MoveReply, MoveRequest, MoveTable, Serving,
 };
+use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::dedup::{DEDUP_PREFIX, DedupEntry};
 use temper_kernel::log::LOG_PREFIX;
+use temper_kernel::served::HeldBundle;
 use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World};
 use temper_step::TransitionTable;
 
@@ -53,8 +55,9 @@ const SENDS: usize = 5;
 /// How long a script looks for what a timer's fire should leave, a little at a time, before it says so.
 const WAITS: usize = 120;
 const WAIT_MS: u64 = 1_000;
-/// Whether a machine made now serves the version after the deploy. One run is one process, on one thread.
-static DEPLOYED: AtomicBool = AtomicBool::new(false);
+/// How long a script waits for a deploy's answer, a little at a time.
+const DEPLOY_WAITS: usize = 240;
+const DEPLOY_WAIT_MS: u64 = 1_000;
 
 pub fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in this app is a name")
@@ -299,26 +302,28 @@ fn app(memo: bool) -> App {
     }
 }
 
-/// Which app the one real machine serves, and under which bundle, before and after the deploy.
+/// Which app the one real machine serves, in a run that deploys nothing.
 #[derive(Debug)]
 pub struct Accounts;
 impl MoveTable for Accounts {
     fn table() -> TransitionTable {
-        TransitionTable::new(app(!DEPLOYED.load(Ordering::Relaxed)))
+        TransitionTable::new(app(true))
     }
     fn serving() -> Serving {
-        if DEPLOYED.load(Ordering::Relaxed) {
-            Serving {
-                bundle: BUNDLE_AFTER.to_owned(),
-                control_position: 2,
-            }
-        } else {
-            Serving {
-                bundle: BUNDLE_BEFORE.to_owned(),
-                control_position: 1,
-            }
+        Serving {
+            bundle: BUNDLE_BEFORE.to_owned(),
+            control_position: 1,
         }
     }
+}
+
+/// What a node holds of this app in a run that deploys: the version before, and the one after.
+pub fn both_versions() -> HeldBundle {
+    let serving = Serving {
+        bundle: BUNDLE_BEFORE.to_owned(),
+        control_position: 0,
+    };
+    HeldBundle::of(app(true), serving).also_holds(BUNDLE_AFTER, app(false))
 }
 pub type AccountsMachine = MachineFrom<Accounts>;
 
@@ -574,9 +579,88 @@ impl<R: Rule> Script<'_, R> {
         self.sim.pass(ms, &up, self.checks)
     }
 
-    /// The deploy: what a node starts from now on is the version after it, and every node starts again.
+    /// One request of the app's control actor, as a caller goes on asking until it hears.
+    fn of_control(&mut self, request: &ControlRequest) -> Result<ControlReply, Failure> {
+        let Ok(body) = request.to_bytes() else {
+            return Err(self.failed("a control request has no form".to_owned()));
+        };
+        self.checks.asking = body.clone();
+        for _ in 0..SENDS {
+            self.checks.reply = None;
+            self.checks.not_answered = None;
+            let up = self.nodes_up();
+            let from = up.first().copied().unwrap_or(1);
+            self.sim.send(from, CONTROL_ACTOR, &body, self.checks)?;
+            self.sim.drive(self.checks, |_| true, |_| false)?;
+            if self.checks.reply.is_none() && self.checks.not_answered.is_none() {
+                self.lease_runs_out()?;
+            }
+            if let Some(reply) = self.checks.reply.take() {
+                return ControlReply::from_bytes(&reply)
+                    .map_err(|why| self.failed(format!("a control actor's reply does not read: {why:?}")));
+            }
+            self.lease_runs_out()?;
+        }
+        Err(self.failed(format!("{request:?} was asked {SENDS} times and never answered")))
+    }
+
+    /// The deploy, through the app's control actor as far as its answer, and every node starts again. The verdict is what
+    /// admission's tools wrote of it, made beforehand and read as a store holds it.
     pub fn deploy(&mut self) -> Result<(), Failure> {
-        DEPLOYED.store(true, Ordering::Relaxed);
+        let person = Principal::verified(
+            CallerKind::Person,
+            OpaqueId::new("the-deployer".to_owned()),
+            Some(OpaqueId::new("the-deployer".to_owned())),
+        );
+        let versions = THIS_RELEASE;
+        let propose = ControlRequest::Propose {
+            bundle: BUNDLE_AFTER.to_owned(),
+            parent: BUNDLE_BEFORE.to_owned(),
+            principal: person.clone(),
+            key: "propose-the-version-after".to_owned(),
+        };
+        let ControlReply::Proposed { position: proposal } = self.of_control(&propose)? else {
+            return Err(self.failed("a proposal of the version after was not journaled".to_owned()));
+        };
+        let bundle = BUNDLE_AFTER;
+        let verdict = format!(
+            "temper-verdict\nbundle {bundle}\nkernel {}\nverifier {}\nproof-checker {}\nreviewer {}\nbudget {}\n\
+         tool z3 4.13.0 0000000000000000000000000000000000000000000000000000000000000000\ntrusted-base rustc\nnot-yet-proven the-step\nend\n",
+            versions.kernel, versions.verifier, versions.proof_checker, versions.reviewer, versions.calibration
+        );
+        let end = ControlRequest::EndAdmission { proposal, verdict };
+        if !matches!(
+            self.of_control(&end)?,
+            ControlReply::Admission {
+                outcome: AdmissionOutcome::Admitted
+            }
+        ) {
+            return Err(
+                self.failed("a verdict that admits the version after did not end its admission Admitted".to_owned())
+            );
+        }
+        let deploy = ControlRequest::Deploy {
+            proposal,
+            principal: person,
+            key: "deploy-the-version-after".to_owned(),
+        };
+        let ControlReply::Committed { position } = self.of_control(&deploy)? else {
+            return Err(self.failed("a deploy of an admitted version did not commit".to_owned()));
+        };
+        let mut answered = false;
+        for _ in 0..DEPLOY_WAITS {
+            match self.of_control(&ControlRequest::AnswerOf { deploy: position })? {
+                ControlReply::Answered { .. } => {
+                    answered = true;
+                    break;
+                }
+                ControlReply::Waiting { .. } => self.time_passes(DEPLOY_WAIT_MS)?,
+                other => return Err(self.failed(format!("a deploy's answer was asked for: {other:?}"))),
+            }
+        }
+        if !answered {
+            return Err(self.failed("the deploy of the version after was never answered".to_owned()));
+        }
         for node in self.nodes_up() {
             self.sim.apply(Step::Crash(node), self.checks)?;
         }
@@ -677,8 +761,20 @@ pub fn script_faults_last_look<R: Rule>(
     script: ScriptOf<R>,
     last_look: Option<ScriptOf<R>>,
 ) -> Ending {
+    holding_script_faults_last_look(seed, None, rule, script, last_look)
+}
+
+/// The same, on nodes that hold this of the app, as a run that deploys needs.
+pub fn holding_script_faults_last_look<R: Rule>(
+    seed: u64,
+    bundle: Option<HeldBundle>,
+    rule: R,
+    script: ScriptOf<R>,
+    last_look: Option<ScriptOf<R>>,
+) -> Ending {
     let options = Options {
         steps: STEPS_UNDER_FAULTS,
+        bundle,
         ..Options::default()
     };
     let mut checks = Views {
