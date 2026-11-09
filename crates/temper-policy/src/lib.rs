@@ -399,8 +399,9 @@ impl PolicyDoor for CedarDoor {
 pub struct CedarDoors;
 
 impl MakesDoors for CedarDoors {
-    fn door_of(&self, app: &App, serving_in: &ScopeHandle<AppScope>) -> Box<dyn PolicyDoor> {
-        Box::new(CedarDoor::serving(app, POLICY_WORK.value(), serving_in))
+    type Door = CedarDoor;
+    fn door_of(&self, app: &App, serving_in: &ScopeHandle<AppScope>) -> CedarDoor {
+        CedarDoor::serving(app, POLICY_WORK.value(), serving_in)
     }
 }
 

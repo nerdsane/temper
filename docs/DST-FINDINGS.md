@@ -131,7 +131,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the pinned runtime, `Execution`'s commit failure and `Timers`' reconcile. A due timer's run whose commit fails with "database or disk is full" rolls back and runs again with no wait, and so does the library run that moves its wake entry, each with its own PUT and DELETE of that entry in the bucket. On a real node that is a loop of bucket writes until the disk has room, and in a run a drive with no time passing never ends ("a drive was still going after 20000 steps").
 - **Fixed:** open in the runtime. The simulator's tick now holds a bounded number of steps while a disk is full, so time does pass and the disk's term ends (finding 26).
 
-## 33. A node's door answered every first move with an engine error
+## 36. A node's door answered every first move with an engine error
 
 - **Scenario:** `a_read_of_nothing_claims_nothing` seed 1, seed 2.
 - **Found at:** 0c633f6c, on a checkout not on main, with the door on every machine.
@@ -177,6 +177,22 @@ This record starts from what was written down by 9 November, so some details are
 - **Not shown:** the first route digests a caller's key with what it is the key of, so through it a proposal's key can't reach a deploy. Another caller's key can, by reading: that digest holds no caller. This was not run through the route.
 - **Where:** our code, `crates/temper-kernel/src/control.rs`.
 - **Fixed:** in the commit that adds this entry. A key answers only the move it made: its kind, its caller and what it wrote. Anything else is `ControlRefusal::KeyConflict`, which the route answers as `key_conflict`.
+
+## 37. A bundle's repeated statements spent none of its budget
+
+- **Scenario:** `a_request_is_weighed_before_it_is_read` seed 1.
+- **Found at:** 7740bb82, on a checkout not on main, with statements named by what they say.
+- **Wrong:** two statements that say the same thing are one (S-POLICY-01's default), and the door dropped a repeat before it weighed it. So a bundle past the ceiling only by its repeats decided a move that must end as an engine error (S-AUTH-11).
+- **Where:** our code.
+- **Fixed:** 1365ff13, on this unit's checkout until it lands: Cedar holds one, and each still weighs what it would.
+
+## 38. The machine a node hosts handed nobody its door
+
+- **Scenario:** `no_statement_permits_no_move` seed 1, and every scenario that moves a record through `MachineFrom`.
+- **Found at:** 7740bb82, on a checkout not on main, once main's `PlatformMachine` wrapped the `MoveMachine` a host hands its door to.
+- **Wrong:** `PlatformMachine` took the trait's empty `answers_through`, so the door stopped there, and every move on a node was refused with an engine error. It refused, so nothing moved that shouldn't have, and nothing moved that should.
+- **Where:** our code.
+- **Fixed:** 1365ff13, on this unit's checkout until it lands.
 
 # Part 2: bugs in the DST harness itself
 

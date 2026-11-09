@@ -5,7 +5,6 @@
 //! only from identity records and grants, so nothing a caller or a record holds can reach an authority
 //! value. What answers it sits outside the core, since a core crate holds no evaluator.
 
-use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -242,5 +241,6 @@ pub trait PolicyDoor: Debug + Send {
 /// What a host hands every machine it starts, so that each app's actors answer to that app's own policy and no
 /// other's (S-POLICY-01). It sits outside the core, since a core crate holds no evaluator.
 pub trait MakesDoors {
-    fn door_of(&self, app: &App, serving_in: &ScopeHandle<AppScope>) -> Box<dyn PolicyDoor>;
+    type Door: PolicyDoor + 'static;
+    fn door_of(&self, app: &App, serving_in: &ScopeHandle<AppScope>) -> Self::Door;
 }
