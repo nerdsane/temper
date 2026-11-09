@@ -118,6 +118,40 @@ pub enum StoreSaid {
     Other,
 }
 
+/// Why the rest of a start path could not go on (S-TENANT-05): a failure it names, or what stopped a read of its log that
+/// its store said nothing of by type, which goes up to its host as it came, as a failed `start` does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotRecovered {
+    Failed(StartFailure),
+    Stopped(MachineError),
+}
+
+impl From<StartFailure> for NotRecovered {
+    fn from(why: StartFailure) -> Self {
+        Self::Failed(why)
+    }
+}
+
+impl NotRecovered {
+    /// What a start whose read ended in this failure of its store comes to: what the runtime says of it, if that says
+    /// anything, and otherwise the failure itself.
+    pub fn of_store(why: MachineError, said: StoreSaid) -> Self {
+        match said {
+            StoreSaid::FileUnreadable | StoreSaid::DiskRefused => Self::Failed(StartFailure::of_store(said)),
+            StoreSaid::Other => Self::Stopped(why),
+        }
+    }
+
+    /// How a hook says this as its error: a failure's word, or what stopped it, whose words stand as
+    /// [`StartFailure::RecoveryFailed`] by [`StartFailure::of_hook`] unless they are a failure's word.
+    pub fn word(&self) -> &str {
+        match self {
+            Self::Failed(why) => why.word(),
+            Self::Stopped(why) => &why.0,
+        }
+    }
+}
+
 impl StartFailure {
     /// How a hook says this as its error, which is the one thing the runtime carries of one.
     pub const fn word(self) -> &'static str {
@@ -464,7 +498,7 @@ impl FirstStart {
                 Some(
                     PlatformReply::Applied { .. }
                     | PlatformReply::Refused {
-                        reason: PlatformRefusal::AlreadyRecorded,
+                        reason: PlatformRefusal::AlreadyRecorded | PlatformRefusal::KeyConflict,
                         ..
                     },
                 ),

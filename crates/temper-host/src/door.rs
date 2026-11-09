@@ -3,6 +3,9 @@
 //! read, a move that is not a first move, or a first move the policy or the step refuses gets its answer here, under the
 //! door its actor would ask, with no claim, activation or snapshot. A listing that failed says nothing of what is there,
 //! so what a caller hears of it is a typed failure and never absent.
+//!
+//! That listing is `temperd_storage::names::Listing`, which does no I/O: a node asks the bucket what it says and tells it
+//! what came, on a real bucket or on the simulator's, so what a node makes of the answer is one piece of code.
 
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::scope::{ActorScope, InputError, RunningScope, ScopeHandle};

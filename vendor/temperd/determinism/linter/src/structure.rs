@@ -129,11 +129,21 @@ const HOST: &[Rule] = &[
     NoPanic,
 ];
 /// The serving program: it decides nothing, goes out through the I/O crate, and runs a node by what the runtime's
-/// own node part offers a program, on plain settings.
+/// own node part offers a program, on plain settings. Its vault carries out only what a committed platform move
+/// journaled, through egress's one client, and a failure from the runtime's node part is mapped, never read.
 const SERVE: &[Rule] = &[
     NoTests,
-    NoWorld(&[IO_FAILURE_KIND]),
-    ListedReach(&[IO_CRATE, "temperd_runtime::node", "temperd_s3::PlainSettings"]),
+    NoWorld(&[IO_FAILURE_KIND, "std::io::error::Error"]),
+    ListedReach(&[
+        IO_CRATE,
+        "temper_egress::client::Client",
+        "temper_egress::client::target::ParseRefused",
+        "temper_egress::door",
+        "temper_egress::effects",
+        "temper_egress::vault",
+        "temperd_runtime::node",
+        "temperd_s3::PlainSettings",
+    ]),
     NoSuppression,
     NoPanic,
 ];

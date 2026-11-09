@@ -113,7 +113,7 @@ use crate::read_models::{store_rows_of, tail_from};
 use crate::refusal::{self, TypedRefusal, put_told, read_told};
 use crate::scope::{AppId, RunningScope};
 use crate::served::ServedMachine;
-use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
+use crate::start::{BundleUnreadable, NotRecovered, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 use delivery::Pending;
 
@@ -2310,23 +2310,6 @@ impl MoveMachine {
         })
     }
 
-    /// One move under its cause: a caller's request, or a kernel move any follow-on delivers.
-    pub fn run_move(
-        &mut self,
-        request: &MoveRequest,
-        cause: Cause,
-        txn: &mut impl Txn,
-    ) -> Result<MoveReply, MachineError> {
-        let log = LogSoFar::read(self.table.app(), txn)?;
-        let log = self.converted_first(log.next_position, log, txn)?;
-        let (reply, _) = if cause == Cause::Request {
-            self.run_write(log.next_position, log, request, None, txn)?
-        } else {
-            self.commit_move(log.next_position, log, request, cause, None, txn)?
-        };
-        Ok(reply)
-    }
-
     /// What this request gets as a repeat, if a commit of this log holds its key: its first receipt, or the typed conflict
     /// if that commit was another write, which only who may make this move hears ([`Self::refused_first`]) (S-COMMIT-03).
     fn repeat_of(log: &LogSoFar, request: &MoveRequest, now: &Time) -> Result<Option<MoveReply>, MachineError> {
@@ -2633,7 +2616,7 @@ impl MoveMachine {
 
     /// The same, and this commit also journals these of outside effects, whatever becomes of its move. Whatever
     /// effects its move asks are stored with their keys and labels, and the actor's one wake-up in this same
-    /// transaction looks after the first effect still waiting (S-WORK-01).
+    /// transaction looks after each record's first effect still waiting (S-WORK-01).
     fn commit_journaling(
         &mut self,
         position: u64,
@@ -2791,17 +2774,20 @@ impl MoveMachine {
             EffectAsk::Next => {
                 let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
                 // A module call waits on nothing and an effect may wait a long time, so a call goes first.
-                let work = log.calls.first().map_or_else(
+                let slots = log.calls.first().map_or_else(
                     || log.effects.next_work(now, self.table.app()),
-                    |call| EffectWork::RunModule {
-                        key: call.asked.key.clone(),
-                        module: call.module.clone(),
-                        input: call.input.clone(),
+                    |call| {
+                        let work = EffectWork::RunModule {
+                            key: call.asked.key.clone(),
+                            module: call.module.clone(),
+                            input: call.input.clone(),
+                        };
+                        alloc::vec![(call.asked.record.clone(), work)]
                     },
                 );
                 Working {
                     epoch: txn.epoch(),
-                    work,
+                    slots,
                 }
                 .to_bytes()
             }
@@ -3199,7 +3185,7 @@ impl MoveMachine {
         if log.has_work_pending() {
             return self.run_work(log, txn);
         }
-        if log.effects.first().is_none() && log.calls.first().is_none() {
+        if !log.effects.waits() && log.calls.first().is_none() {
             return Ok(());
         }
         let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
@@ -3576,14 +3562,20 @@ fn set_wake(at: Option<u64>, txn: &mut impl Txn) -> Result<(), MachineError> {
     Ok(())
 }
 
-/// What a start's read that ended in this comes to. A log with a row that does not read fails what needs it, and the
-/// holder stays, so that its damage goes nowhere. Anything else in the way means it has nothing to serve with.
-pub(crate) fn read_that_did_not_answer(txn: &mut impl Txn) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
-    let rows = commit_rows(txn).map_err(|_| StartFailure::of_store(txn.store_said()))?;
+/// Whether a start's read that ended in this failure ended for a row of its log that does not read. If so that row fails
+/// what needs it, as `CorruptRecord`, which its caller keeps, and the holder stays, so that its damage goes nowhere.
+/// Anything else in the way means it has nothing to serve with, and the failure goes up: what the store says of it by
+/// type, or the failure itself. If the log can't even be listed, that listing's failure is the last its store said
+/// anything of, so it is the one that goes up. What its caller keeps never comes out of the failure.
+pub(crate) fn blamed_on_a_row(why: MachineError, txn: &mut impl Txn) -> Result<(), NotRecovered> {
+    let rows = match commit_rows(txn) {
+        Ok(rows) => rows,
+        Err(listing) => return Err(NotRecovered::of_store(listing, txn.store_said())),
+    };
     if rows.iter().any(|(_, row)| CommitRecord::from_row(row).is_err()) {
-        return Ok(Err(StartFailure::CorruptRecord));
+        return Ok(());
     }
-    Err(StartFailure::of_store(txn.store_said()))
+    Err(NotRecovered::of_store(why, txn.store_said()))
 }
 
 /// The commits at the end of this actor's log, from where its read model says a read of them starts, as the transaction
@@ -3677,7 +3669,7 @@ impl ActorMachine for MoveMachine {
     /// Loads the app's bundle, and reads through the read door, as the platform: the record the end of its log wrote
     /// last, or if that wrote none, this actor's own. So a start reads the end of the log, and no more of it or of any
     /// other record unless no commit there wrote one (S-CLUSTER-06), and any answer shows the door works (S-CLUSTER-03).
-    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), NotRecovered> {
         self.load_bundle(running)?;
         let actor = match running {
             Some(RunningScope::Actor(actor)) => Some(actor.scope()),
@@ -3689,8 +3681,9 @@ impl ActorMachine for MoveMachine {
         };
         let tail = match commits_of_the_tail(txn) {
             Ok(tail) => tail,
-            Err(_) => {
-                self.read_at_start = read_that_did_not_answer(txn)?;
+            Err(why) => {
+                blamed_on_a_row(why, txn)?;
+                self.read_at_start = Err(StartFailure::CorruptRecord);
                 return Ok(());
             }
         };
@@ -3711,7 +3704,10 @@ impl ActorMachine for MoveMachine {
             }
         };
         self.read_at_start = match read {
-            Err(_) => read_that_did_not_answer(txn)?,
+            Err(why) => {
+                blamed_on_a_row(why, txn)?;
+                Err(StartFailure::CorruptRecord)
+            }
             Ok(reply) => match read_outcome("", CallEnded::Replied(&reply)) {
                 ReadOutcome::Found { .. } => Ok(ReadAnswer::Found),
                 ReadOutcome::Absent { .. } => Ok(ReadAnswer::Absent),
@@ -3720,7 +3716,7 @@ impl ActorMachine for MoveMachine {
                     code: FailureCode::ReadRefused | FailureCode::PolicyEngine,
                     ..
                 } => Ok(ReadAnswer::Refused),
-                ReadOutcome::Failed { .. } => return Err(StartFailure::RecoveryFailed),
+                ReadOutcome::Failed { .. } => return Err(StartFailure::RecoveryFailed.into()),
             },
         };
         Ok(())

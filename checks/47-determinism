@@ -9,5 +9,7 @@
 # and 42-no-escapes stays beside it.
 # covers = ["C-02"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crates", "vendor", "scenarios", "checks/crates.txt", ".cargo"]
 set -euo pipefail
 cargo run -q --locked -p temper-v2 -- determinism
