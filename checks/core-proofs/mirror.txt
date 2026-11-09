@@ -23,11 +23,10 @@ none Substitution.lean:valuesOf what a substitution means, for Lean's soundness 
 # ---- Proof.lean: a run ----
 50d1a9c9244d0173adfa69f4182d26d0c3a74930c5e51a6142b50fbbac2a5a70 Proof.lean:Frame,State <= Frame,State,state_start
 8bd9d604ee38b2b6c6654786845b030e08dbc2ce32064b196a05b65cc4a8a1f7 Proof.lean:visible,opens,conclude,premisesOf <= lookup,frames_lookup,visible,opens,conclude,premises_of
-060c1771004a16ff31d37f187f7bcec53fcf7935cd10f49fe6bd6665af957261 Proof.lean:Command,checkCommand,checkedConclusion <= Command,check_command,checked_conclusion
-10d59aaba888e631e57e11c90fe10bd18e3042241075217cbbb0ddbea8685dd7 Proof.lean:congUnderQuantifier,stepConclusion <= cong_under_quantifier,cong_step,computed_conclude,lemma_step,lemma_conclusion
-5d599598b73ff3582e176e676e33b4fb4cc8f1b83639482c99600c6beb664997 Proof.lean:argumentExists <= arg_tree,arg_trees,args_held,may_run,gives
-9f0a8bfc49100139c24a5552e1c4038d752f941245b22aea694f623dce9bbd79 Proof.lean:accepts <= ends_as_a_proof_must
-none Proof.lean:runCommands not said yet: `Run` in mod.rs isn't proved
+41ba51c29ad4ac93cc237eacfec6aca6c8d9dd2986d50dd345fe7ea5e328d9bc Proof.lean:Command,checkCommand,checkedConclusion <= Rule,Command,check_plain,check_command,checked_conclusion
+3b4523d541ba78c2d80c24de1493f320d5ab9e88c858f2945fe43a16b37cd943 Proof.lean:congUnderQuantifier,stepConclusion <= cong_under_quantifier,cong_step,computed_conclude,lemma_step,lemma_conclusion,step_conclusion
+ee45b63cea8ab1468ca9a96e73acc4d7c08f38ee44f5568077525936eb558137 Proof.lean:argumentExists <= argument_exists,arg_tree,arg_trees,args_held,may_run,gives
+02b47fde101ef4ef8e13db0e8a27641de500f236515e6a13bfd0c2eaad4110e2 Proof.lean:runCommands,accepts <= Ran,run_commands,accepts,ends_as_a_proof_must
 none Proof.lean:firstRefused which command a refusal names, which promises nothing
 none Proof.lean:isQuestion what the reader asks of a question, which the reader's proof holds
 none Proof.lean:Refuted what a proof means, for Lean's soundness proof

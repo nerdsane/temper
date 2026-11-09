@@ -29,6 +29,7 @@ ROOT = HERE.parent.parent.parent
 A = "crates/temper-check/src/checker/apply.rs"
 AR = "crates/temper-check/src/checker/arith.rs"
 M = "crates/temper-check/src/checker/mod.rs"
+J = "crates/temper-check/src/checker/judge.rs"
 T = "crates/temper-step/src/terms.rs"
 X = "crates/temper-check/src/checker/text.rs"
 S = "crates/temper-check/src/checker/schema.rs"
@@ -82,13 +83,13 @@ PLANTS = [
     ("tight-wrong-way",AR,"        bound.checked_sub(1)\n","        bound.checked_add(1)\n"),
     ("sum-always-strict",AR,"let relation = if strict { Op::Lt } else { Op::Le };","let relation = if strict || true { Op::Lt } else { Op::Le };"),
     ("distinct-any-call",AR,"            if !is_constructor(terms, *left_symbol) || !is_constructor(terms, *right_symbol) {\n                return Ok(false);\n            }\n",""),
-    ("assume-any",M,"        if !self.facts.contains(&fact) {\n            return Err(Why::AssumptionNotInQuestion);\n        }\n",""),
+    ("assume-any",J,"        if !self.facts.contains(&fact) {\n            return Err(Why::AssumptionNotInQuestion);\n        }\n",""),
     ("scope-names-stay",ST,"            self.visible.remove(gone);\n","            let _ = gone;\n"),
-    ("discharge-no-implication",M,"        let implication = self.terms.op(Op::Implies, parts)?;","        let implication = { let _ = (assumption, parts); concluded };"),
+    ("discharge-no-implication",J,"        let implication = self.terms.op(Op::Implies, parts)?;","        let implication = { let _ = (assumption, parts); concluded };"),
     ("no-end-check",ST,"            ends_on_false,\n","            ends_on_false: { let _ = ends_on_false; true },\n"),
     ("no-scope-check",ST,"no_scope_open: self.scopes.is_empty(),","no_scope_open: true,"),
-    ("no-hash-check",M,"Some([Sexp::Word(\"proves\"), Sexp::Word(hash)]) => *hash == read.obligation.hex(),","Some([Sexp::Word(\"proves\"), Sexp::Word(_)]) => true,"),
-    ("stated-ignored",M,"                if self.term(stated)? != concluded {\n                    return Err(Why::ConclusionDiffers);\n                }\n","                let _ = self.term(stated)?;\n"),
+    ("no-hash-check",M,"let names_this_obligation = *named == hash.as_str();","let names_this_obligation = { let _ = (named, hash); true };"),
+    ("stated-ignored",M,"        let said = self.term(stated)?;\n        if said != concluded {\n            return Err(Why::ConclusionDiffers);\n        }\n","        let _ = self.term(stated)?;\n"),
     ("subst-may-capture",T,"                                return Err(TermError::WouldCapture);","                                let _ = TermError::WouldCapture;"),
     ("subst-under-binder",T,"                    inner.remove(&id_at(vars.as_slice(), at_var));\n",""),
     ("witness-of-open",T,"        if !held.is_empty() {\n            return Err(TermError::WitnessOfOpenFormula);\n        }\n","        let _ = held;\n"),
@@ -134,8 +135,8 @@ PLANTS = [
     ("mult-pos-condition-negative",AR,"let sign = if positive { Op::Gt } else { Op::Lt };","let sign = if positive { Op::Ge } else { Op::Lt };"),
     ("sum-ub-eq-any",AR,"} else if !(*op == Op::Le || *op == Op::Eq) {","} else if !(*op == Op::Le || *op == Op::Eq || *op == Op::Ge) {"),
     ("question-facts-any-sort",X,"                if reader.terms.sort_of(fact)? != temper_step::terms::BOOL {\n                    return Err(Why::Term(temper_step::terms::TermError::IllSorted));\n                }\n",""),
-    ("suppose-any-sort",M,"        if self.terms.sort_of(supposed)? != BOOL {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n",""),
-    ("lemma-any-checker",M,"        if read.obligation != lemma.accepted.obligation || lemma.accepted.checker != this_checker() {","        if read.obligation != lemma.accepted.obligation {"),
+    ("suppose-any-sort",J,"        if self.terms.sort_of(supposed)? != BOOL {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n",""),
+    ("lemma-any-checker",M,"sha256(canonical.as_bytes()) == lemma.accepted.obligation && lemma.accepted.checker == this_checker()","sha256(canonical.as_bytes()) == lemma.accepted.obligation"),
     ("datatype-redeclare-any",T,"        if let Some(existing) = self.constructors.get(&datatype)\n            && *existing != names\n        {\n            return Err(TermError::DeclaredTwice);\n        }\n",""),
     ("declare-any-twice",T,"            return if *existing == symbol {\n                Ok(())\n            } else {\n                Err(TermError::DeclaredTwice)\n            };","            return Ok(());"),
     ("tester-any-sort",T,"            *datatype == self.sort_of(of)?\n","            { let _ = datatype; true }\n"),
@@ -175,7 +176,7 @@ PLANTS = [
                             }
 """, ""),
     ("a-name-past-a-number-is-a-name", X, "        || is_number_of_any_size(word)\n", ""),
-    ("a-step-concludes-what-is-no-formula",M,"is no conclusion, as Lean's checker has it.\n        if self.terms.sort_of(concluded)? != BOOL {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n        Ok(concluded)","is no conclusion, as Lean's checker has it.\n        Ok(concluded)"),
+    ("a-step-concludes-what-is-no-formula",J,"is no conclusion, as Lean's checker has it.\n        if self.terms.sort_of(concluded)? != BOOL {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n        Ok(concluded)","is no conclusion, as Lean's checker has it.\n        Ok(concluded)"),
     # What a solver reads otherwise, or refuses.
     ("a-bar-is-a-letter", X, '"~!@$%^&*_-+=<>.?/".contains(c)', '"~!@$%^&*_-+=<>.?/|".contains(c)'),
     ("a-question-holds-any-word", X, "    refuse_words_a_solver_reads_otherwise(&commands)?;\n",

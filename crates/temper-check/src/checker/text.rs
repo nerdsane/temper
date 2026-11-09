@@ -928,7 +928,7 @@ pub fn read_sexps_by<'t, C: Cut>(cut: &C, top: Limit<Levels>, text: &'t str) -> 
 /*@ } @*/
 
 /// What the reader runs on: a piece of the text, by `str::get`.
-struct BySlicing;
+pub(super) struct BySlicing;
 
 impl Cut for BySlicing {
     fn cut<'t>(&self, text: &'t str, from: usize, to: usize) -> Option<&'t str> {
@@ -4275,6 +4275,29 @@ impl Reading<'_> {
         /*@ proof { terms.kept_stays_ready(old(terms)); } @*/
         Ok(made?)
     }
+}
+
+/// Reads one term of a proof, with what its `let`s named.
+pub fn read_proof_term(
+    terms: &mut Terms,
+    lets: &BTreeMap<String, TermId>,
+    sexp: &Sexp<'_>,
+    depth: DepthLeft,
+) -> Result<TermId, Why> /*@ named read @*/
+/*@
+    requires
+        old(terms).ready(),
+        reading_is_ordered(),
+    ensures
+        final(terms).ready(),
+        final(terms).read_more_of(old(terms)),
+@*/ {
+    let reading = Reading {
+        lets,
+        in_question: false,
+    };
+    let mut scope = Vec::new();
+    reading.read(terms, sexp, &mut scope, depth)
 }
 
 /*@ } @*/

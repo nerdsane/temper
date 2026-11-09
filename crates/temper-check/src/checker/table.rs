@@ -74,6 +74,8 @@ pub enum Computed {
 
 /*@ } @*/
 
+/*@ verus! { @*/
+
 /// How a row's rule is applied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Form {
@@ -95,6 +97,31 @@ pub struct Row {
     pub name: &'static str,
     pub form: Form,
 }
+
+/// The row of that name, if these rows have one.
+pub fn row_among<'a>(rows: &'a [Row], name: &str) -> Option<&'a Row> /*@ named found @*/
+/*@
+    ensures
+        found matches Some(row) ==> exists|at: int| 0 <= at < rows@.len() && rows@[at] == *row,
+@*/ {
+    let mut at: usize = 0;
+    while at < rows.len()
+    /*@
+        invariant
+            0 <= at <= rows@.len(),
+        decreases rows@.len() - at,
+    @*/
+    {
+        let row = rows.get(at)?;
+        if row.name == name {
+            return Some(row);
+        }
+        at = at.saturating_add(1);
+    }
+    None
+}
+
+/*@ } @*/
 
 const fn schema(
     name: &'static str,
@@ -797,7 +824,7 @@ pub const RULES: [Row; 151] = [
 
 /// The row of this name.
 pub fn row_named(name: &str) -> Option<&'static Row> {
-    RULES.iter().find(|row| row.name == name)
+    row_among(&RULES, name)
 }
 
 /// What the rows say, one line each, for a reader outside this crate: the Lean statement of the rules
