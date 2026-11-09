@@ -28,7 +28,7 @@ fn three_inputs() -> ModuleContract {
     contract(Type::Record(
         [
             (name(NOTE), Type::Text),
-            (name(REPLY), Type::Record(reply)),
+            (name(REPLY), Type::Record(reply.into())),
             (name(WHO), Type::User),
         ]
         .into(),
@@ -63,17 +63,17 @@ fn holds_only_what_it_declares(world: &mut World, broken: &mut Vec<String>) -> R
         ),
         (name(WHO), user()),
         (name(REPLY), a_good_response()),
-        (name(BIG), Given::Built(Value::Text("x".repeat(BIG_FIELD_BYTES)))),
+        (name(BIG), Given::Built(Value::Text("x".repeat(BIG_FIELD_BYTES).into()))),
     ]
     .into();
     let wanted: BTreeMap<Name, Value> = [
-        (name(NOTE), Value::Text(A_NOTE.to_owned())),
+        (name(NOTE), Value::Text(A_NOTE.into())),
         (name(WHO), Value::User(id("ann"))),
         (name(REPLY), Value::Record([(name("ok"), Value::Bool(true))].into())),
     ]
     .into();
     match DeclaredInputs::gather(&three_inputs(), &given) {
-        Ok(inputs) if *inputs.value() == Value::Record(wanted) => {}
+        Ok(inputs) if *inputs.value() == Value::Record(wanted.into()) => {}
         Ok(inputs) => {
             let keys = match inputs.value() {
                 Value::Record(fields) => fields.keys().map(|one| one.as_str().to_owned()).collect(),
@@ -161,7 +161,7 @@ fn each_refusal_names_its_input(world: &mut World, broken: &mut Vec<String>) -> 
 }
 
 fn text_of(bytes: u64) -> Value {
-    Value::Text("x".repeat(usize::try_from(bytes).expect("a fixture's text fits in memory")))
+    Value::Text("x".repeat(usize::try_from(bytes).expect("a fixture's text fits in memory")).into())
 }
 
 /// Encoded inputs past the limit stop the call, and the refusal names the input that went past it. Inputs under it go.
@@ -215,9 +215,9 @@ fn one_input_goes_by_the_modules_name(broken: &mut Vec<String>) {
     if DeclaredInputs::gather(&one, &BTreeMap::new()).as_ref().err() != Some(&wanted) {
         broken.push("a call with its one input missing did not name the input by the module".to_owned());
     }
-    let given: BTreeMap<Name, Given<'_>> = [(name(THE_MODULE), Given::Built(Value::Text(A_NOTE.to_owned())))].into();
+    let given: BTreeMap<Name, Given<'_>> = [(name(THE_MODULE), Given::Built(Value::Text(A_NOTE.into())))].into();
     match DeclaredInputs::gather(&one, &given) {
-        Ok(inputs) if *inputs.value() == Value::Text(A_NOTE.to_owned()) => {}
+        Ok(inputs) if *inputs.value() == Value::Text(A_NOTE.into()) => {}
         other => broken.push(format!("one input that is there: {other:?}")),
     }
 }

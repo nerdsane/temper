@@ -4,7 +4,8 @@
 //! Each IR type is one interface type: an integer or a time is `s64`, a count of milliseconds `u64`, a set a sorted
 //! `list`, a map a sorted `list` of `tuple`s, a sum a `variant`, an id or a user a `string`. A field's or a variant's
 //! label is its name in kebab case. A blob and a principal go in as records, and no answer can make either, as only the
-//! kernel does. S-MODULE-02's generated interface is the same table, so a mismatch is refused at admission.
+//! kernel does. S-MODULE-02's generated interface is the same table, so a mismatch is refused at admission, and it
+//! declares a record's fields in the order the IR's record holds them, since the engine lowers them by position.
 
 use std::collections::{BTreeMap, BTreeSet};
 
