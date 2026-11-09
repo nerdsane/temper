@@ -6,7 +6,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use crate::encoding::{Canonical, below_of, forms_ascend, one_down, read_byte, read_u64, spent, write_count};
+use crate::encoding::{Canonical, forms_ascend, read_byte, read_u64, spent, write_count};
 //@ use crate::encoding::{
 //@     form_less, highest_first, holds_at, joined, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag,
 //@     lemma_joined_step, lemma_part_holds, lemma_subrange_join,
@@ -2846,7 +2846,7 @@ pub(crate) fn decode_values(input: &[u8], at: usize, depth: DepthLeft) -> Result
     //@         lemma_values_ok(other, levels);
     //@     }
     //@ }
-    let below = below_of(depth)?;
+    let below = spent(depth.deeper())?;
     //@ assert(((levels - 1) as nat) == below.left());
     //@ proof {
     //@     assert forall|other: Vec<Value>| #[trigger] holds_at(input@, at as int, values_form(other))
@@ -2858,7 +2858,7 @@ pub(crate) fn decode_values(input: &[u8], at: usize, depth: DepthLeft) -> Result
     //@ }
     let (count, mut next) = read_u64(input, at)?;
     //@ let ghost start = next;
-    let mut items = Vec::new();
+    let mut items = Vec::<Value>::new();
     let mut done: u64 = 0;
     //@ proof {
     //@     lemma_values_form(items);
@@ -3637,15 +3637,27 @@ impl Canonical for Time {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.0.same_as(&other.0) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        self.0.encode(out, one_down(depth)?)
+        self.0.encode(out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
         //@ assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded())
         //@     implies holds_at(input@, at as int, value.0.encoded()) by {}
-        let (got_0, next) = Int::decode(input, at, one_down(depth)?)?;
-        Ok((Time(got_0), next))
+        time_from(input, at, spent(depth.deeper())?.child())
     }
+}
+
+/// Reads the leaf a Time is.
+fn time_from(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Time>
+//@ requires at <= input@.len() <= usize::MAX,
+//@ ensures
+//@     result matches Ok((found, next)) ==> at < next <= input@.len() && found.0.is_value(depth.left())
+//@         && input@.subrange(at as int, next as int) == found.0.encoded(),
+//@     forall|other: Time| other.0.is_value(depth.left()) && #[trigger] holds_at(input@, at as int, other.0.encoded())
+//@         ==> (result matches Ok((found, next)) && found.0.same_as(&other.0) && next == at + other.0.encoded().len()),
+{
+    let (got_0, next) = Int::decode(input, at, depth)?;
+    Ok((Time(got_0), next))
 }
 
 impl Canonical for Blob {
@@ -3679,11 +3691,11 @@ impl Canonical for Type {
     //@ open spec fn same_as(&self, other: &Self) -> bool { ty_same(*self, *other) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        encode_ty(self, out, one_down(depth)?)
+        encode_ty(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        decode_ty(input, at, one_down(depth)?)
+        decode_ty(input, at, spent(depth.deeper())?.child())
     }
 }
 
@@ -3693,11 +3705,11 @@ impl Canonical for Value {
     //@ open spec fn same_as(&self, other: &Self) -> bool { value_same(*self, *other) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        encode_value(self, out, one_down(depth)?)
+        encode_value(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        decode_value(input, at, one_down(depth)?)
+        decode_value(input, at, spent(depth.deeper())?.child())
     }
 }
 

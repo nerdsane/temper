@@ -5,7 +5,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::encoding::fields::{Reads, Wrote};
-use crate::encoding::{Canonical, below_of, forms_ascend, one_down, read_byte, read_u64, spent, write_count};
+use crate::encoding::{Canonical, forms_ascend, read_byte, read_u64, spent, write_count};
 //@ use crate::encoding::{
 //@     form_less, highest_first, holds_at, joined, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag,
 //@     lemma_joined_step, lemma_part_holds, lemma_subrange_join,
@@ -2314,7 +2314,7 @@ pub(crate) fn decode_exprs(input: &[u8], at: usize, depth: DepthLeft) -> Result<
     //@         lemma_exprs_ok(other, levels);
     //@     }
     //@ }
-    let below = below_of(depth)?;
+    let below = spent(depth.deeper())?;
     //@ assert(((levels - 1) as nat) == below.left());
     //@ proof {
     //@     assert forall|other: Vec<Expr>| #[trigger] holds_at(input@, at as int, exprs_form(other))
@@ -2947,7 +2947,7 @@ pub(crate) fn decode_arms(input: &[u8], at: usize, depth: DepthLeft) -> Result<(
     //@         lemma_arms_ok(other, levels);
     //@     }
     //@ }
-    let below = below_of(depth)?;
+    let below = spent(depth.deeper())?;
     //@ assert(((levels - 1) as nat) == below.left());
     //@ proof {
     //@     assert forall|other: Vec<MatchArm>| #[trigger] holds_at(input@, at as int, arms_form(other))
@@ -2959,7 +2959,7 @@ pub(crate) fn decode_arms(input: &[u8], at: usize, depth: DepthLeft) -> Result<(
     //@ }
     let (count, mut next) = read_u64(input, at)?;
     //@ let ghost start = next;
-    let mut items = Vec::new();
+    let mut items: Vec<MatchArm> = Vec::new();
     let mut done: u64 = 0;
     //@ proof {
     //@     lemma_arms_form(items);
@@ -3069,11 +3069,11 @@ impl Canonical for Expr {
     //@ open spec fn same_as(&self, other: &Self) -> bool { expr_same(*self, *other) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        encode_expr(self, out, one_down(depth)?)
+        encode_expr(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        decode_expr(input, at, one_down(depth)?)
+        decode_expr(input, at, spent(depth.deeper())?.child())
     }
 }
 

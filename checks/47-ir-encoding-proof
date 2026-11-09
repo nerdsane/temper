@@ -697,11 +697,11 @@ pub mod encoding_theorems {
     {
     }
 
-    proof fn pins_of_Box<T: Canonical>()
+    proof fn pins_of_Box()
         ensures
-            forall|one: Box<T>| #[trigger] one.encoded() == (*one).encoded(),
-            forall|one: Box<T>, levels: nat| #[trigger] one.is_value(levels) == (*one).is_value(levels),
-            forall|one: Box<T>, other: Box<T>| #[trigger] one.same_as(&other) == (*one).same_as(&*other),
+            forall|one: Box<Name>| #[trigger] one.encoded() == (*one).encoded(),
+            forall|one: Box<Name>, levels: nat| #[trigger] one.is_value(levels) == (*one).is_value(levels),
+            forall|one: Box<Name>, other: Box<Name>| #[trigger] one.same_as(&other) == (*one).same_as(&*other),
     {
     }
 

@@ -5,7 +5,7 @@
 use alloc::vec::Vec;
 
 use crate::encoding::fields::*;
-use crate::encoding::{Canonical, one_down, read_byte, spent};
+use crate::encoding::{Canonical, read_byte, spent};
 //@ use crate::encoding::{holds_at, lemma_byte_form, lemma_holds_at_both, lemma_holds_at_tag, lemma_subrange_join};
 use crate::errors::InputError;
 use crate::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
@@ -41,15 +41,27 @@ impl Canonical for Sentence {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.0.same_as(&other.0) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        self.0.encode(out, one_down(depth)?)
+        self.0.encode(out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
         //@ assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded())
         //@     implies holds_at(input@, at as int, value.0.encoded()) by {}
-        let (got_0, next) = Text::decode(input, at, one_down(depth)?)?;
-        Ok((Sentence(got_0), next))
+        sentence_from(input, at, spent(depth.deeper())?.child())
     }
+}
+
+/// Reads the leaf a Sentence is.
+fn sentence_from(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Sentence>
+//@ requires at <= input@.len() <= usize::MAX,
+//@ ensures
+//@     result matches Ok((found, next)) ==> at < next <= input@.len() && found.0.is_value(depth.left())
+//@         && input@.subrange(at as int, next as int) == found.0.encoded(),
+//@     forall|other: Sentence| other.0.is_value(depth.left()) && #[trigger] holds_at(input@, at as int, other.0.encoded())
+//@         ==> (result matches Ok((found, next)) && found.0.same_as(&other.0) && next == at + other.0.encoded().len()),
+{
+    let (got_0, next) = Text::decode(input, at, depth)?;
+    Ok((Sentence(got_0), next))
 }
 
 impl Canonical for Bytes {
@@ -60,15 +72,27 @@ impl Canonical for Bytes {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.0.same_as(&other.0) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        self.0.encode(out, one_down(depth)?)
+        self.0.encode(out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
         //@ assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded())
         //@     implies holds_at(input@, at as int, value.0.encoded()) by {}
-        let (got_0, next) = u64::decode(input, at, one_down(depth)?)?;
-        Ok((Bytes(got_0), next))
+        bytes_from(input, at, spent(depth.deeper())?.child())
     }
+}
+
+/// Reads the leaf a Bytes is.
+fn bytes_from(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Bytes>
+//@ requires at <= input@.len() <= usize::MAX,
+//@ ensures
+//@     result matches Ok((found, next)) ==> at < next <= input@.len() && found.0.is_value(depth.left())
+//@         && input@.subrange(at as int, next as int) == found.0.encoded(),
+//@     forall|other: Bytes| other.0.is_value(depth.left()) && #[trigger] holds_at(input@, at as int, other.0.encoded())
+//@         ==> (result matches Ok((found, next)) && found.0.same_as(&other.0) && next == at + other.0.encoded().len()),
+{
+    let (got_0, next) = u64::decode(input, at, depth)?;
+    Ok((Bytes(got_0), next))
 }
 
 impl Canonical for Milliseconds {
@@ -79,15 +103,27 @@ impl Canonical for Milliseconds {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.0.same_as(&other.0) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        self.0.encode(out, one_down(depth)?)
+        self.0.encode(out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
         //@ assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded())
         //@     implies holds_at(input@, at as int, value.0.encoded()) by {}
-        let (got_0, next) = u64::decode(input, at, one_down(depth)?)?;
-        Ok((Milliseconds(got_0), next))
+        milliseconds_from(input, at, spent(depth.deeper())?.child())
     }
+}
+
+/// Reads the leaf a Milliseconds is.
+fn milliseconds_from(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Milliseconds>
+//@ requires at <= input@.len() <= usize::MAX,
+//@ ensures
+//@     result matches Ok((found, next)) ==> at < next <= input@.len() && found.0.is_value(depth.left())
+//@         && input@.subrange(at as int, next as int) == found.0.encoded(),
+//@     forall|other: Milliseconds| other.0.is_value(depth.left()) && #[trigger] holds_at(input@, at as int, other.0.encoded())
+//@         ==> (result matches Ok((found, next)) && found.0.same_as(&other.0) && next == at + other.0.encoded().len()),
+{
+    let (got_0, next) = u64::decode(input, at, depth)?;
+    Ok((Milliseconds(got_0), next))
 }
 
 impl Canonical for Count {
@@ -98,14 +134,41 @@ impl Canonical for Count {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.0.same_as(&other.0) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        self.0.encode(out, one_down(depth)?)
+        self.0.encode(out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
         //@ assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded())
         //@     implies holds_at(input@, at as int, value.0.encoded()) by {}
-        let (got_0, next) = u64::decode(input, at, one_down(depth)?)?;
-        Ok((Count(got_0), next))
+        count_from(input, at, spent(depth.deeper())?.child())
+    }
+}
+
+/// Reads the leaf a Count is.
+fn count_from(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Count>
+//@ requires at <= input@.len() <= usize::MAX,
+//@ ensures
+//@     result matches Ok((found, next)) ==> at < next <= input@.len() && found.0.is_value(depth.left())
+//@         && input@.subrange(at as int, next as int) == found.0.encoded(),
+//@     forall|other: Count| other.0.is_value(depth.left()) && #[trigger] holds_at(input@, at as int, other.0.encoded())
+//@         ==> (result matches Ok((found, next)) && found.0.same_as(&other.0) && next == at + other.0.encoded().len()),
+{
+    let (got_0, next) = u64::decode(input, at, depth)?;
+    Ok((Count(got_0), next))
+}
+
+impl Parts2 for Superstate {
+    type A = Name;
+    type B = Vec<Name>;
+    //@ open spec fn a(&self) -> Name { self.name }
+    //@ open spec fn b(&self) -> Vec<Name> { self.statuses }
+
+    fn parts(&self) -> (&Name, &Vec<Name>) {
+        (&self.name, &self.statuses)
+    }
+
+    fn of(a: Name, b: Vec<Name>) -> Self {
+        Self { name: a, statuses: b }
     }
 }
 
@@ -117,35 +180,27 @@ impl Canonical for Superstate {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.statuses.same_as(&other.statuses) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write2(&self.name, &self.statuses, out, one_down(depth)?)
+        write_parts2(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_superstate(input, at, depth)
+        read_parts2(input, at, spent(depth.deeper())?.child())
     }
 }
 
-/// Reads a Superstate, and says so of its fields.
-fn read_superstate(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Superstate>
-//@ requires at <= input@.len() <= usize::MAX,
-//@ ensures
-//@     result matches Ok((found, next)) ==> at < next <= input@.len() && depth.left() > 1
-//@         && found.name.is_value((depth.left() - 2) as nat) && found.statuses.is_value((depth.left() - 2) as nat)
-//@         && input@.subrange(at as int, next as int) == fields2(found.name, found.statuses),
-//@     forall|other: Superstate| depth.left() > 1 && other.name.is_value((depth.left() - 2) as nat) && other.statuses.is_value((depth.left() - 2) as nat)
-//@         && #[trigger] holds_at(input@, at as int, fields2(other.name, other.statuses))
-//@         ==> (result matches Ok((found, next)) && found.name.same_as(&other.name) && found.statuses.same_as(&other.statuses)
-//@             && next == at + fields2(other.name, other.statuses).len()),
-{
-    let below = spent(depth.deeper())?;
-    let ((got_name, got_statuses), next) = read2::<Name, Vec<Name>>(input, at, below.child())?;
-    Ok((
-        Superstate {
-            name: got_name,
-            statuses: got_statuses,
-        },
-        next,
-    ))
+impl Parts2 for AlternateId {
+    type A = Name;
+    type B = Vec<Name>;
+    //@ open spec fn a(&self) -> Name { self.name }
+    //@ open spec fn b(&self) -> Vec<Name> { self.fields }
+
+    fn parts(&self) -> (&Name, &Vec<Name>) {
+        (&self.name, &self.fields)
+    }
+
+    fn of(a: Name, b: Vec<Name>) -> Self {
+        Self { name: a, fields: b }
+    }
 }
 
 impl Canonical for AlternateId {
@@ -156,35 +211,30 @@ impl Canonical for AlternateId {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.fields.same_as(&other.fields) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write2(&self.name, &self.fields, out, one_down(depth)?)
+        write_parts2(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_alternate_id(input, at, depth)
+        read_parts2(input, at, spent(depth.deeper())?.child())
     }
 }
 
-/// Reads a AlternateId, and says so of its fields.
-fn read_alternate_id(input: &[u8], at: usize, depth: DepthLeft) -> Reads<AlternateId>
-//@ requires at <= input@.len() <= usize::MAX,
-//@ ensures
-//@     result matches Ok((found, next)) ==> at < next <= input@.len() && depth.left() > 1
-//@         && found.name.is_value((depth.left() - 2) as nat) && found.fields.is_value((depth.left() - 2) as nat)
-//@         && input@.subrange(at as int, next as int) == fields2(found.name, found.fields),
-//@     forall|other: AlternateId| depth.left() > 1 && other.name.is_value((depth.left() - 2) as nat) && other.fields.is_value((depth.left() - 2) as nat)
-//@         && #[trigger] holds_at(input@, at as int, fields2(other.name, other.fields))
-//@         ==> (result matches Ok((found, next)) && found.name.same_as(&other.name) && found.fields.same_as(&other.fields)
-//@             && next == at + fields2(other.name, other.fields).len()),
-{
-    let below = spent(depth.deeper())?;
-    let ((got_name, got_fields), next) = read2::<Name, Vec<Name>>(input, at, below.child())?;
-    Ok((
-        AlternateId {
-            name: got_name,
-            fields: got_fields,
-        },
-        next,
-    ))
+impl Parts2 for ThirdParty {
+    type A = Option<Name>;
+    type B = Option<Name>;
+    //@ open spec fn a(&self) -> Option<Name> { self.owner }
+    //@ open spec fn b(&self) -> Option<Name> { self.destroyed_by }
+
+    fn parts(&self) -> (&Option<Name>, &Option<Name>) {
+        (&self.owner, &self.destroyed_by)
+    }
+
+    fn of(a: Option<Name>, b: Option<Name>) -> Self {
+        Self {
+            owner: a,
+            destroyed_by: b,
+        }
+    }
 }
 
 impl Canonical for ThirdParty {
@@ -195,35 +245,30 @@ impl Canonical for ThirdParty {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.owner.same_as(&other.owner) && self.destroyed_by.same_as(&other.destroyed_by) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write2(&self.owner, &self.destroyed_by, out, one_down(depth)?)
+        write_parts2(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_third_party(input, at, depth)
+        read_parts2(input, at, spent(depth.deeper())?.child())
     }
 }
 
-/// Reads a ThirdParty, and says so of its fields.
-fn read_third_party(input: &[u8], at: usize, depth: DepthLeft) -> Reads<ThirdParty>
-//@ requires at <= input@.len() <= usize::MAX,
-//@ ensures
-//@     result matches Ok((found, next)) ==> at < next <= input@.len() && depth.left() > 1
-//@         && found.owner.is_value((depth.left() - 2) as nat) && found.destroyed_by.is_value((depth.left() - 2) as nat)
-//@         && input@.subrange(at as int, next as int) == fields2(found.owner, found.destroyed_by),
-//@     forall|other: ThirdParty| depth.left() > 1 && other.owner.is_value((depth.left() - 2) as nat) && other.destroyed_by.is_value((depth.left() - 2) as nat)
-//@         && #[trigger] holds_at(input@, at as int, fields2(other.owner, other.destroyed_by))
-//@         ==> (result matches Ok((found, next)) && found.owner.same_as(&other.owner) && found.destroyed_by.same_as(&other.destroyed_by)
-//@             && next == at + fields2(other.owner, other.destroyed_by).len()),
-{
-    let below = spent(depth.deeper())?;
-    let ((got_owner, got_destroyed_by), next) = read2::<Option<Name>, Option<Name>>(input, at, below.child())?;
-    Ok((
-        ThirdParty {
-            owner: got_owner,
-            destroyed_by: got_destroyed_by,
-        },
-        next,
-    ))
+impl Parts2 for ShortLived {
+    type A = Option<Name>;
+    type B = Option<Milliseconds>;
+    //@ open spec fn a(&self) -> Option<Name> { self.destroyed_by }
+    //@ open spec fn b(&self) -> Option<Milliseconds> { self.expires_after }
+
+    fn parts(&self) -> (&Option<Name>, &Option<Milliseconds>) {
+        (&self.destroyed_by, &self.expires_after)
+    }
+
+    fn of(a: Option<Name>, b: Option<Milliseconds>) -> Self {
+        Self {
+            destroyed_by: a,
+            expires_after: b,
+        }
+    }
 }
 
 impl Canonical for ShortLived {
@@ -234,36 +279,12 @@ impl Canonical for ShortLived {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.destroyed_by.same_as(&other.destroyed_by) && self.expires_after.same_as(&other.expires_after) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write2(&self.destroyed_by, &self.expires_after, out, one_down(depth)?)
+        write_parts2(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_short_lived(input, at, depth)
+        read_parts2(input, at, spent(depth.deeper())?.child())
     }
-}
-
-/// Reads a ShortLived, and says so of its fields.
-fn read_short_lived(input: &[u8], at: usize, depth: DepthLeft) -> Reads<ShortLived>
-//@ requires at <= input@.len() <= usize::MAX,
-//@ ensures
-//@     result matches Ok((found, next)) ==> at < next <= input@.len() && depth.left() > 1
-//@         && found.destroyed_by.is_value((depth.left() - 2) as nat) && found.expires_after.is_value((depth.left() - 2) as nat)
-//@         && input@.subrange(at as int, next as int) == fields2(found.destroyed_by, found.expires_after),
-//@     forall|other: ShortLived| depth.left() > 1 && other.destroyed_by.is_value((depth.left() - 2) as nat) && other.expires_after.is_value((depth.left() - 2) as nat)
-//@         && #[trigger] holds_at(input@, at as int, fields2(other.destroyed_by, other.expires_after))
-//@         ==> (result matches Ok((found, next)) && found.destroyed_by.same_as(&other.destroyed_by) && found.expires_after.same_as(&other.expires_after)
-//@             && next == at + fields2(other.destroyed_by, other.expires_after).len()),
-{
-    let below = spent(depth.deeper())?;
-    let ((got_destroyed_by, got_expires_after), next) =
-        read2::<Option<Name>, Option<Milliseconds>>(input, at, below.child())?;
-    Ok((
-        ShortLived {
-            destroyed_by: got_destroyed_by,
-            expires_after: got_expires_after,
-        },
-        next,
-    ))
 }
 
 impl Canonical for Field {
@@ -372,6 +393,27 @@ impl Canonical for Record {
     }
 }
 
+impl Parts3 for InputKey {
+    type A = Name;
+    type B = Type;
+    type C = InputSource;
+    //@ open spec fn a(&self) -> Name { self.name }
+    //@ open spec fn b(&self) -> Type { self.ty }
+    //@ open spec fn c(&self) -> InputSource { self.source }
+
+    fn parts(&self) -> (&Name, &Type, &InputSource) {
+        (&self.name, &self.ty, &self.source)
+    }
+
+    fn of(a: Name, b: Type, c: InputSource) -> Self {
+        Self {
+            name: a,
+            ty: b,
+            source: c,
+        }
+    }
+}
+
 impl Canonical for InputKey {
     //@ open spec fn encoded(&self) -> Seq<u8> { fields3(self.name, self.ty, self.source) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
@@ -380,36 +422,12 @@ impl Canonical for InputKey {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.ty.same_as(&other.ty) && self.source.same_as(&other.source) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write3(&self.name, &self.ty, &self.source, out, one_down(depth)?)
+        write_parts3(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_input_key(input, at, depth)
+        read_parts3(input, at, spent(depth.deeper())?.child())
     }
-}
-
-/// Reads a InputKey, and says so of its fields.
-fn read_input_key(input: &[u8], at: usize, depth: DepthLeft) -> Reads<InputKey>
-//@ requires at <= input@.len() <= usize::MAX,
-//@ ensures
-//@     result matches Ok((found, next)) ==> at < next <= input@.len() && depth.left() > 1
-//@         && found.name.is_value((depth.left() - 2) as nat) && found.ty.is_value((depth.left() - 2) as nat) && found.source.is_value((depth.left() - 2) as nat)
-//@         && input@.subrange(at as int, next as int) == fields3(found.name, found.ty, found.source),
-//@     forall|other: InputKey| depth.left() > 1 && other.name.is_value((depth.left() - 2) as nat) && other.ty.is_value((depth.left() - 2) as nat) && other.source.is_value((depth.left() - 2) as nat)
-//@         && #[trigger] holds_at(input@, at as int, fields3(other.name, other.ty, other.source))
-//@         ==> (result matches Ok((found, next)) && found.name.same_as(&other.name) && found.ty.same_as(&other.ty) && found.source.same_as(&other.source)
-//@             && next == at + fields3(other.name, other.ty, other.source).len()),
-{
-    let below = spent(depth.deeper())?;
-    let ((got_name, got_ty, got_source), next) = read3::<Name, Type, InputSource>(input, at, below.child())?;
-    Ok((
-        InputKey {
-            name: got_name,
-            ty: got_ty,
-            source: got_source,
-        },
-        next,
-    ))
 }
 
 impl Canonical for InputSchema {
@@ -419,15 +437,35 @@ impl Canonical for InputSchema {
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.keys.same_as(&other.keys) }
 
-    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        self.keys.encode(out, one_down(depth)?)
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        let below = spent(depth.deeper())?;
+        self.keys.encode(out, below.child())
     }
 
-    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let below = spent(depth.deeper())?;
         //@ assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded())
         //@     implies holds_at(input@, at as int, value.keys.encoded()) by {}
-        let (keys, next) = Vec::decode(input, at, one_down(depth)?)?;
-        Ok((InputSchema { keys }, next))
+        let (got_keys, next) = Vec::<InputKey>::decode(input, at, below.child())?;
+        Ok((InputSchema { keys: got_keys }, next))
+    }
+}
+
+impl Parts2 for Require {
+    type A = Expr;
+    type B = Sentence;
+    //@ open spec fn a(&self) -> Expr { self.condition }
+    //@ open spec fn b(&self) -> Sentence { self.sentence }
+
+    fn parts(&self) -> (&Expr, &Sentence) {
+        (&self.condition, &self.sentence)
+    }
+
+    fn of(a: Expr, b: Sentence) -> Self {
+        Self {
+            condition: a,
+            sentence: b,
+        }
     }
 }
 
@@ -439,35 +477,12 @@ impl Canonical for Require {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.condition.same_as(&other.condition) && self.sentence.same_as(&other.sentence) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write2(&self.condition, &self.sentence, out, one_down(depth)?)
+        write_parts2(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_require(input, at, depth)
+        read_parts2(input, at, spent(depth.deeper())?.child())
     }
-}
-
-/// Reads a Require, and says so of its fields.
-fn read_require(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Require>
-//@ requires at <= input@.len() <= usize::MAX,
-//@ ensures
-//@     result matches Ok((found, next)) ==> at < next <= input@.len() && depth.left() > 1
-//@         && found.condition.is_value((depth.left() - 2) as nat) && found.sentence.is_value((depth.left() - 2) as nat)
-//@         && input@.subrange(at as int, next as int) == fields2(found.condition, found.sentence),
-//@     forall|other: Require| depth.left() > 1 && other.condition.is_value((depth.left() - 2) as nat) && other.sentence.is_value((depth.left() - 2) as nat)
-//@         && #[trigger] holds_at(input@, at as int, fields2(other.condition, other.sentence))
-//@         ==> (result matches Ok((found, next)) && found.condition.same_as(&other.condition) && found.sentence.same_as(&other.sentence)
-//@             && next == at + fields2(other.condition, other.sentence).len()),
-{
-    let below = spent(depth.deeper())?;
-    let ((got_condition, got_sentence), next) = read2::<Expr, Sentence>(input, at, below.child())?;
-    Ok((
-        Require {
-            condition: got_condition,
-            sentence: got_sentence,
-        },
-        next,
-    ))
 }
 
 impl Canonical for OutcomePaths {
@@ -598,6 +613,21 @@ impl Canonical for Action {
     }
 }
 
+impl Parts2 for HelperFact {
+    type A = Name;
+    type B = Expr;
+    //@ open spec fn a(&self) -> Name { self.name }
+    //@ open spec fn b(&self) -> Expr { self.holds }
+
+    fn parts(&self) -> (&Name, &Expr) {
+        (&self.name, &self.holds)
+    }
+
+    fn of(a: Name, b: Expr) -> Self {
+        Self { name: a, holds: b }
+    }
+}
+
 impl Canonical for HelperFact {
     //@ open spec fn encoded(&self) -> Seq<u8> { fields2(self.name, self.holds) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
@@ -606,35 +636,27 @@ impl Canonical for HelperFact {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.holds.same_as(&other.holds) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write2(&self.name, &self.holds, out, one_down(depth)?)
+        write_parts2(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_helper_fact(input, at, depth)
+        read_parts2(input, at, spent(depth.deeper())?.child())
     }
 }
 
-/// Reads a HelperFact, and says so of its fields.
-fn read_helper_fact(input: &[u8], at: usize, depth: DepthLeft) -> Reads<HelperFact>
-//@ requires at <= input@.len() <= usize::MAX,
-//@ ensures
-//@     result matches Ok((found, next)) ==> at < next <= input@.len() && depth.left() > 1
-//@         && found.name.is_value((depth.left() - 2) as nat) && found.holds.is_value((depth.left() - 2) as nat)
-//@         && input@.subrange(at as int, next as int) == fields2(found.name, found.holds),
-//@     forall|other: HelperFact| depth.left() > 1 && other.name.is_value((depth.left() - 2) as nat) && other.holds.is_value((depth.left() - 2) as nat)
-//@         && #[trigger] holds_at(input@, at as int, fields2(other.name, other.holds))
-//@         ==> (result matches Ok((found, next)) && found.name.same_as(&other.name) && found.holds.same_as(&other.holds)
-//@             && next == at + fields2(other.name, other.holds).len()),
-{
-    let below = spent(depth.deeper())?;
-    let ((got_name, got_holds), next) = read2::<Name, Expr>(input, at, below.child())?;
-    Ok((
-        HelperFact {
-            name: got_name,
-            holds: got_holds,
-        },
-        next,
-    ))
+impl Parts2 for ProofStep {
+    type A = Expr;
+    type B = Vec<Name>;
+    //@ open spec fn a(&self) -> Expr { self.claim }
+    //@ open spec fn b(&self) -> Vec<Name> { self.cites }
+
+    fn parts(&self) -> (&Expr, &Vec<Name>) {
+        (&self.claim, &self.cites)
+    }
+
+    fn of(a: Expr, b: Vec<Name>) -> Self {
+        Self { claim: a, cites: b }
+    }
 }
 
 impl Canonical for ProofStep {
@@ -645,35 +667,12 @@ impl Canonical for ProofStep {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.claim.same_as(&other.claim) && self.cites.same_as(&other.cites) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write2(&self.claim, &self.cites, out, one_down(depth)?)
+        write_parts2(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_proof_step(input, at, depth)
+        read_parts2(input, at, spent(depth.deeper())?.child())
     }
-}
-
-/// Reads a ProofStep, and says so of its fields.
-fn read_proof_step(input: &[u8], at: usize, depth: DepthLeft) -> Reads<ProofStep>
-//@ requires at <= input@.len() <= usize::MAX,
-//@ ensures
-//@     result matches Ok((found, next)) ==> at < next <= input@.len() && depth.left() > 1
-//@         && found.claim.is_value((depth.left() - 2) as nat) && found.cites.is_value((depth.left() - 2) as nat)
-//@         && input@.subrange(at as int, next as int) == fields2(found.claim, found.cites),
-//@     forall|other: ProofStep| depth.left() > 1 && other.claim.is_value((depth.left() - 2) as nat) && other.cites.is_value((depth.left() - 2) as nat)
-//@         && #[trigger] holds_at(input@, at as int, fields2(other.claim, other.cites))
-//@         ==> (result matches Ok((found, next)) && found.claim.same_as(&other.claim) && found.cites.same_as(&other.cites)
-//@             && next == at + fields2(other.claim, other.cites).len()),
-{
-    let below = spent(depth.deeper())?;
-    let ((got_claim, got_cites), next) = read2::<Expr, Vec<Name>>(input, at, below.child())?;
-    Ok((
-        ProofStep {
-            claim: got_claim,
-            cites: got_cites,
-        },
-        next,
-    ))
 }
 
 impl Canonical for Rule {
@@ -725,39 +724,46 @@ impl Canonical for Timer {
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.record.same_as(&other.record) && self.when.same_as(&other.when) && self.fires.same_as(&other.fires) }
 
-    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write4(&self.name, &self.record, &self.when, &self.fires, out, one_down(depth)?)
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        let below = spent(depth.deeper())?;
+        write4(&self.name, &self.record, &self.when, &self.fires, out, below.child())
     }
 
-    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_timer(input, at, depth)
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let below = spent(depth.deeper())?;
+        let ((got_name, got_record, got_when, got_fires), next) =
+            read4::<Name, Name, TimerWhen, Name>(input, at, below.child())?;
+        Ok((
+            Timer {
+                name: got_name,
+                record: got_record,
+                when: got_when,
+                fires: got_fires,
+            },
+            next,
+        ))
     }
 }
 
-/// Reads a Timer, and says so of its fields.
-fn read_timer(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Timer>
-//@ requires at <= input@.len() <= usize::MAX,
-//@ ensures
-//@     result matches Ok((found, next)) ==> at < next <= input@.len() && depth.left() > 1
-//@         && found.name.is_value((depth.left() - 2) as nat) && found.record.is_value((depth.left() - 2) as nat) && found.when.is_value((depth.left() - 2) as nat) && found.fires.is_value((depth.left() - 2) as nat)
-//@         && input@.subrange(at as int, next as int) == fields4(found.name, found.record, found.when, found.fires),
-//@     forall|other: Timer| depth.left() > 1 && other.name.is_value((depth.left() - 2) as nat) && other.record.is_value((depth.left() - 2) as nat) && other.when.is_value((depth.left() - 2) as nat) && other.fires.is_value((depth.left() - 2) as nat)
-//@         && #[trigger] holds_at(input@, at as int, fields4(other.name, other.record, other.when, other.fires))
-//@         ==> (result matches Ok((found, next)) && found.name.same_as(&other.name) && found.record.same_as(&other.record) && found.when.same_as(&other.when) && found.fires.same_as(&other.fires)
-//@             && next == at + fields4(other.name, other.record, other.when, other.fires).len()),
-{
-    let below = spent(depth.deeper())?;
-    let ((got_name, got_record, got_when, got_fires), next) =
-        read4::<Name, Name, TimerWhen, Name>(input, at, below.child())?;
-    Ok((
-        Timer {
-            name: got_name,
-            record: got_record,
-            when: got_when,
-            fires: got_fires,
-        },
-        next,
-    ))
+impl Parts3 for PublishedKey {
+    type A = Name;
+    type B = Type;
+    type C = bool;
+    //@ open spec fn a(&self) -> Name { self.name }
+    //@ open spec fn b(&self) -> Type { self.ty }
+    //@ open spec fn c(&self) -> bool { self.personal }
+
+    fn parts(&self) -> (&Name, &Type, &bool) {
+        (&self.name, &self.ty, &self.personal)
+    }
+
+    fn of(a: Name, b: Type, c: bool) -> Self {
+        Self {
+            name: a,
+            ty: b,
+            personal: c,
+        }
+    }
 }
 
 impl Canonical for PublishedKey {
@@ -768,36 +774,27 @@ impl Canonical for PublishedKey {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.ty.same_as(&other.ty) && self.personal.same_as(&other.personal) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write3(&self.name, &self.ty, &self.personal, out, one_down(depth)?)
+        write_parts3(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_published_key(input, at, depth)
+        read_parts3(input, at, spent(depth.deeper())?.child())
     }
 }
 
-/// Reads a PublishedKey, and says so of its fields.
-fn read_published_key(input: &[u8], at: usize, depth: DepthLeft) -> Reads<PublishedKey>
-//@ requires at <= input@.len() <= usize::MAX,
-//@ ensures
-//@     result matches Ok((found, next)) ==> at < next <= input@.len() && depth.left() > 1
-//@         && found.name.is_value((depth.left() - 2) as nat) && found.ty.is_value((depth.left() - 2) as nat) && found.personal.is_value((depth.left() - 2) as nat)
-//@         && input@.subrange(at as int, next as int) == fields3(found.name, found.ty, found.personal),
-//@     forall|other: PublishedKey| depth.left() > 1 && other.name.is_value((depth.left() - 2) as nat) && other.ty.is_value((depth.left() - 2) as nat) && other.personal.is_value((depth.left() - 2) as nat)
-//@         && #[trigger] holds_at(input@, at as int, fields3(other.name, other.ty, other.personal))
-//@         ==> (result matches Ok((found, next)) && found.name.same_as(&other.name) && found.ty.same_as(&other.ty) && found.personal.same_as(&other.personal)
-//@             && next == at + fields3(other.name, other.ty, other.personal).len()),
-{
-    let below = spent(depth.deeper())?;
-    let ((got_name, got_ty, got_personal), next) = read3::<Name, Type, bool>(input, at, below.child())?;
-    Ok((
-        PublishedKey {
-            name: got_name,
-            ty: got_ty,
-            personal: got_personal,
-        },
-        next,
-    ))
+impl Parts2 for PublishedInput {
+    type A = Name;
+    type B = Vec<PublishedKey>;
+    //@ open spec fn a(&self) -> Name { self.action }
+    //@ open spec fn b(&self) -> Vec<PublishedKey> { self.keys }
+
+    fn parts(&self) -> (&Name, &Vec<PublishedKey>) {
+        (&self.action, &self.keys)
+    }
+
+    fn of(a: Name, b: Vec<PublishedKey>) -> Self {
+        Self { action: a, keys: b }
+    }
 }
 
 impl Canonical for PublishedInput {
@@ -808,35 +805,12 @@ impl Canonical for PublishedInput {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.action.same_as(&other.action) && self.keys.same_as(&other.keys) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write2(&self.action, &self.keys, out, one_down(depth)?)
+        write_parts2(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_published_input(input, at, depth)
+        read_parts2(input, at, spent(depth.deeper())?.child())
     }
-}
-
-/// Reads a PublishedInput, and says so of its fields.
-fn read_published_input(input: &[u8], at: usize, depth: DepthLeft) -> Reads<PublishedInput>
-//@ requires at <= input@.len() <= usize::MAX,
-//@ ensures
-//@     result matches Ok((found, next)) ==> at < next <= input@.len() && depth.left() > 1
-//@         && found.action.is_value((depth.left() - 2) as nat) && found.keys.is_value((depth.left() - 2) as nat)
-//@         && input@.subrange(at as int, next as int) == fields2(found.action, found.keys),
-//@     forall|other: PublishedInput| depth.left() > 1 && other.action.is_value((depth.left() - 2) as nat) && other.keys.is_value((depth.left() - 2) as nat)
-//@         && #[trigger] holds_at(input@, at as int, fields2(other.action, other.keys))
-//@         ==> (result matches Ok((found, next)) && found.action.same_as(&other.action) && found.keys.same_as(&other.keys)
-//@             && next == at + fields2(other.action, other.keys).len()),
-{
-    let below = spent(depth.deeper())?;
-    let ((got_action, got_keys), next) = read2::<Name, Vec<PublishedKey>>(input, at, below.child())?;
-    Ok((
-        PublishedInput {
-            action: got_action,
-            keys: got_keys,
-        },
-        next,
-    ))
 }
 
 impl Canonical for PinnedContract {
@@ -846,15 +820,38 @@ impl Canonical for PinnedContract {
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.inputs.same_as(&other.inputs) }
 
-    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        self.inputs.encode(out, one_down(depth)?)
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        let below = spent(depth.deeper())?;
+        self.inputs.encode(out, below.child())
     }
 
-    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let below = spent(depth.deeper())?;
         //@ assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded())
         //@     implies holds_at(input@, at as int, value.inputs.encoded()) by {}
-        let (inputs, next) = Vec::decode(input, at, one_down(depth)?)?;
-        Ok((PinnedContract { inputs }, next))
+        let (inputs, next) = Vec::<PublishedInput>::decode(input, at, below.child())?;
+        Ok((Self { inputs }, next))
+    }
+}
+
+impl Parts3 for Import {
+    type A = Name;
+    type B = OpaqueId;
+    type C = PinnedContract;
+    //@ open spec fn a(&self) -> Name { self.alias }
+    //@ open spec fn b(&self) -> OpaqueId { self.app_id }
+    //@ open spec fn c(&self) -> PinnedContract { self.contract }
+
+    fn parts(&self) -> (&Name, &OpaqueId, &PinnedContract) {
+        (&self.alias, &self.app_id, &self.contract)
+    }
+
+    fn of(a: Name, b: OpaqueId, c: PinnedContract) -> Self {
+        Self {
+            alias: a,
+            app_id: b,
+            contract: c,
+        }
     }
 }
 
@@ -866,37 +863,12 @@ impl Canonical for Import {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.alias.same_as(&other.alias) && self.app_id.same_as(&other.app_id) && self.contract.same_as(&other.contract) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write3(&self.alias, &self.app_id, &self.contract, out, one_down(depth)?)
+        write_parts3(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_import(input, at, depth)
+        read_parts3(input, at, spent(depth.deeper())?.child())
     }
-}
-
-/// Reads a Import, and says so of its fields.
-fn read_import(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Import>
-//@ requires at <= input@.len() <= usize::MAX,
-//@ ensures
-//@     result matches Ok((found, next)) ==> at < next <= input@.len() && depth.left() > 1
-//@         && found.alias.is_value((depth.left() - 2) as nat) && found.app_id.is_value((depth.left() - 2) as nat) && found.contract.is_value((depth.left() - 2) as nat)
-//@         && input@.subrange(at as int, next as int) == fields3(found.alias, found.app_id, found.contract),
-//@     forall|other: Import| depth.left() > 1 && other.alias.is_value((depth.left() - 2) as nat) && other.app_id.is_value((depth.left() - 2) as nat) && other.contract.is_value((depth.left() - 2) as nat)
-//@         && #[trigger] holds_at(input@, at as int, fields3(other.alias, other.app_id, other.contract))
-//@         ==> (result matches Ok((found, next)) && found.alias.same_as(&other.alias) && found.app_id.same_as(&other.app_id) && found.contract.same_as(&other.contract)
-//@             && next == at + fields3(other.alias, other.app_id, other.contract).len()),
-{
-    let below = spent(depth.deeper())?;
-    let ((got_alias, got_app_id, got_contract), next) =
-        read3::<Name, OpaqueId, PinnedContract>(input, at, below.child())?;
-    Ok((
-        Import {
-            alias: got_alias,
-            app_id: got_app_id,
-            contract: got_contract,
-        },
-        next,
-    ))
 }
 
 impl Canonical for AppMessage {
@@ -936,6 +908,21 @@ impl Canonical for AppMessage {
     }
 }
 
+impl Parts2 for Verifier {
+    type A = Name;
+    type B = Name;
+    //@ open spec fn a(&self) -> Name { self.name }
+    //@ open spec fn b(&self) -> Name { self.key }
+
+    fn parts(&self) -> (&Name, &Name) {
+        (&self.name, &self.key)
+    }
+
+    fn of(a: Name, b: Name) -> Self {
+        Self { name: a, key: b }
+    }
+}
+
 impl Canonical for Verifier {
     //@ open spec fn encoded(&self) -> Seq<u8> { fields2(self.name, self.key) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
@@ -944,35 +931,36 @@ impl Canonical for Verifier {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.key.same_as(&other.key) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write2(&self.name, &self.key, out, one_down(depth)?)
+        write_parts2(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_verifier(input, at, depth)
+        read_parts2(input, at, spent(depth.deeper())?.child())
     }
 }
 
-/// Reads a Verifier, and says so of its fields.
-fn read_verifier(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Verifier>
-//@ requires at <= input@.len() <= usize::MAX,
-//@ ensures
-//@     result matches Ok((found, next)) ==> at < next <= input@.len() && depth.left() > 1
-//@         && found.name.is_value((depth.left() - 2) as nat) && found.key.is_value((depth.left() - 2) as nat)
-//@         && input@.subrange(at as int, next as int) == fields2(found.name, found.key),
-//@     forall|other: Verifier| depth.left() > 1 && other.name.is_value((depth.left() - 2) as nat) && other.key.is_value((depth.left() - 2) as nat)
-//@         && #[trigger] holds_at(input@, at as int, fields2(other.name, other.key))
-//@         ==> (result matches Ok((found, next)) && found.name.same_as(&other.name) && found.key.same_as(&other.key)
-//@             && next == at + fields2(other.name, other.key).len()),
-{
-    let below = spent(depth.deeper())?;
-    let ((got_name, got_key), next) = read2::<Name, Name>(input, at, below.child())?;
-    Ok((
-        Verifier {
-            name: got_name,
-            key: got_key,
-        },
-        next,
-    ))
+impl Parts4 for Route {
+    type A = Name;
+    type B = Text;
+    type C = Verifier;
+    type D = Name;
+    //@ open spec fn a(&self) -> Name { self.name }
+    //@ open spec fn b(&self) -> Text { self.path }
+    //@ open spec fn c(&self) -> Verifier { self.verifier }
+    //@ open spec fn d(&self) -> Name { self.action }
+
+    fn parts(&self) -> (&Name, &Text, &Verifier, &Name) {
+        (&self.name, &self.path, &self.verifier, &self.action)
+    }
+
+    fn of(a: Name, b: Text, c: Verifier, d: Name) -> Self {
+        Self {
+            name: a,
+            path: b,
+            verifier: c,
+            action: d,
+        }
+    }
 }
 
 impl Canonical for Route {
@@ -983,45 +971,27 @@ impl Canonical for Route {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.path.same_as(&other.path) && self.verifier.same_as(&other.verifier) && self.action.same_as(&other.action) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write4(
-            &self.name,
-            &self.path,
-            &self.verifier,
-            &self.action,
-            out,
-            one_down(depth)?,
-        )
+        write_parts4(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_route(input, at, depth)
+        read_parts4(input, at, spent(depth.deeper())?.child())
     }
 }
 
-/// Reads a Route, and says so of its fields.
-fn read_route(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Route>
-//@ requires at <= input@.len() <= usize::MAX,
-//@ ensures
-//@     result matches Ok((found, next)) ==> at < next <= input@.len() && depth.left() > 1
-//@         && found.name.is_value((depth.left() - 2) as nat) && found.path.is_value((depth.left() - 2) as nat) && found.verifier.is_value((depth.left() - 2) as nat) && found.action.is_value((depth.left() - 2) as nat)
-//@         && input@.subrange(at as int, next as int) == fields4(found.name, found.path, found.verifier, found.action),
-//@     forall|other: Route| depth.left() > 1 && other.name.is_value((depth.left() - 2) as nat) && other.path.is_value((depth.left() - 2) as nat) && other.verifier.is_value((depth.left() - 2) as nat) && other.action.is_value((depth.left() - 2) as nat)
-//@         && #[trigger] holds_at(input@, at as int, fields4(other.name, other.path, other.verifier, other.action))
-//@         ==> (result matches Ok((found, next)) && found.name.same_as(&other.name) && found.path.same_as(&other.path) && found.verifier.same_as(&other.verifier) && found.action.same_as(&other.action)
-//@             && next == at + fields4(other.name, other.path, other.verifier, other.action).len()),
-{
-    let below = spent(depth.deeper())?;
-    let ((got_name, got_path, got_verifier, got_action), next) =
-        read4::<Name, Text, Verifier, Name>(input, at, below.child())?;
-    Ok((
-        Route {
-            name: got_name,
-            path: got_path,
-            verifier: got_verifier,
-            action: got_action,
-        },
-        next,
-    ))
+impl Parts2 for KeyHandle {
+    type A = Name;
+    type B = KeyPlace;
+    //@ open spec fn a(&self) -> Name { self.name }
+    //@ open spec fn b(&self) -> KeyPlace { self.place }
+
+    fn parts(&self) -> (&Name, &KeyPlace) {
+        (&self.name, &self.place)
+    }
+
+    fn of(a: Name, b: KeyPlace) -> Self {
+        Self { name: a, place: b }
+    }
 }
 
 impl Canonical for KeyHandle {
@@ -1032,35 +1002,12 @@ impl Canonical for KeyHandle {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.place.same_as(&other.place) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write2(&self.name, &self.place, out, one_down(depth)?)
+        write_parts2(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_key_handle(input, at, depth)
+        read_parts2(input, at, spent(depth.deeper())?.child())
     }
-}
-
-/// Reads a KeyHandle, and says so of its fields.
-fn read_key_handle(input: &[u8], at: usize, depth: DepthLeft) -> Reads<KeyHandle>
-//@ requires at <= input@.len() <= usize::MAX,
-//@ ensures
-//@     result matches Ok((found, next)) ==> at < next <= input@.len() && depth.left() > 1
-//@         && found.name.is_value((depth.left() - 2) as nat) && found.place.is_value((depth.left() - 2) as nat)
-//@         && input@.subrange(at as int, next as int) == fields2(found.name, found.place),
-//@     forall|other: KeyHandle| depth.left() > 1 && other.name.is_value((depth.left() - 2) as nat) && other.place.is_value((depth.left() - 2) as nat)
-//@         && #[trigger] holds_at(input@, at as int, fields2(other.name, other.place))
-//@         ==> (result matches Ok((found, next)) && found.name.same_as(&other.name) && found.place.same_as(&other.place)
-//@             && next == at + fields2(other.name, other.place).len()),
-{
-    let below = spent(depth.deeper())?;
-    let ((got_name, got_place), next) = read2::<Name, KeyPlace>(input, at, below.child())?;
-    Ok((
-        KeyHandle {
-            name: got_name,
-            place: got_place,
-        },
-        next,
-    ))
 }
 
 impl Canonical for StatusQuery {
@@ -1174,6 +1121,27 @@ impl Canonical for Destination {
     }
 }
 
+impl Parts3 for Constraint {
+    type A = Name;
+    type B = Expr;
+    type C = bool;
+    //@ open spec fn a(&self) -> Name { self.answer }
+    //@ open spec fn b(&self) -> Expr { self.holds }
+    //@ open spec fn c(&self) -> bool { self.must_never_fail }
+
+    fn parts(&self) -> (&Name, &Expr, &bool) {
+        (&self.answer, &self.holds, &self.must_never_fail)
+    }
+
+    fn of(a: Name, b: Expr, c: bool) -> Self {
+        Self {
+            answer: a,
+            holds: b,
+            must_never_fail: c,
+        }
+    }
+}
+
 impl Canonical for Constraint {
     //@ open spec fn encoded(&self) -> Seq<u8> { fields3(self.answer, self.holds, self.must_never_fail) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
@@ -1182,36 +1150,12 @@ impl Canonical for Constraint {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.answer.same_as(&other.answer) && self.holds.same_as(&other.holds) && self.must_never_fail.same_as(&other.must_never_fail) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write3(&self.answer, &self.holds, &self.must_never_fail, out, one_down(depth)?)
+        write_parts3(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_constraint(input, at, depth)
+        read_parts3(input, at, spent(depth.deeper())?.child())
     }
-}
-
-/// Reads a Constraint, and says so of its fields.
-fn read_constraint(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Constraint>
-//@ requires at <= input@.len() <= usize::MAX,
-//@ ensures
-//@     result matches Ok((found, next)) ==> at < next <= input@.len() && depth.left() > 1
-//@         && found.answer.is_value((depth.left() - 2) as nat) && found.holds.is_value((depth.left() - 2) as nat) && found.must_never_fail.is_value((depth.left() - 2) as nat)
-//@         && input@.subrange(at as int, next as int) == fields3(found.answer, found.holds, found.must_never_fail),
-//@     forall|other: Constraint| depth.left() > 1 && other.answer.is_value((depth.left() - 2) as nat) && other.holds.is_value((depth.left() - 2) as nat) && other.must_never_fail.is_value((depth.left() - 2) as nat)
-//@         && #[trigger] holds_at(input@, at as int, fields3(other.answer, other.holds, other.must_never_fail))
-//@         ==> (result matches Ok((found, next)) && found.answer.same_as(&other.answer) && found.holds.same_as(&other.holds) && found.must_never_fail.same_as(&other.must_never_fail)
-//@             && next == at + fields3(other.answer, other.holds, other.must_never_fail).len()),
-{
-    let below = spent(depth.deeper())?;
-    let ((got_answer, got_holds, got_must_never_fail), next) = read3::<Name, Expr, bool>(input, at, below.child())?;
-    Ok((
-        Constraint {
-            answer: got_answer,
-            holds: got_holds,
-            must_never_fail: got_must_never_fail,
-        },
-        next,
-    ))
 }
 
 impl Canonical for ModuleContract {
@@ -1347,15 +1291,27 @@ impl Canonical for RecordRef {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.0.same_as(&other.0) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        self.0.encode(out, one_down(depth)?)
+        self.0.encode(out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
         //@ assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded())
         //@     implies holds_at(input@, at as int, value.0.encoded()) by {}
-        let (got_0, next) = Name::decode(input, at, one_down(depth)?)?;
-        Ok((RecordRef(got_0), next))
+        record_ref_from(input, at, spent(depth.deeper())?.child())
     }
+}
+
+/// Reads the leaf a RecordRef is.
+fn record_ref_from(input: &[u8], at: usize, depth: DepthLeft) -> Reads<RecordRef>
+//@ requires at <= input@.len() <= usize::MAX,
+//@ ensures
+//@     result matches Ok((found, next)) ==> at < next <= input@.len() && found.0.is_value(depth.left())
+//@         && input@.subrange(at as int, next as int) == found.0.encoded(),
+//@     forall|other: RecordRef| other.0.is_value(depth.left()) && #[trigger] holds_at(input@, at as int, other.0.encoded())
+//@         ==> (result matches Ok((found, next)) && found.0.same_as(&other.0) && next == at + other.0.encoded().len()),
+{
+    let (got_0, next) = Name::decode(input, at, depth)?;
+    Ok((RecordRef(got_0), next))
 }
 
 impl Canonical for ActionRef {
@@ -1366,15 +1322,27 @@ impl Canonical for ActionRef {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.0.same_as(&other.0) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        self.0.encode(out, one_down(depth)?)
+        self.0.encode(out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
         //@ assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded())
         //@     implies holds_at(input@, at as int, value.0.encoded()) by {}
-        let (got_0, next) = Name::decode(input, at, one_down(depth)?)?;
-        Ok((ActionRef(got_0), next))
+        action_ref_from(input, at, spent(depth.deeper())?.child())
     }
+}
+
+/// Reads the leaf a ActionRef is.
+fn action_ref_from(input: &[u8], at: usize, depth: DepthLeft) -> Reads<ActionRef>
+//@ requires at <= input@.len() <= usize::MAX,
+//@ ensures
+//@     result matches Ok((found, next)) ==> at < next <= input@.len() && found.0.is_value(depth.left())
+//@         && input@.subrange(at as int, next as int) == found.0.encoded(),
+//@     forall|other: ActionRef| other.0.is_value(depth.left()) && #[trigger] holds_at(input@, at as int, other.0.encoded())
+//@         ==> (result matches Ok((found, next)) && found.0.same_as(&other.0) && next == at + other.0.encoded().len()),
+{
+    let (got_0, next) = Name::decode(input, at, depth)?;
+    Ok((ActionRef(got_0), next))
 }
 
 impl Canonical for GroupRef {
@@ -1385,15 +1353,27 @@ impl Canonical for GroupRef {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.0.same_as(&other.0) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        self.0.encode(out, one_down(depth)?)
+        self.0.encode(out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
         //@ assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded())
         //@     implies holds_at(input@, at as int, value.0.encoded()) by {}
-        let (got_0, next) = Name::decode(input, at, one_down(depth)?)?;
-        Ok((GroupRef(got_0), next))
+        group_ref_from(input, at, spent(depth.deeper())?.child())
     }
+}
+
+/// Reads the leaf a GroupRef is.
+fn group_ref_from(input: &[u8], at: usize, depth: DepthLeft) -> Reads<GroupRef>
+//@ requires at <= input@.len() <= usize::MAX,
+//@ ensures
+//@     result matches Ok((found, next)) ==> at < next <= input@.len() && found.0.is_value(depth.left())
+//@         && input@.subrange(at as int, next as int) == found.0.encoded(),
+//@     forall|other: GroupRef| other.0.is_value(depth.left()) && #[trigger] holds_at(input@, at as int, other.0.encoded())
+//@         ==> (result matches Ok((found, next)) && found.0.same_as(&other.0) && next == at + other.0.encoded().len()),
+{
+    let (got_0, next) = Name::decode(input, at, depth)?;
+    Ok((GroupRef(got_0), next))
 }
 
 impl Canonical for RoleRef {
@@ -1404,15 +1384,27 @@ impl Canonical for RoleRef {
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.0.same_as(&other.0) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        self.0.encode(out, one_down(depth)?)
+        self.0.encode(out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
         //@ assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded())
         //@     implies holds_at(input@, at as int, value.0.encoded()) by {}
-        let (got_0, next) = Name::decode(input, at, one_down(depth)?)?;
-        Ok((RoleRef(got_0), next))
+        role_ref_from(input, at, spent(depth.deeper())?.child())
     }
+}
+
+/// Reads the leaf a RoleRef is.
+fn role_ref_from(input: &[u8], at: usize, depth: DepthLeft) -> Reads<RoleRef>
+//@ requires at <= input@.len() <= usize::MAX,
+//@ ensures
+//@     result matches Ok((found, next)) ==> at < next <= input@.len() && found.0.is_value(depth.left())
+//@         && input@.subrange(at as int, next as int) == found.0.encoded(),
+//@     forall|other: RoleRef| other.0.is_value(depth.left()) && #[trigger] holds_at(input@, at as int, other.0.encoded())
+//@         ==> (result matches Ok((found, next)) && found.0.same_as(&other.0) && next == at + other.0.encoded().len()),
+{
+    let (got_0, next) = Name::decode(input, at, depth)?;
+    Ok((RoleRef(got_0), next))
 }
 
 impl Canonical for App {

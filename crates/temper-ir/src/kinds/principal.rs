@@ -54,6 +54,22 @@ impl Principal {
     //@ }
 }
 
+/// A boxed name's form is the name's. A principal holds its kind in a box so that a value stays small.
+impl Canonical for Box<Name> {
+    //@ open spec fn encoded(&self) -> Seq<u8> { (**self).encoded() }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { (**self).is_value(levels) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { (**self).same_as(&**other) }
+
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        (**self).encode(out, depth)
+    }
+
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let (name, next) = Name::decode(input, at, depth)?;
+        Ok((Box::new(name), next))
+    }
+}
+
 impl Canonical for Principal {
     //@ open spec fn encoded(&self) -> Seq<u8> {
     //@     self.caller_kind().encoded() + self.caller_id().encoded() + self.caller_acts_for().encoded() + self.caller_agent_kind().encoded()
