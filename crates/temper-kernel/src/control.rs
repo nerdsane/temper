@@ -12,7 +12,7 @@
 //! `docs/NOT-WIRED.md` gives, so no node has adopted any deploy, and [`ControlRequest::AnswerOf`] says
 //! [`ControlReply::Waiting`] of each one, since an answer says every node has adopted it or lost its lease.
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -684,8 +684,8 @@ impl Control<'_> {
 pub(crate) struct NodeHolds {
     /// What the app serves before anything is deployed.
     pub(crate) first: Serving,
-    /// The bundles whose modules are compiled on this node.
-    pub(crate) compiled: BTreeSet<String>,
+    /// The hashes of the bundles whose modules are compiled on this node.
+    pub(crate) compiled: Vec<String>,
 }
 
 impl NodeHolds {
@@ -696,7 +696,7 @@ impl NodeHolds {
                 bundle: String::new(),
                 control_position: 0,
             },
-            compiled: BTreeSet::new(),
+            compiled: Vec::new(),
         }
     }
 }

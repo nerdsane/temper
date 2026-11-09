@@ -13,7 +13,6 @@
 //! through the IR's one decoder (S-EVOLVE-08), and a door has no bundle to answer from, so a request for an actor with no
 //! files goes to the actor, which claims it (S-CLUSTER-02).
 
-use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -32,8 +31,8 @@ use crate::{ActorMachine, DueTimer, MachineError, Txn};
 pub struct HeldBundle {
     table: TransitionTable,
     serving: Serving,
-    /// Other bundles of this app whose modules are compiled on this node, by hash.
-    also_compiled: BTreeSet<String>,
+    /// The hashes of other bundles of this app whose modules are compiled on this node.
+    also_compiled: Vec<String>,
 }
 
 impl Scoped for HeldBundle {
@@ -46,7 +45,7 @@ impl HeldBundle {
         Self {
             table: TransitionTable::new(app),
             serving,
-            also_compiled: BTreeSet::new(),
+            also_compiled: Vec::new(),
         }
     }
 
@@ -54,13 +53,13 @@ impl HeldBundle {
     /// it was started with.
     #[must_use]
     pub fn also_compiled(mut self, bundle: &str) -> Self {
-        self.also_compiled.insert(String::from(bundle));
+        self.also_compiled.push(String::from(bundle));
         self
     }
 
     fn holds(&self) -> NodeHolds {
         let mut compiled = self.also_compiled.clone();
-        compiled.insert(self.serving.bundle.clone());
+        compiled.push(self.serving.bundle.clone());
         NodeHolds {
             first: self.serving.clone(),
             compiled,

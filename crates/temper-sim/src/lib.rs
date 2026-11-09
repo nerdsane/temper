@@ -1112,7 +1112,11 @@ impl<M: MakesMachine> Sim<M> {
         };
         sim.cluster.record_outputs();
         // What every node is started with comes with no fault of its own: its program has it before it serves.
-        let one_app = sim.options.bundle.clone().map(|bundle| (runtime_name("the-one-app"), bundle));
+        let one_app = sim
+            .options
+            .bundle
+            .clone()
+            .map(|bundle| (runtime_name("the-one-app"), bundle));
         let apps: Vec<(String, HeldBundle)> = one_app.into_iter().chain(sim.options.apps.clone()).collect();
         let mut held = NodeBundles::default();
         let mut holds_any = false;
