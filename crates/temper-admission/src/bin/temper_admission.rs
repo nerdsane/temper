@@ -1,13 +1,19 @@
-//! `temper-admission --bundle <file> --store <directory>`: the install gate as its own program (C-15).
+//! `temper-admission --bundle <file> --store <directory> [--stand-in-passes <file>]`: the install gate as its own program
+//! (C-15).
 //!
-//! It has these two inputs and no modes (S-VERIFY-07). Before anything else it compares its tools with the
+//! It has these two inputs and no modes (S-VERIFY-07), but for one an operator's own machine may add: a file outside every
+//! repo listing the sources the stand-in reviewer passes besides temper-v2's own samples, by their hashes, so that modules
+//! ported from real apps can be admitted there, each verdict naming its reviewer "stand-in reviewer, not a review" (Sesh,
+//! decision 143, item 10). It has no default, and with none named the stand-in passes only the samples. Before anything
+//! else it compares its tools with the
 //! lock and its proof checker with this release's key, and a difference stops it, naming what differs.
 //! Otherwise it journals its verdict and says what it was. Its exit code says whether the bundle was admitted,
 //! and its last line says the rest: `admission: admitted`, `admission: refused` or `admission: will not run`. Told
 //! anything else, it says first what it was built from (C-13), which is the one way to ask a program with no modes.
 
-use temper_admission::gate::{bundle_hash, verdict_of_a_proposal};
+use temper_admission::gate::{bundle_hash, verdict_under_the_stand_in};
 use temper_admission::modules::{ModuleBuilder, ModuleToolPaths};
+use temper_admission::review::StandInReviewer;
 use temper_admission::solvers::Tools;
 use temper_admission::store::journal;
 use temper_admission::tool_lock::compare_with_path;
@@ -22,6 +28,8 @@ enum WillNotRun {
     Tool(temper_admission::tool_lock::ToolRefusal),
     OtherChecker,
     Bundle(temper_io::IoFailure),
+    /// The stand-in's list could not be read, or a line of it is no source's hash.
+    StandInList,
     Store(temper_admission::store::JournalFailure),
 }
 
@@ -29,11 +37,25 @@ enum WillNotRun {
 struct Inputs<'a> {
     bundle: &'a str,
     store: &'a str,
+    stand_in_passes: Option<&'a str>,
 }
 
 fn inputs(args: &[String]) -> Result<Inputs<'_>, WillNotRun> {
     match args {
-        [first, bundle, second, store] if first == "--bundle" && second == "--store" => Ok(Inputs { bundle, store }),
+        [first, bundle, second, store] if first == "--bundle" && second == "--store" => Ok(Inputs {
+            bundle,
+            store,
+            stand_in_passes: None,
+        }),
+        [first, bundle, second, store, third, list]
+            if first == "--bundle" && second == "--store" && third == "--stand-in-passes" =>
+        {
+            Ok(Inputs {
+                bundle,
+                store,
+                stand_in_passes: Some(list),
+            })
+        }
         _ => Err(WillNotRun::Usage),
     }
 }
@@ -52,6 +74,14 @@ fn run(args: &[String]) -> Result<bool, WillNotRun> {
         return Err(WillNotRun::OtherChecker);
     }
     let bundle = read_bytes(inputs.bundle).map_err(WillNotRun::Bundle)?;
+    let reviewer = match inputs.stand_in_passes {
+        None => StandInReviewer::default(),
+        Some(list) => {
+            let text = read_bytes(list).map_err(|_| WillNotRun::StandInList)?;
+            let text = String::from_utf8(text).map_err(|_| WillNotRun::StandInList)?;
+            StandInReviewer::also_passing(&text).map_err(|_| WillNotRun::StandInList)?
+        }
+    };
     let pinned = tools.iter().map(|tool| tool.pinned()).collect();
     let path_of = |name: &str| {
         let found = tools.iter().find(|tool| tool.row.name == name);
@@ -76,7 +106,7 @@ fn run(args: &[String]) -> Result<bool, WillNotRun> {
         store: inputs.store.to_string(),
         artefacts: format!("{}/{}", inputs.store, bundle_hash(&bundle)),
     };
-    let record = verdict_of_a_proposal(&bundle, pinned, &solvers, &mut module_tools);
+    let record = verdict_under_the_stand_in(&bundle, (pinned, &solvers), &mut module_tools, reviewer);
     let path = journal(inputs.store, &record).map_err(WillNotRun::Store)?;
     match &record.refused_at {
         Some(step) => say(&format!("admission: refused {}: {step}: {path}", record.key.bundle)),
@@ -100,7 +130,10 @@ fn main() -> ExitCode {
             match why {
                 WillNotRun::Usage => {
                     say(&format!("admission: {}", built_from::said()));
-                    say("admission: will not run: usage: temper-admission --bundle <file> --store <directory>")
+                    say(
+                        "admission: will not run: usage: temper-admission --bundle <file> --store <directory> \
+                         [--stand-in-passes <file>]",
+                    )
                 }
                 WillNotRun::Tool(refusal) => say(&format!("admission: will not run: {refusal}")),
                 WillNotRun::OtherChecker => {
@@ -113,6 +146,9 @@ fn main() -> ExitCode {
                     ));
                 }
                 WillNotRun::Store(failure) => say(&format!("admission: will not run: the store: {failure:?}")),
+                WillNotRun::StandInList => {
+                    say("admission: will not run: the stand-in's list is no file of sources' hashes, one sha256 a line")
+                }
             }
             ExitCode::FAILURE
         }

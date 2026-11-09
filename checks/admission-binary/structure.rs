@@ -101,8 +101,9 @@ const MACHINE_ALLOWED: [&str; 13] = [
 /// The only function that reads a variable, and the only variable it may read.
 const READS_THE_PATH: &str = "find_on_path";
 const THE_PATH: &str = "\"PATH\"";
-/// What the admission program may be told.
-const FLAGS: [&str; 2] = ["--bundle", "--store"];
+/// What the admission program may be told. On an operator's own machine, a file outside every repo may also name the
+/// sources the stand-in reviewer passes, by their hashes (Sesh, decision 143, item 10: "all yes"), with no default.
+const FLAGS: [&str; 3] = ["--bundle", "--store", "--stand-in-passes"];
 /// Crates the serving binary must not link, beside the `no-serve` group in `checks/crates.txt`: admission
 /// itself, the verifier, and the skin only the verifier's loader calls.
 const NOT_IN_SERVE: [&str; 4] = [ADMISSION, "temper-check", "temper-quint", "temper-quint-parser"];
@@ -328,8 +329,8 @@ fn beyond(who: &str, dump: &Dump, allowed: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// What in this code reads a file, past the one read in the one function that may. An import reads nothing.
-fn reads_elsewhere(who: &str, dump: &Dump, only_in: &str) -> Vec<String> {
+/// What in this code reads a file, past the reads the one function that may makes. An import reads nothing.
+fn reads_elsewhere(who: &str, dump: &Dump, (only_in, may_read): (&str, usize)) -> Vec<String> {
     let reading = dump.names.iter().filter(|(_, names)| names.contains(READS_A_FILE));
     let elsewhere = reading.map(|(owner, _)| owner).filter(|owner| {
         let last = owner.rsplit("::").next().unwrap_or(owner);
@@ -339,8 +340,10 @@ fn reads_elsewhere(who: &str, dump: &Dump, only_in: &str) -> Vec<String> {
         .map(|owner| format!("{who} reads a file in {owner}, and only {only_in} may, for what it was told of"))
         .collect();
     let reads = dump.mentions_of(only_in, READS_A_FILE);
-    if reads != 1 {
-        broken.push(format!("{who} names the file read {reads} times in {only_in}, which may read one thing"));
+    if reads != may_read {
+        broken.push(format!(
+            "{who} names the file read {reads} times in {only_in}, which may read {may_read}"
+        ));
     }
     broken
 }
@@ -519,8 +522,9 @@ fn no_modes(built: &Path) -> Result<Vec<String>> {
     let program = dump(&root, built, ADMISSION, &["--bin", ADMISSION])?;
     let locked = library.literals.get(THE_LOCK).cloned().unwrap_or_default();
     let targets = [
-        ("admission's library", &library, LIBRARY_READS_IN),
-        ("admission's program", &program, PROGRAM_READS_IN),
+        ("admission's library", &library, (LIBRARY_READS_IN, 1)),
+        // The bundle, and the stand-in's list when one is named (decision 143, item 10).
+        ("admission's program", &program, (PROGRAM_READS_IN, 2)),
     ];
     for (who, code, reads_in) in targets {
         broken.extend(beyond(who, code, &ADMISSION_MAY_NAME));
@@ -832,11 +836,21 @@ fn another_build(from: Option<&Path>, to: &Path) -> Result<()> {
     Ok(())
 }
 
-fn link_tools(tools: &[(&str, PathBuf)], directory: &Path) -> Result<()> {
+/// Links each tool into a directory, and gives the search path that finds them: that directory, and then the one the
+/// pinned Verus is in, since admission runs Verus's driver and its solver from beside the Verus it finds (decision 120),
+/// and Verus's z3 is pinned apart from the solver's, so the two can't share one directory.
+fn link_tools(tools: &[(&str, PathBuf)], directory: &Path) -> Result<PathBuf> {
+    let mut search = vec![directory.to_path_buf()];
     for (name, path) in tools {
+        if *name == "verus" {
+            search.extend(path.parent().map(Path::to_path_buf));
+            continue;
+        }
         std::os::unix::fs::symlink(path, directory.join(name)).map_err(|e| format!("{name}: {e}"))?;
     }
-    Ok(())
+    env::join_paths(search)
+        .map(PathBuf::from)
+        .map_err(|e| format!("a search path: {e}"))
 }
 
 /// The real program, on anything it could be told and every search path that should stop it, and then, with
@@ -910,9 +924,9 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
     for (replaced, real) in &tools {
         let swapped = new_dir(work.join(format!("swapped-{replaced}")))?;
         let others: Vec<(&str, PathBuf)> = tools.iter().filter(|(name, _)| name != replaced).cloned().collect();
-        link_tools(&others, &swapped)?;
+        let search = link_tools(&others, &swapped)?;
         another_build(Some(real), &swapped.join(replaced))?;
-        let run = admission(&program, &told_right, &swapped, &[], &work)?;
+        let run = admission(&program, &told_right, &search, &[], &work)?;
         if !run.stopped_naming(replaced) {
             broken.push(format!(
                 "admission with another build of {replaced} did not stop and name it: {}",
@@ -926,7 +940,7 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
 
     // The pinned tools. What it writes depends on nothing else.
     let pinned = new_dir(work.join("pinned"))?;
-    link_tools(&tools, &pinned)?;
+    let pinned = link_tools(&tools, &pinned)?;
     let run = admission(&program, &told_right, &pinned, &[], &work)?;
     if run.said.contains("will not run") {
         return Err(format!("admission would not run with what this machine holds: {}", run.said.trim()));
@@ -980,7 +994,7 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
     ];
     // The same builds found somewhere else on the search path are the same tools.
     let pinned_elsewhere = new_dir(work.join("pinned-elsewhere"))?;
-    link_tools(&tools, &pinned_elsewhere)?;
+    let pinned_elsewhere = link_tools(&tools, &pinned_elsewhere)?;
     // The same bytes under another name too, since a verdict rests on what a bundle holds and not on where.
     let moved = elsewhere.join("the-same-bytes.qnt");
     fs::copy(&bundle, &moved).map_err(|e| format!("{}: {e}", moved.display()))?;

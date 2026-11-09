@@ -7,7 +7,8 @@ use std::process::ExitCode;
 mod common;
 
 use common::{Found, PassesAll, app_files, name, pure_contract};
-use temper_admission::gate::verdict_of_a_proposal;
+use temper_admission::gate::{verdict_of_a_proposal, verdict_under_the_stand_in};
+use temper_admission::review::{NOT_A_REVIEW, StandInReviewer};
 use temper_admission::modules::{BUILT_IN_MODULES, ModuleBuilder, proof_file};
 use temper_admission::solvers::Tools;
 use temper_check::gate::{
@@ -249,6 +250,26 @@ fn through_the_gate(found: &Found, solvers: &str, broken: &mut Vec<String>) {
             "the program's path, past a good proof, should stop for want of the stand-in's answer, and it says {:?}: {:?}",
             unreviewed.review, unreviewed.refused_at
         ));
+    }
+
+    // On an operator's own machine a list may name more sources by their hashes, and the stand-in passes those too, its
+    // version saying it is no review (decision 143, item 10). A line that is no hash refuses the list whole.
+    let listed = format!("{}\n", temper_ir::hash::sha256(SCORES.as_bytes()).hex());
+    match StandInReviewer::also_passing(&listed) {
+        Ok(reviewer) => {
+            let passed = verdict_under_the_stand_in(&whole, (Vec::new(), &tools), &mut builder, reviewer);
+            let labelled = passed.review.answers.iter().all(|answer| answer.reviewer.starts_with(NOT_A_REVIEW));
+            if !passed.is_admitting() || passed.review.answers.is_empty() || !labelled {
+                broken.push(format!(
+                    "a source its operator listed should pass the stand-in, labelled as no review, and it says {:?}: {:?}",
+                    passed.review, passed.refused_at
+                ));
+            }
+        }
+        Err(why) => broken.push(format!("a list of one source's hash was refused: {why:?}")),
+    }
+    if StandInReviewer::also_passing(&format!("{listed}not a hash\n")).is_ok() || StandInReviewer::also_passing("").is_ok() {
+        broken.push("a stand-in's list with a line that is no hash, or with none, was taken".to_string());
     }
 
     let leans = bundle(NO_GUARD, THE_RULE, NO_CONSTRAINT, SCORES);

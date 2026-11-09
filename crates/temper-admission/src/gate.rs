@@ -99,7 +99,16 @@ pub fn verdict_of_a_proposal(
     tools: &Tools,
     module_tools: &mut dyn ModuleTools,
 ) -> VerdictRecord {
-    let mut reviewer = StandInReviewer;
+    verdict_under_the_stand_in(bundle, (pinned_tools, tools), module_tools, StandInReviewer::default())
+}
+
+/// The same, under a stand-in that may also pass the sources an operator listed (decision 143, item 10).
+pub fn verdict_under_the_stand_in(
+    bundle: &[u8],
+    (pinned_tools, tools): (Vec<PinnedTool>, &Tools),
+    module_tools: &mut dyn ModuleTools,
+    mut reviewer: StandInReviewer,
+) -> VerdictRecord {
     let steps = ModuleSteps {
         tools: module_tools,
         reviewer: Some(&mut reviewer),
