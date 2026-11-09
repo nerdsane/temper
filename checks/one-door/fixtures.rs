@@ -92,7 +92,10 @@ fn app() -> App {
     let live = || Sources::Statuses([name("Live")].into_iter().collect());
     let spawn = Effect::Spawn {
         record: name(LINE),
-        id: Expr::Literal(Value::Text(THE_LINE.to_owned().into())),
+        id: Expr::Literal(Value::Id {
+            record: name(LINE),
+            id: opaque(THE_LINE),
+        }),
         fields: [(
             name("status"),
             Expr::Variant {
