@@ -7,7 +7,7 @@
 //! now apply, and a rule is false of a shipped order. Then the actor is rebuilt by the second bundle's machine,
 //! on a new holder after a crash, and on another after a node is lost with its disk. Each time the records read
 //! as they were stored, the log is what it was, row for row, and no label has appeared.
-use super::shipping::{deploy_the_second_bundle, name_of};
+use super::shipping::{both_bundles, name_of};
 use super::truth::{Caller, Run, note, number_of, read, read_of, scripted, status_is, until_it_fires, write};
 use crate::Ending;
 use temper_kernel::commit::{CommitRecord, RefusedFor};
@@ -84,7 +84,7 @@ fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
         ));
     }
 
-    deploy_the_second_bundle();
+    run.deploys_the_second_bundle(1)?;
     let log_before = run.log_on(1, ORDER)?;
     reads_as_stored(run, 1, shipped.position, &closed_log)?;
 
@@ -110,6 +110,7 @@ fn script(run: &mut Run<Caller>) -> Result<(), Failure> {
 
 pub fn run(seed: u64) -> Ending {
     let options = Options {
+        bundle: Some(both_bundles()),
         faults: vec![],
         ..Options::default()
     };

@@ -3,6 +3,7 @@
 use crate::Entry;
 
 mod a_claim_is_released_only_once_its_move_cannot_commit;
+mod a_first_create_through_the_door_claims_its_value_once;
 mod a_grant_for_one_value_is_not_taken_for_another;
 mod a_move_whose_position_moved_runs_again;
 mod a_value_given_up_goes_by_the_kernels_own_follow_on;
@@ -50,6 +51,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_value_is_claimed_under_the_name_the_door_gives_its_actor",
         run: a_value_is_claimed_under_the_name_the_door_gives_its_actor::run,
+    },
+    Entry {
+        name: "a_first_create_through_the_door_claims_its_value_once",
+        run: a_first_create_through_the_door_claims_its_value_once::run,
     },
     Entry {
         name: "each_value_stays_with_one_record_under_faults",
