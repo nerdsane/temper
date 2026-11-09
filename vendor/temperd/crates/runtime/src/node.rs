@@ -157,11 +157,7 @@ impl<A: Actor> Node<A> {
             },
             address: format!("node-{}", settings.node),
             root: settings.root,
-            execution: Config {
-                start_after_snapshot: true,
-                tell_commits: true,
-                ..Config::default()
-            },
+            execution: Config::of_a_node(),
             storage: temperd_storage::Config::default(),
             threads: Threads::default(),
             record: false,

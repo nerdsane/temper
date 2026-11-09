@@ -437,6 +437,17 @@ impl Default for Options {
     }
 }
 
+impl Options {
+    /// A run as a node's program is configured, whatever that is now: DST holds what a node runs.
+    #[must_use]
+    pub fn as_a_node_runs() -> Self {
+        Self {
+            seam: temperd_execution::Config::of_a_node().seam,
+            ..Self::default()
+        }
+    }
+}
+
 impl Debug for Options {
     /// Whether a plant's steps are set, and not what they are. A derive would print the function's
     /// address, which differs on every run.

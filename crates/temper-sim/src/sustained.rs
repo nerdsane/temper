@@ -42,6 +42,12 @@ impl Partition {
 }
 
 impl<M: MakesMachine> Sim<M> {
+    /// The nodes the partition in force keeps from the bucket, for as long as it lasts.
+    #[must_use]
+    pub fn cut_off_from_the_bucket(&self) -> BTreeSet<u64> {
+        self.partition.as_ref().map_or_else(BTreeSet::new, |cut| cut.from_bucket.clone())
+    }
+
     /// The seed picks a side and what it loses: the other nodes, the bucket, or both, or the whole
     /// cluster loses the bucket. It always outlasts a lease, and some outlast keepalive on any lease.
     pub(super) fn begin_partition(&mut self, on: &[u64]) {

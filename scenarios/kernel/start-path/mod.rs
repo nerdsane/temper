@@ -4,11 +4,16 @@ use crate::Entry;
 
 mod a_bad_row_fails_its_own_start;
 mod a_configured_value_that_differs_is_reported_not_applied;
+mod a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there;
+mod a_failed_control_actor_fails_its_app;
 mod a_first_ask_that_fails_is_asked_again;
 mod a_full_store_reports_failed_and_delays_no_one;
+mod a_read_of_no_control_actor_claims_nothing;
 mod a_read_of_no_platform_log_claims_nothing;
 mod a_read_of_nothing_claims_nothing;
+mod a_request_before_ready_waits_for_its_answer;
 mod a_start_that_panics_stays_in_its_app;
+mod a_stored_bundle_that_reads_serves_beside_one_that_does_not;
 mod boot_with_a_corrupt_record_and_a_malformed_bundle;
 mod first_start_records_the_platform_issuer_once;
 mod no_later_start_adds_a_move;
@@ -64,5 +69,25 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "the_door_answers_under_the_apps_own_bundle",
         run: the_door_answers_under_the_apps_own_bundle::run,
+    },
+    Entry {
+        name: "a_failed_control_actor_fails_its_app",
+        run: a_failed_control_actor_fails_its_app::run,
+    },
+    Entry {
+        name: "a_read_of_no_control_actor_claims_nothing",
+        run: a_read_of_no_control_actor_claims_nothing::run,
+    },
+    Entry {
+        name: "a_request_before_ready_waits_for_its_answer",
+        run: a_request_before_ready_waits_for_its_answer::run,
+    },
+    Entry {
+        name: "a_stored_bundle_that_reads_serves_beside_one_that_does_not",
+        run: a_stored_bundle_that_reads_serves_beside_one_that_does_not::run,
+    },
+    Entry {
+        name: "a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there",
+        run: a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there::run,
     },
 ];

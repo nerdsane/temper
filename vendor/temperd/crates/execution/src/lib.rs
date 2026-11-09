@@ -153,6 +153,19 @@ pub struct Config {
     pub tell_commits: bool,
 }
 
+impl Config {
+    /// What a node's program runs on. `temperd_runtime::node` starts a node on this, and a simulator's run of a node
+    /// reads it, so what is checked is what runs.
+    #[must_use]
+    pub fn of_a_node() -> Self {
+        Self {
+            start_after_snapshot: true,
+            tell_commits: true,
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
