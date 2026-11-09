@@ -1357,6 +1357,11 @@ impl<M: MakesMachine> Sim<M> {
     }
     /// A fault, if this transition draws for one, and with no work asked for between faults each does.
     fn drawn_fault(&mut self) -> Option<Step> {
+        if let Some(left) = self.moves_before_a_draw.checked_sub(1) {
+            self.moves_before_a_draw = left;
+            return None;
+        }
+        self.moves_before_a_draw = self.options.work_between_faults;
         self.fault_step()
     }
     /// A fault on this transition, if the seed draws one and one can happen now. Faults come per
