@@ -7,7 +7,6 @@
 
 use alloc::vec::Vec;
 
-use temper_ir::encoding::Canonical;
 use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::principal::Principal;
@@ -15,7 +14,7 @@ use temper_ir::values::Value;
 
 use crate::MachineError;
 use crate::commit::CommitRecord;
-use crate::log::{Reader, log_key, put_bytes, read_value, write_value};
+use crate::log::{Reader, log_key, put_bytes, put_count, read_value, write_u64, write_value};
 use crate::{Row, Txn};
 
 /// The head at a commit, from the head before it and its row's bytes.
@@ -100,7 +99,7 @@ impl CommitRange {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'G'];
         write_value(&Value::Principal(self.principal.clone()), &mut out)?;
-        self.from.encode(&mut out);
+        write_u64(self.from, &mut out);
         Ok(out)
     }
 
@@ -122,10 +121,10 @@ impl CommitRange {
 /// What the machine replies with, of rows it listed.
 pub(crate) fn range_bytes(rows: &[Row]) -> Result<Vec<u8>, MachineError> {
     let mut out = alloc::vec![b'R'];
-    u64::try_from(rows.len()).unwrap_or(u64::MAX).encode(&mut out);
+    put_count(rows.len(), &mut out);
     for (_, row) in rows {
         let commit = CommitRecord::from_row(row)?;
-        commit.position.encode(&mut out);
+        write_u64(commit.position, &mut out);
         put_bytes(&commit.previous_hash, &mut out);
         put_bytes(row, &mut out);
     }
