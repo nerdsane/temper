@@ -11,7 +11,7 @@
 //! unjournaled.
 //!
 //! A [`VaultKey`] is here too, though the vault's sealed values are no part of this table: what a change to the
-//! vault names, which takes its scope from a handle the same way.
+//! vault names, which takes its scope from the data key its app's handle made.
 //!
 //! Not built here: the store that holds blob bytes has no shell yet, so nothing moves these steps but what
 //! `checks/49-one-log-schema` stands in with.
@@ -203,10 +203,12 @@ impl KeyId {
 
 /// Which of the vault's keys: what a change to the vault names (S-DOOR-03). A tenant has one vault, journaled in
 /// its one platform log (S-LOG-11), and its keys are named per app and scoped to the app or to one user, so a name
-/// alone would be every app's. Like a [`KeyId`] it is made from a handle, or read back from what the kernel wrote.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// alone would be every app's. Its scope comes from its app's data key, which only that app's handle makes, so an
+/// app's id in a request finds that key and never becomes a scope. Otherwise it is read back from what the kernel
+/// wrote.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct VaultKey {
-    /// The key prefix of the app it is named in, as the handle gave it.
+    /// The key prefix of the app it is named in, as its data key holds it.
     app: String,
     /// The one user it is scoped to. With none it is scoped to the app.
     user: Option<OpaqueId>,
@@ -214,22 +216,23 @@ pub struct VaultKey {
 }
 
 impl VaultKey {
-    /// A key scoped to the app.
-    pub fn of_app(app: &ScopeHandle<AppScope>, name: Name) -> Self {
-        Self {
-            app: app.app_key_prefix(),
-            user: None,
+    /// A key in the app this data key is of, and no other key has an app to give.
+    fn in_app(app: &KeyId, user: Option<OpaqueId>, name: Name) -> Option<Self> {
+        matches!(app.kind, KeyKind::App).then(|| Self {
+            app: app.scope.clone(),
+            user,
             name,
-        }
+        })
     }
 
-    /// A key scoped to one user of the app.
-    pub fn of_user(app: &ScopeHandle<AppScope>, user: OpaqueId, name: Name) -> Self {
-        Self {
-            app: app.app_key_prefix(),
-            user: Some(user),
-            name,
-        }
+    /// A key scoped to the app this data key is of.
+    pub fn of_app(app: &KeyId, name: Name) -> Option<Self> {
+        Self::in_app(app, None, name)
+    }
+
+    /// A key scoped to one user of the app this data key is of.
+    pub fn of_user(app: &KeyId, user: OpaqueId, name: Name) -> Option<Self> {
+        Self::in_app(app, Some(user), name)
     }
 
     /// The one text this key has, which the log holds. A user's id goes in hex, as in a [`KeyId`], so no value

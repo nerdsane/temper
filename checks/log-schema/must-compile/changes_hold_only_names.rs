@@ -1,6 +1,7 @@
 //! Every form of a change to a store outside every actor, and all each holds, with no `..`: a form that
 //! gained a value or bytes stops this program's build. What a key's id and a vault key hold are closed by their
-//! makers, whose arguments are here too, each taking its scope from a handle.
+//! makers, whose arguments are here too: a key's id takes its scope from a handle, and a vault key from the data key
+//! that handle made.
 
 use temper_ir::limits::Bytes;
 use temper_ir::scope::{AppScope, TenantScope};
@@ -36,7 +37,5 @@ pub const MAKERS: (
     KeyId::short_lived,
 );
 
-pub const VAULT_MAKERS: (
-    fn(&ScopeHandle<AppScope>, Name) -> VaultKey,
-    fn(&ScopeHandle<AppScope>, OpaqueId, Name) -> VaultKey,
-) = (VaultKey::of_app, VaultKey::of_user);
+pub const VAULT_MAKERS: (fn(&KeyId, Name) -> Option<VaultKey>, fn(&KeyId, OpaqueId, Name) -> Option<VaultKey>) =
+    (VaultKey::of_app, VaultKey::of_user);

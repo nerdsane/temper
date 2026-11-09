@@ -10,8 +10,9 @@
 //! - A move that changes the key table, the vault or the blob bytes is one commit that names the key or the hash:
 //!   it reads back, holds no key and no wrapped key, leaves no row beside it, sends nothing and leaves later moves
 //!   as they were. A record of that type holding anything else reads as no change, and no app may declare it.
-//! - A change to the vault names the tenant, the app, the scope and the name, all from a handle, so two apps sealing
-//!   one name journal different changes, and a record naming less, the bare name among them, reads as no change.
+//! - A change to the vault names the tenant, the app, the scope and the name, its app from the data key that app's
+//!   handle made and from no other key, so two apps sealing one name journal different changes, and a record naming
+//!   less, the bare name among them, reads as no change.
 //! - The table: one object per key under the cluster's prefix, one text per id, whatever an id holds. An object
 //!   holds the key only wrapped, opens only under its root key and for its own id, and destroying a key lists its
 //!   id and then deletes its object, so a crash between them is finished by running the steps again.
@@ -429,24 +430,34 @@ fn key_id() -> KeyId {
     KeyId::of_user(&tenant_handle(7), opaque("ada"))
 }
 
+/// A key scoped to this app, with its scope from the data key the app's handle made.
+fn vault_of(app: &ScopeHandle<AppScope>, called: &str) -> VaultKey {
+    VaultKey::of_app(&KeyId::of_app(app), name(called)).expect("an app's data key has an app to give")
+}
+
+/// A key scoped to one user of this app, the same way.
+fn vault_of_user(app: &ScopeHandle<AppScope>, user: &str, called: &str) -> VaultKey {
+    VaultKey::of_user(&KeyId::of_app(app), opaque(user), name(called)).expect("an app's data key has an app to give")
+}
+
 fn vault_key() -> VaultKey {
-    VaultKey::of_app(&app_handle(7, 1), name("stripe"))
+    vault_of(&app_handle(7, 1), "stripe")
 }
 
 /// Keys that differ only in what names them: the tenant, the app, the scope, the user and the name.
 fn every_vault_key() -> Vec<VaultKey> {
-    let (app, stripe) = (app_handle(7, 1), name("stripe"));
+    let app = app_handle(7, 1);
     let mut keys = vec![
-        VaultKey::of_app(&app, stripe.clone()),
-        VaultKey::of_app(&app, name("github")),
-        VaultKey::of_app(&app_handle(7, u128::MAX), stripe.clone()),
-        VaultKey::of_app(&app_handle(8, 1), stripe.clone()),
-        VaultKey::of_user(&app_handle(7, u128::MAX), opaque("ada"), stripe.clone()),
-        VaultKey::of_user(&app, opaque("ada"), name("github")),
+        vault_of(&app, "stripe"),
+        vault_of(&app, "github"),
+        vault_of(&app_handle(7, u128::MAX), "stripe"),
+        vault_of(&app_handle(8, 1), "stripe"),
+        vault_of_user(&app_handle(7, u128::MAX), "ada", "stripe"),
+        vault_of_user(&app, "ada", "github"),
     ];
     // What an id holds is a caller's, so these are what would climb out of a prefix or make two keys one text.
     for held in ["ada", "grace", "../../other-cluster/keys", "a/b", "a", "", "\u{e9}t\u{e9}"] {
-        keys.push(VaultKey::of_user(&app, opaque(held), stripe.clone()));
+        keys.push(vault_of_user(&app, held, "stripe"));
     }
     keys
 }
@@ -554,19 +565,28 @@ fn a_vault_change_names_its_key(rows: &mut Rows, broken: &mut Vec<String>) -> Re
         }
     }
 
+    // Only an app's data key has an app to give: a tenant's, a user's or a record's gives no scope.
+    let (tenant, app) = (tenant_handle(7), app_handle(7, 1));
+    for other in [
+        KeyId::of_tenant(&tenant, TenantKey::Data),
+        KeyId::of_tenant(&tenant, TenantKey::Identity),
+        KeyId::of_user(&tenant, opaque("ada")),
+        KeyId::per_record(&app, name("Order"), opaque("ada")),
+        KeyId::short_lived(&app, name("Order"), opaque("ada"), name("code")),
+    ] {
+        let scoped = VaultKey::of_app(&other, name("stripe"));
+        if scoped.is_some() || VaultKey::of_user(&other, opaque("ada"), name("stripe")).is_some() {
+            broken.push(format!("{other:?} gave a vault key its scope"));
+        }
+    }
+
     // What a key's text holds, written out: its app's own prefix, its scope and its name.
     let (first, second) = (app_handle(7, 1), app_handle(7, u128::MAX));
     let prefix = first.app_key_prefix();
     for (key, wanted) in [
-        (VaultKey::of_app(&first, name("stripe")), format!("{prefix}/app/stripe")),
-        (
-            VaultKey::of_user(&first, opaque("ada"), name("stripe")),
-            format!("{prefix}/user/616461/stripe"),
-        ),
-        (
-            VaultKey::of_app(&second, name("stripe")),
-            format!("{}/app/stripe", second.app_key_prefix()),
-        ),
+        (vault_of(&first, "stripe"), format!("{prefix}/app/stripe")),
+        (vault_of_user(&first, "ada", "stripe"), format!("{prefix}/user/616461/stripe")),
+        (vault_of(&second, "stripe"), format!("{}/app/stripe", second.app_key_prefix())),
     ] {
         if key.text() != wanted {
             broken.push(format!("{key:?} has the text {}, not {wanted}", key.text()));
@@ -576,9 +596,9 @@ fn a_vault_change_names_its_key(rows: &mut Rows, broken: &mut Vec<String>) -> Re
     // Two apps sealing one name journal different changes, and so does one app with its user's key of that name.
     let sealed = |key: VaultKey| OutsideChange::VaultSealed { key };
     let changes = [
-        sealed(VaultKey::of_app(&first, name("stripe"))),
-        sealed(VaultKey::of_app(&second, name("stripe"))),
-        sealed(VaultKey::of_user(&first, opaque("ada"), name("stripe"))),
+        sealed(vault_of(&first, "stripe")),
+        sealed(vault_of(&second, "stripe")),
+        sealed(vault_of_user(&first, "ada", "stripe")),
     ];
     let mut records = Vec::new();
     for change in &changes {

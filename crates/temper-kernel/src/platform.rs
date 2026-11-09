@@ -1127,9 +1127,9 @@ impl Asked<'_> {
             PlatformAction::RecordIdentity => self.record_identity(),
             PlatformAction::ReadIdentity => self.read_identity(),
             // A vault key names its app, and this machine resolves none yet, so it refuses both.
-            PlatformAction::RecordVaultEntry | PlatformAction::ReadVaultEntry => {
-                Err(bad_input("a vault's key names its app, and this machine can't resolve one yet"))
-            }
+            PlatformAction::RecordVaultEntry | PlatformAction::ReadVaultEntry => Err(bad_input(
+                "a vault's key names its app, and this machine can't resolve one yet",
+            )),
             PlatformAction::CreateApp => self.create_app(),
             PlatformAction::RenameApp => self.rename_app(),
             PlatformAction::DeleteApp => self.delete_app(),
