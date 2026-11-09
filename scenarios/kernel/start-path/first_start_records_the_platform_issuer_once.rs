@@ -6,7 +6,7 @@
 //! operator's configuration names, as one journaled move in the cluster's platform log, however many nodes boot at
 //! once. No start after it adds that move or any other, under every fault a seed draws. The kernel makes no key here:
 //! what the log holds is what the operator named.
-use super::starting::{Heard, NODES, PAST_ANY_LEASE_MS, Platform, commits_in, keys, name, naming, scripted};
+use super::starting::{Heard, PAST_ANY_LEASE_MS, Platform, commits_in, keys, name, naming, scripted};
 use crate::Ending;
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformMachine};
 use temper_sim::{Failure, Options};
@@ -38,17 +38,15 @@ fn holds_one_move(run: &mut Platform) -> Result<(), Failure> {
 fn script(run: &mut Platform) -> Result<(), Failure> {
     run.pass(PAST_ANY_LEASE_MS)?;
     holds_one_move(run)?;
+    let restores_before = run.heard.restores;
     run.every_node_restarts()?;
     holds_one_move(run)?;
+    if run.heard.restores == restores_before {
+        return run.fail("the cluster's log was not restored after every node restarted: nothing tested");
+    }
     // The seed's faults, with starts of every kind among them.
     run.sim.run(&mut run.heard)?;
     run.sim.quiet(&mut run.heard)?;
-    if run.heard.restores < NODES.len() as u64 {
-        return run.fail(format!(
-            "{} restores in the whole run: nothing tested",
-            run.heard.restores
-        ));
-    }
     holds_one_move(run)
 }
 
