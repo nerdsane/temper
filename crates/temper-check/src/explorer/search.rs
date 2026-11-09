@@ -14,7 +14,7 @@ use temper_step::explore::{AppFacts, ExploreStep, Instance, Renaming, RuleAt, Ta
 
 use super::bounds::{Renamings, renamings};
 use super::replay::{replay, replay_taking, run_that_breaks_the_rule};
-/*@ use super::replay::is_a_bug; @*/
+/*@ use super::replay::{is_a_bug, is_among, is_real_run}; @*/
 use super::report::{Bounds, BrokenRun, BudgetKind, Defect, Ending, RefusedSend, Report};
 use super::store::{Inserted, StateStore, filled, place_of, same_bytes};
 
@@ -558,12 +558,6 @@ impl Graph {
         }
     }
 
-    /// How many ways it holds, for a proof to read a place by.
-    pub(super) fn ways(&self) -> usize /*@ named count @*/
-    /*@ ensures count == self.ways_held(), @*/ {
-        self.edges.len()
-    }
-
     /// A graph with nothing in it.
     pub(super) fn empty() -> Self /*@ named graph @*/
     /*@ ensures graph.well(), graph.finished() == 0, @*/ {
@@ -778,6 +772,56 @@ pub(super) open spec fn ends_as_it_says<S: ExploreStep>(
     }
 }
 
+/// These moves are a real run from a start state.
+pub open spec fn is_a_run_from_a_start<S: ExploreStep>(step: S, instance: Instance<S::Value>, moves: Seq<S::Move>) -> bool {
+    exists|start: S::State, states: Seq<S::State>| {
+        &&& step.starts_at(instance).contains(start)
+        &&& #[trigger] is_real_run(step, instance, start, moves, states)
+    }
+}
+
+/// Two real runs, the second from where the first ends, are one.
+proof fn runs_join<S: ExploreStep>(
+    step: S,
+    instance: Instance<S::Value>,
+    start: S::State,
+    moves: Seq<S::Move>,
+    states: Seq<S::State>,
+    more: Seq<S::Move>,
+    later: Seq<S::State>,
+)
+    requires
+        is_real_run(step, instance, start, moves, states),
+        is_real_run(step, instance, if states.len() == 0 { start } else { states.last() }, more, later),
+    ensures
+        is_real_run(step, instance, start, moves + more, states + later),
+{
+    let (all_moves, all_states) = (moves + more, states + later);
+    let joined = if states.len() == 0 { start } else { states.last() };
+    assert forall|at: int| 0 <= at < all_moves.len() implies {
+        let before = if at == 0 { start } else { all_states[at - 1] };
+        &&& step.gives(before, all_moves[at], #[trigger] all_states[at])
+        &&& is_among(step, instance, before, all_moves[at])
+    } by {
+        if at < moves.len() {
+            assert(all_moves[at] == moves[at]);
+            assert(all_states[at] == states[at]);
+            if at > 0 {
+                assert(all_states[at - 1] == states[at - 1]);
+            }
+        } else {
+            let on = at - moves.len();
+            assert(all_moves[at] == more[on]);
+            assert(all_states[at] == later[on]);
+            if on > 0 {
+                assert(all_states[at - 1] == later[on - 1]);
+            } else if at > 0 {
+                assert(all_states[at - 1] == states.last());
+            }
+        }
+    }
+}
+
 /// These moves are a bug from some start state.
 pub open spec fn breaks_it_from_some_start<S: ExploreStep>(
     step: S,
@@ -814,6 +858,7 @@ pub open spec fn ending_is_so<S: ExploreStep>(
             Some(rule) => breaks_it_from_some_start(step, instance, rule, run.moves@),
             None => false,
         },
+        Ending::SendRefused(run) => renamings_are_lawful(step, instance, renamings) ==> is_a_run_from_a_start(step, instance, run.moves@),
         _ => true,
     }
 }
@@ -892,6 +937,7 @@ pub open spec fn report_is_so<S: ExploreStep>(
     &&& ending_is_so(step, instance, renamings, rule, report.ending, store, report.depth_reached, states)
     &&& never_enabled_is_so(step, instance, actions, report.never_enabled@, store, states)
     &&& never_taken_is_so(step, instance, branches, report.never_taken@, store, states)
+    &&& forall|at: int| 0 <= at < report.refused_sends@.len() ==> is_a_run_from_a_start(step, instance, #[trigger] report.refused_sends@[at].run.moves@)
     &&& report.bounds.max_depth == limits.max_depth
     &&& report.bounds.max_states == limits.max_states
     &&& report.bounds.bytes_per_state == limits.bytes_per_state
@@ -985,27 +1031,59 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     @*/ {
         /*@ let ghost given = ending; @*/
         let mut ending = ending;
-        let mut refused_sends = Vec::new();
-        let mut claim_false = None;
+        let mut refused_sends: Vec<RefusedSend<S::Move>> = Vec::new();
+        let mut claim_false: Option<BrokenRun<S::Move>> = None;
         for refused in /*@ it: @*/ self.refused_sends.iter()
         /*@
             invariant
                 ending_is_so(*self.step, *self.instance, self.renamings.all@, rule, ending, self.store, self.depth, self.level_end),
                 ending == given || ending is CheckerDefect,
+                forall|at: int| 0 <= at < refused_sends@.len()
+                    ==> is_a_run_from_a_start(*self.step, *self.instance, #[trigger] refused_sends@[at].run.moves@),
+                claim_false matches Some(run) ==> (
+                    renamings_are_lawful(*self.step, *self.instance, self.renamings.all@)
+                        ==> is_a_run_from_a_start(*self.step, *self.instance, run.moves@)
+                ),
         @*/
         {
+            /*@ let ghost kept = refused_sends@; @*/
             match self.refused_run(refused.0, refused.1) {
                 Ok(run) => {
                     if refused.2.is_none() && claim_false.is_none() {
+                        let copied_moves = run.moves.clone();
+                        /*@
+                        proof {
+                            if renamings_are_lawful(*self.step, *self.instance, self.renamings.all@) {
+                                assert forall|one: int| 0 <= one < run.moves@.len() implies #[trigger] copied_moves@[one] == run.moves@[one] by {
+                                    assert(vstd::pervasive::cloned(run.moves@[one], copied_moves@[one]));
+                                    if copied_moves@[one] != run.moves@[one] {
+                                        assert(vstd::pervasive::strictly_cloned(run.moves@[one], copied_moves@[one]));
+                                        copy_is_the_move(*self.step, *self.instance, self.renamings.all@, run.moves@[one], copied_moves@[one]);
+                                    }
+                                }
+                                assert(copied_moves@ =~= run.moves@);
+                            }
+                        }
+                        @*/
                         claim_false = Some(BrokenRun {
                             start: run.start.clone(),
-                            moves: run.moves.clone(),
+                            moves: copied_moves,
                         });
                     }
                     refused_sends.push(RefusedSend {
                         journal_only: refused.2.clone(),
                         run,
                     });
+                    /*@
+                    proof {
+                        assert forall|at: int| 0 <= at < refused_sends@.len()
+                            implies is_a_run_from_a_start(*self.step, *self.instance, #[trigger] refused_sends@[at].run.moves@) by {
+                            if at < kept.len() {
+                                assert(refused_sends@[at] == kept[at]);
+                            }
+                        }
+                    }
+                    @*/
                 }
                 Err(defect) => ending = Ending::CheckerDefect(defect),
             }
@@ -1213,31 +1291,50 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     }
 
     /// The real run that ends in a refused send, once it has replayed and shown that.
-    fn refused_run(&self, index: u32, ordinal: u32) -> Result<BrokenRun<S::Move>, Defect> {
+    fn refused_run(&self, index: u32, ordinal: u32) -> Result<BrokenRun<S::Move>, Defect> /*@ named run @*/
+    /*@
+        ensures
+            run matches Ok(run) ==> is_a_run_from_a_start(*self.step, *self.instance, run.moves@),
+    @*/ {
         let (start, mut moves) = self.real_run(index, Some(ordinal))?;
         let starts = self.step.start(self.instance);
+        /*@ let ghost start_place_of = start; @*/
         let Some(start) = starts.get(start) else {
             return Err(Defect::StateNotStored);
         };
         let Some(last_place) = moves.len().checked_sub(1) else {
             return Err(Defect::SendNotRefused);
         };
+        /*@ let ghost starts_at = *start; @*/
         let mut last = moves.split_off(last_place);
+        /*@ let ghost before = moves@; let ghost final_move = last@; @*/
         let states = replay(self.step, self.instance, start, moves.as_slice())?;
         let state = match states.last() {
             Some(state) => state,
             None => start,
         };
         let mut taken = Taken::none_of(self.facts.branches.len());
-        replay_taking(self.step, self.instance, state, last.as_slice(), &mut taken)?;
+        let at_the_last = replay_taking(self.step, self.instance, state, last.as_slice(), &mut taken)?;
         if !taken.take_refused_send() {
             return Err(Defect::SendNotRefused);
         }
         moves.append(&mut last);
-        Ok(BrokenRun {
+        /*@
+        proof {
+            assert(self.step.starts_at(*self.instance).contains(starts_at)) by {
+                assert(starts@[start_place_of as int] == starts_at);
+            }
+            runs_join(*self.step, *self.instance, starts_at, before, states@, final_move, at_the_last@);
+            assert(moves@ =~= before + final_move);
+            assert(is_real_run(*self.step, *self.instance, starts_at, moves@, states@ + at_the_last@));
+        }
+        @*/
+        let run = BrokenRun {
             start: self.plain_bytes(start),
             moves,
-        })
+        };
+        /*@ proof { assert(is_a_run_from_a_start(*self.step, *self.instance, run.moves@)) by { assert(is_real_run(*self.step, *self.instance, starts_at, run.moves@, states@ + at_the_last@)); } } @*/
+        Ok(run)
     }
 
     /// The ending for what is said the same way of every rule.
@@ -1249,6 +1346,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             ending matches Ending::RanOutOfBudget(kind) ==> end == LevelsEnd::RanOutOfBudget(kind),
             !(ending is Broken),
             !(ending is NeverAnswered),
+            !(ending is SendRefused),
     @*/ {
         match end {
             LevelsEnd::Broken(_) => Ending::CheckerDefect(Defect::RuleNotBroken),
@@ -1307,6 +1405,7 @@ proof fn walk_ending_is_so<S: ExploreStep>(walk: Walk<'_, S>, rule: Option<usize
         ending is Exhausted ==> end is Exhausted,
         ending is HitDepthBound ==> end is HitDepthBound,
         ending matches Ending::RanOutOfBudget(kind) ==> end == LevelsEnd::RanOutOfBudget(kind),
+        !(ending is SendRefused),
         ending matches Ending::Broken(run) ==> match rule {
             Some(rule) => breaks_it_from_some_start(*walk.step, *walk.instance, rule, run.moves@),
             None => false,

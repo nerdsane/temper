@@ -176,21 +176,21 @@ spec fn most_of_a_u64(total: int) -> u64 {
 }
 @*/
 
-fn is_one_of(list: &[String], text: &String) -> bool /*@ named found @*/
+fn is_one_of(list: &[String], text: &str) -> bool /*@ named found @*/
 /*@ ensures found == has_text(list@, text@), @*/
 {
     for one in /*@ it: @*/ list.iter()
     /*@ invariant forall|at: int| 0 <= at < it.index@ ==> #[trigger] list@[at]@ != text@, @*/
     {
         /*@ proof { assert(list@[it.index@ as int] == *one); } @*/
-        if one.as_str() == text.as_str() {
+        if one.as_str() == text {
             return true;
         }
     }
     false
 }
 
-fn each_lists_it<M>(reports: &[Report<M>], which: Listed, text: &String) -> bool /*@ named all @*/
+fn each_lists_it<M>(reports: &[Report<M>], which: Listed, text: &str) -> bool /*@ named all @*/
 /*@ ensures all == each_lists(reports@, which, text@), @*/
 {
     for report in /*@ it: @*/ reports.iter()
@@ -226,7 +226,7 @@ fn what_all_list<M>(rules: &[Report<M>], sends: &[Report<M>], which: Listed, nam
     {
         /*@ let ghost before = kept@; @*/
         /*@ proof { assert(names@[it.index@ as int] == *name); assert(has_text(names@, name@)); } @*/
-        if each_lists_it(rules, which, name) && each_lists_it(sends, which, name) {
+        if each_lists_it(rules, which, name.as_str()) && each_lists_it(sends, which, name.as_str()) {
             let copy = name.clone();
             /*@ proof { assert(copy@ == name@); } @*/
             kept.push(copy);
