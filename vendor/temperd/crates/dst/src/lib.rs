@@ -784,6 +784,14 @@ impl<A: Actor> Cluster<A> {
     pub fn start_node_with(&mut self, node: u64, given: Arc<A::Given>) {
         self.given_to.insert(node, given);
     }
+    /// What this node's life, once booted, starts its actors' code with, which its door reads too.
+    #[must_use]
+    pub fn given_of(&self, node: u64) -> Arc<A::Given> {
+        self.given_to
+            .get(&node)
+            .cloned()
+            .unwrap_or_else(|| self.given.clone())
+    }
     /// How many processes this node has had.
     #[must_use]
     pub fn boots(&self, node: u64) -> u64 {
@@ -941,7 +949,8 @@ impl<A: Actor> Cluster<A> {
     }
     /// The bucket's copy of this actor's change files rots, and its owner record stays. Says how many files did.
     pub fn rot_stored_files(&mut self, actor: &str) -> usize {
-        let prefix = actor_prefix(actor);
+        // Under the actor's own folder: an actor whose name starts with this one's is another actor.
+        let prefix = format!("{}/", actor_prefix(actor));
         self.bucket
             .rot(&prefix, |key| replay::parse_file_key(key).is_some())
     }
@@ -1111,14 +1120,21 @@ impl<A: Actor> Cluster<A> {
     pub fn listing_ended(&mut self, id: IoId) -> Option<Option<bool>> {
         self.listings_ended.remove(&id)
     }
-    /// Every object the bucket holds for this actor.
+    /// Every object the bucket holds for this actor, under its own folder: an actor whose name starts with this
+    /// one's is another actor.
     #[must_use]
     pub fn stored_keys(&self, actor: &str) -> Vec<String> {
-        let prefix = actor_prefix(actor);
+        let prefix = format!("{}/", actor_prefix(actor));
         self.bucket
             .under(&prefix)
             .map(|(key, _)| key.to_owned())
             .collect()
+    }
+    /// The first page of a listing under this prefix, as the bucket answers a request for it now. What a node's door
+    /// reads before anything claims an actor (`temperd_runtime::node::Node::has_files`).
+    #[must_use]
+    pub fn first_page(&self, prefix: &str) -> Response {
+        self.bucket.list_page(prefix, None)
     }
     /// The actors whose names start with this, that the bucket has an owner record for.
     #[must_use]

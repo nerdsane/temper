@@ -5,6 +5,7 @@ use crate::Entry;
 mod a_bad_row_fails_its_own_start;
 mod a_configured_value_that_differs_is_reported_not_applied;
 mod a_door_cut_off_from_the_bucket_says_nothing_of_what_is_there;
+mod a_door_lists_its_own_actors_files_alone;
 mod a_drawn_fault_reaches_a_doors_listing;
 mod a_first_ask_that_fails_is_asked_again;
 mod a_full_store_reports_failed_and_delays_no_one;
@@ -45,6 +46,8 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_drawn_fault_reaches_a_doors_listing",
         run: a_drawn_fault_reaches_a_doors_listing::run,
+        name: "a_door_lists_its_own_actors_files_alone",
+        run: a_door_lists_its_own_actors_files_alone::run,
     },
     Entry {
         name: "ready_means_recovered",
