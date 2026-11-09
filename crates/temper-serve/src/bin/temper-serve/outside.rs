@@ -27,6 +27,8 @@ use temper_kernel::seal::KeyBytes;
 use temper_wasm::{AppModules, DeadlineClock};
 use temperd_runtime::node::{Asked, Confirmed, Node, on_a_thread, run_here};
 
+use crate::WillNotServe;
+
 type ThisNode = Node<Hosted<PlatformMachine>>;
 
 /// The node part of what one app's outside work needs. Each pass and each call has a clone of its own, and no two share
@@ -128,10 +130,10 @@ pub fn start(
     clock: DeadlineClock,
     seed: KeyBytes,
     mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
-) -> std::io::Result<()> {
+) -> Result<(), WillNotServe> {
     let mut works: Vec<AppsWork> = apps
         .into_iter()
-        .filter(|app| !app.modules.is_empty() || app.doors.iter().any(|door| matches!(door, Door::Destination(_))))
+        .filter(|app| !app.modules.is_empty() || app.doors.iter().any(|door| matches!(door, Door::Destination(..))))
         .map(|app| AppsWork {
             control: format!("{}{CONTROL_ACTOR}", app.prefix),
             work: NodeWork::new(OnThisHost::of(node.clone(), &app.doors, Arc::new(app.modules), seed)),
@@ -159,4 +161,5 @@ pub fn start(
             app.work.turn(turn);
         }
     })
+    .map_err(|_| WillNotServe::Node)
 }

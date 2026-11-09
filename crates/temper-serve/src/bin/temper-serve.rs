@@ -12,6 +12,8 @@
 //! What is thin here is in `docs/NOT-WIRED.md` and `docs/FIRST-RUN.md`. It says what it was built from (C-13) as it starts,
 //! and `temper-serve --built-from` says only that.
 
+/// Each app's outside work, in a file beside this one.
+#[path = "temper-serve/outside.rs"]
 mod outside;
 
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -896,8 +898,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let hear_grants = follow_grants(&shell.node, &shell.followed, (told, learned));
     // What each effect's jitter draws from: this boot, under what only this operator's root key says.
     let jitter = sha256(&[seed.as_slice(), boot.to_be_bytes().as_slice()].concat()).0;
-    outside::start(&shell.node, outside_work, host.deadline_clock(), jitter, hear_grants)
-        .map_err(|_| WillNotServe::Node)?;
+    outside::start(&shell.node, outside_work, host.deadline_clock(), jitter, hear_grants)?;
     say(&format!("serve: listening on {}", settings.listen));
     let reading = |held: &[u8]| match frame(held) {
         Framing::More => Reading::More,
