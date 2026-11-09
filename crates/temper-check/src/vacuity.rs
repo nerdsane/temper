@@ -8,11 +8,13 @@
 //! A rule's reads are what its text names: each field of a record type, each table, and a record read whole, where it
 //! is handed on as a value rather than through one of its fields. A move's writes are its effects: each field it sets
 //! on its own record or a child, each child it spawns with the fields it gives, and the records its action creates. A
-//! rule is called vacuous only when none of what it reads is written, so this errs towards admitting: a rule that reads
-//! a record's created or updated time, or any bound value whole while it reads a table, is taken as one a move affects.
+//! field every write of which is one literal, given by every move that creates its record, is that literal in every
+//! record, as a field no move writes is its first value, so neither is a field a move changes. A rule is called
+//! vacuous only when nothing it reads can change, so this errs towards admitting: a rule that reads a record's created
+//! or updated time, or any bound value whole while it reads a table, is taken as one a move affects.
 //! A rule about the policy reads no record and is its own check's (S-VERIFY-03), so it is not asked.
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -34,7 +36,10 @@ use crate::explorer::search::{SearchLimits, Shortcut, search};
 /// What the moves of an app can change.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Writes {
-    /// Each field some effect sets or a spawn gives, by record type and name.
+    /// Each field some move can change, by record type and name: one written with what is not one literal, with two
+    /// literals, or set by one move that creates its record and left by another. A field every move that writes it
+    /// sets to one literal, each creating move among them, is that literal in every record of its type, as is a
+    /// field no move writes, so neither is here.
     pub fields: BTreeSet<(Name, Name)>,
     /// Each record type some move creates: an action's own on an absent record, or a spawned child.
     pub created: BTreeSet<Name>,
@@ -43,40 +48,56 @@ pub struct Writes {
 impl Writes {
     /// Every effect of every action of this app.
     pub fn of(app: &App) -> Self {
-        let mut writes = Writes::default();
+        let mut written: BTreeMap<(Name, Name), Vec<&Expr>> = BTreeMap::new();
+        // Each move that creates a record of a type, by the fields it gives that record.
+        let mut creations: BTreeMap<Name, Vec<BTreeSet<Name>>> = BTreeMap::new();
         for action in &app.actions {
-            if matches!(action.sources, Sources::Absent | Sources::Opening(_)) {
-                writes.created.insert(action.record.clone());
-            }
+            let creates = matches!(action.sources, Sources::Absent | Sources::Opening(_));
+            let mut gives = BTreeSet::new();
             for effect in &action.effects {
                 match effect {
                     Effect::Set {
                         on: Target::This,
                         field,
-                        ..
+                        value,
                     } => {
-                        writes.fields.insert((action.record.clone(), field.clone()));
+                        written.entry((action.record.clone(), field.clone())).or_default().push(value);
+                        gives.insert(field.clone());
                     }
                     Effect::Set {
                         on: Target::Child { record, .. },
                         field,
-                        ..
-                    } => {
-                        writes.fields.insert((record.clone(), field.clone()));
-                    }
+                        value,
+                    } => written.entry((record.clone(), field.clone())).or_default().push(value),
                     Effect::Spawn { record, fields, .. } => {
-                        writes.created.insert(record.clone());
-                        for field in fields.keys() {
-                            writes.fields.insert((record.clone(), field.clone()));
+                        for (field, value) in fields.iter() {
+                            written.entry((record.clone(), field.clone())).or_default().push(value);
                         }
+                        creations.entry(record.clone()).or_default().push(fields.keys().cloned().collect());
                     }
                 }
             }
+            if creates {
+                creations.entry(action.record.clone()).or_default().push(gives);
+            }
         }
-        writes
+        let mut fields = BTreeSet::new();
+        for ((record, field), values) in &written {
+            let first = values.first().copied();
+            let one_literal = matches!(first, Some(Expr::Literal(_))) && values.iter().all(|value| Some(*value) == first);
+            let made = creations.get(record).map(Vec::as_slice).unwrap_or_default();
+            let every_creation_gives_it = !made.is_empty() && made.iter().all(|gives| gives.contains(field));
+            if !(one_literal && every_creation_gives_it) {
+                fields.insert((record.clone(), field.clone()));
+            }
+        }
+        Writes {
+            fields,
+            created: creations.into_keys().collect(),
+        }
     }
 
-    /// Some field of this record type is written.
+    /// Some field of this record type can change.
     fn writes_a_field_of(&self, record: &Name) -> bool {
         self.fields.iter().any(|(written, _)| written == record)
     }
@@ -114,26 +135,27 @@ impl RuleReads {
         };
         waiting.extend(rule.helper_facts.iter().map(|fact| &fact.holds));
         while let Some(expr) = waiting.pop() {
-            match expr {
-                Expr::Field { of, record, field } => {
-                    reads.fields.insert((record.clone(), field.clone()));
-                    // The record whose field this is, read through that field only.
-                    if !matches!(of.as_ref(), Expr::This | Expr::Bound(_)) {
-                        waiting.push(of);
-                    }
+            if let Expr::Field { of, record, field } = expr {
+                reads.fields.insert((record.clone(), field.clone()));
+                // The record whose field this is, read through that field only.
+                if !matches!(of.as_ref(), Expr::This | Expr::Bound(_)) {
+                    waiting.push(of.as_ref());
                 }
-                Expr::Stamp { .. } => reads.unsure = true,
-                Expr::Table(record) | Expr::NextTable(record) => {
-                    reads.tables.insert(record.clone());
-                }
-                Expr::This => match this {
+            } else if let Expr::Table(record) | Expr::NextTable(record) = expr {
+                reads.tables.insert(record.clone());
+            } else if matches!(expr, Expr::Stamp { .. }) {
+                reads.unsure = true;
+            } else if matches!(expr, Expr::This) {
+                match this {
                     Some(record) => {
                         reads.whole.insert(record.clone());
                     }
                     None => reads.unsure = true,
-                },
-                Expr::Bound(_) => reads.bound_whole = true,
-                other => waiting.extend(other.parts()),
+                }
+            } else if matches!(expr, Expr::Bound(_)) {
+                reads.bound_whole = true;
+            } else {
+                waiting.extend(expr.parts());
             }
         }
         reads
@@ -146,15 +168,15 @@ pub fn what_affects(reads: &RuleReads, writes: &Writes) -> Option<String> {
         return Some("it reads a created or updated time, or a record this can't tie to its fields".to_string());
     }
     if let Some((record, field)) = reads.fields.iter().find(|read| writes.fields.contains(*read)) {
-        return Some(format!("a move writes {record}.{field}"));
+        return Some(format!("a move changes {}.{}", record.as_str(), field.as_str()));
     }
     if let Some(record) = reads.tables.iter().find(|record| writes.created.contains(*record)) {
-        return Some(format!("a move creates a {record}"));
+        return Some(format!("a move creates a {}", record.as_str()));
     }
     let whole = reads.whole.iter().chain(reads.bound_whole.then_some(&reads.tables).into_iter().flatten());
     for record in whole {
         if writes.writes_a_field_of(record) || writes.created.contains(record) {
-            return Some(format!("it reads a {record} whole, which a move writes"));
+            return Some(format!("it reads a {} whole, which a move changes", record.as_str()));
         }
     }
     None
@@ -181,10 +203,10 @@ pub fn rules_nothing_affects(app: &App) -> Vec<NothingAffects> {
             let mut named: Vec<String> = reads
                 .fields
                 .iter()
-                .map(|(record, field)| format!("{record}.{field}"))
+                .map(|(record, field)| format!("{}.{}", record.as_str(), field.as_str()))
                 .collect();
-            named.extend(reads.tables.iter().map(|record| format!("the table of {record}")));
-            named.extend(reads.whole.iter().map(|record| format!("a {record} whole")));
+            named.extend(reads.tables.iter().map(|record| format!("the table of {}", record.as_str())));
+            named.extend(reads.whole.iter().map(|record| format!("a {} whole", record.as_str())));
             let reads = if named.is_empty() {
                 "no record".to_string()
             } else {

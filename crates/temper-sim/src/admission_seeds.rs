@@ -109,7 +109,7 @@ pub fn landed_over(runs: &[BTreeMap<FaultKind, u64>]) -> Vec<(String, u64)> {
     FaultKind::ALL
         .iter()
         .map(|kind| {
-            let times = runs.iter().filter_map(|landed| landed.get(kind)).sum();
+            let times: u64 = runs.iter().filter_map(|landed| landed.get(kind)).sum();
             (format!("{kind:?}"), times)
         })
         .collect()

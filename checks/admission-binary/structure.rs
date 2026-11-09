@@ -39,6 +39,11 @@ const ADMISSION: &str = "temper-admission";
 const SERVE: &str = "temper-serve";
 const IO: &str = "temper-io";
 const IR: &str = "temper-ir";
+/// The seed program, which the lock pins by admission's own source tree and not by a sha256 (decision 122).
+const SEEDS: &str = "temper-seeds";
+/// The mark a release's stamp opens with, and the room after it, as `checks/release-integrity/release.rs` writes it.
+const STAMP_MARK: &[u8] = b"TEMPER-V2-BUILT-FROM:";
+const STAMP_ROOM: usize = 146;
 /// What the admission crate may name of the I/O crate: its declared inputs (its arguments, its bundle, the
 /// search path that finds its pinned tools), the store it journals to and the tools it runs.
 const ADMISSION_MAY_NAME: [&str; 10] = [
@@ -693,6 +698,14 @@ fn build_programs(root: &Path, built: &Path) -> Result<PathBuf> {
             .current_dir(root),
         "building the programs",
     )?;
+    // The seed program admission runs as one of its tools, built from this tree with it (S-VERIFY-10).
+    succeed(
+        Command::new("cargo")
+            .args(["build", "-q", "--locked", "-p", "temper-sim", "--bin", SEEDS])
+            .env("CARGO_TARGET_DIR", &target)
+            .current_dir(root),
+        "building the seed program",
+    )?;
     let mut fixtures = Command::new("rustc");
     fixtures
         .args(["--edition", "2024", "--cap-lints", "allow", "-o"])
@@ -807,6 +820,23 @@ fn another_build(from: Option<&Path>, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The seed program as a release from another source tree would stamp it: built from this tree, and no build admission
+/// may run, since admission here was built from this tree and stamped by nothing.
+fn another_source(from: &Path, to: &Path) -> Result<()> {
+    let mut bytes = fs::read(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    let blank = [STAMP_MARK, &[b' '; STAMP_ROOM]].concat();
+    let at = bytes
+        .windows(blank.len())
+        .position(|window| window == blank.as_slice())
+        .ok_or(format!("{} holds no blank stamp", from.display()))?;
+    let words = format!("{} {} {}", "1".repeat(40), "2".repeat(40), "3".repeat(64));
+    let start = at + STAMP_MARK.len();
+    bytes[start..start + STAMP_ROOM].copy_from_slice(words.as_bytes());
+    fs::write(to, bytes).map_err(|e| format!("{}: {e}", to.display()))?;
+    succeed(Command::new("chmod").arg("755").arg(to), "chmod")?;
+    Ok(())
+}
+
 fn link_tools(tools: &[(&str, PathBuf)], directory: &Path) -> Result<()> {
     for (name, path) in tools {
         std::os::unix::fs::symlink(path, directory.join(name)).map_err(|e| format!("{name}: {e}"))?;
@@ -874,19 +904,24 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
         broken.push("admission journaled something from a run its tools should have stopped".to_string());
     }
 
-    let Some(tools) = pinned_tools() else {
+    let Some(mut tools) = pinned_tools() else {
         if broken.is_empty() {
             return Err("the pinned tools are not on this machine, so the runs that need them could not run".to_string());
         }
         return Ok(broken);
     };
+    tools.push((SEEDS, debug.join(SEEDS)));
 
     // The real tools, with one replaced by another build of itself.
     for (replaced, real) in &tools {
         let swapped = new_dir(work.join(format!("swapped-{replaced}")))?;
         let others: Vec<(&str, PathBuf)> = tools.iter().filter(|(name, _)| name != replaced).cloned().collect();
         link_tools(&others, &swapped)?;
-        another_build(Some(real), &swapped.join(replaced))?;
+        if *replaced == SEEDS {
+            another_source(real, &swapped.join(replaced))?;
+        } else {
+            another_build(Some(real), &swapped.join(replaced))?;
+        }
         let run = admission(&program, &told_right, &swapped, &[], &work)?;
         if !run.stopped_naming(replaced) {
             broken.push(format!(
@@ -996,7 +1031,9 @@ fn runs(root: &Path, debug: &Path, built: &Path) -> Result<Vec<String>> {
 
     // The verdict's basis names each tool's hash, and another bundle is another key.
     let record = String::from_utf8_lossy(first).into_owned();
-    for (name, path) in &tools {
+    for (program, path) in &tools {
+        // A verdict names the seed program as its lock row does, by the field that holds its path.
+        let name = &program.strip_prefix("temper-").unwrap_or(*program);
         let out = succeed(Command::new("sha256sum").arg(path), "sha256sum")?;
         let hash = String::from_utf8_lossy(&out.stdout);
         let hash = hash.split_whitespace().next().unwrap_or_default();

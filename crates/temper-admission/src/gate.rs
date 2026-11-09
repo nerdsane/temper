@@ -2,13 +2,14 @@
 //! needs the solvers is here, and the verdict with them reads no clock, variable or machine state (S-VERIFY-07).
 
 pub use temper_check::gate::STEPS;
-use temper_check::gate::{Judged, RULE_VERDICTS, STORED_RECORDS, judge, verdict_record_of};
+use temper_check::gate::{Judged, LastStep, RULE_VERDICTS, STORED_RECORDS, judge, verdict_record_of};
 use temper_ir::kinds::App;
 use temper_ir::verdict_record::{PinnedTool, RuleOutcome, RuleVerdict, VerdictRecord};
 
 use crate::proof_budget::ProofStore;
 use crate::rules::{RuleJudgement, judge_rules};
 use crate::solvers::Tools;
+use crate::vacuity::{SeedTools, seeds_of, vacuity_of};
 
 /// A bundle with a rule stops here for now, whose every rule is admitted: `checks/44-admission-no-modes` holds that no
 /// run admits one while its record names a step not run.
@@ -83,8 +84,61 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
     }
 }
 
-/// The verdict on a bundle, from nothing but its bytes and the pinned tools. Nothing here reads a clock,
-/// a variable or the machine, so anyone holding those gets this record, byte for byte (S-VERIFY-07).
+/// The last step: the vacuity checks, then the seeds if the seed program was named. A step that refuses stops there.
+fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>) -> LastStep {
+    let mut bounds = match vacuity_of(app) {
+        Ok(lines) => lines,
+        Err(why) => {
+            return LastStep {
+                refused: Some(why),
+                ..LastStep::not_run()
+            };
+        }
+    };
+    let Some(seeds) = seeds else {
+        return LastStep {
+            bounds,
+            ..LastStep::not_run()
+        };
+    };
+    match seeds_of(bundle, seeds) {
+        Ok(lines) => {
+            bounds.extend(lines);
+            LastStep {
+                refused: None,
+                bounds,
+                whole: true,
+            }
+        }
+        Err(why) => LastStep {
+            refused: Some(why),
+            bounds,
+            whole: false,
+        },
+    }
+}
+
+/// The verdict on a bundle, from nothing but its bytes and the pinned tools, with no seed program named, so its basis
+/// names the last step as not run. Nothing here reads a clock, a variable or the machine, so anyone holding those gets
+/// this record, byte for byte (S-VERIFY-07).
 pub fn verdict_with(bundle: &[u8], pinned_tools: Vec<PinnedTool>, tools: &Tools) -> VerdictRecord {
-    verdict_record_of(bundle, judge(bundle, |app| judge_every_rule(app, tools)), pinned_tools)
+    let judged = judge(bundle, |app| judge_every_rule(app, tools), |app| last_step(app, bundle, None));
+    verdict_record_of(bundle, judged, pinned_tools)
+}
+
+/// The verdict as admission's program gives it: with the seed program, which the lock pinned by admission's own source
+/// tree, so every step runs. The seed program reads nothing but the bundle, so this too is the same record for anyone
+/// holding the same inputs.
+pub fn verdict_with_seeds(
+    bundle: &[u8],
+    pinned_tools: Vec<PinnedTool>,
+    tools: &Tools,
+    seeds: &SeedTools,
+) -> VerdictRecord {
+    let judged = judge(
+        bundle,
+        |app| judge_every_rule(app, tools),
+        |app| last_step(app, bundle, Some(seeds)),
+    );
+    verdict_record_of(bundle, judged, pinned_tools)
 }
