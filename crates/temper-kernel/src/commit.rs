@@ -189,7 +189,7 @@ impl Conditional {
         match self.if_match {
             Some(position) => {
                 out.push(1);
-                position.encode(&mut out);
+                write_u64(position, &mut out);
             }
             None => out.push(0),
         }
@@ -505,7 +505,7 @@ impl MoveReply {
             }
             Self::Replayed { position } => {
                 out.push(b'p');
-                position.encode(&mut out);
+                write_u64(*position, &mut out);
             }
         }
         Ok(out)

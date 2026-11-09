@@ -9,7 +9,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use temper_ir::encoding::Canonical;
+use temper_ir::encoding::write_u64;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::HISTORY_WINDOW;
@@ -18,7 +18,7 @@ use temper_step::integers::add;
 
 use crate::MachineError;
 use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply, RefusedFor};
-use crate::log::{LOG_PREFIX, put_bytes, put_count, put_text, write_value};
+use crate::log::{LOG_PREFIX, put_bytes, put_count, write_value};
 
 /// Every row of the dedup index starts with this: its rows are the log's, each holding its commit's entry.
 pub const DEDUP_PREFIX: &[u8] = LOG_PREFIX;
@@ -104,12 +104,18 @@ pub(crate) fn params_digest(record: &OpaqueId, input: &[(String, Value)]) -> Res
     Ok(sha256(&fed).0.to_vec())
 }
 
+/// What goes into a digest, framed by its count so that two parts can't read as one. A digest is never read back.
+fn feed(bytes: &[u8], fed: &mut Vec<u8>) {
+    write_u64(u64::try_from(bytes.len()).unwrap_or(u64::MAX), fed);
+    fed.extend_from_slice(bytes);
+}
+
 /// What a repeat is compared by: the action, the digest of the params and the principal.
 pub(crate) fn fingerprint(action: &Name, params: &[u8], principal: &Principal) -> Result<Vec<u8>, MachineError> {
     let mut fed = Vec::new();
-    put_text(action.as_str(), &mut fed);
-    put_bytes(params, &mut fed);
-    write_value(&Value::Principal(principal.clone()), &mut fed)?;
+    write(action, &mut fed)?;
+    put_bytes(params, &mut fed)?;
+    write(principal, &mut fed)?;
     Ok(sha256(&fed).0.to_vec())
 }
 
@@ -118,10 +124,19 @@ pub(crate) fn fingerprint(action: &Name, params: &[u8], principal: &Principal) -
 pub fn follow_on_key(sender: &str, parent: &CommitKey, position: u64, step: u64) -> CommitKey {
     // A kernel move's digest starts with its own form's kind, and this kind is not it, so the two never meet.
     let mut fed = alloc::vec![b'f'];
-    put_text(sender, &mut fed);
-    parent.put(&mut fed);
-    position.encode(&mut fed);
-    step.encode(&mut fed);
+    feed(sender.as_bytes(), &mut fed);
+    match parent {
+        CommitKey::Caller(key) => {
+            fed.push(b'c');
+            feed(key.as_bytes(), &mut fed);
+        }
+        CommitKey::Kernel(key) => {
+            fed.push(b'k');
+            feed(key, &mut fed);
+        }
+    }
+    write_u64(position, &mut fed);
+    write_u64(step, &mut fed);
     CommitKey::Kernel(sha256(&fed).0.to_vec())
 }
 
@@ -134,6 +149,6 @@ pub(crate) fn kernel_move_key(asked: &KernelMove) -> CommitKey {
 pub(crate) fn give_up_key(arming: u64, timer: &Name) -> CommitKey {
     let cause = KernelCause::GiveUp { arming };
     let mut fed = KernelMove { cause }.to_bytes();
-    put_text(timer.as_str(), &mut fed);
+    feed(timer.as_str().as_bytes(), &mut fed);
     CommitKey::Kernel(sha256(&fed).0.to_vec())
 }
