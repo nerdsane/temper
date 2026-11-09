@@ -2,7 +2,7 @@
 //! exactly these, which `checks/49-quint-skin` holds.
 
 /// Quint's own names for what the skin lowers, and the library's.
-pub const OPERATORS: [&str; 82] = [
+pub const OPERATORS: [&str; 83] = [
     "and",
     "or",
     "not",
@@ -73,6 +73,7 @@ pub const OPERATORS: [&str; 82] = [
     "is_app",
     "is_platform",
     "is_anonymous",
+    "agent_kind_is",
     "by_request",
     "by_timer",
     "by_intent",

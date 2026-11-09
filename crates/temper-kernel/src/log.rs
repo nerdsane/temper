@@ -180,18 +180,27 @@ fn put_value(value: &Value, depth: DepthLeft, out: &mut Vec<u8>) -> Result<(), I
             out.push(b'U');
             put_text(id.as_str(), out);
         }
-        Value::Principal(principal) => {
-            out.push(b'P');
-            out.push(caller_kind_tag(principal.kind()));
-            put_text(principal.id().as_str(), out);
-            match principal.acting_for() {
-                Some(person) => {
-                    out.push(1);
-                    put_text(person.as_str(), out);
-                }
-                None => out.push(0),
+        Value::Principal(principal) => match (principal.agent_kind(), principal.acting_for()) {
+            // An agent of a kind has a letter of its own, so every other principal's form stays as it was.
+            (Some(kind), Some(person)) => {
+                out.push(b'A');
+                put_text(principal.id().as_str(), out);
+                put_text(person.as_str(), out);
+                put_text(kind.as_str(), out);
             }
-        }
+            (_, acting_for) => {
+                out.push(b'P');
+                out.push(caller_kind_tag(principal.kind()));
+                put_text(principal.id().as_str(), out);
+                match acting_for {
+                    Some(person) => {
+                        out.push(1);
+                        put_text(person.as_str(), out);
+                    }
+                    None => out.push(0),
+                }
+            }
+        },
     }
     Ok(())
 }
@@ -344,6 +353,11 @@ impl<'a> Reader<'a> {
                 let id = self.id()?;
                 let acting_for = if self.present()? { Some(self.id()?) } else { None };
                 Value::Principal(Principal::verified(kind, id, acting_for))
+            }
+            b'A' => {
+                let id = self.id()?;
+                let person = self.id()?;
+                Value::Principal(Principal::verified_agent(id, person, Some(self.name()?)))
             }
             _ => return Err(malformed("a stored value's kind")),
         })

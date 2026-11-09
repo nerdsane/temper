@@ -162,6 +162,22 @@ pub const QUINT_TOKENS_READ_AGAIN: Limit<Count> = Limit::new(
     Reason::Attack("a Quint file built so that every reading of it dies at its end"),
 );
 
+/// How long what a request presents may be. It is read before its signature is checked, so what it costs to read
+/// is what anyone at all can make a node spend (S-AUTH-02).
+pub const PRESENTED_BYTES: Limit<Bytes> = Limit::new(
+    "what a request presents as its credential",
+    Bytes(16_384),
+    Reason::Attack("a credential made long so that reading it costs more than refusing it should"),
+);
+
+/// How many keys one issuer's set may hold: its current key and those on their way in or out (S-AUTH-02). Every
+/// verification looks in the set, and every fold of its log reads it.
+pub const ISSUER_KEYS: Limit<Count> = Limit::new(
+    "keys in one issuer's set",
+    Count(16),
+    Reason::Attack("a key set made long so that every verification, and every fold of its log, costs more"),
+);
+
 /*~ verus! { ~*/
 
 /// How many more levels a recursive function may go. Every recursive function in kernel code takes one
@@ -432,7 +448,7 @@ pub const PROOF_CHECKER_VERSION: Limit<Count> = Limit::new(
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(3),
+    Count(4),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 
