@@ -14,8 +14,9 @@ use temper_ir::values::{Name, OpaqueId, Value};
 
 use crate::log::Reader;
 use crate::platform::{PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, field, key_named};
+use crate::scope::RunningScope;
 use crate::status::{ActorReport, Placed};
-use crate::{MachineError, Row, Txn};
+use crate::{MachineError, NodeRow, OnNode, Row, Txn};
 
 /// What a cluster's first start's asks are told from any caller's by, which every node's shares, so that one move
 /// delivered by two nodes or twice is one move.
@@ -532,6 +533,17 @@ impl Txn for NothingStored {
         self.wrote = true;
         Ok(())
     }
+}
+
+/// An actor with no files runs in no holder's node, so it finds nothing there and leaves nothing.
+impl OnNode for NothingStored {
+    fn running(&self) -> Option<&RunningScope> {
+        None
+    }
+    fn on_node(&self, _row: NodeRow) -> Option<Vec<u8>> {
+        None
+    }
+    fn tell_node(&mut self, _row: NodeRow, _value: &[u8]) {}
 }
 
 /// Why what a host holds of a bundle can't be loaded (S-TENANT-05).

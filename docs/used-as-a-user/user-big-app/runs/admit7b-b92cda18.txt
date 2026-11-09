@@ -1,0 +1,16 @@
+==== shop-one-record-rules
+fill exit 0 in 3.67s; read: moves=35 moves_with_modules=0 rules=5
+admission: refused 7db24614d10c5e321c2acf6c03b75da60cfbf6670c2d92fc0fa06ae5d338ce0f: the evolution check against stored records: it has not landed, so this step can't run: st7/shop-one-record-rules/7db24614d10c5e321c2acf6c03b75da60cfbf6670c2d92fc0fa06ae5d338ce0f/1-1-6-0-4.verdict
+admission exit 1 in 85.53s
+refused-at the evolution check against stored records: it has not landed, so this step can't run
+rule never_owes_below_zero proven
+rule stock_never_below_zero proven
+rule bench_is_never_overfull proven
+rule labour_never_below_zero proven
+rule amount_never_below_zero proven
+bound never_owes_below_zero explored to depth 2: 596 states, 15000 moves tried; cvc5 7230 z3 9204 checker 134; ran out of states per rule
+bound stock_never_below_zero explored to depth 1: 135 states, 15000 moves tried; cvc5 7759 z3 9741 checker 237; ran out of states per rule
+bound bench_is_never_overfull explored to depth 1: 135 states, 15000 moves tried; cvc5 8098 z3 9650 checker 301; ran out of states per rule
+bound labour_never_below_zero explored to depth 1: 135 states, 15000 moves tried; cvc5 6144 z3 8544 checker 17; ran out of states per rule
+bound amount_never_below_zero explored to depth 1: 75 states, 15000 moves tried; cvc5 6073 z3 8514 checker 10; ran out of states per rule
+ 18:55:25 up 22:54,  0 user,  load average: 102.32, 97.20, 97.81
