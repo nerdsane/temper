@@ -39,6 +39,7 @@ use runs::Runs;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::node_task;
+use temper_host::store_said;
 use temper_ir::limits::{ACTOR_IDLE_PERIOD, WAKE_SCAN_EVERY};
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::history::{HistoryOutcome, history_outcome};
@@ -49,7 +50,7 @@ use temper_kernel::refusal::TypedRefusal;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{
-    AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, app_status_of,
+    AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, StoreSaid, app_status_of,
 };
 use temper_kernel::status::{ActorReport, Placed};
 use temper_kernel::{ActorMachine, MakesMachine, Row};
@@ -1464,11 +1465,11 @@ impl<M: MakesMachine> Sim<M> {
         self.take(step, scenario)
     }
 
-    /// A caller's request as a node's door takes it, through what a real node's door runs: an actor it holds gets it, and
-    /// for any other `temperd_storage::names::Listing` asks the bucket and [`at_the_door`] says what comes of that
-    /// (S-CLUSTER-02). Only the bucket is the simulator's, so whatever the seed does to a request it does to a listing. A
-    /// caller of a node that is down hears what a connection refused says, and so does one whose node died with its
-    /// listing out.
+    /// A caller's request as a node's door takes it, through what a real node's door runs: `temperd_storage::names::Listing`
+    /// asks the bucket and [`at_the_door`] says what comes of that (S-CLUSTER-02). Only the bucket is the simulator's, so
+    /// whatever the seed does to a request it does to a listing. A real node keeps which actors it has seen a file of, to
+    /// pay for no second listing, and this lists every time, which only costs more. A caller of a node that is down hears
+    /// what a connection refused says, and so does one whose node died with its listing out.
     pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
         let up = self.up().first().copied();
         let lost = self.gone.contains(&from) || self.options.stay_dead.contains(&from);
@@ -1477,13 +1478,7 @@ impl<M: MakesMachine> Sim<M> {
             self.take(Step::Resume(from), scenario)?;
         }
         let name = runtime_name(actor);
-        if self.holds(from, &name) {
-            return self.send(from, actor, body, scenario);
-        }
         let has_files = self.door_lists(from, &name, scenario)?;
-        if self.holds(from, &name) {
-            return self.send(from, actor, body, scenario);
-        }
         let now_ms = self.cluster.elapsed_ms();
         let told = match at_the_door::<M>(&self.bundles, mint_running(&name), has_files, body, now_ms) {
             AtTheDoor::ToTheActor => return self.send(from, actor, body, scenario),
@@ -1514,12 +1509,6 @@ impl<M: MakesMachine> Sim<M> {
         self.trace.absorb(&event);
         let said = scenario.heard(&event, &self.world());
         said.map_err(|message| self.failure(message))
-    }
-
-    /// This node has a place for this actor, so a caller's request needs no listing.
-    fn holds(&self, node: u64, actor: &str) -> bool {
-        let engine = self.cluster.engine(node);
-        engine.is_some_and(|engine| engine.execution().view(actor).is_some())
     }
 
     /// What this node's door finds of this actor's files, each page a real request of the bucket while the seed's schedule
@@ -2911,7 +2900,12 @@ impl<M: MakesMachine> Sim<M> {
                 if let Some(starts) = self.starts.get_mut(&node) {
                     match &ended {
                         Ok(said) => starts.hook_said(&activation.actor, activation.epoch, said),
-                        Err(error) => starts.hook_failed(&activation.actor, activation.epoch, error),
+                        Err(error) => match store_said(Some(error.kind)) {
+                            StoreSaid::Other => starts.hook_failed(&activation.actor, activation.epoch, &error.said),
+                            said @ (StoreSaid::FileUnreadable | StoreSaid::DiskRefused) => {
+                                starts.store_failed(&activation.actor, activation.epoch, said);
+                            }
+                        },
                     }
                 }
                 Some(Event::StartEnded {
@@ -2921,7 +2915,7 @@ impl<M: MakesMachine> Sim<M> {
             }
             Output::Engine(EngineOutput::Notice(Notice::Failed { activation, reason })) => {
                 if let Some(starts) = self.starts.get_mut(&node) {
-                    starts.store_failed(&activation.actor, activation.epoch, &reason);
+                    starts.store_failed(&activation.actor, activation.epoch, store_said(Some(reason.kind)));
                 }
                 Some(Event::StoreFailed {
                     node,

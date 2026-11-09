@@ -5,7 +5,7 @@
 //! [`Node::ask`] sends one message and waits for how it ended. A refused message never reached a
 //! handler, so it goes again until its time is up. Nothing else is sent twice, since a handler may
 //! have run.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::{Future, poll_fn};
 use std::io;
 use std::pin::Pin;
@@ -16,10 +16,10 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 use temperd_execution::actor::Actor;
 use temperd_execution::{Config, Message, Outcome, RefuseReason};
-use temperd_ownership::store::Response;
 use temperd_ownership::{Now, Process};
 use temperd_s3::{Bucket, PlainSettings};
 use temperd_storage::names::{Listed, Listing};
+use tokio::runtime::{Builder, Runtime as Tokio};
 
 use crate::{Event, Options, Runtime, Threads, spawn};
 
@@ -27,6 +27,10 @@ use crate::{Event, Options, Runtime, Threads, spawn};
 const ASK_WITHIN_MS: u64 = 60_000;
 /// How long a refused ask waits before it goes again.
 const ASK_AGAIN_MS: u64 = 200;
+
+/// How many actors a node remembers seeing a file of, so a warm request pays for no listing. Past this it forgets them
+/// all, and each costs one listing more.
+const KEPT_WITH_FILES: usize = 65_536;
 
 /// All a node is started on.
 #[derive(Clone, Debug)]
@@ -92,8 +96,13 @@ fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// A running node, as what asks it sees it. Any thread may ask, and a clone is the same node.
-#[derive(Debug)]
 pub struct Node<A: Actor>(Arc<Running<A>>);
+
+impl<A: Actor> std::fmt::Debug for Node<A> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Node").finish_non_exhaustive()
+    }
+}
 
 impl<A: Actor> Clone for Node<A> {
     fn clone(&self) -> Self {
@@ -103,18 +112,16 @@ impl<A: Actor> Clone for Node<A> {
 
 struct Running<A: Actor> {
     runtime: Mutex<Runtime<A>>,
-    given: Arc<A::Given>,
     waiting: Waiting,
     telling: Telling,
     next: AtomicU64,
-}
-
-impl<A: Actor> std::fmt::Debug for Running<A> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Running")
-            .field("next", &self.next)
-            .finish_non_exhaustive()
-    }
+    /// What its actors' code starts with, which a door reads as well.
+    given: Arc<A::Given>,
+    bucket: Bucket,
+    /// What a door's listing waits on, on the thread that asks.
+    listing: Tokio,
+    /// The actors this node has seen a file of. A file stays, so these need no listing.
+    with_files: Mutex<BTreeSet<String>>,
 }
 
 /// A node that stopped holds nothing and never will again, so its process goes, for whatever
@@ -198,7 +205,7 @@ impl<A: Actor> Node<A> {
             Some(&settings.bucket_endpoint),
         );
         let given = Arc::new(given);
-        let mut runtime = Runtime::start_with(options, bucket, given.clone())?;
+        let mut runtime = Runtime::start_with(options, bucket.clone(), given.clone())?;
         let events = runtime
             .take_events()
             .ok_or_else(|| io::Error::other("a new node's events were taken"))?;
@@ -210,11 +217,47 @@ impl<A: Actor> Node<A> {
         })?;
         Ok(Self(Arc::new(Running {
             runtime: Mutex::new(runtime),
-            given,
             waiting,
             telling,
             next: AtomicU64::new(1),
+            given,
+            bucket,
+            listing: Builder::new_current_thread().enable_all().build()?,
+            with_files: Mutex::new(BTreeSet::new()),
         })))
+    }
+
+    /// What this node's actors' code starts with.
+    #[must_use]
+    pub fn given(&self) -> &A::Given {
+        &self.0.given
+    }
+
+    /// Whether the bucket holds any file of this actor, read-only, for a door to ask before anything claims it, or
+    /// nothing if the listing failed, which says nothing of what is there.
+    #[must_use]
+    pub fn has_files(&self, actor: &str) -> Option<bool> {
+        if held(&self.0.with_files).contains(actor) {
+            return Some(true);
+        }
+        let mut listing = Listing::of(actor);
+        let any = loop {
+            let answer = self
+                .0
+                .listing
+                .block_on(self.0.bucket.execute(&listing.next_ask()));
+            if let Listed::Ended(ended) = listing.heard(answer) {
+                break ended?;
+            }
+        };
+        if any {
+            let mut with_files = held(&self.0.with_files);
+            if with_files.len() >= KEPT_WITH_FILES {
+                with_files.clear();
+            }
+            with_files.insert(actor.to_owned());
+        }
+        Some(any)
     }
 
     /// Runs `work` off any handler, on a thread of its own, one call at a time: with each commit this node confirms
@@ -264,39 +307,6 @@ impl<A: Actor> Node<A> {
                     Self::wait_ms(ASK_AGAIN_MS);
                 }
                 Err(()) => return Asked::MayHaveRun,
-            }
-        }
-    }
-
-    /// What this node's actors' code was started with.
-    #[must_use]
-    pub fn given(&self) -> &A::Given {
-        &self.0.given
-    }
-
-    /// Whether this node has a place for this actor now, so that a request for it needs no listing. A node that doesn't
-    /// say holds nothing it can answer from.
-    #[must_use]
-    pub fn holds(&self, actor: &str) -> bool {
-        let (tell, told) = mpsc::channel();
-        held(&self.0.runtime).holds(actor.to_owned(), tell);
-        told.recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
-            .unwrap_or(false)
-    }
-
-    /// Whether this actor has any files in the bucket, by this node's own listing of them: `None` if the listing failed,
-    /// which says nothing of what is there. A page no answer came of in its time failed, as one the bucket failed did.
-    #[must_use]
-    pub fn has_files(&self, actor: &str) -> Option<bool> {
-        let mut listing = Listing::of(actor);
-        loop {
-            let (tell, told) = mpsc::channel();
-            held(&self.0.runtime).of_the_bucket(listing.next_ask(), tell);
-            let answer = told
-                .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
-                .unwrap_or_else(|_| Response::Failed("no answer came from the bucket".to_owned()));
-            if let Listed::Ended(has_files) = listing.heard(answer) {
-                return has_files;
             }
         }
     }

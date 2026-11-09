@@ -33,12 +33,11 @@ use temperd_execution::actor::{Actor, Ctx};
 use temperd_execution::engine::{Done, Engine, Input, Output, Work};
 use temperd_execution::run::{self, Panicked};
 use temperd_execution::{
-    Config, Message, MessageId, Outcome, Outgoing, RefuseReason, RunResult, TimerReport,
+    Config, Failure, Message, MessageId, Outcome, Outgoing, RefuseReason, RunResult, TimerReport,
 };
 use temperd_messaging::core::Counts;
 use temperd_messaging::router::{Input as Routed, Output as RouterOutput, Router};
 use temperd_messaging::{NeverRan, SendError};
-use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{Activation, Now, Process};
 use temperd_s3::Bucket;
 use temperd_storage::db::LocalDisk;
@@ -118,12 +117,12 @@ pub enum Event {
     StartEnded {
         actor: String,
         epoch: u64,
-        ended: Result<Vec<u8>, String>,
+        ended: Result<Vec<u8>, Failure>,
     },
     /// Storage gave up on this actor here, for this reason.
     StoreFailed {
         actor: String,
-        reason: String,
+        reason: Failure,
     },
     /// A commit of this actor, which this node holds under this epoch, passed its ownership check with its files in
     /// the bucket. Told only with `Config::seam` or `Config::tell_commits`.
@@ -163,16 +162,6 @@ enum Msg<A> {
         /// The instance that goes with this result, if the engine still wants it.
         instance: Option<(String, A)>,
     },
-    /// Does this node have a place for this actor now?
-    Holds {
-        actor: String,
-        tell: Sender<bool>,
-    },
-    /// A request of the bucket with no actor behind it, on the node's own connection to it.
-    OfTheBucket {
-        operation: Operation,
-        tell: Sender<Response>,
-    },
     Stop,
 }
 impl<A> std::fmt::Debug for Msg<A> {
@@ -182,8 +171,6 @@ impl<A> std::fmt::Debug for Msg<A> {
             Self::Call(input) => write!(f, "Call({input:?})"),
             Self::Net(report) => write!(f, "Net({report:?})"),
             Self::Done { done, .. } => write!(f, "Done({done:?})"),
-            Self::Holds { actor, .. } => write!(f, "Holds({actor})"),
-            Self::OfTheBucket { operation, .. } => write!(f, "OfTheBucket({operation:?})"),
             Self::Stop => write!(f, "Stop"),
         }
     }
@@ -410,14 +397,6 @@ impl<A: Actor> Runtime<A> {
         }
         let _ = self.to_core.send(Msg::Call(input));
     }
-    /// Whether this node has a place for this actor now, said on `tell`.
-    pub fn holds(&self, actor: String, tell: Sender<bool>) {
-        let _ = self.to_core.send(Msg::Holds { actor, tell });
-    }
-    /// This request of the bucket with no actor behind it, what comes of it said on `tell`.
-    pub fn of_the_bucket(&self, operation: Operation, tell: Sender<Response>) {
-        let _ = self.to_core.send(Msg::OfTheBucket { operation, tell });
-    }
     /// What Messaging has counted on this node, as of its last step.
     #[must_use]
     pub fn messaging_counts(&self) -> Option<Counts> {
@@ -566,10 +545,6 @@ fn core_thread<A: Actor>(
                 executor.about_to_report(brain.engine(), &done, instance);
                 step(&mut brain, &mut executor, Routed::Engine(Input::Done(done)));
             }
-            Msg::Holds { actor, tell } => {
-                let _ = tell.send(brain.engine().execution().view(&actor).is_some());
-            }
-            Msg::OfTheBucket { operation, tell } => executor.of_the_bucket(operation, tell),
             Msg::Stop => break,
         }
     }
@@ -775,13 +750,6 @@ impl<A: Actor> Executor<A> {
         }
     }
 
-    fn of_the_bucket(&self, operation: Operation, tell: Sender<Response>) {
-        let bucket = self.bucket.clone();
-        spawn::task(&self.control(), async move {
-            let _ = tell.send(bucket.execute(&operation).await);
-        });
-    }
-
     fn carry_out(&mut self, output: Output) {
         match output {
             Output::Send(id, operation) => {
@@ -924,7 +892,7 @@ impl<A: Actor> Executor<A> {
                             &self.to_core,
                             Done::Returned {
                                 work,
-                                result: RunResult::Err(error),
+                                result: RunResult::Err(error.into()),
                                 sends: vec![],
                                 timers: TimerReport::default(),
                             },
@@ -985,7 +953,10 @@ impl<A: Actor> Executor<A> {
                 self.commit.run(move || {
                     let done = match slot.rollback() {
                         Ok(seq) => Done::RolledBack { work, seq },
-                        Err(error) => Done::RollbackFailed { work, error },
+                        Err(error) => Done::RollbackFailed {
+                            work,
+                            error: error.into(),
+                        },
                     };
                     Self::report(&to_core, done);
                 });
@@ -1091,9 +1062,10 @@ impl<A: Actor> Executor<A> {
                     let pace = instance.fire_pace();
                     (Ok((change, said, pace)), Some((actor, instance)))
                 }
-                Ok((_, Err(error)) | (Ok(Err(error)), _)) => (Err(error), None),
-                Ok((Err(Panicked(error)), _)) => (Err(run::hook_panicked(&error)), None),
-                Err(_) => (Err("the activation hook was cancelled".to_owned()), None),
+                Ok((_, Err(error))) => (Err(error), None),
+                Ok((Ok(Err(error)), _)) => (Err(error.into()), None),
+                Ok((Err(Panicked(error)), _)) => (Err(run::hook_panicked(&error).into()), None),
+                Err(_) => (Err("the activation hook was cancelled".into()), None),
             };
             let done = match result {
                 Ok((change, said, pace)) => Done::Built {
@@ -1130,7 +1102,7 @@ impl<A: Actor> Executor<A> {
         let slot = match self.local.slot(&actor) {
             Ok(slot) => slot,
             Err(error) => {
-                failed(error, &self.to_core);
+                failed(error.into(), &self.to_core);
                 return;
             }
         };
@@ -1143,7 +1115,8 @@ impl<A: Actor> Executor<A> {
         let name = actor.clone();
         // Taking the lock for `begin` may wait, so this happens on the handler's own thread.
         let handler = spawn::task(&self.handlers(), async move {
-            slot.begin().map_err(Stopped::CouldNotBegin)?;
+            slot.begin()
+                .map_err(|error| Stopped::CouldNotBegin(error.into()))?;
             run::start(instance, body, Ctx::handler(name, epoch, slot))
                 .await
                 .map_err(Stopped::Panicked)
@@ -1201,7 +1174,7 @@ impl<A: Actor> Executor<A> {
         let slot = match self.local.slot(actor) {
             Ok(slot) => slot,
             Err(error) => {
-                failed(error, &self.to_core);
+                failed(error.into(), &self.to_core);
                 return;
             }
         };
@@ -1288,7 +1261,7 @@ fn capture(
     activation: Activation,
     txid: u64,
     snapshot: bool,
-    slot: Result<Arc<Slot>, String>,
+    slot: Result<Arc<Slot>, Failure>,
 ) -> Done {
     let result = slot.and_then(|held| {
         held.release()?;

@@ -320,6 +320,8 @@ struct Proposing {
     /// It runs the gate, journals nothing and moves no pointer (S-VERIFY-01).
     check_only: bool,
     wait_ms: Option<u64>,
+    /// What the gate said it refused at, which this request's caller hears, and which no commit holds.
+    refused_at: Option<String>,
 }
 
 /// What a reply goes on from.
@@ -1580,6 +1582,7 @@ impl Api {
             ended_unknown: 0,
             check_only,
             wait_ms,
+            refused_at: None,
         };
         let control = proposing.control.clone();
         Self::ask_control(
@@ -1695,10 +1698,11 @@ impl Api {
     /// What the install gate found, or `None` when it ended without a verdict. Its end goes in the control log whatever
     /// it found, but for a proposal that only checks, which journals nothing.
     pub fn admitted(&self, asked: Admitting, verdict: Option<&VerdictRecord>, _now_ms: u64) -> Turn {
-        let proposing = asked.proposal;
+        let mut proposing = asked.proposal;
         if proposing.check_only {
             return done(Self::check_answer(&proposing, verdict));
         }
+        proposing.refused_at = verdict.and_then(|verdict| verdict.refused_at.clone());
         let text = verdict.map(VerdictRecord::text);
         let Some(Ok(verdict)) = text else {
             return done(refused(Status::Unavailable, "admission_unknown"));
@@ -1727,7 +1731,10 @@ impl Api {
                 let control = proposing.control.clone();
                 Self::ask_control(&control, &deploy, At::Deploying { proposing })
             }
-            AdmissionOutcome::Refused { why } => done(refused_for(Status::Refused, "refused_by_admission", &why)),
+            AdmissionOutcome::Refused { why } => {
+                let why = proposing.refused_at.as_deref().unwrap_or(&why);
+                done(refused_for(Status::Refused, "refused_by_admission", why))
+            }
             // Its holder went before its end came, which refuses that proposal. This request's own turn goes on.
             AdmissionOutcome::Running | AdmissionOutcome::Unknown => {
                 let Some(tries) = proposing.tries.spend() else {
