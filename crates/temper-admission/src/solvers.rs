@@ -612,9 +612,48 @@ impl<'a> Translation<'a> {
     /// so a proof with one of them edited isn't written this way, and is refused. And what it writes counts for
     /// nothing until the checker accepts it, as with all of this file.
     fn tightened_through_a_real_number(&mut self, name: &'a str, parts: &StepParts<'_, 'a>) -> Result<bool, Why> {
-        let ("trans", [Sexp::Word(norm_name), Sexp::Word(tighten_name)]) = (parts.rule, parts.premises) else {
+        if parts.rule != "trans" {
             return Ok(false);
-        };
+        }
+        let mut written = String::new();
+        let mut read_here = Vec::new();
+        let mut premises: Vec<String> = Vec::new();
+        let mut rest = parts.premises;
+        while let [Sexp::Word(first), others @ ..] = rest {
+            if !self.held_back.contains_key(first) {
+                premises.push(first.to_string());
+                rest = others;
+                continue;
+            }
+            let [Sexp::Word(second), others @ ..] = others else {
+                return Ok(false);
+            };
+            let tightened = format!("{name}.{}", premises.len());
+            if !self.tightening(&tightened, first, second, &mut written, &mut read_here)? {
+                return Ok(false);
+            }
+            premises.push(tightened);
+            rest = others;
+        }
+        if read_here.is_empty() || !rest.is_empty() {
+            return Ok(false);
+        }
+        self.out.push_str(&written);
+        self.out
+            .push_str(&format!("(step {name} trans ({}) ())\n", premises.join(" ")));
+        self.read_back.extend(read_here);
+        Ok(true)
+    }
+
+    /// One of those `arith_poly_norm_rel` and `arith-int-geq-tighten` pairs, as steps over integers ending in `name`.
+    fn tightening(
+        &self,
+        name: &str,
+        norm_name: &'a str,
+        tighten_name: &'a str,
+        written: &mut String,
+        read_here: &mut Vec<&'a str>,
+    ) -> Result<bool, Why> {
         let (Some(norm), Some(tighten)) = (self.held_back.get(norm_name), self.held_back.get(tighten_name)) else {
             return Ok(false);
         };
@@ -752,21 +791,20 @@ impl<'a> Translation<'a> {
         };
         let (p, k, x, n) = (text(p)?, text(k)?, text(x)?, text(n)?);
         let scaled = format!("(>= (* {c} {x}) {m})");
-        self.out.push_str(&format!(
+        written.push_str(&format!(
             "(step {name}.scaled arith_poly_norm () ((= (* 1 (- {p} {k})) (* 1 (- (* {c} {x}) {m})))))\n\
              (step {name}.moved arith_poly_norm_rel ({name}.scaled) ((= (>= {p} {k}) {scaled})))\n\
              (step {name}.tight int_geq_scaled () ((= {scaled} (>= {x} {n}))))\n\
              (step {name} trans ({name}.moved {name}.tight) ())\n"
         ));
-        let read: [&'a str; 6] = [
+        read_here.extend([
             norm_name,
             tighten_name,
             scaling_name,
             not_whole_name,
             next_name,
             added_name,
-        ];
-        self.read_back.extend(read);
+        ]);
         Ok(true)
     }
 
