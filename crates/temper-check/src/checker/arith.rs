@@ -2107,6 +2107,131 @@ pub fn arith_multiply(terms: &mut Terms, args: &[Arg], positive: bool) -> Result
     Ok(terms.op(Op::Implies, whole)?)
 }
 
+/// The two sides of a term, if it is this operator over two.
+fn sides_of(terms: &Terms, term: TermId, op: Op) -> Result<Option<(TermId, TermId)>, Why> /*@ named found @*/
+/*@
+    requires
+        terms.well(),
+    ensures
+        found matches Ok(Some((a, b))) ==> {
+            &&& terms.holds(term)
+            &&& terms.holds(a)
+            &&& terms.holds(b)
+            &&& terms.tm(term) == Tm::App(Head::Op(op), seq![terms.tm(a), terms.tm(b)])
+        },
+        found matches Ok(None) ==> terms.holds(term) && !lean::is_binary(terms.tm(term), op),
+@*/ {
+    let Some(sides) = terms.op_args(term, op)? else {
+        return Ok(None);
+    };
+    let [left, right] = sides else {
+        /*@ proof { assert(terms.tms(sides@).len() == sides@.len()); } @*/
+        return Ok(None);
+    };
+    /*@
+    proof {
+        assert(sides@[0] == *left);
+        assert(sides@[1] == *right);
+        assert(terms.holds(sides@[0]));
+        assert(terms.holds(sides@[1]));
+        assert(terms.tms(sides@) =~= seq![terms.tm(*left), terms.tm(*right)]);
+    }
+    @*/
+    Ok(Some((*left, *right)))
+}
+
+/// The relation a literal says does not hold of two terms: `(not (r a b))` says `r` doesn't, for `=`, `<` or `>`,
+/// `(>= a b)` says `<` doesn't, and `(<= a b)` says `>` doesn't.
+fn relation_denied(terms: &Terms, literal: TermId) -> Result<Option<(Op, TermId, TermId)>, Why> /*@ named found @*/
+/*@
+    requires
+        terms.well(),
+    ensures
+        found matches Ok(Some((r, a, b))) ==> {
+            &&& terms.holds(literal)
+            &&& terms.holds(a)
+            &&& terms.holds(b)
+            &&& lean::relation_denied(terms.tm(literal)) == Some((r, terms.tm(a), terms.tm(b)))
+        },
+@*/ {
+    if let Some((a, b)) = sides_of(terms, literal, Op::Ge)? {
+        /*@ proof { assert(lean::is_binary(terms.tm(literal), Op::Ge)); } @*/
+        return Ok(Some((Op::Lt, a, b)));
+    }
+    if let Some((a, b)) = sides_of(terms, literal, Op::Le)? {
+        /*@ proof { assert(lean::is_binary(terms.tm(literal), Op::Le)); } @*/
+        return Ok(Some((Op::Gt, a, b)));
+    }
+    let Some(under) = terms.negated(literal)? else {
+        return Ok(None);
+    };
+    /*@
+    proof {
+        assert(!lean::is_binary(terms.tm(literal), Op::Ge));
+        assert(!lean::is_binary(terms.tm(literal), Op::Le));
+        assert(lean::is_op(terms.tm(literal), Op::Not));
+        assert(terms.tm(literal)->App_1.len() == 1);
+        assert(lean::under_not(terms.tm(literal)) == terms.tm(under));
+    }
+    @*/
+    if let Some((a, b)) = sides_of(terms, under, Op::Eq)? {
+        return Ok(Some((Op::Eq, a, b)));
+    }
+    if let Some((a, b)) = sides_of(terms, under, Op::Lt)? {
+        return Ok(Some((Op::Lt, a, b)));
+    }
+    if let Some((a, b)) = sides_of(terms, under, Op::Gt)? {
+        return Ok(Some((Op::Gt, a, b)));
+    }
+    Ok(None)
+}
+
+/// `arith_trichotomy`: two literals denying two of `=`, `<` and `>` of the same terms, in that order, give the third.
+pub fn arith_trichotomy(terms: &mut Terms, premises: &[TermId]) -> Result<TermId, Why> /*@ named made @*/
+/*@
+    requires
+        old(terms).well(),
+        old(terms).all_held(premises@),
+    ensures
+        gives(*old(terms), *final(terms), made, lean::arith_trichotomy(old(terms).tms(premises@))),
+@*/ {
+    let [first, second] = premises else {
+        return Err(Why::PremisesDoNotFit);
+    };
+    /*@
+    let ghost before = *terms;
+    proof {
+        assert(premises@[0] == *first);
+        assert(premises@[1] == *second);
+        assert(before.tms(premises@)[0] == before.tm(*first));
+        assert(before.tms(premises@)[1] == before.tm(*second));
+    }
+    @*/
+    let Some((r, a, b)) = relation_denied(terms, *first)? else {
+        return Err(Why::PremisesDoNotFit);
+    };
+    let Some((s, c, d)) = relation_denied(terms, *second)? else {
+        return Err(Why::PremisesDoNotFit);
+    };
+    if a != c || b != d {
+        return Err(Why::SideConditionFails);
+    }
+    let third = match (r, s) {
+        (Op::Eq, Op::Lt) => Op::Gt,
+        (Op::Eq, Op::Gt) => Op::Lt,
+        (Op::Lt, Op::Gt) => Op::Eq,
+        _ => return Err(Why::SideConditionFails),
+    };
+    let parts = Terms::list_of(&[a, b]);
+    /*@
+    proof {
+        assert(lean::third_relation(r, s) == Some(third));
+        assert(before.tms(parts@) =~= seq![before.tm(a), before.tm(b)]);
+    }
+    @*/
+    Ok(terms.op(third, parts)?)
+}
+
 /// `int_tight_ub` and `int_tight_lb`: over integers, `(< s c)` is `(<= s (c - 1))`, and `(> s c)` is
 /// `(>= s (c + 1))`.
 pub fn int_tighten(terms: &mut Terms, premises: &[TermId], upper: bool) -> Result<TermId, Why> /*@ named made @*/

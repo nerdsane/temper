@@ -29,6 +29,13 @@ unique_owner_over_a_map               unsat   accepts  safety   uncovered      o
 unique_owner_any_number_of_records    unsat   accepts  safety   uncovered      only-the-kernel  proven
 child_points_at_live_parent           unsat   accepts  safety   uncovered      only-the-kernel  proven
 someone_is_still_owner                unsat   accepts  safety   uncovered      only-the-kernel  proven
+either_way_needs_another_value        unsat   accepts  safety   one-actor      only-the-kernel  proven
+one_way_out_left_and_it_is_closed     unsat   accepts  safety   one-actor      only-the-kernel  proven
+neither_more_nor_less_nor_the_same    unsat   accepts  safety   one-actor      only-the-kernel  proven
+each_value_is_that_one_or_is_not      unsat   accepts  safety   one-actor      only-the-kernel  proven
+each_value_is_not_that_one_or_is      unsat   accepts  safety   one-actor      only-the-kernel  proven
+two_ways_in_and_both_are_shut         unsat   accepts  safety   one-actor      only-the-kernel  proven
+either_clause_leaves_the_same_thing   unsat   accepts  safety   one-actor      only-the-kernel  proven
 timer_rank_goes_down                  unsat   accepts  liveness one-actor      only-the-kernel  proven
 approval_waits_for_a_person           unsat   accepts  liveness one-actor      someone-acts     rejected:not-yet-proven
 induction_does_not_go_through         sat     none     safety   one-actor      only-the-kernel  runtime-enforced
@@ -88,6 +95,21 @@ refused a_negative_scale_keeps_at_least               two_choices         Conclu
 refused a_negative_scale_makes_equal_less_than        two_choices         ConclusionDiffers
 refused adding_what_goes_the_other_way                two_choices         PremisesDoNotFit
 refused an_and_normalised_to_what_it_does_not_hold    two_choices         SideConditionFails
+refused an_and_absorbed_with_no_false_in_it           two_choices         SideConditionFails
+refused an_or_normalised_to_an_and_it_does_not_hold    two_choices         SideConditionFails
+refused a_third_relation_of_other_numbers              two_choices         SideConditionFails
+refused a_third_relation_from_one_denied_twice         two_choices         SideConditionFails
+refused an_or_absorbed_to_false                       two_choices         SideConditionFails
+refused an_and_absorbed_to_what_it_holds              two_choices         SideConditionFails
+refused a_chain_taking_from_a_literal_that_is_no_list two_choices         PremisesDoNotFit
+refused a_chain_of_no_pivots                          two_choices         ArgumentsDoNotFit
+refused a_chain_with_a_pivot_too_few                  two_choices         ArgumentsDoNotFit
+refused a_chain_read_with_the_other_polarity          two_choices         ConclusionDiffers
+refused a_chain_stating_less_than_it_leaves           two_choices         ConclusionDiffers
+refused an_or_called_true_with_no_negation_in_it      two_choices         ConclusionDiffers
+refused an_or_called_true_of_what_is_no_list          two_choices         ArgumentsDoNotFit
+refused an_or_called_true_with_the_identity_of_and    two_choices         ArgumentsDoNotFit
+refused a_third_relation_with_the_two_the_other_way   two_choices         SideConditionFails
 refused distinct_with_another_meaning                 two_choices         SideConditionFails
 refused a_forall_eliminated_to_another_result         two_choices         SideConditionFails
 refused a_forall_eliminated_on_no_variable_of_its_own two_choices         SideConditionFails

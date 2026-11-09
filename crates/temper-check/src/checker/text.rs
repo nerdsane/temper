@@ -1414,7 +1414,7 @@ pub fn write_sexp(sexp: &Sexp<'_>, out: &mut String, depth: DepthLeft) -> Result
 }
 
 /// Whether a word starts this way.
-fn starts_with(word: &str, start: &str) -> bool /*@ named starts @*/
+pub(crate) fn starts_with(word: &str, start: &str) -> bool /*@ named starts @*/
 /*@
     ensures
         starts == has_prefix(word@, start@),

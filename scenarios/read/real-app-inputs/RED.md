@@ -116,9 +116,22 @@ scenario=a_kind_comes_from_its_credential_alone seed=1 commit=249b7623b4b6b958fb
 scenario=a_kind_comes_from_its_credential_alone seed=2 commit=249b7623b4b6b958fb91b7c1976dcbd8a4761cf5 assertion=https://t.example/site's binding of records should have gone through, and got 400 {"code":"malformed_body"}
 scenario=a_kind_comes_from_its_credential_alone seed=3 commit=249b7623b4b6b958fb91b7c1976dcbd8a4761cf5 assertion=https://t.example/site's binding of records should have gone through, and got 400 {"code":"malformed_body"}
 
+## Red again, for a text option given the string None
+
+A person who types None mustn't lose it, so in an option of text a bare string is always that text. These two changed for it, and each failed on its own assertion on seeds 0 to 3, at main with the bare reading, where the string None read as the table's `None`:
+
+scenario=a_move_reads_what_its_app_declares seed=0 commit=7d92da68fd6a14caad1578cbab8e26fe8c100760 assertion=aside given as "None" holds Some(Sum { variant: Name("None"), payload: None }), and should hold Sum { variant: Name("Some"), payload: Some(Text(None)) }: 200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-case-1","position":0,"bundle":"cc1f19168c85865cdf5a0ef1b391acf6de20fab744222de1decc0f7c90e9e204","mark":"recorded"}
+scenario=a_move_reads_what_its_app_declares seed=1 commit=7d92da68fd6a14caad1578cbab8e26fe8c100760 assertion=aside given as "None" holds Some(Sum { variant: Name("None"), payload: None }), and should hold Sum { variant: Name("Some"), payload: Some(Text(None)) }: 200 {"actor":"teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Note-case-1","position":0,"bundle":"cc1f19168c85865cdf5a0ef1b391acf6de20fab744222de1decc0f7c90e9e204","mark":"recorded"}
+scenario=a_move_reads_what_its_app_declares seed=2 commit=7d92da68fd6a14caad1578cbab8e26fe8c100760 assertion=aside given as "None" holds Some(Sum { variant: Name("None"), payload: None }), and should hold Sum { variant: Name("Some"), payload: Some(Text(None)) }: 200 {"actor":"teaca29d548843eae4646f3be4859ff31-ad43f9971da3f83f9f2c9332a15d2328c-Note-case-1","position":0,"bundle":"cc1f19168c85865cdf5a0ef1b391acf6de20fab744222de1decc0f7c90e9e204","mark":"recorded"}
+scenario=a_move_reads_what_its_app_declares seed=3 commit=7d92da68fd6a14caad1578cbab8e26fe8c100760 assertion=aside given as "None" holds Some(Sum { variant: Name("None"), payload: None }), and should hold Sum { variant: Name("Some"), payload: Some(Text(None)) }: 200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-case-1","position":0,"bundle":"cc1f19168c85865cdf5a0ef1b391acf6de20fab744222de1decc0f7c90e9e204","mark":"recorded"}
+scenario=an_input_option_takes_what_it_holds seed=0 commit=7d92da68fd6a14caad1578cbab8e26fe8c100760 assertion=aside given as "None" holds Some(Sum { variant: Name("None"), payload: None }), and should hold Sum { variant: Name("Some"), payload: Some(Text(None)) }
+scenario=an_input_option_takes_what_it_holds seed=1 commit=7d92da68fd6a14caad1578cbab8e26fe8c100760 assertion=aside given as "None" holds Some(Sum { variant: Name("None"), payload: None }), and should hold Sum { variant: Name("Some"), payload: Some(Text(None)) }
+scenario=an_input_option_takes_what_it_holds seed=2 commit=7d92da68fd6a14caad1578cbab8e26fe8c100760 assertion=aside given as "None" holds Some(Sum { variant: Name("None"), payload: None }), and should hold Sum { variant: Name("Some"), payload: Some(Text(None)) }
+scenario=an_input_option_takes_what_it_holds seed=3 commit=7d92da68fd6a14caad1578cbab8e26fe8c100760 assertion=aside given as "None" holds Some(Sum { variant: Name("None"), payload: None }), and should hold Sum { variant: Name("Some"), payload: Some(Text(None)) }
+
 ## What the scenarios need of the production code
 
-- A body's keys read by what the app declares, by the one table of forms (S-IR-06): an option is `"None"`, `{"Some":<value>}` or left out, or as a bare value of what it holds, which is an input key's rule alone, and a field that keeps a text form takes its digits and nothing else.
+- A body's keys read by what the app declares, by the one table of forms (S-IR-06): an option is `"None"`, `{"Some":<value>}` or left out, or as a bare value of what it holds, which is an input key's rule alone, and in an option of text a bare string is that text, `"None"` included, and a field that keeps a text form takes its digits and nothing else.
 - A key's reason names it and not its value: `bad_input`, with `WrongType`, `Undeclared` or `ServerDerived` in its `why`.
 - A set other than the action's record is `undeclared_action`, with no commit.
 - A repeat compared by what its caller sent, in any order, under whichever bundle serves by then.

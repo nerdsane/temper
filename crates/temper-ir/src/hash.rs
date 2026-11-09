@@ -37,20 +37,14 @@ const HEX_DIGITS: [char; 16] = [
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
 ];
 
-/*~ verus! { ~*/
-
 /// What a hash holds: the state's words, as bytes.
-const HASH_BYTES: usize = 32;
-
-/*~ } ~*/
-
-const _: () = assert!(HASH_BYTES == START.len() * size_of::<u32>());
+type HashBytes = [u8; size_of::<[u32; START.len()]>()];
 
 /*~ data { ~*/
 
 /// A SHA-256 hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Hash(pub [u8; HASH_BYTES]);
+pub struct Hash(pub HashBytes);
 
 /*~ } ~*/
 
@@ -124,7 +118,7 @@ pub fn sha256(bytes: &[u8]) -> Hash {
     for block in last.iter().take(blocks_left) {
         state = one_block(state, block);
     }
-    let mut hash = [0u8; HASH_BYTES];
+    let mut hash: HashBytes = [0u8; size_of::<HashBytes>()];
     for (place, word) in hash.as_chunks_mut::<{ size_of::<u32>() }>().0.iter_mut().zip(state) {
         *place = word.to_be_bytes();
     }
