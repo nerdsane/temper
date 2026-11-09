@@ -1388,6 +1388,17 @@ impl<M: MakesMachine> Sim<M> {
         self.options.faults.clear();
     }
 
+    /// Every node's clock goes back to agreeing, which no fault's end does: a skew is the machine's, and it stays.
+    pub fn clocks_agree(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        let skews: Vec<(u64, i64)> = self.skews.iter().map(|(node, skew)| (*node, *skew)).collect();
+        for (node, skew) in skews {
+            if skew != 0 && self.cluster.booted(node) {
+                self.take(Step::SkewWall(node, -skew), scenario)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The hash of every step and everything every node said.
     #[must_use]
     pub fn trace_hash(&self) -> String {

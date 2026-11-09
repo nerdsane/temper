@@ -8,6 +8,9 @@
 //! and never says that something happened. What a run did is read from the real logs once it is over: each actor is
 //! asked, by a move that writes nothing and goes through the same check as any reply, and what that move read is its
 //! log. The counts a floor stands on come from those, and what must hold at the end is held of them.
+//!
+//! When the faults end the clocks come back to agreeing, since a skew is the machine's and no fault's end ends it. A
+//! lease shorter than a skew left in place has nodes stopping for as long as it stays, which is that fault still on.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 
@@ -671,6 +674,7 @@ where
     what_the_faults_did(&sim, &mut shown);
 
     sim.faults_end();
+    sim.clocks_agree(&mut clients).map_err(failed_on(&sim))?;
     let asked = clients.asked();
     let stride = (asked.len() / run_again.max(1)).max(1);
     let again: Vec<_> = asked.iter().step_by(stride).cloned().collect();

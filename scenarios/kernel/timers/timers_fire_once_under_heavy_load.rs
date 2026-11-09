@@ -47,7 +47,7 @@ const CHOSEN_A_ROUND: usize = 4;
 /// together, so that a seed below it takes another seed and a real fall fails.
 const ANSWERED: u64 = 280;
 const RECEIPTS: u64 = 150;
-const KILLED_IN_RECOVERY: u64 = 11;
+const KILLED_IN_RECOVERY: u64 = 9;
 const FIRES: u64 = 47;
 const GIVE_UPS: u64 = 1;
 const ENDED_WITH_NOTHING_ASKING: u64 = 4;
