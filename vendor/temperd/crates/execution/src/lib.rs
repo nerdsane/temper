@@ -145,6 +145,9 @@ pub struct Config {
     /// What the actor machine's seam asks of a node: a start hook, a lease that can be taken away,
     /// the barrier's records and each confirmed commit told as it happens.
     pub seam: bool,
+    /// An activation's hook runs only once its first snapshot is in the bucket and a check begun after that
+    /// found it still the owner. Off, its hook runs as soon as its database is ready.
+    pub start_after_snapshot: bool,
 }
 
 impl Default for Config {
@@ -164,6 +167,7 @@ impl Default for Config {
             compact_retry_ms: 1_000,
             timers: temperd_timers::Config::default(),
             seam: false,
+            start_after_snapshot: false,
         }
     }
 }

@@ -74,7 +74,7 @@ impl ExploreStep for Climb {
         }
     }
 
-    fn pending(&self, _: &Vec<u32>, _: &mut Vec<PendingRow<Move>>) {}
+    fn pending(&self, _: &Instance<Self::Value>, _: &Vec<u32>, _: &mut Vec<PendingRow<Move>>) {}
 
     fn step(&self, state: &Vec<u32>, one_move: &Move, taken: &mut Taken) -> Option<Vec<u32>> {
         if *state.get(one_move.slot)? >= one_move.top {

@@ -440,6 +440,44 @@ pub struct View {
     pub run_open: bool,
 }
 
+impl View {
+    /// Its hook has finished, and this activation serves.
+    #[must_use]
+    pub const fn serving(&self) -> bool {
+        matches!(self.stage, Stage::Ready)
+    }
+    /// Its hook is running.
+    #[must_use]
+    pub const fn in_its_hook(&self) -> bool {
+        matches!(self.stage, Stage::Building | Stage::Rebuilding)
+    }
+    /// The epoch its activation holds it under, if it has one.
+    #[must_use]
+    pub fn epoch(&self) -> Option<u64> {
+        self.activation.as_ref().map(|activation| activation.epoch)
+    }
+}
+
+impl Execution {
+    /// An activation's hook waits for its first snapshot in the bucket.
+    #[must_use]
+    pub const fn start_after_snapshot(&self) -> bool {
+        self.config.start_after_snapshot
+    }
+    /// What the actor machine's seam asks of a node is on.
+    #[must_use]
+    pub const fn seam(&self) -> bool {
+        self.config.seam
+    }
+    /// This activation has won its claim and has not begun its start hook.
+    #[must_use]
+    pub fn restoring(&self, a: &Activation) -> bool {
+        self.actors
+            .get(&a.actor)
+            .is_some_and(|s| s.stage == Stage::Restoring && s.holds(a))
+    }
+}
+
 #[derive(Debug)]
 pub struct Execution {
     config: Config,
@@ -1483,8 +1521,13 @@ impl Execution {
                 self.finish_part(now_ms, work, Part::Disk);
                 self.build(now_ms, &activation);
             }
-            // A library run holds no instance, so nothing needs rebuilding.
-            RunKind::Library(_) => {
+            // A library run holds no instance, so nothing needs rebuilding. A retry that could not
+            // commit leaves its timer overdue, and the next run of it waits for the next look at the
+            // timers: what stopped the commit, a full disk say, takes time to clear.
+            RunKind::Library(run) => {
+                if matches!(run, LibraryRun::Retry(_)) {
+                    s.timer_due = false;
+                }
                 self.finish_part(now_ms, work, Part::Disk);
                 self.try_start(now_ms, &actor);
             }

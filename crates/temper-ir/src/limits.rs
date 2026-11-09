@@ -552,6 +552,18 @@ pub const EFFECT_ASK_TRIES: Limit<Count> = Limit::new(
     "tries to journal an attempt's end",
     Count(3),
     Reason::Resource("what a node cut off from its actor's holder spends before that attempt ends unknown"),
+/// How long a node waits to ask the cluster's log again when what it asked at boot came to nothing.
+pub const BOOT_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
+    "a wait to ask the cluster's log again at boot",
+    Milliseconds(1_000),
+    Reason::Spec("S-CLUSTER-02: a first start that met a node's own recovery still records its issuer"),
+);
+
+/// How long a node waits for a reply to what it asked at boot before it asks again. A late reply still counts.
+pub const BOOT_ASK_LASTS: Limit<Milliseconds> = Limit::new(
+    "a wait for the cluster's log at boot",
+    Milliseconds(30_000),
+    Reason::Spec("S-CLUSTER-02: a call can end in no reply, and a first start must still end"),
 );
 
 /// How many times a timer's delivery that could not run is tried again before the host gives up on it. With the host's

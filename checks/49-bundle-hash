@@ -7,7 +7,8 @@
 # no other bundle under that verdict; and a route is only what the bundle's `doors` declare.
 #
 # It prints what is not yet: the lowered IR's bytes in the hash and the IR's one decoder, which wait on S-IR-03's
-# encoder of the whole `App`. promises/held.txt holds this row until they land.
+# encoder of the whole `App`, and an approval and a deploy naming the hash, which wait on those moves. promises/held.txt
+# holds this row until they land.
 # covers = ["S-EVOLVE-08"]
 # route = "structure"
 set -euo pipefail
@@ -20,11 +21,12 @@ mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
 rustc --edition 2024 -C opt-level=2 -C debug-assertions=on --cap-lints allow -o "$built/powers" checks/quint-skin/powers_inside.rs || exit 2
 mkdir -p "$libs/powers" || exit 2
 "$built/powers" "$libs/powers"
-CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-admission -p temper-check -p temper-kernel -p temper-ir || exit 2
+CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-admission -p temper-check -p temper-kernel -p temper-ir -p temper-quint || exit 2
 rustc --edition 2024 -o "$built/fixtures" -L "dependency=$built/target/debug/deps" \
     --extern "temper_admission=$built/target/debug/libtemper_admission.rlib" \
     --extern "temper_check=$built/target/debug/libtemper_check.rlib" \
     --extern "temper_kernel=$built/target/debug/libtemper_kernel.rlib" \
     --extern "temper_ir=$built/target/debug/libtemper_ir.rlib" \
+    --extern "temper_quint=$built/target/debug/libtemper_quint.rlib" \
     checks/quint-skin/bundle_hash_fixtures.rs || exit 2
 "$built/fixtures" "$PWD/checks/quint-skin"

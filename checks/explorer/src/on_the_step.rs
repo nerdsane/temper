@@ -13,7 +13,7 @@ use temper_ir::limits::{BYTES_PER_EXPLORED_STATE, Count, Levels};
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_step::explore::{AppFacts, ExploreStep, Instance, PendingRow, Renaming, RuleAt, Taken, offered_moves};
 
-use crate::apps::{self, name, number};
+use crate::apps::{self, Kept, name, number};
 use crate::compare::{Log, claimed_states, compare, no_limits, plain_bytes};
 use crate::fixtures::{Known, KnownLiveness, Twin, boolean, sequence};
 use crate::reference;
@@ -72,8 +72,8 @@ impl<A> ExploreStep for OnStep<A> {
     fn app_moves(&self, instance: &Instance<Pick>, state: &AppState, moves: &mut Vec<AppMove>) {
         self.step.app_moves(instance, state, moves);
     }
-    fn pending(&self, state: &AppState, rows: &mut Vec<PendingRow<AppMove>>) {
-        self.step.pending(state, rows);
+    fn pending(&self, instance: &Instance<Pick>, state: &AppState, rows: &mut Vec<PendingRow<AppMove>>) {
+        self.step.pending(instance, state, rows);
     }
     fn step(&self, state: &AppState, one_move: &AppMove, taken: &mut Taken) -> Option<AppState> {
         self.step.step(state, one_move, taken)
@@ -261,6 +261,153 @@ impl SmallApp for Timers {
     }
 }
 
+/// What a pending row carries, numbered as the module numbers it: 0 for no row, 1 for false and 2 for true.
+fn carries(value: Option<&Value>) -> u8 {
+    match value {
+        Some(Value::Bool(false)) => 1,
+        Some(Value::Bool(true)) => 2,
+        _ => 0,
+    }
+}
+
+fn flag_is_set(state: &AppState, record: &str, slot: usize, flag: &str) -> bool {
+    let fields = state.record(&name(record), &slot_id(slot));
+    fields.and_then(|fields| fields.get(&name(flag))) == Some(&Value::Bool(true))
+}
+
+/// What a queued row of this action, sent by this slot, carries as its flag.
+fn queued_flag(state: &AppState, action: &str, sender: usize) -> u8 {
+    let mut rows = state.lanes().values().flatten();
+    let row = rows.find(|row| row.action.as_str() == action && row.sender == slot_id(sender));
+    carries(row.and_then(|row| row.input.get(&name("flag"))))
+}
+
+const HOLDERS: std::ops::Range<usize> = 0..2;
+
+#[derive(Clone, Copy)]
+struct Carried;
+
+impl SmallApp for Carried {
+    const MODULE: &'static str = "carried";
+
+    fn app(self) -> App {
+        apps::carried()
+    }
+
+    fn constants(self, instance: &Instance<Pick>) -> Vec<String> {
+        vec![format!("RecordCount = {}", instance.slot_count())]
+    }
+
+    fn tla_state(self, state: &AppState) -> Vec<String> {
+        let timer_flag = |slot: usize| {
+            let row = state.timers().find(|row| row.record == slot_id(slot));
+            carries(row.and_then(|row| row.input.get(&name("flag"))))
+        };
+        vec![
+            format!(
+                "filled={}",
+                flagged(HOLDERS, |slot| status_of(state, "Holder", slot).is_some())
+            ),
+            format!(
+                "by_intent={}",
+                flagged(HOLDERS, |slot| flag_is_set(state, "Holder", slot, "by_intent"))
+            ),
+            format!(
+                "by_timer={}",
+                flagged(HOLDERS, |slot| flag_is_set(state, "Holder", slot, "by_timer"))
+            ),
+            format!(
+                "intent_row={}",
+                numbered(HOLDERS, |slot| queued_flag(state, "take_intent", slot))
+            ),
+            format!("timer_row={}", numbered(HOLDERS, timer_flag)),
+        ]
+    }
+
+    fn known(self) -> Vec<(&'static str, Known)> {
+        vec![("holders_are_holders", Known::Holds)]
+    }
+}
+
+const SENDERS: std::ops::Range<usize> = 0..2;
+const RECEIVERS: std::ops::Range<usize> = 2..4;
+
+#[derive(Clone, Copy)]
+struct Heard;
+
+impl SmallApp for Heard {
+    const MODULE: &'static str = "heard";
+
+    fn app(self) -> App {
+        apps::heard()
+    }
+
+    fn constants(self, instance: &Instance<Pick>) -> Vec<String> {
+        vec![
+            format!("SenderCount = {}", instance.slots_of(0).len()),
+            format!("ReceiverCount = {}", instance.slots_of(1).len()),
+        ]
+    }
+
+    fn tla_state(self, state: &AppState) -> Vec<String> {
+        let aimed_at = |sender: usize| {
+            let at = |receiver: usize| {
+                has_row(state, "take", |from, record| {
+                    *from == slot_id(sender) && *record == slot_id(receiver)
+                })
+            };
+            // Numbered from 1 in the module, and the id past the receivers is the one no receiver has.
+            (RECEIVERS.start..=RECEIVERS.end)
+                .position(at)
+                .map_or(0, |at| at as u8 + 1)
+        };
+        let back_row = |sender: usize| {
+            let comes_back = |action: &str| has_row(state, action, |_, record| *record == slot_id(sender));
+            if comes_back("hear") {
+                1
+            } else if comes_back("hear_nothing") {
+                2
+            } else {
+                0
+            }
+        };
+        vec![
+            format!(
+                "sender={}",
+                numbered(SENDERS, |slot| match status_of(state, "Sender", slot) {
+                    Some("Sent") => 1,
+                    Some("Heard") => 2,
+                    Some("Unheard") => 3,
+                    _ => 0,
+                })
+            ),
+            format!(
+                "receiver={}",
+                numbered(RECEIVERS, |slot| u8::from(
+                    status_of(state, "Receiver", slot).is_some()
+                ))
+            ),
+            format!(
+                "took={}",
+                flagged(RECEIVERS, |slot| flag_is_set(state, "Receiver", slot, "took"))
+            ),
+            format!("aimed_at={}", numbered(SENDERS, aimed_at)),
+            format!(
+                "carrying={}",
+                numbered(SENDERS, |slot| queued_flag(state, "take", slot))
+            ),
+            format!("back_row={}", numbered(SENDERS, back_row)),
+        ]
+    }
+
+    fn known(self) -> Vec<(&'static str, Known)> {
+        vec![
+            ("heard_means_taken", Known::FalseAt(4)),
+            ("took_means_heard", Known::FalseAt(3)),
+        ]
+    }
+}
+
 /// An app that only the explorer and Stateright read.
 #[derive(Clone, Copy)]
 struct NoTwin(fn() -> App);
@@ -303,6 +450,12 @@ pub fn search_on_the_step(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     bounds_come_from_the_app(log);
     the_report_counts_only_what_ran(log);
     renaming_goes_through_a_childs_id(log);
+    stored_references_are_renamed(log);
+    bounds_come_from_the_rules(log);
+    a_time_input_reaches_both_sides(log);
+    an_answer_tries_what_the_report_prints(log);
+    a_refused_fire_enables_nothing(log);
+    a_guard_reads_only_its_own_actor(log);
     a_state_costs_what_b04_allows(on_step(Shop), log);
     a_state_costs_what_b04_allows(on_step(Timers), log);
     Ok(())
@@ -312,11 +465,15 @@ pub fn search_on_the_step(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
 pub fn follow_ons_on_the_step(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     compare(on_step(Shop), tlc, log)?;
     compare(on_step(Timers), tlc, log)?;
+    compare(on_step(Carried), tlc, log)?;
+    compare(on_step(Heard), tlc, log)?;
     a_state_in_between_is_stored(log);
     a_rule_the_step_refuses(tlc, log)?;
     refused_sends(log);
     a_lane_keeps_its_order(log);
     answers_come_as_moves_of_their_own(log);
+    each_answer_runs_under_its_own_cause(log);
+    an_answer_tries_what_the_report_prints(log);
     loops_across_moves(log);
     Ok(())
 }
@@ -418,8 +575,9 @@ fn request(action: &str, slot: usize, input: &[(&str, Value)]) -> AppMove {
 
 /// The one move that delivers this action's oldest row here.
 fn delivery(step: &AppOnTheStep, state: &AppState, action: &str) -> Option<AppMove> {
+    let facts = step.facts();
     let mut rows = Vec::new();
-    step.pending(state, &mut rows);
+    step.pending(&instance_for(&facts, &facts.rules[0]), state, &mut rows);
     rows.into_iter()
         .map(|row| row.delivers)
         .find(|delivers| matches!(delivers, AppMove::Deliver { row, .. } if row.action.as_str() == action))
@@ -606,6 +764,101 @@ fn answers_come_as_moves_of_their_own(log: &mut Log) {
     );
 }
 
+/// An outside call's answer, a module's and the rest each run under the cause they are, so that a path that takes no
+/// other cause runs. A wrong cause would leave one of them never enabled.
+fn each_answer_runs_under_its_own_cause(log: &mut Log) {
+    let report = explore_app(&on_step(NoTwin(apps::answers_by_cause)), &enough());
+    log.check(
+        report.never_enabled.is_empty(),
+        format!(
+            "answers by cause, on the step: each path that takes only its own cause runs: never enabled {:?}",
+            report.never_enabled
+        ),
+    );
+}
+
+/// What the report prints for a path's input is what an answer tries, ids among it, and a rule false only on one
+/// of those values has its run. Each value also runs as a caller's request, and the cause guard refuses those.
+fn an_answer_tries_what_the_report_prints(log: &mut Log) {
+    let app = on_step(NoTwin(apps::answer_bound));
+    let report = explore_app(&app, &enough());
+    let [settling, pairing] = &report.rules[..] else {
+        log.check(false, "answer bound, on the step: two rules, two searches");
+        return;
+    };
+    let printed = settling.to_string();
+    for bound in ["score of settle in [9, 10, 11, 12]", "partner of pair_up in [s0, s1, s2]"] {
+        log.check(
+            printed.contains(bound),
+            format!("answer bound, on the step: it prints {bound}:\n{printed}"),
+        );
+    }
+    log.check(
+        matches!(&settling.ending, Ending::Broken(run) if named_moves(&run.moves) == ["begin", "answer settle"]),
+        format!(
+            "answer bound, on the step: an answer tries a score past the guard's constant, and that is the run: {}",
+            settling.ending_line()
+        ),
+    );
+    log.check(
+        matches!(&pairing.ending, Ending::Broken(run) if named_moves(&run.moves) == ["begin", "answer pair_up"]),
+        format!(
+            "answer bound, on the step: an answer tries an id, and that is the run: {}",
+            pairing.ending_line()
+        ),
+    );
+    log.check(
+        report.never_enabled.is_empty(),
+        format!(
+            "answer bound, on the step: so each path runs: never enabled {:?}",
+            report.never_enabled
+        ),
+    );
+
+    let facts = app.facts();
+    let instance = instance_for(&facts, &facts.rules[0]);
+    let mut moves = Vec::new();
+    if let Some((waiting, _)) = run_script(app.step, &[request("begin", 0, &[])]) {
+        offered_moves(&app, &instance, &waiting, &mut moves);
+    }
+    let an_answer_with = |path: &str, key: &str, value: &Value| {
+        moves.iter().any(|one| {
+            matches!(one, AppMove::Answer { path: Some(its_path), input, .. }
+                if its_path.as_str() == path && input.get(&name(key)) == Some(value))
+        })
+    };
+    for score in 9..=12 {
+        log.check(
+            an_answer_with("settle", "score", &number(score)),
+            format!("answer bound, on the step: an answer offers the score {score} it prints"),
+        );
+    }
+    for slot in 0..3 {
+        let partner = Value::Id {
+            record: name("Job"),
+            id: slot_id(slot),
+        };
+        log.check(
+            an_answer_with("pair_up", "partner", &partner),
+            format!("answer bound, on the step: an answer offers the id s{slot} it prints"),
+        );
+    }
+
+    let off = search(&app, &instance, None, Shortcut::None, &no_limits());
+    let by_stateright: std::collections::BTreeSet<Vec<u8>> = reference::state_set(app, &instance)
+        .iter()
+        .map(|state| plain_bytes(&app, &instance, state))
+        .collect();
+    log.check(
+        claimed_states(&off) == by_stateright,
+        format!(
+            "answer bound, on the step: the search and Stateright reach one state set, {} states against {}",
+            off.report.states,
+            by_stateright.len()
+        ),
+    );
+}
+
 /// Loops across moves are normal. A timer that arms itself and a row that queues itself each go round for ever,
 /// owing nothing: each delivery leaves a new row, not the old one still pending, so their rules are false on a cycle.
 fn loops_across_moves(log: &mut Log) {
@@ -701,6 +954,98 @@ fn bounds_come_from_the_app(log: &mut Log) {
     );
 }
 
+/// What a rule alone sets is a bound too: the values of an input no guard compares come from what rules compare it
+/// with, and a rule about one record that goes through its own type runs on 3.
+fn bounds_come_from_the_rules(log: &mut Log) {
+    let report = explore_app(&on_step(NoTwin(apps::bound_by_rules)), &enough());
+    let [never_forty, through_its_type] = &report.rules[..] else {
+        log.check(false, "bound by rules, on the step: two rules, two searches");
+        return;
+    };
+    let printed = never_forty.to_string();
+    log.check(
+        printed.contains("amount of open_tally in [39, 40, 41, 42]"),
+        format!("bound by rules, on the step: an input no guard compares tries what a rule compares it with:\n{printed}"),
+    );
+    log.check(
+        matches!(&never_forty.ending, Ending::Broken(run) if named_moves(&run.moves) == ["open_tally"]),
+        format!(
+            "bound by rules, on the step: and the rule falls to that value: {}",
+            never_forty.ending_line()
+        ),
+    );
+    log.check(
+        never_forty.bounds.records == [("Tally".to_string(), 2)]
+            && through_its_type.bounds.records == [("Tally".to_string(), 3)],
+        format!(
+            "bound by rules, on the step: a rule about one record runs on 2, and on 3 when it goes through its own type: {:?}, {:?}",
+            never_forty.bounds.records, through_its_type.bounds.records
+        ),
+    );
+}
+
+/// A time input tries the moments a guard compares it with, each side of each, and the commit's own moment is one of
+/// them: an action whose guard wants one side runs, and it is called never enabled only if it never does.
+fn a_time_input_reaches_both_sides(log: &mut Log) {
+    let report = explore_app(&on_step(NoTwin(apps::booked)), &enough());
+    let [rule] = &report.rules[..] else {
+        log.check(false, "booked, on the step: one rule, one search");
+        return;
+    };
+    let printed = rule.to_string();
+    for bound in [
+        "at of book_late in [-1, 0, 1, 99, 100, 101, 102]",
+        "at of book_past in [-1, 0, 1, 99, 100, 101, 102]",
+    ] {
+        log.check(
+            printed.contains(bound),
+            format!("booked, on the step: it prints {bound}:\n{printed}"),
+        );
+    }
+    log.check(
+        report.never_enabled.is_empty(),
+        format!(
+            "booked, on the step: a guard wanting a time past a constant runs, and so does one wanting a time before the commit's: never enabled {:?}",
+            report.never_enabled
+        ),
+    );
+    log.check(
+        matches!(&rule.ending, Ending::Broken(run) if run.moves.len() == 1),
+        format!(
+            "booked, on the step: and the rule falls to one such move: {}",
+            rule.ending_line()
+        ),
+    );
+}
+
+/// A fire its guard refuses takes its row away, and its action is no more enabled than a request it refused.
+fn a_refused_fire_enables_nothing(log: &mut Log) {
+    let report = explore_app(&on_step(NoTwin(apps::a_fire_it_refuses)), &enough());
+    log.check(
+        report.never_enabled == ["ring"] && report.never_taken == ["ring"],
+        format!(
+            "a fire it refuses, on the step: an action only ever refused at its fire is never enabled: {:?}, never taken {:?}",
+            report.never_enabled, report.never_taken
+        ),
+    );
+}
+
+/// A guard reads its own actor's records and no other's, so one order can't see that another is paid.
+fn a_guard_reads_only_its_own_actor(log: &mut Log) {
+    let report = explore_app(&on_step(NoTwin(apps::sees_only_itself)), &enough());
+    let [rule] = &report.rules[..] else {
+        log.check(false, "sees only itself, on the step: one rule, one search");
+        return;
+    };
+    log.check(
+        matches!(&rule.ending, Ending::Broken(run) if named_moves(&run.moves) == ["pay", "pay"]),
+        format!(
+            "sees only itself, on the step: a second order's guard can't see the first is paid: {}",
+            rule.ending_line()
+        ),
+    );
+}
+
 /// What a rule's report says it reached is what Stateright reaches, and an action refused every time it is delivered
 /// is not called enabled by the search or by a plain walk of its states.
 fn the_report_counts_only_what_ran(log: &mut Log) {
@@ -727,6 +1072,58 @@ fn the_report_counts_only_what_ran(log: &mut Log) {
             off.report.never_enabled
         ),
     );
+}
+
+/// A reference a record keeps is renamed with what it names, however it is kept. Worked out by hand, not read from
+/// `encode`: an order is absent or paid for one of 2 invoices or the id no invoice has, so 4 ways, and an invoice is
+/// absent or open, so 2, which makes 4 * 4 * 2 * 2 = 64 states. Renaming swaps the orders, the invoices, both or
+/// neither, and those leave 16, 8, 8 and 64 of them as they are, so there are (16 + 8 + 8 + 64) / 4 = 24 states up to
+/// renaming. A reference that stays put when its invoice is renamed splits some of those, so the count goes up.
+fn stored_references_are_renamed(log: &mut Log) {
+    let apps: [(&str, fn() -> App); 6] = [
+        ("alone", || apps::stored_reference(Kept::Alone)),
+        ("in a list", || apps::stored_reference(Kept::InList)),
+        ("in a set", || apps::stored_reference(Kept::InSet)),
+        ("in a map", || apps::stored_reference(Kept::InMap)),
+        ("in a record", || apps::stored_reference(Kept::InRecord)),
+        ("in a sum", || apps::stored_reference(Kept::InSum)),
+    ];
+    for (how, make) in apps {
+        let app = on_step(NoTwin(make));
+        let facts = app.facts();
+        let instance = instance_for(&facts, &facts.rules[0]);
+        for shortcut in [Shortcut::None, Shortcut::Renaming] {
+            let found = search(&app, &instance, Some(0), shortcut, &no_limits());
+            log.check(
+                matches!(&found.report.ending, Ending::Broken(run) if run.moves.len() == 2),
+                format!(
+                    "a reference kept {how}, on the step ({shortcut:?}): the rule falls in two moves, either way round: {}",
+                    found.report.ending_line()
+                ),
+            );
+        }
+        let by_stateright: std::collections::BTreeSet<Vec<u8>> = reference::state_set(app, &instance)
+            .iter()
+            .map(|state| plain_bytes(&app, &instance, state))
+            .collect();
+        let off = search(&app, &instance, None, Shortcut::None, &no_limits());
+        let on = search(&app, &instance, None, Shortcut::Renaming, &no_limits());
+        log.check(
+            off.report.states == 64 && claimed_states(&off) == by_stateright,
+            format!(
+                "a reference kept {how}, on the step: the search and Stateright reach the 64 states worked out by hand: {} and {}",
+                off.report.states,
+                by_stateright.len()
+            ),
+        );
+        log.check(
+            on.report.states == 24,
+            format!(
+                "a reference kept {how}, on the step: renaming leaves the 24 worked out by hand: {}",
+                on.report.states
+            ),
+        );
+    }
 }
 
 /// Records of one type count as one when renamed, a child's id with its parent's, on what the step really gives.

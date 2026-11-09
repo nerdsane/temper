@@ -66,11 +66,13 @@ use crate::log::{
     Reader, commit_rows, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
     read_optional, read_position, read_value, write_follow_on, write_optional, write_value,
 };
-use crate::outcome::{ReadReply, ReadRequest};
+use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::policy::{Authority, PolicyAnswer, PolicyDoor, PolicyRequest};
 use crate::read::{AuthorizedRead, GuardRead, ReadAt, StoredRecord, UnderPolicy, guard_may_read};
 use crate::read_models::store_rows_of;
+use crate::scope::{AppId, RunningScope};
+use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 
 /*@ data { @*/
@@ -1325,6 +1327,15 @@ pub trait MoveWatch: core::fmt::Debug + Send {
     fn decided(&mut self, before: &ActorRecords, one: &Move, outcome: &StepOutcome);
 }
 
+/// How a host loads an app's bundle. It prints as this, since a function's address differs on every run.
+struct BundleOf(fn(AppId) -> Result<TransitionTable, BundleUnreadable>);
+
+impl core::fmt::Debug for BundleOf {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("BundleOf")
+    }
+}
+
 /// Decide and fold for an actor of an app's records: each request one move, each move one commit row.
 #[derive(Debug)]
 pub struct MoveMachine {
@@ -1332,6 +1343,10 @@ pub struct MoveMachine {
     serving: Serving,
     door: Option<UnderPolicy>,
     watch: Option<Box<dyn MoveWatch>>,
+    /// How this host loads the bundle of the app an actor runs in, at that actor's start.
+    bundle_of: Option<BundleOf>,
+    /// What this holder's start read through the read door came to.
+    read_at_start: Result<ReadAnswer, StartFailure>,
 }
 
 impl MoveMachine {
@@ -1341,6 +1356,8 @@ impl MoveMachine {
             serving,
             door: None,
             watch: None,
+            bundle_of: None,
+            read_at_start: Ok(ReadAnswer::Absent),
         }
     }
 
@@ -1386,6 +1403,11 @@ impl MoveMachine {
 pub trait MoveTable: Send + 'static {
     fn table() -> TransitionTable;
     fn serving() -> Serving;
+    /// What this host holds of the bundle this app is served under, as an actor's start path loads it. An app whose
+    /// bundle can't be loaded fails alone (S-TENANT-05).
+    fn bundle_of(_app: AppId) -> Result<TransitionTable, BundleUnreadable> {
+        Ok(Self::table())
+    }
     /// The door this app's moves and reads go through and the grants it reads. A machine with none is decided by
     /// no statement, so `checks/49-read-door` refuses a crate of a node's that serves a table without one.
     fn policy() -> Option<(Box<dyn PolicyDoor>, Authority)> {
@@ -1407,6 +1429,7 @@ impl<T: MoveTable> MakesMachine for MachineFrom<T> {
     fn machine() -> MoveMachine {
         let mut machine = MoveMachine::new(T::table(), T::serving());
         machine.watch = T::watch();
+        machine.bundle_of = Some(BundleOf(T::bundle_of));
         match T::policy() {
             Some((door, authority)) => machine.under_policy(door, authority),
             None => machine,
@@ -2026,6 +2049,17 @@ fn set_wake(at: Option<u64>, txn: &mut impl Txn) -> Result<(), MachineError> {
     let (timer, fires) = (String::from(WAKE_TIMER), Vec::new());
     txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
     Ok(())
+/// What a start's read that ended in this comes to. A log with a row that does not read fails what needs it, and the
+/// holder stays, so that its damage goes nowhere. Anything else in the way means it has nothing to serve with.
+pub(crate) fn read_that_did_not_answer(
+    why: &MachineError,
+    txn: &mut impl Txn,
+) -> Result<Result<ReadAnswer, StartFailure>, StartFailure> {
+    let rows = commit_rows(txn).map_err(|listing| StartFailure::of_store(&[why, &listing]))?;
+    if rows.iter().any(|(_, row)| CommitRecord::from_row(row).is_err()) {
+        return Ok(Err(StartFailure::CorruptRecord));
+    }
+    Err(StartFailure::of_store(&[why]))
 }
 
 /// One move of a platform log (S-LOG-11), a caller's request, by the one line every commit is appended by. A
@@ -2071,6 +2105,54 @@ fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
 }
 
 impl ActorMachine for MoveMachine {
+    /// Loads the app's bundle, and reads this actor's own record through the read door, as the platform.
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+        let actor = match running {
+            Some(RunningScope::Actor(actor)) => Some(actor.scope()),
+            Some(RunningScope::PlatformLog(_)) | None => None,
+        };
+        if let (Some(bundle_of), Some(actor)) = (&self.bundle_of, actor) {
+            let app = actor.app_scope().app();
+            self.table = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
+        }
+        let Some(record) = self.table.app().records.first() else {
+            return Ok(());
+        };
+        let read = ReadRequest {
+            record: record.name.clone(),
+            id: OpaqueId::new(actor.map_or_else(String::new, |actor| String::from(actor.actor().as_str()))),
+            principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from(PLATFORM)), None),
+        };
+        let body = read.to_bytes().map_err(|_| StartFailure::RecoveryFailed)?;
+        self.read_at_start = match self.handle(&body, txn) {
+            Err(why) => read_that_did_not_answer(&why, txn)?,
+            Ok(reply) => match read_outcome("", CallEnded::Replied(&reply)) {
+                ReadOutcome::Found { .. } => Ok(ReadAnswer::Found),
+                ReadOutcome::Absent { .. } => Ok(ReadAnswer::Absent),
+                // The door decided, which shows it works as well as any answer (S-CLUSTER-03).
+                ReadOutcome::Failed {
+                    code: FailureCode::ReadRefused | FailureCode::PolicyEngine,
+                    ..
+                } => Ok(ReadAnswer::Refused),
+                ReadOutcome::Failed { .. } => return Err(StartFailure::RecoveryFailed),
+            },
+        };
+        Ok(())
+    }
+
+    fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
+        self.read_at_start
+    }
+
+    /// The one way a request is decided, on no rows. What leaves nothing is its answer: a read is absent, and a move
+    /// that isn't a first move, or a first move the step refuses, gets that refusal. What tried to leave something goes
+    /// to the actor, which claims as ever.
+    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
+        let mut nothing = NothingStored { now_ms, wrote: false };
+        let reply = self.handle(request, &mut nothing)?;
+        Ok((!nothing.wrote).then_some(reply))
+    }
+
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
             Some(b'r') => self.run_read(&ReadRequest::from_bytes(request)?, txn),
