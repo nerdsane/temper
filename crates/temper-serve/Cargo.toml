@@ -8,7 +8,7 @@ publish.workspace = true
 
 [[bin]]
 name = "temper-serve"
-path = "src/main.rs"
+path = "src/bin/temper-serve.rs"
 
 [dependencies]
 temper-api = { path = "../temper-api" }
