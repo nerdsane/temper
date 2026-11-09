@@ -115,7 +115,7 @@ pub struct PageAsked {
 
 impl PageAsked {
     pub fn of(options: &Options) -> Result<Self, ApiAnswer> {
-        options.only_system(&[TOP, CURSOR])?;
+        options.only(&[TOP, CURSOR])?;
         let after = match options.value(CURSOR) {
             Some(text) => Some(text.parse().map_err(|_| past_limit("invalid_cursor", CURSOR))?),
             None => None,
