@@ -294,13 +294,14 @@ impl LogSoFar {
     }
 }
 
-/// This actor's bare name. An actor in no app has no one to send as.
-fn named(txn: &impl Txn) -> Result<String, MachineError> {
-    txn.bare_name()
-        .ok_or_else(|| MachineError(String::from("an actor in no app's scope has no one to send as")))
-}
-
 impl MoveMachine {
+    /// This actor's bare name. An actor in no app has no one to send as.
+    fn named(&self) -> Result<String, MachineError> {
+        self.own_name
+            .clone()
+            .ok_or_else(|| MachineError(String::from("an actor in no app's scope has no one to send as")))
+    }
+
     /// One run of the wake timer, as this file's head says.
     pub(super) fn run_work(&mut self, txn: &mut impl Txn) -> Result<(), MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
@@ -322,13 +323,12 @@ impl MoveMachine {
             return if left { wake_for_work(now_ms, txn) } else { Ok(()) };
         }
         let intent = {
-            let name = txn.bare_name();
-            let rows = log.rows(name.as_deref());
+            let rows = log.rows(self.own_name.as_deref());
             let allowed = may_go_next(&rows);
             let intent = allowed.iter().find(|row| !row.delivers.is_message());
             let intent = intent.map(|row| row.delivers.clone());
             if intent.is_none() && !allowed.is_empty() {
-                let me = named(txn)?;
+                let me = self.named()?;
                 for row in &allowed {
                     if let Some((to, body)) = row.delivers.copy_from(&me, now_ms)? {
                         txn.send(&to, row.delivers.position, body);
@@ -492,7 +492,7 @@ impl MoveMachine {
         let Some(message) = log.pending.remove(&place) else {
             return Ok(Vec::new());
         };
-        let me = named(txn)?;
+        let me = self.named()?;
         let now_ms = ms_of(&log.commit_time(txn.now()))?;
         let next = {
             let rows = log.rows(Some(&me));

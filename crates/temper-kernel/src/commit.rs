@@ -1575,6 +1575,9 @@ pub struct MoveMachine {
     bundle_of: Option<BundleOf>,
     /// What this holder's start read through the read door came to.
     read_at_start: Result<ReadAnswer, StartFailure>,
+    /// This actor's bare name, which another actor's `send` reaches it by, from the scope its start was told. An actor
+    /// in no app's scope has none, and neither has a machine with no host behind it.
+    own_name: Option<String>,
 }
 
 impl MoveMachine {
@@ -1586,6 +1589,7 @@ impl MoveMachine {
             watch: None,
             bundle_of: None,
             read_at_start: Ok(ReadAnswer::Absent),
+            own_name: None,
         }
     }
 
@@ -1827,8 +1831,8 @@ impl MoveMachine {
 
     /// What names another actor could not have been meant for this one: a caller's routing never sends it here. It
     /// runs nothing, and its caller hears that. A transaction with no host behind it has no name to compare.
-    fn is_for_me(named: &str, what: &str, txn: &impl Txn) -> Result<(), MachineError> {
-        match txn.bare_name() {
+    fn is_for_me(&self, named: &str, what: &str) -> Result<(), MachineError> {
+        match &self.own_name {
             Some(me) if me != named => Err(MachineError(format!("{what} for {named} reached {me}"))),
             Some(_) | None => Ok(()),
         }
@@ -1925,7 +1929,7 @@ impl MoveMachine {
             Err(reason) => stored.refused = Some(reason),
             Ok(moved) => {
                 let written = written_records(&moved)?;
-                let keys = key_changes(self.table.app(), &log.records, &written)?;
+                let keys = key_changes(self.table.app(), |record, id| log.stored(record, id), &written)?;
                 let claims = self.claims_needed(request, &keys, txn.epoch(), position);
                 let unheld = if let Some((key, by)) = keys.twice.clone() {
                     Some(RefusedFor::KeyHeld { key, by: Some(by) })
@@ -2390,7 +2394,7 @@ impl MoveMachine {
     /// `GrantClaim`: a holder actor decides a claim on a slot. One that takes its slot commits, and sets the
     /// wake-up that puts it to its claiming actor if it waits.
     fn decide_claim(&self, asked: &ClaimRequest, txn: &mut impl Txn) -> Result<ClaimAnswer, MachineError> {
-        Self::is_for_me(&asked.holder, "a claim", txn)?;
+        self.is_for_me(&asked.holder, "a claim")?;
         let log = LogSoFar::read(self.table.app(), txn)?;
         match log.claims.decide(asked) {
             ClaimDecision::Answer(answer) => Ok(answer),
@@ -2564,6 +2568,7 @@ impl ActorMachine for MoveMachine {
             Some(RunningScope::Actor(actor)) => Some(actor.scope()),
             Some(RunningScope::PlatformLog(_)) | None => None,
         };
+        self.own_name = actor.map(|actor| String::from(actor.actor().as_str()));
         if let (Some(bundle_of), Some(actor)) = (&self.bundle_of, actor) {
             let app = actor.app_scope().app();
             self.table = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
@@ -2617,7 +2622,7 @@ impl ActorMachine for MoveMachine {
             Some(b'h') => Ok(self.decide_claim(&ClaimRequest::from_bytes(request)?, txn)?.to_bytes()),
             Some(b'g') => {
                 let asked = GrantedMove::from_bytes(request)?;
-                Self::is_for_me(self.actor_of_move(&asked.request).as_str(), "a granted move", txn)?;
+                self.is_for_me(self.actor_of_move(&asked.request).as_str(), "a granted move")?;
                 let mut log = LogSoFar::read(self.table.app(), txn)?;
                 log.grants = asked.grants;
                 let (reply, decided_on) = self.run_write(log.next_position, log, &asked.request, None, txn)?;

@@ -30,7 +30,7 @@ use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{AlternateId, KERNEL_COMMIT_ACTION, Record};
 use temper_ir::limits::{CLAIM_CHECK_AFTER, MOVE_ATTEMPTS};
 use temper_ir::values::{Name, OpaqueId, Value};
-use temper_step::{ActorRecords, Planned};
+use temper_step::Planned;
 
 use crate::MachineError;
 use crate::commit::{
@@ -38,6 +38,7 @@ use crate::commit::{
 };
 use crate::log::{Reader, put_bytes, put_count, put_text, write_value};
 use crate::outcome::{CallEnded, ReadOutcome, ReadRequest, read_outcome};
+use crate::read::StoredRecord;
 
 /// The bare name of the registry actor its app, record type and key name. The app is what the name sits under, and
 /// no value is in it, since a value may be personal.
@@ -656,22 +657,23 @@ pub(crate) fn given_up(request: &MoveRequest) -> Option<Slot> {
     }
 }
 
-/// What these writes, as a move left them, do to the unique keys of the records as they were.
+/// What these writes, as a move left them, do to the unique keys of the records as they were, each read from the
+/// fold's one way out. Nothing of what it read leaves here but a digest (S-READ-01).
 pub(crate) fn key_changes(
     app: &App,
-    before: &ActorRecords,
+    before: impl Fn(&Name, &OpaqueId) -> Option<StoredRecord>,
     written: &[WrittenRecord],
 ) -> Result<KeyChanges, MachineError> {
     let mut changes = KeyChanges::default();
     for one in written {
-        let was = before.record(&one.record, &one.id);
+        let was = before(&one.record, &one.id);
         let declared = app
             .record(&one.record)
             .into_iter()
             .flat_map(|record| &record.alternate_ids);
         for alternate in declared {
             let now = slot_of(alternate, &one.fields)?;
-            let old = was.map_or(Ok(None), |fields| slot_of(alternate, fields))?;
+            let old = was.as_ref().map_or(Ok(None), |stored| slot_of(alternate, &stored.fields))?;
             if now == old {
                 continue;
             }

@@ -156,7 +156,7 @@ A registry actor holds each value, a move commits only while holding its claim, 
 |---|---|---|
 | `HandlerTxn::send`, `name_under` | `MoveMachine`'s delivery, for a message and for its answer | `messages_land_in_their_senders_log_order`, `refusal_behind_a_success_is_journaled` |
 | `may_go_next` | `MoveMachine`'s delivery, which reads what goes next from it as the explorer does | `messages_land_in_their_senders_log_order`, `checks/49-messages-between-actors` |
-| `ActorScope::actor`, `ActorId::as_str` | `HandlerTxn::bare_name`, for the name a message's answer comes back to | `refusal_behind_a_success_is_journaled` |
+| `ActorScope::actor`, `ActorId::as_str` | `MoveMachine::recovered`, for the name a message's answer comes back to | `refusal_behind_a_success_is_journaled` |
 | `Span::location` | `temper_quint::refusal`, for every refusal's line and column | `checks/49-quint-skin`, which holds each refused file to the line it marks |
 | `read_models::rows_of`, by `store_rows_of` | `MoveMachine::append_commit`, for every commit, a platform log's too | `checks/49-one-log-schema`: its structure holds the call right after the commit line, and its fixture holds that a machine's store has what folding the log gives |
 
