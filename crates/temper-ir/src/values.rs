@@ -14,6 +14,7 @@
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
@@ -42,7 +43,7 @@ pub const ERASED_VALUE: &str = "ErasedValue";
 /// Text, as its UTF-8 bytes. `Text::new` takes it from a `&str`, and the decoder checks it.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 pub struct Text {
-    utf8: Vec<u8>,
+    utf8: Arc<Vec<u8>>,
 }
 
 impl Clone for Text {
@@ -91,7 +92,7 @@ impl Canonical for Text {
         if !utf8(bytes.as_slice()) {
             return Err(InputError::Malformed { reading: "text" });
         }
-        Ok((Self { utf8: bytes }, next))
+        Ok((Self { utf8: Arc::new(bytes) }, next))
     }
 }
 
@@ -100,7 +101,7 @@ impl Canonical for Text {
 /// A bare name an app declares, parsed once where it enters v2 (S-IR-05). The kernel qualifies it with
 /// its tenant and app (S-TENANT-02). Names compare exactly, case included.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Name(String);
+pub struct Name(Arc<String>);
 
 impl Clone for Name {
     fn clone(&self) -> Self /*~ named copy ~*/
@@ -113,7 +114,7 @@ impl Name {
     /// Does this name read as this text?
     pub fn reads_as(&self, text: &String) -> bool /*~ named same ~*/
     /*~ ensures same == (self@ == text@), ~*/ {
-        self.0.eq(text)
+        (*self.0).eq(text)
     }
 
     pub fn as_str(&self) -> &str /*~ named text ~*/
@@ -124,7 +125,7 @@ impl Name {
     /// Are these one name? The same as `==`, said so a proof can read it.
     pub fn same(&self, other: &Self) -> bool /*~ named same ~*/
     /*~ ensures same == (self@ == other@), ~*/ {
-        self.0.eq(&other.0)
+        (*self.0).eq(&*other.0)
     }
 }
 
@@ -170,7 +171,7 @@ impl Canonical for Name {
     fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
         let (bytes, next) = read_bytes(input, at)?;
         let text = name_text(bytes.as_slice(), "a declared name")?;
-        let found = Self(name_string(text.as_slice()));
+        let found = Self(Arc::new(name_string(text.as_slice())));
         //@ assert(found@ == bytes@);
         //@ assert(found.is_ascii());
         Ok((found, next))
@@ -314,7 +315,7 @@ impl OpaqueId {
             done = done.saturating_add(1);
         }
         //@ assert(utf8@ =~= text@);
-        let found = Self(Text { utf8 });
+        let found = Self(Text { utf8: Arc::new(utf8) });
         //@ assert(found@ == text@);
         Ok(found)
     }
@@ -340,7 +341,7 @@ impl Canonical for OpaqueId {
         if !id_text(bytes.as_slice()) {
             return Err(InputError::Malformed { reading: "an id" });
         }
-        let found = Self(Text { utf8: bytes });
+        let found = Self(Text { utf8: Arc::new(bytes) });
         //@ assert(found@ == bytes@);
         Ok((found, next))
     }
@@ -503,7 +504,7 @@ pub enum Value {
 impl Text {
     pub fn new(text: &str) -> Self {
         Self {
-            utf8: text.as_bytes().to_vec(),
+            utf8: Arc::new(text.as_bytes().to_vec()),
         }
     }
 
@@ -530,7 +531,7 @@ impl From<&str> for Text {
 impl From<String> for Text {
     fn from(text: String) -> Self {
         Self {
-            utf8: text.into_bytes(),
+            utf8: Arc::new(text.into_bytes()),
         }
     }
 }
@@ -552,19 +553,19 @@ impl Name {
     /// a qualified name is lowered to this before it reaches the IR.
     pub fn parse(text: &str) -> Result<Self, InputError> {
         name_text(text.as_bytes(), "a declared name")?;
-        Ok(Self(String::from(text)))
+        Ok(Self(Arc::new(String::from(text))))
     }
 
     /// A name the library gives, written where it is called, so never one an app chose.
     pub(crate) fn of_the_library(text: &str) -> Self {
-        Self(String::from(text))
+        Self(Arc::new(String::from(text)))
     }
 }
 
 /// A name reads the same as the text it was parsed from.
 impl PartialEq<str> for Name {
     fn eq(&self, text: &str) -> bool {
-        self.0 == text
+        self.0.as_str() == text
     }
 }
 
@@ -615,7 +616,7 @@ impl OpaqueId {
             });
         }
         Ok(Self(Text {
-            utf8: whole.into_bytes(),
+            utf8: Arc::new(whole.into_bytes()),
         }))
     }
 
