@@ -42,12 +42,12 @@ pub use temper_ir::values::{Int, Name, OpaqueId, Value};
 
 pub use crate::commit::PlatformPosition as LogPosition;
 use crate::commit::{
-    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after,
-    read_that_did_not_answer,
+    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, blamed_on_a_row, commit_time_after,
 };
+use crate::dedup::{DedupEntry, fingerprint, params_digest};
 use crate::facts::{
-    AgentKinds, Audience, Binding, Fact, IssuerUrl, KeySet, NodeCertificate, Person, ReadableName, Registered,
-    SealedSubject, line_in,
+    AgentKinds, Audience, Binding, CallerKey, Fact, IssuerUrl, KeySet, NodeCertificate, Person, ReadableName,
+    Registered, SealedSubject, line_in,
 };
 use crate::keys::{KeyId, TenantKey, VaultKey, bytes_of_hex, hex_of};
 use crate::log::{Reader, commit_rows, feed, put_count, put_text, read_value, write_value};
@@ -57,7 +57,7 @@ use crate::policy::MakesDoors;
 pub use crate::presentation::is_a_key_set;
 use crate::scope::{ActorScope, RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
 use crate::served::{FindsTables, ServedMachine};
-use crate::start::{NothingStored, ReadAnswer, StartFailure, StartRead};
+use crate::start::{NotRecovered, NothingStored, ReadAnswer, StartFailure, StartRead};
 use crate::{ActorMachine, DueTimer, MachineError, OnNode, Txn};
 
 /// The actor the cluster's platform log is the log of.
@@ -179,7 +179,7 @@ pub enum PlatformAction {
 }
 
 impl PlatformAction {
-    const ALL: [Self; 29] = [
+    pub const ALL: [Self; 29] = [
         Self::RecordPlatformIssuer,
         Self::ReadPlatformIssuer,
         Self::JoinNode,
@@ -248,6 +248,27 @@ impl PlatformAction {
 
     pub(crate) fn from_word(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|action| action.word() == word)
+    }
+
+    /// Whether this only reads. A read commits nothing, so it has no receipt and no write's key is its business: the
+    /// door's reads all go under one key, and a start's read under the key of the record it may go on to make.
+    const fn only_reads(self) -> bool {
+        matches!(
+            self,
+            Self::ReadPlatformIssuer
+                | Self::ReadNode
+                | Self::ReadBinding
+                | Self::ReadIdentity
+                | Self::ReadVaultEntry
+                | Self::ReadCommit
+                | Self::ReadApp
+                | Self::ReadTenants
+                | Self::ReadApps
+                | Self::ReadAppToChange
+                | Self::ReadAppNamed
+                | Self::ResolveIssuer
+                | Self::ReadStanding
+        )
     }
 }
 
@@ -344,6 +365,9 @@ pub enum PlatformRefusal {
     NoSuch,
     /// It was deleted, and its id is retired for good.
     Gone,
+    /// This key holds another write on this log: another move, another caller or other input. It wrote nothing, as
+    /// on any other actor (S-COMMIT-03).
+    KeyConflict,
     /// A vault key is at this version, and the write compared against another (S-DOOR-03).
     StaleVersion {
         current: u64,
@@ -363,6 +387,7 @@ impl PlatformRefusal {
             Self::PairClaimed => out.push(b'c'),
             Self::NoSuch => out.push(b's'),
             Self::Gone => out.push(b'g'),
+            Self::KeyConflict => out.push(b'k'),
             Self::StaleVersion { current } => {
                 out.push(b'v');
                 write_u64(*current, out);
@@ -380,6 +405,7 @@ impl PlatformRefusal {
             b'c' => Self::PairClaimed,
             b's' => Self::NoSuch,
             b'g' => Self::Gone,
+            b'k' => Self::KeyConflict,
             b'v' => Self::StaleVersion {
                 current: reader.number()?,
             },
@@ -649,8 +675,10 @@ struct Facts {
     vault: BTreeMap<VaultKey, u64>,
     /// The keys each app's create move made, by the app's id.
     app_keys: BTreeMap<OpaqueId, Vec<KeyId>>,
-    /// The commit each key made, which is what an earlier delivery of a request finds.
+    /// The first commit under each key, which is what a later write under that key is held to.
     receipts: BTreeMap<CommitKey, CommitRecord>,
+    /// Each commit's row as the log stores it, by its position, which is what a read of one commit answers with.
+    rows: BTreeMap<u64, Vec<u8>>,
     /// A delete-tenant committed here.
     gone: bool,
 }
@@ -689,7 +717,8 @@ impl Facts {
                 facts.app_keys.insert(app.id.clone(), made);
             }
             facts.last_time = Some(commit.commit_time.clone());
-            facts.receipts.insert(commit.key.clone(), commit);
+            facts.rows.insert(commit.position, row);
+            facts.receipts.entry(commit.key.clone()).or_insert(commit);
         }
         Ok(facts)
     }
@@ -1348,19 +1377,15 @@ impl Asked<'_> {
         })
     }
 
-    /// One commit of this log, which holds what it changed outside every actor by name alone.
+    /// One commit of this log, which holds what it changed outside every actor by name alone: its row as the log
+    /// stores it, which is no encoding of this machine's own.
     fn read_commit(&self) -> Result<Decided, PlatformRefusal> {
         let [position] = taken(self.request, [field::POSITION])?;
         let position = a_position(position)?;
-        let mut commits = self.facts.receipts.values();
-        let commit = commits.find(|commit| commit.position == position);
-        let row = commit
-            .ok_or(PlatformRefusal::NoSuch)?
-            .to_row()
-            .map_err(|_| bad_input("a commit that writes no row"))?;
+        let row = self.facts.rows.get(&position).ok_or(PlatformRefusal::NoSuch)?;
         Ok(Decided::Found(fields_of([(
             field::COMMIT,
-            Value::Text(hex_of(&row).into()),
+            Value::Text(hex_of(row).into()),
         )])?))
     }
 
@@ -1734,7 +1759,7 @@ impl ActorMachine for PlatformMachine {
     /// Reads what this log says of the platform issuer, as the platform. A tenant's log refuses, which shows the
     /// read path works as well as any answer (S-CLUSTER-03). It folds the whole log to say so, as every request of a
     /// platform log does, so this start reads its history (`checks/83-start-read-idle` prints it as not yet).
-    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+    fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), NotRecovered> {
         if let Some(app) = self.of_an_app() {
             return app.recovered(running, txn);
         }
@@ -1746,7 +1771,10 @@ impl ActorMachine for PlatformMachine {
             verified_under: None,
         };
         self.read_at_start = match self.what_a_read_finds(&read, txn) {
-            Err(_) => read_that_did_not_answer(txn)?,
+            Err(why) => {
+                blamed_on_a_row(why, txn)?;
+                Err(StartFailure::CorruptRecord)
+            }
             Ok(Ok(_)) => Ok(ReadAnswer::Found),
             Ok(Err(PlatformRefusal::NoSuch)) => Ok(ReadAnswer::Absent),
             Ok(Err(_)) => Ok(ReadAnswer::Refused),
@@ -1834,8 +1862,9 @@ impl ActorMachine for PlatformMachine {
         }
     }
 
-    /// One delivery of a request: what its first delivery committed, if one did, or else one decision, on this
-    /// log as this transaction sees it, that commits one row or writes nothing.
+    /// One delivery of a request. Under a key that holds a commit, a write is that commit's own, told its first
+    /// receipt, or is another, a typed conflict that writes nothing and hears nothing of the first (S-COMMIT-03).
+    /// Anything else is one decision, on this log as this transaction sees it, that commits one row or writes nothing.
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         if let Some(app) = self.of_an_app() {
             return app.handle(request, txn);
@@ -1845,18 +1874,27 @@ impl ActorMachine for PlatformMachine {
         let key = format!("{}", request.key);
         let facts = Facts::fold(txn)?;
         let word = Name::parse(request.action.word())?;
-        if let Some(first) = facts.receipts.get(&CommitKey::Caller(key.clone()))
-            && first.action == word
-            && first.principal == request.principal
-        {
-            return PlatformReply::Applied {
-                position: first.position,
-                read: first.platform_positions.clone(),
-                made: made_by(request.action, first),
-            }
-            .to_bytes();
-        }
+        let record = OpaqueId::parse(fact::PLATFORM_ISSUER)?;
+        let typed_key = CallerKey::parse(&key).ok_or_else(|| MachineError(String::from("a number that is no key")))?;
         let mut read = facts.read_by_a_decision(log);
+        if !request.action.only_reads()
+            && let Some(first) = facts.receipts.get(&CommitKey::of_caller(&typed_key))
+        {
+            let digest = params_digest(&record, &request.input)?;
+            let reply = if DedupEntry::of(first)?.fingerprint == fingerprint(&word, &digest, &request.principal)? {
+                PlatformReply::Applied {
+                    position: first.position,
+                    read: first.platform_positions.clone(),
+                    made: made_by(request.action, first),
+                }
+            } else {
+                PlatformReply::Refused {
+                    reason: PlatformRefusal::KeyConflict,
+                    read,
+                }
+            };
+            return reply.to_bytes();
+        }
         let asked = Asked {
             request: &request,
             log,
@@ -1875,8 +1913,8 @@ impl ActorMachine for PlatformMachine {
                 read.extend(also_read);
                 let commit = MoveRequest {
                     action: word,
-                    record: OpaqueId::parse(fact::PLATFORM_ISSUER)?,
-                    input: Vec::new(),
+                    record,
+                    input: request.input.clone(),
                     principal: request.principal.clone(),
                     key,
                     trace_context: Vec::new(),

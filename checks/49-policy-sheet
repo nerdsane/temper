@@ -10,6 +10,8 @@
 # sheet against the app's behaviour, which comes from another agent and over a served route.
 # covers = ["S-POLICY-08"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/policy-sheet", "checks/admission-binary", "checks/explorer/gate_apps", "checks/kernel-generic", "checks/quint-skin", "crate:temper-ir", "crate:temper-kernel", "crate:temper-check", "crate:temper-policy", "crate:temper-admission", "crate:temper-step", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
