@@ -63,6 +63,8 @@ scenario=a_deploy_answers_after_moves_already_sent seed=1 commit=affc16779e790b9
 scenario=converted_records_move_by_their_own_commits seed=1 commit=affc16779e790b9b09d2dfd776dd755dcd25e112 assertion=transition 197: a read of t00000000000000000000000000000007-a00000000000000000000000000000001-moved must see its label as converted, and it reads {Name("created"): Time(Time(Int { negative: false, magnitude: [] })), Name("label"): Text(plain), Name("served_by"): Text(bundle-first), Name("status"): Sum { variant: Name("Open"), payload: None }, Name("updated"): Time(Time(Int { negative: false, magnitude: [] }))}
 scenario=a_node_serves_a_bundle_it_was_not_started_with seed=1 commit=affc16779e790b9b09d2dfd776dd755dcd25e112 assertion=transition 726: t00000000000000000000000000000007-a00000000000000000000000000000003-control was asked 10 times and never answered
 
+scenario=the_pointer_moves_from_its_head_under_faults seed=11 commit=affc16779e790b9b09d2dfd776dd755dcd25e112 assertion=transition 559: t00000000000000000000000000000007-a00000000000000000000000000000001-control at position 5: the pointer moved to a bundle no verdict admits
+
 ## What the scenarios need of the machine
 
 - `ServedMachine` is one machine for every actor, the one a node's bundles are served by. It tells a control actor from the others by the name the runtime holds it under, `t<tenant>-a<app>-control`, as its start is told it.
