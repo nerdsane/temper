@@ -24,7 +24,7 @@ pub mod outcome;
 pub mod outside;
 pub mod platform;
 pub mod policy;
-mod presented;
+mod presentation;
 pub mod read;
 pub mod read_models;
 pub mod scope;

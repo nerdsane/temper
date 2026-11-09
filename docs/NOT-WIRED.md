@@ -113,7 +113,9 @@ Every read of a machine goes through `AuthorizedRead::mint`, and a move's answer
 | S-TENANT-01 | a run with two tenants | two-app-isolation | no |
 | S-LOG-04 | the key store's shell and the control actor | log-schema-and-key-table, deploy-one-node | yes |
 | S-VERIFY-03, S-VERIFY-04, S-VERIFY-07, S-WORK-12, B-04, `checks/48-explorer-search`, `checks/48-explorer-follow-ons`, `checks/82-proof-budget` | the gate's rule step, then real apps through it | first-path, explorer; proof-budget | yes; no |
-| S-EVOLVE-08, `checks/49-bundle-hash` | the encoder and decoder of a whole app | ir-encoding | no |
+| S-EVOLVE-08, S-IR-01, `checks/49-bundle-hash`, `checks/49-one-loader` | the encoder and decoder of a whole app, and serve reading stored IR with that decoder | ir-encoding | no |
+| S-EVOLVE-08, `checks/49-bundle-hash` | an approval and a deploy naming the hash, since no such move exists yet | approvals, deploy-one-node | no |
+| S-IR-02, `checks/49-quint-forms` | `cron_next`'s answer through the step, which gives `NoCronFunction` until the cron function lands, so only its lowering is held | S-WORK-10's unit | no |
 | S-WORK-02, `checks/49-a-fire-applies-once` | follow-on delivery | messages-between-actors | yes |
 | S-WORK-01, `checks/49-one-timer-kind` | the machine's own wake-ups | timers, pending-work | yes; no |
 | S-VERIFY-05, `checks/49-one-meaning` | what that check prints as waiting: Cedar's side, corpus apps and stored proofs | one-meaning-cross-checks | no |
