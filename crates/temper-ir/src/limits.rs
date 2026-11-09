@@ -927,6 +927,13 @@ pub const EFFECT_JOURNAL_ASKS: Limit<Count> = Limit::new(
     Reason::Resource("what a node cut off from its actor's holder spends before that attempt ends unknown"),
 );
 
+/// How long a node waits to ask an app's control actor again what its log holds of the app's grants.
+pub const GRANTS_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
+    "a wait to ask an app's control actor again what its log holds of its grants",
+    Milliseconds(10_000),
+    Reason::Spec("S-POLICY-04: as long as a change may take to reach a node while no barrier brings it"),
+);
+
 /// How long a node waits to ask the cluster's log again when what it asked at boot came to nothing.
 pub const BOOT_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
     "a wait to ask the cluster's log again at boot",

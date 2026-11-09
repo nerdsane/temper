@@ -365,13 +365,6 @@ impl Row {
     }
 }
 
-/// What a row prints is what it holds, as what is worked out from that says nothing more.
-impl Debug for Row {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        self.fields.fmt(f)
-    }
-}
-
 /// Whether this holds an id a renaming would send elsewhere. A value too deep to read is treated as if it did, so that
 /// it takes the way that looks at it.
 fn names_a_record(value: &Value, depth: DepthLeft) -> bool {
@@ -405,7 +398,7 @@ fn names_a_record(value: &Value, depth: DepthLeft) -> bool {
 type Rows = BTreeMap<OpaqueId, Arc<Row>>;
 
 /// What a part of a state writes as, with no renaming and under one.
-trait Writes: Sized + 'static {
+trait Writes: Clone + Sized + 'static {
     fn put(&self, out: &mut Vec<u8>);
     fn put_renamed(&self, met: &Met, renaming: &Renaming, out: &mut Vec<u8>);
     /// The parts of this kind a search has met, by the bytes they write as.
@@ -555,12 +548,14 @@ fn keep_under<V>(shards: &[Shared<ByBytes<V>>], key: &[u8], value: V, most: usiz
 
 /// One part of a state, shared with every state that holds the same one, with the bytes it writes as, worked out once
 /// and kept under each renaming they are asked for. A search makes far more states than it makes parts: most moves
-/// change one part of a state, and most parts come back. A part compares and prints as what it holds, so none of this
+/// change one part of a state, and most parts come back. A part says nothing of its own, so none of this
 /// is any of what a state is.
+#[derive(Clone, Default)]
 struct Part<T> {
     held: Arc<Held<T>>,
 }
 
+#[derive(Clone, Default)]
 struct Held<T> {
     value: T,
     plain: Once<Vec<u8>>,
@@ -573,7 +568,7 @@ struct Held<T> {
 }
 
 impl<T> Held<T> {
-    fn of(value: T) -> Self {
+    fn around(value: T) -> Self {
         Self {
             value,
             plain: Once::default(),
@@ -584,52 +579,18 @@ impl<T> Held<T> {
     }
 }
 
-impl<T: Clone> Clone for Held<T> {
-    fn clone(&self) -> Self {
-        Self::of(self.value.clone())
-    }
-}
-
-impl<T> Clone for Part<T> {
-    fn clone(&self) -> Self {
-        Self {
-            held: Arc::clone(&self.held),
-        }
-    }
-}
-
-impl<T: Default> Default for Part<T> {
-    fn default() -> Self {
-        Self::of(T::default())
-    }
-}
-
-impl<T: Debug> Debug for Part<T> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        self.held.value.fmt(f)
-    }
-}
-
-impl<T: PartialEq> PartialEq for Part<T> {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.held, &other.held) || self.held.value == other.held.value
-    }
-}
-
-impl<T: Eq> Eq for Part<T> {}
-
 impl<T> Deref for Part<T> {
     type Target = T;
 
     fn deref(&self) -> &T {
-        &self.held.value
+        &self.held.as_ref().value
     }
 }
 
 impl<T> Part<T> {
     fn of(value: T) -> Self {
         Self {
-            held: Arc::new(Held::of(value)),
+            held: Arc::new(Held::around(value)),
         }
     }
 }
@@ -706,7 +667,7 @@ type Lanes = BTreeMap<Lane, Vec<QueuedRow>>;
 type Timers = BTreeMap<(Actor, Name), TimerRow>;
 
 /// Every actor's records and all that their commits left pending.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 pub struct AppState {
     records: Part<Records>,
     lanes: Part<Lanes>,
@@ -715,6 +676,28 @@ pub struct AppState {
     answers: Part<Vec<AnswerRow>>,
     /// The rule a generated check refused the last move for.
     broke: Option<u64>,
+}
+
+/// Two states are one if they write the same bytes, which is how the search tells them apart too.
+impl PartialEq for AppState {
+    fn eq(&self, other: &Self) -> bool {
+        let mut bytes = Vec::new();
+        put_state(self, &mut bytes);
+        let mut other_bytes = Vec::new();
+        put_state(other, &mut other_bytes);
+        bytes == other_bytes
+    }
+}
+
+impl Eq for AppState {}
+
+/// What a state prints is what it writes, as only a reference tool that must have some way to print it ever asks.
+impl Debug for AppState {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let mut bytes = Vec::new();
+        put_state(self, &mut bytes);
+        f.debug_tuple("AppState").field(&bytes).finish()
+    }
 }
 
 impl AppState {
@@ -1467,7 +1450,8 @@ impl AppOnTheStep {
             return Ran::Refused;
         };
         let actor = self.actor_of(&declared.record, record);
-        let mut key = Vec::with_capacity(state.records.plain_bytes().len());
+        let mut key = Vec::new();
+        with_room(&mut key, state.records.plain_bytes().len());
         key.push(cause_tag(cause));
         put_name(action, &mut key);
         put_id(record, &mut key);
@@ -1558,7 +1542,8 @@ impl AppOnTheStep {
     /// What a move leaves pending, worked out once for what was pending before it and what it did. A search makes few
     /// of these for all the states it reaches, since what a move changes of them doesn't depend on the records.
     fn pending_after(&self, state: &AppState, one_move: &AppMove, ran: Option<&Ran>) -> Option<Pending> {
-        let mut key = Vec::with_capacity(state.lanes.plain_bytes().len());
+        let mut key = Vec::new();
+        with_room(&mut key, state.lanes.plain_bytes().len());
         key.extend_from_slice(&state.lanes.number(&self.met).to_le_bytes());
         key.extend_from_slice(&state.timers.number(&self.met).to_le_bytes());
         key.extend_from_slice(&state.answers.number(&self.met).to_le_bytes());
@@ -1746,6 +1731,8 @@ impl AppOnTheStep {
                 answers.push(answer_row(action, record, Cause::Message, paths));
                 answers.sort();
             }
+            // The kernel makes this beside what a step leaves, and no step this walks plans one.
+            Planned::GiveUp { .. } => {}
         }
     }
 
@@ -2219,21 +2206,34 @@ impl AppOnTheStep {
 
 // ---- a state's bytes ----
 
+/// How many bits of a count each of its bytes holds.
+const SEVEN_BITS: u32 = 7;
+
 /// A count, in as few bytes as it needs, seven bits to a byte, the high ones first and each byte but the last with its
 /// top bit set. It has one form, so that one state has one set of bytes, and stored states are the search's memory.
 fn put_count(count: usize, out: &mut Vec<u8>) {
     let count = place_number(count);
-    if count >> 7 != 0 {
-        put_high_bits(count >> 7, out);
+    let mut shift = 0;
+    while let Some(higher) = shift_up(shift).filter(|higher| count.checked_shr(*higher).unwrap_or(0) != 0) {
+        shift = higher;
+    }
+    while shift != 0 {
+        out.push(u8::try_from(count.checked_shr(shift).unwrap_or(0) & 0x7f).unwrap_or(0) | 0x80);
+        shift = shift.saturating_sub(SEVEN_BITS);
     }
     out.push(u8::try_from(count & 0x7f).unwrap_or(0));
 }
 
-fn put_high_bits(bits: u64, out: &mut Vec<u8>) {
-    if bits >> 7 != 0 {
-        put_high_bits(bits >> 7, out);
+/// Seven bits further along a count, if that is still in it.
+fn shift_up(shift: u32) -> Option<u32> {
+    shift.checked_add(SEVEN_BITS).filter(|higher| *higher < u64::BITS)
+}
+
+/// Room for this many bytes, if there is any: a list with none still grows as it is written.
+fn with_room(out: &mut Vec<u8>, bytes: usize) {
+    if out.try_reserve(bytes).is_err() {
+        out.shrink_to_fit();
     }
-    out.push(u8::try_from(bits & 0x7f).unwrap_or(0) | 0x80);
 }
 
 fn put_piece(piece: &[u8], out: &mut Vec<u8>) {
