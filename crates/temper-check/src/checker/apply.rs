@@ -91,6 +91,7 @@ pub fn apply_proved(
         Computed::QuantVarElimEq => quant_var_elim_eq(terms, args),
         Computed::QuantMiniscopeAnd => quant_miniscope_and(terms, args),
         Computed::QuantUnusedVars => quant_unused_vars(terms, args),
+        Computed::QuantMergePrenex => quant_merge_prenex(terms, args),
         Computed::DtSplit => dt_split(terms, args),
         Computed::DtInst => dt_inst(terms, args),
         Computed::DtCollapseSelector => dt_collapse_selector(terms, args),
@@ -4003,6 +4004,116 @@ fn quant_var_elim_eq(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@
     let depth = terms.depth();
     let substituted = terms.substitute(remaining, &map, /*@ Ghost(sigma), @*/ depth)?;
     if substituted != right {
+        return Err(Why::SideConditionFails);
+    }
+    /*@ proof { terms.lemma_trees_tell_ids(); } @*/
+    Ok(*equality)
+}
+
+/// The variables under a term's own nesting of this quantifier, the outermost first, and what they bind.
+fn merged_prenex(
+    terms: &Terms,
+    term: TermId,
+    quantifier: Quantifier,
+    depth: DepthLeft,
+) -> Result<(Vec<TermId>, TermId), Why> /*@ named found @*/
+/*@
+    requires
+        terms.well(),
+    ensures
+        found matches Ok((vars, body)) ==> {
+            &&& terms.holds(term)
+            &&& terms.holds(body)
+            &&& terms.all_held(vars@)
+            &&& lean::merged_prenex(quantifier, terms.tm(term)) == (vars_of(terms.tms(vars@)), terms.tm(body))
+        },
+    decreases
+        depth.levels(),
+@*/ {
+    let Node::Quantified {
+        quantifier: found,
+        vars,
+        body,
+    } = terms.node(term)?
+    else {
+        /*@ proof { assert(terms.tms(Seq::<TermId>::empty()) =~= Seq::<Tm>::empty()); assert(vars_of(Seq::<Tm>::empty()) =~= Seq::<V>::empty()); } @*/
+        return Ok((Vec::new(), term));
+    };
+    let same = match (*found, quantifier) {
+        (Quantifier::Forall, Quantifier::Forall) | (Quantifier::Exists, Quantifier::Exists) => true,
+        (Quantifier::Forall, Quantifier::Exists) | (Quantifier::Exists, Quantifier::Forall) => false,
+    };
+    if !same {
+        /*@ proof { assert(terms.tms(Seq::<TermId>::empty()) =~= Seq::<Tm>::empty()); assert(vars_of(Seq::<Tm>::empty()) =~= Seq::<V>::empty()); } @*/
+        return Ok((Vec::new(), term));
+    }
+    let below = depth.deeper()?;
+    let (mut under, inner) = merged_prenex(terms, *body, quantifier, below.child())?;
+    let mut all = Terms::list_of(vars.as_slice());
+    /*@ let ghost (outer, more) = (all@, under@); @*/
+    all.append(&mut under);
+    /*@
+    proof {
+        assert(all@ =~= outer + more);
+        assert(terms.tms(all@) =~= terms.tms(outer) + terms.tms(more));
+        assert(vars_of(terms.tms(outer) + terms.tms(more)) =~= vars_of(terms.tms(outer)) + vars_of(terms.tms(more)));
+        assert forall|i: int| 0 <= i < all@.len() implies terms.holds(#[trigger] all@[i]) by {
+            if i < outer.len() {
+                assert(all@[i] == outer[i]);
+            } else {
+                assert(all@[i] == more[i - outer.len()]);
+            }
+        }
+    }
+    @*/
+    Ok((all, inner))
+}
+
+fn quant_merge_prenex(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named made @*/
+/*@
+    requires
+        old(terms).well(),
+        args_held(*old(terms), args@),
+    ensures
+        gives(*old(terms), *final(terms), made, lean::quant_merge_prenex(arg_trees(*old(terms), args@))),
+@*/ {
+    let [Arg::Term(equality)] = args else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    /*@
+    let ghost before = *terms;
+    proof {
+        assert(args@[0] == Arg::Term(*equality));
+        assert(arg_trees(before, args@)[0] == before.tm(*equality));
+        assert(before.holds(*equality));
+    }
+    @*/
+    let Some((left, right)) = terms.eq_sides(*equality)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let Node::Quantified { quantifier, vars, body } = terms.node(left)? else {
+        return Err(Why::ArgumentsDoNotFit);
+    };
+    let quantifier = *quantifier;
+    let body = *body;
+    let mut all = Terms::list_of(vars.as_slice());
+    let (mut under, inner) = merged_prenex(terms, body, quantifier, terms.depth())?;
+    /*@
+    let ghost (outer, more) = (all@, under@);
+    proof {
+        assert(before.all_held(outer));
+    }
+    @*/
+    all.append(&mut under);
+    /*@
+    proof {
+        assert(all@ =~= outer + more);
+        assert(before.tms(all@) =~= before.tms(outer) + before.tms(more));
+        assert(vars_of(before.tms(outer) + before.tms(more)) =~= vars_of(before.tms(outer)) + vars_of(before.tms(more)));
+    }
+    @*/
+    let merged = terms.quantified(quantifier, all, inner)?;
+    if merged != right {
         return Err(Why::SideConditionFails);
     }
     /*@ proof { terms.lemma_trees_tell_ids(); } @*/
