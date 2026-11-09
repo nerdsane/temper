@@ -30,7 +30,7 @@ print(r.log_tail(5))
 # 3. A second node on the same bucket, its own disk
 print("--- a second node while the first still runs: another port and another data directory")
 log2 = f"{r.dir}/out/node2.log"
-args = [f"{REPO}/target/debug/temper-serve", "--listen", f":{r.port+1}", "--bucket-endpoint", f"http://127.0.0.1:{r.bucket_port}", "--bucket", r.bucket, "--bucket-keys", f"{r.dir}/secrets/keys", "--node", "2", "--data", f"{r.dir}/data2", "--root-key", f"{r.keys}/root", "--platform-issuer", f"{r.keys}/operator-issuer"] + r.serving()
+args = [f"{REPO}/target/debug/temper-serve", "--listen", f":{r.port+1}", "--bucket-endpoint", f"http://127.0.0.1:{r.bucket_port}", "--bucket", r.bucket, "--bucket-keys", f"{r.dir}/secrets/keys", "--node", "2", "--data", f"{r.dir}/data2", "--root-key", f"{r.keys}/root", "--platform-issuer", f"{r.keys}/operator-issuer"] + r.messaging() + r.serving()
 os.makedirs(f"{r.dir}/data2", exist_ok=True)
 import subprocess
 out = open(log2, "ab")

@@ -9,7 +9,6 @@ use std::env;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::num::NonZero;
-use std::panic::resume_unwind;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -40,7 +39,8 @@ fn failed(doing: &'static str) -> impl Fn(io::Error) -> IoFailure {
 }
 
 /// `work` on each of these, on as many threads as this machine offers, each answer in its item's place. So what comes
-/// back says nothing of how many threads there were, as long as `work` is a function of its item.
+/// back says nothing of how many threads there were, as long as `work` is a function of its item. A worker that stops
+/// gives back nothing, and what it held is worked out again here, on this thread, as one thread would have.
 pub fn at_once<T: Sync, A: Send>(items: &[T], work: impl Fn(&T) -> A + Sync) -> Vec<A> {
     let threads = thread::available_parallelism().map_or(1, NonZero::get).min(items.len());
     if threads <= 1 {
@@ -62,17 +62,25 @@ pub fn at_once<T: Sync, A: Send>(items: &[T], work: impl Fn(&T) -> A + Sync) -> 
                 })
             })
             .collect();
-        let mut all = Vec::with_capacity(items.len());
+        let mut all = Vec::new();
+        // Every worker is joined, so the scope has none left to stop it.
         for worker in workers {
-            match worker.join() {
-                Ok(part) => all.extend(part),
-                Err(panic) => resume_unwind(panic),
+            if let Ok(part) = worker.join() {
+                all.extend(part);
             }
         }
         all
     });
     answers.sort_unstable_by_key(|(at, _)| *at);
-    answers.into_iter().map(|(_, answer)| answer).collect()
+    let mut answered = answers.into_iter().peekable();
+    items
+        .iter()
+        .enumerate()
+        .map(|(at, item)| match answered.next_if(|(had, _)| *had == at) {
+            Some((_, answer)) => answer,
+            None => work(item),
+        })
+        .collect()
 }
 
 /// The program's arguments, after its own name.
