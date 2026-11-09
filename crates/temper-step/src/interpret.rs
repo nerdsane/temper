@@ -1,6 +1,7 @@
 //! The one step: what an expression means, and what one action does (S-VERIFY-05, C-01).
 //!
-//! This file holds the one `match` that gives the IR's kinds their meaning. It runs over any
+//! This file holds the one `match` that gives the IR's kinds their meaning, and [`cedar_form`] says what those of a
+//! policy statement's condition mean in Cedar's forms. It runs over any
 //! [`ValueSide`]: the runtime, the simulator and the explorer pass values through `one_move::step`, and
 //! the prover calls [`transition`] and [`evaluate`] with solver terms. A guard, an effect and a follow-on
 //! all read the records as they were before the move, so the next records are one expression.
@@ -22,6 +23,8 @@ use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::{Name, Value};
 
 use crate::value_side::{Step, StepError, ValueSide};
+
+pub mod cedar_form;
 
 /*@ verus! { @*/
 
