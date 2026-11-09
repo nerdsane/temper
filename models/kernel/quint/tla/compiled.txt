@@ -1,0 +1,14 @@
+# The sha256 of each Quint file under models/kernel/quint and of each module compiled from it, written by
+# `checks/85-quint-models-on-tlc --compile` with Quint 0.33.0 and Apalache 0.62.1, and read by that check.
+# Apalache.tla and Variants.tla are from that Apalache's jar (Apache License 2.0), since TLC doesn't ship them.
+kernel.qnt | 8383de07b4e40ad5ca9d0c99833be9cb0cfd440120e35daf26d49f52d5483dfe
+log.qnt | 207d471f1a0554bf9c1710f4eb8d0bafc1725aadfab6c926aebe53a42d6dd219
+log_port.qnt | 2a7063c9f2b8f57a670a0c01e444c3322c3533a71eb5c25ea273784b86642f31
+timers.qnt | 332529a9fa15b97285277b03ae25692399107724651d076c95935cc544d900da
+timers_port.qnt | ccd6376cbe5c67f5a62ad653817b81d9e4ae75e94eaa17cd9884babffb97a53e
+tla/Apalache.tla | a9115b404e72c58fd085f81bc59cc918f8adac49feabfb57f8e285bc7ab5cfac
+tla/Variants.tla | d29b8c6b11703c69a0b930b2ef09aa3f16a82ef7a7b74aac276cdd9801f239b0
+tla/log.tla | 890efcb5fd177e59f798e52060c4288d0cc7d22f5da85b3c719d7caed94d4c8b
+tla/log_port.tla | a926d51eb26cce0fcdb1021d8c1b5c38391605ebf1ad059f4f67482944bcb6ab
+tla/timers.tla | ac999cdea4bb1e237e3bbfa3c16d9034f99fe9ec7e989f242116a3f19cdcbd50
+tla/timers_port.tla | f80752195f6e814e16c743b8ce2520ee51c5f00a4edca15d65eeefcebfeb7435
