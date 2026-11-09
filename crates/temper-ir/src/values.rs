@@ -129,20 +129,77 @@ pub struct Int {
 
 /*~ verus! { ~*/
 
+/*~
+/// The number these bytes say, the first the most significant.
+pub open spec fn magnitude_of(bytes: Seq<u8>) -> nat
+    decreases bytes.len(),
+{
+    if bytes.len() == 0 {
+        0
+    } else {
+        (magnitude_of(bytes.drop_last()) * 256 + bytes.last()) as nat
+    }
+}
+
+/// No byte in front says nothing.
+pub open spec fn has_no_leading_zero(bytes: Seq<u8>) -> bool {
+    bytes.len() == 0 || bytes[0] != 0
+}
+~*/
+
 impl Int {
     /*~
     /// Is this below zero?
     pub closed spec fn below_zero(&self) -> bool {
         self.negative
     }
+
+    /// Its magnitude's bytes.
+    pub closed spec fn magnitude_is(&self) -> Seq<u8> {
+        self.magnitude@
+    }
+
+    /// The one form each number has: no zero byte in front, and zero is not below zero.
+    pub closed spec fn is_well(&self) -> bool {
+        &&& has_no_leading_zero(self.magnitude@)
+        &&& self.negative ==> self.magnitude@.len() > 0
+    }
+
+    /// The number this is.
+    pub closed spec fn number(&self) -> int {
+        if self.negative { -(magnitude_of(self.magnitude@) as int) } else { magnitude_of(self.magnitude@) as int }
+    }
+
+    pub proof fn sign_and_magnitude_say_the_number(&self)
+        requires
+            self.is_well(),
+        ensures
+            has_no_leading_zero(self.magnitude_is()),
+            self.number() == (if self.below_zero() { -(magnitude_of(self.magnitude_is()) as int) } else { magnitude_of(self.magnitude_is()) as int }),
+    {
+    }
     ~*/
+
+    /// The number of this sign and these bytes, in its one form: a zero is never below zero.
+    pub fn of_sign_and_magnitude(negative: bool, magnitude: Vec<u8>) -> Self /*~ named made ~*/
+    /*~
+        requires
+            has_no_leading_zero(magnitude@),
+        ensures
+            made.is_well(),
+            made.number() == (if negative { -(magnitude_of(magnitude@) as int) } else { magnitude_of(magnitude@) as int }),
+    ~*/ {
+        let negative = negative && !magnitude.is_empty();
+        Self { negative, magnitude }
+    }
 
     pub fn is_negative(&self) -> bool /*~ named below ~*/
     /*~ ensures below == self.below_zero(), ~*/ {
         self.negative
     }
 
-    pub fn magnitude(&self) -> &[u8] {
+    pub fn magnitude(&self) -> &[u8] /*~ named bytes ~*/
+    /*~ ensures bytes@ == self.magnitude_is(), ~*/ {
         self.magnitude.as_slice()
     }
 }

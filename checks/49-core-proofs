@@ -198,7 +198,7 @@ echo "trusted base: every part C-12 names has its reason in $base"
 # What C-12 names that no Verus proof here holds yet. A line leaves when the proof that holds it lands, and
 # promises/held.txt holds the row until none is left.
 cat <<'NOT_YET'
-not yet: the step past what one action decides and what each check reads, in terms of its operations: what each operation gives, in on_values.rs, on_terms.rs and sorted_terms.rs
+not yet: the step past what one action decides and what each check reads, in terms of its operations: what each operation gives, in on_values.rs, on_terms.rs and sorted_terms.rs, past integers.rs's arithmetic
 not yet: the commit path past the step, the record and the seam's timers: commit_move around them, how a row spells a record, and the fold that reads the log back
 not yet: that the checker's Rust applies exactly the rule table: what a stored lemma is, in GivenLemmas, which reads a Hash Verus can't
 not yet: of the checker's reader, that a text its grammar takes it takes too: what a question's words name and a term's sorts are refused by the arena
