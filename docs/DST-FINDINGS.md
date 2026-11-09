@@ -501,6 +501,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, or how a log's commits are read across commits: not looked into further. Whether a development build owes a bucket an earlier one wrote is for the lead; a node that loops on a log it can't read, with no exit, is wrong either way.
 - **Fixed:** open.
 
+## 85. Two nodes could seal under one key with the same nonce
+
+- **Scenario:** none yet. Found by reading, in the DST audit of 9 November, because `temper-serve`'s shell runs in no scenario (that audit's finding 1). A scenario is owed with the shell library: two nodes that boot in the same simulated millisecond, red on the old derivation.
+- **Found at:** reading main 7bd8c3ea, `Shell::nonce` in `crates/temper-serve/src/main.rs`.
+- **Wrong:** a request's nonce was a digest of the root key's file, the boot's clock and a count, and left out which node made it. Every node of a cluster seals under the same root key, so two nodes that booted in the same millisecond drew the same nonces in the same order, and the same caller's sealed subject (`identity_ask`) sealed on each could use one nonce twice under one key, which `temper_kernel::seal` says gives both values away.
+- **Where:** our code, `crates/temper-serve/src/main.rs`.
+- **Fixed:** in the push that adds this line. The nonce is a digest of `nonce`, the root key's file, the node's number, the boot's clock and a count, so it is also never the vault's draw from the same inputs. One node's clock set back to the same millisecond can still repeat one, as `docs/NOT-WIRED.md` says.
+
 # Part 2: bugs in the DST harness itself
 
 ## 73. The simulator's node asks its grants again only on a clock, where a real node asks on each control commit
@@ -692,7 +700,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
 - **Fixed:** this push. A listing behind a cut sits where it is, as any request of the bucket does, and the seed's schedule goes on until it can end. On a node that dies with one out, it asks again when the node is back.
 
-## 85. A door's listing in the simulator was code no node ran
+## 86. A door's listing in the simulator was code no node ran
 
 - **Scenario:** `a_drawn_fault_reaches_a_doors_listing` seeds 0 to 3 at 4299ad59, and the DST review's R-7.
 - **Found at:** ddf7b982, 3663cb3e and 1ee9bdc6, by the DST review reading `Sim::call`.
