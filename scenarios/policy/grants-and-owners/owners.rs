@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{Grantable, Policy};
 use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::values::{Name, OpaqueId};
+use temper_ir::values::OpaqueId;
 use temper_ir::verdict_record::THIS_RELEASE;
 use temper_kernel::caller::{CallerDoor, VerifiedCaller};
 use temper_kernel::commit::{CommitRecord, Serving};
@@ -131,6 +131,15 @@ pub fn install(world: &mut World<PlatformMachine>, door: &CallerDoor, seed: u64)
         for_ann: verified(&for_of("subject-ann-oo01"), "an agent for ann")?,
         for_bob: verified(&for_of("subject-bob-oo02"), "an agent for bob")?,
     };
+    for (agent, person) in [(&people.for_ann, &people.ann), (&people.for_bob, &people.bob)] {
+        if agent.principal.acting_for() != Some(person.principal.id()) {
+            return Err(format!(
+                "{:?} acts for no one here, and must act for {:?}",
+                agent.principal, person.principal
+            )
+            .into());
+        }
+    }
     let id = world.app_by(&tenant, &people.ann, "hers")?;
     let app = one_app(world, &tenant, id)?;
     Ok(Installed {
@@ -643,9 +652,4 @@ pub fn scenario(
         }
         Err(stop) => ending_of(trace, stop),
     }
-}
-
-/// `Name` of what a role or a group is called here.
-pub fn called(text: &str) -> Name {
-    name(text)
 }

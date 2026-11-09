@@ -4,9 +4,9 @@
 //! No kernel rule keys on a role an app happens to call owner. A person who holds a role named owner and a group named
 //! owners, each a real grant the app's bundle declares, accepts no diff and changes no owner, however the app names
 //! them. A current owner who holds neither does both. The role stays what it is: a grant a door reads, and no owner.
-use super::owners::{Control, Installed, OWNER_ROLE, OWNERS_GROUP, called, install, scenario};
+use super::owners::{Control, Installed, OWNER_ROLE, OWNERS_GROUP, install, scenario};
 use crate::Ending;
-use crate::auth_caller_identity::Stop;
+use crate::auth_caller_identity::{Stop, name};
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
 use temper_kernel::control::authority_in;
 
@@ -17,8 +17,8 @@ fn owners(run: &mut Control, installed: &Installed) -> Result<(), Stop> {
     run.owners_are(&[ann])?;
     let diff = run.a_diff(ann)?;
 
-    let role = Grantable::Role(RoleRef(called(OWNER_ROLE)));
-    let group = Grantable::Group(GroupRef(called(OWNERS_GROUP)));
+    let role = Grantable::Role(RoleRef(name(OWNER_ROLE)));
+    let group = Grantable::Group(GroupRef(name(OWNERS_GROUP)));
     let give_role = run.give(mallory, role.clone(), ann);
     run.committed(&give_role, "an owner giving a role the app declares")?;
     let give_group = run.give(mallory, group.clone(), ann);
@@ -50,5 +50,5 @@ fn owners(run: &mut Control, installed: &Installed) -> Result<(), Stop> {
 }
 
 pub fn run(seed: u64) -> Ending {
-    scenario(seed, |world, door, seed| install(world, door, seed), owners)
+    scenario(seed, install, owners)
 }

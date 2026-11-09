@@ -4,10 +4,20 @@
 //! The owners change only by a journaled move a current owner makes, and any one owner is enough. Another person, an
 //! agent for an owner, an app, the anonymous caller and the platform, while an owner lives, each change nothing and
 //! add no row. An owner who is removed can do nothing from then on, and a repeat of a move under its key is one move.
+//! Owners are no policy text: changing them is no deploy, and the pointer stays where it was (v1 wrote owner ids into
+//! policy text, a commit each).
 use super::owners::{Control, Installed, an_app, anonymous, install, scenario, the_platform};
 use crate::Ending;
 use crate::auth_caller_identity::Stop;
-use temper_kernel::control::ControlRefusal;
+use temper_kernel::control::{ControlRefusal, ControlReply, ControlRequest};
+
+/// What the pointer names, and where.
+fn pointer(run: &mut Control) -> Result<(String, u64), Stop> {
+    match run.ask(&ControlRequest::Pointer)? {
+        ControlReply::Pointer { bundle, position } => Ok((bundle, position)),
+        other => Err(format!("the pointer was asked for, and it answered {other:?}").into()),
+    }
+}
 
 fn owners(run: &mut Control, installed: &Installed) -> Result<(), Stop> {
     let people = &installed.people;
@@ -16,6 +26,7 @@ fn owners(run: &mut Control, installed: &Installed) -> Result<(), Stop> {
     run.hears(&installed.app)?;
     run.owners_are(&[ann])?;
     let diff = run.a_diff(ann)?;
+    let served = pointer(run)?;
 
     // No one else changes them, or says yes for them.
     let (app, nobody, platform) = (an_app(), anonymous(), the_platform());
@@ -58,9 +69,14 @@ fn owners(run: &mut Control, installed: &Installed) -> Result<(), Stop> {
     let back = run.give_owner(ann, bob);
     run.committed(&back, "an owner adding back one removed")?;
     run.owners_are(&[ann, bob])?;
+
+    let now = pointer(run)?;
+    if now != served {
+        return Err(format!("changing the owners moved the pointer from {served:?} to {now:?}").into());
+    }
     Ok(())
 }
 
 pub fn run(seed: u64) -> Ending {
-    scenario(seed, |world, door, seed| install(world, door, seed), owners)
+    scenario(seed, install, owners)
 }

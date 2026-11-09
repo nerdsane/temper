@@ -33,8 +33,9 @@ fn owners(run: &mut Control, installed: &Installed) -> Result<(), Stop> {
     run.under_faults_with(Work {
         actor: installed.app.control.clone(),
         callers,
-        holders: persons.iter().map(|who| who.id().clone()).collect(),
-        diff: diff.clone(),
+        // Never dan, whom the platform can name once the faults end, whoever the seed erased.
+        holders: [ann, bob, cara].iter().map(|who| who.id().clone()).collect(),
+        diff,
         next: 0,
     })?;
 
@@ -42,13 +43,14 @@ fn owners(run: &mut Control, installed: &Installed) -> Result<(), Stop> {
     let platform = the_platform();
     let mut owners = run.owners()?;
     if owners.is_empty() {
-        let record = run.record_owner(cara, &platform);
+        let record = run.record_owner(dan, &platform);
         run.committed(&record, "the platform recording an owner for an app with none")?;
         owners = run.owners()?;
     }
     let Some(owner) = persons.into_iter().find(|who| owners.contains(who.id())) else {
         return Err(format!("the owners are {owners:?}, and none of them is a person of this run").into());
     };
+    let diff = run.a_diff(owner)?;
     let accept = run.accept(&diff, owner);
     run.committed(&accept, "a current owner's yes, after the faults")?;
     run.may_do_nothing(
@@ -60,5 +62,5 @@ fn owners(run: &mut Control, installed: &Installed) -> Result<(), Stop> {
 }
 
 pub fn run(seed: u64) -> Ending {
-    scenario(seed, |world, door, seed| install(world, door, seed), owners)
+    scenario(seed, install, owners)
 }

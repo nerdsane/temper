@@ -6,11 +6,9 @@
 //! control actor. Another's move to record one, or to give ownership, is refused, however it is asked: the erased id,
 //! the person coming back under a new one, a holder of a role, an agent, an app and the anonymous caller. The platform
 //! itself names no one while an owner lives, and no one but the platform says who was erased.
-use super::owners::{
-    Control, Installed, OWNER_ROLE, an_app, anonymous, called, install, news_of, scenario, the_platform,
-};
+use super::owners::{Control, Installed, OWNER_ROLE, an_app, anonymous, install, news_of, scenario, the_platform};
 use crate::Ending;
-use crate::auth_caller_identity::{Claims, Stop, World, input, presenting};
+use crate::auth_caller_identity::{Claims, Stop, World, input, name, presenting};
 use temper_ir::kinds::policy::{Grantable, RoleRef};
 use temper_ir::values::Value;
 use temper_kernel::caller::CallerDoor;
@@ -60,7 +58,7 @@ fn owners(run: &mut Control, installed: &Installed) -> Result<(), Stop> {
     let granted_at = run.committed_once(first, "the first owner")?;
     run.owners_are(&[ann])?;
     let diff = run.a_diff(ann)?;
-    let role = Grantable::Role(RoleRef(called(OWNER_ROLE)));
+    let role = Grantable::Role(RoleRef(name(OWNER_ROLE)));
     let give_role = run.give(mallory, role, ann);
     run.committed(&give_role, "an owner giving a role")?;
 

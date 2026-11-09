@@ -50,5 +50,5 @@ fn owners(run: &mut Control, installed: &Installed) -> Result<(), Stop> {
 }
 
 pub fn run(seed: u64) -> Ending {
-    scenario(seed, |world, door, seed| install(world, door, seed), owners)
+    scenario(seed, install, owners)
 }
