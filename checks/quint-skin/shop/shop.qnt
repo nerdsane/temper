@@ -152,7 +152,7 @@ module order_record {
     total: int,
     code: str,
     owner: User,
-    email: str,
+    email: Personal[str],
     summary: str,
     customer: customer_record::CustomerId,
     notes: List[str],
@@ -207,6 +207,7 @@ module order_record {
     ElementsOwnedBy({ field: "notes", owners: "note_owners" }),
     ThirdParty({ field: "guest_phone", owner: Some("owner"), destroyed_by: Some("close") }),
     ShortLived({ field: "access_code", destroyed_by: Some("close"), expires_after: Some(minutes(1)) }),
+    KeepsTextForm("total"),
     FieldSays({ field: "notes", says: "Notes, each its owner's." }),
     StatusSays({ status: "Closed", says: "Nothing more happens to it." }),
     Superstate({ name: "Live", statuses: ["Open", "Paid"] }),
@@ -247,7 +248,7 @@ module order_record {
       total: i.total,
       code: i.code,
       owner: person_of(c.principal),
-      email: i.email,
+      email: PersonalValue(i.email),
       summary: format("opened at {}", [as_text(i.at)]),
       customer: i.customer,
       notes: [],
@@ -331,7 +332,7 @@ module order_record {
     total: old.amount,
     code: "",
     owner: old.owner,
-    email: "",
+    email: ErasedValue,
     summary: "",
     customer: old.customer,
     notes: [],
@@ -761,6 +762,10 @@ module shop {
       constraints: [],
     },
   ]
+  pure val short_lived_replies: List[ShortLivedReply] = [
+    { of: "stream_out", destroyed_by: None, expires_after: Some(minutes(1)) },
+    { of: "score", destroyed_by: Some("close"), expires_after: None },
+  ]
   pure val converters: List[ConverterDecl] = [
     { record: "Order", from_version: "00ff", by: "order_from_old" },
   ]
@@ -814,6 +819,21 @@ module shop {
     [every(order_record::order_record_rows, o => o.total >= 0)],
     "A paid order closes, through its own close.",
   )
+  /// The closed set of counts: how many, how many that meet a condition, and one field added up.
+  val item_count: bool = rule(
+    item_record::item_record_rows.keys().size() >= 0,
+    "There are never fewer than no items.",
+  )
+  val large_item_count: bool = rule(
+    item_record::item_record_rows.keys().filter(id => item_record::item_record_rows.get(id).quantity > 100).size() >= 0,
+    "There are never fewer than no large items.",
+  )
+  val item_total: bool = rule(
+    item_record::item_record_rows.keys().fold(0, (sum, id) => sum + item_record::item_record_rows.get(id).quantity) >= 0,
+    "What items hold never adds up to less than nothing.",
+  )
+  /// In the policy's own terms, and read as they are.
+  val anonymous_never_closes: bool = policy_rule(CallerAnonymous, MovesOf({ record: "Order", moves: ["close"] }), Forbid, "Nobody unknown closes an order.")
   // temper:generated begin
   var now: Time
   action init: bool = all {
