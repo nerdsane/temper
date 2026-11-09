@@ -2,6 +2,7 @@
 //! sum's tag, then that variant's fields. The tags are this version's: a new variant takes the next one,
 //! and changing one changes `IR_VERSION`.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::encoding::fields::*;
@@ -517,6 +518,22 @@ impl Canonical for OutcomePaths {
             },
             next,
         ))
+    }
+}
+
+/// A boxed grant's form is the grant's. A follow-on holds one in a box so that the others stay small.
+impl Canonical for Box<GrantChange> {
+    //@ open spec fn encoded(&self) -> Seq<u8> { (**self).encoded() }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { (**self).is_value(levels) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { (**self).same_as(&**other) }
+
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        (**self).encode(out, depth)
+    }
+
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let (grant, next) = GrantChange::decode(input, at, depth)?;
+        Ok((Box::new(grant), next))
     }
 }
 
@@ -2159,7 +2176,7 @@ impl Canonical for FollowOn {
                 //@         lemma_fields1(value->Grant_0);
                 //@     }
                 //@ }
-                let (got_p0, next) = GrantChange::decode(input, n0, below.child())?;
+                let (got_p0, next) = <Box<GrantChange>>::decode(input, n0, below.child())?;
                 //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
                 Ok((FollowOn::Grant(got_p0), next))
             }

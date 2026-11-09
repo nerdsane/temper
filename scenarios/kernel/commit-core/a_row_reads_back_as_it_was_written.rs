@@ -260,7 +260,7 @@ fn every_follow_on() -> (Vec<FollowOn>, Vec<Planned<Value>>) {
     ];
     for (gives, what) in the_grants() {
         let holder = Value::User(id("person-4"));
-        declared.push(FollowOn::Grant(GrantChange {
+        declared.push(FollowOn::Grant(Box::new(GrantChange {
             gives,
             holder: literal(&holder),
             what: what.clone(),
@@ -268,7 +268,7 @@ fn every_follow_on() -> (Vec<FollowOn>, Vec<Planned<Value>>) {
             expiry: Some(literal(&when_it_ends())),
             budget: Some(literal(&input)),
             paths: paths("Six"),
-        }));
+        })));
         planned.push(Planned::Grant {
             gives,
             holder,

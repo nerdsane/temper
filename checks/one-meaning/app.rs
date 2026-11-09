@@ -548,7 +548,7 @@ fn following() -> Vec<(&'static str, FollowOn)> {
         ),
         (
             "grant",
-            FollowOn::Grant(GrantChange {
+            FollowOn::Grant(Box::new(GrantChange {
                 gives: true,
                 holder: field("text"),
                 what: Grantable::Ownership,
@@ -556,7 +556,7 @@ fn following() -> Vec<(&'static str, FollowOn)> {
                 expiry: Some(field("at")),
                 budget: None,
                 paths: paths(),
-            }),
+            })),
         ),
     ]
 }
