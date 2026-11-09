@@ -118,14 +118,9 @@ const NOT_READ_FOR_PUBLISHING: [&str; 7] = [
     "AGENTS.md",
 ];
 
-/// A kernel binary that ships: its package and its program.
-const SHIPPED: [(&str, &str); 2] = [
-    ("temper-admission", "temper-admission"),
-    ("temper-serve", "temper-serve"),
-];
-/// What a program may not lack while the tree only rehearses. `temper-serve` lands on its own branch and its `main`
-/// has yet to say what it was built from (`docs/NOT-WIRED.md`): `release` refuses it until it does.
-const REPORTS_ALREADY: &str = "temper-admission";
+/// The kernel binaries that ship, each its own package's program of that name.
+const ADMISSION: &str = "temper-admission";
+const SHIPPED: [&str; 2] = [ADMISSION, "temper-serve"];
 const STAMP_MARK: &[u8] = b"TEMPER-V2-BUILT-FROM:";
 const STAMP_ROOM: usize = 146;
 /// What admission must have to judge a bundle, and the app `checks/44-admission-no-modes` tries it on.
@@ -834,7 +829,8 @@ fn content_hash(root: &Path, work: &Path) -> Result<String> {
     tree
 }
 
-/// A copy of the tree as it stands, at this path, since a build must not depend on where it was made.
+/// A copy of the tree as it stands, at this path, since a build must not depend on where it was made. It keeps each
+/// file's time, so what is built here stays fresh until a commit changes it.
 fn copy_tree(root: &Path, to: &Path) -> Result<()> {
     if to.exists() {
         fs::remove_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
@@ -850,6 +846,12 @@ fn copy_tree(root: &Path, to: &Path) -> Result<()> {
             symlink(link, &into).map_err(|e| e.to_string())?;
         } else if meta.is_file() {
             fs::copy(&from, &into).map_err(|e| format!("{file}: {e}"))?;
+            let modified = meta.modified().map_err(|e| format!("{file}: {e}"))?;
+            let copied = fs::File::options()
+                .write(true)
+                .open(&into)
+                .map_err(|e| format!("{file}: {e}"))?;
+            copied.set_modified(modified).map_err(|e| format!("{file}: {e}"))?;
         }
     }
     Ok(())
@@ -857,7 +859,7 @@ fn copy_tree(root: &Path, to: &Path) -> Result<()> {
 
 /// A release build of these programs: the locked set, the toolchain the tree pins, and nothing of this machine's paths
 /// or environment in the bytes.
-fn build(tree: &Path, target: &Path, programs: &[(&str, &str)]) -> Result<()> {
+fn build(tree: &Path, target: &Path) -> Result<()> {
     let home = env::var_os("HOME").ok_or("HOME is not set")?;
     let cargo_home = env::var_os("CARGO_HOME").map_or_else(|| Path::new(&home).join(".cargo"), PathBuf::from);
     let prefixes = [(tree, "/temper"), (target, "/target"), (cargo_home.as_path(), "/cargo")]
@@ -872,8 +874,8 @@ fn build(tree: &Path, target: &Path, programs: &[(&str, &str)]) -> Result<()> {
         .collect();
     let mut command = Command::new("cargo");
     command.args(["build", "-q", "--release", "--locked"]);
-    for (package, program) in programs {
-        command.args(["-p", package, "--bin", program]);
+    for program in SHIPPED {
+        command.args(["-p", program, "--bin", program]);
     }
     command.current_dir(tree).env_clear();
     for name in [
@@ -1042,26 +1044,8 @@ fn fresh_dir(path: &Path) -> Result<PathBuf> {
 }
 
 /// Each kernel binary this tree holds, built twice and compared, then stamped with this commit and tried.
-fn build_stamp_and_try(
-    root: &Path,
-    commit: &str,
-    content: &str,
-    must_all_report: bool,
-    broken: &mut Vec<String>,
-) -> Result<Vec<Built>> {
+fn build_stamp_and_try(root: &Path, commit: &str, content: &str, broken: &mut Vec<String>) -> Result<Vec<Built>> {
     let work = scratch(root)?;
-    let metadata = metadata(root, "Cargo.toml")?;
-    let has = |package: &str| {
-        metadata
-            .get("packages")
-            .arr()
-            .iter()
-            .any(|one| one.get("name").str() == Some(package))
-    };
-    let programs: Vec<(&str, &str)> = SHIPPED.iter().copied().filter(|(package, _)| has(package)).collect();
-    if !programs.iter().any(|(package, _)| *package == REPORTS_ALREADY) {
-        return Err(format!("this tree builds no {REPORTS_ALREADY}"));
-    }
     let places = [
         ("a", work.join("tree-a"), work.join("target-a")),
         ("b", work.join("deeper/tree-b"), work.join("target-b")),
@@ -1072,7 +1056,7 @@ fn build_stamp_and_try(
     let builds = thread::scope(|scope| {
         let running: Vec<_> = places
             .iter()
-            .map(|(_, tree, target)| scope.spawn(|| build(tree, target, &programs)))
+            .map(|(_, tree, target)| scope.spawn(|| build(tree, target)))
             .collect();
         running
             .into_iter()
@@ -1082,7 +1066,7 @@ fn build_stamp_and_try(
     builds.into_iter().collect::<Result<Vec<()>>>()?;
     let out = fresh_dir(&work.join("out"))?;
     let mut built = Vec::new();
-    for (package, program) in programs {
+    for program in SHIPPED {
         let one = places[0].2.join("release").join(program);
         let other = places[1].2.join("release").join(program);
         let bytes = fs::read(&one).map_err(|e| format!("{}: {e}", one.display()))?;
@@ -1096,15 +1080,9 @@ fn build_stamp_and_try(
         }
         let build_hash = sha256_of(&one)?;
         let Some(place) = stamp_place(&bytes).map_err(|e| format!("{program} holds {e}"))? else {
-            if must_all_report || package == REPORTS_ALREADY {
-                broken.push(format!(
-                    "{program} holds no stamp, so it can't say what it was built from"
-                ));
-            } else {
-                println!(
-                    "release-integrity: not yet: {program} holds no stamp, and `release` refuses it until it does"
-                );
-            }
+            broken.push(format!(
+                "{program} holds no stamp, so it can't say what it was built from"
+            ));
             continue;
         };
         let words = format!("{commit} {content} {build_hash}");
@@ -1130,7 +1108,7 @@ fn build_stamp_and_try(
         if told.lines().next().is_none_or(|first| !first.contains(&said)) {
             broken.push(format!("{program} was stamped and does not say so: {told}"));
         }
-        if package == REPORTS_ALREADY {
+        if program == ADMISSION {
             try_admission(root, &path, &said, &places[0].2, &work, broken)?;
         }
         built.push(Built {
@@ -1148,7 +1126,7 @@ fn rehearsal(root: &Path) -> Result<Vec<String>> {
     let commit = git(root, &["rev-parse", "HEAD"])?;
     let content = content_hash(root, &work)?;
     let mut broken = Vec::new();
-    let built = build_stamp_and_try(root, &commit, &content, false, &mut broken)?;
+    let built = build_stamp_and_try(root, &commit, &content, &mut broken)?;
     for one in &built {
         println!(
             "release-integrity: {} rebuilds to one build, {}, and says so",
@@ -1337,7 +1315,7 @@ fn release(root: &Path, into: &Path) -> Result<Vec<String>> {
     if !broken.is_empty() {
         return Ok(broken);
     }
-    let built = build_stamp_and_try(root, &commit, &content, true, &mut broken)?;
+    let built = build_stamp_and_try(root, &commit, &content, &mut broken)?;
     if !broken.is_empty() {
         return Ok(broken);
     }

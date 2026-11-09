@@ -8,7 +8,7 @@
 //! It decides nothing: [`temper_api`] says what a request asks, the node's actors say what comes of it, and a verdict
 //! only admission wrote says what this node loads and holds it (C-15), as the IR's canonical bytes, so nothing here reads
 //! a skin (S-EVOLVE-08). It names each app it serves, since a node serves what it was started with, one bundle per app.
-//! What is thin here is in `docs/NOT-WIRED.md` and `docs/FIRST-RUN.md`.
+//! What is thin here is in `docs/NOT-WIRED.md` and `docs/FIRST-RUN.md`. Its first line says what it was built from (C-13).
 
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
@@ -18,6 +18,7 @@ use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, Turn};
 use temper_host::Hosted;
 use temper_io::listen::{Reading, take_requests};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
+use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::{bundle_hash, sha256};
 use temper_ir::limits::{BOOT_ASK_AGAIN, DepthLeft, RECURSION};
@@ -403,6 +404,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
 }
 
 fn main() -> ExitCode {
+    say(&format!("serve: {}", built_from::said()));
     let went = settings_of(&arguments()).and_then(run);
     match went {
         Ok(()) => ExitCode::SUCCESS,
