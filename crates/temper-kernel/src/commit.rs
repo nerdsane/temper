@@ -69,10 +69,12 @@ use crate::log::{
 };
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
+use crate::platform::PlatformMachine;
 use crate::policy::{Authority, PolicyAnswer, PolicyDoor, PolicyRequest};
 use crate::read::{AuthorizedRead, GuardRead, ReadAt, StoredRecord, UnderPolicy, guard_may_read};
 use crate::read_models::store_rows_of;
 use crate::scope::{AppId, RunningScope};
+use crate::served::ServedMachine;
 use crate::start::{BundleUnreadable, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 
@@ -1420,25 +1422,42 @@ pub trait MoveTable: Send + 'static {
     }
 }
 
-/// What a host makes the one real machine from, for the app `T` names. It is no machine itself: the machine it
-/// makes is a [`MoveMachine`], so there is no second implementation of [`ActorMachine`] to differ from it.
+/// What a host makes the one real machine from, for the app `T` names. It is no machine itself: what it makes is a
+/// [`PlatformMachine`] beside a [`ServedMachine`] over a [`MoveMachine`], which is what a node runs for every actor it
+/// holds, so there is no second implementation of [`ActorMachine`] to differ from them.
 #[derive(Debug)]
 pub struct MachineFrom<T>(PhantomData<T>);
 
 impl<T: MoveTable> MakesMachine for MachineFrom<T> {
-    type Machine = MoveMachine;
-    fn machine() -> MoveMachine {
-        let mut machine = MoveMachine::new(T::table(), T::serving());
-        machine.watch = T::watch();
-        machine.bundle_of = Some(BundleOf(T::bundle_of));
-        match T::policy() {
-            Some((door, authority)) => machine.under_policy(door, authority),
-            None => machine,
-        }
+    type Machine = PlatformMachine;
+    fn machine() -> PlatformMachine {
+        let mut moves = MoveMachine::new(T::table(), T::serving());
+        moves.watch = T::watch();
+        moves.bundle_of = Some(BundleOf(T::bundle_of));
+        let moves = match T::policy() {
+            Some((door, authority)) => moves.under_policy(door, authority),
+            None => moves,
+        };
+        PlatformMachine::beside(ServedMachine::serving_only(moves))
     }
 }
 
 impl MoveMachine {
+    /// What this machine runs under.
+    pub(crate) const fn serving(&self) -> &Serving {
+        &self.serving
+    }
+
+    /// Loads what this actor's app serves under, as this host holds it. An app whose bundle can't be loaded fails alone
+    /// (S-TENANT-05).
+    pub(crate) fn load_bundle(&mut self, running: Option<&RunningScope>) -> Result<(), StartFailure> {
+        if let (Some(bundle_of), Some(RunningScope::Actor(actor))) = (&self.bundle_of, running) {
+            let app = actor.scope().app_scope().app();
+            self.table = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
+        }
+        Ok(())
+    }
+
     /// What the one step makes of this request on these records.
     fn decide(&mut self, request: &MoveRequest, cause: Cause, now: &Time, log: &LogSoFar) -> Result<Moved, RefusedFor> {
         let records = &log.records;
@@ -1666,6 +1685,7 @@ impl MoveMachine {
     /// What a node-local task asks of this actor's effects (S-WORK-07), from the log folded here.
     fn run_effect_ask(&mut self, asked: EffectAsk, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
+        let position = log.next_position;
         match asked {
             EffectAsk::Next => {
                 let now = seam_ms(&log.commit_time(txn.now())).unwrap_or(0);
@@ -1676,16 +1696,16 @@ impl MoveMachine {
                 }
                 .to_bytes())
             }
-            EffectAsk::Begin { key, attempt, epoch } => {
-                self.begin_attempt(log, &key, (attempt, epoch), txn)?.to_bytes()
-            }
+            EffectAsk::Begin { key, attempt, epoch } => self
+                .begin_attempt(position, log, &key, (attempt, epoch), txn)?
+                .to_bytes(),
             EffectAsk::End {
                 key,
                 attempt,
                 heard,
                 jitter,
             } => {
-                self.attempt_ended(log, &key, attempt, heard, jitter, txn)?;
+                self.attempt_ended(position, log, &key, (attempt, jitter), heard, txn)?;
                 Ok(Vec::new())
             }
             EffectAsk::Close {
@@ -1695,7 +1715,7 @@ impl MoveMachine {
                 jitter,
             } => {
                 if epoch == txn.epoch() {
-                    self.attempt_ended(log, &key, attempt, AttemptHeard::Unknown, jitter, txn)?;
+                    self.attempt_ended(position, log, &key, (attempt, jitter), AttemptHeard::Unknown, txn)?;
                 }
                 Ok(Vec::new())
             }
@@ -1705,7 +1725,7 @@ impl MoveMachine {
                 done,
                 jitter,
             } => {
-                self.query_ended(log, &key, attempt, done, jitter, txn)?;
+                self.query_ended(position, log, &key, (attempt, jitter), done, txn)?;
                 Ok(Vec::new())
             }
         }
@@ -1716,6 +1736,7 @@ impl MoveMachine {
     /// target keeps keys for and the dedup window begins nothing, and ends unknown.
     fn begin_attempt(
         &mut self,
+        position: u64,
         log: LogSoFar,
         key: &str,
         (attempt, epoch): (u32, u64),
@@ -1732,7 +1753,14 @@ impl MoveMachine {
             return Ok(GoAhead::No);
         }
         if !effect.may_begin_at(now_ms, declared) {
-            self.finish_effect(log, &effect, Vec::new(), EffectOutcome::Unknown, Vec::new(), txn)?;
+            self.finish_effect(
+                position,
+                log,
+                &effect,
+                Vec::new(),
+                (EffectOutcome::Unknown, Vec::new()),
+                txn,
+            )?;
             return Ok(GoAhead::No);
         }
         let go = GoAhead::Send {
@@ -1746,7 +1774,7 @@ impl MoveMachine {
             attempt,
             epoch,
         };
-        self.journal_effect(log, &effect, (b's', attempt), alloc::vec![started], txn)?;
+        self.journal_effect(position, log, &effect, (b's', attempt), alloc::vec![started], txn)?;
         Ok(go)
     }
 
@@ -1754,11 +1782,11 @@ impl MoveMachine {
     /// closed, finds no open attempt of that number, and changes nothing.
     fn attempt_ended(
         &mut self,
+        position: u64,
         log: LogSoFar,
         key: &str,
-        attempt: u32,
+        (attempt, jitter): (u32, u64),
         heard: AttemptHeard,
-        jitter: u64,
         txn: &mut impl Txn,
     ) -> Result<(), MachineError> {
         let Some(effect) = log.effects.in_flight(key).cloned() else {
@@ -1798,7 +1826,7 @@ impl MoveMachine {
             // Its query comes first, last attempt or not, and says what comes next.
             AttemptHeard::Unknown if queries => {
                 let entry = ended(AttemptEnd::Unknown, None);
-                return self.journal_effect(log, &effect, (b'e', attempt), alloc::vec![entry], txn);
+                return self.journal_effect(position, log, &effect, (b'e', attempt), alloc::vec![entry], txn);
             }
             AttemptHeard::Unknown => {
                 let come_to = retry_at.is_none().then_some(EffectOutcome::Unknown);
@@ -1806,8 +1834,22 @@ impl MoveMachine {
             }
         };
         match come_to {
-            Some(outcome) => self.finish_effect(log, &effect, alloc::vec![ended(end, None)], outcome, input, txn),
-            None => self.journal_effect(log, &effect, (b'e', attempt), alloc::vec![ended(end, retry_at)], txn),
+            Some(outcome) => self.finish_effect(
+                position,
+                log,
+                &effect,
+                alloc::vec![ended(end, None)],
+                (outcome, input),
+                txn,
+            ),
+            None => self.journal_effect(
+                position,
+                log,
+                &effect,
+                (b'e', attempt),
+                alloc::vec![ended(end, retry_at)],
+                txn,
+            ),
         }
     }
 
@@ -1815,11 +1857,11 @@ impl MoveMachine {
     /// nothing more, and anything else leaves the unknown to the resend, or if none may go, to the effect's end.
     fn query_ended(
         &mut self,
+        position: u64,
         log: LogSoFar,
         key: &str,
-        attempt: u32,
+        (attempt, jitter): (u32, u64),
         done: Option<Vec<u8>>,
-        jitter: u64,
         txn: &mut impl Txn,
     ) -> Result<(), MachineError> {
         let Some(effect) = log.effects.in_flight(key).cloned() else {
@@ -1841,19 +1883,35 @@ impl MoveMachine {
             let entries = alloc::vec![queried(true, None)];
             let applied = effect.paths.applied.as_ref().and_then(|path| app.action(path));
             return match decode_answer(applied, &body) {
-                Some(input) => self.finish_effect(log, &effect, entries, EffectOutcome::Answered, input, txn),
-                None => self.finish_effect(log, &effect, entries, EffectOutcome::Failed, Vec::new(), txn),
+                Some(input) => {
+                    self.finish_effect(position, log, &effect, entries, (EffectOutcome::Answered, input), txn)
+                }
+                None => self.finish_effect(
+                    position,
+                    log,
+                    &effect,
+                    entries,
+                    (EffectOutcome::Failed, Vec::new()),
+                    txn,
+                ),
             };
         }
         let declared = destination_named(app, &effect.asked.destination);
         match effect.retry_time(now_ms, declared, jitter) {
             Some(retry_at) => {
                 let entry = queried(false, Some(retry_at));
-                self.journal_effect(log, &effect, (b'q', attempt), alloc::vec![entry], txn)
+                self.journal_effect(position, log, &effect, (b'q', attempt), alloc::vec![entry], txn)
             }
             None => {
                 let entries = alloc::vec![queried(false, None)];
-                self.finish_effect(log, &effect, entries, EffectOutcome::Unknown, Vec::new(), txn)
+                self.finish_effect(
+                    position,
+                    log,
+                    &effect,
+                    entries,
+                    (EffectOutcome::Unknown, Vec::new()),
+                    txn,
+                )
             }
         }
     }
@@ -1862,6 +1920,7 @@ impl MoveMachine {
     /// under a key of this step of this effect, and the actor's wake-up moved on in the same transaction.
     fn journal_effect(
         &self,
+        position: u64,
         mut log: LogSoFar,
         effect: &WaitingEffect,
         (step, attempt): (u8, u32),
@@ -1879,7 +1938,7 @@ impl MoveMachine {
             position: effect.position,
         });
         let request = kernel_request(effect.trace_context.clone())?;
-        Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)?;
+        Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
         set_wake(log.wake_due, txn)
     }
 
@@ -1887,11 +1946,11 @@ impl MoveMachine {
     /// (S-AUTH-07), with what else these say. A move refused there commits its refusal, as a follow-on's does.
     fn finish_effect(
         &mut self,
+        position: u64,
         log: LogSoFar,
         effect: &WaitingEffect,
         mut journal: Vec<EffectEntry>,
-        outcome: EffectOutcome,
-        input: Vec<(String, Value)>,
+        (outcome, input): (EffectOutcome, Vec<(String, Value)>),
         txn: &mut impl Txn,
     ) -> Result<(), MachineError> {
         journal.push(EffectEntry::Outcome {
@@ -1917,7 +1976,7 @@ impl MoveMachine {
             trace_context: effect.trace_context.clone(),
             platform_positions: Vec::new(),
         };
-        let (position, asked_by) = (log.next_position, Some(effect.position));
+        let asked_by = Some(effect.position);
         self.commit_journaling(
             position,
             log,
@@ -2047,8 +2106,7 @@ fn set_wake(at: Option<u64>, txn: &mut impl Txn) -> Result<(), MachineError> {
     let Some(deadline_ms) = at.as_ref() else {
         return Ok(());
     };
-    let (timer, fires) = (String::from(WAKE_TIMER), Vec::new());
-    txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
+    txn.set_timer(WAKE_TIMER, *deadline_ms, &[], fire_retries())?;
     Ok(())
 }
 
@@ -2076,7 +2134,8 @@ pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, Mach
 pub(crate) fn append_control_move(
     request: &MoveRequest,
     cause: Cause,
-    at: (&Serving, u64),
+    serving: &Serving,
+    position: u64,
     commit_time: Time,
     written: Vec<WrittenRecord>,
     txn: &mut impl Txn,
@@ -2084,7 +2143,7 @@ pub(crate) fn append_control_move(
     let cause = CommitCause::Move(cause);
     let mut stored = Stored::at(request.commit_key(cause), commit_time, None);
     stored.written = written;
-    MoveMachine::append_commit(at.0, request, cause, at.1, stored, txn)?;
+    MoveMachine::append_commit(serving, request, cause, position, stored, txn)?;
     Ok(())
 }
 
@@ -2133,14 +2192,11 @@ pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, Mach
 impl ActorMachine for MoveMachine {
     /// Loads the app's bundle, and reads this actor's own record through the read door, as the platform.
     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), StartFailure> {
+        self.load_bundle(running)?;
         let actor = match running {
             Some(RunningScope::Actor(actor)) => Some(actor.scope()),
             Some(RunningScope::PlatformLog(_)) | None => None,
         };
-        if let (Some(bundle_of), Some(actor)) = (&self.bundle_of, actor) {
-            let app = actor.app_scope().app();
-            self.table = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
-        }
         let Some(record) = self.table.app().records.first() else {
             return Ok(());
         };

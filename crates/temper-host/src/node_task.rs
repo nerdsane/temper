@@ -11,13 +11,11 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::task::Context;
 
-use temper_egress::door::EgressDoor;
-use temper_egress::effects::{ask_status, send_attempt};
+use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard};
 use temper_ir::limits::{Count, EFFECT_JOURNAL_ASKS, Milliseconds};
-use temper_kernel::effects::{EffectAsk, EffectWork, GoAhead, Working};
+use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
 
 /// An ask that found no answer. What it did is not known, so nothing reads it as having happened or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,7 +26,7 @@ pub type Asking<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>, AskFailed>> + 
 /// A wait still under way.
 pub type Waiting<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 
-/// What a node's outside work needs of the node it runs on, past the door. Each is at the I/O boundary.
+/// What a node's outside work needs of the node it runs on. Each is at the I/O boundary.
 pub trait NodeSeam: Send + Sync {
     /// Asks any actor, held here or not, through the transaction, and gets its reply past the gate (section 0's way
     /// for a node-local task to ask).
@@ -37,6 +35,10 @@ pub trait NodeSeam: Send + Sync {
     fn after(&self, wait: Milliseconds) -> Waiting<'_>;
     /// Randomness for a backoff's jitter, which the core takes as input (C-02).
     fn random(&self) -> u64;
+    /// Runs a call through the door its node's calls go out by, where its destination's deadline can still end the wait
+    /// for it, starting when first asked how it is going, so what has no time left never leaves. A network whose steps
+    /// hold their thread needs a thread of its own for this.
+    fn send(&self, call: DoorCall) -> DoorCalling<'_>;
 }
 
 /// One actor's work on this node: the pass going, and the epoch of what was heard since it began.
@@ -46,24 +48,22 @@ struct Going {
 }
 
 /// A node's outside work. It dies with its node, and what its passes left in the logs is what the next one reads.
-pub struct NodeWork {
-    seam: Arc<dyn NodeSeam>,
-    door: Arc<EgressDoor>,
+pub struct NodeWork<S> {
+    seam: S,
     going: BTreeMap<String, Going>,
 }
 
-impl NodeWork {
-    pub fn new(seam: Arc<dyn NodeSeam>, door: Arc<EgressDoor>) -> Self {
+impl<S: NodeSeam + Clone + 'static> NodeWork<S> {
+    pub fn new(seam: S) -> Self {
         Self {
             seam,
-            door,
             going: BTreeMap::new(),
         }
     }
 
     fn pass_of(&self, actor: &str, epoch: u64) -> Pin<Box<dyn Future<Output = ()> + Send>> {
-        let (seam, door, actor) = (self.seam.clone(), self.door.clone(), actor.to_owned());
-        Box::pin(async move { one_pass(&*seam, &door, &actor, epoch).await })
+        let (seam, actor) = (self.seam.clone(), actor.to_owned());
+        Box::pin(async move { one_pass(&seam, &actor, epoch).await })
     }
 
     /// A commit of this actor, which this node holds under this epoch, is confirmed (section 0's way for a node-local
@@ -117,7 +117,7 @@ async fn ask_again(seam: &dyn NodeSeam, actor: &str, asked: &EffectAsk) -> Resul
 }
 
 /// Takes this actor's effects as far as they go now: only ever one step of one effect at a time.
-async fn one_pass(seam: &dyn NodeSeam, door: &EgressDoor, actor: &str, epoch: u64) {
+async fn one_pass(seam: &dyn NodeSeam, actor: &str, epoch: u64) {
     loop {
         let Ok(body) = EffectAsk::Next.to_bytes() else {
             return;
@@ -135,7 +135,7 @@ async fn one_pass(seam: &dyn NodeSeam, door: &EgressDoor, actor: &str, epoch: u6
         let went = match answer.work {
             EffectWork::Idle | EffectWork::Later => return,
             EffectWork::Close { key, attempt } => close(seam, actor, key, (attempt, epoch)).await,
-            EffectWork::Begin { key, attempt } => attempt_once(seam, door, actor, key, (attempt, epoch)).await,
+            EffectWork::Begin { key, attempt } => attempt_once(seam, actor, key, (attempt, epoch)).await,
             EffectWork::Query {
                 key,
                 attempt,
@@ -143,7 +143,8 @@ async fn one_pass(seam: &dyn NodeSeam, door: &EgressDoor, actor: &str, epoch: u6
                 path,
                 deadline,
             } => {
-                let done = ask_status(door, &destination, (&path, &key), seam.after(deadline)).await;
+                let call = DoorCall::of_status(&destination, (&path, &key));
+                let done = status_heard(seam.send(call), seam.after(deadline)).await;
                 let asked = EffectAsk::Queried {
                     key,
                     attempt,
@@ -178,7 +179,6 @@ async fn close(
 /// Journals a start, and on its go-ahead sends that attempt, once, and journals how it ended.
 async fn attempt_once(
     seam: &dyn NodeSeam,
-    door: &EgressDoor,
     actor: &str,
     key: String,
     (attempt, epoch): (u32, u64),
@@ -199,13 +199,10 @@ async fn attempt_once(
     else {
         return Ok(Vec::new());
     };
-    let heard = send_attempt(
-        door,
-        (&destination, &request),
-        (&key, refused_path.as_ref()),
-        seam.after(deadline),
-    )
-    .await;
+    let heard = match DoorCall::of_attempt((&destination, &request), &key) {
+        Some(call) => attempt_heard(seam.send(call), refused_path.as_ref(), seam.after(deadline)).await,
+        None => AttemptHeard::Failed,
+    };
     let ended = EffectAsk::End {
         key,
         attempt,

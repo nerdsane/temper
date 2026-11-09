@@ -193,6 +193,50 @@ pub const PRESENTED_BYTES: Limit<Bytes> = Limit::new(
     Reason::Attack("a credential made long so that reading it costs more than refusing it should"),
 );
 
+/// How long a request's body may be. It is read whole before anything else it says counts, by a door that doesn't yet
+/// know who sent it (S-DOOR-06).
+pub const REQUEST_BODY: Limit<Bytes> = Limit::new(
+    "a request's body",
+    Bytes(4_194_304),
+    Reason::Attack("a body sent long so that reading it holds a node's memory"),
+);
+
+/// How many proposals one request makes of a bundle whose admission ended unknown, its control actor's holder having
+/// gone before its end came (S-VERIFY-01).
+pub const PROPOSALS_OF_ONE_REQUEST: Limit<Count> = Limit::new(
+    "proposals one request makes of its bundle",
+    Count(4),
+    Reason::Resource("each runs a whole admission and adds two commits to the control log"),
+);
+
+/// How long a request's head may be, read before anything else it says counts (S-DOOR-06).
+pub const REQUEST_HEAD: Limit<Bytes> = Limit::new(
+    "a request's head",
+    Bytes(65_536),
+    Reason::Attack("headers sent long so that reading them holds a node's memory"),
+);
+
+/// How long a listener gives a whole request to arrive, from its first byte on (S-DOOR-06).
+pub const REQUEST_READ_WITHIN: Limit<Milliseconds> = Limit::new(
+    "the time a listener waits for a whole request",
+    Milliseconds(30_000),
+    Reason::Attack("a request sent a byte at a time so that it holds its connection for good"),
+);
+
+/// How long a listener gives its answer to leave, each write of it (S-DOOR-06).
+pub const REQUEST_ANSWER_WITHIN: Limit<Milliseconds> = Limit::new(
+    "the time a listener waits for an answer to leave",
+    Milliseconds(30_000),
+    Reason::Attack("a caller that stops reading so that its answer holds its connection for good"),
+);
+
+/// How many requests a listener takes at once (S-DOOR-06). Past it a connection is closed and costs only itself.
+pub const REQUESTS_AT_ONCE: Limit<Count> = Limit::new(
+    "requests a listener takes at once",
+    Count(1_024),
+    Reason::Resource("a thread each, which a node's memory holds this many of"),
+);
+
 /// How many keys one issuer's set may hold: its current key and those on their way in or out (S-AUTH-02). Every
 /// verification looks in the set, and every fold of its log reads it.
 pub const ISSUER_KEYS: Limit<Count> = Limit::new(
@@ -611,13 +655,13 @@ pub const EFFECT_LONGEST_WAIT: Limit<Milliseconds> = Limit::new(
 
 /// How long after its commit an effect may begin an attempt, three days, well inside the dedup window, so no attempt
 /// outlives v2's record of its key, and with its waits that is some 25 attempts.
-pub const EFFECT_RETRY_SPAN: Limit<Milliseconds> = Limit::new(
+pub const EFFECT_RETRY_WINDOW: Limit<Milliseconds> = Limit::new(
     "how long after its commit an effect's attempts may begin",
     Milliseconds(259_200_000),
     Reason::Spec("S-WORK-07: retries stop at a stated bound inside the dedup window, and then the effect ends unknown"),
 );
 
-const _: [(); 1] = [(); if EFFECT_RETRY_SPAN.value().0 < HISTORY_WINDOW.value().0 {
+const _: [(); 1] = [(); if EFFECT_RETRY_WINDOW.value().0 < HISTORY_WINDOW.value().0 {
     1
 } else {
     0
@@ -644,6 +688,14 @@ pub const BOOT_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
     "a wait to ask the cluster's log again at boot",
     Milliseconds(1_000),
     Reason::Spec("S-CLUSTER-02: a first start that met a node's own recovery still records its issuer"),
+);
+
+/// How much of a request one read of its connection takes. It bounds no request, which [`REQUEST_HEAD`] and
+/// [`REQUEST_BODY`] do, only what one read holds at once.
+pub const A_READ_OF_A_REQUEST: Limit<Bytes> = Limit::new(
+    "one read of a request's connection",
+    Bytes(4_096),
+    Reason::Spec("S-DOOR-06: a request arrives whole however it comes, and a read holds no more than this of it"),
 );
 
 /// How long a node waits for a reply to what it asked at boot before it asks again. A late reply still counts.

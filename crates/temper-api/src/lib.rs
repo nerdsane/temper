@@ -1,0 +1,948 @@
+//! Pure request handling for the first routes: what a request is, who is calling, which moves it makes and what its
+//! caller hears. Nothing here touches the network, a clock or a process. [`Api::begin`] looks at what arrived and
+//! either answers or says what to do next, and whoever runs it moves the bytes and comes back with what happened, by
+//! [`Api::heard`] for an actor's reply and [`Api::admitted`] for the install gate's verdict.
+//!
+//! The routes are `POST /tenants` and `POST /tenants/<id>/issuers`, under the platform's credential alone, and
+//! `POST /apps`, `POST /apps/<id>/bundles` and `POST /apps/<id>/tdata/<Set>('<id>')/App.<Action>`, never under it.
+//! Anything else is a typed refusal. An answer is a move's receipt or its typed outcome, and holds no record data.
+//!
+//! Who a caller is comes from the door alone, `temper_kernel::caller`, and each scope's name comes from the platform
+//! log that holds it, as the handle of its create move wrote it, so no text from a request picks a scope: an id a
+//! caller's tenant has not made is no app to it.
+//!
+//! What is thin here, and which unit thickens it, is in `docs/NOT-WIRED.md`.
+#![forbid(unsafe_code)]
+
+pub mod http;
+mod json;
+mod refusal;
+mod route;
+
+use temper_ir::encoding::Canonical;
+use temper_ir::hash::{bundle_hash, sha256};
+use temper_ir::json::Json;
+use temper_ir::kinds::principal::Principal;
+use temper_ir::limits::{Bytes, Count, IDEMPOTENCY_KEY, Limit, PROPOSALS_OF_ONE_REQUEST, REQUEST_BODY};
+use temper_ir::scope::{ActorId, AppId, TenantId};
+use temper_ir::values::{Int, Name, OpaqueId, Value};
+use temper_ir::verdict_record::VerdictRecord;
+use temper_kernel::caller::{
+    ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_read,
+};
+use temper_kernel::commit::{MoveReply, MoveRequest, PlatformPosition};
+use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest};
+use temper_kernel::outcome::{CallEnded, WriteOutcome, write_outcome};
+use temper_kernel::platform::{
+    CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, app_value, field, is_a_key_set, tenant_value,
+};
+use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes};
+
+use crate::json::{as_value, parse, quoted};
+use crate::refusal::{Status, answer, of_caller, of_move, of_platform, refused, refused_for, unavailable};
+use crate::route::{Route, route_of};
+
+/// The header a write's key comes in (S-COMMIT-03).
+const IDEMPOTENCY_HEADER: &str = "idempotency-key";
+/// What a bundle's answer says of whether every node has adopted its deploy, the barrier having answered it.
+const CONFIRMED: &str = "true";
+const NOT_YET_CONFIRMED: &str = "false";
+/// What is left of a bounded retry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Attempts {
+    left: u64,
+}
+
+impl Attempts {
+    const fn of(limit: Limit<Count>) -> Self {
+        Self { left: limit.value().0 }
+    }
+
+    fn spend(self) -> Option<Self> {
+        self.left.checked_sub(1).map(|left| Self { left })
+    }
+}
+
+/// What the shell read off the wire. None of it is trusted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ApiRequest {
+    pub method: String,
+    /// The path as it came, percent-encoding and all.
+    pub path: String,
+    /// Every header as it came, in any case and any number.
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+/// What the caller hears. A refusal's body is a JSON object with its typed `code`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApiAnswer {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+/// One thing to ask of one actor on the way to an answer, sent as these bytes to the actor by this name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asking {
+    pub actor: String,
+    pub body: Vec<u8>,
+    at: Box<At>,
+}
+
+/// A bundle for the install gate, which runs outside this program (C-15).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Admitting {
+    pub bundle: Vec<u8>,
+    /// Where the gate's store for this app is: what every name of the app starts with, since a bundle names no app.
+    pub store: String,
+    proposal: Box<Proposing>,
+}
+
+/// What happens next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Turn {
+    Ask(Asking),
+    Admit(Admitting),
+    Done(ApiAnswer),
+}
+
+/// What a request asks for, once its shape has been read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Job {
+    MakeTenant {
+        key: u64,
+    },
+    Bind {
+        key: u64,
+        tenant: TenantId,
+        binding: Binding,
+    },
+    MakeApp {
+        key: u64,
+        readable: String,
+        nonce: NonceBytes,
+    },
+    Propose {
+        app: AppId,
+        key: String,
+        bundle: Vec<u8>,
+    },
+    Move {
+        app: AppId,
+        actor: ActorId,
+        request: Vec<(String, Value)>,
+        record: String,
+        action: Name,
+        key: String,
+    },
+}
+
+/// What binds a pair: what the tenant's log takes beside the claim's position.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Binding {
+    issuer: Value,
+    audience: Value,
+    input: Vec<(String, Value)>,
+}
+
+/// A proposal on its way through the gate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Proposing {
+    control: String,
+    principal: Principal,
+    key: String,
+    hash: String,
+    bundle: Vec<u8>,
+    /// What this proposal is built on.
+    parent: String,
+    /// The position of its row in the control log, once it has one.
+    position: u64,
+    tries: Attempts,
+    /// How many proposals of this request have ended unknown, which names the next.
+    ended_unknown: u64,
+}
+
+/// What a reply goes on from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum At {
+    Verifying {
+        door: VerifyingAsk,
+        job: Job,
+    },
+    MakingTenant,
+    Claiming {
+        key: u64,
+        principal: Principal,
+        binding: Binding,
+    },
+    Binding,
+    MakingApp {
+        caller: Box<VerifiedCaller>,
+        key: u64,
+        nonce: NonceBytes,
+    },
+    RecordingIdentity {
+        first: ApiAnswer,
+    },
+    AppToChange {
+        principal: Principal,
+        key: String,
+        bundle: Vec<u8>,
+    },
+    PointerOfProposal {
+        proposing: Box<Proposing>,
+    },
+    Proposed {
+        proposing: Box<Proposing>,
+    },
+    EndingAdmission {
+        proposing: Box<Proposing>,
+    },
+    Deploying {
+        proposing: Box<Proposing>,
+    },
+    DeployAnswer {
+        proposing: Box<Proposing>,
+    },
+    AppToMove {
+        moving: Box<Moving>,
+    },
+    PointerOfMove {
+        moving: Box<Moving>,
+        actors: String,
+    },
+    Moving {
+        actor: String,
+        bundle: String,
+    },
+}
+
+/// A move on its way to its actor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Moving {
+    principal: Principal,
+    read: Vec<PlatformPosition>,
+    actor: ActorId,
+    request: Vec<(String, Value)>,
+    record: String,
+    action: Name,
+    key: String,
+}
+
+fn asking(actor: String, body: Vec<u8>, at: At) -> Turn {
+    Turn::Ask(Asking {
+        actor,
+        body,
+        at: Box::new(at),
+    })
+}
+
+fn done(answer: ApiAnswer) -> Turn {
+    Turn::Done(answer)
+}
+
+fn undeclared_route() -> Turn {
+    done(refused(Status::NotFound, "undeclared_route"))
+}
+
+fn malformed_body() -> Turn {
+    done(refused(Status::Malformed, "malformed_body"))
+}
+
+fn not_allowed() -> Turn {
+    done(refused(Status::NotAllowed, "not_allowed"))
+}
+
+/// A key for a platform log: a digest of what a request asks, so a repeat of it is the same move. A platform log's
+/// keys are numbers.
+fn platform_key(what: &[&[u8]]) -> u64 {
+    let mut framed = Vec::new();
+    for part in what {
+        part.to_vec().encode(&mut framed);
+    }
+    let digest = sha256(&framed).0;
+    let mut bytes = [0; size_of::<u64>()];
+    for (to, from) in bytes.iter_mut().zip(digest) {
+        *to = from;
+    }
+    u64::from_be_bytes(bytes)
+}
+
+/// The caller's key, of which one is a request's only key, if it came with one the limit takes.
+fn key_of(request: &ApiRequest) -> Option<String> {
+    let mut values = request
+        .headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case(IDEMPOTENCY_HEADER))
+        .map(|(_, value)| value.trim());
+    let key = values.next()?;
+    let length = Bytes(u64::try_from(key.len()).unwrap_or(u64::MAX));
+    (values.next().is_none() && !key.is_empty() && IDEMPOTENCY_KEY.within(length).is_ok()).then(|| key.to_owned())
+}
+
+/// The fields of a request's JSON object, if it is one.
+fn fields_of(body: &[u8]) -> Option<Vec<(String, Json)>> {
+    match parse(body)? {
+        Json::Object(fields) => Some(fields),
+        Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) | Json::Array(_) => None,
+    }
+}
+
+/// Text with something in it.
+fn some_text(value: Json) -> Option<String> {
+    match value {
+        Json::Text(text) if !text.trim().is_empty() => Some(text),
+        Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) | Json::Array(_) | Json::Object(_) => None,
+    }
+}
+
+/// What a binding's request says, checked as far as a binding is ever refused for what it holds, so what can't be
+/// bound claims nothing (S-AUTH-02).
+fn binding_of(body: &[u8]) -> Option<Binding> {
+    let mut issuer = None;
+    let mut audience = None;
+    let mut keys = None;
+    let mut marks = Vec::new();
+    for (name, value) in fields_of(body)? {
+        match name.as_str() {
+            field::ISSUER => issuer = Some(some_text(value)?),
+            field::AUDIENCE => audience = Some(some_text(value)?),
+            field::KEYS => keys = Some(as_value(value)?),
+            field::SIGNS_PEOPLE_IN | field::MANAGES_APPS => match value {
+                Json::Bool(set) => marks.push((name, Value::Bool(set))),
+                Json::Null | Json::Number(_) | Json::Text(_) | Json::Array(_) | Json::Object(_) => return None,
+            },
+            _ => return None,
+        }
+    }
+    let keys = keys.filter(is_a_key_set)?;
+    let (issuer, audience) = (Value::Text(issuer?), Value::Text(audience?));
+    let mut input = vec![
+        (field::ISSUER.to_owned(), issuer.clone()),
+        (field::AUDIENCE.to_owned(), audience.clone()),
+        (field::KEYS.to_owned(), keys),
+    ];
+    input.extend(marks);
+    Some(Binding {
+        issuer,
+        audience,
+        input,
+    })
+}
+
+/// A new app's one input, which names no owner: its readable name, and nothing else is taken (S-TENANT-09).
+fn readable_name_of(body: &[u8]) -> Option<String> {
+    let mut fields = fields_of(body)?;
+    let (name, value) = fields.pop()?;
+    (fields.is_empty() && name == field::READABLE_NAME).then_some(())?;
+    some_text(value)
+}
+
+/// A move's input, as its action's schema will read it.
+fn input_of(body: &[u8]) -> Option<Vec<(String, Value)>> {
+    fields_of(body)?
+        .into_iter()
+        .map(|(name, value)| Some((name, as_value(value)?)))
+        .collect()
+}
+
+fn text_of(fact: &std::collections::BTreeMap<Name, Value>, word: &str) -> Option<String> {
+    if let Value::Text(text) = fact.get(&Name::parse(word).ok()?)? {
+        Some(text.clone())
+    } else {
+        None
+    }
+}
+
+/// A platform log's reply, or `None` if none came or it does not read.
+fn platform_reply(reply: Option<&[u8]>) -> Option<PlatformReply> {
+    PlatformReply::from_bytes(reply?).ok()
+}
+
+/// A control actor's reply, or `None` if none came or it does not read.
+fn control_reply(reply: Option<&[u8]>) -> Option<ControlReply> {
+    ControlReply::from_bytes(reply?).ok()
+}
+
+/// What a caller hears of a control actor's refusal.
+fn of_control(reason: &ControlRefusal) -> ApiAnswer {
+    match reason {
+        ControlRefusal::Caller => refused(Status::NotAllowed, "not_allowed"),
+        ControlRefusal::NoSuchProposal => refused(Status::NotFound, "no_such_proposal"),
+        ControlRefusal::NotAdmitted => refused(Status::Refused, "not_admitted"),
+        ControlRefusal::NotCompiled => refused(Status::Refused, "not_compiled"),
+        ControlRefusal::KeyConflict => refused(Status::Conflict, "key_conflict"),
+        ControlRefusal::CouldNotRun { .. } => unavailable(),
+    }
+}
+
+/// A key for the control log, which holds it whole: a digest of the caller's key and what this is the key of, so a
+/// caller's key that names a proposal names no deploy, and a retry of either finds it.
+fn control_key(key: &str, what: &str, attempt: u64) -> String {
+    let mut framed = Vec::new();
+    key.as_bytes().to_vec().encode(&mut framed);
+    what.as_bytes().to_vec().encode(&mut framed);
+    attempt.encode(&mut framed);
+    sha256(&framed).hex()
+}
+
+/// The API of one cluster. It holds nothing about a request between its turns.
+pub struct Api {
+    door: CallerDoor,
+}
+
+impl Api {
+    pub const fn new(root_key: KeyMaterial) -> Self {
+        Self {
+            door: CallerDoor::new(root_key),
+        }
+    }
+
+    /// A request arrives, at this time, with a nonce for anything it may seal.
+    pub fn begin(&self, request: &ApiRequest, now_ms: u64, nonce: &Nonce) -> Turn {
+        let route = route_of(&request.method, &request.path);
+        let arrival = Arrival {
+            headers: request.headers.clone(),
+            named_tenants: Vec::new(),
+            route_owner: None,
+            app: route.as_ref().and_then(Route::app),
+            from_node: None,
+        };
+        let first = self.door.begin(&arrival, now_ms);
+        // What a request's headers can't all mean is refused on any route.
+        if let Verifying::Done(Verification::Refused(
+            reason @ (CallerRefusal::TwoAuthorizations | CallerRefusal::TenantHeadersDisagree),
+        )) = first
+        {
+            return done(of_caller(reason));
+        }
+        let Some(route) = route else {
+            return undeclared_route();
+        };
+        let body_bytes = Bytes(u64::try_from(request.body.len()).unwrap_or(u64::MAX));
+        if REQUEST_BODY.within(body_bytes).is_err() {
+            return done(refused(Status::Malformed, "body_past_its_limit"));
+        }
+        let Some(key) = key_of(request) else {
+            return done(refused(Status::Malformed, "no_idempotency_key"));
+        };
+        let Some(job) = Self::job_of(route, key, request, nonce) else {
+            return malformed_body();
+        };
+        self.go_on_from(first, job, now_ms)
+    }
+
+    /// What a request asks for, if what it holds is what its route takes.
+    fn job_of(route: Route, key: String, request: &ApiRequest, nonce: &Nonce) -> Option<Job> {
+        let body = request.body.as_slice();
+        let numbered = platform_key(&[key.as_bytes(), request.path.as_bytes(), body]);
+        Some(match route {
+            Route::MakeTenant => {
+                fields_of(body)?.is_empty().then_some(())?;
+                Job::MakeTenant { key: numbered }
+            }
+            Route::BindIssuer { tenant } => Job::Bind {
+                key: numbered,
+                tenant,
+                binding: binding_of(body)?,
+            },
+            Route::MakeApp => Job::MakeApp {
+                key: numbered,
+                readable: readable_name_of(body)?,
+                nonce: nonce.0,
+            },
+            Route::ProposeBundle { app } => {
+                (!body.is_empty()).then_some(())?;
+                Job::Propose {
+                    app,
+                    key,
+                    bundle: body.to_vec(),
+                }
+            }
+            Route::Move {
+                app,
+                record,
+                actor,
+                action,
+            } => Job::Move {
+                app,
+                actor,
+                request: input_of(body)?,
+                record,
+                action,
+                key,
+            },
+        })
+    }
+
+    /// Goes on from what the door said so far.
+    fn go_on_from(&self, verifying: Verifying, job: Job, now_ms: u64) -> Turn {
+        match verifying {
+            Verifying::Ask(door) => {
+                let (actor, body) = (door.log.clone(), door.body.clone());
+                asking(actor, body, At::Verifying { door, job })
+            }
+            Verifying::Done(Verification::Refused(reason)) => done(of_caller(reason)),
+            Verifying::Done(Verification::Unavailable) => done(unavailable()),
+            Verifying::Done(Verification::Verified(caller)) => self.verified(*caller, job, now_ms),
+        }
+    }
+
+    /// Who is calling is known: this request's first move or read.
+    fn verified(&self, caller: VerifiedCaller, job: Job, _now_ms: u64) -> Turn {
+        match job {
+            Job::MakeTenant { key } => {
+                if caller.acts_in != ActsIn::Platform {
+                    return not_allowed();
+                }
+                let asked = PlatformRequest {
+                    key,
+                    action: PlatformAction::CreateTenant,
+                    input: Vec::new(),
+                    principal: caller.principal,
+                    verified_under: None,
+                };
+                Self::ask_log(CLUSTER_LOG, &asked, At::MakingTenant)
+            }
+            Job::Bind { key, tenant, binding } => {
+                if caller.acts_in != ActsIn::Platform {
+                    return not_allowed();
+                }
+                let asked = PlatformRequest {
+                    key,
+                    action: PlatformAction::ClaimPair,
+                    input: vec![
+                        (field::ISSUER.to_owned(), binding.issuer.clone()),
+                        (field::AUDIENCE.to_owned(), binding.audience.clone()),
+                        (field::TENANT.to_owned(), tenant_value(tenant)),
+                    ],
+                    principal: caller.principal.clone(),
+                    verified_under: None,
+                };
+                let at = At::Claiming {
+                    key,
+                    principal: caller.principal,
+                    binding,
+                };
+                Self::ask_log(CLUSTER_LOG, &asked, at)
+            }
+            Job::MakeApp { key, readable, nonce } => {
+                let Some(log) = caller.tenant_log().map(str::to_owned) else {
+                    return not_allowed();
+                };
+                let asked = PlatformRequest {
+                    key,
+                    action: PlatformAction::CreateApp,
+                    input: vec![(field::READABLE_NAME.to_owned(), Value::Text(readable))],
+                    principal: caller.principal.clone(),
+                    verified_under: caller.verified_under.clone(),
+                };
+                let at = At::MakingApp {
+                    caller: Box::new(caller),
+                    key,
+                    nonce,
+                };
+                Self::ask_log(&log, &asked, at)
+            }
+            Job::Propose { app, key, bundle } => {
+                let Some(log) = caller.tenant_log().map(str::to_owned) else {
+                    return not_allowed();
+                };
+                let asked = PlatformRequest {
+                    key: 0,
+                    action: PlatformAction::ReadAppToChange,
+                    input: vec![(field::APP.to_owned(), app_value(app))],
+                    principal: caller.principal.clone(),
+                    verified_under: caller.verified_under,
+                };
+                let at = At::AppToChange {
+                    principal: caller.principal,
+                    key,
+                    bundle,
+                };
+                Self::ask_log(&log, &asked, at)
+            }
+            Job::Move {
+                app,
+                actor,
+                request,
+                record,
+                action,
+                key,
+            } => {
+                let Some(log) = caller.tenant_log().map(str::to_owned) else {
+                    return not_allowed();
+                };
+                let moving = Moving {
+                    principal: caller.principal,
+                    read: caller.read,
+                    actor,
+                    request,
+                    record,
+                    action,
+                    key,
+                };
+                let at = At::AppToMove {
+                    moving: Box::new(moving),
+                };
+                let read = platform_read(PlatformAction::ReadApp, vec![(field::APP.to_owned(), app_value(app))]);
+                let Some(body) = read else {
+                    return done(unavailable());
+                };
+                asking(log, body, at)
+            }
+        }
+    }
+
+    fn ask_log(log: &str, asked: &PlatformRequest, at: At) -> Turn {
+        match asked.to_bytes() {
+            Ok(body) => asking(log.to_owned(), body, at),
+            Err(_) => done(unavailable()),
+        }
+    }
+
+    fn ask_control(control: &str, asked: &ControlRequest, at: At) -> Turn {
+        match asked.to_bytes() {
+            Ok(body) => asking(control.to_owned(), body, at),
+            Err(_) => done(unavailable()),
+        }
+    }
+
+    /// What the actor answered, or `None` when no answer came.
+    pub fn heard(&self, asked: Asking, reply: Option<&[u8]>, now_ms: u64) -> Turn {
+        match *asked.at {
+            At::Verifying { door, job } => self.go_on_from(self.door.heard(door, reply), job, now_ms),
+            At::MakingTenant => Self::heard_tenant(platform_reply(reply)),
+            At::Claiming {
+                key,
+                principal,
+                binding,
+            } => Self::heard_claim(platform_reply(reply), key, principal, binding),
+            At::Binding => Self::heard_binding(platform_reply(reply)),
+            At::MakingApp { caller, key, nonce } => self.heard_app(platform_reply(reply), &caller, key, nonce),
+            At::RecordingIdentity { first } => done(first),
+            At::AppToChange { principal, key, bundle } => {
+                Self::heard_app_to_change(platform_reply(reply), principal, key, bundle)
+            }
+            At::PointerOfProposal { proposing } => Self::heard_pointer_of_proposal(control_reply(reply), proposing),
+            At::Proposed { proposing } => Self::heard_proposed(control_reply(reply), proposing),
+            At::EndingAdmission { proposing } => Self::heard_admission(control_reply(reply), proposing),
+            At::Deploying { proposing } => Self::heard_deploy(control_reply(reply), proposing),
+            At::DeployAnswer { proposing } => Self::heard_deploy_answer(control_reply(reply), &proposing),
+            At::AppToMove { moving } => Self::heard_app_to_move(platform_reply(reply), moving),
+            At::PointerOfMove { moving, actors } => Self::heard_pointer_of_move(control_reply(reply), moving, &actors),
+            At::Moving { actor, bundle } => Self::heard_move(reply, &actor, &bundle),
+        }
+    }
+
+    fn heard_tenant(reply: Option<PlatformReply>) -> Turn {
+        match reply {
+            Some(PlatformReply::Applied { made, .. }) => {
+                let (Some(tenant), Some(log)) = (text_of(&made, field::TENANT), text_of(&made, field::LOG)) else {
+                    return done(unavailable());
+                };
+                let fields = [("tenant", quoted(&tenant)), ("log", quoted(&log))];
+                done(answer(Status::Done, &fields))
+            }
+            Some(PlatformReply::Refused { reason, .. }) => done(of_platform(&reason)),
+            Some(PlatformReply::Found { .. }) | None => done(unavailable()),
+        }
+    }
+
+    /// The pair is claimed, by this or by a first delivery of it: the binding goes on the tenant's log, naming where.
+    fn heard_claim(reply: Option<PlatformReply>, key: u64, principal: Principal, binding: Binding) -> Turn {
+        let (position, made) = match reply {
+            Some(PlatformReply::Applied { position, made, .. }) => (position, made),
+            Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
+            Some(PlatformReply::Found { .. }) | None => return done(unavailable()),
+        };
+        let Some(log) = text_of(&made, field::LOG) else {
+            return done(unavailable());
+        };
+        let mut input = binding.input;
+        let claim = Value::Int(Int::from_i128(i128::from(position)));
+        input.push((field::CLAIM_POSITION.to_owned(), claim));
+        let asked = PlatformRequest {
+            key,
+            action: PlatformAction::BindIssuer,
+            input,
+            principal,
+            verified_under: None,
+        };
+        Self::ask_log(&log, &asked, At::Binding)
+    }
+
+    fn heard_binding(reply: Option<PlatformReply>) -> Turn {
+        match reply {
+            Some(PlatformReply::Applied { position, .. }) => {
+                done(answer(Status::Done, &[("position", position.to_string())]))
+            }
+            Some(PlatformReply::Refused { reason, .. }) => done(of_platform(&reason)),
+            Some(PlatformReply::Found { .. }) | None => done(unavailable()),
+        }
+    }
+
+    /// The app is made. Its maker's identity record goes with their first write, and once they have one this is
+    /// refused and costs nothing (S-AUTH-01). Whether that lands or not, the app is made.
+    fn heard_app(&self, reply: Option<PlatformReply>, caller: &VerifiedCaller, key: u64, nonce: NonceBytes) -> Turn {
+        let (position, made) = match reply {
+            Some(PlatformReply::Applied { position, made, .. }) => (position, made),
+            Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
+            Some(PlatformReply::Found { .. }) | None => return done(unavailable()),
+        };
+        let Some(app) = text_of(&made, field::APP) else {
+            return done(unavailable());
+        };
+        let first = answer(
+            Status::Done,
+            &[("app", quoted(&app)), ("position", position.to_string())],
+        );
+        let identity_key = platform_key(&[&key.to_be_bytes(), field::USER.as_bytes()]);
+        match self.door.identity_ask(caller, identity_key, &Nonce(nonce)) {
+            Some(ask) => asking(ask.log, ask.body, At::RecordingIdentity { first }),
+            None => done(first),
+        }
+    }
+
+    /// This caller may change this app, so the bundle goes to its control actor, whose name its log holds.
+    fn heard_app_to_change(reply: Option<PlatformReply>, principal: Principal, key: String, bundle: Vec<u8>) -> Turn {
+        let fact = match reply {
+            Some(PlatformReply::Found { fact, .. }) => fact,
+            Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
+            Some(PlatformReply::Applied { .. }) | None => return done(unavailable()),
+        };
+        let Some(actors) = text_of(&fact, field::ACTORS) else {
+            return done(unavailable());
+        };
+        let proposing = Proposing {
+            control: format!("{actors}{CONTROL_ACTOR}"),
+            principal,
+            key,
+            hash: bundle_hash(&bundle),
+            bundle,
+            parent: String::new(),
+            position: 0,
+            tries: Attempts::of(PROPOSALS_OF_ONE_REQUEST),
+            ended_unknown: 0,
+        };
+        let control = proposing.control.clone();
+        Self::ask_control(
+            &control,
+            &ControlRequest::Pointer,
+            At::PointerOfProposal {
+                proposing: Box::new(proposing),
+            },
+        )
+    }
+
+    /// Nothing is deployed at position zero, since a deploy follows its proposal in the log. A new version over what
+    /// is stored is refused until the evolution check lands, and the same hash again is already served.
+    fn heard_pointer_of_proposal(reply: Option<ControlReply>, mut proposing: Box<Proposing>) -> Turn {
+        let Some(ControlReply::Pointer { bundle, position }) = reply else {
+            return done(unavailable());
+        };
+        if position > 0 {
+            if bundle == proposing.hash {
+                return done(Self::bundle_answer(&bundle, position, NOT_YET_CONFIRMED));
+            }
+            return done(refused(Status::Refused, "new_version_not_checked_yet"));
+        }
+        proposing.parent = bundle;
+        Self::propose(proposing)
+    }
+
+    fn propose(proposing: Box<Proposing>) -> Turn {
+        let asked = ControlRequest::Propose {
+            bundle: proposing.hash.clone(),
+            parent: proposing.parent.clone(),
+            principal: proposing.principal.clone(),
+            key: control_key(&proposing.key, "propose", proposing.ended_unknown),
+        };
+        let control = proposing.control.clone();
+        Self::ask_control(&control, &asked, At::Proposed { proposing })
+    }
+
+    /// The proposal is journaled, and its admission begins. Its store is the app's own place, since a bundle names no
+    /// app and two apps must not share one.
+    fn heard_proposed(reply: Option<ControlReply>, mut proposing: Box<Proposing>) -> Turn {
+        match reply {
+            Some(ControlReply::Proposed { position }) => {
+                proposing.position = position;
+                let store = proposing
+                    .control
+                    .strip_suffix(CONTROL_ACTOR)
+                    .unwrap_or(&proposing.control)
+                    .to_owned();
+                Turn::Admit(Admitting {
+                    bundle: proposing.bundle.clone(),
+                    store,
+                    proposal: proposing,
+                })
+            }
+            Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
+            Some(_) | None => done(unavailable()),
+        }
+    }
+
+    /// What the install gate found, or `None` when it ended without a verdict. Its end goes in the control log whatever
+    /// it found.
+    pub fn admitted(&self, asked: Admitting, verdict: Option<&VerdictRecord>, _now_ms: u64) -> Turn {
+        let proposing = asked.proposal;
+        let text = verdict.map(VerdictRecord::text);
+        let Some(Ok(verdict)) = text else {
+            return done(refused(Status::Unavailable, "admission_unknown"));
+        };
+        let end = ControlRequest::EndAdmission {
+            proposal: proposing.position,
+            verdict,
+        };
+        let control = proposing.control.clone();
+        Self::ask_control(&control, &end, At::EndingAdmission { proposing })
+    }
+
+    fn heard_admission(reply: Option<ControlReply>, mut proposing: Box<Proposing>) -> Turn {
+        let outcome = match reply {
+            Some(ControlReply::Admission { outcome }) => outcome,
+            Some(ControlReply::Refused { reason }) => return done(of_control(&reason)),
+            Some(_) | None => return done(unavailable()),
+        };
+        match outcome {
+            AdmissionOutcome::Admitted => {
+                let deploy = ControlRequest::Deploy {
+                    proposal: proposing.position,
+                    principal: proposing.principal.clone(),
+                    key: control_key(&proposing.key, "deploy", proposing.ended_unknown),
+                };
+                let control = proposing.control.clone();
+                Self::ask_control(&control, &deploy, At::Deploying { proposing })
+            }
+            AdmissionOutcome::Refused { why } => done(refused_for(Status::Refused, "refused_by_admission", &why)),
+            // Its holder went before its end came, which refuses that proposal. This request's own turn goes on.
+            AdmissionOutcome::Running | AdmissionOutcome::Unknown => {
+                let Some(tries) = proposing.tries.spend() else {
+                    return done(refused(Status::Unavailable, "admission_unknown"));
+                };
+                proposing.tries = tries;
+                proposing.ended_unknown = proposing.ended_unknown.saturating_add(1);
+                Self::propose(proposing)
+            }
+        }
+    }
+
+    fn heard_deploy(reply: Option<ControlReply>, proposing: Box<Proposing>) -> Turn {
+        match reply {
+            Some(ControlReply::Committed { position }) => {
+                let control = proposing.control.clone();
+                let asked = ControlRequest::AnswerOf { deploy: position };
+                Self::ask_control(&control, &asked, At::DeployAnswer { proposing })
+            }
+            Some(ControlReply::Conflict { .. }) => done(refused(Status::Conflict, "conflict")),
+            Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
+            Some(_) | None => done(unavailable()),
+        }
+    }
+
+    /// The pointer has moved. A deploy is answered once its barrier has answered it, and no node follows the pointer yet,
+    /// so `Waiting` is what a moved pointer says, and the caller hears that no node has confirmed it (`docs/NOT-WIRED.md`).
+    fn heard_deploy_answer(reply: Option<ControlReply>, proposing: &Proposing) -> Turn {
+        match reply {
+            Some(ControlReply::Answered { position, bundle }) => {
+                done(Self::bundle_answer(&bundle, position, CONFIRMED))
+            }
+            Some(ControlReply::Waiting { position }) => {
+                done(Self::bundle_answer(&proposing.hash, position, NOT_YET_CONFIRMED))
+            }
+            Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
+            Some(_) | None => done(unavailable()),
+        }
+    }
+
+    fn bundle_answer(bundle: &str, position: u64, nodes_confirmed: &str) -> ApiAnswer {
+        answer(
+            Status::Done,
+            &[
+                ("bundle", quoted(bundle)),
+                ("position", position.to_string()),
+                ("nodes_confirmed", nodes_confirmed.to_owned()),
+            ],
+        )
+    }
+
+    /// The caller's tenant holds this app, and its log says what its actors are called.
+    fn heard_app_to_move(reply: Option<PlatformReply>, moving: Box<Moving>) -> Turn {
+        let fact = match reply {
+            Some(PlatformReply::Found { fact, .. }) => fact,
+            Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
+            Some(PlatformReply::Applied { .. }) | None => return done(unavailable()),
+        };
+        let Some(actors) = text_of(&fact, field::ACTORS) else {
+            return done(unavailable());
+        };
+        let at = At::PointerOfMove {
+            moving,
+            actors: actors.clone(),
+        };
+        Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &ControlRequest::Pointer, at)
+    }
+
+    /// With no deploy yet, no move has anything to run under.
+    fn heard_pointer_of_move(reply: Option<ControlReply>, moving: Box<Moving>, actors: &str) -> Turn {
+        let Some(ControlReply::Pointer { bundle, position }) = reply else {
+            return done(unavailable());
+        };
+        if position == 0 {
+            return done(refused(Status::Refused, "no_bundle"));
+        }
+        let actor = format!("{actors}{}", moving.actor.as_str());
+        let Moving {
+            principal,
+            read,
+            request,
+            record,
+            action,
+            key,
+            ..
+        } = *moving;
+        let asked = MoveRequest {
+            action,
+            record: OpaqueId::new(record),
+            input: request,
+            principal,
+            key,
+            trace_context: Vec::new(),
+            platform_positions: read,
+        };
+        match asked.to_bytes() {
+            Ok(body) => asking(actor.clone(), body, At::Moving { actor, bundle }),
+            Err(_) => done(unavailable()),
+        }
+    }
+
+    /// The move's receipt, or its typed outcome, and never its record's data.
+    fn heard_move(reply: Option<&[u8]>, actor: &str, bundle: &str) -> Turn {
+        let ended = reply.map_or(CallEnded::MayHaveRun, CallEnded::Replied);
+        done(match write_outcome(actor, ended) {
+            WriteOutcome::Committed { receipt } => {
+                let replayed = reply.and_then(|bytes| MoveReply::from_bytes(bytes).ok());
+                let mark = if matches!(replayed, Some(MoveReply::Replayed { .. })) {
+                    "replayed"
+                } else {
+                    "recorded"
+                };
+                answer(
+                    Status::Done,
+                    &[
+                        ("actor", quoted(&receipt.actor)),
+                        ("position", receipt.position.to_string()),
+                        ("bundle", quoted(bundle)),
+                        ("mark", quoted(mark)),
+                    ],
+                )
+            }
+            WriteOutcome::Refused { reason, .. } => of_move(&reason),
+            WriteOutcome::Failed { .. } => unavailable(),
+            WriteOutcome::Unknown { .. } => refused(Status::Unavailable, "unknown"),
+        })
+    }
+}

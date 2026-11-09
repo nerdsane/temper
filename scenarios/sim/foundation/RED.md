@@ -70,3 +70,11 @@ scenario=machine_faults_outlast_a_restart seed=4 commit=257e97c6b5794c983a5c18ce
 A database that closed on a full disk left its shared memory in the simulated disk, past the removal of its directory. Seed 90 of `answers_name_their_actor_and_position` met it at dc266effb81e, and this script meets it on any seed. The scenario ran at the commit below, where `remove_all` took only the files.
 
 scenario=holder_serves_again_once_its_disk_has_room seed=1 commit=e681db7e2274a5df6e4169f4dfc9fe5c87417223 assertion=the disk has room again and a can't be restored on it: Some("NeverRan(Refused(Fenced))")
+
+## Sixteen runs a look
+
+`full_disk_stays_full_through_a_restart` looked at 8 runs for each seed, and more than half of all runs hold no restore over an answered write, so seeds 107 and 108 met nine such runs in a row at 29baab93 and said nothing was tested. Nothing was lost: the failure was what the setting allowed by chance. It looks at 16 now, and ran with a run reporting no sustained fault. Seeds 107 and 108 are named here so that every run tries them.
+
+scenario=full_disk_stays_full_through_a_restart seed=1 commit=77ab99d25e62e82162eb7648fafdc5cbb08e8adc assertion=no write ever met a full disk
+scenario=full_disk_stays_full_through_a_restart seed=107 commit=77ab99d25e62e82162eb7648fafdc5cbb08e8adc assertion=no write ever met a full disk
+scenario=full_disk_stays_full_through_a_restart seed=108 commit=77ab99d25e62e82162eb7648fafdc5cbb08e8adc assertion=no write ever met a full disk

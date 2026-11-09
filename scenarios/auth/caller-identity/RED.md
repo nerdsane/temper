@@ -16,6 +16,12 @@ scenario=platform_names_stay_out_of_tenant_reach seed=1 commit=44ff1984ed89d2cc3
 scenario=kinds_come_from_the_binding_alone seed=1 commit=44ff1984ed89d2cc3c3a4a82b0e2b2522ebc78c2 assertion=bind_issuer on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "this move takes other inputs" }, read: [] }
 scenario=policy_sees_the_kind seed=1 commit=44ff1984ed89d2cc3c3a4a82b0e2b2522ebc78c2 assertion=bind_issuer on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "this move takes other inputs" }, read: [] }
 
+## Red again, for a verifier that ships
+
+`platform_names_stay_out_of_tenant_reach` gave its bundle's route a verifier named `hmac_sha256`. The loader has refused any verifier but `hmac` since cea8a587, so the scenario stopped at its first admission and asked nothing about platform names. Its one word changed, and it ran with the loader's refusal of a platform name unfinished.
+
+scenario=platform_names_stay_out_of_tenant_reach seed=1 commit=6d0d61554f00b6b9ebe35f4aeb041a68e87d726f assertion=an action named GenerateCedarPolicy should have been refused for naming the platform, and got Ok(())
+
 ## What the door's shape asks
 
 A scenario moves bytes and no more. `CallerDoor::begin` and `CallerDoor::heard` say what to ask of which log, so which logs are read, in what order and by what actions is the builder's. A reply that never came reaches `heard` as `None`. `PendingAsk` stays `Clone`, and `Verification`, `Verifying` and `VerifiedCaller` stay `PartialEq`. A credential is a compact ES256 JWS, with its `kid` in the header, `iss`, `aud`, `sub` and `exp` in seconds, and optional `client_id` and `agent_kind`. A binding's keys are hex `x` and `y`, as `scenarios/tenant/platform-logs-and-apps/script.rs` writes them, and that file's six-input bind still has to work.
@@ -67,3 +73,8 @@ scenario=policy_sees_the_kind seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a
 scenario=the_door_holds_under_faults seed=1 commit=2d75b1beeb92d7d9b330f42237915645992a574c assertion=ann should have verified, and got Unavailable
 
 `CallerDoor::subject_in` is the one thing still to build: given a tenant, a person's id and the text of an identity record's `sealed_subject`, the subject it opens to under that person's key, and `None` under anyone else's. It is there unbuilt, answering `None`.
+
+Each of these at a commit that takes its behaviour out: any algorithm a credential's header names is taken, and a rotation loses its binding's app. The next commit but one puts them back.
+
+scenario=a_credential_is_read_one_way seed=1 commit=2bbfea14514a2b2a07633473afe5c5e4966f5a55 assertion=no algorithm at all must be refused as BadSignature, and got Verified(VerifiedCaller { principal: Principal { kind: Person, id: OpaqueId("def088666fab96abae72437cc35ff2675400d02e1107b120e9806b3e5b3cc4be"), acting_for: None, agent_kind: None }, acts_in: Tenant(TenantId(293140221965130210559008686370511234076)), verified_under: Some(IssuerAudience { issuer: "https://raw.example/site", audience: "records" }), agent_kind: None, read: [PlatformPosition { log: "cluster-platform", position: 3 }, PlatformPosition { log: "tdc88c0cdb296e7d50b720b13e951a41c-platform", position: 0 }], identity: Some(PersonBehind { tenant: TenantId(293140221965130210559008686370511234076), log: "tdc88c0cdb296e7d50b720b13e951a41c-platform", id: OpaqueId("def088666fab96abae72437cc35ff2675400d02e1107b120e9806b3e5b3cc4be"), first: OpaqueId("def088666fab96abae72437cc35ff2675400d02e1107b120e9806b3e5b3cc4be"), generation: 0, issuer: "https://raw.example/site", subject: [115, 117, 98, 106, 101, 99, 116, 45, 100, 101, 101, 45, 55, 55] }) })
+scenario=a_binding_keeps_what_it_was_bound_with seed=1 commit=2bbfea14514a2b2a07633473afe5c5e4966f5a55 assertion=a rotation left a binding's app at None

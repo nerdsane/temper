@@ -10,6 +10,7 @@ use std::task::{Context, Waker};
 
 use temper_egress::client::Client;
 use temper_egress::door::EgressDoor;
+use temper_egress::effects::{DoorCall, DoorCalling};
 use temper_host::node_task::{AskFailed, Asking, NodeSeam, NodeWork, Waiting};
 use temper_ir::limits::Milliseconds;
 use temperd_dst::Schedule;
@@ -33,11 +34,14 @@ pub(crate) struct Ask {
 }
 
 #[derive(Clone)]
-struct Seam(Arc<Mutex<Desk>>);
+struct Seam {
+    desk: Arc<Mutex<Desk>>,
+    door: Arc<EgressDoor>,
+}
 
 impl Seam {
     fn desk(&self) -> MutexGuard<'_, Desk> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.desk.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -77,12 +81,17 @@ impl NodeSeam for Seam {
         let mut desk = self.desk();
         desk.random.choose(usize::MAX) as u64
     }
+
+    /// The run's network holds no thread, so a call goes on here, under the seed's schedule.
+    fn send(&self, call: DoorCall) -> DoorCalling<'_> {
+        Box::pin(async move { call.through(&self.door).await })
+    }
 }
 
 /// One node's work, for as long as that node stays up.
 struct OnNode {
     seam: Seam,
-    work: NodeWork,
+    work: NodeWork<Seam>,
 }
 
 /// Every node's outside work in a run.
@@ -109,17 +118,19 @@ impl NodesWork {
 
     fn on_node(&mut self, node: u64, seed: u64, outside: &OutsideWork) -> &mut OnNode {
         self.on.entry(node).or_insert_with(|| {
-            let seam = Seam(Arc::new(Mutex::new(Desk {
-                next_ticket: 0,
-                asked: vec![],
-                answers: BTreeMap::new(),
-                now_ms: 0,
-                random: Schedule::stream(seed.wrapping_add(node), "effects"),
-            })));
             let client = Client::over(Box::new(outside.world.clone()));
-            let door = Arc::new(EgressDoor::new(client, &outside.doors, &[]));
+            let seam = Seam {
+                desk: Arc::new(Mutex::new(Desk {
+                    next_ticket: 0,
+                    asked: vec![],
+                    answers: BTreeMap::new(),
+                    now_ms: 0,
+                    random: Schedule::stream(seed.wrapping_add(node), "effects"),
+                })),
+                door: Arc::new(EgressDoor::new(client, &outside.doors, &[])),
+            };
             OnNode {
-                work: NodeWork::new(Arc::new(seam.clone()), door),
+                work: NodeWork::new(seam.clone()),
                 seam,
             }
         })

@@ -28,7 +28,7 @@ module thing_record {
     next: t,
     follow: [],
   }
-  var mine: int // here
+  var mine: int // here 3
 }
 
 module app {

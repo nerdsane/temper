@@ -60,6 +60,14 @@ scenario=timer_out_of_retries_ends_in_a_journaled_give_up seed=0 commit=6fce4e93
 scenario=actor_that_cannot_run_delays_only_its_own_timers seed=0 commit=6fce4e936fbb32c9c2a8adcc6490c97341977a2a assertion=transition 1499: h1 was due at 30000 ms beside an actor the machine can't run, and at 330000 ms had not fired
 scenario=a_delivery_fires_only_a_live_due_arming seed=0 commit=6fce4e936fbb32c9c2a8adcc6490c97341977a2a assertion=transition 170: the fire at 2 committed at Time(Int { negative: false, magnitude: [46, 224] }), before its arming's due time Time(Int { negative: false, magnitude: [117, 48] })
 
+## What no view saw, read from the log
+
+`lost_nodes_timers_fire_with_nothing_asking` said no other node fired a ticket when the node that had fired it crashed before any view read the fire, as seed 184 did at 29baab93 with the fire in the log. `timer_out_of_retries_ends_in_a_journaled_give_up` could say the same of a give-up. Each now reads the real log where a view did not see, from before anyone asked, and the first holds the fire to after the loss by `WIDEST_SKEW_MS`, on the committer's clock. They ran with a due timer's delivery doing nothing, so each failed on its own assertion. Seed 184 is named here so that every run tries it.
+
+scenario=lost_nodes_timers_fire_with_nothing_asking seed=1 commit=77ab99d25e62e82162eb7648fafdc5cbb08e8adc assertion=transition 6512: node 1 was lost holding l1, and in 2004314 ms with no request no other node fired it
+scenario=lost_nodes_timers_fire_with_nothing_asking seed=184 commit=77ab99d25e62e82162eb7648fafdc5cbb08e8adc assertion=transition 6558: node 1 was lost holding l1, and in 2023283 ms with no request no other node fired it
+scenario=timer_out_of_retries_ends_in_a_journaled_give_up seed=1 commit=77ab99d25e62e82162eb7648fafdc5cbb08e8adc assertion=transition 57980: 1 deliveries of doomed's timer failed, and in 15020405 ms its log held no give-up
+
 ## What wrong kernel code passed
 
 Wrong changes that passed every scenario, from `docs/DST-STRENGTH.md`. The commit named below took these out of code that exists: a guard's reading, every rule check, the stamp of a move with no effect, the order of a commit's follow-ons, the whole of a long log, the retries of a timer delivered early, the host's record of a give-up, a blob's size in a row, what the kernel gives an input, the type of a record a read names, the calendar's own refusal, and the door to a scope. Each scenario ran there and failed on its own assertion. The commit after these lines puts the code back byte for byte. So they show that each scenario can fail on what it is for, on the same simulator and machine it now passes on, and not a run before the code was first written. They ran on a build workspace through `ws-run`.
