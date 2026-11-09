@@ -3454,7 +3454,7 @@ pub fn read_question_by<C: Cut>(
     let mut sorts_said: BTreeSet<&str> = BTreeSet::new();
     let mut functions_said: BTreeSet<&str> = BTreeSet::new();
     let mut facts: Vec<TermId> = Vec::new();
-    let mut canonical = String::with_capacity(text.len());
+    let mut canonical = String::new();
     for command in /*@ one: @*/ commands.iter()
     /*@
         invariant
