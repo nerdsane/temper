@@ -2,7 +2,8 @@
 # Proof and exploration stay inside B-04's budgets, one per rule and one per app, counted in cvc5's and
 # Z3's own resource units, proof-checker steps, explored states and bytes per explored state, and never by
 # a clock. The numbers must be what the one calibration in proofs/budget/calibration.txt allows, which comes
-# to under three seconds. A fixture app that needs twice its budget and a fixture rule that needs three times
+# to under three seconds at its rates, a fixture's. What a real app takes is measured on the laptop, by
+# `explorer-check gate-times`, against B-04's limit in seconds. A fixture app that needs twice its budget and a fixture rule that needs three times
 # its own, in an app that fits, are refused by name, stopped at the budget and not after a wait. A second
 # run asks no solver, a changed obligation goes to one, and the small checker runs in this process. Each
 # planted mutant comes back with its counterexample inside the same budgets, and the explorer must use

@@ -3,9 +3,10 @@
 //!
 //! History goes through the read door. Each move on a page says what the move left of its record (v1's had no record
 //! attributes, L2-107), as far as this caller may read it, and never what the move took as input, as v1's unpaged
-//! handler did. One who may read nothing of a record is refused, and told nothing of how far its log has come, and a
-//! record no log holds is absent, never an empty list. A line's history is its own moves, in the log it shares with its
-//! order, and a page of it says nothing of the order.
+//! handler did. One who may read nothing of a record is refused, and told nothing of how far its log has come, and to
+//! one a statement lets read such a record, a record no log holds is absent, never an empty list. Ann's own statement
+//! reads who owns an order, and nothing owns what no log holds, so of that she is refused like a stranger (Sesh, decision
+//! 99). A line's history is its own moves, in the log it shares with its order, and a page of it says nothing of the order.
 use super::orders_with_history::{
     ADD_LINE, ANN, AUDITOR, CLERK, LINE, NOTE, ORDER, Reading, Run, STRANGER, TITLE, add_the_line, line_of, name, note,
     open, rename, scripted,
@@ -95,7 +96,7 @@ fn script(run: &mut Run) -> Result<(), Failure> {
     )?;
 
     let nothing = Reading {
-        who: ANN,
+        who: CLERK,
         of: ORDER,
         id: "no-such-order",
         actor: THE_ORDER,
@@ -104,6 +105,19 @@ fn script(run: &mut Run) -> Result<(), Failure> {
     if !matches!(told, HistoryOutcome::Absent { .. }) {
         return run.fail(format!("the history of a record no log holds was told {told:?}"));
     }
+    run.refused(
+        Reading { who: ANN, ..nothing },
+        None,
+        "a statement that reads who owns an order holds nothing of what no log holds",
+    )?;
+    run.refused(
+        Reading {
+            who: STRANGER,
+            ..nothing
+        },
+        None,
+        "no statement lets a stranger read",
+    )?;
 
     run.under_faults()
 }
