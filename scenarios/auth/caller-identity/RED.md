@@ -16,6 +16,12 @@ scenario=platform_names_stay_out_of_tenant_reach seed=1 commit=44ff1984ed89d2cc3
 scenario=kinds_come_from_the_binding_alone seed=1 commit=44ff1984ed89d2cc3c3a4a82b0e2b2522ebc78c2 assertion=bind_issuer on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "this move takes other inputs" }, read: [] }
 scenario=policy_sees_the_kind seed=1 commit=44ff1984ed89d2cc3c3a4a82b0e2b2522ebc78c2 assertion=bind_issuer on tdc88c0cdb296e7d50b720b13e951a41c-platform should have committed, and got Refused { reason: BadInput { why: "this move takes other inputs" }, read: [] }
 
+## Red again, for a verifier that ships
+
+`platform_names_stay_out_of_tenant_reach` gave its bundle's route a verifier named `hmac_sha256`. The loader has refused any verifier but `hmac` since cea8a587, so the scenario stopped at its first admission and asked nothing about platform names. Its one word changed, and it ran with the loader's refusal of a platform name unfinished.
+
+scenario=platform_names_stay_out_of_tenant_reach seed=1 commit=6d0d61554f00b6b9ebe35f4aeb041a68e87d726f assertion=an action named GenerateCedarPolicy should have been refused for naming the platform, and got Ok(())
+
 ## What the door's shape asks
 
 A scenario moves bytes and no more. `CallerDoor::begin` and `CallerDoor::heard` say what to ask of which log, so which logs are read, in what order and by what actions is the builder's. A reply that never came reaches `heard` as `None`. `PendingAsk` stays `Clone`, and `Verification`, `Verifying` and `VerifiedCaller` stay `PartialEq`. A credential is a compact ES256 JWS, with its `kid` in the header, `iss`, `aud`, `sub` and `exp` in seconds, and optional `client_id` and `agent_kind`. A binding's keys are hex `x` and `y`, as `scenarios/tenant/platform-logs-and-apps/script.rs` writes them, and that file's six-input bind still has to work.
