@@ -85,7 +85,12 @@ fn script(run: &mut Run<NoMore>) -> Result<(), Failure> {
     // A deploy is not its answer, and no answer is asked of a position no deploy is at.
     run.not_answered_yet(APP, position)?;
     let asked = run.control(APP, &ControlRequest::AnswerOf { deploy: NEVER_MADE })?;
-    if !matches!(asked, ControlReply::Refused { reason: ControlRefusal::NoSuchProposal }) {
+    if !matches!(
+        asked,
+        ControlReply::Refused {
+            reason: ControlRefusal::NoSuchProposal
+        }
+    ) {
         return run.fail(format!("the answer of a deploy never made was asked for: {asked:?}"));
     }
 

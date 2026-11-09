@@ -140,10 +140,7 @@ pub fn app(bundle: &str) -> App {
     App {
         records: vec![Record {
             name: name("Order"),
-            fields: vec![
-                field("status", open, None),
-                field("served_by", Type::Text, None),
-            ],
+            fields: vec![field("status", open, None), field("served_by", Type::Text, None)],
             status: name("status"),
             status_sentences: BTreeMap::new(),
             superstates: vec![],
