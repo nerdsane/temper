@@ -104,7 +104,7 @@ pub trait ActorMachine {
     /// made knowing what they serve, and have no use for it.
     fn serves(&mut self, _bundle: Option<&served::HeldBundle>) {}
     /// Told, before it starts, what makes the door its moves pass through (S-AUTH-04). A machine that runs no app's
-    /// moves has no use for one.
+    /// moves has no use for one, and one that wraps another hands this on to it, or none of its moves commit.
     fn answers_through(&mut self, _doors: &dyn MakesDoors, _running: &RunningScope) {}
     /// Runs before this holder serves anything, with what a restore gave it.
     fn start(&mut self, _txn: &mut impl Txn) -> Result<(), MachineError> {
