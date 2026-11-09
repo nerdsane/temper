@@ -202,3 +202,7 @@ scenario=a_read_of_no_platform_log_claims_nothing seed=0 commit=401efc9e46664ede
 `a_bad_row_fails_its_own_start`'s own file changed to name a record by its id, at a commit that takes its behaviour out: a bad row reads as a failed store. The commit after next puts it back.
 
 scenario=a_bad_row_fails_its_own_start seed=0 commit=d12ffc164c6d475281dfc4dd76ae8f2ffd2773ea assertion=transition 7122: t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row's row went bad before its start read it, and the nodes say [(2, Failed { why: RecoveryFailed }), (3, Starting), (1, Starting)]
+
+Again beside main as it stood before this landed, since the Rust these scenarios share moved under the reds above: at a commit that takes the behaviour out. The commit after next puts it back.
+
+scenario=a_bad_row_fails_its_own_start seed=0 commit=2de9acf12874aa3942c7bab2c97298db3fc38865 assertion=transition 7122: t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row's row went bad before its start read it, and the nodes say [(2, Failed { why: RecoveryFailed }), (3, Starting), (1, Starting)]
