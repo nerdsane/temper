@@ -1054,7 +1054,7 @@ impl CommitRecord {
             }
             None => out.push(0),
         }
-        put_bytes(&self.previous_hash, &mut out);
+        put_bytes(&self.previous_hash, &mut out)?;
         Ok(out)
     }
 
@@ -2471,7 +2471,7 @@ impl MoveMachine {
         });
         let mut answer = reply.to_bytes(told.as_ref())?;
         if reply.says_where_it_reads() {
-            put_bytes(&log.head, &mut answer);
+            put_bytes(&log.head, &mut answer)?;
         }
         Ok(answer)
     }
@@ -2731,7 +2731,7 @@ impl MoveMachine {
 /// What a move's caller hears: its reply, and if the move is in the log, the chain head at its position (S-LOG-07).
 fn naming_its_head(reply: &MoveReply, mut answer: Vec<u8>, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
     if let MoveReply::Applied { position } | MoveReply::Replayed { position } = reply {
-        put_bytes(&head_at(*position, txn)?.unwrap_or_default(), &mut answer);
+        put_bytes(&head_at(*position, txn)?.unwrap_or_default(), &mut answer)?;
     }
     Ok(answer)
 }

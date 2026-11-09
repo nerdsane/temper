@@ -7,6 +7,7 @@
 
 use alloc::vec::Vec;
 
+use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::principal::Principal;
@@ -14,14 +15,15 @@ use temper_ir::values::Value;
 
 use crate::MachineError;
 use crate::commit::CommitRecord;
-use crate::log::{Reader, log_key, put_bytes, put_count, read_value, write_u64, write_value};
+use crate::log::{Reader, log_key, put_bytes, put_count, read_value, write_value};
 use crate::{Row, Txn};
 
 /// The head at a commit, from the head before it and its row's bytes.
 #[must_use]
 pub fn chain_head(previous: &[u8], row: &[u8]) -> Vec<u8> {
     let mut fed = Vec::new();
-    put_bytes(previous, &mut fed);
+    put_count(previous.len(), &mut fed);
+    fed.extend_from_slice(previous);
     fed.extend_from_slice(row);
     sha256(&fed).0.to_vec()
 }
@@ -125,8 +127,8 @@ pub(crate) fn range_bytes(rows: &[Row]) -> Result<Vec<u8>, MachineError> {
     for (_, row) in rows {
         let commit = CommitRecord::from_row(row)?;
         write_u64(commit.position, &mut out);
-        put_bytes(&commit.previous_hash, &mut out);
-        put_bytes(row, &mut out);
+        put_bytes(&commit.previous_hash, &mut out)?;
+        put_bytes(row, &mut out)?;
     }
     Ok(out)
 }
