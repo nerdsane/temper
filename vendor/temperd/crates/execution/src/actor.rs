@@ -84,6 +84,9 @@ pub struct Ctx {
     sends: Vec<Outgoing>,
     read_only: bool,
     change: Option<TimerChange>,
+    /// An activation's hook has yet to read, so what its connection holds cached is what a restore's check or anyone
+    /// else read, and what the disk holds now is what this start is to say of.
+    forgets_first: bool,
 }
 
 impl Ctx {
@@ -97,6 +100,7 @@ impl Ctx {
             sends: vec![],
             read_only: false,
             change: None,
+            forgets_first: false,
         }
     }
     /// For an activation hook, which may read and nothing else.
@@ -109,6 +113,7 @@ impl Ctx {
             sends: vec![],
             read_only: true,
             change: None,
+            forgets_first: true,
         }
     }
     #[must_use]
@@ -121,6 +126,9 @@ impl Ctx {
     }
     /// Run one call against the database, with the lock held for the call alone.
     pub fn with<T>(&mut self, f: impl FnOnce(&mut Txn<'_>) -> Result<T>) -> Result<T> {
+        if std::mem::take(&mut self.forgets_first) {
+            self.slot.forget_cached_pages()?;
+        }
         self.slot.call(self.read_only, f)
     }
     pub fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>> {

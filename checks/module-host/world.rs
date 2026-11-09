@@ -89,9 +89,9 @@ pub fn app() -> App {
     let live: BTreeMap<Name, Option<Type>> = [(name(LIVE), None)].into();
     let order = Record {
         name: name(ORDER),
-        fields: vec![field(STATUS, Type::Sum(live)), field(NOTE, Type::Text), field(BIG, Type::Text)],
+        fields: vec![field(STATUS, Type::Sum(live.into())), field(NOTE, Type::Text), field(BIG, Type::Text)],
         status: name(STATUS),
-        status_sentences: BTreeMap::new(),
+        status_sentences: BTreeMap::new().into(),
         superstates: vec![],
         alternate_ids: vec![],
         parent: None,
@@ -221,8 +221,8 @@ impl World {
             action: name(OPEN),
             record: id(A_RECORD),
             input: vec![
-                (NOTE.to_owned(), Value::Text(A_NOTE.to_owned())),
-                (BIG.to_owned(), Value::Text("x".repeat(BIG_FIELD_BYTES))),
+                (NOTE.to_owned(), Value::Text(A_NOTE.into())),
+                (BIG.to_owned(), Value::Text("x".repeat(BIG_FIELD_BYTES).into())),
             ],
             principal: person("ann"),
             key: "key-1".to_owned(),
