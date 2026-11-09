@@ -85,14 +85,14 @@ pub fn form_of<'a>(expr: &'a Expr, depth: DepthLeft) -> CedarForm<'a> {
     let Ok(below) = depth.deeper() else {
         return CedarForm::NoForm;
     };
-    let say = |part: &'a Expr| form_of(part, below.child());
-    let boxed = |part: &'a Expr| Box::new(say(part));
+    let form = |part: &'a Expr| form_of(part, below.child());
+    let boxed = |part: &'a Expr| Box::new(form(part));
     // A statement's own record is under the request's resource, and only there.
     let holder = |of: &'a Expr| {
         if matches!(of, Expr::This) {
             in_context(RESOURCE)
         } else {
-            say(of)
+            form(of)
         }
     };
     match expr {
@@ -119,9 +119,9 @@ pub fn form_of<'a>(expr: &'a Expr, depth: DepthLeft) -> CedarForm<'a> {
         }
         // Only the request's own principal has a person a request holds.
         Expr::Unary(UnaryOp::PersonOf, one) if matches!(**one, Expr::Context(Context::Principal)) => in_context(PERSON),
-        Expr::Unary(op, one) => unary(*op, say(one)),
-        Expr::Binary(op, one, two) => binary(*op, say(one), say(two)),
-        Expr::Many(op, items) => many(*op, items.iter().map(say).collect()),
+        Expr::Unary(op, one) => unary(*op, form(one)),
+        Expr::Binary(op, one, two) => binary(*op, form(one), form(two)),
+        Expr::Many(op, items) => many(*op, items.iter().map(form).collect()),
         Expr::If {
             condition,
             then,
@@ -130,13 +130,13 @@ pub fn form_of<'a>(expr: &'a Expr, depth: DepthLeft) -> CedarForm<'a> {
         Expr::MakeRecord(fields) => CedarForm::Record(
             fields
                 .iter()
-                .map(|(key, field)| (key.as_str().to_string(), say(field)))
+                .map(|(key, field)| (key.as_str().to_string(), form(field)))
                 .collect(),
         ),
         Expr::Variant { name, payload } => {
             let mut pairs = vec![(VARIANT.to_string(), CedarForm::Text(name.as_str()))];
             if let Some(payload) = payload {
-                pairs.push((PAYLOAD.to_string(), say(payload)));
+                pairs.push((PAYLOAD.to_string(), form(payload)));
             }
             CedarForm::Record(pairs)
         }
