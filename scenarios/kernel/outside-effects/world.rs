@@ -248,11 +248,14 @@ fn set(called: &str, value: Expr) -> Effect {
 
 fn request_to(path: &str) -> Expr {
     let text = |value: &str| Value::Text(value.into());
-    Expr::Literal(Value::Record(BTreeMap::from([
-        (name("method"), text("POST")),
-        (name("path"), text(path)),
-        (name("body"), text("{}")),
-    ]).into()))
+    Expr::Literal(Value::Record(
+        BTreeMap::from([
+            (name("method"), text("POST")),
+            (name("path"), text(path)),
+            (name("body"), text("{}")),
+        ])
+        .into(),
+    ))
 }
 
 fn paths() -> OutcomePaths {

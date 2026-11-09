@@ -2094,7 +2094,11 @@ const PLATFORM: &str = "platform";
 
 /// The platform principal, which a kernel commit and a verified platform credential both act as.
 pub(crate) fn platform_principal() -> Result<Principal, InputError> {
-    Ok(Principal::verified(CallerKind::Platform, OpaqueId::parse(PLATFORM)?, None))
+    Ok(Principal::verified(
+        CallerKind::Platform,
+        OpaqueId::parse(PLATFORM)?,
+        None,
+    ))
 }
 
 /// What a commit the kernel makes on its own asks for: no action of an app and no record, as the platform. Its

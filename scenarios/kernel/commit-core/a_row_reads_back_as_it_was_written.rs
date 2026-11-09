@@ -67,10 +67,13 @@ fn every_kind() -> Vec<(&'static str, Type, Value)> {
         (
             "both",
             Type::Record(record_type.into()),
-            Value::Record(BTreeMap::from([
-                (name("number"), Value::Int(big(9))),
-                (name("word"), Value::Text("nine".into())),
-            ]).into()),
+            Value::Record(
+                BTreeMap::from([
+                    (name("number"), Value::Int(big(9))),
+                    (name("word"), Value::Text("nine".into())),
+                ])
+                .into(),
+            ),
         ),
         (
             "list",
@@ -80,18 +83,18 @@ fn every_kind() -> Vec<(&'static str, Type, Value)> {
         (
             "unique",
             Type::Set(Box::new(Type::Text)),
-            Value::Set(BTreeSet::from([
-                Value::Text("a".into()),
-                Value::Text("b".into()),
-            ]).into()),
+            Value::Set(BTreeSet::from([Value::Text("a".into()), Value::Text("b".into())]).into()),
         ),
         (
             "table",
             Type::Map(Box::new(Type::Text), Box::new(Type::Bool)),
-            Value::Map(BTreeMap::from([
-                (Value::Text("on".into()), Value::Bool(true)),
-                (Value::Text("off".into()), Value::Bool(false)),
-            ]).into()),
+            Value::Map(
+                BTreeMap::from([
+                    (Value::Text("on".into()), Value::Bool(true)),
+                    (Value::Text("off".into()), Value::Bool(false)),
+                ])
+                .into(),
+            ),
         ),
         (
             "maybe",

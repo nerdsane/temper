@@ -9,8 +9,6 @@ use crate::limits::Milliseconds;
 use crate::values::{Name, Text};
 //@ use vstd::prelude::*;
 
-//@ verus! {
-
 /// What no bundle's route may start with, since these paths are the platform's (S-AUTH-03).
 pub const RESERVED_ROUTE_PREFIXES: [&str; 1] = ["/platform/"];
 
@@ -19,6 +17,8 @@ pub const PLATFORM_HOOKS: [&str; 1] = ["GenerateCedarPolicy"];
 
 /// The names of the platform's types, which no bundle may declare (S-AUTH-03).
 pub const PLATFORM_TYPES: [&str; 1] = ["AgentCredential"];
+
+//@ verus! {
 
 /*~ data { ~*/
 

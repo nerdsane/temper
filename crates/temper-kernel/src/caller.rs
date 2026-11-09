@@ -331,7 +331,10 @@ impl CallerDoor {
             PlatformAction::ResolveIssuer,
             alloc::vec![
                 (String::from(field::ISSUER), Value::Text(shown.issuer.clone().into())),
-                (String::from(field::AUDIENCE), Value::Text(shown.audience.clone().into())),
+                (
+                    String::from(field::AUDIENCE),
+                    Value::Text(shown.audience.clone().into())
+                ),
             ],
         );
         let reading = Reading {
@@ -402,7 +405,10 @@ impl CallerDoor {
         let body = platform_read(
             PlatformAction::ReadBinding,
             alloc::vec![
-                (String::from(field::ISSUER), Value::Text(reading.shown.issuer.clone().into())),
+                (
+                    String::from(field::ISSUER),
+                    Value::Text(reading.shown.issuer.clone().into())
+                ),
                 (
                     String::from(field::AUDIENCE),
                     Value::Text(reading.shown.audience.clone().into())

@@ -485,12 +485,15 @@ impl Issuer {
     pub fn key(&self) -> Value {
         let point = self.signing.verifying_key().to_sec1_point(false);
         let (x, y) = point.as_bytes()[1..].split_at(32);
-        Value::Record(BTreeMap::from([
-            (name("kid"), text(&self.kid)),
-            (name("crv"), text("P-256")),
-            (name("x"), text(&hex(x))),
-            (name("y"), text(&hex(y))),
-        ]).into())
+        Value::Record(
+            BTreeMap::from([
+                (name("kid"), text(&self.kid)),
+                (name("crv"), text("P-256")),
+                (name("x"), text(&hex(x))),
+                (name("y"), text(&hex(y))),
+            ])
+            .into(),
+        )
     }
 
     pub fn keys(&self) -> Value {
@@ -725,7 +728,10 @@ impl World<PlatformMachine> {
         let Some(Value::Text(log)) = made.get(&name(field::LOG)) else {
             return Err("a new tenant's reply names no log".into());
         };
-        Ok(Tenant { id, log: log.to_string() })
+        Ok(Tenant {
+            id,
+            log: log.to_string(),
+        })
     }
 
     /// Records the platform issuer, as a cluster's first start does.

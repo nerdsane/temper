@@ -280,11 +280,7 @@ fn script(run: &mut Run) -> Result<(), Failure> {
         ));
     }
     // Everything a message and an intent can lose.
-    commits(
-        run,
-        "Tell",
-        vec![("amount", int(7)), ("part", Value::Text("p".into()))],
-    )?;
+    commits(run, "Tell", vec![("amount", int(7)), ("part", Value::Text("p".into()))])?;
     Ok(())
 }
 

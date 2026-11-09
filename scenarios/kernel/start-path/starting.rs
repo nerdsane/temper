@@ -229,18 +229,21 @@ pub fn naming(issuer: &str, keys: Value) -> OperatorConfig {
 
 /// A key set of one key, whose id says which version it is.
 pub fn keys(version: u64) -> Value {
-    Value::List(vec![Value::Record(BTreeMap::from([
-        (name("kid"), Value::Text(format!("k{version}").into())),
-        (name("crv"), Value::Text("P-256".into())),
-        (
-            name("x"),
-            Value::Text("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296".into()),
-        ),
-        (
-            name("y"),
-            Value::Text("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5".into()),
-        ),
-    ]).into())])
+    Value::List(vec![Value::Record(
+        BTreeMap::from([
+            (name("kid"), Value::Text(format!("k{version}").into())),
+            (name("crv"), Value::Text("P-256".into())),
+            (
+                name("x"),
+                Value::Text("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296".into()),
+            ),
+            (
+                name("y"),
+                Value::Text("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5".into()),
+            ),
+        ])
+        .into(),
+    )])
 }
 
 /// A position of a log, in the form a platform log's input takes.

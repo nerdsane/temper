@@ -309,7 +309,10 @@ impl FirstStart {
         }
         let (action, input) = if self.to_record {
             let input = vec![
-                (String::from(field::ISSUER), Value::Text(configured.issuer.clone().into())),
+                (
+                    String::from(field::ISSUER),
+                    Value::Text(configured.issuer.clone().into()),
+                ),
                 (String::from(field::KEYS), configured.keys.clone()),
             ];
             (PlatformAction::RecordPlatformIssuer, input)

@@ -91,7 +91,10 @@ impl LogRule for StampedOnce {
         let account = ACCOUNTS[rng.choose(ACCOUNTS.len())];
         let keys = match action {
             "Deposit" => vec![("amount", int(3))],
-            "Post" => vec![("amount", int(3)), ("part", Value::Text(format!("p{}", rng.choose(3)).into()))],
+            "Post" => vec![
+                ("amount", int(3)),
+                ("part", Value::Text(format!("p{}", rng.choose(3)).into())),
+            ],
             _ => vec![],
         };
         Some(request_of(&move_of(action, account, &key, keys)))
