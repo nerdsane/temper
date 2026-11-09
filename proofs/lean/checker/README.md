@@ -385,6 +385,26 @@ Verus can say there are no others.
 - **Lemmas between questions.** Lean checks a cited lemma's proof again under the citing question's
   declarations, taking both questions' together. A lemma proved under other declarations isn't modelled,
   and neither is `Acceptance` or the checker's identity.
+- **That each lemma in `known` was refuted.** Lean's `hknown` asks it, and no Verus proof says it: `GivenLemmas::accepted`
+  counts a lemma only when its `Acceptance` names the hash of its question as read, under this checker, and nothing proved
+  says what an `Acceptance` is of. Three things would close it.
+  1. *An `Acceptance` holds what it names.* Its fields are private and `check_by` alone makes one, so a type invariant on it
+     could say that the question it names, as read, has facts `lean::accepts` took under the table, each lemma it cited
+     holding the same. Verus checks an invariant where a value is made, so `check_by` would have to be read, and it names
+     `RULES`, 160 rows built by `const fn`s outside any mark, and `Hash::of_hex`, in `hash.rs`.
+  2. *One hash, one question.* From "this lemma's question hashes to what its `Acceptance` names" to "this is the question
+     that was accepted" takes SHA-256 having no collision among the texts a run sees. No proof can say that of a hash, so
+     it would be a new row in `docs/TRUSTED-BASE.md`, which is Sesh's to add. The way with no new trust: an `Acceptance`
+     keeps its question's canonical text, and `accepted` compares that text as well as the hash, for one comparison of a
+     question's text per lemma cited. The hash then finds the lemma and proves nothing.
+  3. *`hash.rs` read by Verus*, which only the first way of (2) needs whole. `Hash` is a type Verus reads, and `sha256`
+     isn't: it calls `rotate_right`, `to_be_bytes`, `from_be_bytes` and `as_chunks`, of which the pinned vstd states
+     nothing. It would be written in what vstd does state, shifts, `wrapping_add` and indexing, and proved against a
+     statement of FIPS 180-4 that a person reads, as `Meaning.lean` is read. The second way needs only `hex` and
+     `of_hex`, a loop over a table of digits each way.
+  With (1) and the second way of (2), each lemma in `known` is one `lean::accepts` took, which
+  `accepted_proof_refutes_the_facts` says is refuted, under its own question's declarations: the bullet above says what
+  is not modelled of a lemma cited under others.
 - **The gate's mutation corpus doesn't go through Lean.** Only the corpus above does, and the few broken
   proofs in `Replay/Refused.lean`.
 - **`arith_trichotomy` takes its two literals in one order.** cvc5 writes them in either, and both are sound, but the
