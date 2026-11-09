@@ -1222,12 +1222,13 @@ impl Asked<'_> {
         let drawn = drawn_bits(fact::APP, &self.log.name(), self.facts.next_position, self.epoch);
         let app = AppId::new(drawn);
         let key = KeyId::of_app(&mint_drawn_app(tenant, app));
+        let actors = Value::Text(String::from(key.scope_prefix()).into());
         let fields = fields_of([
             (field::APP, app_value(app)),
             (field::READABLE_NAME, readable.clone()),
             (field::INSTALLING_OWNER, owner),
             (field::IMPORTED_BY, Value::List(Vec::new())),
-            (field::ACTORS, Value::Text(String::from(key.scope_prefix()).into())),
+            (field::ACTORS, actors.clone()),
         ])?;
         let writes = vec![
             written(fact::APP, id_of(&app.as_value_text())?, fields)?,
@@ -1236,7 +1237,7 @@ impl Asked<'_> {
         Ok(Decided::Moved {
             writes,
             also_read: None,
-            made: fields_of([(field::APP, app_value(app))])?,
+            made: fields_of([(field::APP, app_value(app)), (field::ACTORS, actors)])?,
         })
     }
 
