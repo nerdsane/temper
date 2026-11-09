@@ -238,11 +238,15 @@ fn through_the_gate(found: &Found, solvers: &str, broken: &mut Vec<String>) {
         }
     }
 
-    // The admission program's own path: it has no reviewer configured, and that is what it says past a good proof.
+    // The admission program's own path: its reviewer is the stand-in (decision 115), which answers only temper-v2's own
+    // samples, so past a good proof a module that is none of them goes no further, for want of an answer.
     let unreviewed = verdict_of_a_proposal(&whole, Vec::new(), &tools, &mut builder);
-    if unreviewed.review.refused != Some(ReviewRefusal::NoReviewerConfigured) {
+    let unanswered = Some(ReviewRefusal::ReviewerNotReachable {
+        module: "scorer".to_string(),
+    });
+    if unreviewed.review.refused != unanswered || !unreviewed.review.answers.is_empty() || unreviewed.is_admitting() {
         broken.push(format!(
-            "the program's path with no reviewer should say so, and it says {:?}: {:?}",
+            "the program's path, past a good proof, should stop for want of the stand-in's answer, and it says {:?}: {:?}",
             unreviewed.review, unreviewed.refused_at
         ));
     }
