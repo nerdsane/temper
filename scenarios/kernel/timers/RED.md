@@ -135,3 +135,7 @@ scenario=a_409_on_a_timers_entry_loses_no_timer seed=0 commit=070b38d26714a8ad1c
 On Sesh's ruling a look of `timers_fire_once_under_heavy_load` runs at most 5 seeds, every floor as it stands (finding 43), so its file changed. It ran at the commit below with a fire's checks, the give-up and the wake's way out, as at 5b41d18d, and failed on its own assertion. The next commit puts them back exactly.
 
 scenario=timers_fire_once_under_heavy_load seed=0 commit=ee22039913553289fea10b4619157d805c7c485c assertion=seed 0, transition 17150: load-0-2 on node 1 at epoch 7: the fire at 9 committed at Time(Int { negative: false, magnitude: [8, 27, 199] }), before its arming's due time Time(Int { negative: false, magnitude: [8, 77, 77] })
+
+`timers_fire_once_under_heavy_load` runs with 4 times the bucket's ceiling, and its floors are back at ANSWERED 320, RECEIPTS 160 and KILLED_IN_RECOVERY 11, which were lowered to fit bad seeds. Its file changed, so it ran again at the commit below, with `Options::bucket_ceiling` doing nothing, the driver unfinished, and a fire's checks, the give-up and the wake's way out. It failed on its own assertion. The next commit but one puts them back.
+
+scenario=timers_fire_once_under_heavy_load seed=0 commit=141ddbbeba769fc61dab1fc3d7f7d98c7b72a3c2 assertion=seed 1, transition 33847: load-0-1's real log leaves {Name("doom"): Arming { armed_at: 0, due: Time(Int { negative: false, magnitude: [30, 180, 203] }) }} live 3231350 ms in, 1200000 ms after the clients stopped asking

@@ -34,6 +34,7 @@ pub mod refusal;
 mod route;
 mod status;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use temper_ir::encoding::write_u64;
@@ -43,8 +44,8 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
-    Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit, MOVES_ONE_AUTHORIZE_ASKS, PROPOSALS_OF_ONE_REQUEST, RECURSION,
-    REQUEST_BODY,
+    Bytes, Count, DEPLOY_ANSWER_ASK_AGAIN, DEPLOY_ANSWER_ASKS, DepthLeft, IDEMPOTENCY_KEY, Limit,
+    MOVES_ONE_AUTHORIZE_ASKS, PROPOSALS_OF_ONE_REQUEST, RECURSION, REQUEST_BODY,
 };
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
@@ -353,6 +354,8 @@ struct Proposing {
     /// It runs the gate, journals nothing and moves no pointer (S-VERIFY-01).
     check_only: bool,
     wait_ms: Option<u64>,
+    /// How many more times it asks whether the node has its deploy.
+    answer_asks: Attempts,
     /// What the gate said it refused at, which this request's caller hears, and which no commit holds.
     refused_at: Option<String>,
 }
@@ -468,6 +471,7 @@ enum At {
     },
     PointerToServe {
         serving: Box<Serving>,
+        actors: String,
     },
     AppToAuthorize {
         authorizing: Box<Authorizing>,
@@ -955,16 +959,24 @@ fn page_answer(page: &HistoryPage, bundle: &str) -> Option<ApiAnswer> {
 }
 
 /// One bundle's IR, as what generates its API reads it, and the verdict that lets it serve.
+#[derive(Clone)]
 struct Held {
     app: App,
     verdict: Option<VerdictRecord>,
 }
 
+/// Where an API finds a bundle deployed since its program started.
+pub trait FindsBundles: Send + Sync {
+    /// The admitted IR of this bundle of the app whose actors' names start with this, and the verdict that lets it serve.
+    fn found(&self, actors: &str, bundle: &str) -> Option<(App, Option<VerdictRecord>)>;
+}
+
 /// The API of one cluster. It holds nothing about a request between its turns, and of what it serves only the IR of each
-/// bundle its program was started with.
+/// bundle its program was started with, and where it finds any others.
 pub struct Api {
     door: CallerDoor,
     held: BTreeMap<String, Held>,
+    finds: Option<Box<dyn FindsBundles>>,
 }
 
 impl Api {
@@ -972,7 +984,22 @@ impl Api {
         Self {
             door: CallerDoor::new(root_key),
             held: BTreeMap::new(),
+            finds: None,
         }
+    }
+
+    /// A bundle this program was not started with is found here.
+    pub fn find_others_in(&mut self, finds: Box<dyn FindsBundles>) {
+        self.finds = Some(finds);
+    }
+
+    /// The IR of this bundle of the app whose actors' names start with this, as it is held or as it can be found.
+    fn held_of(&self, actors: &str, bundle: &str) -> Option<Cow<'_, Held>> {
+        if let Some(held) = self.held.get(bundle) {
+            return Some(Cow::Borrowed(held));
+        }
+        let (app, verdict) = self.finds.as_ref()?.found(actors, bundle)?;
+        Some(Cow::Owned(Held { app, verdict }))
     }
 
     /// This program serves this bundle's admitted IR, as what the verdict says lets it (C-15), so an app under it has a
@@ -1647,7 +1674,7 @@ impl Api {
             At::Proposed { proposing } => Self::heard_proposed(control_reply(reply), proposing),
             At::EndingAdmission { proposing } => Self::heard_admission(control_reply(reply), proposing),
             At::Deploying { proposing } => Self::heard_deploy(control_reply(reply), proposing),
-            At::DeployAnswer { proposing } => Self::heard_deploy_answer(control_reply(reply), &proposing),
+            At::DeployAnswer { proposing } => Self::heard_deploy_answer(control_reply(reply), proposing),
             At::AppToMove { moving } => Self::heard_app_to_move(platform_reply(reply), moving),
             At::PointerOfMove { moving, actors } => {
                 self.heard_pointer_of_move(control_reply(reply), moving, &actors, now_ms)
@@ -1686,7 +1713,9 @@ impl Api {
             At::Reading { actor, bundle, ask } => Self::heard_read(reply, &actor, &bundle, &ask),
             At::ReadingHistory { actor, bundle } => Self::heard_history(reply, &actor, &bundle),
             At::AppToServe { serving } => Self::heard_app_to_serve(platform_reply(reply), serving),
-            At::PointerToServe { serving } => self.heard_pointer_to_serve(control_reply(reply), &serving),
+            At::PointerToServe { serving, actors } => {
+                self.heard_pointer_to_serve(control_reply(reply), &serving, &actors)
+            }
             At::AppToAuthorize { authorizing } => Self::heard_app_to_authorize(platform_reply(reply), authorizing),
             At::PointerToAuthorize { authorizing, actors } => {
                 Self::heard_pointer_to_authorize(control_reply(reply), authorizing, actors)
@@ -1852,6 +1881,7 @@ impl Api {
             parent: String::new(),
             position: 0,
             tries: Attempts::of(PROPOSALS_OF_ONE_REQUEST),
+            answer_asks: Attempts::of(DEPLOY_ANSWER_ASKS),
             ended_unknown: 0,
             check_only,
             wait_ms,
@@ -1875,7 +1905,7 @@ impl Api {
         };
         if position > 0 {
             if bundle == proposing.hash && !proposing.check_only {
-                return done(Self::bundle_answer(&bundle, position, NOT_YET_CONFIRMED));
+                return Self::ask_the_answer(position, proposing, 0);
             }
             if bundle != proposing.hash {
                 return done(under_bundle(
@@ -2022,27 +2052,41 @@ impl Api {
 
     fn heard_deploy(reply: Option<ControlReply>, proposing: Box<Proposing>) -> Turn {
         match reply {
-            Some(ControlReply::Committed { position }) => {
-                let control = proposing.control.clone();
-                let asked = ControlRequest::AnswerOf { deploy: position };
-                Self::ask_control(&control, &asked, At::DeployAnswer { proposing })
-            }
+            Some(ControlReply::Committed { position }) => Self::ask_the_answer(position, proposing, 0),
             Some(ControlReply::Conflict { .. }) => done(refused(Status::Conflict, "conflict")),
             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
             Some(_) | None => done(unavailable()),
         }
     }
 
-    /// The pointer has moved. A deploy is answered once its barrier has answered it, and no node follows the pointer yet,
-    /// so `Waiting` is what a moved pointer says, and the caller hears that no node has confirmed it (`docs/NOT-WIRED.md`).
-    fn heard_deploy_answer(reply: Option<ControlReply>, proposing: &Proposing) -> Turn {
+    /// Asks whether the node has this deploy, once this long has passed.
+    fn ask_the_answer(deploy: u64, proposing: Box<Proposing>, after_ms: u64) -> Turn {
+        let Ok(body) = (ControlRequest::AnswerOf { deploy }).to_bytes() else {
+            return done(unavailable());
+        };
+        Turn::Ask(Asking {
+            actor: proposing.control.clone(),
+            body,
+            wait_ms: after_ms,
+            at: Box::new(At::DeployAnswer { proposing }),
+        })
+    }
+
+    /// The pointer has moved. A deploy is answered once its barrier has answered it, which on a node that follows the
+    /// pointer takes moments, so `Waiting` asks again. A caller who has waited the longest it may hears that the deploy
+    /// stands and no node has confirmed it yet.
+    fn heard_deploy_answer(reply: Option<ControlReply>, mut proposing: Box<Proposing>) -> Turn {
         match reply {
             Some(ControlReply::Answered { position, bundle }) => {
                 done(Self::bundle_answer(&bundle, position, CONFIRMED))
             }
-            Some(ControlReply::Waiting { position }) => {
-                done(Self::bundle_answer(&proposing.hash, position, NOT_YET_CONFIRMED))
-            }
+            Some(ControlReply::Waiting { position }) => match proposing.answer_asks.spend() {
+                Some(left) => {
+                    proposing.answer_asks = left;
+                    Self::ask_the_answer(position, proposing, DEPLOY_ANSWER_ASK_AGAIN.value().0)
+                }
+                None => done(Self::bundle_answer(&proposing.hash, position, NOT_YET_CONFIRMED)),
+            },
             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
             Some(_) | None => done(unavailable()),
         }
@@ -2183,8 +2227,9 @@ impl Api {
 
     /// What the version serving refuses of this move for what it says, whichever key it holds: an action that belongs to
     /// another set, whose id would then name a record in another's actor, and one no statement permits to a request.
-    fn refused_by_version(&self, bundle: &str, moving: &Moving) -> Option<&'static str> {
-        let app = &self.held.get(bundle)?.app;
+    fn refused_by_version(&self, actors: &str, bundle: &str, moving: &Moving) -> Option<&'static str> {
+        let held = self.held_of(actors, bundle)?;
+        let app = &held.app;
         let declared = app.action(&moving.action)?;
         if declared.record != moving.set {
             return Some("action_of_another_set");
@@ -2206,7 +2251,7 @@ impl Api {
         };
         let bare = moving.actor.clone();
         let actor = format!("{actors}{}", bare.as_str());
-        let by_version = self.refused_by_version(&bundle, &moving);
+        let by_version = self.refused_by_version(actors, &bundle, &moving);
         let Moving {
             principal,
             read,
@@ -2314,7 +2359,7 @@ impl Api {
             Ok(pointer) => pointer,
             Err(turn) => return turn,
         };
-        let refused_here = self.read_refused_by_version(&bundle, &reading);
+        let refused_here = self.read_refused_by_version(actors, &bundle, &reading);
         if let Some(refusal) = refused_here {
             let answered = Self::of_a_read(refusal, reading.pinned.as_deref(), &bundle);
             return done(under_bundle(answered, &bundle));
@@ -2359,8 +2404,8 @@ impl Api {
 
     /// What the version serving refuses of a read for what it declares. With no IR held, a read that asks anything of it
     /// goes no further.
-    fn read_refused_by_version(&self, bundle: &str, reading: &Reading) -> Option<ApiAnswer> {
-        let Some(held) = self.held.get(bundle) else {
+    fn read_refused_by_version(&self, actors: &str, bundle: &str, reading: &Reading) -> Option<ApiAnswer> {
+        let Some(held) = self.held_of(actors, bundle) else {
             return (!reading.ask.is_plain()).then(|| refused(Status::Refused, "description_not_held"));
         };
         let Some(record) = held.app.record(&reading.set) else {
@@ -2492,25 +2537,28 @@ impl Api {
             Err(turn) => return turn,
         };
         serving.owner = field_of(&fact, field::INSTALLING_OWNER).cloned();
-        let at = At::PointerToServe { serving };
+        let at = At::PointerToServe {
+            serving,
+            actors: actors.clone(),
+        };
         Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &ControlRequest::Pointer, at)
     }
 
     /// What a route under an app's path answers from the IR of what the app serves.
-    fn heard_pointer_to_serve(&self, reply: Option<ControlReply>, serving: &Serving) -> Turn {
+    fn heard_pointer_to_serve(&self, reply: Option<ControlReply>, serving: &Serving, actors: &str) -> Turn {
         let (bundle, _) = match deployed_pointer(reply) {
             Ok(pointer) => pointer,
             Err(turn) => return turn,
         };
-        let answered = self.served(serving, &bundle);
+        let answered = self.served(serving, actors, &bundle);
         done(under_bundle(answered, &bundle))
     }
 
-    fn served(&self, serving: &Serving, bundle: &str) -> ApiAnswer {
+    fn served(&self, serving: &Serving, actors: &str, bundle: &str) -> ApiAnswer {
         if let OfApp::NotServedYet { what } = &serving.asked {
             return refused_naming(Status::Unavailable, "not_served_yet", what);
         }
-        let Some(held) = self.held.get(bundle) else {
+        let Some(held) = self.held_of(actors, bundle) else {
             return refused(Status::Unavailable, "description_not_held");
         };
         let id = serving.app.as_value_text();
@@ -2524,7 +2572,7 @@ impl Api {
                 let document = openapi(&held.app, &id, bundle);
                 document_or_unavailable(PYTHON_TYPE, document.as_ref().and_then(client_from))
             }
-            OfApp::Described(Describing::Sheet) => Self::sheet_answer(held, serving),
+            OfApp::Described(Describing::Sheet) => Self::sheet_answer(&held, serving),
             OfApp::List { set, ask, pinned } => Self::list_answer(&held.app, set, ask, pinned.as_deref(), bundle),
             OfApp::NotServedYet { what } => refused_naming(Status::Unavailable, "not_served_yet", what),
         }
