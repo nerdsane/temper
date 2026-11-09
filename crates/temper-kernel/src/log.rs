@@ -28,6 +28,9 @@ pub const LOG_SCHEMA_VERSION: &[u8] = b"1";
 /// for its own test actor's.
 pub const LOG_PREFIX: &[u8] = b"commit/";
 
+/// Every row of the dedup index starts with this: its rows are the log's, each holding its commit's entry.
+pub const DEDUP_PREFIX: &[u8] = LOG_PREFIX;
+
 /// The key of the commit row at this position of the actor's log.
 pub fn log_key(position: u64) -> Vec<u8> {
     format!("commit/{position:020}").into_bytes()
