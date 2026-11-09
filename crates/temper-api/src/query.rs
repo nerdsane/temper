@@ -21,41 +21,32 @@ use crate::route::decoded;
 /// (S-READ-04).
 const ROW_ID: &str = "id";
 
-/// The subset's system options, each the word after a `$`.
-pub const SELECT: &str = "select";
-const FILTER: &str = "filter";
-const ORDER: &str = "orderby";
-pub const TOP: &str = "top";
-pub const COUNT: &str = "count";
-pub const EXPAND: &str = "expand";
-const CURSOR: &str = "skiptoken";
+/// The subset's system options.
+pub const SELECT: &str = "$select";
+const FILTER: &str = "$filter";
+const ORDER: &str = "$orderby";
+pub const TOP: &str = "$top";
+pub const COUNT: &str = "$count";
+pub const EXPAND: &str = "$expand";
+const CURSOR: &str = "$skiptoken";
 /// The one option of a proposal: run the gate, journal nothing, move no pointer (S-VERIFY-01).
 pub const CHECK_ONLY: &str = "check_only";
 
 const WORD_TRUE: &str = "true";
 const WORD_FALSE: &str = "false";
 
-/// A system option's name, as a request says it.
-pub fn option_named(word: &str) -> String {
-    format!("${word}")
-}
-
-fn is_system_option(held: &str, word: &str) -> bool {
-    held.strip_prefix('$') == Some(word)
-}
-
 fn unknown_option(name: &str) -> ApiAnswer {
     refused_naming(Status::Malformed, "unknown_query_option", name)
 }
 
-/// What is no form of this system option.
-fn bad_value(word: &str) -> ApiAnswer {
-    refused_naming(Status::Malformed, "bad_query_value", &option_named(word))
+/// What is no form of this option.
+fn bad_value(name: &str) -> ApiAnswer {
+    refused_naming(Status::Malformed, "bad_query_value", name)
 }
 
-/// This system option went past the limit its code says.
-fn past_limit(code: &str, word: &str) -> ApiAnswer {
-    refused_naming(Status::Malformed, code, &option_named(word))
+/// This option went past the limit its code says.
+fn past_limit(code: &str, name: &str) -> ApiAnswer {
+    refused_naming(Status::Malformed, code, name)
 }
 
 /// A request's options, each once, as its text says them.
@@ -83,13 +74,12 @@ impl Options {
 
     /// That it holds no option at all, the first being what is refused.
     pub fn none(&self) -> Result<(), ApiAnswer> {
-        self.only_system(&[])
+        self.only(&[])
     }
 
-    /// That it holds no option but these system ones, the first other being what is refused.
-    pub fn only_system(&self, words: &[&str]) -> Result<(), ApiAnswer> {
-        let known = |name: &str| words.iter().any(|word| is_system_option(name, word));
-        match self.given.iter().find(|(name, _)| !known(name)) {
+    /// That it holds no option but these, the first other being what is refused.
+    pub fn only(&self, names: &[&str]) -> Result<(), ApiAnswer> {
+        match self.given.iter().find(|(name, _)| !names.contains(&name.as_str())) {
             Some((name, _)) => Err(unknown_option(name)),
             None => Ok(()),
         }
@@ -107,10 +97,10 @@ impl Options {
         }
     }
 
-    fn system(&self, word: &str) -> Option<&str> {
+    fn value(&self, name: &str) -> Option<&str> {
         self.given
             .iter()
-            .find(|(held, _)| is_system_option(held, word))
+            .find(|(held, _)| held == name)
             .map(|(_, value)| value.as_str())
     }
 }
@@ -126,11 +116,11 @@ pub struct PageAsked {
 impl PageAsked {
     pub fn of(options: &Options) -> Result<Self, ApiAnswer> {
         options.only_system(&[TOP, CURSOR])?;
-        let after = match options.system(CURSOR) {
+        let after = match options.value(CURSOR) {
             Some(text) => Some(text.parse().map_err(|_| past_limit("invalid_cursor", CURSOR))?),
             None => None,
         };
-        let most = match options.system(TOP) {
+        let most = match options.value(TOP) {
             Some(text) => text.parse().map_err(|_| bad_value(TOP))?,
             None => HISTORY_PAGE.value().0,
         };
@@ -181,22 +171,22 @@ pub const LIST_OPTIONS: &[&str] = &[SELECT, FILTER, ORDER, TOP, COUNT, EXPAND, C
 impl ListAsk {
     /// These options as a list reads them.
     pub fn of(options: &Options) -> Result<Self, ApiAnswer> {
-        options.only_system(LIST_OPTIONS)?;
+        options.only(LIST_OPTIONS)?;
         // No list has issued a cursor, so no cursor is one it issued.
-        if options.system(CURSOR).is_some() {
+        if options.value(CURSOR).is_some() {
             return Err(past_limit("invalid_cursor", CURSOR));
         }
-        if let Some(top) = options.system(TOP) {
+        if let Some(top) = options.value(TOP) {
             let rows = top.parse::<u64>().map_err(|_| bad_value(TOP))?;
             if PAGE_ROWS.within(Count(rows)).is_err() {
                 return Err(past_limit("top_past_its_limit", TOP));
             }
         }
-        if !matches!(options.system(COUNT), None | Some(WORD_TRUE | WORD_FALSE)) {
+        if !matches!(options.value(COUNT), None | Some(WORD_TRUE | WORD_FALSE)) {
             return Err(bad_value(COUNT));
         }
         let list = |name: &str| {
-            let parts = options.system(name).map(|value| value.split(',').map(str::trim));
+            let parts = options.value(name).map(|value| value.split(',').map(str::trim));
             parts.into_iter().flatten().map(str::to_owned).collect::<Vec<String>>()
         };
         let select = list(SELECT);
@@ -213,11 +203,11 @@ impl ListAsk {
                 Some(_) | None => return Err(bad_value(ORDER)),
             }
         }
-        let compared = match options.system(FILTER) {
+        let compared = match options.value(FILTER) {
             Some(text) => comparisons_of(text)?,
             None => Vec::new(),
         };
-        let expanded = match options.system(EXPAND) {
+        let expanded = match options.value(EXPAND) {
             Some(text) => expansions_of(text)?,
             None => Vec::new(),
         };
@@ -511,8 +501,8 @@ fn options_below(
             name.push(letter);
         }
         match name.trim() {
-            name if is_system_option(name, EXPAND) => under = expansions_within(letters, level, below.child())?,
-            name if is_system_option(name, TOP) => {
+            EXPAND => under = expansions_within(letters, level, below.child())?,
+            TOP => {
                 let mut digits = String::new();
                 while let Some(letter) = letters.peek().copied() {
                     if letter == ';' || letter == ')' {
