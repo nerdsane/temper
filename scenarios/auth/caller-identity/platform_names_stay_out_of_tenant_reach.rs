@@ -14,7 +14,7 @@ use crate::Ending;
 use temper_check::loader_checks::{Ceilings, Problem, check_app};
 use temper_ir::kinds::App;
 use temper_ir::kinds::door::{
-    Door, KeyHandle, KeyPlace, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Route, Verifier,
+    Door, KeyHandle, KeyPlace, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Route, Verifier, VerifierKind,
 };
 use temper_ir::limits::Milliseconds;
 use temper_kernel::caller::CallerDoor;
@@ -61,7 +61,7 @@ fn with_route_at(path: &str) -> App {
             name: name("hook"),
             path: path.into(),
             verifier: Verifier {
-                name: name("hmac"),
+                kind: VerifierKind::Hmac,
                 key: name("hook_key"),
             },
             action: name("Write"),

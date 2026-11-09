@@ -26,7 +26,7 @@ use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePat
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
-    Verifier,
+    Verifier, VerifierKind,
 };
 use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, MatchArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
@@ -727,7 +727,7 @@ fn whole_app() -> App {
                 name: name("hook"),
                 path: "/hooks/pay".to_string().into(),
                 verifier: Verifier {
-                    name: name("hmac"),
+                    kind: VerifierKind::Hmac,
                     key: name("hook_key"),
                 },
                 action: name("Pay"),
@@ -736,7 +736,7 @@ fn whole_app() -> App {
                 name: name("closing_hook"),
                 path: "/hooks/close".into(),
                 verifier: Verifier {
-                    name: name("hmac"),
+                    kind: VerifierKind::Hmac,
                     key: name("hook_key"),
                 },
                 action: name("Close"),
@@ -2751,12 +2751,6 @@ fn other_kind_breaks() -> Vec<Break> {
             },
             kind: Kind::Door,
             problem: Problem::WrongKindOfDoor(name("payments")),
-        },
-        Break {
-            what: "a verifier the kernel does not ship",
-            change: |app| the_route(app).verifier.name = name("no_such_verifier"),
-            kind: Kind::Door,
-            problem: Problem::VerifierNotShipped(name("no_such_verifier")),
         },
         Break {
             what: "a route's path with no slash at its start",
@@ -5236,14 +5230,16 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
         Err(refusal) => broken.push(format!("the whole form was refused through the one loader: {refusal:?}")),
     }
     as_each_form_writes(&spec, &score, &charge, broken);
-    let cases: [(&str, &str, &str, Kind, Problem); 10] = [
-        (
-            "a route's verifier the kernel does not ship",
-            "verifier: \"hmac\"",
-            "verifier: \"no_such_verifier\"",
-            Kind::Door,
-            Problem::VerifierNotShipped(name("no_such_verifier")),
-        ),
+    // A verifier is a closed type, so what the kernel does not ship has no place in an app: the skin refuses it.
+    match loaded_with(&spec, &score, &charge, "verifier: \"hmac\"", "verifier: \"no_such_verifier\"") {
+        Err(why) => broken.push(format!("a route's verifier the kernel does not ship: {why}")),
+        Ok(LoadRefusal::Spec(refusal))
+            if format!("{:?}", refusal.reason) == "VerifierNotShipped" && refusal.naming == Some(name("no_such_verifier")) => {}
+        Ok(refusal) => broken.push(format!(
+            "a route's verifier the kernel does not ship, through the one loader, was refused as {refusal:?}"
+        )),
+    }
+    let cases: [(&str, &str, &str, Kind, Problem); 9] = [
         (
             "a route's path that says more than a path",
             "path: \"/hooks/paid\"",
@@ -5338,7 +5334,7 @@ fn hook_door() -> Door {
         name: name("paid_hook"),
         path: "/hooks/paid".into(),
         verifier: Verifier {
-            name: name("hmac"),
+            kind: VerifierKind::Hmac,
             key: name("hook_key"),
         },
         action: name("remind"),

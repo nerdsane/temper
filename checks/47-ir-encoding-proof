@@ -122,12 +122,13 @@ const LIBRARY_FILE: &str = "crates/temper-quint/src/library.rs";
 /// Where the number `IR_VERSION` holds is written.
 const LIMITS_FILE: &str = "crates/temper-ir/src/limits.rs";
 /// The version the theorems below state the forms of, with a row of its own in `LIBRARY_BY_VERSION`.
-const STATED_VERSION: u64 = 4;
-const LIBRARY_BY_VERSION: [(u64, &str); 4] = [
+const STATED_VERSION: u64 = 5;
+const LIBRARY_BY_VERSION: [(u64, &str); 5] = [
     (1, "0e63731888669f6d151c2703478cc07c42baace3746a83b93b3941339db958bc"),
     (2, "361caee90841ae370c858c9a0980d54bbe1b7fbf12106ffdc439fb0edafba048"),
     (3, "fed582d84d1974e3be7a656f1030cc2e041b97bd51b1518498423998c491e064"),
     (4, "aad05b17881369472e3044476cc26470ed76367a434b73bde429a399e8db1974"),
+    (5, "05b22dd724db50395d656ecac67af32ea6c39cc5490b554bd44fd0a659562cb1"),
 ];
 /// What a signature's line starts with.
 const SIGNATURES: [&str; 6] = ["fn ", "pub fn ", "pub(crate) fn ", "const fn ", "pub const fn ", ") -> "];
@@ -1094,12 +1095,12 @@ pub mod encoding_theorems {
 
     proof fn pins_of_Verifier()
         ensures
-            forall|one: Verifier| #[trigger] one.encoded() == match one { Verifier { name: name, key: key } => name.encoded() + key.encoded() },
-            forall|one: Verifier, levels: nat| #[trigger] one.is_value(levels) == match one { Verifier { name: name, key: key } => levels > 1 && name.is_value((levels - 2) as nat) && key.is_value((levels - 2) as nat) },
-            forall|one: Verifier, other: Verifier| #[trigger] one.same_as(&other) == match (one, other) { (Verifier { name: name, key: key }, Verifier { name: name_b, key: key_b }) => name.same_as(&name_b) && key.same_as(&key_b) },
+            forall|one: Verifier| #[trigger] one.encoded() == match one { Verifier { kind: kind, key: key } => kind.encoded() + key.encoded() },
+            forall|one: Verifier, levels: nat| #[trigger] one.is_value(levels) == match one { Verifier { kind: kind, key: key } => levels > 1 && kind.is_value((levels - 2) as nat) && key.is_value((levels - 2) as nat) },
+            forall|one: Verifier, other: Verifier| #[trigger] one.same_as(&other) == match (one, other) { (Verifier { kind: kind, key: key }, Verifier { kind: kind_b, key: key_b }) => kind.same_as(&kind_b) && key.same_as(&key_b) },
     {
-        assert forall|one: Verifier| #[trigger] one.encoded() == match one { Verifier { name: name, key: key } => name.encoded() + key.encoded() } by {
-            lemma_fields2(one.name, one.key);
+        assert forall|one: Verifier| #[trigger] one.encoded() == match one { Verifier { kind: kind, key: key } => kind.encoded() + key.encoded() } by {
+            lemma_fields2(one.kind, one.key);
         }
     }
 
@@ -1750,6 +1751,19 @@ pub mod encoding_theorems {
             match one {
                 Scheme::Http => {}
                 Scheme::Https => {}
+            }
+        }
+    }
+
+    proof fn pins_of_VerifierKind()
+        ensures
+            forall|one: VerifierKind| #[trigger] one.encoded() == match one { VerifierKind::Hmac => seq![0u8] },
+            forall|one: VerifierKind, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: VerifierKind, other: VerifierKind| #[trigger] one.same_as(&other) == (one == other),
+    {
+        assert forall|one: VerifierKind| #[trigger] one.encoded() == match one { VerifierKind::Hmac => seq![0u8] } by {
+            match one {
+                VerifierKind::Hmac => {}
             }
         }
     }
