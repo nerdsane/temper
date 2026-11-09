@@ -648,6 +648,7 @@ impl<A: Actor> Cluster<A> {
     /// random generator. Run simulator tests with `--test-threads=1`.
     #[must_use]
     pub fn of_actor() -> Self {
+        replay::forget_images_read();
         Self {
             nodes: BTreeMap::new(),
             disks: BTreeMap::new(),

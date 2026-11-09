@@ -132,6 +132,21 @@ impl PolicyRequest {
         let fields = before
             .record(&action.record, &one.record)
             .or_else(|| moved.next_records().record(&action.record, &one.record));
+        Self::on_fields(one, action, fields.as_ref(), authority)
+    }
+
+    /// The request for one move the step refused, on the fields its record stands at, if it is there, which is all
+    /// there is to ask about: what it says decides what that refusal may tell its caller (S-POLICY-06).
+    pub fn for_refused_move(
+        one: &Move,
+        action: &Action,
+        fields: Option<&BTreeMap<Name, Value>>,
+        authority: &Authority,
+    ) -> Self {
+        Self::on_fields(one, action, fields, authority)
+    }
+
+    fn on_fields(one: &Move, action: &Action, fields: Option<&BTreeMap<Name, Value>>, authority: &Authority) -> Self {
         let input = one.input.keys().filter_map(|key| {
             let value = one.input.get(key)?;
             Some((key.clone(), value.clone()))
@@ -145,7 +160,7 @@ impl PolicyRequest {
             resource: RequestResource {
                 record: action.record.clone(),
                 id: one.record.clone(),
-                fields: fields.unwrap_or_default(),
+                fields: fields.cloned().unwrap_or_default(),
             },
             input: input.collect(),
         }
@@ -228,9 +243,28 @@ pub enum PolicyAnswer {
     },
 }
 
+/// What decided one request, which is what its refusal names (S-POLICY-06).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DecidedBy {
+    Permit,
+    /// A forbid refused it, by its stable name (S-POLICY-01). Where it has a condition, that can stop holding.
+    Forbid {
+        statement: String,
+        on_condition: bool,
+    },
+    /// No statement permits it, so there is none to name.
+    NoStatement,
+    /// The policy could not decide.
+    Undecided,
+}
+
 /// What answers the kernel's policy requests.
 pub trait PolicyDoor: Debug + Send {
     fn decide(&self, request: &PolicyRequest) -> PolicyAnswer;
+    /// What decided this move.
+    fn decided_by(&self, request: &PolicyRequest) -> DecidedBy;
     fn readable(&self, request: &ReadRequest) -> ReadAnswer;
+    /// What decided this read, of the record as a whole: a forbid only if forbids stopped every field.
+    fn read_decided_by(&self, request: &ReadRequest) -> DecidedBy;
     fn part_readable(&self, request: &PartRequest) -> PolicyAnswer;
 }

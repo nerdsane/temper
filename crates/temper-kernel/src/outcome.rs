@@ -23,6 +23,7 @@ use crate::MachineError;
 use crate::commit::{MoveReply, RefusedFor};
 use crate::log::{Reader, put_position, read_position, read_value, write, write_value};
 use crate::read::{AuthorizedRead, Minted};
+use crate::refusal::{TypedRefusal, put_told, read_told};
 
 /// What failed, and all an answer says of it. What else is known of it goes only to telemetry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,12 +175,24 @@ pub fn read_outcome(actor: &str, ended: CallEnded<'_>) -> ReadOutcome {
             Ok(HeardRead::Absent { position }) => ReadOutcome::Absent {
                 reflects: reflects(position),
             },
-            Ok(HeardRead::Refused) => failed(FailureCode::ReadRefused),
+            Ok(HeardRead::Refused { .. }) => failed(FailureCode::ReadRefused),
             Ok(HeardRead::Undecided) => failed(FailureCode::PolicyEngine),
             Err(_) => failed(FailureCode::Runtime),
         },
         CallEnded::HandlerFailed => failed(FailureCode::Store),
         CallEnded::NeverRan | CallEnded::MayHaveRun => failed(FailureCode::Runtime),
+    }
+}
+
+/// What a refused caller reads of this call (S-POLICY-06), if a move or a read was refused. A policy that could not
+/// decide refused nothing (S-AUTH-11), and neither did a call that did not end in a reply.
+pub fn heard_refusal(ended: CallEnded<'_>) -> Option<TypedRefusal> {
+    let CallEnded::Replied(reply) = ended else {
+        return None;
+    };
+    match HeardRead::from_bytes(reply) {
+        Ok(HeardRead::Refused { told }) => told,
+        _ => MoveReply::told_in(reply).ok().flatten(),
     }
 }
 
@@ -206,7 +219,8 @@ impl ReadReply {
         }
     }
 
-    pub(crate) fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
+    /// Its form, with what a refused caller reads, if it was refused.
+    pub(crate) fn to_bytes(&self, told: Option<&TypedRefusal>) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
         match self {
             Self::Found(read) => {
@@ -218,7 +232,10 @@ impl ReadReply {
                 out.push(b'n');
                 put_position(*position, &mut out);
             }
-            Self::Refused => out.push(b'x'),
+            Self::Refused => {
+                out.push(b'x');
+                put_told(told, &mut out)?;
+            }
             Self::Undecided => out.push(b'u'),
         }
         Ok(out)
@@ -234,7 +251,9 @@ enum HeardRead {
     Absent {
         position: Option<u64>,
     },
-    Refused,
+    Refused {
+        told: Option<TypedRefusal>,
+    },
     Undecided,
 }
 
@@ -256,7 +275,9 @@ impl HeardRead {
             b'n' => Self::Absent {
                 position: read_position(&mut reader)?,
             },
-            b'x' => Self::Refused,
+            b'x' => Self::Refused {
+                told: read_told(&mut reader)?,
+            },
             b'u' => Self::Undecided,
             _ => return Err(malformed("a read's reply")),
         };
