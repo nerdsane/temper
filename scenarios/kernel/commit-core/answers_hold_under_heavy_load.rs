@@ -14,22 +14,22 @@
 //! than this says, and so fails.
 use super::orders::{Orders, body_of, move_of};
 use crate::Ending;
-use crate::heavy::{Promises, RunShape, Shown, floor, look};
+use crate::heavy::{BUCKET_CEILING, Promises, RunShape, Shown, floor, look};
 use temper_kernel::commit::{MoveReply, MoveRequest};
 use temper_sim::clients::{Asks, Clients, Shape};
 use temper_sim::{Failure, Options, Request, Schedule, Sim};
 
 const ORDERS: usize = 16;
 const CLIENTS: usize = 16;
-const STEPS: usize = 24_000;
+const STEPS: usize = 28_000;
 /// How many ordinary moves come between two draws for a fault. A request takes about 17 transitions with no fault at
 /// all, and as it is a node dies about every 90.
 const WORK_BETWEEN_FAULTS: usize = 7;
 /// How many asks are made once more when the faults have ended.
-const ASKS_AGAIN: usize = 64;
+const ASKS_AGAIN: usize = 128;
 
-/// What a look must reach per run: past a run at the low end of two hundred seeds, and short of the worst three
-/// together, so that a seed below it takes another seed and a real fall fails.
+/// What a look must reach per run. A seed below one takes another seed, and a real fall fails. These don't move to fit a
+/// seed: when a look falls short, the workload does more, or something is wrong.
 const ANSWERED: u64 = 190;
 const RECEIPTS: u64 = 170;
 const REPLAYED: u64 = 145;
@@ -97,6 +97,7 @@ fn load() -> (RunShape, OrderMoves) {
         options: Options {
             steps: STEPS,
             work_between_faults: WORK_BETWEEN_FAULTS,
+            bucket_ceiling: BUCKET_CEILING,
             ..Options::default()
         },
         clients: Shape {
