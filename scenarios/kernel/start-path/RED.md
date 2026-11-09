@@ -198,3 +198,12 @@ These scenarios' own files changed for one reason: the IR's text and maps became
 
 scenario=a_bad_row_fails_its_own_start seed=0 commit=401efc9e46664ede165883dd05f60e279a2e23fb assertion=transition 78: Open on t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row from node 1 was told Some(Refused { reason: NoKey, reflects: Reflects { actor: "t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row", position: None } })
 scenario=a_read_of_no_platform_log_claims_nothing seed=0 commit=401efc9e46664ede165883dd05f60e279a2e23fb assertion=transition 52: a first move on the cluster's log was told Refused { reason: NoSuch, read: [] }
+
+## Red of a door's listing having no request behind it (DST review R-7)
+
+`a_drawn_fault_reaches_a_doors_listing` ran on 4 seeds at the commit below through `ws-run`, on main's code with nothing taken out, and failed on an assertion on all 4: `Sim::call` reads the bucket's keys straight, so nothing asks the bucket for a listing, and no drawn fault can reach one.
+
+scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=7b3fd5eaefcacbdeeeb88b9908a718bcec623c4a assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=7b3fd5eaefcacbdeeeb88b9908a718bcec623c4a assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=7b3fd5eaefcacbdeeeb88b9908a718bcec623c4a assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=7b3fd5eaefcacbdeeeb88b9908a718bcec623c4a assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
