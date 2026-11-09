@@ -787,7 +787,8 @@ pub enum Event {
 
 impl Event {
     /// How this call ended, in the terms the kernel reads, if this is a call ending.
-    fn call_ended(&self) -> Option<(&str, CallEnded<'_>)> {
+    #[must_use]
+    pub fn call_ended(&self) -> Option<(&str, CallEnded<'_>)> {
         match self {
             Self::Answered { actor, reply, .. } => Some((actor, CallEnded::Replied(reply))),
             Self::NotAnswered { actor, told, .. } => Some((

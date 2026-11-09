@@ -11,7 +11,6 @@ use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::mem;
-use std::sync::OnceLock;
 use temper_api::{Api, ApiAnswer, ApiRequest, Asking, Turn};
 use temper_check::gate::{bundle_hash, verdict_on};
 use temper_check::loader::{BundleFile, generate_marked_part, load};
@@ -22,10 +21,11 @@ use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, POLICY_WORK, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 use temper_ir::verdict_record::THIS_RELEASE;
+use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{CommitRecord, MachineFrom, MoveTable, Serving};
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::log::LOG_PREFIX;
-use temper_kernel::outcome::ReadRequest;
+use temper_kernel::outcome::{CallEnded, ReadRequest};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, field};
 use temper_kernel::policy::{Authority, PolicyDoor};
 use temper_kernel::scope::{AppScope, ScopeHandle};
@@ -349,12 +349,12 @@ module earlier {
 "#;
 
 /// A spec's whole text, its marked part written by the real generator.
-fn written(spec: &str) -> String {
+pub(super) fn written(spec: &str) -> String {
     generate_marked_part(spec).expect("a spec here is one the generator takes")
 }
 
 /// A spec, through the one loader.
-fn loaded(text: &str) -> App {
+pub(super) fn loaded(text: &str) -> App {
     let files = [BundleFile {
         path: "spec.qnt".to_owned(),
         text: text.to_owned(),
@@ -365,31 +365,30 @@ fn loaded(text: &str) -> App {
     load(&files, &ceilings).expect("the one loader takes a spec here").ir
 }
 
+// Each of these is worked out again wherever it is asked for, and nothing here keeps one: a static would outlive its
+// run, so one seed's run could rest on another's, and only the seeded scheduler reaches `std::sync`. A host's machine
+// is made with no world to hold a table in, so it loads its app as `scenarios/read/first-path` does.
+
 /// The sample app's whole spec.
-pub fn sample_bundle() -> &'static str {
-    static HELD: OnceLock<String> = OnceLock::new();
-    HELD.get_or_init(|| written(SAMPLE_SPEC))
+pub fn sample_bundle() -> String {
+    written(SAMPLE_SPEC)
 }
 
-fn sample_app() -> &'static App {
-    static HELD: OnceLock<App> = OnceLock::new();
-    HELD.get_or_init(|| loaded(sample_bundle()))
+fn sample_app() -> App {
+    loaded(&sample_bundle())
 }
 
 /// The first version's whole spec.
-pub fn earlier_bundle() -> &'static str {
-    static HELD: OnceLock<String> = OnceLock::new();
-    HELD.get_or_init(|| written(EARLIER_SPEC))
+pub fn earlier_bundle() -> String {
+    written(EARLIER_SPEC)
 }
 
-fn earlier_app() -> &'static App {
-    static HELD: OnceLock<App> = OnceLock::new();
-    HELD.get_or_init(|| loaded(earlier_bundle()))
+fn earlier_app() -> App {
+    loaded(&earlier_bundle())
 }
 
-fn later_app() -> &'static App {
-    static HELD: OnceLock<App> = OnceLock::new();
-    HELD.get_or_init(|| loaded(&written(LATER_SPEC)))
+fn later_app() -> App {
+    loaded(&written(LATER_SPEC))
 }
 
 /// What a node serves the sample app from, through the real door and Cedar's statements.
@@ -397,7 +396,7 @@ fn later_app() -> &'static App {
 pub struct Sample;
 impl MoveTable for Sample {
     fn table() -> TransitionTable {
-        TransitionTable::new(sample_app().clone())
+        TransitionTable::new(sample_app())
     }
     fn serving() -> Serving {
         Serving {
@@ -406,7 +405,7 @@ impl MoveTable for Sample {
         }
     }
     fn policy() -> Option<(Box<dyn PolicyDoor>, Authority)> {
-        let door = CedarDoor::new(sample_app(), POLICY_WORK.value());
+        let door = CedarDoor::new(&sample_app(), POLICY_WORK.value());
         Some((Box::new(door), Authority::default()))
     }
 }
@@ -420,7 +419,7 @@ pub type SampleNode = MachineFrom<Sample>;
 pub struct Versions;
 impl MoveTable for Versions {
     fn table() -> TransitionTable {
-        TransitionTable::new(earlier_app().clone())
+        TransitionTable::new(earlier_app())
     }
     fn serving() -> Serving {
         Serving {
@@ -443,7 +442,7 @@ fn read_versions(_at: &str, _app: &ScopeHandle<AppScope>, bundle: &str) -> Optio
     } else {
         return None;
     };
-    value_to_ir_bytes(held, depth(), depth())
+    value_to_ir_bytes(&held, depth(), depth())
         .ok()
         .map(|bytes| bytes.as_slice().to_vec())
 }
@@ -457,8 +456,7 @@ fn versions_store() -> BundleStore {
 
 /// The hash of the later version.
 pub fn later_hash() -> String {
-    static HELD: OnceLock<String> = OnceLock::new();
-    HELD.get_or_init(|| bundle_hash(written(LATER_SPEC).as_bytes())).clone()
+    bundle_hash(written(LATER_SPEC).as_bytes())
 }
 
 /// Why a script ended early: what it asserted, or what the simulator's own checks found.
@@ -554,8 +552,8 @@ pub struct Shell {
     pub never_kept: Vec<String>,
     /// The kinds a commit's principal may have, which are what a binding here lists.
     pub kinds_listed: Vec<String>,
-    /// The app whose record types a row is held to.
-    declared: Option<&'static App>,
+    /// The app whose record types a row is held to, loaded for this run alone.
+    declared: Option<App>,
     /// How many commits were held to all that.
     pub commits_read: u64,
     /// The time as of the last transition, for what hears of none.
@@ -563,7 +561,7 @@ pub struct Shell {
 }
 
 impl Shell {
-    fn new(seed: u64, declared: Option<&'static App>) -> Self {
+    fn new(seed: u64, declared: Option<App>) -> Self {
         let mut keys = Schedule::stream(seed, "cluster-root-key");
         let mut bytes = [0; 32];
         for byte in &mut bytes {
@@ -680,7 +678,7 @@ impl Shell {
             return Ok(());
         }
         if let At::Asking { asking, .. } = mem::replace(&mut self.out[index].at, At::Abandoned) {
-            let turn = self.api.heard(asking, None, now_ms);
+            let turn = self.api.heard(asking, CallEnded::MayHaveRun, now_ms);
             self.settle(index, turn, now_ms)?;
         }
         Ok(())
@@ -756,14 +754,19 @@ impl Shell {
                 return Err(format!("{here}: {:?} has a kind no binding lists", commit.principal));
             }
         }
-        let Some(app) = self.declared else {
+        let Some(app) = &self.declared else {
             return Ok(());
         };
         for written in &commit.written {
             let Some(record) = app.record(&written.record) else {
                 continue;
             };
-            let own_actor = format!("{}-{}", written.record.as_str(), written.id.as_str());
+            let own_actor = actor_of_a_written_record(app, &written.record, written.id.as_str()).ok_or_else(|| {
+                format!(
+                    "{here}: it wrote {} under an id that names no parent",
+                    written.id.as_str()
+                )
+            })?;
             if !actor.ends_with(&own_actor) {
                 return Err(format!("{here}: it wrote {own_actor}, which is another actor's"));
             }
@@ -781,6 +784,17 @@ impl Shell {
         }
         Ok(())
     }
+}
+
+/// The actor a record's id names, read here and not asked of the kernel: a child's own part comes off the right of its id for
+/// each parent its type declares, and what is left names the root's actor.
+fn actor_of_a_written_record(app: &App, record: &Name, id: &str) -> Option<String> {
+    let (mut set, mut id) = (record, id);
+    while let Some(parent) = app.record(set).and_then(|declared| declared.parent.as_ref()) {
+        id = id.rsplit_once('.')?.0;
+        set = parent;
+    }
+    Some(name_at_the_door(set, id))
 }
 
 impl Scenario for Shell {
@@ -864,7 +878,7 @@ pub struct World<N: MakesMachine> {
 }
 
 impl<N: MakesMachine> World<N> {
-    fn start(seed: u64, declared: Option<&'static App>, store: Option<BundleStore>) -> Result<Self, Stop> {
+    fn start(seed: u64, declared: Option<App>, store: Option<BundleStore>) -> Result<Self, Stop> {
         let mut shell = Shell::new(seed, declared);
         let options = Options {
             steps: STEPS_UNDER_FAULTS,
@@ -1242,7 +1256,8 @@ impl<N: MakesMachine> World<N> {
     }
 
     /// An app this credential makes, with this bundle admitted and deployed.
-    pub fn installed(&mut self, credential: &str, bundle: &str) -> Result<String, Stop> {
+    pub fn installed(&mut self, credential: &str, bundle: impl AsRef<str>) -> Result<String, Stop> {
+        let bundle = bundle.as_ref();
         let app = self.app_by(credential, "sample")?;
         let request = self.post(&format!("/apps/{app}/bundles"), Some(credential), bundle);
         let answer = self.http(&request)?;
@@ -1251,6 +1266,18 @@ impl<N: MakesMachine> World<N> {
             return Err(format!("a proposal answered {}", shown(&answer)).into());
         }
         Ok(app)
+    }
+
+    /// This program serves this bundle's IR, as `temper-serve` hands it what a verdict holds.
+    pub fn holds_ir(&mut self, bundle: &str, app: App) {
+        self.shell.api.hold(&bundle_hash(bundle.as_bytes()), app, None);
+    }
+
+    /// As long as a lease and a silent peer's keepalive take to pass, with every node up.
+    pub fn time_passes(&mut self) -> Result<(), Stop> {
+        let up = self.up();
+        self.sim.pass(LEASE_PASSED_MS, &up, &mut self.shell)?;
+        Ok(())
     }
 
     /// The rest of the run, under the seed's faults, then with them over and everything still out answered.
@@ -1276,9 +1303,9 @@ pub fn ran_on_versions(seed: u64, script: impl FnOnce(&mut World<VersionsNode>) 
     ran_on(seed, None, Some(versions_store()), script)
 }
 
-fn ran_on<N: MakesMachine>(
+pub(super) fn ran_on<N: MakesMachine>(
     seed: u64,
-    declared: Option<&'static App>,
+    declared: Option<App>,
     store: Option<BundleStore>,
     script: impl FnOnce(&mut World<N>) -> Result<(), Stop>,
 ) -> Ending {

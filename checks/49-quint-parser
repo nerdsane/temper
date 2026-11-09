@@ -9,6 +9,8 @@
 # the laptop, by an hourly `checks/49-quint-parser <corpus>` that writes its result to run/corpus-latest.
 # covers = ["S-IR-01"]
 # route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/quint-parser", "models/kernel/quint", "vendor", "crate:temper-quint-parser", "version:quint", "version:node", ".cargo"]
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT

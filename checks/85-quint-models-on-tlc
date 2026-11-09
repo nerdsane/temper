@@ -25,6 +25,8 @@
 # pinned one and a run that stopped exit 2: none says anything about the protocol by itself, and a stopped run is no result.
 # covers = ["C-11"]
 # route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["models/kernel/quint", "checks/quint-models", "version:python3", "outside:/home/user/opt/tlaplus-1.8.0", "outside:/home/user/opt/bin/tlc", "outside:/usr/local/sdkman/candidates/java/current"]
 
 import concurrent.futures
 import hashlib
