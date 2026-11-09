@@ -717,7 +717,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, in the vendored harness's audit, which e2f2b16b didn't change.
 - **Fixed:** open, for Sesh, since a fix changes what a check accepts. On branch `scratch/pace-audit`, 1bb6f546: the core says for itself when the pace let a message by (`View::let_by_pace`), and the audit allows that turn and no other. 03525ac9 plants a starved timer with no pace behind it (`plants/S-WORK-03/messages-always-go-ahead-of-a-due-timer.patch`), which the audit must still fail. The scenario's load stays as it is.
 
-## 78. Two status scenarios held a new app asleep, and its control actor had just taken its first owner
+## 81. Two status scenarios held a new app asleep, and its control actor had just taken its first owner
 
 - **Scenario:** `a_status_says_what_each_app_stands_as` and `a_wait_on_a_status_costs_nothing`, seeds 0 and 1, each failing with `... should read asleep, and reads {..."state":"ready",...}`, the new app held by node 2 or 3.
 - **Found at:** 25bb8935, by `git bisect` from 929406f8 (passes) to 7060662c (fails), each step `dst <scenario> --seeds 2` on both: 80d7476f and 6fd7dbb4 pass, 8c4c2155 and 25bb8935 fail. 25bb8935 is the merge that first put the branch `work/grants-and-owners-red` beside these scenarios. The branch's own commits don't have them, so bisect could only skip them, and of those only dd4e2b5e makes the route ask the control actor anything. 7f6d26e6 comes after 25bb8935.
