@@ -539,13 +539,13 @@ pub const EFFECT_LONGEST_WAIT: Limit<Milliseconds> = Limit::new(
 
 /// How long after its commit an effect may begin an attempt, three days, well inside the dedup window, so no attempt
 /// outlives v2's record of its key, and with its waits that is some 25 attempts.
-pub const EFFECT_RETRY_SPAN: Limit<Milliseconds> = Limit::new(
+pub const EFFECT_RETRY_WINDOW: Limit<Milliseconds> = Limit::new(
     "how long after its commit an effect's attempts may begin",
     Milliseconds(259_200_000),
     Reason::Spec("S-WORK-07: retries stop at a stated bound inside the dedup window, and then the effect ends unknown"),
 );
 
-const _: [(); 1] = [(); if EFFECT_RETRY_SPAN.value().0 < HISTORY_WINDOW.value().0 {
+const _: [(); 1] = [(); if EFFECT_RETRY_WINDOW.value().0 < HISTORY_WINDOW.value().0 {
     1
 } else {
     0
