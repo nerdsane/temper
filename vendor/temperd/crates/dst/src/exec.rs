@@ -1716,7 +1716,13 @@ impl<A: SimActor> Cluster<A> {
                         let shared = h.shared.clone();
                         let future = Box::pin(run::activate::<A>(
                             h.given.clone(),
-                            Ctx::hook(actor.clone(), activation.epoch, slot.clone(), now_ms, shared),
+                            Ctx::hook(
+                                actor.clone(),
+                                activation.epoch,
+                                slot.clone(),
+                                now_ms,
+                                shared,
+                            ),
                         ));
                         h.exec.tasks.insert(
                             work,

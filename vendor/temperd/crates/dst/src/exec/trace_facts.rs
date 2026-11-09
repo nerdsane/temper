@@ -1,9 +1,9 @@
 //! What the trace check reads of the executor, as a step runs. It changes nothing a run does: each of
 //! these only looks.
 use super::{Cluster, Job, TaskBody};
+use crate::exec::SimActor;
 use std::fmt::Write;
 use temperd_execution::Firing;
-use crate::exec::SimActor;
 use temperd_execution::engine::Done;
 use temperd_ownership::Activation;
 use temperd_storage::db::TimerRow;

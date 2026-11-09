@@ -634,7 +634,6 @@ pub struct Cluster<A: SimActor = TestActor> {
     _run: RunGuard,
 }
 
-
 impl Default for Cluster {
     fn default() -> Self {
         Self::new()

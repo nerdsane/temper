@@ -12,7 +12,9 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
 };
-use temperd_execution::{Message, MessageId, Outcome, RefuseReason, actor::Release, parse_entry_key};
+use temperd_execution::{
+    Message, MessageId, Outcome, RefuseReason, actor::Release, parse_entry_key,
+};
 use temperd_ownership::{
     GiveUpResult, Lease, Now, Owner, Process, Request, RequestId, lease_key, owner_key,
     store::{Operation, Response},
@@ -585,15 +587,7 @@ impl Messaging {
                 retry_ms,
                 local,
             } => self.send(
-                now,
-                call,
-                actor,
-                body,
-                limit_ms,
-                wait_ms,
-                has_caller,
-                retry_ms,
-                local,
+                now, call, actor, body, limit_ms, wait_ms, has_caller, retry_ms, local,
             ),
             Event::Wake {
                 actor,

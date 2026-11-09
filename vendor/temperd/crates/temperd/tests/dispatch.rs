@@ -107,7 +107,13 @@ impl Bed {
     }
     fn begun(&self) -> Inner {
         self.slot().begin().unwrap();
-        Inner::handler("account/1".into(), 1, self.slot(), 5_000, self.shared.clone())
+        Inner::handler(
+            "account/1".into(),
+            1,
+            self.slot(),
+            5_000,
+            self.shared.clone(),
+        )
     }
     fn instance(&self) -> Dispatch {
         let mut hook = Inner::hook("account/1".into(), 1, self.slot(), 1, self.shared.clone());

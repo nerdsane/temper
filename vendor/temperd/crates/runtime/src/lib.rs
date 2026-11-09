@@ -1167,9 +1167,13 @@ impl<A: Actor> Executor<A> {
         let handler = spawn::task(&self.handlers(), async move {
             slot.begin().map_err(Stopped::CouldNotBegin)?;
             let now_ms = Now::sample().wall_ms;
-            run::start(instance, body, Ctx::handler(name, epoch, slot, now_ms, shared))
-                .await
-                .map_err(Stopped::Panicked)
+            run::start(
+                instance,
+                body,
+                Ctx::handler(name, epoch, slot, now_ms, shared),
+            )
+            .await
+            .map_err(Stopped::Panicked)
         });
         self.tasks.insert(work, handler.abort_handle());
         let to_core = self.to_core.clone();
@@ -1252,10 +1256,14 @@ impl<A: Actor> Executor<A> {
                 });
             }
             // The time that made this timer due, so a handler never sees one before its deadline.
-            run::fire(instance, row, Ctx::handler(name, epoch, slot, now_ms, shared))
-                .await
-                .map(Firing::Ran)
-                .map_err(Stopped::Panicked)
+            run::fire(
+                instance,
+                row,
+                Ctx::handler(name, epoch, slot, now_ms, shared),
+            )
+            .await
+            .map(Firing::Ran)
+            .map_err(Stopped::Panicked)
         });
         self.tasks.insert(work, handler.abort_handle());
         let to_core = self.to_core.clone();
