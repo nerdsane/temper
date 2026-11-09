@@ -645,6 +645,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Fixed:** 7410524e, for the heavy scenarios: `Options::bucket_ceiling`, 1 by default so no other schedule moves, divides each ordinary move of time. Both ask for 4, about 120 requests a simulated second, the least at which the stops above went, and still far under a real bucket. Every other scenario keeps the old ceiling, so what they see of a busy bucket is still this.
 - **Shown, with it:** 1,000 seeds of each at 7410524e, each with its floors as first set: none failed. `answers_hold_under_heavy_load`, at most 3 seeds a look, took more than one on 14. `timers_fire_once_under_heavy_load`, at most 5, took more than one on 127. Seeds 114 and 115 of the first, and 567, 705, 868, 255 and 995 of the second, pass. Stops after the faults fell to about 0.5 a run. The last arming ended 12.6 minutes after the asking stopped at most, so the 20-minute watch stands.
 
+## 73. The assertion library's report sent the kernel's moves to actors their records don't name
+
+- **Scenario:** `checks/45-assertion-backends`, the kernel's machine on seeds 0 to 15, red on main at 11c171973 with `a_restore_holds_every_answered_write said nothing of the kernel's own machine` and `the library holds 0 of 0 replies' own writes as owed`.
+- **Found at:** e18eae673, where S-COMMIT-04 holds a move's record to its actor.
+- **Wrong:** the report's workload in `crates/temper-sim/src/assertions/report.rs` sent a move on `note-<n>` to actor `a`, `b` or `c`. Since e18eae673 the move machine refuses such a move as naming no record, so every move of the kernel's machine there was refused, no reply rested on a write, and the property that judges a restore against answered writes heard nothing of the kernel's machine. A restore of it that lost an answered commit would have passed.
+- **Where:** the harness, the assertion library's report.
+- **Fixed:** this push. Each move names the note of the actor it goes to, and the one action opens it, so the first move there makes it and each later one writes it again. The kernel's machine now gives 174 replies on its 16 seeds, each held as owed, and the property heard it 55 times.
+
 # Not sorted
 
 ## 42. The simulator's node under the seam served before its first snapshot
