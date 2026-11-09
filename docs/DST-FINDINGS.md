@@ -748,7 +748,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs`.
 - **Fixed:** this push. A listing behind a cut sits where it is, as any request of the bucket does, and the seed's schedule goes on until it can end. On a node that dies with one out, it asks again when the node is back.
 
-## 86. A door's listing in the simulator was code no node ran
+## 104. A door's listing in the simulator was code no node ran
 
 - **Scenario:** `a_drawn_fault_reaches_a_doors_listing` seeds 0 to 3 at 4299ad59, and the DST review's R-7.
 - **Found at:** ddf7b982, 3663cb3e and 1ee9bdc6, by the DST review reading `Sim::call`.
