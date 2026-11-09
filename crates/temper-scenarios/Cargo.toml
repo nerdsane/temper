@@ -8,7 +8,6 @@ publish.workspace = true
 
 [dependencies]
 p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
-temper-admission = { path = "../temper-admission" }
 temper-api = { path = "../temper-api" }
 temper-check = { path = "../temper-check" }
 temper-egress = { path = "../temper-egress" }

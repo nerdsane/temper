@@ -11,8 +11,8 @@ use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::mem;
-use temper_admission::gate::{bundle_hash, verdict_on};
-use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, Asking, Turn};
+use temper_api::{Api, ApiAnswer, ApiRequest, Asking, Turn};
+use temper_check::gate::{bundle_hash, verdict_on};
 use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::kinds::principal::{CallerKind, Principal};
@@ -277,9 +277,9 @@ impl Shell {
                     self.out[index].at = At::Asking { asking, out: false };
                     return Ok(());
                 }
-                Turn::Admit(Admitting { bundle }) => {
-                    let verdict = verdict_on(&bundle, Vec::new());
-                    turn = self.api.admitted(Admitting { bundle }, Some(&verdict), now_ms);
+                Turn::Admit(asked) => {
+                    let verdict = verdict_on(&asked.bundle, Vec::new());
+                    turn = self.api.admitted(asked, Some(&verdict), now_ms);
                 }
                 Turn::Done(answer) => {
                     self.judge(index, &answer)?;
@@ -325,14 +325,14 @@ impl Shell {
         Ok(())
     }
 
-    fn waiting_on(&self, body: &[u8]) -> Option<usize> {
-        self.out
-            .iter()
-            .position(|exchange| matches!(&exchange.at, At::Asking { asking, out: true } if asking.body == body))
+    fn waiting_on(&self, actor: &str, body: &[u8]) -> Option<usize> {
+        self.out.iter().position(
+            |exchange| matches!(&exchange.at, At::Asking { asking, out: true } if asking.actor == actor && asking.body == body),
+        )
     }
 
-    fn reply_came(&mut self, body: &[u8], reply: Option<&[u8]>, now_ms: u64) -> Result<(), String> {
-        let Some(index) = self.waiting_on(body) else {
+    fn reply_came(&mut self, actor: &str, body: &[u8], reply: Option<&[u8]>, now_ms: u64) -> Result<(), String> {
+        let Some(index) = self.waiting_on(actor, body) else {
             return Ok(());
         };
         if let At::Asking { asking, .. } = mem::replace(&mut self.out[index].at, At::Abandoned) {
@@ -494,12 +494,12 @@ impl Scenario for Shell {
     fn heard(&mut self, event: &Event, world: &SimWorld<'_>) -> Result<(), String> {
         let now_ms = world.elapsed_ms();
         match event {
-            Event::Answered { body, reply, .. } => {
+            Event::Answered { actor, body, reply, .. } => {
                 self.raw.insert(body.clone(), reply.clone());
-                self.reply_came(body, Some(reply), now_ms)?;
+                self.reply_came(actor, body, Some(reply), now_ms)?;
             }
-            Event::NotAnswered { body, .. } => {
-                if let Some(index) = self.waiting_on(body) {
+            Event::NotAnswered { actor, body, .. } => {
+                if let Some(index) = self.waiting_on(actor, body) {
                     self.no_reply(index, now_ms)?;
                 }
             }

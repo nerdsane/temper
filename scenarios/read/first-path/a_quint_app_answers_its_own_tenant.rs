@@ -12,8 +12,8 @@ use super::world::{
     said,
 };
 use crate::Ending;
-use temper_admission::gate::bundle_hash;
 use temper_api::ApiRequest;
+use temper_check::gate::bundle_hash;
 use temper_ir::kinds::principal::CallerKind;
 
 const ANN: &str = "subject-ann-4444";
