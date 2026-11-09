@@ -149,7 +149,7 @@ pub struct ClaimRequest {
 
 impl ClaimRequest {
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = alloc::vec![b'h'];
+        let mut out = alloc::vec![b'u'];
         put_text(self.claim.as_str(), &mut out);
         put_text(&self.claiming, &mut out);
         put_text(&self.holder, &mut out);
@@ -160,7 +160,7 @@ impl ClaimRequest {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'h' = reader.byte()? else {
+        let b'u' = reader.byte()? else {
             return Err(InputError::Malformed {
                 reading: "a claim's kind",
             }

@@ -42,6 +42,8 @@ mod kernel_unique_key_claims;
 mod policy_policy_engine;
 #[path = "../../../scenarios/read/first-path/mod.rs"]
 mod read_first_path;
+#[path = "../../../scenarios/read/history-reads/mod.rs"]
+mod read_history_reads;
 #[path = "../../../scenarios/read/read-door/mod.rs"]
 mod read_read_door;
 mod sample;
@@ -89,6 +91,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(door_declared_destinations::SCENARIOS)
         .chain(policy_policy_engine::SCENARIOS)
         .chain(read_read_door::SCENARIOS)
+        .chain(read_history_reads::SCENARIOS)
         .chain(kernel_app_input::SCENARIOS)
         .chain(kernel_commit_core::SCENARIOS)
         .chain(verify_one_meaning::SCENARIOS)
