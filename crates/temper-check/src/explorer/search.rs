@@ -9,6 +9,7 @@ use core::fmt::{Debug, Write};
 use temper_ir::limits::{Bytes, Count, Levels};
 use temper_ir::values::Name;
 use temper_step::explore::{AppFacts, ExploreStep, Instance, Renaming, RuleAt, Taken, offered_moves};
+/*@ use temper_step::explore::RecordSlots; @*/
 /*@ use temper_step::explore::{PendingRow, may_go, offers, offers_all}; @*/
 /*@ use super::coverage::*; @*/
 
@@ -686,29 +687,17 @@ impl<V: Debug> Setting<V> {
                 not_renamed: instance.records.iter().map(|records| records.record_type).collect(),
             },
         };
-        let type_name = |record_type: usize| facts.record_types.get(record_type).cloned().unwrap_or_default();
-        let is_left = |record_type: &usize| all.not_renamed.contains(record_type);
-        let types = instance.records.iter().map(|records| records.record_type);
-        let bound_names = BoundNames {
-            records: instance
-                .records
-                .iter()
-                .map(|records| (type_name(records.record_type), records.count))
-                .collect(),
-            inputs: instance
-                .inputs
-                .iter()
-                .map(|values| {
-                    let input = facts.inputs.get(values.input);
-                    let mut printed = String::new();
-                    // Writing to a String can't fail, and a value that printed in part is still a bound.
-                    write!(printed, "{:?}", values.values).ok();
-                    (input.map(|input| input.name.clone()).unwrap_or_default(), printed)
-                })
-                .collect(),
-            renamed: types.clone().filter(|t| !is_left(t)).map(type_name).collect(),
-            not_renamed: types.filter(|t| is_left(t)).map(type_name).collect(),
-        };
+        let printed = instance
+            .inputs
+            .iter()
+            .map(|values| {
+                let mut printed = String::new();
+                // Writing to a String can't fail, and a value that printed in part is still a bound.
+                write!(printed, "{:?}", values.values).ok();
+                printed
+            })
+            .collect();
+        let bound_names = names_of_bounds(&facts, instance, all.not_renamed.as_slice(), printed);
         let action_names = facts.actions.iter().map(|text| Name::parse(text).ok()).collect();
         Self {
             facts,
@@ -718,6 +707,263 @@ impl<V: Debug> Setting<V> {
         }
     }
 }
+
+/*@ verus! { @*/
+
+/*@
+/// What the report calls this type: the app's name for it.
+pub open spec fn type_called<V>(facts: AppFacts<V>, record_type: usize) -> Seq<char> {
+    if record_type < facts.record_types@.len() {
+        facts.record_types@[record_type as int]@
+    } else {
+        Seq::empty()
+    }
+}
+
+/// What the report calls this input: the app's name for it.
+pub open spec fn input_called<V>(facts: AppFacts<V>, input: usize) -> Seq<char> {
+    if input < facts.inputs@.len() {
+        facts.inputs@[input as int].name@
+    } else {
+        Seq::empty()
+    }
+}
+
+/// What a report prints of its bounds says what its search ran over: each type's name and how many records of it, each
+/// input's name and what printed of the values tried, and which types it renamed and which it left.
+pub(super) open spec fn names_say<V>(facts: AppFacts<V>, instance: Instance<V>, left: Seq<usize>, printed: Seq<String>, names: BoundNames) -> bool {
+    let records = instance.records@;
+    let inputs = instance.inputs@;
+    &&& names.records@.len() == records.len()
+    &&& forall|at: int| 0 <= at < records.len() ==> {
+        &&& (#[trigger] names.records@[at]).0@ == type_called(facts, records[at].record_type)
+        &&& names.records@[at].1 == records[at].count
+    }
+    &&& names.inputs@.len() == inputs.len()
+    &&& forall|at: int| 0 <= at < inputs.len() && inputs.len() == printed.len() ==> {
+        &&& (#[trigger] names.inputs@[at]).0@ == input_called(facts, inputs[at].input)
+        &&& names.inputs@[at].1 == printed[at]
+    }
+    &&& forall|at: int| 0 <= at < records.len() ==> if left.contains(#[trigger] records[at].record_type) {
+        says_it(names.not_renamed@, type_called(facts, records[at].record_type))
+    } else {
+        says_it(names.renamed@, type_called(facts, records[at].record_type))
+    }
+    &&& forall|place: int| 0 <= place < names.renamed@.len() ==> #[trigger] a_type_is_called(facts, records, records.len() as int, left, false, names.renamed@[place]@)
+    &&& forall|place: int| 0 <= place < names.not_renamed@.len() ==> #[trigger] a_type_is_called(facts, records, records.len() as int, left, true, names.not_renamed@[place]@)
+}
+
+/// One of the first `count` of these, left or not as this says, is called this.
+pub open spec fn a_type_is_called<V>(facts: AppFacts<V>, records: Seq<RecordSlots>, count: int, left: Seq<usize>, is_left: bool, name: Seq<char>) -> bool {
+    exists|at: int| {
+        &&& 0 <= at < count
+        &&& left.contains((#[trigger] records[at]).record_type) == is_left
+        &&& type_called(facts, records[at].record_type) == name
+    }
+}
+
+/// A report prints what its search was set to run over.
+pub(super) open spec fn report_names_its_bounds<M>(names: BoundNames, report: Report<M>) -> bool {
+    &&& report.bounds.records == names.records
+    &&& report.bounds.inputs == names.inputs
+    &&& report.bounds.renamed == names.renamed
+    &&& report.bounds.not_renamed == names.not_renamed
+}
+
+/// One of these says this.
+pub open spec fn says_it(names: Seq<String>, name: Seq<char>) -> bool {
+    exists|at: int| 0 <= at < names.len() && #[trigger] names[at]@ == name
+}
+@*/
+
+fn type_name<V>(facts: &AppFacts<V>, record_type: usize) -> String /*@ named name @*/
+/*@ ensures name@ == type_called(*facts, record_type), @*/
+{
+    match facts.record_types.get(record_type) {
+        Some(name) => name.clone(),
+        None => String::new(),
+    }
+}
+
+fn input_name<V>(facts: &AppFacts<V>, input: usize) -> String /*@ named name @*/
+/*@ ensures name@ == input_called(*facts, input), @*/
+{
+    match facts.inputs.get(input) {
+        Some(asked) => asked.name.clone(),
+        None => String::new(),
+    }
+}
+
+fn is_left(left: &[usize], record_type: usize) -> bool /*@ named found @*/
+/*@ ensures found == left@.contains(record_type), @*/
+{
+    let mut at: usize = 0;
+    while at < left.len()
+    /*@
+        invariant
+            at <= left@.len(),
+            forall|before: int| 0 <= before < at ==> left@[before] != record_type,
+        decreases left@.len() - at,
+    @*/
+    {
+        if let Some(held) = left.get(at) {
+            /*@ proof { assert(left@[at as int] == *held); } @*/
+            if *held == record_type {
+                return true;
+            }
+        }
+        at = at.saturating_add(1);
+    }
+    false
+}
+
+/// What a search's report calls its bounds, from what it runs over: `printed` holds each input's values as printed.
+fn names_of_bounds<V>(facts: &AppFacts<V>, instance: &Instance<V>, left: &[usize], printed: Vec<String>) -> BoundNames /*@ named names @*/
+/*@ ensures names_say(*facts, *instance, left@, printed@, names), @*/
+{
+    let mut records: Vec<(String, usize)> = Vec::new();
+    let mut renamed: Vec<String> = Vec::new();
+    let mut not_renamed: Vec<String> = Vec::new();
+    for held in /*@ it: @*/ instance.records.iter()
+    /*@
+        invariant
+            records@.len() == it.index@,
+            forall|at: int| 0 <= at < it.index@ ==> {
+                &&& (#[trigger] records@[at]).0@ == type_called(*facts, instance.records@[at].record_type)
+                &&& records@[at].1 == instance.records@[at].count
+            },
+            forall|at: int| 0 <= at < it.index@ ==> if left@.contains(#[trigger] instance.records@[at].record_type) {
+                says_it(not_renamed@, type_called(*facts, instance.records@[at].record_type))
+            } else {
+                says_it(renamed@, type_called(*facts, instance.records@[at].record_type))
+            },
+            forall|place: int| 0 <= place < renamed@.len() ==> #[trigger] a_type_is_called(*facts, instance.records@, it.index@ as int, left@, false, renamed@[place]@),
+            forall|place: int| 0 <= place < not_renamed@.len() ==> #[trigger] a_type_is_called(*facts, instance.records@, it.index@ as int, left@, true, not_renamed@[place]@),
+    @*/
+    {
+        /*@
+        let ghost at_type = it.index@ as int;
+        let ghost was_records = records@;
+        let ghost was_renamed = renamed@;
+        let ghost was_left = not_renamed@;
+        proof { assert(instance.records@[at_type] == *held); }
+        @*/
+        records.push((type_name(facts, held.record_type), held.count));
+        let name = type_name(facts, held.record_type);
+        /*@ let ghost said = name@; @*/
+        if is_left(left, held.record_type) {
+            not_renamed.push(name);
+        } else {
+            renamed.push(name);
+        }
+        /*@
+        proof {
+            assert forall|at: int| 0 <= at < at_type + 1 implies {
+                &&& (#[trigger] records@[at]).0@ == type_called(*facts, instance.records@[at].record_type)
+                &&& records@[at].1 == instance.records@[at].count
+            } by {
+                if at < at_type {
+                    assert(records@[at] == was_records[at]);
+                }
+            }
+            assert forall|at: int| 0 <= at < at_type + 1 implies if left@.contains(#[trigger] instance.records@[at].record_type) {
+                says_it(not_renamed@, type_called(*facts, instance.records@[at].record_type))
+            } else {
+                says_it(renamed@, type_called(*facts, instance.records@[at].record_type))
+            } by {
+                let wanted = type_called(*facts, instance.records@[at].record_type);
+                if at == at_type {
+                    if left@.contains(held.record_type) {
+                        assert(not_renamed@[was_left.len() as int]@ == wanted);
+                    } else {
+                        assert(renamed@[was_renamed.len() as int]@ == wanted);
+                    }
+                } else if left@.contains(instance.records@[at].record_type) {
+                    let place = choose|place: int| 0 <= place < was_left.len() && #[trigger] was_left[place]@ == wanted;
+                    assert(not_renamed@[place] == was_left[place]);
+                } else {
+                    let place = choose|place: int| 0 <= place < was_renamed.len() && #[trigger] was_renamed[place]@ == wanted;
+                    assert(renamed@[place] == was_renamed[place]);
+                }
+            }
+            assert(instance.records@[at_type] == *held);
+            assert forall|place: int| 0 <= place < renamed@.len() implies #[trigger] a_type_is_called(*facts, instance.records@, at_type + 1, left@, false, renamed@[place]@) by {
+                if place < was_renamed.len() {
+                    assert(renamed@[place] == was_renamed[place]);
+                    assert(a_type_is_called(*facts, instance.records@, at_type, left@, false, was_renamed[place]@));
+                    let at = choose|at: int| {
+                        &&& 0 <= at < at_type
+                        &&& left@.contains((#[trigger] instance.records@[at]).record_type) == false
+                        &&& type_called(*facts, instance.records@[at].record_type) == was_renamed[place]@
+                    };
+                    assert(left@.contains(instance.records@[at].record_type) == false);
+                } else {
+                    assert(left@.contains(instance.records@[at_type].record_type) == false);
+                    assert(type_called(*facts, instance.records@[at_type].record_type) == renamed@[place]@);
+                }
+            }
+            assert forall|place: int| 0 <= place < not_renamed@.len() implies #[trigger] a_type_is_called(*facts, instance.records@, at_type + 1, left@, true, not_renamed@[place]@) by {
+                if place < was_left.len() {
+                    assert(not_renamed@[place] == was_left[place]);
+                    assert(a_type_is_called(*facts, instance.records@, at_type, left@, true, was_left[place]@));
+                    let at = choose|at: int| {
+                        &&& 0 <= at < at_type
+                        &&& left@.contains((#[trigger] instance.records@[at]).record_type) == true
+                        &&& type_called(*facts, instance.records@[at].record_type) == was_left[place]@
+                    };
+                    assert(left@.contains(instance.records@[at].record_type) == true);
+                } else {
+                    assert(left@.contains(instance.records@[at_type].record_type) == true);
+                    assert(type_called(*facts, instance.records@[at_type].record_type) == not_renamed@[place]@);
+                }
+            }
+        }
+        @*/
+    }
+    let mut inputs: Vec<(String, String)> = Vec::new();
+    let mut at: usize = 0;
+    while at < instance.inputs.len()
+    /*@
+        invariant
+            at <= instance.inputs@.len(),
+            inputs@.len() == at,
+            forall|one: int| 0 <= one < at && instance.inputs@.len() == printed@.len() ==> {
+                &&& (#[trigger] inputs@[one]).0@ == input_called(*facts, instance.inputs@[one].input)
+                &&& inputs@[one].1 == printed@[one]
+            },
+        decreases instance.inputs@.len() - at,
+    @*/
+    {
+        /*@ let ghost held = inputs@; @*/
+        let values = &instance.inputs[at];
+        let text = match printed.get(at) {
+            Some(text) => text.clone(),
+            None => String::new(),
+        };
+        inputs.push((input_name(facts, values.input), text));
+        /*@
+        proof {
+            assert forall|one: int| 0 <= one < at + 1 && instance.inputs@.len() == printed@.len() implies {
+                &&& (#[trigger] inputs@[one]).0@ == input_called(*facts, instance.inputs@[one].input)
+                &&& inputs@[one].1 == printed@[one]
+            } by {
+                if one < at {
+                    assert(inputs@[one] == held[one]);
+                }
+            }
+        }
+        @*/
+        at = at.saturating_add(1);
+    }
+    BoundNames {
+        records,
+        inputs,
+        renamed,
+        not_renamed,
+    }
+}
+
+/*@ } @*/
 
 /// S-VERIFY-04's search for one rule, or with no rule for the whole state set. Every path it reports has
 /// been replayed through the step.
@@ -982,6 +1228,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
             walk.renamings == setting.renamings,
             walk.facts == setting.facts,
             walk.limits == *limits,
+            walk.bound_names == setting.bound_names,
             walk.graph == graph,
             walk.store.well(),
             walk.store.held() == 0,
@@ -1032,6 +1279,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         ensures
             report_is_so(*self.step, *self.instance, self.renamings.all@, self.facts.actions@, self.facts.branches@, self.limits, rule, searched),
             searched.report.ending == ending || searched.report.ending is SendRefused || searched.report.ending is CheckerDefect,
+            report_names_its_bounds(self.bound_names, searched.report),
     @*/ {
         /*@ let ghost given = ending; @*/
         let mut ending = ending;
@@ -1384,6 +1632,7 @@ pub(super) fn search_with<S: ExploreStep>(
 /*@
     ensures
         report_is_so(*step, *instance, setting.renamings.all@, setting.facts.actions@, setting.facts.branches@, *limits, rule, searched),
+        report_names_its_bounds(setting.bound_names, searched.report),
 @*/
 {
     let reads_claims = rule.is_some();
@@ -1433,6 +1682,7 @@ pub(super) fn sends_with<S: ExploreStep>(
 /*@
     ensures
         report_is_so(*step, *instance, setting.renamings.all@, setting.facts.actions@, setting.facts.branches@, *limits, None, searched),
+        report_names_its_bounds(setting.bound_names, searched.report),
 @*/
 {
     let mut walk = Walk::new(step, instance, setting, limits, None, true);
@@ -1504,6 +1754,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
         &&& after.renamings == before.renamings
         &&& after.facts == before.facts
         &&& after.limits == before.limits
+        &&& after.bound_names == before.bound_names
     }
 
     /// What every way of walking on keeps as it was: what it walks over, how far it has come and what it holds.

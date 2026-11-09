@@ -43,6 +43,7 @@ impl ExploreStep for Doors {
                 kind: RuleKind::Safety,
                 mentions: vec![0],
                 compares: vec![],
+                at_least: 0,
             }],
         }
     }

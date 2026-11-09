@@ -208,3 +208,11 @@ scenario=a_stored_file_that_does_not_read_ends_its_start seed=0 commit=67c3ff4ad
 The scenario as it now stands holds the rotted record alone, by the simulator's own fault, and makes up no error of its own. So it took a new red: the commit below reads the runtime's type and took out the runtime's saying that a stored file does not read, so the rotted record's start comes to `RecoveryFailed`. The commit after this line puts that back byte for byte.
 
 scenario=a_stored_file_that_does_not_read_ends_its_start seed=0 commit=64cd194a90854ff6f8dfccc806d0496056bee96e assertion=transition 1801: rotted's stored files do not read, and the nodes say [(1, Starting), (3, Failed { why: RecoveryFailed })]
+
+`a_bad_row_fails_its_own_start`'s own file changed to name a record by its id, at a commit that takes its behaviour out: a bad row reads as a failed store. The commit after next puts it back.
+
+scenario=a_bad_row_fails_its_own_start seed=0 commit=d12ffc164c6d475281dfc4dd76ae8f2ffd2773ea assertion=transition 7122: t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row's row went bad before its start read it, and the nodes say [(2, Failed { why: RecoveryFailed }), (3, Starting), (1, Starting)]
+
+Again beside main as it stood before this landed, since the Rust these scenarios share moved under the reds above: at a commit that takes the behaviour out. The commit after next puts it back.
+
+scenario=a_bad_row_fails_its_own_start seed=0 commit=2de9acf12874aa3942c7bab2c97298db3fc38865 assertion=transition 7122: t00000000000000000000000000000003-a0000000000000000000000000000000b-bad-row's row went bad before its start read it, and the nodes say [(2, Failed { why: RecoveryFailed }), (3, Starting), (1, Starting)]

@@ -19,6 +19,7 @@ use temper_kernel::commit::{CommitRecord, MachineFrom, MoveRequest, MoveTable, S
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{ReadOutcome, ReadRequest, WriteOutcome};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, field};
+use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, ReadAnswer, StartFailure, StartStatus};
 use temper_kernel::{MakesMachine, Row};
 use temper_sim::{Event, Failure, NodeView, Options, Request, Scenario, Schedule, Sim, Step, World};
@@ -213,11 +214,20 @@ pub fn the_agent() -> Principal {
     )
 }
 
+/// The id of the record an actor of this name holds, which is the name past its scope: the scope is the kernel's, and no
+/// part of an id.
+pub fn id_held_by(actor: &str) -> OpaqueId {
+    match mint_running(actor) {
+        Ok(RunningScope::Actor(actor)) => OpaqueId::new(actor.scope().actor().as_str().to_owned()),
+        Ok(RunningScope::PlatformLog(_)) | Err(_) => OpaqueId::new(actor.to_owned()),
+    }
+}
+
 /// This move on this order, under this key.
 pub fn move_of(called: &str, order: &str, key: &str) -> Vec<u8> {
     let request = MoveRequest {
         action: name(called),
-        record: OpaqueId::new(order.to_owned()),
+        record: id_held_by(order),
         input: vec![],
         principal: the_agent(),
         key: key.to_owned(),
@@ -231,7 +241,7 @@ pub fn move_of(called: &str, order: &str, key: &str) -> Vec<u8> {
 pub fn read_of(order: &str) -> Vec<u8> {
     let request = ReadRequest {
         record: name("Order"),
-        id: OpaqueId::new(order.to_owned()),
+        id: id_held_by(order),
         principal: the_agent(),
     };
     request.to_bytes().expect("a read of this app has a form")
