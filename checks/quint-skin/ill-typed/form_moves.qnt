@@ -28,6 +28,11 @@ module thing_record {
     next: t,
     follow: [],
   }
+  // The part the generator would write if it could read this form: enough for Quint to get as far as the form.
+  // temper:generated begin
+  type Do =
+    | DoGo(GoIn)
+  // temper:generated end
 }
 
 module app {
