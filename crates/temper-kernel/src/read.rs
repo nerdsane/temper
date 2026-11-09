@@ -11,14 +11,14 @@
 //! acting_for. A read refused there refuses the move with [`Refused`](GuardRead::Refused), which says nothing of that
 //! record. `checks/49-read-door` holds all of this to the compiler's own reading of the program.
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::action::Require;
-use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
+use temper_step::rule_checks::Reads;
 
 use crate::policy::{Authority, PolicyDoor, ReadAnswer, ReadRequest, RequestResource};
 
@@ -120,31 +120,6 @@ impl AuthorizedRead {
     }
 }
 
-/// What a guard reads of records other than its move's own, as its expressions name them: which types' tables, and
-/// which fields of each. A guard reads no other actor (S-IR-04), so these are all of this actor.
-#[derive(Debug, Default)]
-struct GuardReads<'a> {
-    tables: BTreeSet<&'a Name>,
-    fields: BTreeMap<&'a Name, BTreeSet<&'a Name>>,
-}
-
-impl<'a> GuardReads<'a> {
-    fn of(guard: &'a [Require]) -> Self {
-        let mut reads = Self::default();
-        let mut left: Vec<&'a Expr> = guard.iter().map(|link| &link.condition).collect();
-        while let Some(expr) = left.pop() {
-            if let Expr::Table(record) = expr {
-                reads.tables.insert(record);
-            }
-            if let Expr::Field { record, field, .. } = expr {
-                reads.fields.entry(record).or_default().insert(field);
-            }
-            left.extend(expr.parts());
-        }
-        reads
-    }
-}
-
 /// What the door says of a guard's reads.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum GuardRead {
@@ -168,18 +143,19 @@ pub(crate) fn guard_may_read(
     at: ReadAt<'_>,
     under: Option<&UnderPolicy>,
 ) -> GuardRead {
-    let reads = GuardReads::of(guard);
-    for table in &reads.tables {
-        let named = reads.fields.get(table);
-        for row in stored(table) {
-            let read = match AuthorizedRead::mint(row, caller, at, under) {
-                Minted::Read(read) => read,
-                Minted::Refused => return GuardRead::Refused,
-                Minted::Undecided { why } => return GuardRead::Undecided { why },
-            };
-            let every_field = named.into_iter().flatten();
-            if every_field.into_iter().any(|field| !read.fields().contains_key(*field)) {
-                return GuardRead::Refused;
+    for link in guard {
+        let reads = Reads::of(&link.condition);
+        for table in &reads.tables {
+            for row in stored(table) {
+                let read = match AuthorizedRead::mint(row, caller, at, under) {
+                    Minted::Read(read) => read,
+                    Minted::Refused => return GuardRead::Refused,
+                    Minted::Undecided { why } => return GuardRead::Undecided { why },
+                };
+                let mut named = reads.fields.iter().filter(|(record, _)| record == table);
+                if named.any(|(_, field)| !read.fields().contains_key(field)) {
+                    return GuardRead::Refused;
+                }
             }
         }
     }
