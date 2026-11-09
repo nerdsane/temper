@@ -1673,7 +1673,7 @@ impl Stored {
     fn holding_move(&mut self, moved: AuthorizedMove, written: Vec<WrittenRecord>, next_due: Option<Time>)
     /*@
         ensures
-            final(self).follow_ons@ == moved.moved().planned(),
+            final(self).follow_ons@ == moved.planned(),
             final(self).written@ == written@,
             final(self).next_due == next_due,
             final(self).commit_time == old(self).commit_time,
