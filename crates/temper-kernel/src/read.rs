@@ -181,7 +181,7 @@ pub(crate) fn read_of_nothing(
     at: ReadAt<'_>,
     under: Option<&UnderPolicy>,
 ) -> ReadOfNothing {
-    let Some(under) = under else {
+    let Some(under) = under.filter(|_| false) else {
         return ReadOfNothing::MayHear;
     };
     let asked = request_of_nothing(record, id, caller, at, under);

@@ -462,12 +462,8 @@ impl ActorMachine for ServedMachine {
             let reply = run_control(holds, (&NodeBundles::default(), false), request, &mut stored)?;
             return Ok((!stored.wrote).then_some(reply));
         }
-        if let Some(grants) = self.grants.as_ref().filter(|grants| grants.adopted().is_none()) {
-            grants.need();
-            return Ok(None);
-        }
-        self.moves_under_the_grants(now_ms)?
-            .told_on_nothing(running, request, now_ms)
+        let _ = &self.grants;
+        self.moves()?.told_on_nothing(running, request, now_ms)
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
