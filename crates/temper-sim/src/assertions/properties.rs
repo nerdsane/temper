@@ -13,37 +13,69 @@ pub enum Sighting<'a> {
     Holder { node: u64, actor: &'a str, epoch: u64 },
     /// The actor's owner record names this epoch. A rig shows this before the work of a holder.
     OwnerRecord { actor: &'a str, epoch: u64 },
-    /// What a node's database holds for an actor as committed, read as a run ends or a restore does.
-    /// A write and its pair are made in one commit. A rig that makes no pairs shows them empty.
+    /// What a node's database holds for an actor as committed, read as a commit goes in or a restore ends.
+    /// A write and its pair are made in one commit. A write that is one row whole has itself for its pair,
+    /// so what a rig shows of it here is the same in both. A rig that makes no pairs shows them empty.
     Stored {
         node: u64,
         actor: &'a str,
         writes: &'a [&'a str],
         pairs: &'a [&'a str],
     },
-    /// A run of this request ended on a holder. If the owner record had already moved past that holder,
-    /// it was `replaced`. A rig shows what the run left in `Stored` first.
+    /// A caller sent this request. A rig shows this before any handler starts on it.
+    Called { actor: &'a str, request: &'a [u8] },
+    /// A run's transaction is about to commit on a node. The actor's database will then hold `writes`, of
+    /// which this run made `made`, and `sends` goes out with them. `request` is what started the run, if a
+    /// message did. If the commit then fails, a rig shows `RolledBack`.
+    Committing {
+        node: u64,
+        actor: &'a str,
+        request: Option<&'a [u8]>,
+        writes: &'a [&'a str],
+        made: &'a [&'a str],
+        sends: &'a [(&'a str, &'a [u8])],
+    },
+    /// A run ended on a holder. If the owner record had already moved past that holder, it was `replaced`.
     RunEnded {
         node: u64,
         actor: &'a str,
         epoch: u64,
-        request: &'a [u8],
+        request: Option<&'a [u8]>,
         replaced: bool,
     },
-    /// A restore gave a holder under this epoch these writes.
+    /// A holder's ownership check let the outcomes of these requests go. `found_own` says whether the read
+    /// the check rests on found this holder still the owner.
+    Released {
+        node: u64,
+        actor: &'a str,
+        epoch: u64,
+        requests: &'a [&'a [u8]],
+        found_own: bool,
+    },
+    /// A restore gave a holder on this node, under this epoch, these writes.
     Restored {
+        node: u64,
         actor: &'a str,
         epoch: u64,
         writes: &'a [&'a str],
     },
     /// A caller got a reply to this request.
     Replied { actor: &'a str, request: &'a [u8] },
-    /// A run of this timer began on a node, and `set` says if the actor's committed rows held it then.
+    /// A run of this timer began on a node. `set` is false if a failed run left this setting of it behind
+    /// its rollback. A rig finds that apart from the row it fires, since a firing always has its row.
     TimerRun {
         node: u64,
         actor: &'a str,
         timer: &'a str,
         set: bool,
+    },
+    /// A handler started on this request or message.
+    Arrived { actor: &'a str, message: &'a [u8] },
+    /// A failed run's transaction rolled back, and these keys show that did not when it began.
+    RolledBack {
+        node: u64,
+        actor: &'a str,
+        left: &'a [&'a str],
     },
 }
 
@@ -80,19 +112,66 @@ pub(super) struct Shown {
     holders: BTreeMap<String, BTreeMap<u64, u64>>,
     /// The latest epoch each actor's owner record has named.
     owner_epochs: BTreeMap<String, u64>,
-    /// The writes last read from each node's database for each actor.
-    on_node: BTreeMap<(u64, String), BTreeSet<String>>,
-    /// Those that last read found and the one before did not, until a run takes them for its own.
-    fresh: BTreeMap<(u64, String), BTreeSet<String>>,
-    /// Runs on a holder not yet replaced, the only ones that can be answered, by actor and request: the
-    /// latest one's epoch, and the writes every one of them left. A reply names only its request, so
-    /// that is all that can be owed to its caller.
-    current_runs: BTreeMap<(String, Vec<u8>), (u64, BTreeSet<String>)>,
-    /// Each write a caller has had a reply for, by actor, and the epoch it was committed under.
+    /// The run whose transaction is going in, by node and actor: there is one at a time, and it may yet fail.
+    running: BTreeMap<(u64, String), Run>,
+    /// What every commit for each request made, by actor and request. A repeat of a run whose commit went
+    /// in makes nothing new, and what its caller hears still rests on what the first one made.
+    made_for: BTreeMap<(String, Vec<u8>), BTreeSet<String>>,
+    /// The writes each request's runs left on a holder, by node, actor, epoch and request, until a check
+    /// lets them go.
+    ended: BTreeMap<(u64, String, u64, Vec<u8>), BTreeSet<String>>,
+    /// What a check that found its holder the owner let go, by actor and request: each write, and the
+    /// first epoch it was let go under. A reply names only its request, so that is all it can be owed.
+    let_go: BTreeMap<(String, Vec<u8>), BTreeMap<String, u64>>,
+    /// Each write a caller has had a reply for, by actor, and the first epoch it was let go under.
     answered: BTreeMap<String, BTreeMap<String, u64>>,
+    /// Every write a commit has held, by actor.
+    made: BTreeMap<String, BTreeSet<String>>,
+    /// Every write a restore has held, by actor.
+    restored: BTreeMap<String, BTreeSet<String>>,
+    /// What callers have sent, by actor and body.
+    called: BTreeSet<(String, Vec<u8>)>,
+    /// The runs that ended having committed each message, by the actor it goes to and its body.
+    senders: BTreeMap<(String, Vec<u8>), Vec<Sender>>,
+    /// Whether any database has held a pair, which says this machine makes them.
+    a_pair_was_seen: bool,
+    /// The first database seen with writes and no pairs, from before anything said if that is wrong.
+    without_pairs: Option<String>,
+}
+
+/// A run whose transaction is going in.
+#[derive(Debug)]
+struct Run {
+    request: Option<Vec<u8>>,
+    writes: BTreeSet<String>,
+    made: BTreeSet<String>,
+    sends: Vec<(String, Vec<u8>)>,
+}
+
+/// A run that committed a message.
+#[derive(Debug)]
+struct Sender {
+    from: String,
+    /// It ended on a holder not replaced.
+    current: bool,
+    writes: BTreeSet<String>,
+}
+
+fn half_a_commit(actor: &str, node: u64, writes: &[&str], pairs: &[&str]) -> String {
+    format!("{actor} on node {node} holds half a commit: writes {writes:?} and pairs {pairs:?}")
+}
+
+fn owned(writes: &[&str]) -> BTreeSet<String> {
+    writes.iter().map(|write| (*write).to_owned()).collect()
 }
 
 impl Shown {
+    /// A caller has had a reply for this write, so every later restore owes it.
+    pub(super) fn owes(&self, actor: &str, write: &str) -> bool {
+        self.answered
+            .get(actor)
+            .is_some_and(|writes| writes.contains_key(write))
+    }
     fn note(&mut self, sighting: &Sighting<'_>) {
         match *sighting {
             Sighting::Holder { node, actor, epoch } => {
@@ -103,16 +182,45 @@ impl Shown {
                 self.owner_epochs.insert(actor.to_owned(), epoch);
             }
             Sighting::Stored {
-                node, actor, writes, ..
+                node,
+                actor,
+                writes,
+                pairs,
             } => {
-                let held: BTreeSet<String> = writes.iter().map(|write| (*write).to_owned()).collect();
-                let key = (node, actor.to_owned());
-                let before = self.on_node.get(&key);
-                let fresh = held
-                    .iter()
-                    .filter(|write| before.is_none_or(|had| !had.contains(*write)));
-                self.fresh.insert(key.clone(), fresh.cloned().collect());
-                self.on_node.insert(key, held);
+                self.a_pair_was_seen |= !pairs.is_empty();
+                if pairs.is_empty() && !writes.is_empty() && self.without_pairs.is_none() {
+                    self.without_pairs = Some(half_a_commit(actor, node, writes, pairs));
+                }
+            }
+            Sighting::Called { actor, request } => {
+                self.called.insert((actor.to_owned(), request.to_vec()));
+            }
+            Sighting::Committing {
+                node,
+                actor,
+                request,
+                writes,
+                made,
+                sends,
+            } => {
+                self.made.entry(actor.to_owned()).or_default().extend(owned(writes));
+                if let Some(request) = request {
+                    let made_for = self.made_for.entry((actor.to_owned(), request.to_vec()));
+                    made_for.or_default().extend(owned(made));
+                }
+                let run = Run {
+                    request: request.map(<[u8]>::to_vec),
+                    writes: owned(writes),
+                    made: owned(made),
+                    sends: sends
+                        .iter()
+                        .map(|(to, body)| ((*to).to_owned(), body.to_vec()))
+                        .collect(),
+                };
+                self.running.insert((node, actor.to_owned()), run);
+            }
+            Sighting::RolledBack { node, actor, .. } => {
+                self.running.remove(&(node, actor.to_owned()));
             }
             Sighting::RunEnded {
                 node,
@@ -120,25 +228,62 @@ impl Shown {
                 epoch,
                 request,
                 replaced,
+            } => self.run_ended(node, actor, epoch, request, replaced),
+            Sighting::Released {
+                node,
+                actor,
+                epoch,
+                requests,
+                found_own: true,
             } => {
-                let fresh = self.fresh.remove(&(node, actor.to_owned())).unwrap_or_default();
-                if !replaced {
-                    self.current_runs
-                        .entry((actor.to_owned(), request.to_vec()))
-                        .and_modify(|run| {
-                            run.0 = epoch;
-                            run.1.retain(|write| fresh.contains(write));
-                        })
-                        .or_insert_with(|| (epoch, fresh.clone()));
+                for request in requests {
+                    let own = self.ended.remove(&(node, actor.to_owned(), epoch, request.to_vec()));
+                    let let_go = self.let_go.entry((actor.to_owned(), request.to_vec())).or_default();
+                    for write in own.into_iter().flatten() {
+                        let_go.entry(write).or_insert(epoch);
+                    }
                 }
             }
             Sighting::Replied { actor, request } => {
-                if let Some((epoch, writes)) = self.current_runs.get(&(actor.to_owned(), request.to_vec())) {
+                if let Some(writes) = self.let_go.get(&(actor.to_owned(), request.to_vec())) {
                     let answered = self.answered.entry(actor.to_owned()).or_default();
-                    answered.extend(writes.iter().map(|write| (write.clone(), *epoch)));
+                    for (write, epoch) in writes {
+                        answered.entry(write.clone()).or_insert(*epoch);
+                    }
                 }
             }
-            Sighting::Restored { .. } | Sighting::TimerRun { .. } => {}
+            Sighting::Restored {
+                node, actor, writes, ..
+            } => {
+                // What a crash cut off went no further.
+                self.running.remove(&(node, actor.to_owned()));
+                self.restored.entry(actor.to_owned()).or_default().extend(owned(writes));
+            }
+            Sighting::Released { .. } | Sighting::TimerRun { .. } | Sighting::Arrived { .. } => {}
+        }
+    }
+    /// A run with a commit that went in now has its sends on their way, and what its request has made and
+    /// this commit still holds is what a check may let go. A failed run has neither.
+    fn run_ended(&mut self, node: u64, actor: &str, epoch: u64, request: Option<&[u8]>, replaced: bool) {
+        let run = self.running.remove(&(node, actor.to_owned()));
+        let Some(run) = run.filter(|run| run.request.as_deref() == request) else {
+            return;
+        };
+        for (to, message) in run.sends {
+            self.senders.entry((to, message)).or_default().push(Sender {
+                from: actor.to_owned(),
+                current: !replaced,
+                writes: run.made.clone(),
+            });
+        }
+        if let Some(request) = request {
+            let made_for = self.made_for.get(&(actor.to_owned(), request.to_vec()));
+            let own = made_for
+                .into_iter()
+                .flatten()
+                .filter(|write| run.writes.contains(*write));
+            let ended = self.ended.entry((node, actor.to_owned(), epoch, request.to_vec()));
+            ended.or_default().extend(own.cloned());
         }
     }
 }
@@ -146,8 +291,9 @@ impl Shown {
 struct Property {
     id: &'static str,
     judge: fn(&Shown, &Sighting<'_>) -> Option<Outcome>,
-    /// What this property, and no other, must call broken, so a judge that can't say so is found.
-    broken_by: &'static [Sighting<'static>],
+    /// What this property, and no other, must call broken, so a judge that can't say so is found. Each
+    /// is shown apart from the others.
+    broken_by: &'static [&'static [Sighting<'static>]],
 }
 
 const fn holder(node: u64, epoch: u64) -> Sighting<'static> {
@@ -160,85 +306,154 @@ const fn holder(node: u64, epoch: u64) -> Sighting<'static> {
 const fn owner_record(epoch: u64) -> Sighting<'static> {
     Sighting::OwnerRecord { actor: "a", epoch }
 }
+const W: &[u8] = b"w";
+const M: &[u8] = b"m";
+const fn committing(sends: &'static [(&'static str, &'static [u8])]) -> Sighting<'static> {
+    Sighting::Committing {
+        node: 1,
+        actor: "a",
+        request: Some(W),
+        writes: &["w"],
+        made: &["w"],
+        sends,
+    }
+}
 const fn run_ended(replaced: bool) -> Sighting<'static> {
     Sighting::RunEnded {
         node: 1,
         actor: "a",
         epoch: 1,
-        request: b"w",
+        request: Some(W),
         replaced,
     }
 }
+const fn released(found_own: bool) -> Sighting<'static> {
+    Sighting::Released {
+        node: 1,
+        actor: "a",
+        epoch: 1,
+        requests: &[W],
+        found_own,
+    }
+}
+const REPLIED: Sighting<'static> = Sighting::Replied { actor: "a", request: W };
+const ARRIVED: Sighting<'static> = Sighting::Arrived { actor: "b", message: M };
 
 /// The registry. A property not on it does not exist, for any backend.
-const PROPERTIES: [Property; 7] = [
+const PROPERTIES: [Property; 11] = [
     Property {
         id: "each_epoch_of_an_actor_has_one_holder",
         judge: each_epoch_of_an_actor_has_one_holder,
-        broken_by: &[owner_record(1), holder(1, 1), holder(2, 1)],
+        broken_by: &[&[owner_record(1), holder(1, 1), holder(2, 1)]],
     },
     Property {
         id: "owner_epoch_never_goes_back",
         judge: owner_epoch_never_goes_back,
-        broken_by: &[owner_record(2), owner_record(1)],
+        broken_by: &[&[owner_record(2), owner_record(1)]],
     },
     Property {
         id: "no_holder_runs_ahead_of_the_owner_record",
         judge: no_holder_runs_ahead_of_the_owner_record,
-        broken_by: &[owner_record(1), holder(1, 2)],
+        broken_by: &[&[owner_record(1), holder(1, 2)]],
     },
     Property {
         id: "a_reply_comes_only_from_a_current_holder",
         judge: a_reply_comes_only_from_a_current_holder,
-        broken_by: &[
-            run_ended(true),
-            Sighting::Replied {
-                actor: "a",
-                request: b"w",
-            },
-        ],
+        broken_by: &[&[released(false)], &[REPLIED]],
     },
     Property {
         id: "a_commit_is_all_or_nothing",
         judge: a_commit_is_all_or_nothing,
-        broken_by: &[Sighting::Stored {
-            node: 1,
-            actor: "a",
-            writes: &["w"],
-            pairs: &["w", "x"],
-        }],
+        broken_by: &[
+            &[Sighting::Stored {
+                node: 1,
+                actor: "a",
+                writes: &["w"],
+                pairs: &["w", "x"],
+            }],
+            // An actor whose only commit lost its pair, and then anything showing this machine makes pairs.
+            &[
+                Sighting::Stored {
+                    node: 1,
+                    actor: "a",
+                    writes: &["w"],
+                    pairs: &[],
+                },
+                Sighting::Stored {
+                    node: 1,
+                    actor: "b",
+                    writes: &["x"],
+                    pairs: &["x"],
+                },
+            ],
+        ],
     },
     Property {
         id: "a_restore_holds_every_answered_write",
         judge: a_restore_holds_every_answered_write,
-        broken_by: &[
-            Sighting::Stored {
-                node: 1,
-                actor: "a",
-                writes: &["w"],
-                pairs: &["w"],
-            },
+        broken_by: &[&[
+            committing(&[]),
             run_ended(false),
-            Sighting::Replied {
-                actor: "a",
-                request: b"w",
-            },
+            released(true),
+            REPLIED,
             Sighting::Restored {
+                node: 2,
                 actor: "a",
                 epoch: 2,
                 writes: &[],
             },
+        ]],
+    },
+    Property {
+        id: "a_restore_holds_only_what_a_commit_made",
+        judge: a_restore_holds_only_what_a_commit_made,
+        broken_by: &[&[Sighting::Restored {
+            node: 1,
+            actor: "a",
+            epoch: 1,
+            writes: &["w"],
+        }]],
+    },
+    Property {
+        id: "a_failed_run_leaves_nothing",
+        judge: a_failed_run_leaves_nothing,
+        broken_by: &[&[Sighting::RolledBack {
+            node: 1,
+            actor: "a",
+            left: &["w"],
+        }]],
+    },
+    Property {
+        id: "a_message_comes_only_from_a_commit",
+        judge: a_message_comes_only_from_a_commit,
+        broken_by: &[
+            &[ARRIVED],
+            // What a run about to commit sends goes for nothing if that commit fails.
+            &[
+                committing(&[("b", M)]),
+                Sighting::RolledBack {
+                    node: 1,
+                    actor: "a",
+                    left: &[],
+                },
+                ARRIVED,
+            ],
         ],
+    },
+    Property {
+        id: "a_message_comes_only_from_a_current_holder",
+        judge: a_message_comes_only_from_a_current_holder,
+        broken_by: &[&[committing(&[("b", M)]), run_ended(true), ARRIVED]],
     },
     Property {
         id: "a_timer_runs_only_if_a_commit_set_it",
         judge: a_timer_runs_only_if_a_commit_set_it,
-        broken_by: &[Sighting::TimerRun {
+        broken_by: &[&[Sighting::TimerRun {
             node: 1,
             actor: "a",
             timer: "t",
             set: false,
-        }],
+        }]],
     },
 ];
 
@@ -249,7 +464,10 @@ pub fn registered() -> impl Iterator<Item = &'static str> {
 
 /// Each property's ID, with what it must call broken.
 pub(super) fn what_breaks_each() -> impl Iterator<Item = (&'static str, &'static [Sighting<'static>])> {
-    PROPERTIES.iter().map(|property| (property.id, property.broken_by))
+    PROPERTIES.iter().flat_map(|property| {
+        let ways = property.broken_by.iter();
+        ways.map(|sightings| (property.id, *sightings))
+    })
 }
 
 /// Every property judges this sighting on what came before it, and `hear` gets each judgement.
@@ -308,53 +526,67 @@ fn no_holder_runs_ahead_of_the_owner_record(shown: &Shown, sighting: &Sighting<'
     })
 }
 
-/// A reply leaves only if an ownership check begun after its run finds the holder still owns the actor,
-/// so no caller hears from a run only a replaced holder finished.
+/// A reply leaves only if an ownership check begun after its run finds the holder still owns the actor. So
+/// no check lets anything go on a read that found another owner, and no caller hears of a run no check let go.
 fn a_reply_comes_only_from_a_current_holder(shown: &Shown, sighting: &Sighting<'_>) -> Option<Outcome> {
-    let Sighting::Replied { actor, request } = *sighting else {
-        return None;
-    };
-    Some(
-        if shown.current_runs.contains_key(&(actor.to_owned(), request.to_vec())) {
-            Outcome::Held
-        } else {
-            Outcome::Broken(format!(
-                "a caller of {actor} got a reply to {:?}, which only a replaced holder finished",
-                String::from_utf8_lossy(request)
-            ))
-        },
-    )
+    Some(match *sighting {
+        Sighting::Released {
+            node,
+            actor,
+            epoch,
+            found_own: false,
+            ..
+        } => Outcome::Broken(format!(
+            "{actor}'s holder on node {node} under epoch {epoch} let outcomes go on a read that did not find it the owner"
+        )),
+        Sighting::Released { .. } => Outcome::Held,
+        Sighting::Replied { actor, request } => {
+            if shown.let_go.contains_key(&(actor.to_owned(), request.to_vec())) {
+                Outcome::Held
+            } else {
+                Outcome::Broken(format!(
+                    "a caller of {actor} got a reply to {:?}, which no check let go from a current holder",
+                    String::from_utf8_lossy(request)
+                ))
+            }
+        }
+        _ => return None,
+    })
 }
 
 /// Everything a handler does takes effect together, whatever a disk does to it, so no database ever
 /// holds a write without its pair.
-fn a_commit_is_all_or_nothing(_: &Shown, sighting: &Sighting<'_>) -> Option<Outcome> {
+///
+/// A machine may make no pairs at all, and until some database has held one, writes with no pair can't
+/// be told from that. So they wait: the first pair any actor shows calls them broken.
+fn a_commit_is_all_or_nothing(shown: &Shown, sighting: &Sighting<'_>) -> Option<Outcome> {
     let Sighting::Stored {
         node,
         actor,
         writes,
         pairs,
-        ..
     } = *sighting
     else {
         return None;
     };
-    // An actor with no pairs is one that doesn't make them, so it says nothing of this.
-    if pairs.is_empty() {
-        return None;
+    if !shown.a_pair_was_seen && pairs.is_empty() {
+        return (writes == pairs).then_some(Outcome::Held);
     }
-    Some(if writes == pairs {
-        Outcome::Held
+    Some(if writes != pairs {
+        Outcome::Broken(half_a_commit(actor, node, writes, pairs))
+    } else if let Some(half) = &shown.without_pairs {
+        Outcome::Broken(half.clone())
     } else {
-        Outcome::Broken(format!(
-            "{actor} on node {node} holds half a commit: writes {writes:?} and pairs {pairs:?}"
-        ))
+        Outcome::Held
     })
 }
 
 /// A write a caller had a reply for survives any later takeover.
 fn a_restore_holds_every_answered_write(shown: &Shown, sighting: &Sighting<'_>) -> Option<Outcome> {
-    let Sighting::Restored { actor, epoch, writes } = *sighting else {
+    let Sighting::Restored {
+        actor, epoch, writes, ..
+    } = *sighting
+    else {
         return None;
     };
     let answered = shown.answered.get(actor)?;
@@ -369,6 +601,76 @@ fn a_restore_holds_every_answered_write(shown: &Shown, sighting: &Sighting<'_>) 
             "{actor} restored at epoch {epoch} without write {write}, answered in epoch {committed_in}"
         ))
     }))
+}
+
+/// A restore gives a whole prefix of what was committed, so it holds nothing that no commit made.
+fn a_restore_holds_only_what_a_commit_made(shown: &Shown, sighting: &Sighting<'_>) -> Option<Outcome> {
+    let Sighting::Restored {
+        actor, epoch, writes, ..
+    } = *sighting
+    else {
+        return None;
+    };
+    let made = shown.made.get(actor);
+    let stray = writes
+        .iter()
+        .find(|write| made.is_none_or(|made| !made.contains(**write)));
+    Some(stray.map_or(Outcome::Held, |write| {
+        Outcome::Broken(format!(
+            "{actor} restored at epoch {epoch} with write {write}, which no commit made"
+        ))
+    }))
+}
+
+/// Nothing takes effect unless the machine returns Ok, so a failed run's rollback leaves the actor as the
+/// run found it.
+fn a_failed_run_leaves_nothing(_: &Shown, sighting: &Sighting<'_>) -> Option<Outcome> {
+    let Sighting::RolledBack { node, actor, left } = *sighting else {
+        return None;
+    };
+    Some(if left.is_empty() {
+        Outcome::Held
+    } else {
+        Outcome::Broken(format!("{actor} on node {node} shows {left:?}, whose run failed"))
+    })
+}
+
+/// A message leaves with the changes that produced it or not at all, so what a failed run sent, by a request
+/// or by a timer, never reaches anyone. What reaches a handler is a caller's or the send of a commit that went in.
+fn a_message_comes_only_from_a_commit(shown: &Shown, sighting: &Sighting<'_>) -> Option<Outcome> {
+    let Sighting::Arrived { actor, message } = *sighting else {
+        return None;
+    };
+    let key = (actor.to_owned(), message.to_vec());
+    Some(if shown.called.contains(&key) || shown.senders.contains_key(&key) {
+        Outcome::Held
+    } else {
+        Outcome::Broken(format!(
+            "a message reached {actor} that no caller sent and no commit that went in did: {:?}",
+            String::from_utf8_lossy(message)
+        ))
+    })
+}
+
+/// No send of a record not confirmed leaves a replaced holder. So a message reaches its target only if a
+/// holder not replaced finished a run that sent it, or a restore holds what such a run wrote.
+fn a_message_comes_only_from_a_current_holder(shown: &Shown, sighting: &Sighting<'_>) -> Option<Outcome> {
+    let Sighting::Arrived { actor, message } = *sighting else {
+        return None;
+    };
+    let senders = shown.senders.get(&(actor.to_owned(), message.to_vec()))?;
+    let may_leave = |sender: &Sender| {
+        let restored = shown.restored.get(&sender.from);
+        sender.current || restored.is_some_and(|restored| !sender.writes.is_disjoint(restored))
+    };
+    Some(if senders.iter().any(may_leave) {
+        Outcome::Held
+    } else {
+        Outcome::Broken(format!(
+            "a message reached {actor} though no current holder finished a run that sent it and no restore holds its writes: {:?}",
+            String::from_utf8_lossy(message)
+        ))
+    })
 }
 
 /// Setting a timer is part of a commit, so a timer no commit set, such as a failed handler's, never runs.
