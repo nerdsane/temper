@@ -102,6 +102,15 @@ pub struct ServedMachine {
 }
 
 impl ServedMachine {
+    /// One that serves nothing yet.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            moves: None,
+            holds: None,
+            control_read: None,
+        }
+    }
+
     /// A machine made knowing what it serves, as a node started with one table is: every app it meets is served by these
     /// moves, and that table's bundle is the one bundle compiled on it.
     pub(crate) fn serving_only(moves: MoveMachine) -> Self {

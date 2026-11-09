@@ -29,6 +29,7 @@ use temper_ir::values::{Name, OpaqueId, Type, Value};
 use temper_kernel::commit::{MachineFrom, MoveMachine, MoveReply, MoveRequest, MoveTable, RefusedFor, Serving};
 use temper_kernel::outcome::{CallEnded, FailureCode, ReadOutcome, ReadRequest, read_outcome};
 use temper_kernel::policy::{Authority, HeldGrant, PolicyDoor};
+use temper_kernel::scope::mint_running;
 use temper_kernel::{ActorMachine, MachineError, MakesMachine, Row, Txn};
 use temper_policy::{CedarDoor, machine_for};
 use temper_step::TransitionTable;
@@ -51,6 +52,8 @@ const THE_PRICE: &str = "line-price-canary";
 const CLERKS: &str = "clerks";
 const AUDITORS: &str = "auditors";
 const ACTOR: &str = "order-1";
+/// What the runtime would hold that actor under, in a scope a machine can mint a handle from.
+const AN_ACTORS_NAME: &str = "t00000000000000000000000000000001-a00000000000000000000000000000001-order-1";
 /// The part that makes the line's id, and what the kernel's one way of making a child's id makes of it.
 const THE_LINE: &str = "a";
 const THE_LINES_ID: &str = "7:order-1a";
@@ -445,7 +448,9 @@ fn run_reads(broken: &mut Vec<String>) -> Result<(), MachineError> {
 
 /// A machine made the way a node makes one is under its table's door.
 fn run_served(broken: &mut Vec<String>) -> Result<(), MachineError> {
-    let mut world = World::of(MachineFrom::<Served>::machine());
+    let mut machine = MachineFrom::<Served>::machine();
+    machine.runs_in(mint_running(AN_ACTORS_NAME))?;
+    let mut world = World::of(machine);
     world.made(OPEN, "ann", owner_input("ann"))?;
     let clerks = world.read(ORDER, ACTOR, "clerk")?;
     if fields_of(&clerks) != Some(vec![TITLE.to_owned()]) {

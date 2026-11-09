@@ -168,6 +168,16 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the pinned runtime, `crates/messaging` under `vendor/temperd`.
 - **Fixed:** 67924c51. A boot pushed out keeps a line above all it ever sent, so nothing of it runs, and the boot that goes is the one first read longest ago.
 
+## 35. A deploy under another move's key was told it committed
+
+- **Scenario:** `a_key_on_the_control_actor_answers_only_its_move` seed 1.
+- **Found at:** bfe90200, in the second round of wrong changes in `docs/DST-STRENGTH.md`.
+- **Wrong:** an app's control actor answered a key by the first commit that held it, whatever that commit was. So a deploy under a proposal's key answered `Committed` at the proposal's position, with no pointer moved, and so did a deploy under another caller's key or of another proposal. A proposal under a deploy's key answered `Proposed` at the deploy's position.
+- **Shown:** `a deploy under a proposal's key must be a conflict of its key, and answered Committed { position: 0 }`.
+- **Not shown:** the first route digests a caller's key with what it is the key of, so through it a proposal's key can't reach a deploy. Another caller's key can, by reading: that digest holds no caller. This was not run through the route.
+- **Where:** our code, `crates/temper-kernel/src/control.rs`.
+- **Fixed:** in the commit that adds this entry. A key answers only the move it made: its kind, its caller and what it wrote. Anything else is `ControlRefusal::KeyConflict`, which the route answers as `key_conflict`.
+
 # Part 2: bugs in the DST harness itself
 
 ## 11. The simulator's wake hid finding 1
