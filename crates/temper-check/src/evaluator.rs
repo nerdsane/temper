@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 use temper_ir::hash::sha256;
 use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::limits::{Count, DepthLeft, MOVE_WORK, RECURSION};
+use temper_ir::limits::{Below, Count, DepthLeft, MOVE_WORK, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_step::calendar::part_of;
 use temper_step::terms::{NameId, Node, Op, Quantifier, TermId, Terms};
@@ -282,10 +282,11 @@ fn numbers(args: &[Value]) -> Result<Vec<i128>, NotRead> {
 }
 
 fn compared(args: &[Value], holds: fn(&i128, &i128) -> bool) -> Result<Value, NotRead> {
-    let [first, second] = numbers(args)?[..] else {
+    let numbers = numbers(args)?;
+    let [first, second] = numbers.as_slice() else {
         return Err(NotRead::NoAnswer);
     };
-    Ok(truth(holds(&first, &second)))
+    Ok(truth(holds(first, second)))
 }
 
 /// What an operator of the language means on its arguments' values. `ite` is not here, since it reads one branch.
@@ -312,13 +313,15 @@ fn operator(op: Op, args: &[Value]) -> Result<Value, NotRead> {
             total.map(number).ok_or(NotRead::NoAnswer)
         }
         Op::Sub => {
-            let [first, second] = numbers(args)?[..] else {
+            let numbers = numbers(args)?;
+            let [first, second] = numbers.as_slice() else {
                 return Err(NotRead::NoAnswer);
             };
-            first.checked_sub(second).map(number).ok_or(NotRead::NoAnswer)
+            first.checked_sub(*second).map(number).ok_or(NotRead::NoAnswer)
         }
         Op::Neg => {
-            let [only] = numbers(args)?[..] else {
+            let numbers = numbers(args)?;
+            let [only] = numbers.as_slice() else {
                 return Err(NotRead::NoAnswer);
             };
             only.checked_neg().map(number).ok_or(NotRead::NoAnswer)
@@ -398,19 +401,19 @@ impl<'a> Evaluator<'a> {
     }
 
     fn read_at(&mut self, term: TermId, depth: DepthLeft) -> Result<Value, NotRead> {
+        let below = depth.deeper().map_err(|_| NotRead::NoAnswer)?;
         let keep = !self.reads_something_bound(term)?;
         if keep && let Some(known) = self.known.get(&term) {
             return known.clone();
         }
-        let read = self.read_anew(term, depth);
+        let read = self.read_anew(term, &below);
         if keep {
             self.known.insert(term, read.clone());
         }
         read
     }
 
-    fn read_anew(&mut self, term: TermId, depth: DepthLeft) -> Result<Value, NotRead> {
-        let below = depth.deeper().map_err(|_| NotRead::NoAnswer)?;
+    fn read_anew(&mut self, term: TermId, below: &Below) -> Result<Value, NotRead> {
         self.charge(0)?;
         let terms = self.terms;
         match terms.node(term).map_err(|_| NotRead::NoAnswer)? {
@@ -442,30 +445,24 @@ impl<'a> Evaluator<'a> {
                     return Ok(Value::Text(literal.to_string()));
                 }
                 if let Some(definition) = self.definitions.get(symbol).copied() {
-                    return self.run_over(&definition, args, below.child());
+                    return self.run_over(&definition, args, below);
                 }
                 let mut values = Vec::new();
                 for arg in args {
                     values.push(self.read_at(*arg, below.child())?);
                 }
-                let touched = values.iter().map(|value| value.parts().len()).sum();
-                self.charge(touched)?;
+                let touched = values.iter().map(|value| value.parts().len());
+                self.charge(touched.fold(0, usize::saturating_add))?;
                 meaning(name, &values)
             }
             Node::Quantified { quantifier, vars, body } => {
                 let [item] = vars.as_slice() else {
                     return Err(NotRead::NoAnswer);
                 };
-                self.quantified(*quantifier, *item, *body, below.child())
+                self.quantified(*quantifier, *item, *body, below)
             }
             Node::Is { .. } | Node::Purified { .. } | Node::Witness { .. } => Err(NotRead::NoAnswer),
         }
-    }
-
-    /// Reads `body` with `var` holding `value`.
-    fn holding(&mut self, var: TermId, value: Value, body: TermId, depth: DepthLeft) -> Result<Value, NotRead> {
-        self.assigned.insert(var, value);
-        self.read_at(body, depth)
     }
 
     /// `forall x. x in over => body`, or `exists x. x in over and body`, over the items in the value side's order,
@@ -475,7 +472,7 @@ impl<'a> Evaluator<'a> {
         quantifier: Quantifier,
         item: TermId,
         body: TermId,
-        depth: DepthLeft,
+        below: &Below,
     ) -> Result<Value, NotRead> {
         let (guard, inner) = match (quantifier, self.terms.node(body)) {
             (Quantifier::Forall, Ok(Node::Op { op: Op::Implies, args }))
@@ -491,15 +488,13 @@ impl<'a> Evaluator<'a> {
         let [_, over] = args.as_slice() else {
             return Err(NotRead::NoAnswer);
         };
-        let below = depth.deeper().map_err(|_| NotRead::NoAnswer)?;
         let items = items_of(&self.read_at(*over, below.child())?)?;
         let settles_on = matches!(quantifier, Quantifier::Exists);
         self.bound.push(item);
         let mut answer = Ok(truth(!settles_on));
         for one in items {
-            let read = self
-                .charge(1)
-                .and_then(|()| self.holding(item, one, inner, below.child()));
+            self.assigned.insert(item, one);
+            let read = self.charge(1).and_then(|()| self.read_at(inner, below.child()));
             match read {
                 Ok(Value::Bool(holds)) if holds == settles_on => {
                     answer = Ok(truth(settles_on));
@@ -521,29 +516,29 @@ impl<'a> Evaluator<'a> {
     }
 
     /// A `filter`, `transform` or `fold` function: its body read for each item, in the value side's order.
-    fn run_over(&mut self, definition: &Definition, args: &[TermId], depth: DepthLeft) -> Result<Value, NotRead> {
-        let below = depth.deeper().map_err(|_| NotRead::NoAnswer)?;
+    fn run_over(&mut self, definition: &Definition, args: &[TermId], below: &Below) -> Result<Value, NotRead> {
         let over = args.first().ok_or(NotRead::NoAnswer)?;
         let over = self.read_at(*over, below.child())?;
         let items = items_of(&over)?;
-        self.bound.push(definition.item);
-        let mut kept = Vec::new();
-        let mut made = Ok(());
         let mut total = match definition.total {
             Some(total) => {
-                self.bound.push(total);
                 let start = args.get(1).ok_or(NotRead::NoAnswer)?;
                 Some((total, self.read_at(*start, below.child())?))
             }
             None => None,
         };
+        self.bound.push(definition.item);
+        self.bound.extend(definition.total);
+        let mut kept = Vec::new();
+        let mut made = Ok(());
         for item in items {
             if let Some((var, so_far)) = &total {
                 self.assigned.insert(*var, so_far.clone());
             }
+            self.assigned.insert(definition.item, item.clone());
             let read = self
                 .charge(1)
-                .and_then(|()| self.holding(definition.item, item.clone(), definition.body, below.child()));
+                .and_then(|()| self.read_at(definition.body, below.child()));
             match (definition.way, read) {
                 (_, Err(why)) => {
                     made = Err(why);
