@@ -207,3 +207,10 @@ scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=7b3fd5eaefcacbdeeeb
 scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=7b3fd5eaefcacbdeeeb88b9908a718bcec623c4a assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
 scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=7b3fd5eaefcacbdeeeb88b9908a718bcec623c4a assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
 scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=7b3fd5eaefcacbdeeeb88b9908a718bcec623c4a assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+
+The lines above can't count: `starting.rs` gained the caller's asking again after them, and the scenario was formatted. The same scenario ran again on the same 4 seeds at the commit below, through `ws-run`, on main's code with nothing taken out, and failed the same way.
+
+scenario=a_drawn_fault_reaches_a_doors_listing seed=0 commit=4299ad596892080787d99ae18dbf2203f27ddb0b assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=1 commit=4299ad596892080787d99ae18dbf2203f27ddb0b assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=2 commit=4299ad596892080787d99ae18dbf2203f27ddb0b assertion=transition 54: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
+scenario=a_drawn_fault_reaches_a_doors_listing seed=3 commit=4299ad596892080787d99ae18dbf2203f27ddb0b assertion=transition 52: 40 doors were asked of actors they don't hold, and the bucket was asked for no listing
