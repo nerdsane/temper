@@ -11,6 +11,7 @@ use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
 use temper_kernel::scope::{InputError, RunningScope};
+use temper_kernel::served::NodeBundles;
 
 use crate::scope::{name_under, running_scope};
 
@@ -81,10 +82,16 @@ impl Txn for HandlerTxn<'_> {
 }
 
 impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
-    async fn activate(ctx: &mut Ctx) -> Result<Self, String> {
+    /// What this node's program started it with.
+    type Given = NodeBundles;
+
+    async fn activate(given: &NodeBundles, ctx: &mut Ctx) -> Result<Self, String> {
         let mut machine = M::machine();
         let mut txn = HandlerTxn::new(ctx);
         machine.runs_in(txn.scope.clone()).map_err(|e| e.0)?;
+        if let Ok(RunningScope::Actor(actor)) = &txn.scope {
+            machine.serves(given.held(&actor.app()));
+        }
         machine.start(&mut txn).map_err(|e| e.0)?;
         let running = txn.scope.clone().ok();
         machine
