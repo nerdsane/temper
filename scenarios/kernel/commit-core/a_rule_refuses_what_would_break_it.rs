@@ -160,7 +160,10 @@ fn script(run: &mut Run) -> Result<(), Failure> {
     let mut waited = 0;
     let fire = loop {
         let log = run.log_on(1, ACCOUNT)?;
-        if let Some(fire) = log.into_iter().find(|commit| commit.caused_by() == Some(armed)) {
+        if let Some(fire) = log
+            .into_iter()
+            .find(|commit| commit.fired.is_some() && commit.caused_by() == Some(armed))
+        {
             break fire;
         }
         if waited > due_in + PAST_ANY_LEASE_MS {
