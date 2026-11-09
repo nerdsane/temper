@@ -9,7 +9,8 @@ Trusting a part means: if it is wrong, a proof here can be wrong with it, and no
 | Part | Why it is trusted |
 |---|---|
 | every kernel crate outside the core | They hold what can't be proved: async shells, sockets, files, and calls into the runtime, wasmtime and Cedar. They decide nothing about a verdict's meaning by the rule of C-02, and simulation and QA check them. Each has its row below. |
-| the crates on C-02's list | Outside no_std crates a core crate may depend on. Each `uses` line in `checks/crates.txt` needs its own row below. There are none today, so no proof rests on one. |
+| the crates on C-02's list | Outside no_std crates a core crate may depend on. Each `uses` line in `checks/crates.txt` needs its own row below. |
+| chacha20poly1305 | RustCrypto's AEAD, on C-02's list for `temper-kernel`'s sealing, and its dependencies with it. No proof here says what it computes: `checks/49-one-log-schema` holds it to the RFC's vector, and a proof of a move says nothing of what a sealed value holds. |
 | the pinned runtime | `vendor/temperd` gives ownership, leases, takeover, one handler at a time, durable commits and timers, and it is not ours to prove. The machine relies only on the nine host facts in SPEC section 0, and S-LOG-06's kit checks each. C-13 and B-13 hold what it may carry. |
 | Verus with its bundled solver | It says every Verus proof here holds, and it trusts Z3 for that, unlike the small checker, which trusts no solver. Its version is pinned by `checks/49-core-proofs`, and the check runs with `--no-cheating`. |
 | rustc | Verus reads Rust through rustc, and the release build is rustc's output: a miscompile breaks what was proved. That includes its derived `Ord` on names, which `names_are_ordered` in the step's proof takes to be a lawful order, and its derived `PartialEq`. The toolchain is pinned in `rust-toolchain.toml`. |
@@ -38,6 +39,8 @@ Trusting a part means: if it is wrong, a proof here can be wrong with it, and no
 | Part | Why it is trusted |
 |---|---|
 | checks/core-proofs/open_marks.py | It makes what Verus reads from what rustc reads, by taking away the marks of comments, so it decides that the two are the same program. It is small, it only removes marks, and a mark may hold only ghost code or a pinned promise. |
+| the commit path's shell | `commit_move` in `temper-kernel` joins what is proved: what the step leaves, what a commit stores of it and the seam's timers. It also reads the log, spells a row and asks the seam, all of which other units are building on, so it isn't proved yet. S-COMMIT-01's scenarios run it. |
+| the step's renamings | That the explorer covers every state within its depth is proved for renamings that change nothing it can miss (`renamings_are_lawful` in `explorer/search.rs`), as Lean's proof of the search assumes too. Each run it reports is replayed through the step, so a renaming that breaks this can lose coverage and can't make up a bug. `checks/48-explorer-search` compares it with the unrenamed search. |
 | the small checker's Rust | Until the Verus proof that it applies exactly the rule table lands, its judgment rests on the code as written, the mutation corpus and Lean's checker agreeing with it on every stored proof. The slice proved so far is how a run ends. |
 
 ## What is not in the base

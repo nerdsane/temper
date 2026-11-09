@@ -6,7 +6,7 @@ namespace Translation.Witness.ArrivalMayStop
 
 abbrev left : Field := ⟨"left", .int⟩
 
-def bank : FollowOn := ⟨"bank", .call ⟨some "finish", some "finish", some "finish", some "finish"⟩, []⟩
+def bank : FollowOn := ⟨"bank", .call noRequest ⟨some "finish", some "finish", some "finish", some "finish"⟩, []⟩
 def requestWithCall : Action := firstMoveOn "T" "request" [setStatus "Waiting"] [bank]
 def finish : Action := laterMove "finish" ["Waiting"]
   [setStatus "Finished", ⟨left, .minusCount (.read .record left) (.literal (100 : Int))⟩]
@@ -21,7 +21,7 @@ theorem nothing_happens_after_the_answer (later : Nat) (atLeast : 2 ≤ later) :
 
 def armed : Queued :=
   let view := moveView blankRow blankRow blankRow
-  arm view (applyEffects requestWithCall.effects view blankRow) 0 bank
+  arm view (applyEffects requestWithCall.effects view blankRow) "T" 0 bank
 
 theorem the_answer_ends_everything : EverythingQueuedEnds app callIsAnswered :=
   everything_ends_if_the_one_follow_on_ends nothing_happens_after_the_answer (queued := armed) rfl

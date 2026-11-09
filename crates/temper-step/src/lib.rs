@@ -25,7 +25,5 @@ pub mod terms;
 pub mod value_side;
 
 pub use interpret::{Decided, Planned, Refusal, Transition};
-pub use one_move::{
-    ActorRecords, Move, Moved, RefusedMove, StepOutcome, TransitionTable, step, transition_under_rules,
-};
+pub use one_move::{ActorRecords, Move, Moved, RefusedMove, StepOutcome, TransitionTable, step};
 pub use value_side::{StepError, ValueSide};

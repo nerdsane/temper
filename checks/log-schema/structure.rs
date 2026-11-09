@@ -7,10 +7,9 @@
 //!   journal writer writes a row of its own form, so nothing may call it, and nothing may take the runtime's
 //!   transaction whole.
 //! - The host's one row writer is the seam's `put` and writes what it is given.
-//! - Files: only admission's verdict store and its solvers' scratch, and an author's bundle tool, which runs on
-//!   the author's own files, write through the I/O crate, each in the one file named below. The I/O crate's own
-//!   writers are the two it has: every way it has of writing a file sits in one of those two functions, and each
-//!   has a caller, so one renamed, or a third beside them, is found.
+//! - Files: only admission's verdict store and its solvers' scratch write through the I/O crate, each in the one
+//!   file named below. The I/O crate's own writers are the two it has: every way it has of writing a file sits in
+//!   one of those two functions, and each has a caller, so one renamed, or a third beside them, is found.
 //!
 //! What this can't see: bytes sent out through the egress door's client, which is door traffic to clippy and
 //! reaches whatever store a destination names (S-DOOR-01 holds the door); a read model that is not in rows; a
@@ -73,10 +72,9 @@ const HOST_FILE: &str = "crates/temper-host/src/lib.rs";
 const HOST_LINE: &str = "self.ctx.put(key, value).map_err(MachineError)";
 const IO_FILE: &str = "crates/temper-io/src/lib.rs";
 /// The files that may write a file through the I/O crate.
-const FILE_WRITERS: [&str; 3] = [
+const FILE_WRITERS: [&str; 2] = [
     "crates/temper-admission/src/store.rs",
     "crates/temper-admission/src/solvers.rs",
-    "crates/temper-bundle/src/bin/temper_bundle.rs",
 ];
 
 fn main() -> ExitCode {

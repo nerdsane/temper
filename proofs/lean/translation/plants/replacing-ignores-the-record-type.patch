@@ -1,0 +1,11 @@
+--- a/Translation/Meaning.lean
++++ b/Translation/Meaning.lean
+@@ -212,7 +212,7 @@
+ /-- This new arming replaces that row: both are of one timer, on one record. Nothing but a timer is replaced. -/
+ def Queued.replaces (armed queued : Queued) : Bool :=
+   armed.kind.isTimer && queued.kind.isTimer && armed.name == queued.name &&
+-    armed.senderType == queued.senderType && armed.sender == queued.sender
++    armed.sender == queued.sender
+ 
+ /-- One row joins the queue. A record holds one arming per timer (`LogSoFar::timers` and `follow_timers` in
+ `temper-kernel`), so a timer armed again leaves no row of its last arming, which then never fires (S-WORK-02).

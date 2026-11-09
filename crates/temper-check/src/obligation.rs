@@ -23,10 +23,10 @@ use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::{STAMP_NAMES, Stamp};
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::{Int, Name, Time, Value};
-use temper_step::interpret::{Decided, Tables};
+use temper_step::interpret::{Decided, Tables, transition};
 use temper_step::terms::{BOOL, INT, NameId, Node, Op, Quantifier, SortId, TermError, TermId, Terms};
 use temper_step::value_side::{Step, StepError, ValueSide};
-use temper_step::{Move, TransitionTable, transition_under_rules};
+use temper_step::{Move, TransitionTable};
 
 /// A function's parameters and result, as [`SIGNATURE`] says them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -842,6 +842,27 @@ pub struct OverTerms {
     pub decided: Step<Decided<TermId>>,
 }
 
+/// The one step, then every generated rule check on the next records it computed, as [`temper_step::step`] runs them.
+fn checked_transition(
+    side: &mut OnTerms,
+    table: &TransitionTable,
+    action: &Action,
+    before: &Tables<TermId>,
+    id: &TermId,
+) -> Step<Decided<TermId>> {
+    let app = table.app();
+    let moved = match transition(side, app, action, before, id)? {
+        Decided::Applied(moved) => moved,
+        Decided::Refused(refusal) => return Ok(Decided::Refused(refusal)),
+    };
+    for check in table.checks() {
+        if let Some(refusal) = check.run(side, app, action, before, &moved) {
+            return Ok(Decided::Refused(refusal));
+        }
+    }
+    Ok(Decided::Applied(moved))
+}
+
 /// Runs the one step over solver terms, its generated rule checks included, on these record types' tables.
 pub fn move_over_terms<'t>(
     table: &TransitionTable,
@@ -858,7 +879,7 @@ pub fn move_over_terms<'t>(
         );
     }
     let id = side.terms.var("id", held);
-    let decided = transition_under_rules(&mut side, table, action, &tables, &id);
+    let decided = checked_transition(&mut side, table, action, &tables, &id);
     Ok(OverTerms {
         side,
         tables,
