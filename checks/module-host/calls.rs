@@ -628,6 +628,12 @@ fn values_cross_as_their_types(broken: &mut Vec<String>) {
         }
     }
 
+    // A value deeper than any value may be stops at the depth limit, on the way in and on the way out.
+    let deepest = (0..=RECURSION.value().0).fold(int(1), |inside, _| Value::List(vec![inside]));
+    if !matches!(to_val(&deepest, depth()), Err(DidNotCross::TooDeep(_))) {
+        broken.push("a value past the depth limit crossed".to_owned());
+    }
+
     // A number past what the interface carries does not wrap.
     let past = Value::Int(Int::from_i128(i128::from(i64::MAX) + 1));
     if !matches!(to_val(&past, depth()), Err(DidNotCross::NotItsType)) {
