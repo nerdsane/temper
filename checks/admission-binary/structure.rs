@@ -806,6 +806,11 @@ fn pinned_tools() -> Option<Vec<(&'static str, PathBuf)>> {
             )?,
         ),
         ("z3", first_file(vec![solvers.join("z3"), small_checker.join("z3/z3")], "z3")?),
+        // Built by `tools/module-compile/pinned.sh` and put beside the solvers on each machine (decision 118).
+        (
+            "module_compile",
+            first_file(vec![solvers.join("module_compile")], "module_compile")?,
+        ),
         (
             "verus",
             first_file(vec![home.join("opt").join(verus), home.join(".local/opt").join(verus)], "verus")?,

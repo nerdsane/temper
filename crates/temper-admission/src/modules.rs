@@ -1142,8 +1142,8 @@ impl ModuleTools for ModuleBuilder {
         let built = built_module_path(&self.store, contract);
         let could_not = |failure: temper_io::IoFailure| format!("{} ({})", failure.doing, failure.kind);
         make_directories(&self.artefacts).map_err(could_not)?;
-        let args = ["artefact".to_string(), built, self.artefacts.clone()];
-        let finished = run_with_input(&self.tools.module_compile, &args, "")
+        let (tools, args) = (&self.tools, ["artefact".to_string(), built, self.artefacts.clone()]);
+        let finished = run_with_input(&tools.module_compile, &args, "")
             .map_err(|failure| format!("the module compiler could not run: {}", could_not(failure)))?;
         let hash = finished.output.trim().to_string();
         let is_a_hash = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());

@@ -277,7 +277,8 @@ fn main() -> ExitCode {
         rustc: rustc.clone(),
         macros: macros.clone(),
         built: built.clone(),
-        module_compile: String::new(),
+        // The pinned compiler, beside the solvers on each machine (decision 118): a module that proves is compiled too.
+        module_compile: format!("{solvers}/module_compile"),
     };
     let mut broken = Vec::new();
     run(&found, solvers, verus_says_nothing, &mut broken);
