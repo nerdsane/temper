@@ -3,15 +3,18 @@
 # every scenario on a few seeds and every script in checks/ but those named below as running none. A
 # function ran if any instance of it ran, and a closure is part of the function around it. The tree is
 # also built with every feature on, so a function behind a switch no check turns on is counted, and
-# found not to have run.
+# found not to have run. A source file of a kernel crate that no compiler read holds code none of this
+# can count, so it fails too.
 #
 # no-unrun-code/not-yet-run.txt names what was already there and unrun when this check landed. A function
-# it does not name fails, and a line stays only until its function runs or goes: promises/held.txt holds
-# this row until the list is empty. Exit 1 means a function ran in no check, and exit 2 that this could
-# not tell.
+# it does not name fails, a line whose function ran or went fails until it is deleted, and so does a line
+# that any version of the file since $list_from did not hold: promises/held.txt holds this row until the
+# list is empty. Exit 1 means one of these, and exit 2 that this could not tell, which a script that did
+# not pass makes of a function that seems not to have run, and of nothing else.
 #
-# What this can't see: two functions a macro makes on one source line count as one, and what a script
-# named below runs counts for nothing.
+# What this can't see: two functions a macro makes on one source line count as one, what a script named
+# below runs counts for nothing, and a build script or a proc macro carries no counters, since it runs in
+# the compiler and is no kernel code.
 # covers = ["C-14"]
 # route = "structure"
 set -uo pipefail
@@ -26,6 +29,8 @@ run_no_kernel_code=(
 )
 seeds="1 2 3"
 list=checks/no-unrun-code/not-yet-run.txt
+# The list only shrinks from this commit's version of it on.
+list_from=6d9d3fd6c755520b9a4e250c09ab907e0f32bf8a
 
 cannot_tell() {
     echo "no-unrun-code: $*" >&2
@@ -44,40 +49,56 @@ parent="${CARGO_TARGET_DIR:-$root/target}"
 mkdir -p "$parent" || cannot_tell "no place to build"
 work="$(mktemp -d -p "$(cd "$parent" && pwd -P)" no-unrun-code.XXXXXX)" || cannot_tell "no place to build"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/bin" "$work/kept" "$work/empty" "$work/objects" "$work/profiles" || cannot_tell "no place to build"
+mkdir -p "$work/bin" "$work/kept" "$work/empty" "$work/objects" "$work/profiles" "$work/scripts" ||
+    cannot_tell "no place to build"
 
-# rustc for cargo and for a script that calls it. A script deletes the programs it builds for itself,
-# and a profile can be read only with the program that wrote it, so they are kept. A build for no
-# operating system runs nothing here, and has no runtime for this to write a profile with. A macro built
-# this way runs inside rustc, and `temper-v2` gives the cargo it runs no variable but its own list, so
-# rustc is told here where a profile goes. Otherwise each macro writes one into the tree.
+# Each program writes its profile here, whatever environment and directory a check runs it in. rustc can't
+# name the place, so the linker hands the profile runtime this name in place of rustc's default.
+profile="$work/profiles/%p-%m.profraw"
+cat >"$work/profile-name.rs" <<NAME
+#![no_std]
+#[unsafe(no_mangle)]
+pub static __wrap___llvm_profile_filename: [u8; $((${#profile} + 1))] = *b"$profile\0";
+NAME
+"$real_rustc" --edition 2024 --crate-type=lib --emit=obj -o "$work/profile-name.o" "$work/profile-name.rs" ||
+    cannot_tell "no place to build"
+
+# rustc for cargo and for a script that calls it. A script deletes the programs it builds for itself, and a
+# profile can be read only with the program that wrote it, so each is kept. Left as it is: what rustup would
+# send to another toolchain, which builds none of the tree's code, a build for no operating system, which
+# runs nothing here and has no runtime to write a profile with, what runs in the compiler, whose directory
+# is the tree, and what v2's own functions stand on, which needs no counters and costs less without.
 cat >"$work/bin/rustc" <<SHIM
 #!/usr/bin/env bash
-export LLVM_PROFILE_FILE="$work/profiles/%p-%m.profraw"
+compiler="\$(rustup which rustc 2>/dev/null)" || compiler="$real_rustc"
+[ "\$compiler" = "$real_rustc" ] || exec "\$compiler" "\$@"
 case " \$* " in
-*unknown-none*) exec "$real_rustc" "\$@" ;;
-# Only v2's own functions are counted below. What they stand on needs no counters, and costs less without.
-*/registry/src/*|*" vendor/temperd/"*|*/vendor/temperd/*) exec "$real_rustc" "\$@" ;;
+*unknown-none* | *" --crate-type proc-macro "* | *" --crate-name build_script_"*) exec "$real_rustc" "\$@" ;;
+*/registry/src/* | *" vendor/temperd/"* | */vendor/temperd/*) exec "$real_rustc" "\$@" ;;
 esac
-"$real_rustc" "\$@" -Cinstrument-coverage || exit
-out=
-while [ \$# -gt 1 ]; do
-    [ "\$1" = -o ] && out="\$2"
+"$real_rustc" "\$@" -Cinstrument-coverage -Clink-arg=-Wl,--wrap=__llvm_profile_filename \\
+    "-Clink-arg=$work/profile-name.o" || exit
+out= dir= name= extra=
+while [ \$# -gt 0 ]; do
+    case "\$1" in
+    -o) out="\$2" ;;
+    --out-dir) dir="\$2" ;;
+    --crate-name) name="\$2" ;;
+    extra-filename=*) extra="\${1#*=}" ;;
+    esac
     shift
 done
-if [ -n "\$out" ] && [ -x "\$out" ]; then
+out="\${out:-\$dir/\$name\$extra}"
+if [ -f "\$out" ] && [ -x "\$out" ]; then
     cp "\$out" "$work/kept/\$\$-\${out##*/}"
 fi
 SHIM
 chmod +x "$work/bin/rustc" || cannot_tell "no place to build"
 export PATH="$work/bin:$PATH" RUSTC="$work/bin/rustc" CARGO_TARGET_DIR="$work/target"
-# The scripts below link what this build holds, with coverage on, and don't build it again.
-export TEMPER_V2_CHECK_LIBS="$work/target"
-export LLVM_PROFILE_FILE="$work/profiles/%p-%m.profraw"
 
 cargo build -q --locked --workspace || cannot_tell "the tree did not build with coverage on"
 
-# The scenarios as dst runs them: no environment but where the profile goes, in an empty directory.
+# The scenarios as dst runs them: no environment, in an empty directory.
 # Whether one passes is 60-dst's to say, and what it ran before it failed still ran.
 scenarios="$CARGO_TARGET_DIR/debug/temper-scenarios"
 (cd "$work/empty" && env -i "$scenarios" --list) >"$work/scenarios" || cannot_tell "temper-scenarios --list failed"
@@ -86,14 +107,24 @@ while read -r name; do
         echo "$name --seed $seed"
     done
 done <"$work/scenarios" >"$work/runs"
-(cd "$work/empty" && xargs -P "$(nproc)" -L 1 env -i "LLVM_PROFILE_FILE=$LLVM_PROFILE_FILE" "$scenarios" --run \
-    <"$work/runs" >/dev/null 2>&1)
+(cd "$work/empty" && xargs -P "$(nproc)" -L 1 env -i "$scenarios" --run <"$work/runs" >/dev/null 2>&1)
 
 # Whether each passes is its own result, and what it ran before it failed still ran. But what looks unrun
 # below may be what a failed one would have run.
+#
+# The scripts run side by side, and each finds this build and does not build it again. But each has a copy
+# of the directory of its own, of hard links, as cargo's lock covers no more than one build: one script's
+# build puts its own files at the names above deps/, where another that has just finished building reads
+# a library, a program or the MIR beside it. What a script builds goes with its copy, and its programs are
+# kept.
 run_script() {
     local script="$(basename "$1")"
-    "$1" >"$work/said-$script" 2>&1 || echo "checks/$script: $(tail -n 1 "$work/said-$script")" >>"$work/did-not-pass"
+    local target="$work/scripts/$script"
+    cp -al "$work/target" "$target" && rm -f "$target"/*/.cargo-lock ||
+        { echo "checks/$script: no place to build" >>"$work/did-not-pass"; return; }
+    CARGO_TARGET_DIR="$target" TEMPER_V2_CHECK_LIBS="$target" "$1" >"$work/said-$script" 2>&1 ||
+        echo "checks/$script: $(tail -n 1 "$work/said-$script")" >>"$work/did-not-pass"
+    rm -rf "$target"
 }
 export -f run_script
 export work
@@ -108,11 +139,6 @@ did_not_pass=()
 if [ -f "$work/did-not-pass" ]; then
     mapfile -t did_not_pass <"$work/did-not-pass"
 fi
-
-# A program a script runs with no environment writes its profile where it stands, which may be this tree.
-# What it ran still ran, and the tree must end as it began, or no check after this one runs.
-find . -path ./target -prune -o -path ./.git -prune -o -type f -name 'default_*.profraw' \
-    -exec mv -t "$work/profiles" {} +
 
 # Only now, so nothing above runs what only this build turns on. Its code is counted and never run.
 cargo build -q --locked --workspace --all-features || cannot_tell "the tree did not build with every feature on"
@@ -134,8 +160,7 @@ objects=()
 while IFS= read -r -d '' object; do
     objects+=(-object "$object")
 done < <(find "$work/objects" -type f -name '*.o' -print0
-    find "$work/kept" -type f -print0
-    find "$CARGO_TARGET_DIR" -type f -executable -path '*/deps/*' ! -name '*.so' -print0)
+    find "$work/kept" -type f -print0)
 
 find "$work/profiles" -type f -name '*.profraw' >"$work/profile-list"
 "$tools/llvm-profdata" merge -sparse -f "$work/profile-list" -o "$work/merged.profdata" 2>"$work/said" || {
@@ -179,18 +204,45 @@ grep -v '^#' "$list" | LC_ALL=C sort >"$work/listed" || true
 
 not_listed="$(LC_ALL=C comm -23 "$work/unrun" "$work/listed")"
 gone="$(LC_ALL=C comm -13 "$work/unrun" "$work/listed")"
-if [ -n "$gone" ]; then
-    echo "no-unrun-code: these lines of $list have run or gone, and can leave it:"
-    sed 's/^/  /' <<<"$gone"
+
+# What the builds read, from rustc's own dep-info. A file none of them read is in no table above.
+find "$CARGO_TARGET_DIR" -type f -path '*/deps/*.d' -exec sed -n 's/^\(.*\.rs\):$/\1/p' {} + |
+    sed "s|^$root/||" | LC_ALL=C sort -u >"$work/read"
+if [ ! -s "$work/read" ]; then
+    cannot_tell "no dep-info says what the builds read"
 fi
+find crates -type f -name '*.rs' | grep -Ev "^crates/($harness)/" | LC_ALL=C sort >"$work/sources"
+unread="$(LC_ALL=C comm -23 "$work/sources" "$work/read")"
+
+# The list only shrinks: each line here must be in every version of the file since $list_from, so a line
+# taken out and put back is seen too. A branch older than $list_from has an older list, which says nothing,
+# and a merge is read as what it made and not as what either side had.
+git merge-base --is-ancestor "$list_from" HEAD || cannot_tell "$list_from is not in this checkout's history"
+versions="$(git rev-list --full-history --ancestry-path "$list_from..HEAD" -- "$list")" ||
+    cannot_tell "git could not say how $list changed"
+added="$(for version in "$list_from" $versions; do
+    git show "$version:$list" | grep -v '^#' | LC_ALL=C sort | LC_ALL=C comm -23 "$work/listed" -
+done | LC_ALL=C sort -u)"
+
 echo "no-unrun-code: $ran of $(wc -l <"$work/functions") functions in kernel code ran," \
     "and $(LC_ALL=C comm -12 "$work/unrun" "$work/listed" | wc -l) still unrun are on the list"
+broken=0
+say_broken() {
+    echo "no-unrun-code: $1"
+    sed 's/^/  /' <<<"$2"
+    broken=1
+}
+[ -z "$unread" ] || say_broken "no compiler read these files, so nothing runs them. Wire them in, or delete them:" "$unread"
+[ -z "$added" ] || say_broken "these lines of $list were not always there, and it only shrinks. Run each, or delete it:" "$added"
+[ -z "$gone" ] || say_broken "these lines of $list have run or gone. Delete them from it, so none can stop running unseen:" "$gone"
 if [ -n "$not_listed" ]; then
-    echo "no-unrun-code: these functions ran in no check. Run each in one, or delete it:"
-    sed 's/^/  /' <<<"$not_listed"
+    say_broken "these functions ran in no check. Run each in one, or delete it:" "$not_listed"
+    # What a script that did not pass would have run may be what looks unrun here. Nothing else above depends on it.
     if [ "${#did_not_pass[@]}" -gt 0 ]; then
         printf '  %s\n' "${did_not_pass[@]}" >&2
-        cannot_tell "those checks did not pass here, and may have run these"
+        if [ -z "$unread$added$gone" ]; then
+            cannot_tell "those checks did not pass here, and may have run these"
+        fi
     fi
-    exit 1
 fi
+exit "$broken"
