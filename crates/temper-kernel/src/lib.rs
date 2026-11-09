@@ -18,6 +18,7 @@ pub mod claims;
 pub mod commit;
 pub mod dedup;
 pub mod deploy;
+pub mod effects;
 pub mod journal;
 pub mod keys;
 pub mod log;

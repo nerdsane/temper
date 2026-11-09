@@ -116,7 +116,13 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the promise, not the code. The code does what the model's `Request` and S-1(c) say.
 - **Fixed:** not fixed. A default on S-COMMIT-03 reads a refusal as answering only its own attempt, as of the position it names, and that waits on Sesh. So a receipt settles a key and a refusal does not, while a caller has another attempt out. Nothing holds a client to any way of retrying.
 
-## 24. A claim that reached another actor ran there
+## 25. A commit a full disk refuses is tried again at once, for as long as the disk stays full
+
+- **Scenario:** `every_asked_effect_reaches_the_door` seeds 34, 147 and 229, in this unit's first runs of it.
+- **Where:** the pinned runtime, `Execution`'s commit failure and `Timers`' reconcile. A due timer's run whose commit fails with "database or disk is full" rolls back and runs again with no wait, and so does the library run that moves its wake entry, each with its own PUT and DELETE of that entry in the bucket. On a real node that is a loop of bucket writes until the disk has room, and in a run a drive with no time passing never ends ("a drive was still going after 20000 steps").
+- **Fixed:** open in the runtime. The simulator's tick now holds a bounded number of steps while a disk is full, so time does pass and the disk's term ends (finding 26).
+
+## 28. A claim that reached another actor ran there
 
 - **Scenario:** `each_value_stays_with_one_record_under_faults`, seeds 782, 799, 813, 839 and 848, among 14 of 1000.
 - **Found at:** 3f671143.
@@ -124,7 +130,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: `MoveMachine::handle`.
 - **Fixed:** 80be6785, where each runs only on the actor it names.
 
-## 25. After the faults, some actors stay unreachable with a node lost for good
+## 29. After the faults, some actors stay unreachable with a node lost for good
 
 - **Scenario:** `each_value_stays_with_one_record_under_faults` with its reads retried across nodes, as written in that unit's issue to its scenario writer, seeds 94 and 119 of 300.
 - **Found at:** bca5a991, on a scratch copy of the scenario.
@@ -226,6 +232,18 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** `a_restore_holds_every_answered_write` said `load-0 restored at epoch 4 without write commit/00000000000000000003, answered in epoch 2`, and no caller was told of that commit. On one holder, `FinishLine/c6-25` ran and was refused, and a repeat of it ran after the line existed and committed at position 3. The library kept what both runs made under one entry, so the check that let the first run's refusal go also let go position 3, which was not yet durable. The node died before it was, and losing it was legal.
 - **Where:** the simulator, in the assertion library.
 - **Fixed:** this commit. A holder's entry keeps each run's writes in the order its runs ended, and a check lets go only the run it releases. With one run to a body, which is every scenario before the driver, it says what it said before. `checks/45-assertion-backends` still breaks it on its planted runs.
+
+## 26. A drive could never end while a disk stayed full
+
+- **Scenario:** `every_asked_effect_reaches_the_door` seeds 34, 147 and 229, in this unit's first runs of it.
+- **Where:** `Sim::pass_where`. It drove every step of work between ticks of time, and finding 25's loop has no end with no time passing, so a run that had done nothing wrong failed as wedged.
+- **Fixed:** `Sim::work_of_a_tick`, in the push that adds this line.
+
+## 27. A wake delivered to its own node read as crossing a cut
+
+- **Scenario:** `every_asked_effect_reaches_the_door` seeds 436 and 752, in this unit's first runs of it.
+- **Where:** `watch.rs`, `crosses_the_line`. Scans on two sides of a cut can each hold a wake of one entry, and the check read the first it found, not the delivering node's own, so a run that had done nothing wrong failed with "DeliverWake crossed a partition".
+- **Fixed:** the check now holds it to all of that entry's wakes, in the push that adds this line.
 
 ## 20. A roll going when the faults ended left a node draining for good
 
