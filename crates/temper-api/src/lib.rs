@@ -58,7 +58,8 @@ use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, PlatformPositio
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::history::{HistoryCursor, HistoryOutcome, HistoryPage, HistoryRequest, history_outcome};
 use temper_kernel::outcome::{
-    CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, heard_refusal, read_outcome, write_outcome,
+    CallEnded, FailureCode, ReadOutcome, ReadRequest, WriteOutcome, chain_head_named, heard_refusal, read_outcome,
+    write_outcome,
 };
 use temper_kernel::platform::{
     CLUSTER_LOG, PlatformAction, PlatformReply, PlatformRequest, app_in, app_value, field, is_a_key_set,
@@ -78,12 +79,18 @@ use crate::json::{as_value, object, parse, quoted, written};
 use crate::kernel_routes::KERNEL_ROUTES;
 use crate::query::{CHECK_ONLY, EXPAND, ListAsk, Options, PageAsked, SELECT, option_named};
 use crate::refusal::{
-    Status, answer, document, of_caller, of_control, of_move, of_platform, refused, refused_for, refused_naming,
-    telling, unavailable,
+    Status, answer, by_policy, document, of_caller, of_control, of_move, of_platform, refused, refused_for,
+    refused_naming, telling, unavailable,
 };
 use crate::route::{Describing, Route, actor_of, route_of};
 pub use crate::status::{NodeAsk, NodeHeard};
 use crate::status::{StatusAsked, StatusAt};
+
+/// The chain head an answer names, as text a client keeps (S-LOG-07).
+fn head_text(ended: CallEnded<'_>) -> String {
+    let head = chain_head_named(ended).unwrap_or_default();
+    head.iter().map(|byte| format!("{byte:02x}")).collect()
+}
 
 /// What a body of each kind is, as its answer's header says it.
 const XML_TYPE: &str = "application/xml";
@@ -2045,6 +2052,7 @@ impl Api {
                         &[
                             ("actor", quoted(&reflects.actor)),
                             ("position", position.to_string()),
+                            ("chain_head", quoted(&head_text(ended))),
                             ("bundle", quoted(bundle)),
                             ("fields", form),
                         ],
@@ -2087,6 +2095,9 @@ impl Api {
     /// reason naming what changed, while a request it still takes never comes here, so an additive version breaks none
     /// (S-READ-03, S-EVOLVE-06). This is after its actor's repeat check, so a repeat already had its first receipt.
     fn of_refused_move(reason: &RefusedFor, served: &MoveServed, told: Option<&TypedRefusal>) -> ApiAnswer {
+        if by_policy(told) {
+            return of_move(reason, told);
+        }
         let undeclared = matches!(reason, RefusedFor::UndeclaredAction);
         let what_changed = if undeclared {
             Some(format!("no action {}", served.action.as_str()))
@@ -2098,15 +2109,13 @@ impl Api {
         if let (Some(pinned), Some(what_changed)) = (&served.pinned, what_changed)
             && *pinned != served.bundle
         {
-            return answer(
-                Status::Refused,
-                &[
-                    ("code", quoted("pinned_version_broken")),
-                    ("pinned", quoted(pinned)),
-                    ("served", quoted(&served.bundle)),
-                    ("what_changed", quoted(&what_changed)),
-                ],
-            );
+            let fields = vec![
+                ("code", quoted("pinned_version_broken")),
+                ("pinned", quoted(pinned)),
+                ("served", quoted(&served.bundle)),
+                ("what_changed", quoted(&what_changed)),
+            ];
+            return telling(Status::Refused, fields, told);
         }
         if undeclared {
             let fields = vec![
@@ -2374,6 +2383,7 @@ impl Api {
                         &[
                             ("actor", quoted(&receipt.actor)),
                             ("position", receipt.position.to_string()),
+                            ("chain_head", quoted(&head_text(ended))),
                             ("bundle", quoted(bundle)),
                             ("mark", quoted(mark)),
                         ],

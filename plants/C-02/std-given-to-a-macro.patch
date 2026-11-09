@@ -1,14 +1,14 @@
 check: 41-crate-graph
 why: a shell crate hands std to a macro, so no path names the filesystem.
 
-diff --git a/crates/temper-serve/Cargo.toml b/crates/temper-serve/Cargo.toml
+diff --git a/crates/temper-bundle/Cargo.toml b/crates/temper-bundle/Cargo.toml
 new file mode 100644
-index 0000000..4ac1295
+index 00000000..22e97e96
 --- /dev/null
-+++ b/crates/temper-serve/Cargo.toml
++++ b/crates/temper-bundle/Cargo.toml
 @@ -0,0 +1,9 @@
 +[package]
-+name = "temper-serve"
++name = "temper-bundle"
 +version = "0.1.0"
 +edition.workspace = true
 +license.workspace = true
@@ -16,11 +16,11 @@ index 0000000..4ac1295
 +
 +[lints]
 +workspace = true
-diff --git a/crates/temper-serve/src/lib.rs b/crates/temper-serve/src/lib.rs
+diff --git a/crates/temper-bundle/src/lib.rs b/crates/temper-bundle/src/lib.rs
 new file mode 100644
-index 0000000..fe49fe2
+index 00000000..fe49fe24
 --- /dev/null
-+++ b/crates/temper-serve/src/lib.rs
++++ b/crates/temper-bundle/src/lib.rs
 @@ -0,0 +1,9 @@
 +//! A planted crate.
 +macro_rules! door {
