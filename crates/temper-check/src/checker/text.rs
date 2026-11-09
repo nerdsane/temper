@@ -99,8 +99,8 @@ impl<'a> Sexp<'a> {
 // takes, and reads what it reads.
 
 /// How many bytes of whitespace start here: what `char::is_whitespace` takes, Unicode's `White_Space`, in UTF-8.
-/// Verus has no statement of `char::is_whitespace`, so that this is that table is read against Unicode, not proved.
-/// A question holds only its space, tab and line's end.
+/// That this table is that one is read against `vstd`'s `is_white_space`, not proved. A question holds only its space,
+/// tab and line's end.
 pub open spec fn whitespace_width(b: Seq<u8>, at: int) -> int {
     if 0 <= at < b.len() && (b'\x09' <= b[at] <= b'\x0D' || b[at] == b'\x20') {
         1
@@ -287,13 +287,6 @@ pub open spec fn holds_bytes(piece: &str, b: Seq<u8>, from: int, to: int) -> boo
     piece.spec_bytes() == b.subrange(from, to)
 }
 
-/// Whether this cut gives what `str::get` gives, which rustc's library is trusted for. Verus holds no statement of
-/// `str::get`, so nothing here can call it. No promise that what the reader takes is the grammar's rests on this:
-/// the reader compares each piece with the bytes it asked for. Only that it takes all the grammar does.
-pub closed spec fn cuts_right<C: ?Sized>(cut: &C) -> bool {
-    arbitrary()
-}
-
 // ---- what the code reads by ----
 
 /// Nothing goes back, and past a text's end nothing moves.
@@ -376,21 +369,8 @@ pub open spec fn after_these(these: Seq<Read>, rest: Option<(Seq<Read>, int)>) -
 }
 @*/
 
-/// How a text is cut into words, which Verus has no statement for. Whatever it gives, the reader takes a piece only
-/// if it holds the bytes it asked for.
-pub trait Cut {
-    /// The piece of a text between these bytes, if they are on a character's edges.
-    fn cut<'t>(&self, text: &'t str, from: usize, to: usize) -> Option<&'t str> /*@ named piece @*/
-    /*@
-        ensures
-            cuts_right(self) && from <= to <= text.spec_bytes().len()
-                && is_char_boundary(text.spec_bytes(), from as int) && is_char_boundary(text.spec_bytes(), to as int)
-                ==> (piece matches Some(found) && found.spec_bytes() == text.spec_bytes().subrange(from as int, to as int)),
-    @*/;
-}
-
-/// The piece of a text between these bytes, which the reader holds to those bytes whatever the cut says.
-fn piece<'t, C: Cut>(cut: &C, text: &'t str, bytes: &[u8], from: usize, to: usize) -> Result<&'t str, Why> /*@ named found @*/
+/// The piece of a text between these bytes.
+fn piece<'t>(text: &'t str, bytes: &[u8], from: usize, to: usize) -> Result<&'t str, Why> /*@ named found @*/
 /*@
     requires
         bytes@ == text.spec_bytes(),
@@ -398,22 +378,22 @@ fn piece<'t, C: Cut>(cut: &C, text: &'t str, bytes: &[u8], from: usize, to: usiz
     ensures
         match found {
             Ok(held) => holds_bytes(held, bytes@, from as int, to as int),
-            Err(_) => !cuts_right(cut) || !is_char_boundary(bytes@, from as int) || !is_char_boundary(bytes@, to as int),
+            Err(_) => !is_char_boundary(bytes@, from as int) || !is_char_boundary(bytes@, to as int),
         },
 @*/ {
-    let Some(held) = cut.cut(text, from, to) else {
+    /*@ proof { encode_utf8_valid_utf8(text@); } @*/
+    if !text.is_char_boundary(from) {
         return Err(Why::Malformed);
-    };
-    let Some(wanted) = bytes.get(from..to) else {
-        return Err(Why::Malformed);
-    };
-    /*@ proof { assert(wanted@ =~= bytes@.subrange(from as int, to as int)); } @*/
-    if held.as_bytes() == wanted {
-        /*@ proof { assert(held.spec_bytes() =~= wanted@); } @*/
-        Ok(held)
-    } else {
-        Err(Why::Malformed)
     }
+    let (_, rest) = text.split_at(from);
+    let length = to.saturating_sub(from);
+    /*@ proof { an_edge_stays_an_edge(bytes@, from as int, to as int); } @*/
+    if !rest.is_char_boundary(length) {
+        return Err(Why::Malformed);
+    }
+    let (held, _) = rest.split_at(length);
+    /*@ proof { assert(held.spec_bytes() =~= bytes@.subrange(from as int, to as int)); } @*/
+    Ok(held)
 }
 
 /// Where the whitespace that starts here ends, if any does.
@@ -553,6 +533,26 @@ fn next_quote(bytes: &[u8], from: usize) -> Option<usize> /*@ named quote @*/
 }
 
 /*@
+/// An edge of a text is an edge of what follows another of its edges.
+proof fn an_edge_stays_an_edge(b: Seq<u8>, from: int, to: int)
+    requires
+        valid_utf8(b),
+        is_char_boundary(b, from),
+        0 <= from <= to <= b.len(),
+    ensures
+        is_char_boundary(b, to) ==> is_char_boundary(b.subrange(from, b.len() as int), to - from),
+{
+    valid_utf8_split(b, from);
+    let rest = b.subrange(from, b.len() as int);
+    assert(b[from..] =~= rest);
+    is_char_boundary_start_end_of_seq(rest);
+    if to < b.len() {
+        is_char_boundary_iff_not_is_continuation_byte(b, to);
+        is_char_boundary_iff_not_is_continuation_byte(rest, to - from);
+        assert(rest[to - from] == b[to]);
+    }
+}
+
 /// A text's bytes are UTF-8, and each character ends on a character's edge.
 proof fn edge_past_a_character(b: Seq<u8>, at: int)
     requires
@@ -779,13 +779,7 @@ proof fn past_comment_edge_anywhere(b: Seq<u8>, at: int)
 @*/
 
 /// One S-expression, from a place that holds neither blank space nor a text's end.
-fn read_one<'t, C: Cut>(
-    cut: &C,
-    text: &'t str,
-    bytes: &[u8],
-    at: usize,
-    depth: DepthLeft,
-) -> Result<(Sexp<'t>, usize), Why> /*@ named read @*/
+fn read_one<'t>(text: &'t str, bytes: &[u8], at: usize, depth: DepthLeft) -> Result<(Sexp<'t>, usize), Why> /*@ named read @*/
 /*@
     requires
         bytes@ == text.spec_bytes(),
@@ -799,7 +793,7 @@ fn read_one<'t, C: Cut>(
                 &&& at < after <= bytes@.len()
                 &&& is_char_boundary(bytes@, after as int)
             },
-            Err(_) => !cuts_right(cut) || one_at(bytes@, at as int, depth.levels()) is None,
+            Err(_) => one_at(bytes@, at as int, depth.levels()) is None,
         },
     decreases depth.levels(),
 @*/ {
@@ -845,7 +839,7 @@ fn read_one<'t, C: Cut>(
                 return Ok((Sexp::List(items), start.saturating_add(1)));
             }
             /*@ let ghost before = items@; @*/
-            let (item, after) = read_one(cut, text, bytes, start, below.child())?;
+            let (item, after) = read_one(text, bytes, start, below.child())?;
             items.push(item);
             /*@
             proof {
@@ -865,7 +859,7 @@ fn read_one<'t, C: Cut>(
             return Err(Why::Malformed);
         };
         /*@ proof { edge_past_one_byte(bytes@, end as int); is_char_boundary_iff_not_is_continuation_byte(bytes@, end as int); } @*/
-        let quoted = piece(cut, text, bytes, from, end)?;
+        let quoted = piece(text, bytes, from, end)?;
         return Ok((Sexp::Quoted(quoted), end.saturating_add(1)));
     }
     if matches!(first, Some(b')')) {
@@ -873,17 +867,17 @@ fn read_one<'t, C: Cut>(
     }
     let end = end_of_word(bytes, at);
     /*@ proof { edge_at_the_end_of_a_word(bytes@, at as int); word_end_goes_on(bytes@, at + 1); settled_means_no_blank(bytes@, at as int); } @*/
-    let word = piece(cut, text, bytes, at, end)?;
+    let word = piece(text, bytes, at, end)?;
     Ok((Sexp::Word(word), end))
 }
 
-/// Reads all the S-expressions in a text, however it cuts them, each with the levels this limit gives.
-pub fn read_sexps_by<'t, C: Cut>(cut: &C, top: Limit<Levels>, text: &'t str) -> Result<Vec<Sexp<'t>>, Why> /*@ named read @*/
+/// Reads all the S-expressions in a text, each with the levels this limit gives.
+pub fn read_sexps_by<'t>(top: Limit<Levels>, text: &'t str) -> Result<Vec<Sexp<'t>>, Why> /*@ named read @*/
 /*@
     ensures
         match read {
             Ok(found) => all_at(text.spec_bytes(), 0, top.levels()) == Some(shapes(found@, found@.len() as int)),
-            Err(_) => !cuts_right(cut) || all_at(text.spec_bytes(), 0, top.levels()) is None,
+            Err(_) => all_at(text.spec_bytes(), 0, top.levels()) is None,
         },
 @*/ {
     /*@ proof { encode_utf8_valid_utf8(text@); is_char_boundary_start_end_of_seq(text.spec_bytes()); } @*/
@@ -910,7 +904,7 @@ pub fn read_sexps_by<'t, C: Cut>(cut: &C, top: Limit<Levels>, text: &'t str) -> 
             return Ok(found);
         }
         /*@ let ghost before = found@; @*/
-        let (one, after) = read_one(cut, text, bytes, start, DepthLeft::of(top))?;
+        let (one, after) = read_one(text, bytes, start, DepthLeft::of(top))?;
         found.push(one);
         /*@
         proof {
@@ -928,18 +922,9 @@ pub fn read_sexps_by<'t, C: Cut>(cut: &C, top: Limit<Levels>, text: &'t str) -> 
 
 /*@ } @*/
 
-/// What the reader runs on: a piece of the text, by `str::get`.
-pub(super) struct BySlicing;
-
-impl Cut for BySlicing {
-    fn cut<'t>(&self, text: &'t str, from: usize, to: usize) -> Option<&'t str> {
-        text.get(from..to)
-    }
-}
-
 /// Reads all the S-expressions in a text.
 pub fn read_sexps(text: &str) -> Result<Vec<Sexp<'_>>, Why> {
-    read_sexps_by(&BySlicing, RECURSION, text)
+    read_sexps_by(RECURSION, text)
 }
 
 /*@ verus! { @*/
@@ -3390,14 +3375,9 @@ pub struct ReadQuestion {
     pub canonical: String,
 }
 
-/// Reads a question into an arena, however it cuts its words, with the levels this limit gives. Its facts are closed:
+/// Reads a question into an arena, with the levels this limit gives. Its facts are closed:
 /// the text has no way to write a free variable.
-pub fn read_question_by<C: Cut>(
-    cut: &C,
-    top: Limit<Levels>,
-    terms: &mut Terms,
-    text: &str,
-) -> Result<ReadQuestion, Why> /*@ named read @*/
+pub fn read_question_by(top: Limit<Levels>, terms: &mut Terms, text: &str) -> Result<ReadQuestion, Why> /*@ named read @*/
 /*@
     requires
         old(terms).ready(),
@@ -3422,7 +3402,7 @@ pub fn read_question_by<C: Cut>(
     if !is_plain_text(text) {
         return Err(Why::Unsupported);
     }
-    let commands = read_sexps_by(cut, top, text)?;
+    let commands = read_sexps_by(top, text)?;
     /*@ let ghost reads = shapes(commands@, commands@.len() as int); @*/
     /*@ proof { shapes_hold_each(commands@, commands@.len() as int); } @*/
     for command in /*@ one: @*/ commands.iter()
@@ -4889,7 +4869,7 @@ pub struct Question {
 
 /// Reads a question into an arena. Its facts are closed: the text has no way to write a free variable.
 pub fn read_question(terms: &mut Terms, text: &str) -> Result<Question, Why> {
-    let read = read_question_by(&BySlicing, RECURSION, terms, text)?;
+    let read = read_question_by(RECURSION, terms, text)?;
     Ok(Question {
         facts: read.facts,
         obligation: sha256(read.canonical.as_bytes()),
