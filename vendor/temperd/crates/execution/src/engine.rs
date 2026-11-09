@@ -467,8 +467,11 @@ impl Engine {
                 pointer,
             } => {
                 if self.current(&activation) {
-                    let could_tell = pointer.is_ok();
-                    self.hook_ran(activation, true, pointer.unwrap_or(None), could_tell);
+                    match pointer {
+                        Ok(pointer) => self.hook_ran(activation, true, pointer),
+                        // It read nothing, so it says nothing of the pointer, and the load fails.
+                        Err(_) => self.tell_core(Event::HookFailed(activation)),
+                    }
                 }
             }
         }
@@ -861,19 +864,13 @@ impl Engine {
                 });
             }
             Some((activation, still_owner, _)) => {
-                self.hook_ran(activation, still_owner, None, true);
+                self.hook_ran(activation, still_owner, None);
             }
             None => {}
         }
     }
     /// The start hook has done what it can.
-    fn hook_ran(
-        &mut self,
-        activation: Activation,
-        still_owner: bool,
-        pointer: Option<Vec<u8>>,
-        could_tell: bool,
-    ) {
+    fn hook_ran(&mut self, activation: Activation, still_owner: bool, pointer: Option<Vec<u8>>) {
         let snapshot_stored = self.node.status(&activation.actor).built_txid >= 1;
         self.out.push(Output::StartHook {
             activation: activation.clone(),
@@ -882,11 +879,7 @@ impl Engine {
             pointer,
         });
         if still_owner {
-            self.tell_core(if could_tell {
-                Event::HookDone(activation)
-            } else {
-                Event::HookFailed(activation)
-            });
+            self.tell_core(Event::HookDone(activation));
         }
     }
 

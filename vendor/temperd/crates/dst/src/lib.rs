@@ -1240,7 +1240,9 @@ impl<A: Actor> Cluster<A> {
                 let limit = self.skew_limit_ms();
                 let run_wall = self.wall;
                 let h = self.nodes.get(&n).ok_or("node not booted")?;
-                let wall = h.clock.wall_ms.load(Ordering::Relaxed);
+                // A jump ahead is its own and ends by itself, so skew is measured without it.
+                let ahead = h.clock.ahead_ms.load(Ordering::Relaxed);
+                let wall = h.clock.wall_ms.load(Ordering::Relaxed).saturating_sub(ahead);
                 let skewed = wall.saturating_add_signed(delta);
                 let skewed = limit.map_or(skewed, |limit| {
                     skewed.clamp(
@@ -1249,7 +1251,9 @@ impl<A: Actor> Cluster<A> {
                     )
                 });
                 let moved = skewed as i64 - wall as i64;
-                h.clock.wall_ms.store(skewed, Ordering::Relaxed);
+                h.clock
+                    .wall_ms
+                    .store(skewed.saturating_add(ahead), Ordering::Relaxed);
                 h.clock.skew_ms.fetch_add(moved, Ordering::Relaxed);
                 if moved != 0 {
                     self.harmed(n, Harm::Skewed);
