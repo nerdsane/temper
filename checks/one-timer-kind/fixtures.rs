@@ -3,6 +3,10 @@
 //!
 //! The script builds this file against the real crates and runs it. Exit 1 is a broken rule.
 
+#[path = "../one-door/under_the_door.rs"]
+mod under_the_door;
+
+use under_the_door::under_the_door;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
@@ -213,7 +217,7 @@ fn machine_of(app: App) -> MoveMachine {
         bundle: "a fixture's bundle".to_string(),
         control_position: 0,
     };
-    MoveMachine::new(TransitionTable::new(app), serving)
+    under_the_door(TransitionTable::new(app), serving)
 }
 
 fn agent() -> Principal {

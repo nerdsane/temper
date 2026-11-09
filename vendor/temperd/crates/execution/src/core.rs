@@ -48,6 +48,8 @@ pub enum Event {
     HookFailed(Activation),
     /// Keep this actor loaded, however long it is idle, until it is let go.
     Pin(String),
+    /// Stop keeping this actor loaded: its idle time starts now.
+    Unpin(String),
     /// Let this actor go as soon as it has nothing to do, whatever its idle time.
     LetGo(String),
     // From the executor. Each names its work.
@@ -724,6 +726,13 @@ impl Execution {
             Event::Pin(actor) => {
                 if let Some(s) = self.actors.get_mut(&actor) {
                     s.pinned = true;
+                }
+            }
+            Event::Unpin(actor) => {
+                if let Some(s) = self.actors.get_mut(&actor).filter(|s| s.pinned) {
+                    s.pinned = false;
+                    s.idle_since_ms = now_ms;
+                    self.timer_for(now_ms, &actor);
                 }
             }
             Event::LetGo(actor) => {

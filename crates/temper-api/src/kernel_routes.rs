@@ -22,6 +22,8 @@ pub struct KernelRoute {
     pub takes_key: bool,
     pub body: RouteBody,
     pub options: &'static [&'static str],
+    /// What else it takes from a caller, as headers.
+    pub headers: &'static [&'static str],
     /// The typed outcomes it answers with, beside what any route's credential may be refused for.
     pub outcomes: &'static [&'static str],
 }
@@ -34,6 +36,9 @@ impl KernelRoute {
             .filter_map(|segment| segment.strip_prefix('{').and_then(|rest| rest.strip_suffix('}')))
     }
 }
+
+use crate::described::WAIT_HEADER;
+use crate::query::CHECK_ONLY;
 
 const GET: &str = "GET";
 const POST: &str = "POST";
@@ -48,6 +53,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         takes_key: true,
         body: RouteBody::Json,
         options: &[],
+        headers: &[],
         outcomes: &["tenant", "not_allowed", "unavailable"],
     },
     KernelRoute {
@@ -58,6 +64,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         takes_key: true,
         body: RouteBody::Json,
         options: &[],
+        headers: &[],
         outcomes: &[
             "position",
             "not_allowed",
@@ -75,6 +82,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         takes_key: true,
         body: RouteBody::Json,
         options: &[],
+        headers: &[],
         outcomes: &["app", "not_allowed", "name_taken", "unavailable"],
     },
     KernelRoute {
@@ -84,7 +92,8 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         principal: "the app's owner, or an agent for its owner under a binding that manages apps",
         takes_key: true,
         body: RouteBody::Bytes,
-        options: &["check_only"],
+        options: &[CHECK_ONLY],
+        headers: &[WAIT_HEADER],
         outcomes: &[
             "bundle",
             "admission_running",
@@ -108,6 +117,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         takes_key: false,
         body: RouteBody::Nothing,
         options: &[],
+        headers: &[],
         outcomes: &[
             "admission",
             "no_such_proposal",
@@ -125,6 +135,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         takes_key: false,
         body: RouteBody::Nothing,
         options: &[],
+        headers: &[],
         outcomes: &["no_bundle", "description_not_held", "no_such", "gone", "unavailable"],
     },
     KernelRoute {
@@ -135,6 +146,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         takes_key: false,
         body: RouteBody::Nothing,
         options: &[],
+        headers: &[],
         outcomes: &["no_bundle", "description_not_held", "no_such", "gone", "unavailable"],
     },
     KernelRoute {
@@ -145,6 +157,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         takes_key: false,
         body: RouteBody::Nothing,
         options: &[],
+        headers: &[],
         outcomes: &["no_bundle", "description_not_held", "no_such", "gone", "unavailable"],
     },
     KernelRoute {
@@ -155,6 +168,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         takes_key: false,
         body: RouteBody::Nothing,
         options: &[],
+        headers: &[],
         outcomes: &[
             "lines",
             "no_bundle",
@@ -172,6 +186,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         takes_key: false,
         body: RouteBody::Json,
         options: &[],
+        headers: &[],
         outcomes: &[
             "answers",
             "too_many_moves",
@@ -189,7 +204,48 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         takes_key: false,
         body: RouteBody::Nothing,
         options: &[],
+        headers: &[],
         outcomes: &["redirect", "no_such", "gone", "unavailable"],
+    },
+    KernelRoute {
+        method: POST,
+        path: "/apps/{app}/decisions",
+        operation: "ask_decision",
+        principal: "any caller of the app's tenant, for itself",
+        takes_key: true,
+        body: RouteBody::Json,
+        options: &[],
+        headers: &[],
+        outcomes: &[
+            "decision",
+            "key_conflict",
+            "not_allowed",
+            "no_such",
+            "gone",
+            "unavailable",
+        ],
+    },
+    KernelRoute {
+        method: GET,
+        path: "/status",
+        operation: "read_status",
+        principal: "the platform",
+        takes_key: false,
+        body: RouteBody::Nothing,
+        options: &["after"],
+        headers: &[],
+        outcomes: &["status", "not_allowed", "unavailable"],
+    },
+    KernelRoute {
+        method: GET,
+        path: "/status/{app}",
+        operation: "read_app_status",
+        principal: "the platform",
+        takes_key: false,
+        body: RouteBody::Nothing,
+        options: &["after"],
+        headers: &[],
+        outcomes: &["status", "not_allowed", "no_such", "gone", "unavailable"],
     },
     KernelRoute {
         method: GET,
@@ -199,6 +255,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         takes_key: false,
         body: RouteBody::Nothing,
         options: &[],
+        headers: &[],
         outcomes: &["routes"],
     },
     KernelRoute {
@@ -209,6 +266,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         takes_key: false,
         body: RouteBody::Nothing,
         options: &[],
+        headers: &[],
         outcomes: &["document"],
     },
     KernelRoute {
@@ -219,6 +277,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         takes_key: false,
         body: RouteBody::Nothing,
         options: &[],
+        headers: &[],
         outcomes: &["client"],
     },
 ];

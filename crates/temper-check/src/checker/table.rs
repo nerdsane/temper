@@ -862,6 +862,8 @@ pub fn table_text() -> alloc::string::String {
     text
 }
 
+/*@ data { @*/
+
 /// Which checker this is: its code's version and the hash of its table. A stored proof counts only
 /// under the checker that accepted it (S-VERIFY-03), so changing either re-checks every stored proof.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -869,6 +871,8 @@ pub struct CheckerId {
     pub version: &'static str,
     pub table: Hash,
 }
+
+/*@ } @*/
 
 /// This checker. Its version moves whenever what the code accepts changes without the table changing.
 pub fn this_checker() -> CheckerId {
