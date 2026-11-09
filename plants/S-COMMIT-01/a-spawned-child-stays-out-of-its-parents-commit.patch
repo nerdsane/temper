@@ -1,0 +1,19 @@
+check: spawned_children_land_in_their_parents_commit
+why: S-COMMIT-01: the entry's variant (L2-082): a spawned child of the parent's entity group is not in the parent's commit, so a crash or a refusal after it leaves a parent holding the id of a child no log holds.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index e6e39ebc..cf8079d1 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -1633,7 +1633,10 @@ impl MoveMachine {
+                     .asked_now(&asked, moved.follow_ons(), asker, (position, time_ms));
+                 log.wake_due = log.effects.wake_at(self.table.app());
+                 stored.asked_effects = asked;
+-                let written = written_records(&moved)?;
++                let mut written = written_records(&moved)?;
++                if let Some(action) = self.table.app().action(&request.action) {
++                    written.retain(|one| one.record == action.record);
++                }
+                 stored.follow_on_keys = keys;
+                 stored.holding_move(moved, written, log.next_due());
+             }
