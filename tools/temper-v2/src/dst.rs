@@ -270,9 +270,13 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     Ok(ok)
 }
 
+/// Sesh: "building same stuff many times". `-p` alone settles features for this crate's tree, so its
+/// dependencies come out unlike those `cargo build --workspace` made, and every crate above them builds
+/// a second time in the same directory. `--workspace --bin` settles them as that build does and still
+/// builds only this program and what it links.
 fn build(root: &Path) -> Result<()> {
     let out = cargo()
-        .args(["build", "-q", "--locked", "-p", BINARY])
+        .args(["build", "-q", "--locked", "--workspace", "--bin", BINARY])
         .current_dir(root)
         .stdin(Stdio::null())
         .output()

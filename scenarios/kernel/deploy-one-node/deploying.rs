@@ -23,6 +23,7 @@ use temper_kernel::control::{
 };
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{CallEnded, ReadOutcome, ReadRequest, read_outcome};
+use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, ServedMachine};
 use temper_sim::{Event, Failure, FaultKind, NodeView, Options, Request, Scenario, Schedule, Sim, World};
 
@@ -221,10 +222,19 @@ pub fn verdict(bundle: &str, admits: bool) -> String {
     )
 }
 
+/// The id of the record an actor of this name holds, which is the name past its scope: the scope is the kernel's, and no
+/// part of an id.
+fn id_held_by(actor: &str) -> OpaqueId {
+    match mint_running(actor) {
+        Ok(RunningScope::Actor(actor)) => OpaqueId::new(actor.scope().actor().as_str().to_owned()),
+        Ok(RunningScope::PlatformLog(_)) | Err(_) => OpaqueId::new(actor.to_owned()),
+    }
+}
+
 pub fn move_of(action: &str, actor: &str, key: &str) -> MoveRequest {
     MoveRequest {
         action: name(action),
-        record: OpaqueId::new(actor.to_owned()),
+        record: id_held_by(actor),
         input: vec![],
         principal: a_person(),
         key: key.to_owned(),
@@ -246,7 +256,7 @@ pub fn control_body(request: &ControlRequest) -> Vec<u8> {
 pub fn read_body(actor: &str) -> Vec<u8> {
     ReadRequest {
         record: name("Order"),
-        id: OpaqueId::new(actor.to_owned()),
+        id: id_held_by(actor),
         principal: a_person(),
     }
     .to_bytes()
