@@ -226,26 +226,23 @@ fn byte_at_from_the_end(bytes: &[u8], at: usize) -> u8 /*@ named byte @*/
         return 0;
     }
     let place_of_it = bytes.len().wrapping_sub(at).wrapping_sub(1);
-    match bytes.get(place_of_it) {
-        Some(byte) => *byte,
-        None => 0,
-    }
+    bytes.get(place_of_it).copied().unwrap_or(0)
 }
 
 fn low_byte(value: u16) -> u8 /*@ named low @*/
 /*@ ensures low as int == value as int % 256, @*/
 {
-    let masked = value & u16::from(u8::MAX);
+    let high = value >> u8::BITS;
+    let low = value.wrapping_sub(high << u8::BITS);
     /*@
     proof {
-        assert(u8::MAX == 255);
-        assert(masked == value % 256) by (bit_vector) requires masked == value & 255u16;
+        assert(u8::BITS == 8);
+        assert(high << 8u16 <= value) by (bit_vector) requires high == value >> 8u16;
+        assert(low == value % 256) by (bit_vector)
+            requires high == value >> 8u16, low == value - (high << 8u16), high << 8u16 <= value;
     }
     @*/
-    match u8::try_from(masked) {
-        Ok(low) => low,
-        Err(_) => 0,
-    }
+    u8::try_from(low).ok().unwrap_or(0)
 }
 
 fn high_byte(value: u16) -> u8 /*@ named high @*/
@@ -258,10 +255,7 @@ fn high_byte(value: u16) -> u8 /*@ named high @*/
         assert(shifted == value / 256) by (bit_vector) requires shifted == value >> 8u16;
     }
     @*/
-    match u8::try_from(shifted) {
-        Ok(high) => high,
-        Err(_) => 0,
-    }
+    u8::try_from(shifted).ok().unwrap_or(0)
 }
 
 /// These, with no zero in front.
@@ -325,10 +319,7 @@ fn most_significant_first(digits: &[u8]) -> Vec<u8> /*@ named bytes @*/
     @*/
     {
         left = left.wrapping_sub(1);
-        let byte = match digits.get(left) {
-            Some(byte) => *byte,
-            None => 0,
-        };
+        let byte = digits.get(left).copied().unwrap_or(0);
         /*@ let ghost before = bytes@; @*/
         bytes.push(byte);
         /*@
@@ -737,9 +728,9 @@ fn divide_magnitudes(dividend: &[u8], divisor: &[u8]) -> (Vec<u8>, Vec<u8>) /*@ 
             /*@ let ghost (was_seen, was_rest, was_digit, was_worth) = (seen, rest as nat, digit as nat, worth); @*/
             /*@ let ghost was_remainder = magnitude_of(remainder@); @*/
             /*@ proof { lemma_two_to_is_small(bits as nat); } @*/
-            let top_bit = rest > u8::MAX >> 1;
-            /*@ proof { assert(u8::MAX >> 1i32 == 127u8) by (bit_vector); } @*/
-            rest = rest.wrapping_add(rest);
+            let doubled = rest.wrapping_add(rest);
+            let top_bit = doubled < rest;
+            rest = doubled;
             remainder = add_magnitudes(remainder.as_slice(), remainder.as_slice());
             if top_bit {
                 remainder = one_more(remainder.as_slice());
