@@ -227,7 +227,8 @@ pub fn verdict(bundle: &str, admits: bool) -> String {
     };
     format!(
         "temper-verdict\nbundle {bundle}\nkernel {}\nverifier {}\nproof-checker {}\nreviewer {}\nbudget {}\n{refused}\
-         tool z3 4.13.0 0000000000000000000000000000000000000000000000000000000000000000\nend\n",
+         tool z3 4.13.0 0000000000000000000000000000000000000000000000000000000000000000\n\
+         trusted-base rustc\nnot-yet-proven the step function\nend\n",
         versions.kernel, versions.verifier, versions.proof_checker, versions.reviewer, versions.calibration
     )
 }
