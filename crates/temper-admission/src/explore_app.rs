@@ -44,7 +44,7 @@ use temper_ir::kinds::action::{Action, OutcomePaths, Sources};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::rule::{Rule, RuleForm};
-use temper_ir::limits::{Bytes, DepthLeft, RECURSION};
+use temper_ir::limits::{Bytes, DepthLeft, RECURSION, WORKING_A_SEARCH_KEEPS, WORKING_SHARDS};
 use temper_ir::schema::{InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 
@@ -60,11 +60,6 @@ use temper_step::interpret::{
 use temper_step::one_move::{ActorRecords, Move, Moved, StepOutcome, TransitionTable, rule_reads_true, step};
 use temper_step::rule_checks::Reads;
 
-/// How many readings of a rule a search keeps before it starts again. It only costs time to forget one.
-const RULE_READS_KEPT: usize = 1 << 16;
-/// How many outcomes of the step each shard keeps before it starts again. It only costs time to forget one.
-const RUNS_KEPT: usize = 1 << 14;
-const RUN_SHARDS: usize = 16;
 /// Who every move a search tries runs as.
 const SEARCH_PRINCIPAL: &str = "the_explorer";
 /// What a text input tries besides the texts that guards and rules compare it with.
@@ -412,7 +407,7 @@ type Rows = BTreeMap<OpaqueId, Arc<Row>>;
 /// What a part of a state writes as, with no renaming and under one.
 trait Writes: Sized + 'static {
     fn put(&self, out: &mut Vec<u8>);
-    fn put_renamed(&self, renaming: &Renaming, out: &mut Vec<u8>);
+    fn put_renamed(&self, met: &Met, renaming: &Renaming, out: &mut Vec<u8>);
     /// The parts of this kind a search has met, by the bytes they write as.
     fn met(met: &Met) -> &Shared<ByBytes<Part<Self>>>;
 }
@@ -433,9 +428,18 @@ impl<V> Default for ByBytes<V> {
     }
 }
 
+/// How many of a thing a table of a search's working keeps.
+fn working_kept() -> usize {
+    usize::try_from(WORKING_A_SEARCH_KEEPS.value().0).unwrap_or(usize::MAX)
+}
+
+fn working_shards() -> usize {
+    usize::try_from(WORKING_SHARDS.value().0).unwrap_or(1)
+}
+
 fn hash_of(bytes: &[u8]) -> usize {
     let mut hash: u64 = u64::try_from(bytes.len()).unwrap_or(0);
-    let (words, rest) = bytes.as_chunks::<8>();
+    let (words, rest) = bytes.as_chunks::<{ size_of::<u64>() }>();
     for word in words {
         hash = (hash.rotate_left(5) ^ u64::from_le_bytes(*word)).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
@@ -461,7 +465,7 @@ impl<V> ByBytes<V> {
             *self = Self::default();
         }
         if self.held >= self.buckets.len().saturating_mul(2) {
-            let wider = self.buckets.len().saturating_mul(4).max(64);
+            let wider = self.buckets.len().saturating_mul(4).max(1);
             let mut buckets: Vec<Vec<(Box<[u8]>, V)>> = Vec::new();
             buckets.resize_with(wider, Vec::new);
             for (held, value) in core::mem::take(&mut self.buckets).into_iter().flatten() {
@@ -491,6 +495,8 @@ struct Met {
     lanes: Shared<ByBytes<Part<Lanes>>>,
     timers: Shared<ByBytes<Part<Timers>>>,
     answers: Shared<ByBytes<Part<Vec<AnswerRow>>>>,
+    /// Each slot's id, once made, as a search renames few of them very often.
+    slots: Shared<BTreeMap<usize, OpaqueId>>,
     /// Every renaming asked of a state, so that a part can keep what it writes as under each by its number, and the last
     /// one asked, since a search asks them in one order.
     renamings: Shared<Vec<Renaming>>,
@@ -502,6 +508,19 @@ impl Met {
     /// A number nothing else here has, or ever will, to tell a part or a move's outcome by.
     fn next_number(&self) -> u64 {
         self.numbers.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// An id as a renaming sends it, as `renamed_id` has it, with a slot's id made once.
+    fn renamed(&self, id: &OpaqueId, renaming: &Renaming) -> OpaqueId {
+        match slot_of(id.as_str()) {
+            Some(slot) if self.slot_id(slot) == *id => self.slot_id(renaming.to(slot)),
+            _ => renamed_id(id, renaming),
+        }
+    }
+
+    fn slot_id(&self, slot: usize) -> OpaqueId {
+        self.slots
+            .with(|slots| slots.entry(slot).or_insert_with(|| slot_id(slot)).clone())
     }
 
     fn renaming_number(&self, renaming: &Renaming) -> usize {
@@ -630,9 +649,8 @@ impl<T: Clone> Part<T> {
 impl<T: Writes> Part<T> {
     fn plain_bytes(&self) -> &[u8] {
         self.held.plain.get_or_init(|| {
-            let mut bytes = Vec::with_capacity(BYTES_OF_A_PART);
+            let mut bytes = Vec::new();
             self.held.value.put(&mut bytes);
-            bytes.shrink_to_fit();
             bytes
         })
     }
@@ -651,7 +669,7 @@ impl<T: Writes> Part<T> {
                 if let Some(found) = parts.get(plain) {
                     return (!Arc::ptr_eq(&found.held, &self.held)).then(|| found.clone());
                 }
-                parts.insert(plain, self.clone(), PARTS_KEPT);
+                parts.insert(plain, self.clone(), working_kept());
                 None
             })
         });
@@ -676,7 +694,7 @@ impl<T: Writes> Part<T> {
                 return;
             }
             let mut bytes = Vec::new();
-            first.held.value.put_renamed(renaming, &mut bytes);
+            first.held.value.put_renamed(met, renaming, &mut bytes);
             put_piece(&bytes, out);
             kept.push((number, bytes));
         });
@@ -1189,19 +1207,19 @@ type Pending = (Part<Lanes>, Part<Timers>, Part<Vec<AnswerRow>>);
 fn put_move(one_move: &AppMove, out: &mut Vec<u8>) {
     match one_move {
         AppMove::Request { action, record, input } => {
-            out.push(0);
+            out.push(b'q');
             put_name(action, out);
             put_id(record, out);
             put_fields(input, out);
         }
         AppMove::Deliver { lane, row } => {
-            out.push(1);
+            out.push(b'd');
             put_actor(&lane.from, out);
             put_actor(&lane.to, out);
             put_queued(row, out);
         }
         AppMove::Fire { actor, row } => {
-            out.push(2);
+            out.push(b'f');
             put_actor(actor, out);
             put_name(&row.timer, out);
             put_id(&row.record, out);
@@ -1209,7 +1227,7 @@ fn put_move(one_move: &AppMove, out: &mut Vec<u8>) {
             out.push(u8::from(row.arming));
         }
         AppMove::Answer { row, path, input } => {
-            out.push(3);
+            out.push(b'w');
             put_answer(row, out);
             put_optional_name(path.as_ref(), out);
             put_fields(input, out);
@@ -1245,9 +1263,9 @@ impl AppOnTheStep {
         Self {
             read_rules: facts.rules.iter().map(|_| Shared::default()).collect(),
             offered: Shared::new(None),
-            runs: (0..RUN_SHARDS).map(|_| Shared::default()).collect(),
-            after_records: (0..RUN_SHARDS).map(|_| Shared::default()).collect(),
-            after_pending: (0..RUN_SHARDS).map(|_| Shared::default()).collect(),
+            runs: (0..working_shards()).map(|_| Shared::default()).collect(),
+            after_records: (0..working_shards()).map(|_| Shared::default()).collect(),
+            after_pending: (0..working_shards()).map(|_| Shared::default()).collect(),
             met: Met::default(),
             table: TransitionTable::new(app),
             facts,
@@ -1375,7 +1393,7 @@ impl AppOnTheStep {
             return Ran::Refused;
         };
         let actor = self.actor_of(&declared.record, record);
-        let mut key = Vec::with_capacity(BYTES_OF_A_PART);
+        let mut key = Vec::with_capacity(state.records.plain_bytes().len());
         key.push(cause_tag(cause));
         put_name(action, &mut key);
         put_id(record, &mut key);
@@ -1395,7 +1413,7 @@ impl AppOnTheStep {
             return ran;
         }
         let ran = self.run_fresh(state, declared, action, record, input, cause);
-        keep_under(&self.runs, &key, ran.clone(), RUNS_KEPT);
+        keep_under(&self.runs, &key, ran.clone(), working_kept());
         ran
     }
 
@@ -1448,10 +1466,8 @@ impl AppOnTheStep {
     /// What a move leaves of records. Most moves come to rows a search has seen on records it has seen, so this is
     /// worked out once for each.
     fn records_after(&self, records: &Part<Records>, moved: &Arc<Applied>) -> Part<Records> {
-        let mut key = [0_u8; 16];
-        let (first, second) = key.split_at_mut(8);
-        first.copy_from_slice(&records.number(&self.met).to_le_bytes());
-        second.copy_from_slice(&moved.number.to_le_bytes());
+        let mut key = records.number(&self.met).to_le_bytes().to_vec();
+        key.extend_from_slice(&moved.number.to_le_bytes());
         if let Some(after) = kept_under(&self.after_records, &key) {
             return after;
         }
@@ -1461,25 +1477,25 @@ impl AppOnTheStep {
             rows.insert(id.clone(), Arc::clone(fields));
         }
         let after = after.first_met(&self.met).clone();
-        keep_under(&self.after_records, &key, after.clone(), RUNS_KEPT);
+        keep_under(&self.after_records, &key, after.clone(), working_kept());
         after
     }
 
     /// What a move leaves pending, worked out once for what was pending before it and what it did. A search makes few
     /// of these for all the states it reaches, since what a move changes of them doesn't depend on the records.
     fn pending_after(&self, state: &AppState, one_move: &AppMove, ran: Option<&Ran>) -> Option<Pending> {
-        let mut key = Vec::with_capacity(BYTES_OF_A_PART);
+        let mut key = Vec::with_capacity(state.lanes.plain_bytes().len());
         key.extend_from_slice(&state.lanes.number(&self.met).to_le_bytes());
         key.extend_from_slice(&state.timers.number(&self.met).to_le_bytes());
         key.extend_from_slice(&state.answers.number(&self.met).to_le_bytes());
         match ran {
             Some(Ran::Applied(moved)) => {
-                key.push(0);
+                key.push(b'a');
                 key.extend_from_slice(&moved.number.to_le_bytes());
             }
-            Some(Ran::Refused) => key.push(1),
-            Some(Ran::BrokeRule(_)) => key.push(2),
-            None => key.push(3),
+            Some(Ran::Refused) => key.push(b'r'),
+            Some(Ran::BrokeRule(_)) => key.push(b'b'),
+            None => key.push(b'n'),
         }
         put_move(one_move, &mut key);
         if let Some(after) = kept_under(&self.after_pending, &key) {
@@ -1494,7 +1510,7 @@ impl AppOnTheStep {
                     answers.first_met(&self.met).clone(),
                 )
             });
-        keep_under(&self.after_pending, &key, after.clone(), RUNS_KEPT);
+        keep_under(&self.after_pending, &key, after.clone(), working_kept());
         after
     }
 
@@ -2011,7 +2027,7 @@ impl ExploreStep for AppOnTheStep {
             return said;
         }
         let said = self.rule_on_records(rule, state);
-        kept.with(|read| read.insert(key, said, RULE_READS_KEPT));
+        kept.with(|read| read.insert(key, said, working_kept()));
         said
     }
 
@@ -2129,15 +2145,21 @@ impl AppOnTheStep {
 
 // ---- a state's bytes ----
 
-/// A count, in as few bytes as it needs, seven bits to a byte and the low ones first. It has one form, so that one
-/// state has one set of bytes, and stored states are the search's memory.
+/// A count, in as few bytes as it needs, seven bits to a byte, the high ones first and each byte but the last with its
+/// top bit set. It has one form, so that one state has one set of bytes, and stored states are the search's memory.
 fn put_count(count: usize, out: &mut Vec<u8>) {
-    let mut left = place_number(count);
-    while left >= 0x80 {
-        out.push(u8::try_from(left & 0x7f).unwrap_or(0) | 0x80);
-        left >>= 7;
+    let count = place_number(count);
+    if count >> 7 != 0 {
+        put_high_bits(count >> 7, out);
     }
-    out.push(u8::try_from(left).unwrap_or(0));
+    out.push(u8::try_from(count & 0x7f).unwrap_or(0));
+}
+
+fn put_high_bits(bits: u64, out: &mut Vec<u8>) {
+    if bits >> 7 != 0 {
+        put_high_bits(bits >> 7, out);
+    }
+    out.push(u8::try_from(bits & 0x7f).unwrap_or(0) | 0x80);
 }
 
 fn put_piece(piece: &[u8], out: &mut Vec<u8>) {
@@ -2315,78 +2337,11 @@ fn put_broke(state: &AppState, out: &mut Vec<u8>) {
     }
 }
 
-/// The slot of an id that is only a slot's, written as `slot_id` writes it, which is most ids a search meets.
-fn plain_slot(id: &str) -> Option<usize> {
-    let digits = id.strip_prefix('s')?;
-    let reads_as_written = digits == "0" || (!digits.starts_with('0') && !digits.is_empty());
-    (reads_as_written && digits.bytes().all(|byte| byte.is_ascii_digit())).then(|| digits.parse().ok())?
+fn put_renamed_id(met: &Met, id: &OpaqueId, renaming: &Renaming, out: &mut Vec<u8>) {
+    put_id(&met.renamed(id, renaming), out);
 }
 
-/// An id as a renaming sends it: its bytes, which sort as the id they are. An id of a slot is most of them, and takes
-/// no heap.
-#[derive(PartialEq, Eq)]
-enum RenamedId {
-    Slot { text: [u8; 21], length: usize },
-    Other(OpaqueId),
-}
-
-impl RenamedId {
-    fn of(id: &OpaqueId, renaming: &Renaming) -> Self {
-        match plain_slot(id.as_str()) {
-            Some(slot) => Self::slot(renaming.to(slot)),
-            None => Self::Other(renamed_id(id, renaming)),
-        }
-    }
-
-    fn slot(slot: usize) -> Self {
-        let mut digits = [0_u8; 20];
-        let mut left = slot;
-        let mut count = 0;
-        loop {
-            if let Some(digit) = digits.get_mut(count) {
-                *digit = b'0'.saturating_add(u8::try_from(left % 10).unwrap_or(0));
-            }
-            count = count.saturating_add(1);
-            left /= 10;
-            if left == 0 {
-                break;
-            }
-        }
-        let mut text = [b's'; 21];
-        for (place, digit) in text.iter_mut().skip(1).zip(digits.iter().take(count).rev()) {
-            *place = *digit;
-        }
-        Self::Slot {
-            text,
-            length: count.saturating_add(1),
-        }
-    }
-
-    fn bytes(&self) -> &[u8] {
-        match self {
-            Self::Slot { text, length } => text.get(..*length).unwrap_or_default(),
-            Self::Other(id) => id.as_str().as_bytes(),
-        }
-    }
-}
-
-impl Ord for RenamedId {
-    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
-        self.bytes().cmp(other.bytes())
-    }
-}
-
-impl PartialOrd for RenamedId {
-    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-fn put_renamed_id(id: &OpaqueId, renaming: &Renaming, out: &mut Vec<u8>) {
-    put_piece(RenamedId::of(id, renaming).bytes(), out);
-}
-
-fn put_value_renamed(value: &Value, renaming: &Renaming, out: &mut Vec<u8>) {
+fn put_value_renamed(met: &Met, value: &Value, renaming: &Renaming, out: &mut Vec<u8>) {
     match value {
         Value::Bool(_)
         | Value::Int(_)
@@ -2401,7 +2356,7 @@ fn put_value_renamed(value: &Value, renaming: &Renaming, out: &mut Vec<u8>) {
         Value::Id { record, id } => {
             out.push(b'l');
             put_name(record, out);
-            put_renamed_id(id, renaming, out);
+            put_renamed_id(met, id, renaming, out);
         }
         // What may hold an id inside it may sort otherwise once it is renamed, so it is renamed whole.
         Value::Record(_) | Value::List(_) | Value::Set(_) | Value::Map(_) | Value::Sum { payload: Some(_), .. } => {
@@ -2410,25 +2365,25 @@ fn put_value_renamed(value: &Value, renaming: &Renaming, out: &mut Vec<u8>) {
     }
 }
 
-fn put_fields_renamed(fields: &BTreeMap<Name, Value>, renaming: &Renaming, out: &mut Vec<u8>) {
+fn put_fields_renamed(met: &Met, fields: &BTreeMap<Name, Value>, renaming: &Renaming, out: &mut Vec<u8>) {
     put_count(fields.len(), out);
     for (name, field) in fields {
         put_name(name, out);
-        put_value_renamed(field, renaming, out);
+        put_value_renamed(met, field, renaming, out);
     }
 }
 
-fn put_actor_renamed(record: &Name, id: &RenamedId, out: &mut Vec<u8>) {
+fn put_actor_renamed(record: &Name, id: &OpaqueId, out: &mut Vec<u8>) {
     put_name(record, out);
-    put_piece(id.bytes(), out);
+    put_id(id, out);
 }
 
-fn put_queued_renamed(row: &QueuedRow, renaming: &Renaming, out: &mut Vec<u8>) {
+fn put_queued_renamed(met: &Met, row: &QueuedRow, renaming: &Renaming, out: &mut Vec<u8>) {
     put_name(&row.action, out);
-    put_renamed_id(&row.record, renaming, out);
-    put_fields_renamed(&row.input, renaming, out);
+    put_renamed_id(met, &row.record, renaming, out);
+    put_fields_renamed(met, &row.input, renaming, out);
     out.push(cause_tag(row.cause));
-    put_renamed_id(&row.sender, renaming, out);
+    put_renamed_id(met, &row.sender, renaming, out);
     put_optional_name(row.on_applied.as_ref(), out);
     put_optional_name(row.on_refused.as_ref(), out);
     out.push(u8::from(row.arming));
@@ -2462,21 +2417,21 @@ impl Writes for Records {
         }
     }
 
-    fn put_renamed(&self, renaming: &Renaming, out: &mut Vec<u8>) {
+    fn put_renamed(&self, met: &Met, renaming: &Renaming, out: &mut Vec<u8>) {
         put_count(self.len(), out);
         for (record, rows) in self {
             put_name(record, out);
             put_count(rows.len(), out);
-            let mut renamed: Vec<(RenamedId, &Row)> = rows
+            let mut renamed: Vec<(OpaqueId, &Row)> = rows
                 .iter()
-                .map(|(id, row)| (RenamedId::of(id, renaming), row.as_ref()))
+                .map(|(id, row)| (met.renamed(id, renaming), row.as_ref()))
                 .collect();
             renamed.sort_by(|one, other| one.0.cmp(&other.0));
             for (id, row) in renamed {
-                put_piece(id.bytes(), out);
+                put_id(&id, out);
                 if row.names_a_record {
                     let mut bytes = Vec::new();
-                    put_fields_renamed(&row.fields, renaming, &mut bytes);
+                    put_fields_renamed(met, &row.fields, renaming, &mut bytes);
                     put_piece(&bytes, out);
                 } else {
                     put_piece(&row.bytes, out);
@@ -2503,16 +2458,16 @@ impl Writes for Lanes {
         }
     }
 
-    fn put_renamed(&self, renaming: &Renaming, out: &mut Vec<u8>) {
+    fn put_renamed(&self, met: &Met, renaming: &Renaming, out: &mut Vec<u8>) {
         put_count(self.len(), out);
-        let mut lanes: Vec<(&Name, RenamedId, &Name, RenamedId, &Vec<QueuedRow>)> = self
+        let mut lanes: Vec<(&Name, OpaqueId, &Name, OpaqueId, &Vec<QueuedRow>)> = self
             .iter()
             .map(|(lane, rows)| {
                 (
                     &lane.from.record,
-                    RenamedId::of(&lane.from.id, renaming),
+                    met.renamed(&lane.from.id, renaming),
                     &lane.to.record,
-                    RenamedId::of(&lane.to.id, renaming),
+                    met.renamed(&lane.to.id, renaming),
                     rows,
                 )
             })
@@ -2523,7 +2478,7 @@ impl Writes for Lanes {
             put_actor_renamed(to_record, &to_id, out);
             put_count(rows.len(), out);
             for row in rows {
-                put_queued_renamed(row, renaming, out);
+                put_queued_renamed(met, row, renaming, out);
             }
         }
     }
@@ -2545,18 +2500,18 @@ impl Writes for Timers {
         }
     }
 
-    fn put_renamed(&self, renaming: &Renaming, out: &mut Vec<u8>) {
+    fn put_renamed(&self, met: &Met, renaming: &Renaming, out: &mut Vec<u8>) {
         put_count(self.len(), out);
-        let mut timers: Vec<(&Name, RenamedId, &Name, &TimerRow)> = self
+        let mut timers: Vec<(&Name, OpaqueId, &Name, &TimerRow)> = self
             .iter()
-            .map(|((actor, timer), row)| (&actor.record, RenamedId::of(&actor.id, renaming), timer, row))
+            .map(|((actor, timer), row)| (&actor.record, met.renamed(&actor.id, renaming), timer, row))
             .collect();
         timers.sort_by(|one, other| (one.0, &one.1, one.2).cmp(&(other.0, &other.1, other.2)));
         for (actor_record, actor_id, timer, row) in timers {
             put_actor_renamed(actor_record, &actor_id, out);
             put_name(timer, out);
-            put_renamed_id(&row.record, renaming, out);
-            put_fields_renamed(&row.input, renaming, out);
+            put_renamed_id(met, &row.record, renaming, out);
+            put_fields_renamed(met, &row.input, renaming, out);
             out.push(u8::from(row.arming));
         }
     }
@@ -2574,7 +2529,7 @@ impl Writes for Vec<AnswerRow> {
         }
     }
 
-    fn put_renamed(&self, renaming: &Renaming, out: &mut Vec<u8>) {
+    fn put_renamed(&self, _: &Met, renaming: &Renaming, out: &mut Vec<u8>) {
         put_count(self.len(), out);
         if !self.is_empty() {
             let mut answers: Vec<AnswerRow> = self.iter().map(|row| renamed_answer(row, renaming)).collect();
@@ -2585,11 +2540,6 @@ impl Writes for Vec<AnswerRow> {
         }
     }
 }
-
-/// What a part's bytes start with room for, which is most parts' whole size.
-const BYTES_OF_A_PART: usize = 512;
-/// How many of each part of a state a thread keeps from what it read. It only costs time to forget one.
-const PARTS_KEPT: usize = 1 << 14;
 
 /// One part of a state as a piece of its own: looked up if it has been read, and if not read and written again, as only
 /// the bytes a part writes as may stand for it.
@@ -2608,14 +2558,9 @@ fn read_part<T: Writes>(reader: &mut Reader<'_>, read: fn(&mut Reader<'_>) -> Op
     if part.plain_bytes() != piece {
         return None;
     }
-    T::met(met).with(|parts| parts.insert(piece, part.clone(), PARTS_KEPT));
+    T::met(met).with(|parts| parts.insert(piece, part.clone(), working_kept()));
     Some(part)
 }
-
-/// How many names and how many ids a thread keeps from what it read. It only costs time to forget one.
-const WORDS_KEPT: usize = 1 << 12;
-/// How many rows a thread keeps from what it read. It only costs time to forget one.
-const ROWS_KEPT: usize = 1 << 16;
 
 /// Reads what `put_state` wrote. Anything else is no state.
 struct Reader<'a> {
@@ -2644,21 +2589,22 @@ impl<'a> Reader<'a> {
         Some(u64::from_be_bytes(*word))
     }
 
-    /// What `put_count` wrote, and only its one form of it.
+    /// What `put_count` wrote, and only its one form of it: no first byte holding nothing, and no more bits than fit.
     fn next_count(&mut self) -> Option<usize> {
-        let mut count: u64 = 0;
-        for shift in (0..u64::BITS).step_by(7) {
-            let byte = self.byte()?;
-            let low = u64::from(byte & 0x7f);
-            if shift > 0 && byte == 0 {
+        let first = self.byte()?;
+        if first & 0x80 != 0 && first & 0x7f == 0 {
+            return None;
+        }
+        let mut count = u64::from(first & 0x7f);
+        let mut byte = first;
+        while byte & 0x80 != 0 {
+            byte = self.byte()?;
+            if count >> 57 != 0 {
                 return None;
             }
-            count |= low.checked_shl(shift).filter(|bits| bits >> shift == low)?;
-            if byte < 0x80 {
-                return usize::try_from(count).ok();
-            }
+            count = (count << 7) | u64::from(byte & 0x7f);
         }
-        None
+        usize::try_from(count).ok()
     }
 
     fn piece(&mut self) -> Option<&'a [u8]> {
@@ -2681,7 +2627,7 @@ impl<'a> Reader<'a> {
                 return Some(name.clone());
             }
             let name = Name::parse(core::str::from_utf8(piece).ok()?).ok()?;
-            names.insert(piece, name.clone(), WORDS_KEPT);
+            names.insert(piece, name.clone(), working_kept());
             Some(name)
         })
     }
@@ -2694,7 +2640,7 @@ impl<'a> Reader<'a> {
                 return Some(id.clone());
             }
             let id = OpaqueId::new(core::str::from_utf8(piece).ok()?.to_string());
-            ids.insert(piece, id.clone(), WORDS_KEPT);
+            ids.insert(piece, id.clone(), working_kept());
             Some(id)
         })
     }
@@ -2825,7 +2771,7 @@ impl<'a> Reader<'a> {
         }
         self.met
             .rows
-            .with(|rows| rows.insert(piece, Arc::clone(&row), ROWS_KEPT));
+            .with(|rows| rows.insert(piece, Arc::clone(&row), working_kept()));
         Some(row)
     }
 
