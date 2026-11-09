@@ -92,7 +92,7 @@ const BAD_DISK: u64 = NODES[1];
 const BESIDE_ON: u64 = NODES[2];
 /// The position of the row that goes bad, the log's last: the first thing a restore's check reads, so the first its
 /// page cache lets go of. Every row before it says something a lenient replay could answer from.
-const BAD_ROW: u64 = 1 + NOTES as u64;
+const BAD_ROW: u64 = NOTES as u64;
 /// How many moves the seed's workload asks for under its faults.
 const WORKLOAD: usize = 20;
 /// How many notes come after the row that goes bad, and how long each is. Each fills a page of its own and spills into
