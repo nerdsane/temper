@@ -7,7 +7,7 @@
 //! on as before.
 use super::deploying::{NoMore, Run, move_body, on_one_node, order, read_body, scripted_with};
 use crate::Ending;
-use temper_kernel::commit::MoveReply;
+use temper_kernel::commit::{MoveReply, RefusedFor};
 use temper_kernel::outcome::{CallEnded, ReadOutcome, read_outcome};
 use temper_sim::Failure;
 
@@ -35,6 +35,14 @@ fn script(run: &mut Run<NoMore>) -> Result<(), Failure> {
             now.len()
         ));
     }
+    if !matches!(
+        reply,
+        Ok(MoveReply::Refused {
+            reason: RefusedFor::NoSuchRecord
+        })
+    ) {
+        return run.fail(format!("a move of a record of no actor here answered {reply:?}"));
+    }
     if run.log(&mine)?.len() != rows {
         return run.fail("a refused move left a row");
     }
@@ -43,8 +51,13 @@ fn script(run: &mut Run<NoMore>) -> Result<(), Failure> {
     let key = run.key();
     let asked = move_body("Touch", &theirs, &key);
     let heard = run.ask(&mine, &asked)?;
-    if matches!(MoveReply::from_bytes(&heard), Ok(MoveReply::Applied { .. })) {
-        return run.fail("a move of another actor's record applied here");
+    if !matches!(
+        MoveReply::from_bytes(&heard),
+        Ok(MoveReply::Refused {
+            reason: RefusedFor::NoSuchRecord
+        })
+    ) {
+        return run.fail("a move of another actor's record was not refused as finding nothing here");
     }
     let read = run.ask(&mine, &read_body(&theirs))?;
     if !matches!(
@@ -53,6 +66,12 @@ fn script(run: &mut Run<NoMore>) -> Result<(), Failure> {
     ) {
         return run.fail("a read here of another actor's record found something");
     }
+    if run.log(&mine)?.len() != rows {
+        return run.fail("a move of another actor's record left a row here");
+    }
+
+    // My own record's move still goes on.
+    run.commits("Touch", &mine)?;
     Ok(())
 }
 

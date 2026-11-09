@@ -45,6 +45,13 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
         )
         .into());
     }
+    if code_of(&answer).as_deref() != Some("undeclared_action") {
+        return Err(format!(
+            "a path naming a set no app declares was to be an undeclared action, and answered {:?}",
+            String::from_utf8_lossy(&answer.body)
+        )
+        .into());
+    }
     Ok(())
 }
 
