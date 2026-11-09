@@ -15,9 +15,9 @@ theorem: each rests on no more than Lean's three standard axioms, `propext`, `Cl
 what Verus has proved so far, listed under "What Verus proves of the Rust", and past that, the comparison
 below, as far as it reaches.
 
-- **Every rule as Lean states it is sound.** Of the Rust table's 156 rows, 104 are data there and are
+- **Every rule as Lean states it is sound.** Of the Rust table's 157 rows, 104 are data there and are
   generated into `Checker/Rules/Rows.lean` as that same data, each with a theorem `<row>_valid`.
-  `Row.apply_is_sound` proves matching and building right once, for all of them. 51 are written by hand,
+  `Row.apply_is_sound` proves matching and building right once, for all of them. 52 are written by hand,
   each beside a theorem `<row>_is_sound`, as ports of what `apply.rs` and `arith.rs` do: the polynomial
   normal form with its non-linear products, `evaluate` with `xor`, `(* c d 1)`, and binders over any
   number of variables. `lemma` is a kind of command. `every_rule_is_sound` gathers the table, and a row
@@ -61,15 +61,15 @@ below, as far as it reaches.
 - **Stored proofs have gone through both checkers** (`translate/both.py`, results in `both.out`). The
   gate's translator wrote cvc5's proofs into the one proof language, kept in `stored/`, and Lean's kernel
   runs Lean's checker on them, on the very text the Rust checker reads:
-  - 24 solver proofs and 5 agent's proofs, all the manifest accepts, are accepted by both (`Replay/`).
-  - 147 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
+  - 26 solver proofs and 5 agent's proofs, all the manifest accepts, are accepted by both (`Replay/`).
+  - 151 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
     command, but for what "Where the two differ" lists. Of a question it can't read, Lean's side is the
     reader's refusal.
   - 3 proofs citing a real lemma the Rust checker must not hold, under declarations they can't share or as
     another checker's, are refused by it. Lean's reader refuses the first kind too and doesn't model the second.
-  - 468 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
+  - 488 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
     differently, and shapes that a plant in the Rust would otherwise slip past. Each is marked and goes through
-    both. They hold no row's whole behaviour: `plants/rust.py` plants 168 bugs in the Rust, each caught by
+    both. They hold no row's whole behaviour: `plants/rust.py` plants 174 bugs in the Rust, each caught by
     a case or a stored proof, and a bug it doesn't list may still go unseen.
   - 8 whole proofs on a question with no model (`both/whole.txt`), so that a proof reaching `false` is
     seen with a scope open and cut short.
@@ -124,10 +124,9 @@ each promise below holds of it.
 panic, on any text. What it takes is stated, layer by layer, and `read_question_by` promises each of a text it takes:
 
 - *The S-expressions.* `read_sexps_by` takes exactly what the spec function `all_at` takes and reads what it reads, byte
-  for byte. That it reads only that needs nothing past the proof: the reader holds each word it cuts to the bytes it
-  asked for, since Verus has no statement of `str::get`. Only that it takes all the grammar does leans on `str::get`
-  doing as it says (`cuts_right`). `whitespace_width` is Unicode's `White_Space` in UTF-8, as a reader can check against
-  Unicode's table: Verus has no statement of `char::is_whitespace`. A question holds only a space, a tab and a line's end.
+  for byte, and it cuts each word with `str::split_at` on an edge `str::is_char_boundary` says it is, which `vstd` states.
+  `whitespace_width` is Unicode's `White_Space` in UTF-8, as a reader can check against `vstd`'s `is_white_space`. A
+  question holds only a space, a tab and a line's end.
 - *The words and commands* (`is_a_question`). The text is `plain_text`, every word `plain_word`, and each command one of
   the five `reads_as_command` says, whose sorts and terms are what `reads_as_sort` and `reads_as_term` say. A sort's name
   is no `refused_sort_name`, a function's no `reserved_word`, and a constructor's or selector's no
@@ -257,6 +256,7 @@ plants are the reader's, and aren't among these.
 | `quant-var-elim-eq` | `quantVarElimEq` | `apply::quant_var_elim_eq`, with `Terms::substitute` | yes |
 | `quant-miniscope-and` | `quantMiniscopeAnd` | `apply::quant_miniscope_and` | yes |
 | `quant-unused-vars` | `quantUnusedVars` | `apply::quant_unused_vars` | yes |
+| `quant-merge-prenex` | `quantMergePrenex` | `apply::quant_merge_prenex`, with `merged_prenex` | yes |
 | `dt_split` | `dtSplit` | `apply::dt_split` | yes |
 | `dt-inst` | `dtInst` | `apply::dt_inst` | yes |
 | `dt-collapse-selector` | `dtCollapseSelector` | `apply::dt_collapse_selector` | yes |
@@ -368,7 +368,7 @@ Verus can say there are no others.
   pins each pair's text in `mirror.txt`, so neither side moves without someone saying they read the two again, and it
   fails on a definition of the Lean a rule's code answers to with no pair and no reason. That forces the reading and
   doesn't do it. And the cases in `both/` run the Rust, which Verus holds to `lean.rs`, against Lean's own checker on
-  468 edges, which is what catches a mirror that says something else where a case reaches it.
+  488 edges, which is what catches a mirror that says something else where a case reaches it.
 - **Where `lean.rs` says more than Lean on what no run reaches.** `build_shape` reads a row's `(and)` as `true`, where Lean
   has `.app .and []`, and a row of `Singleton` or `List` has no `Row` in Lean: no row of the table writes either but as
   `Lists.lean` does, and that is read off the table, not proved. `is_key` answers for a sort outside the table where Lean

@@ -64,8 +64,13 @@ impl ActorMachine for Forgets {
     fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
         self.0.read_at_start()
     }
-    fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
-        self.0.told_on_nothing(request, now_ms)
+    fn told_on_nothing(
+        &mut self,
+        running: Option<&RunningScope>,
+        request: &[u8],
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, MachineError> {
+        self.0.told_on_nothing(running, request, now_ms)
     }
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         self.0.handle(request, txn)

@@ -14,6 +14,7 @@ mod a_request_before_ready_waits_for_its_answer;
 mod a_start_reads_through_its_door;
 mod a_start_that_panics_stays_in_its_app;
 mod a_stored_bundle_that_reads_serves_beside_one_that_does_not;
+mod a_stored_file_that_does_not_read_ends_its_start;
 mod boot_with_a_corrupt_record_and_a_malformed_bundle;
 mod first_start_records_the_platform_issuer_once;
 mod no_later_start_adds_a_move;
@@ -25,6 +26,8 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_start_reads_through_its_door",
         run: a_start_reads_through_its_door::run,
+        name: "a_stored_file_that_does_not_read_ends_its_start",
+        run: a_stored_file_that_does_not_read_ends_its_start::run,
     },
     Entry {
         name: "first_start_records_the_platform_issuer_once",

@@ -44,7 +44,7 @@ pub fn at_the_door<M: MakesMachine>(
                 if let Ok(running) = &running {
                     machine.answers_through(&temper_policy::CedarDoors, running);
                 }
-                machine.told_on_nothing(request, now_ms)
+                machine.told_on_nothing(running.as_ref().ok(), request, now_ms)
             });
             match told {
                 Ok(Some(reply)) => AtTheDoor::Answered(reply),
