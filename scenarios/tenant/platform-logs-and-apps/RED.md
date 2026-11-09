@@ -68,3 +68,31 @@ Each waits on a machine that is not there, so no scenario here can run it. Whoev
 - An owner who is not the installer: current owners are grants in the control actor, which runs on no simulator yet, so these scenarios' owner is always the one who installed the app.
 - S-TENANT-09's default that a message a deleted app already sent still lands, and its outcome is dropped and counted: it needs messages between apps (S-WORK-06).
 - S-LOG-11's chaining: a commit row holds no chain yet (S-LOG-07), so no scenario here looks at one. These hold a platform log to the one commit schema, whole positions and fencing across a change of holder, and its chain goes unchecked until the commit row has one.
+
+## What wrong platform and door code passed
+
+Wrong changes that passed every scenario, from `docs/DST-STRENGTH.md`. The commit named below took these out of code that exists: a cell of a platform log's table, its answer to a second delivery, a binding made once, a tenant's delete of a person's key, a platform commit's time, the epoch in a drawn id, a 303's method, an escape decoded past once, an unknown outcome, and multicast addresses. Each scenario ran there and failed on its own assertion. The commit after these lines puts the code back byte for byte. So they show that each scenario can fail on what it is for, on the same simulator and machine it now passes on, and not a run before the code was first written. They ran on a build workspace through `ws-run`.
+
+A person may read a binding.
+
+scenario=every_row_of_the_table_is_held seed=0 commit=f44911db0d3b1a79d574e7b902dd96c5f8d0dd39 assertion=read_binding by Person on t2818b2d04341f256411a618435b54387-platform: the table says not allowed, and it answered Refused { reason: BadInput { why: "this move takes other inputs" }, read: [PlatformPosition { log: "t2818b2d04341f256411a618435b54387-platform", position: 2 }] }
+
+A second delivery is decided again.
+
+scenario=one_request_delivered_twice_is_one_move seed=0 commit=f44911db0d3b1a79d574e7b902dd96c5f8d0dd39 assertion=transition 92: cluster-platform holds one request's key at 0 and 1, each as create_tenant
+
+A pair is bound a second time.
+
+scenario=a_platform_move_takes_only_what_it_says seed=0 commit=f44911db0d3b1a79d574e7b902dd96c5f8d0dd39 assertion=bind_issuer by Principal { kind: Platform, id: OpaqueId("platform"), acting_for: None, agent_kind: None } on t2818b2d04341f256411a618435b54387-platform should have been refused, and got Applied { position: 3, read: [PlatformPosition { log: "t2818b2d04341f256411a618435b54387-platform", position: 2 }, PlatformPosition { log: "cluster-platform", position: 0 }], made: {} }
+
+A tenant's delete leaves its people's keys.
+
+scenario=a_delete_destroys_each_key_once seed=0 commit=f44911db0d3b1a79d574e7b902dd96c5f8d0dd39 assertion=a tenant's delete had to destroy ["t2818b2d04341f256411a618435b54387-/data", "t2818b2d04341f256411a618435b54387-/identity", "t2818b2d04341f256411a618435b54387-/user/6b657074", "t2818b2d04341f256411a618435b54387-ae0c1f4468b25df34ba805a3606de7613-/app"], and destroyed ["t2818b2d04341f256411a618435b54387-/data", "t2818b2d04341f256411a618435b54387-/identity", "t2818b2d04341f256411a618435b54387-ae0c1f4468b25df34ba805a3606de7613-/app"]
+
+A platform commit is timed by its holder's clock alone.
+
+scenario=a_platform_log_keeps_its_commit_time seed=0 commit=f44911db0d3b1a79d574e7b902dd96c5f8d0dd39 assertion=cluster-platform's commit at 1 is timed before the one at 0
+
+An id is drawn from its log and position alone, with no epoch.
+
+scenario=two_holders_of_one_position_draw_two_ids seed=0 commit=f44911db0d3b1a79d574e7b902dd96c5f8d0dd39 assertion=transition 184: the tenant id Text("a6b712bda0f996e5fe1ce950252cc9b6") was drawn by two moves: Caller("2") and Caller("3")
