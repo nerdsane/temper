@@ -141,6 +141,8 @@ fn under_faults(run: &mut Run<Load>) -> Result<(), Failure> {
     run.sim.run(&mut run.checks)?;
     run.sim.quiet(&mut run.checks)?;
     run.settle()?;
+    // A read loads the actor, so its log is there to read, and the pointer has not moved: a proposal moves none.
+    run.pointer_names(APP, FIRST)?;
     let log = run.log(&control_of(APP))?;
     if let Some(commit) = holds_a_caller_text(&log) {
         return run.fail(format!("a commit holds a caller's text: {commit:?}"));
