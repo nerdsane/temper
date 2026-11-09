@@ -14,3 +14,4 @@ scenario=a_read_takes_what_the_subset_lets_it seed=1 commit=2815d973ef73b23f3da9
 
 scenario=authorize_answers_each_move_and_writes_nothing seed=1 commit=2815d973ef73b23f3da972d3c59d239ba0d67b0d assertion=a parcel to ask about should have gone through, and got 400 {"code":"bad_input","why":"InputRefusal { key: \"kind\", reason: WrongType }","refused_by":{"kind":"input","action":"make","key":"kind","problem":"wrong_type"},"would_pass":{"kind":"input_its_schema_takes"},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the input of make at kind: its value is not of the key's type; input its schema takes would pass. No decision would change this."}
 
+scenario=a_range_of_commits_is_an_owners_alone seed=1 commit=01a3e16830b644c8edabe750b2ad74606aee4ea3 assertion=a stranger's read of a range of commits should have been refused as not_allowed, and got 404 {"code":"undeclared_route","names":"GET /apps/6f975a03c365100fee98037f396bc42/tdata/Parcel('c')/$commits"}
