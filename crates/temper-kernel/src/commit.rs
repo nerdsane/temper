@@ -2705,9 +2705,9 @@ impl ActorMachine for MoveMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
             Some(b'r') => self.run_read(&ReadRequest::from_bytes(request)?, txn),
-            Some(b'h') => self.run_history(&HistoryRequest::from_bytes(request)?, txn),
             Some(b'd') => self.receive(request, txn),
             Some(b'o') => self.hear(request, txn),
+            Some(b'h') => self.run_history(&HistoryRequest::from_bytes(request)?, txn),
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 Ok(reply.to_bytes(None))
