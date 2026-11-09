@@ -15,7 +15,6 @@
 
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use temper_api::http::{Framing, frame, framed};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, Turn};
@@ -38,7 +37,7 @@ use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::NodeBundles;
 use temper_kernel::start::{ConfiguredIssuer, NodeStarts, OperatorConfig, StartReport};
-use temperd_runtime::node::{Asked, Node, NodeSettings, Standing as NodeStanding};
+use temperd_runtime::node::{Asked, Node, NodeSettings, Standing as NodeStanding, file_under};
 use temperd_s3::PlainSettings;
 
 /// A region's name, which a bucket that is not a cloud's takes as given.
@@ -216,8 +215,7 @@ fn verdict_to_serve(app: &NamedApp) -> Result<Option<VerdictRecord>, WillNotServ
 
 /// Where admission journals its verdicts on this bundle of this app, under the directory of the stores (decision 82).
 fn verdicts_of(stores: &str, prefix: &str, bundle: &str) -> String {
-    let directory = Path::new(stores).join(prefix).join(bundle);
-    directory.to_string_lossy().into_owned()
+    file_under(stores, &[prefix, bundle])
 }
 
 /// The verdict that lets this node load this bundle of this app and holds what it serves, if one does (C-15, S-EVOLVE-08).

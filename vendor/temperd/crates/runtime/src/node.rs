@@ -73,6 +73,14 @@ pub enum Standing {
     Older,
 }
 
+/// The path of this under that directory, for what a program keeps beside its node.
+#[must_use]
+pub fn file_under(directory: &str, names: &[&str]) -> String {
+    let mut path = std::path::PathBuf::from(directory);
+    path.extend(names);
+    path.to_string_lossy().into_owned()
+}
+
 /// What came of one send.
 enum Heard {
     Ended(Outcome),
