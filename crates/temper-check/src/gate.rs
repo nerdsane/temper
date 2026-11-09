@@ -109,18 +109,30 @@ impl Judged {
         }
     }
 
-    /// Past the rules' step with every rule admitted, through the steps after it: the evolution check, for a first
-    /// version; the modules' step and their review, which hold a bundle the loader took to the none it names, since one
-    /// naming a module stopped before its rules; and then the vacuity and seed checks, which have not landed. A bundle
-    /// with a rule stops there, since a step that can't run counts as failed (`checks/44-admission-no-modes`).
+    /// Past the rules' step with every rule admitted, and past the evolution check after it, for a first version, with
+    /// what that compared. What has not run is named: the vacuity and seed checks. Whether that stops the bundle is
+    /// [`judge_loaded`]'s to say, once the steps between have run.
     pub fn past_the_rules(rules: Vec<RuleVerdict>, mut bounds: Vec<String>) -> Self {
         bounds.push(FIRST_VERSION_COMPARED.to_string());
         Judged {
-            refused_at: Some(VACUITY_MISSING.to_string()),
+            refused_at: None,
             rules,
             bounds,
             steps_not_run: [VACUITY].map(ToString::to_string).to_vec(),
             admitted: None,
+        }
+    }
+
+    /// A bundle with a rule that came past every step that has landed stops at the vacuity and seed checks, which have
+    /// not: a step that can't run counts as failed, and `checks/44-admission-no-modes` holds that no run admits one
+    /// while its record names a step not run.
+    fn until_vacuity_lands(self) -> Self {
+        if self.refused_at.is_some() {
+            return self;
+        }
+        Judged {
+            refused_at: Some(VACUITY_MISSING.to_string()),
+            ..self
         }
     }
 }
@@ -136,7 +148,7 @@ fn judge_loaded(app: &App, rule_step: impl FnOnce(&App) -> Judged) -> Judged {
     if app.rules.is_empty() {
         return Judged::admitted_with_nothing_to_ask();
     }
-    rule_step(app)
+    rule_step(app).until_vacuity_lands()
 }
 
 /// What the gate makes of these bytes, given its rule step.
