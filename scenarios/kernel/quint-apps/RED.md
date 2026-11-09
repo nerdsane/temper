@@ -109,3 +109,13 @@ scenario=an_admitting_verdict_holds_what_a_node_serves seed=0 commit=52a72530d8c
 scenario=an_admitting_verdict_holds_what_a_node_serves seed=1 commit=52a72530d8cfa0d489d9ecfe9489993ae6d11052 assertion=transition 14771: note-97: amend was refused for NoSuchRecord on the log at None, and the step says otherwise
 scenario=a_quint_shop_runs_under_faults seed=0 commit=52a72530d8cfa0d489d9ecfe9489993ae6d11052 assertion=transition 1451: cart-13: add_line was refused for Guard { sentence: Sentence(A line has a part.) } on the log at Some(0), and the step says otherwise
 scenario=a_quint_shop_runs_under_faults seed=1 commit=52a72530d8cfa0d489d9ecfe9489993ae6d11052 assertion=transition 4376: visit-38: visit was refused for WrongStatus on the log at Some(1), and the step says otherwise
+
+## A verifier no kernel ships
+
+A verifier is no name an app declares: the loader reads `hmac` into a closed type of the IR, and refuses any other word. The commit below holds the scenario and the skin's reason for that refusal, while the IR still holds a name and the loader's checks still refuse it, so a route's word never comes to that reason. This ran on a build workspace, through `ws-run`.
+
+scenario=a_verifier_no_kernel_ships_is_refused seed=0 commit=d905b9ab56e56b9d2450fbfa10c6c41ec59838dc assertion=a route whose verifier is no_such_verifier was not refused by the skin: Checks(LoaderRefusal { kind: Door, within: Name("paid_hook"), problem: VerifierNotShipped(Name("no_such_verifier")) })
+
+The scenario as it now stands names no crate of the skin's, since only the checking crate's one loader may depend on one, and draws what a shop draws. So it took a new red: the commit below has the closed type and took out the skin's refusal, so any word reads as the one verifier. The commit after this line puts that back byte for byte.
+
+scenario=a_verifier_no_kernel_ships_is_refused seed=0 commit=321957fea3caed5c4b35d69d3e147de2d03b6890 assertion=a route whose verifier is no_such_verifier was admitted
