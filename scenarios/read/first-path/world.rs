@@ -412,6 +412,7 @@ impl Shell {
             if key.starts_with(LOG_PREFIX) {
                 let commit = CommitRecord::from_row(row)
                     .map_err(|error| format!("{actor}: a row of its log does not read: {}", error.0))?;
+                if actor == CLUSTER_LOG { for w in &commit.written { if w.record.as_str() == "claim" { eprintln!("  row {actor} pos {} claim {:?} tenant {:?}", commit.position, w.id, w.fields.get(&name(field::TENANT))); } } }
                 self.commits_read += 1;
                 self.hold_commit(actor, &commit)?;
             }
@@ -494,6 +495,20 @@ impl Scenario for Shell {
     fn heard(&mut self, event: &Event, world: &SimWorld<'_>) -> Result<(), String> {
         let now_ms = world.elapsed_ms();
         match event {
+            Event::Answered { actor, body, reply, .. } if actor == CLUSTER_LOG => {
+                if let Ok(asked) = PlatformRequest::from_bytes(body) {
+                    if asked.action == PlatformAction::ClaimPair {
+                        let shown = PlatformReply::from_bytes(reply);
+                        eprintln!("t{} CLAIM key {} input {:?} -> {:?}", world.transition(), asked.key, asked.input.iter().map(|(_, v)| format!("{v:?}")).collect::<Vec<_>>(), shown.map(|r| match r { PlatformReply::Applied{position, ..} => format!("applied {position}"), PlatformReply::Found{..} => "found".to_owned(), PlatformReply::Refused{reason, ..} => format!("{reason:?}") }));
+                    }
+                }
+                self.raw.insert(body.clone(), reply.clone());
+                self.reply_came(actor, body, Some(reply), now_ms)?;
+            }
+            Event::Restored { node, actor, .. } if actor == CLUSTER_LOG => {
+                eprintln!("t{} RESTORED {actor} on {node}", world.transition());
+                self.unread.insert((*node, actor.clone()));
+            }
             Event::Answered { actor, body, reply, .. } => {
                 self.raw.insert(body.clone(), reply.clone());
                 self.reply_came(actor, body, Some(reply), now_ms)?;
