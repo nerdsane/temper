@@ -22,11 +22,8 @@ use crate::platform::field_in;
 const SCHEME: &str = "bearer";
 const ALGORITHM: &str = "ES256";
 const CURVE: &str = "P-256";
-/// What ends each of a JWS's first two pieces.
-const PIECE_ENDS: u8 = b'.';
 /// base64url's letters, each at the value it writes.
 const BASE64URL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-const BITS_A_LETTER: u32 = BASE64URL.len().ilog2();
 
 /// The parts of one key, as a binding holds it.
 mod part {
@@ -106,13 +103,14 @@ pub(crate) fn presented_in(authorization: &str) -> Option<Presented> {
     if !scheme.eq_ignore_ascii_case(SCHEME) {
         return None;
     }
-    let mut pieces = value.trim().as_bytes().split(|byte| *byte == PIECE_ENDS);
+    let piece_ends = b'.';
+    let mut pieces = value.trim().as_bytes().split(|byte| *byte == piece_ends);
     let (header, claims, signature) = (pieces.next()?, pieces.next()?, pieces.next()?);
     if pieces.next().is_some() {
         return None;
     }
     let mut signed = header.to_vec();
-    signed.push(PIECE_ENDS);
+    signed.push(piece_ends);
     signed.extend_from_slice(claims);
     let signature = bytes_of_base64url(signature)?;
     let mut header = object_of(&bytes_of_base64url(header)?)?;
@@ -188,20 +186,21 @@ pub(crate) fn is_a_key_set(value: &Value) -> bool {
 
 /// The bytes base64url writes as this text, with no padding and only the one way to write them.
 fn bytes_of_base64url(text: &[u8]) -> Option<Vec<u8>> {
+    let bits_a_letter = BASE64URL.len().ilog2();
     let mut bytes = Vec::new();
     let mut held = 0_u32;
     let mut bits_held = 0_u32;
     for letter in text {
         let value = BASE64URL.iter().position(|known| known == letter)?;
-        held = held.wrapping_shl(BITS_A_LETTER) | u32::try_from(value).ok()?;
-        bits_held = bits_held.wrapping_add(BITS_A_LETTER);
+        held = held.wrapping_shl(bits_a_letter) | u32::try_from(value).ok()?;
+        bits_held = bits_held.wrapping_add(bits_a_letter);
         if bits_held >= u8::BITS {
             bits_held = bits_held.wrapping_sub(u8::BITS);
             bytes.push(*held.wrapping_shr(bits_held).to_le_bytes().first()?);
         }
     }
     let leftover = held & 1_u32.wrapping_shl(bits_held).wrapping_sub(1);
-    (bits_held < BITS_A_LETTER && leftover == 0).then_some(bytes)
+    (bits_held < bits_a_letter && leftover == 0).then_some(bytes)
 }
 
 /// One value of a JSON object here: only text and whole numbers are ever read, so anything else is only stepped
@@ -307,7 +306,7 @@ impl JsonReader<'_> {
                 let from = self.at;
                 while matches!(
                     self.peek(),
-                    Some(b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'+' | b'-' | PIECE_ENDS)
+                    Some(b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'+' | b'-' | b'.')
                 ) {
                     self.advance();
                 }
