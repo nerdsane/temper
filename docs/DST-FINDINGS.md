@@ -115,7 +115,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our promise and the pinned runtime, and which of them should move is Sesh's to say.
 - **Fixed:** open.
 
-## 21. A due timer on a full disk runs again at once for as long as the disk stays full
+## 22. A due timer on a full disk runs again at once for as long as the disk stays full
 
 - **Scenario:** `armings_end_under_every_fault` seed 87 with the full disk put back in its faults, 1 of 101 seeds, on a scratch change at efedf049: "a drive was still going after 20000 steps". The timer scenarios leave a full disk out of their faults for this reason (`faults_here`).
 - **Found at:** b9ecc0c1, which left it out and said why. efedf049 is the first traced run on record.
