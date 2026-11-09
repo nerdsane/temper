@@ -10,8 +10,8 @@
 //!
 //! In what the kernel's types are made of: a move's answer holds no value, which is what a keyed replay gives back too.
 //!
-//! In the MIR of every other crate a node links: none reads a log row or names a commit's records, none makes a machine
-//! that isn't under a policy door, and none names `MachineFrom`, which makes one under none.
+//! In the MIR of every other crate a node links: none reads a log row or names a commit's records, and none makes a
+//! machine that no policy door decides, by `MoveMachine::new` alone or by `MachineFrom` over a table that names no door.
 //!
 //! What this can't see: a surface that doesn't exist yet. It meets these rules the day it is written.
 //!
@@ -71,8 +71,8 @@ const A_MOVES_ANSWER: [(&str, &str); 5] = [
 /// What would let an answer hold a value.
 const HOLDS_A_VALUE: [&str; 4] = ["Value", "BTreeMap", "WrittenRecord", "CommitRecord"];
 
-/// What a crate of a node may not name, since it holds a store's rows or makes a machine under no door.
-const NOT_ON_A_NODE_PATH: [&str; 4] = ["CommitRecord", "WrittenRecord", "ActorRecords", "MachineFrom"];
+/// What a crate of a node may not name, since it holds a store's rows.
+const NOT_ON_A_NODE_PATH: [&str; 3] = ["CommitRecord", "WrittenRecord", "ActorRecords"];
 
 fn main() -> ExitCode {
     finish("read-door", workspace().and_then(|ws| check(&ws)))
@@ -207,7 +207,18 @@ fn a_moves_answer_holds_no_value(ws: &Workspace) -> Result<Vec<String>> {
 // ---- the other crates of a node ----
 
 fn a_node_crate(krate: &str, mir: &str, broken: &mut Vec<String>) {
-    for function in functions_of(mir) {
+    let functions = functions_of(mir);
+    // A table a node serves says which door decides it, and that door is Cedar's.
+    let says_its_door = functions.iter().any(|function| {
+        function.name.ends_with("::policy")
+            && function.header.contains("PolicyDoor")
+            && function.calls("CedarDoor::new(")
+    });
+    for function in &functions {
+        let names_it = |line: &String| line.contains("MachineFrom");
+        if !says_its_door && (function.header.contains("MachineFrom") || function.lines.iter().any(names_it)) {
+            broken.push(format!("{krate}: {} serves a table no policy door decides", function.name));
+        }
         for name in NOT_ON_A_NODE_PATH {
             let names_it = |line: &String| line.contains(name);
             if function.header.contains(name) || function.lines.iter().any(names_it) {

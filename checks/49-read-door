@@ -3,8 +3,8 @@
 # AuthorizedRead is built in one function, which takes a record's stored value at a named position and asks the policy's
 # read statements on it; a StoredRecord is built only from the fold of a log; a read's reply holds a record only as what
 # that function made; only the functions named take a record out of a fold. From the kernel's types: a move's answer
-# holds no value. From the MIR of the other crates a node links: none reads a log row or makes a machine under no
-# policy door. Compiled against the real crates: nothing outside makes either by any spelling tried. Through the real
+# holds no value. From the MIR of the other crates a node links: none reads a log row or makes a machine no policy door
+# decides. Compiled against the real crates: nothing outside makes either by any spelling tried. Through the real
 # machine and door on a fixture app: each caller reads exactly the fields a statement lets through, decided on what the
 # log holds at that read, an engine error withholds everything, and a guard's read of another record of its actor is
 # decided for the move's caller and a refusal there says nothing of that record.
@@ -17,11 +17,12 @@ trap 'rm -rf "$built"' EXIT
 rustc --edition 2024 --cap-lints allow -o "$built/lint" checks/read-door/lint.rs || exit 2
 "$built/lint"
 # Cargo refreshes target/debug/lib*.rlib only for the packages it is told to build, so each --extern is named here.
-cargo build -q --locked -p temper-ir -p temper-kernel -p temper-policy || exit 2
+cargo build -q --locked -p temper-ir -p temper-step -p temper-kernel -p temper-policy || exit 2
 target="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)"
 rustc --edition 2024 --cap-lints allow -o "$built/fixtures" -L "dependency=$target/deps" \
     --extern "temper_ir=$target/libtemper_ir.rlib" \
     --extern "temper_kernel=$target/libtemper_kernel.rlib" \
     --extern "temper_policy=$target/libtemper_policy.rlib" \
+    --extern "temper_step=$target/libtemper_step.rlib" \
     checks/read-door/fixtures.rs || exit 2
 "$built/fixtures" "$target" "$built"

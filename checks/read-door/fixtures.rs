@@ -26,11 +26,12 @@ use temper_ir::kinds::Sentence;
 use temper_ir::limits::POLICY_WORK;
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Name, OpaqueId, Type, Value};
-use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest, RefusedFor};
+use temper_kernel::commit::{MachineFrom, MoveMachine, MoveReply, MoveRequest, MoveTable, RefusedFor, Serving};
 use temper_kernel::outcome::{CallEnded, FailureCode, ReadOutcome, ReadRequest, read_outcome};
-use temper_kernel::policy::{Authority, HeldGrant};
-use temper_kernel::{ActorMachine, MachineError, Row, Txn};
-use temper_policy::machine_for;
+use temper_kernel::policy::{Authority, HeldGrant, PolicyDoor};
+use temper_kernel::{ActorMachine, MachineError, MakesMachine, Row, Txn};
+use temper_policy::{CedarDoor, machine_for};
+use temper_step::TransitionTable;
 
 const ORDER: &str = "Order";
 const LINE: &str = "Line";
@@ -315,6 +316,24 @@ impl Txn for Rows {
     }
 }
 
+/// The way a node makes a machine, by the table it serves, which says its door.
+struct Served;
+
+impl MoveTable for Served {
+    fn table() -> TransitionTable {
+        TransitionTable::new(app())
+    }
+    fn serving() -> Serving {
+        Serving {
+            bundle: "a-bundle".to_owned(),
+            control_position: 1,
+        }
+    }
+    fn policy() -> Option<(Box<dyn PolicyDoor>, Authority)> {
+        Some((Box::new(CedarDoor::new(&app(), POLICY_WORK.value())), the_grants()))
+    }
+}
+
 struct World {
     machine: MoveMachine,
     rows: Rows,
@@ -414,6 +433,21 @@ fn run_reads(broken: &mut Vec<String>) -> Result<(), MachineError> {
     let was_owner = world.read(ORDER, ACTOR, "ann")?;
     if !refused(&was_owner) {
         broken.push(format!("the old owner, on what the log now holds, heard {was_owner:?}"));
+    }
+    Ok(())
+}
+
+/// A machine made the way a node makes one is under its table's door.
+fn run_served(broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let mut world = World {
+        machine: MachineFrom::<Served>::machine(),
+        rows: Rows::default(),
+        keys: 0,
+    };
+    world.made(OPEN, "ann", owner_input("ann"))?;
+    let clerks = world.read(ORDER, ACTOR, "clerk")?;
+    if fields_of(&clerks) != Some(vec![TITLE.to_owned()]) {
+        broken.push(format!("a clerk, on a machine a table's door decides, heard {clerks:?}"));
     }
     Ok(())
 }
@@ -554,7 +588,8 @@ fn main() -> ExitCode {
         eprintln!("read-door: {why}");
         return ExitCode::from(2);
     }
-    let runs: [fn(&mut Vec<String>) -> Result<(), MachineError>; 3] = [run_reads, run_engine_error, run_guard];
+    let runs: [fn(&mut Vec<String>) -> Result<(), MachineError>; 4] =
+        [run_reads, run_served, run_engine_error, run_guard];
     for run in runs {
         if let Err(why) = run(&mut broken) {
             broken.push(format!("the machine could not run: {why:?}"));

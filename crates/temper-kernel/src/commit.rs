@@ -1206,6 +1206,11 @@ impl MoveMachine {
 pub trait MoveTable: Send + 'static {
     fn table() -> TransitionTable;
     fn serving() -> Serving;
+    /// The door this app's moves and reads go through and the grants it reads. A machine with none is decided by
+    /// no statement, so `checks/49-read-door` refuses a crate of a node's that serves a table without one.
+    fn policy() -> Option<(Box<dyn PolicyDoor>, Authority)> {
+        None
+    }
 }
 
 /// What a host makes the one real machine from, for the app `T` names. It is no machine itself: the machine it
@@ -1216,7 +1221,11 @@ pub struct MachineFrom<T>(PhantomData<T>);
 impl<T: MoveTable> MakesMachine for MachineFrom<T> {
     type Machine = MoveMachine;
     fn machine() -> MoveMachine {
-        MoveMachine::new(T::table(), T::serving())
+        let machine = MoveMachine::new(T::table(), T::serving());
+        match T::policy() {
+            Some((door, authority)) => machine.under_policy(door, authority),
+            None => machine,
+        }
     }
 }
 
