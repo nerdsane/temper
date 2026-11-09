@@ -8,11 +8,20 @@
 # Like checks/76-models-on-host-every-rule, this builds a copy of the models outside any tree, so a plant of one can be
 # caught at a plant's bench.
 #
-# models/board-tie then walks the board model against the real control actor, so a guard changed on either side fails: it stands
-# on code on main, which is what makes it the first of these that can. `docs/MODELS.md` says what's next.
+# Each tie checks/models-of-the-rest/walks.txt names then walks its model against the real code, so a guard changed on either side
+# fails: models/board-tie walks the board model against the real control actor, and each row there names another. A tie compiles
+# its model's own source beside the crates it walks, and each rule a row says it walks must be a rule of that model. The tie is
+# handed those rules, takes each out of the model in turn, and must find the model and the code apart without it, so a rule
+# named there is one the walk really holds the code to.
+# `docs/MODELS.md` says what each one reaches and what's next.
 #
 # checks/models-of-the-rest/ties.txt names which scenario holds the program to which rule, and a name there that no longer
 # stands fails too, so a tie can't go stale in silence.
+#
+# Decision 116 keeps the per-commit gate light: a check whose inputs a commit didn't change keeps its last answer. So a pass is
+# kept, as checks/77 and 85 keep theirs, under the hash of what it reads as git holds it at HEAD: this file, its lists, models/,
+# scenarios/ (whose names ties.txt reads), crates/ and vendor/ (which the ties build on), the lock files and the toolchain, and
+# what rustc says it is. A tree with changes there that aren't committed keeps nothing and reads nothing kept.
 #
 # A result that moved, a race not as required, or a tie that names nothing, exits 1. A count that moved with every result in place, a model that does
 # not build and a search that stopped exit 2: each says nothing about the protocol, and a plant has to move a result to be
@@ -25,11 +34,13 @@ import re
 import shutil
 import subprocess
 import sys
+import hashlib
 import tempfile
 from pathlib import Path
 
 RESULTS = Path("checks/models-of-the-rest/results.txt")
 TIES = Path("checks/models-of-the-rest/ties.txt")
+WALKS = Path("checks/models-of-the-rest/walks.txt")
 SCENARIOS = Path("scenarios")
 MODELS = Path("models/kernel/stateright")
 # A size that takes seconds on a quiet machine can take many times that on a busy one.
@@ -129,43 +140,82 @@ def judge_size(crate, arguments, pinned, results, copy, target):
     print(f"79-models-of-the-rest: {crate} {arguments}: {states} states, as {RESULTS} says", flush=True)
 
 
-def judge_board_tie(target):
-    """The board model's own source against the real control actor. It's built where it stands, since it needs the kernel's crates."""
-    built = subprocess.run(
-        ["cargo", "build", "--offline", "--locked", "-q", "--manifest-path", "models/board-tie/Cargo.toml"],
-        env=dict(os.environ, CARGO_TARGET_DIR=target),
-        capture_output=True,
-        text=True,
-    )
-    if built.returncode != 0:
-        stop(2, f"board-tie does not build:\n{built.stderr}")
-    try:
-        out = subprocess.run([Path(target) / "debug" / "board-tie", "walk"], capture_output=True, text=True, timeout=LIMIT_SECONDS)
-    except subprocess.TimeoutExpired:
-        stop(2, f"board-tie stopped at {LIMIT_SECONDS} s: no result")
-    print(out.stdout.strip(), flush=True)
-    if out.returncode != 0:
-        stop(out.returncode, "the board model and the real control actor differ")
+def rules_of(crate, copy, target, known):
+    """The names of a model's rules, by its own `rules` command."""
+    if crate not in known:
+        out = subprocess.run([build(crate, copy, target), "rules"], capture_output=True, text=True)
+        known[crate] = {line.split(" | ")[0] for line in out.stdout.splitlines()}
+    return known[crate]
 
 
-def judge_ties(copy, target):
+def judge_walks(copy, target, tie_target, known):
+    """Each tie's model's own source against the real code it names. Each is built where it stands, since it needs our crates."""
+    rows = [line for line in WALKS.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    if not rows:
+        stop(2, f"{WALKS} names no tie")
+    walked = 0
+    for row in rows:
+        tie, crate, named = [field.strip() for field in row.split("|")]
+        rules = named.split()
+        for rule in rules:
+            if rule not in rules_of(crate, copy, target, known):
+                stop(1, f"{WALKS}: {rule} is no rule of {crate}")
+        manifest = Path("models") / tie / "Cargo.toml"
+        package = re.search(r'^name = "(.*)"', manifest.read_text(), re.M)[1]
+        built = subprocess.run(
+            ["cargo", "build", "--offline", "--locked", "-q", "--manifest-path", str(manifest)],
+            env=dict(os.environ, CARGO_TARGET_DIR=tie_target),
+            capture_output=True,
+            text=True,
+        )
+        if built.returncode != 0:
+            stop(2, f"{tie} does not build:\n{built.stderr}")
+        try:
+            out = subprocess.run([Path(tie_target) / "debug" / package, "walk", *rules], capture_output=True, text=True, timeout=LIMIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            stop(2, f"{tie} stopped at {LIMIT_SECONDS} s: no result")
+        print(out.stdout.strip(), flush=True)
+        if out.returncode != 0:
+            stop(1 if out.returncode == 1 else 2, f"the {crate} model and the real code {tie} walks differ")
+        walked += len(rules)
+    print(f"79-models-of-the-rest: {walked} rules of {len(rows)} models walked against the real code", flush=True)
+
+
+def judge_ties(copy, target, known):
     """Each tie's rule is a rule of its model, and its scenario stands under scenarios/."""
     rows = [line for line in TIES.read_text().splitlines() if line.strip() and not line.startswith("#")]
     scenarios = {path.stem for path in SCENARIOS.rglob("*.rs")}
-    rules = {}
     for row in rows:
         crate, rule, scenario = [field.strip() for field in row.split("|")]
-        if crate not in rules:
-            out = subprocess.run([build(crate, copy, target), "rules"], capture_output=True, text=True)
-            rules[crate] = {line.split(" | ")[0] for line in out.stdout.splitlines()}
-        if rule not in rules[crate]:
+        if rule not in rules_of(crate, copy, target, known):
             stop(1, f"{TIES}: {rule} is no rule of {crate}")
         if scenario not in scenarios:
             stop(1, f"{TIES}: {scenario} is no scenario")
     print(f"79-models-of-the-rest: {len(rows)} rules named with the scenario that holds the program to them", flush=True)
 
 
+# What this reads, as git holds it at HEAD.
+READS = ["checks/79-models-of-the-rest", "checks/models-of-the-rest", "models", "scenarios", "crates", "vendor", "Cargo.lock",
+         "Cargo.toml", "rust-toolchain.toml"]
+
+
+def kept_pass():
+    """Where a pass on what this reads would be kept, or None if the tree holds changes to it git doesn't."""
+    git = lambda *words: subprocess.run(["git", *words], capture_output=True, text=True, check=True).stdout
+    if git("status", "--porcelain", "--untracked-files=no", "--", *READS).strip():
+        return None
+    digest = hashlib.sha256(git("ls-tree", "-r", "HEAD", "--", *READS).encode())
+    digest.update(subprocess.run(["rustc", "-V"], capture_output=True, text=True).stdout.encode())
+    kept = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").strip()) / "temper-v2" / "79-models-of-the-rest-passed"
+    kept.mkdir(parents=True, exist_ok=True)
+    return kept / digest.hexdigest()
+
+
 def main():
+    kept = kept_pass()
+    if kept is not None and kept.exists():
+        print(f"79-models-of-the-rest: what this reads is what a run that passed read ({kept.name[:16]}), so nothing runs again", flush=True)
+        return
     root = Path(os.environ.get("CARGO_TARGET_DIR", "target")).absolute()
     target = str(root / "models-of-the-rest")
     rows = [line for line in RESULTS.read_text().splitlines() if line.strip() and not line.startswith("#")]
@@ -183,8 +233,11 @@ def main():
                 judge_races(crate, arguments, pinned, copy, target)
             else:
                 judge_size(crate, arguments, pinned, results, copy, target)
-        judge_ties(copy, target)
-    judge_board_tie(target + "-tie")
+        known = {}
+        judge_ties(copy, target, known)
+        judge_walks(copy, target, target + "-tie", known)
+    if kept is not None:
+        kept.touch()
 
 
 try:

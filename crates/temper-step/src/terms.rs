@@ -4152,6 +4152,7 @@ impl Terms {
             self.well(),
         ensures
             count is Ok ==> self.all_held(parts@),
+            count matches Err(why) ==> !self.all_held(parts@) || why is Limit,
     @*/ {
         let mut nodes: u64 = 1;
         let mut at: usize = 0;
@@ -4178,6 +4179,7 @@ impl Terms {
             self.well(),
         ensures
             out matches Ok(free) ==> self.all_held(terms@) && self.frees_are_list(free@, self.tms(terms@)),
+            out is Err ==> !self.all_held(terms@),
     @*/ {
         let mut free: Vec<TermId> = Vec::new();
         let mut at: usize = 0;
@@ -4299,6 +4301,11 @@ impl Terms {
             old(self).keeps(final(self)),
             made matches Ok(id) ==> final(self).holds(id) && old(self).all_held(args@)
                 && final(self).tm(id) == Tm::App(Head::Op(op), old(self).tms(args@)),
+            made matches Err(why) ==> *final(self) == *old(self) && (
+                !old(self).all_held(args@)
+                || sort_of(old(self).sig(), Tm::App(Head::Op(op), old(self).tms(args@))) is None
+                || why is Limit
+            ),
     @*/ {
         let sort = self.op_sort(op, args.as_slice())?;
         let free = self.free_of(args.as_slice())?;
@@ -4320,6 +4327,9 @@ impl Terms {
         ensures
             all matches Ok(true) ==> self.all_held(args@) && forall|k: int| 0 <= k < args@.len()
                 ==> sort_of(self.sig(), self.tm(#[trigger] args@[k])) == Some(sort),
+            all matches Ok(false) ==> exists|k: int| 0 <= k < args@.len() && self.holds(#[trigger] args@[k])
+                && sort_of(self.sig(), self.tm(args@[k])) != Some(sort),
+            all is Err ==> !self.all_held(args@),
     @*/ {
         let mut at: usize = 0;
         while at < args.len()
@@ -4332,12 +4342,35 @@ impl Terms {
         @*/
         {
             if self.sort_of(id_at(args, at))? != sort {
+                /*@ proof { assert(self.holds(args@[at as int])); } @*/
                 return Ok(false);
             }
             at = at.saturating_add(1);
         }
         Ok(true)
     }
+
+    /*@
+    /// What it takes for an operator to have a sort on these: each has a sort, and the operator's rule takes those.
+    proof fn a_sorted_op_says(&self, head: Head, args: Seq<TermId>)
+        requires
+            self.all_held(args),
+            sort_of(self.sig(), Tm::App(head, self.tms(args))) is Some,
+        ensures
+            sorts_of(self.sig(), self.tms(args)) is Some,
+            sorts_of(self.sig(), self.tms(args))->Some_0.len() == args.len(),
+            forall|k: int| 0 <= k < args.len()
+                ==> sort_of(self.sig(), self.tm(#[trigger] args[k])) == Some(sorts_of(self.sig(), self.tms(args))->Some_0[k]),
+            result_sort(self.sig(), head, sorts_of(self.sig(), self.tms(args))->Some_0) is Some,
+    {
+        let ts = self.tms(args);
+        lemma_sorts_of_each(self.sig(), ts);
+        assert forall|k: int| 0 <= k < args.len()
+            implies sort_of(self.sig(), self.tm(#[trigger] args[k])) == Some(sorts_of(self.sig(), ts)->Some_0[k]) by {
+            assert(ts[k] == self.tm(args[k]));
+        }
+    }
+    @*/
 
     fn op_sort(&self, op: Op, args: &[TermId]) -> Result<SortId, TermError> /*@ named found @*/
     /*@
@@ -4346,11 +4379,19 @@ impl Terms {
         ensures
             found matches Ok(sort) ==> self.all_held(args@)
                 && sort_of(self.sig(), Tm::App(Head::Op(op), self.tms(args@))) == Some(sort),
+            found is Err ==> !self.all_held(args@) || sort_of(self.sig(), Tm::App(Head::Op(op), self.tms(args@))) is None,
     @*/ {
         /*@
         let ghost sig = self.sig();
         let ghost ts = self.tms(args@);
-        proof { self.lemma_right_arena(); }
+        let ghost sorted = self.all_held(args@) && sort_of(sig, Tm::App(Head::Op(op), ts)) is Some;
+        let ghost tys = sorts_of(sig, ts)->Some_0;
+        proof {
+            self.lemma_right_arena();
+            if sorted {
+                self.a_sorted_op_says(Head::Op(op), args@);
+            }
+        }
         @*/
         let illsorted = TermError::IllSorted;
         match op {
@@ -4363,6 +4404,7 @@ impl Terms {
                     /*@ proof { self.lemma_all_sorted(args@, sort); } @*/
                     Ok(sort)
                 } else {
+                    /*@ proof { if sorted { assert(tys =~= seq![sort]); assert(args@.len() == 1); } } @*/
                     Err(illsorted)
                 }
             }
@@ -4376,6 +4418,7 @@ impl Terms {
                     /*@ proof { self.lemma_all_sorted(args@, sort); } @*/
                     Ok(if is_logic || op != Op::Sub { BOOL } else { INT })
                 } else {
+                    /*@ proof { if sorted { assert(tys =~= seq![sort, sort]); } } @*/
                     Err(illsorted)
                 }
             }
@@ -4392,6 +4435,7 @@ impl Terms {
                 let [left, right] = args else {
                     return Err(illsorted);
                 };
+                /*@ proof { assert(args@[0] == *left); assert(args@[1] == *right); } @*/
                 let left = self.sort_of(*left)?;
                 let right = self.sort_of(*right)?;
                 if left == right {
@@ -4410,6 +4454,7 @@ impl Terms {
                     /*@ proof { self.lemma_all_sorted(args@, first); } @*/
                     Ok(BOOL)
                 } else {
+                    /*@ proof { if sorted { assert(tys[0] == first); } } @*/
                     Err(illsorted)
                 }
             }
@@ -4417,6 +4462,7 @@ impl Terms {
                 let [condition, then, otherwise] = args else {
                     return Err(illsorted);
                 };
+                /*@ proof { assert(args@[0] == *condition); assert(args@[1] == *then); assert(args@[2] == *otherwise); } @*/
                 let sort = self.sort_of(*then)?;
                 if self.sort_of(*condition)? == BOOL && self.sort_of(*otherwise)? == sort {
                     /*@ proof { self.lemma_sorted_list(args@, seq![BOOL, sort, sort]); } @*/
@@ -4429,6 +4475,7 @@ impl Terms {
                 let [array, index] = args else {
                     return Err(illsorted);
                 };
+                /*@ proof { assert(args@[0] == *array); assert(args@[1] == *index); } @*/
                 let array = self.sort_of(*array)?;
                 let SortNode::Array {
                     index: index_sort,
@@ -4448,6 +4495,7 @@ impl Terms {
                 let [array, index, value] = args else {
                     return Err(illsorted);
                 };
+                /*@ proof { assert(args@[0] == *array); assert(args@[1] == *index); assert(args@[2] == *value); } @*/
                 let array = self.sort_of(*array)?;
                 let SortNode::Array {
                     index: index_sort,
@@ -4472,7 +4520,7 @@ impl Terms {
         ensures
             match read {
                 Ok(node) => sort_node_of(self.sig(), sort) == Some(*node),
-                Err(_) => sort_node_of(self.sig(), sort) is None,
+                Err(why) => sort_node_of(self.sig(), sort) is None && why is NotInThisArena,
             },
     @*/ {
         match self.sorts.as_slice().get(sort.0) {
@@ -4552,7 +4600,14 @@ impl Terms {
             old(self).keeps(final(self)),
             made matches Ok(id) ==> final(self).holds(id) && old(self).all_held(args@)
                 && final(self).tm(id) == Tm::App(Head::Symbol(symbol), old(self).tms(args@)),
+            made matches Err(why) ==> *final(self) == *old(self) && (
+                !old(self).all_held(args@)
+                || sort_of(old(self).sig(), Tm::App(Head::Symbol(symbol), old(self).tms(args@))) is None
+                || why is Limit
+            ),
     @*/ {
+        /*@ let ghost sorted = old(self).all_held(args@) && sort_of(old(self).sig(), Tm::App(Head::Symbol(symbol), old(self).tms(args@))) is Some; @*/
+        /*@ proof { if sorted { old(self).a_sorted_op_says(Head::Symbol(symbol), args@); } } @*/
         let sort = match self.symbol(symbol) {
             None => return Err(TermError::UnknownName),
             Some(Symbol::Function { params, result }) => {
@@ -4569,6 +4624,7 @@ impl Terms {
                     return Err(TermError::IllSorted);
                 }
                 if self.sort_of(id_at(args.as_slice(), 0))? != *datatype {
+                    /*@ proof { if sorted { assert(sorts_of(self.sig(), self.tms(args@))->Some_0 =~= seq![*datatype]); assert(sorts_of(self.sig(), self.tms(args@))->Some_0[0] == *datatype); } } @*/
                     return Err(TermError::IllSorted);
                 }
                 /*@ proof { self.lemma_sorted_list(args@, seq![*datatype]); } @*/
@@ -4595,7 +4651,9 @@ impl Terms {
         ensures
             fit is Ok ==> self.all_held(args@) && params@.len() == args@.len()
                 && sorts_of(self.sig(), self.tms(args@)) == Some(params@),
+            fit is Err ==> !self.all_held(args@) || sorts_of(self.sig(), self.tms(args@)) != Some(params@),
     @*/ {
+        /*@ proof { lemma_sorts_of_each(self.sig(), self.tms(args@)); } @*/
         if params.len() != args.len() {
             return Err(TermError::IllSorted);
         }
@@ -4614,6 +4672,17 @@ impl Terms {
                 return Err(TermError::IllSorted);
             };
             if self.sort_of(id_at(args, at))? != *param {
+                /*@
+                proof {
+                    let ts = self.tms(args@);
+                    assert(ts[at as int] == self.tm(args@[at as int]));
+                    assert(params@[at as int] == *param);
+                    lemma_sorts_of_each(self.sig(), ts);
+                    if sorts_of(self.sig(), ts) == Some(params@) {
+                        assert(sort_of(self.sig(), ts[at as int]) == Some(params@[at as int]));
+                    }
+                }
+                @*/
                 return Err(TermError::IllSorted);
             }
             at = at.saturating_add(1);
@@ -4653,7 +4722,20 @@ impl Terms {
             old(self).keeps(final(self)),
             made matches Ok(id) ==> final(self).holds(id) && old(self).holds(of)
                 && final(self).tm(id) == Tm::App(Head::Is(constructor), seq![old(self).tm(of)]),
+            made matches Err(why) ==> *final(self) == *old(self) && (
+                !old(self).holds(of)
+                || sort_of(old(self).sig(), Tm::App(Head::Is(constructor), seq![old(self).tm(of)])) is None
+                || why is Limit
+            ),
     @*/ {
+        /*@
+        proof {
+            if old(self).holds(of) {
+                assert(old(self).tms(seq![of]) =~= seq![old(self).tm(of)]);
+                lemma_sorts_of_each(old(self).sig(), seq![old(self).tm(of)]);
+            }
+        }
+        @*/
         let fits = if let Some(Symbol::Constructor { datatype, .. }) = self.symbol(constructor) {
             *datatype == self.sort_of(of)?
         } else {
@@ -4703,6 +4785,13 @@ impl Terms {
             made matches Ok(id) ==> final(self).holds(id) && old(self).holds(body) && old(self).all_held(vars@)
                 && all_vars(old(self).tms(vars@))
                 && final(self).tm(id) == Tm::Quant(quantifier, vars_of(old(self).tms(vars@)), Box::new(old(self).tm(body))),
+            made matches Err(why) ==> *final(self) == *old(self) && (
+                !old(self).holds(body)
+                || !old(self).all_held(vars@)
+                || !all_vars(old(self).tms(vars@))
+                || sort_of(old(self).sig(), Tm::Quant(quantifier, vars_of(old(self).tms(vars@)), Box::new(old(self).tm(body)))) is None
+                || why is Limit
+            ),
     @*/ {
         if vars.is_empty() || self.sort_of(body)? != BOOL {
             return Err(TermError::BadBinder);
@@ -4726,6 +4815,26 @@ impl Terms {
             let is_var = matches!(self.node(id_at(vars.as_slice(), at))?, Node::Var { .. });
             /*@ let ghost seen = distinct@; let ghost so_far = vars@.take(at as int); @*/
             if !is_var || !distinct.insert(id_at(vars.as_slice(), at)) {
+                /*@
+                proof {
+                    let ts = self.tms(vars@);
+                    if is_var && self.all_held(vars@) && all_vars(ts) {
+                        // This one was said before, so two of the binders are one variable.
+                        assert(seen.contains(vars@[at as int]));
+                        let p = choose|p: int| 0 <= p < so_far.len() && #[trigger] so_far[p] == vars@[at as int];
+                        assert(vars@[p] == vars@[at as int]);
+                        assert(ts[p] == self.tm(vars@[p]));
+                        assert(ts[at as int] == self.tm(vars@[at as int]));
+                        assert(vars_of(ts)[p] == vars_of(ts)[at as int]);
+                        assert(!distinct_vars(vars_of(ts)));
+                    }
+                    if !is_var && self.all_held(vars@) {
+                        assert(self.holds(vars@[at as int]));
+                        assert(ts[at as int] == self.tm(vars@[at as int]));
+                        assert(!all_vars(ts));
+                    }
+                }
+                @*/
                 return Err(TermError::BadBinder);
             }
             at = at.saturating_add(1);
@@ -8694,7 +8803,7 @@ impl Terms {
                     &&& final(self).declares_sort(sort, name@)
                     &&& final(self).declares_only(old(self), seq![name@], Seq::empty(), Seq::empty())
                 },
-                Err(_) => final(self).has_a_datatype_named(name@),
+                Err(why) => final(self).has_a_datatype_named(name@) && why is DeclaredTwice,
             },
     @*/ {
         let id = self.name(name);
@@ -8794,6 +8903,7 @@ impl Terms {
             final(self).extends(old(self)),
             final(self).keeps_terms_of(old(self)),
             id matches Ok(id) ==> final(self).declares_function(id, name@, params@, result),
+            id matches Err(why) ==> why is DeclaredTwice,
             id is Ok ==> final(self).declares_only(old(self), Seq::empty(), seq![name@], Seq::empty()),
     @*/ {
         let id = self.name(name);
@@ -8846,6 +8956,7 @@ impl Terms {
             final(self).constructors@ == old(self).constructors@,
             final(self).same_terms_as(old(self)),
             final(self).symbols@ == old(self).symbols@ || final(self).symbols@ == old(self).symbols@.insert(name, symbol),
+            declared matches Err(why) ==> why is DeclaredTwice,
             declared is Ok ==> final(self).symbols@.contains_key(name) && symbol_view(final(self).symbols@[name]) == symbol_view(symbol),
     @*/ {
         /*@ proof { name_ids_are_ordered(); old(self).extends_itself(); } @*/
@@ -8888,6 +8999,7 @@ impl Terms {
                 &&& final(self).holds_declared_datatype(datatype, constructors@)
                 &&& final(self).declares_only(old(self), Seq::empty(), Seq::empty(), Seq::empty())
             },
+            declared matches Err(why) ==> constructors@.len() == 0 || why is DeclaredTwice || why is BadDatatype || why is NotInThisArena,
     @*/ {
         /*@ proof { old(self).extends_itself(); old(self).ready_but_reads_well(datatype); } @*/
         if constructors.is_empty() {
@@ -9080,6 +9192,7 @@ impl Terms {
                 &&& says_each_name_once(constructors@)
                 &&& exists|one: int| 0 <= one < constructors@.len() && self.has_values_without(datatype, #[trigger] constructors@[one])
             },
+            shape matches Err(why) ==> why is BadDatatype || why is NotInThisArena,
     @*/ {
         let mut names: BTreeSet<&str> = BTreeSet::new();
         /*@ let ghost mut said: Set<Name> = Set::empty(); @*/
@@ -9159,7 +9272,7 @@ impl Terms {
         ensures
             match has {
                 Ok(has) => has == self.has_a_value_without_it(datatype, sort),
-                Err(_) => !self.has_a_value_without_it(datatype, sort),
+                Err(why) => !self.has_a_value_without_it(datatype, sort) && why is NotInThisArena,
             },
     @*/ {
         let mut at = sort;
@@ -9204,6 +9317,7 @@ impl Terms {
                 &&& old(self).holds_sort(element)
                 &&& final(self).ty_of(sort) == Ty::Map(Box::new(old(self).ty_of(index)), Box::new(old(self).ty_of(element)))
             },
+            sort matches Err(why) ==> why is KeyHoldsAMap || why is NotInThisArena,
     @*/ {
         /*@ proof { old(self).read_nothing_more(); sort_ids_are_ordered(); name_ids_are_ordered(); } @*/
         let mut seen: Vec<bool> = Vec::new();
@@ -9383,7 +9497,7 @@ impl Terms {
                     &&& final(self).may_close(sort)
                     &&& final(self).declares_only(old(self), Seq::empty(), Seq::empty(), seq![name@])
                 },
-                Err(_) => final(self).ready(),
+                Err(why) => final(self).ready() && why is DeclaredTwice,
             },
     @*/ {
         let id = self.name(name);
