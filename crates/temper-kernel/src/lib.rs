@@ -24,11 +24,12 @@ pub mod outcome;
 pub mod outside;
 pub mod platform;
 pub mod policy;
-mod presented;
+mod presentation;
 pub mod read;
 pub mod read_models;
 pub mod scope;
 pub mod seal;
+pub mod served;
 pub mod start;
 
 use alloc::{string::String, vec::Vec};
@@ -97,6 +98,9 @@ pub trait ActorMachine {
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         running.map(drop).map_err(MachineError::from)
     }
+    /// Told, before it starts, what its node was started with for this actor's app, if anything. Most machines were
+    /// made knowing what they serve, and have no use for it.
+    fn serves(&mut self, _bundle: Option<&served::HeldBundle>) {}
     /// Told, before it starts, what makes the door its moves pass through (S-AUTH-04). A machine that runs no app's
     /// moves has no use for one.
     fn answers_through(&mut self, _doors: &dyn MakesDoors, _running: &RunningScope) {}
