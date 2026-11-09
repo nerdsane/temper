@@ -31,11 +31,13 @@ use alloc::vec::Vec;
 use temper_ir::limits::{
     BYTES_PER_EXPLORED_STATE, Bytes, Count, EXPLORED_STATES_PER_RULE, EXPLORED_STATES_WHOLE_APP, Levels,
 };
-use temper_step::explore::{ExploreStep, RuleKind};
+use temper_step::explore::{AppFacts, ExploreStep, RuleFacts, RuleKind};
 
 use bounds::{instance_for, sends_no_rule_reaches};
 use report::{BudgetKind, Report};
 use search::{SearchLimits, Shortcut, search, search_sends};
+
+/*@ data { @*/
 
 /// What an app may spend on exploring, in the units B-04 names. These are calibrated once on the
 /// reference machine, and the per-app total does not scale with the number of rules (B-04).
@@ -46,6 +48,8 @@ pub struct Budget {
     pub states_per_app: Count,
     pub bytes_per_state: Bytes,
 }
+
+/*@ } @*/
 
 impl Budget {
     /// What every app gets. Only its states and its bytes stop a search, so no depth bound is set.
@@ -90,46 +94,245 @@ impl<M> AppReport<M> {
     }
 }
 
+/// One app's searches, as `explore_app` asks for them: what each runs on is no business of what it may spend.
+struct OnThisApp<'s, S: ExploreStep> {
+    step: &'s S,
+    facts: AppFacts<S::Value>,
+    sends: Vec<RuleFacts>,
+}
+
+impl<S: ExploreStep> SearchesOfAnApp<S::Move> for OnThisApp<'_, S> {
+    fn rules(&self) -> usize {
+        self.facts.rules.len()
+    }
+
+    fn sends(&self) -> usize {
+        self.sends.len()
+    }
+
+    fn search_rule(&mut self, at: usize, limits: &SearchLimits) -> Option<Report<S::Move>> {
+        let rule = self.facts.rules.get(at)?;
+        let instance = instance_for(&self.facts, rule);
+        let searched = match rule.kind {
+            RuleKind::Safety => search(self.step, &instance, Some(at), Shortcut::Renaming, limits),
+            RuleKind::Liveness => liveness::search_liveness(self.step, &instance, at, limits),
+        };
+        Some(searched.report)
+    }
+
+    fn search_send(&mut self, at: usize, limits: &SearchLimits) -> Option<Report<S::Move>> {
+        let unreached = self.sends.get(at)?;
+        let instance = instance_for(&self.facts, unreached);
+        let mut report = search_sends(self.step, &instance, limits).report;
+        report.rule = Some(unreached.name.clone());
+        Some(report)
+    }
+}
+
 /// Explores every rule of an app, each with the budget a rule has and with what is left of the app's.
 pub fn explore_app<S: ExploreStep>(step: &S, budget: &Budget) -> AppReport<S::Move> {
     let facts = step.facts();
-    let limits_with = |left: u64| {
-        let (max_states, states_budget) = if left < budget.states_per_rule.0 {
-            (Count(left), BudgetKind::StatesPerApp)
-        } else {
-            (budget.states_per_rule, BudgetKind::StatesPerRule)
-        };
-        SearchLimits {
-            max_depth: budget.max_depth,
-            max_states,
-            states_budget,
-            bytes_per_state: budget.bytes_per_state,
-        }
+    let sends = sends_no_rule_reaches(&facts);
+    let mut searches = OnThisApp {
+        step,
+        facts: facts.clone(),
+        sends,
     };
-    let mut left = budget.states_per_app.0;
-    let mut rules = Vec::new();
-    for (index, rule) in facts.rules.iter().enumerate() {
-        let instance = instance_for(&facts, rule);
-        let limits = limits_with(left);
-        let searched = match rule.kind {
-            RuleKind::Safety => search(step, &instance, Some(index), Shortcut::Renaming, &limits),
-            RuleKind::Liveness => liveness::search_liveness(step, &instance, index, &limits),
-        };
-        left = left.saturating_sub(searched.report.spent());
-        rules.push(searched.report);
-    }
-    let mut sends = Vec::new();
-    for unreached in sends_no_rule_reaches(&facts) {
-        let instance = instance_for(&facts, &unreached);
-        let mut report = search_sends(step, &instance, &limits_with(left)).report;
-        report.rule = Some(unreached.name);
-        left = left.saturating_sub(report.spent());
-        sends.push(report);
-    }
+    let (rules, sends) = spending(&mut searches, budget);
     app_report_of(rules, sends, facts.actions.as_slice(), facts.branches.as_slice())
 }
 
 /*@ verus! { @*/
+
+/*@
+/// What this search may spend, with this much left of the app's: what a rule may, or what is left if that is less, and
+/// it names that budget when it runs out.
+pub open spec fn limits_are(budget: Budget, left: u64, limits: SearchLimits) -> bool {
+    &&& limits.max_depth == budget.max_depth
+    &&& limits.bytes_per_state == budget.bytes_per_state
+    &&& if left < budget.states_per_rule.0 {
+        limits.max_states.0 == left && limits.states_budget == BudgetKind::StatesPerApp
+    } else {
+        limits.max_states == budget.states_per_rule && limits.states_budget == BudgetKind::StatesPerRule
+    }
+}
+
+/// What a search spends of a budget, as `Report::spent` has it.
+pub open spec fn spent_by<M>(report: Report<M>) -> u64 {
+    if report.tried < report.states { report.states } else { report.tried }
+}
+
+/// What is left of this after these searches.
+pub open spec fn left_after<M>(left: u64, reports: Seq<Report<M>>) -> u64
+    decreases reports.len(),
+{
+    if reports.len() == 0 {
+        left
+    } else {
+        let before = left_after(left, reports.drop_last());
+        let spent = spent_by(reports.last());
+        if spent > before { 0 } else { (before - spent) as u64 }
+    }
+}
+
+/// What a report says its search was given is what the budget gives of what the searches before it left.
+pub open spec fn each_had_what_was_left<M>(budget: Budget, left: u64, reports: Seq<Report<M>>) -> bool {
+    forall|at: int| 0 <= at < reports.len() ==> #[trigger] was_given(budget, left_after(left, reports.take(at)), reports[at])
+}
+
+/// What this report says its search could spend is what this much left gives.
+pub open spec fn was_given<M>(budget: Budget, left: u64, report: Report<M>) -> bool {
+    &&& report.bounds.max_depth == budget.max_depth
+    &&& report.bounds.bytes_per_state == budget.bytes_per_state
+    &&& report.bounds.max_states.0 == if left < budget.states_per_rule.0 { left } else { budget.states_per_rule.0 }
+}
+@*/
+
+/// What an app's searches are, to what spends its budget on them. Each report says what its search was given, which
+/// `report_is_so` and `liveness_report_is_so` promise of a search.
+trait SearchesOfAnApp<M> {
+    fn rules(&self) -> usize;
+    fn sends(&self) -> usize;
+    fn search_rule(&mut self, at: usize, limits: &SearchLimits) -> Option<Report<M>> /*@ named made @*/
+    /*@
+        ensures
+            made matches Some(report) ==> {
+                &&& report.bounds.max_depth == limits.max_depth
+                &&& report.bounds.max_states == limits.max_states
+                &&& report.bounds.bytes_per_state == limits.bytes_per_state
+            },
+    @*/;
+    fn search_send(&mut self, at: usize, limits: &SearchLimits) -> Option<Report<M>> /*@ named made @*/
+    /*@
+        ensures
+            made matches Some(report) ==> {
+                &&& report.bounds.max_depth == limits.max_depth
+                &&& report.bounds.max_states == limits.max_states
+                &&& report.bounds.bytes_per_state == limits.bytes_per_state
+            },
+    @*/;
+}
+
+fn limits_with(budget: &Budget, left: u64) -> SearchLimits /*@ named limits @*/
+/*@ ensures limits_are(*budget, left, limits), @*/
+{
+    let (max_states, states_budget) = if left < budget.states_per_rule.0 {
+        (Count(left), BudgetKind::StatesPerApp)
+    } else {
+        (budget.states_per_rule, BudgetKind::StatesPerRule)
+    };
+    SearchLimits {
+        max_depth: budget.max_depth,
+        max_states,
+        states_budget,
+        bytes_per_state: budget.bytes_per_state,
+    }
+}
+
+/// The next search, with what is left, and what that leaves.
+fn with_the_rest<M>(/*@ whole: Ghost<u64>, @*/ reports: &mut Vec<Report<M>>, report: Report<M>, left: u64) -> u64 /*@ named rest @*/
+/*@
+    requires
+        left == left_after(whole@, old(reports)@),
+    ensures
+        final(reports)@ == old(reports)@.push(report),
+        rest == left_after(whole@, final(reports)@),
+@*/
+{
+    let rest = left.saturating_sub(report.spent());
+    /*@ let ghost before = reports@; @*/
+    reports.push(report);
+    /*@
+    proof {
+        assert(reports@.drop_last() =~= before);
+        assert(reports@.last() == report);
+    }
+    @*/
+    rest
+}
+
+/// Runs an app's searches: each rule's in the app's order, then each set of sends, each with what a rule may spend or
+/// what the ones before it left of the app's budget, if that is less. So the whole app spends no more than its budget
+/// (B-04), and what one search spent is what the next can't.
+fn spending<M, W: SearchesOfAnApp<M>>(searches: &mut W, budget: &Budget) -> (Vec<Report<M>>, Vec<Report<M>>) /*@ named made @*/
+/*@
+    ensures
+        each_had_what_was_left(*budget, budget.states_per_app.0, made.0@),
+        each_had_what_was_left(*budget, left_after(budget.states_per_app.0, made.0@), made.1@),
+@*/
+{
+    let mut left = budget.states_per_app.0;
+    /*@ let ghost whole = left; @*/
+    let mut rules: Vec<Report<M>> = Vec::new();
+    let mut at: usize = 0;
+    let count = searches.rules();
+    while at < count
+    /*@
+        invariant
+            left == left_after(whole, rules@),
+            whole == budget.states_per_app.0,
+            each_had_what_was_left(*budget, whole, rules@),
+        decreases count - at,
+    @*/
+    {
+        let limits = limits_with(budget, left);
+        let Some(report) = searches.search_rule(at, &limits) else {
+            at = count;
+            continue;
+        };
+        /*@ let ghost held = rules@; let ghost now = report; @*/
+        left = with_the_rest(/*@ Ghost(whole), @*/ &mut rules, report, left);
+        /*@
+        proof {
+            assert forall|place: int| 0 <= place < rules@.len() implies #[trigger] was_given(*budget, left_after(whole, rules@.take(place)), rules@[place]) by {
+                if place < held.len() {
+                    assert(rules@.take(place) =~= held.take(place));
+                    assert(rules@[place] == held[place]);
+                } else {
+                    assert(rules@.take(place) =~= held);
+                    assert(rules@[place] == now);
+                }
+            }
+        }
+        @*/
+        at = at.saturating_add(1);
+    }
+    /*@ let ghost after_rules = left; @*/
+    let mut sends: Vec<Report<M>> = Vec::new();
+    let mut at: usize = 0;
+    let count = searches.sends();
+    while at < count
+    /*@
+        invariant
+            left == left_after(after_rules, sends@),
+            each_had_what_was_left(*budget, after_rules, sends@),
+        decreases count - at,
+    @*/
+    {
+        let limits = limits_with(budget, left);
+        let Some(report) = searches.search_send(at, &limits) else {
+            at = count;
+            continue;
+        };
+        /*@ let ghost held = sends@; let ghost now = report; @*/
+        left = with_the_rest(/*@ Ghost(after_rules), @*/ &mut sends, report, left);
+        /*@
+        proof {
+            assert forall|place: int| 0 <= place < sends@.len() implies #[trigger] was_given(*budget, left_after(after_rules, sends@.take(place)), sends@[place]) by {
+                if place < held.len() {
+                    assert(sends@.take(place) =~= held.take(place));
+                    assert(sends@[place] == held[place]);
+                } else {
+                    assert(sends@.take(place) =~= held);
+                    assert(sends@[place] == now);
+                }
+            }
+        }
+        @*/
+        at = at.saturating_add(1);
+    }
+    (rules, sends)
+}
 
 /*@
 /// This text is one of these.

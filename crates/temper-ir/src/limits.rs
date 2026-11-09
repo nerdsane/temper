@@ -905,6 +905,44 @@ pub const TIMER_DELIVERY_RETRIES: Limit<Count> = Limit::new(
     Reason::Spec("S-WORK-03: a passing fault ends in a later fire, and only an actor that can't run gives up"),
 );
 
+/// How many of an app's overdue fires a node has out at once, from the start of each to its confirmed commit, unless the
+/// operator states another number for that app.
+pub const OVERDUE_FIRES_AT_ONCE: Limit<Count> = Limit::new(
+    "an app's overdue fires out at once on one node",
+    Count(8),
+    Reason::Spec("B-10: v1's stated cap, since 1,610 timers fired at once at boot left 861 events unwritten"),
+);
+
+/// How many of an app's overdue fires a node starts in any one second, unless the operator states another number for that
+/// app. A node of three then takes a backlog as fast as the runtime's scan wakes one.
+pub const OVERDUE_FIRES_A_SECOND: Limit<Count> = Limit::new(
+    "an app's overdue fires started in one second on one node",
+    Count(8),
+    Reason::Spec("B-10: an outage's backlog goes at a stated rate, and the app's other moves stay within B-03"),
+);
+
+/// The span a stated overdue rate is counted over.
+pub const OVERDUE_RATE_SPAN: Limit<Milliseconds> = Limit::new(
+    "the span an overdue rate is counted over",
+    Milliseconds(1_000),
+    Reason::Spec("B-10: the overdue rate is stated in fires per second"),
+);
+
+/// How long past its due time a timer's fire counts as overdue. A fire this soon is one a healthy node delivered on time.
+pub const OVERDUE_FROM: Limit<Milliseconds> = Limit::new(
+    "how late a timer's fire is before it counts as overdue",
+    Milliseconds(1_000),
+    Reason::Spec("B-10: only what an outage left overdue goes at the stated rate, far inside the lateness budget"),
+);
+
+/// How often the elected scanner lists what is due and wakes the actors that hold it, which is what an unloaded actor's
+/// timer waits for.
+pub const WAKE_SCAN_EVERY: Limit<Milliseconds> = Limit::new(
+    "the time between two scans for what is due",
+    Milliseconds(60_000),
+    Reason::Spec("B-10: an unloaded actor's timer lateness is set with the scan period as a typed limit"),
+);
+
 /// How many commits of its log an actor's start reads at most, and how often a commit says where they begin. It is what
 /// the cost of a start is built from, so it is small; a row the size of a position is all it costs a log, once in this
 /// many commits.

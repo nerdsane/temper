@@ -18,10 +18,14 @@ const ROUNDS: [u32; 64] = [
     0xc67178f2,
 ];
 
+/*~ verus! { ~*/
+
 /// The state before any byte is read.
 const START: [u32; 8] = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ];
+
+/*~ } ~*/
 
 /// One block's worth of padding: a one bit and then zeros. Its length is the block's.
 const PADDING: [u8; 64] = [
@@ -36,14 +40,11 @@ const HEX_DIGITS: [char; 16] = [
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
 ];
 
-/// What a hash holds: the state's words, as bytes.
-type HashBytes = [u8; size_of::<[u32; START.len()]>()];
-
 /*~ data { ~*/
 
-/// A SHA-256 hash.
+/// A SHA-256 hash: the state's words, as bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Hash(pub HashBytes);
+pub struct Hash(pub [u8; START.len() * size_of::<u32>()]);
 
 /*~ } ~*/
 
@@ -109,7 +110,7 @@ pub fn sha256(bytes: &[u8]) -> Hash {
     for block in message.as_chunks::<{ PADDING.len() }>().0 {
         state = one_block(state, block);
     }
-    let mut hash: HashBytes = [0u8; size_of::<HashBytes>()];
+    let mut hash = [0u8; START.len() * size_of::<u32>()];
     for (place, word) in hash.as_chunks_mut::<{ size_of::<u32>() }>().0.iter_mut().zip(state) {
         *place = word.to_be_bytes();
     }
