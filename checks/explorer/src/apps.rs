@@ -1366,6 +1366,34 @@ pub fn asked() -> App {
     )
 }
 
+/// A door's first move queues a bring, and only a door still open takes it, so a close that lands first has it refused.
+/// An intent names no path for a refusal, so it claims none will come, and a bring refused is a false send.
+pub fn stale_bring() -> App {
+    let door = record("Door", None, &["Ajar", "Shut"], vec![]);
+    let open_door = Action {
+        effects: vec![set_status("Ajar")],
+        follow_ons: vec![intent("bring")],
+        ..action("open_door", "Door", Sources::Absent)
+    };
+    let close = Action {
+        effects: vec![set_status("Shut")],
+        ..action("close", "Door", from(&["Ajar"]))
+    };
+    let bring = Action {
+        guard: vec![only_by(Cause::IntentDelivery)],
+        ..action("bring", "Door", from(&["Ajar"]))
+    };
+    app(
+        vec![door],
+        vec![open_door, close, bring],
+        vec![cross(
+            "doors_are_doors",
+            over_rows(BindOp::ForAll, "Door", "d", truth(true)),
+        )],
+        vec![],
+    )
+}
+
 /// Two types with nothing between them, and an action with more assignments than the other does: 2 to the 4 of them.
 /// A rule on one type runs only that type's actions.
 pub fn unconnected() -> App {
