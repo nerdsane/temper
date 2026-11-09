@@ -29,3 +29,9 @@ So these are a second kind of red, and they say less than a first one. The code 
 
 scenario=follow_ons_keep_keys_of_their_own seed=0 commit=2acaa8c3157fdd7536fd3235be6914f2c2bbf8ef assertion=transition 142: sender-one on node 1, Tell at position 1: its commit holds 1 follow-ons and 0 keys for them
 scenario=past_the_window_a_repeat_is_new seed=0 commit=2acaa8c3157fdd7536fd3235be6914f2c2bbf8ef assertion=transition 3876: a repeat past the window, from node 1: windowed answered Replayed { position: 1 }, and must apply after 3
+
+## A real deploy
+
+A process-wide flag stood in for a deploy here (R-2 of the DST review). Now a node holds both versions, and `Script::deploy` goes through the app's control actor as far as its answer. Every node still starts again after it, since a node that holds no control actor hears of a deploy at its next start until `cluster-and-barrier` lands. This ran at the commit below, where no move follows its app's pointer, through `ws-run`.
+
+scenario=a_repeat_comes_before_if_match_and_a_pin seed=1 commit=affc16779e790b9b09d2dfd776dd755dcd25e112 assertion=transition 4024: a repeat of "seed-pinned-19" across the deploy answered Applied { position: 30 }, and must answer Replayed { position: 30 }
