@@ -3,7 +3,10 @@
 //! Bytes go in and bytes come out. The typed `Handler<M>` API goes on top of this later.
 use crate::{Firing, MessageId, Outgoing, TimerChange};
 use std::{future::Future, sync::Arc};
-use temperd_storage::{db::Txn, local::Slot};
+use temperd_storage::{
+    db::{Page, Txn},
+    local::Slot,
+};
 
 type Result<T = ()> = std::result::Result<T, String>;
 
@@ -16,6 +19,11 @@ pub trait Actor: Send + Sized + 'static {
     /// refuses writes, so a rebuild leaves state as it was, and a hook must cope with tables that
     /// do not exist yet.
     fn activate(given: &Self::Given, ctx: &mut Ctx) -> impl Future<Output = Result<Self>> + Send;
+    /// What this instance says of how its start went, for whoever runs the node, once
+    /// `activate` has made it. The runtime carries it and never reads it.
+    fn said_at_start(&self) -> Vec<u8> {
+        Vec::new()
+    }
     /// Handle one message. The changes made through `ctx` and the messages sent through it
     /// take effect together, and only if this returns `Ok`.
     fn handle(
@@ -127,15 +135,9 @@ impl Ctx {
     pub fn list(&mut self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         self.with(|txn| txn.list(prefix))
     }
-    /// At most `most` rows under `prefix`, from `start` on, in key order, so a page costs what it
-    /// returns.
-    pub fn list_page(
-        &mut self,
-        prefix: &[u8],
-        start: &[u8],
-        most: usize,
-    ) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
-        self.with(|txn| txn.list_page(prefix, start, most))
+    /// At most `limit` rows under a prefix, from `start` on, at the cost of those rows alone.
+    pub fn list_page(&mut self, prefix: &[u8], start: &[u8], limit: usize) -> Result<Page> {
+        self.with(|txn| txn.list_page(prefix, start, limit))
     }
     /// Run `name` at `deadline_ms` on the wall clock, replacing any timer of that name. It
     /// takes effect only if this handler's other changes do. A failure may retry `retries` times.

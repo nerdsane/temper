@@ -11,4 +11,4 @@ index ab81f5b..b2c4b0e 100644
 +        let mut key = log_key(position);
 +        put_text(request.record.as_str(), &mut key);
 +        txn.put(&key, &commit.to_row()?)?;
-         Ok(reply)
+         store_rows_of(position, txn)?;

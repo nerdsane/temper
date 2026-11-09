@@ -5,8 +5,8 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
-use temper_ir::limits::{Below, DepthLeft};
-use temper_step::terms::{FALSE, NameId, Node, Op, Quantifier, Symbol, TRUE, TermId, Terms};
+use temper_ir::limits::DepthLeft;
+use temper_step::terms::{FALSE, NameId, Node, Op, Quantifier, Symbol, TRUE, TermId, Terms, id_at};
 
 use super::arith::{self, are_distinct_values, index_of, polarity};
 use super::table::Computed;
@@ -76,8 +76,7 @@ pub fn apply_proved(
         Computed::ArithSumUb => arith::arith_sum_ub(terms, premises),
         Computed::ArithMultPos => arith::arith_multiply(terms, args, true),
         Computed::ArithMultNeg => arith::arith_multiply(terms, args, false),
-        // `Judge::by_normal_form` takes this one, whose proof doesn't stand yet.
-        Computed::ArithPolyNorm => Err(Why::UnknownRule),
+        Computed::ArithPolyNorm => arith::arith_poly_norm(terms, args),
         Computed::ArithPolyNormRel => arith::arith_poly_norm_rel(terms, premises, args),
         Computed::IntTightUb => arith::int_tighten(terms, premises, true),
         Computed::IntTightLb => arith::int_tighten(terms, premises, false),
@@ -150,9 +149,36 @@ fn clause_of(terms: &mut Terms, literals: Vec<TermId>) -> Result<TermId, Why> /*
     if literals.is_empty() {
         Ok(FALSE)
     } else if literals.len() == 1 {
-        Ok(literals[0])
+        Ok(id_at(literals.as_slice(), 0))
     } else {
         Ok(terms.op(Op::Or, literals)?)
+    }
+}
+
+/// Whether this name is at this place of a list.
+fn is_name_at(names: &[NameId], at: usize, name: NameId) -> bool /*@ named found @*/
+/*@
+    ensures
+        found ==> at < names@.len() && names@[at as int] == name,
+        !found && at < names@.len() ==> names@[at as int] != name,
+@*/ {
+    match names.get(at) {
+        Some(held) => *held == name,
+        None => false,
+    }
+}
+
+/// The sides at this place of a list of them, which its caller has shown the list has.
+fn side_at(sides: &[(TermId, TermId)], at: usize) -> (TermId, TermId) /*@ named side @*/
+/*@
+    requires
+        at < sides@.len(),
+    ensures
+        side == sides@[at as int],
+@*/ {
+    match sides.get(at) {
+        Some(side) => *side,
+        None => (TRUE, TRUE),
     }
 }
 
@@ -265,7 +291,7 @@ fn without(terms: &Terms, clause: TermId, literal: TermId) -> Result<Vec<TermId>
         decreases items@.len() - at,
     @*/
     {
-        if items[at] == literal {
+        if id_at(items.as_slice(), at) == literal {
             /*@ let ghost before = items@; @*/
             items.remove(at);
             /*@
@@ -538,7 +564,7 @@ fn set_of(items: &[TermId]) -> BTreeSet<TermId> /*@ named set @*/
     @*/
     {
         /*@ let ghost was = items@.take(at as int); @*/
-        set.insert(items[at]);
+        set.insert(id_at(items, at));
         at = at.saturating_add(1);
         /*@
         proof {
@@ -595,7 +621,7 @@ fn gather(set: &mut BTreeSet<TermId>, added: &mut Vec<TermId>, items: &[TermId],
     @*/
     {
         /*@ let ghost was = items@.take(at as int); let ghost added_was = added@; @*/
-        let item = items[at];
+        let item = id_at(items, at);
         let leave_it = match left_out {
             Some(other) => other == item,
             None => false,
@@ -714,7 +740,7 @@ fn chain_m_resolution(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> R
             assert(before.holds(pivots@[at_now]));
         }
         @*/
-        let side = pivot_sides(terms, polarities[at], pivots[at])?;
+        let side = pivot_sides(terms, id_at(polarities, at), id_at(pivots, at))?;
         /*@
         proof {
             assert(terms.sig() == sig);
@@ -738,8 +764,12 @@ fn chain_m_resolution(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> R
         temper_step::terms::term_ids_are_ordered();
     }
     @*/
-    let first_pivot = if sides.is_empty() { None } else { Some(sides[0].0) };
-    let first_read = reading(terms, premises[0], first_pivot)?;
+    let first_pivot = if sides.is_empty() {
+        None
+    } else {
+        Some(side_at(sides.as_slice(), 0).0)
+    };
+    let first_read = reading(terms, id_at(premises, 0), first_pivot)?;
     let mut result: BTreeSet<TermId> = BTreeSet::new();
     let mut added: Vec<TermId> = Vec::new();
     gather(&mut result, &mut added, first_read.as_slice(), None);
@@ -806,11 +836,11 @@ fn chain_m_resolution(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> R
     @*/
     {
         /*@ let ghost was = result@; let ghost was_left = left; let ghost n = step as int; @*/
-        let (here, there) = sides[step];
+        let (here, there) = side_at(sides.as_slice(), step);
         result.remove(&here);
         /*@ proof { assert(forall|id: TermId| #[trigger] result@.contains(id) <==> was.contains(id) && id != here); } @*/
         /*@ let ghost took_out = result@; @*/
-        let read = reading(terms, premises[step.saturating_add(1)], Some(there))?;
+        let read = reading(terms, id_at(premises, step.saturating_add(1)), Some(there))?;
         gather(&mut result, &mut added, read.as_slice(), Some(there));
         /*@
         proof {
@@ -876,7 +906,7 @@ fn chain_m_resolution(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> R
         decreases added@.len() - check,
     @*/
     {
-        let item = added[check];
+        let item = id_at(added.as_slice(), check);
         if result.contains(&item) {
             if item != *concluded {
                 any_other = true;
@@ -981,7 +1011,7 @@ fn factoring(terms: &mut Terms, premises: &[TermId]) -> Result<TermId, Why> /*@ 
             }
         }
         @*/
-        let item = items[at];
+        let item = id_at(items.as_slice(), at);
         if seen.insert(item) {
             kept.push(item);
             /*@
@@ -1060,7 +1090,7 @@ fn reordering(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> Result<Te
         decreases items@.len() - at,
     @*/
     {
-        if !held.contains(&items[at]) {
+        if !held.contains(&id_at(items.as_slice(), at)) {
             return Err(Why::SideConditionFails);
         }
         at = at.saturating_add(1);
@@ -1103,7 +1133,7 @@ fn nth_item(terms: &Terms, list: TermId, op: Op, index: TermId) -> Result<TermId
     let at = index_of(terms, index)?;
     if at < items.len() {
         /*@ proof { assert(terms.tms(items@)[at as int] == terms.tm(items@[at as int])); assert(terms.holds(items@[at as int])); } @*/
-        Ok(items[at])
+        Ok(id_at(items, at))
     } else {
         Err(Why::ArgumentsDoNotFit)
     }
@@ -1190,7 +1220,7 @@ fn each_negated(terms: &mut Terms, conjunction: TermId) -> Result<Vec<TermId>, W
     @*/
     {
         /*@ let ghost n = at as int; let ghost mid = *terms; proof { assert(before.holds(items@[n])); assert(fs[n] == before.tm(items@[n])); } @*/
-        let one = terms.not(items[at])?;
+        let one = terms.not(id_at(items.as_slice(), at))?;
         negated.push(one);
         at = at.saturating_add(1);
         /*@ proof { assert(mid.tm(items@[n]) == fs[n]); } @*/
@@ -1399,7 +1429,7 @@ fn trans(terms: &mut Terms, premises: &[TermId]) -> Result<TermId, Why> /*@ name
         return Err(Why::PremisesDoNotFit);
     }
     /*@ let ghost ps = terms.tms(premises@); proof { assert(terms.holds(premises@[0])); assert(ps[0] == terms.tm(premises@[0])); assert(ps.skip(1) =~= ps.drop_first()); terms.lemma_trees_tell_ids(); } @*/
-    let Some((start, first_end)) = terms.eq_sides(premises[0])? else {
+    let Some((start, first_end)) = terms.eq_sides(id_at(premises, 0))? else {
         return Err(Why::PremisesDoNotFit);
     };
     let mut end = first_end;
@@ -1422,7 +1452,7 @@ fn trans(terms: &mut Terms, premises: &[TermId]) -> Result<TermId, Why> /*@ name
     @*/
     {
         /*@ proof { assert(terms.holds(premises@[at as int])); assert(ps[at as int] == terms.tm(premises@[at as int])); } @*/
-        let Some((left, right)) = terms.eq_sides(premises[at])? else {
+        let Some((left, right)) = terms.eq_sides(id_at(premises, at))? else {
             return Err(Why::PremisesDoNotFit);
         };
         if left != end {
@@ -1502,7 +1532,7 @@ fn with_last_replaced(terms: &Terms, children: &[TermId], premises: &[TermId]) -
         decreases kept - at,
     @*/
     {
-        replaced.push(children[at]);
+        replaced.push(id_at(children, at));
         at = at.saturating_add(1);
         /*@ proof { assert(replaced@ =~= children@.take(at as int)); } @*/
     }
@@ -1516,6 +1546,7 @@ fn with_last_replaced(terms: &Terms, children: &[TermId], premises: &[TermId]) -
             cs == terms.tms(children@),
             es == terms.tms(premises@),
             kept == children@.len() - premises@.len(),
+            children@.len() <= usize::MAX,
             0 <= step <= premises@.len(),
             replaced@.len() == kept + step,
             forall|i: int| 0 <= i < kept ==> #[trigger] replaced@[i] == children@[i],
@@ -1527,13 +1558,14 @@ fn with_last_replaced(terms: &Terms, children: &[TermId], premises: &[TermId]) -
     @*/
     {
         /*@ let ghost n = step as int; proof { assert(terms.holds(premises@[n])); assert(es[n] == terms.tm(premises@[n])); assert(terms.holds(children@[kept + n])); assert(cs[kept + n] == terms.tm(children@[kept + n])); } @*/
-        let Some((left, right)) = terms.eq_sides(premises[step])? else {
+        let Some((left, right)) = terms.eq_sides(id_at(premises, step))? else {
             return Err(Why::PremisesDoNotFit);
         };
-        if left != children[kept.saturating_add(step)] {
+        let place = kept.saturating_add(step);
+        if left != id_at(children, place) {
             return Err(Why::SideConditionFails);
         }
-        /*@ let ghost was = replaced@; @*/
+        /*@ let ghost was = replaced@; proof { assert(place as int == kept + n); } @*/
         replaced.push(right);
         /*@
         proof {
@@ -1724,7 +1756,7 @@ fn cong(terms: &mut Terms, premises: &[TermId], args: &[Arg], context: &Context<
                 @*/
                 {
                     /*@ proof { assert(before.holds(vars@[at_var as int])); assert(before.tm(vars@[at_var as int]) is Var); assert(opens[at_open as int] == before.tm(context.open_assumptions@[at_open as int])); } @*/
-                    if terms.is_free_in(vars[at_var], context.open_assumptions[at_open])? {
+                    if terms.is_free_in(id_at(vars.as_slice(), at_var), id_at(context.open_assumptions, at_open))? {
                         return Err(Why::SideConditionFails);
                     }
                     at_open = at_open.saturating_add(1);
@@ -1905,7 +1937,7 @@ fn process_scope(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> Result
         return Err(Why::SideConditionFails);
     }
     let antecedent = if antecedents.len() == 1 {
-        antecedents[0]
+        id_at(antecedents.as_slice(), 0)
     } else {
         terms.op(Op::And, antecedents)?
     };
@@ -1936,7 +1968,7 @@ fn and_of(terms: &mut Terms, items: Vec<TermId>) -> Result<TermId, Why> /*@ name
     if items.is_empty() {
         Ok(TRUE)
     } else if items.len() == 1 {
-        Ok(items[0])
+        Ok(id_at(items.as_slice(), 0))
     } else {
         Ok(terms.op(Op::And, items)?)
     }
@@ -2043,7 +2075,7 @@ fn distinct_elim(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ nam
                 assert(row[k] == tm_not(tm_eq(xs[n], xs[other as int])));
             }
             @*/
-            let equal = terms.equals(items[index], items[other])?;
+            let equal = terms.equals(id_at(items.as_slice(), index), id_at(items.as_slice(), other))?;
             let negated = terms.not(equal)?;
             pairs.push(negated);
             other = other.saturating_add(1);
@@ -2186,7 +2218,7 @@ fn flattened(terms: &Terms, term: TermId, op: Op, identity: TermId, depth: Depth
     @*/
     {
         /*@ let ghost n = at as int; let ghost was = found@; proof { assert(terms.holds(items@[n])); assert(ts[n] == terms.tm(items@[n])); } @*/
-        let mut more = flattened(terms, items[at], op, identity, below.child())?;
+        let mut more = flattened(terms, id_at(items, at), op, identity, below.child())?;
         /*@ let ghost added = more@; @*/
         found.append(&mut more);
         at = at.saturating_add(1);
@@ -2276,7 +2308,7 @@ fn all_among(items: &[TermId], among: &[TermId]) -> bool /*@ named all @*/
         decreases items@.len() - at,
     @*/
     {
-        if !held.contains(&items[at]) {
+        if !held.contains(&id_at(items, at)) {
             return false;
         }
         at = at.saturating_add(1);
@@ -2472,7 +2504,7 @@ fn zip_map(vars: &[TermId], values: &[TermId]) -> BTreeMap<TermId, TermId> /*@ n
     @*/
     {
         /*@ let ghost n = at as int; let ghost was = map@; @*/
-        map.insert(vars[at], values[at]);
+        map.insert(id_at(vars, at), id_at(values, at));
         at = at.saturating_add(1);
         /*@
         proof {
@@ -2560,7 +2592,7 @@ fn instantiate(terms: &mut Terms, premises: &[TermId], args: &[Arg]) -> Result<T
             assert(ts[n] == before.tm(values@[n]));
         }
         @*/
-        if terms.sort_of(vars[at])? != terms.sort_of(values[at])? {
+        if terms.sort_of(id_at(vars.as_slice(), at))? != terms.sort_of(id_at(values, at))? {
             return Err(Why::ArgumentsDoNotFit);
         }
         at = at.saturating_add(1);
@@ -2794,7 +2826,7 @@ fn renamed(
         old(terms).keeps(final(terms)),
         made matches Ok(id) ==> final(terms).holds(id) && lean::renamed(rho, old(terms).tm(term)) == Some(final(terms).tm(id)),
     decreases
-        depth.levels(), 1nat,
+        depth.levels(),
 @*/ {
     /*@
     let ghost start = *terms;
@@ -2807,6 +2839,60 @@ fn renamed(
     let below = depth.deeper()?;
     let node = terms.node(term)?.copied();
     /*@ proof { assert(node.same_as(start.node_at(term))); temper_step::terms::lemma_node_copy_lifts(start, node, term); } @*/
+    // What a head over a list of parts has of them, renamed.
+    let mut changed: Vec<TermId> = Vec::new();
+    if let Node::Op { args, .. } | Node::Call { args, .. } = &node {
+        /*@ let ghost ts = start.tms(args@); @*/
+        let mut at: usize = 0;
+        while at < args.len()
+        /*@
+            invariant
+                terms.well(),
+                start == *old(terms),
+                start.well(),
+                start.keeps(&*terms),
+                start.all_held(args@),
+                ts == start.tms(args@),
+                renaming_says(*terms, map@, targets@, rho),
+                0 <= at <= args@.len(),
+                changed@.len() == at,
+                below.levels() < depth.levels(),
+                forall|k: int| 0 <= k < at ==> terms.holds(#[trigger] changed@[k]) && lean::renamed(rho, ts[k]) == Some(terms.tm(changed@[k])),
+            decreases args@.len() - at,
+        @*/
+        {
+            /*@ let ghost mid = *terms; let ghost was = changed@; proof { assert(start.holds(args@[at as int])); assert(ts[at as int] == start.tm(args@[at as int])); } @*/
+            let one = renamed(
+                terms,
+                id_at(args.as_slice(), at),
+                map,
+                targets,
+                /*@ Ghost(rho), @*/ below.child(),
+            )?;
+            changed.push(one);
+            at = at.saturating_add(1);
+            /*@
+            proof {
+                lemma_renaming_grows(mid, *terms, map@, targets@, rho);
+                assert forall|k: int| 0 <= k < at implies terms.holds(#[trigger] changed@[k]) && lean::renamed(rho, ts[k]) == Some(terms.tm(changed@[k])) by {
+                    if k < at - 1 {
+                        assert(changed@[k] == was[k]);
+                        assert(mid.holds(was[k]));
+                    }
+                }
+            }
+            @*/
+        }
+        /*@
+        proof {
+            let rs = terms.tms(changed@);
+            assert forall|i: int| 0 <= i < ts.len() implies lean::renamed(rho, #[trigger] ts[i]) == Some(rs[i]) by {
+                assert(rs[i] == terms.tm(changed@[i]));
+            }
+            lemma_renamed_list(rho, ts, rs);
+        }
+        @*/
+    }
     Ok(match node {
         Node::Bool(_) | Node::Int(_) | Node::Witness { .. } => term,
         Node::Var { .. } => {
@@ -2825,14 +2911,8 @@ fn renamed(
                 None => term,
             }
         }
-        Node::Op { op, args } => {
-            let changed = renamed_all(terms, args.as_slice(), map, targets, /*@ Ghost(rho), @*/ &below)?;
-            terms.op(op, changed)?
-        }
-        Node::Call { symbol, args } => {
-            let changed = renamed_all(terms, args.as_slice(), map, targets, /*@ Ghost(rho), @*/ &below)?;
-            terms.call(symbol, changed)?
-        }
+        Node::Op { op, .. } => terms.op(op, changed)?,
+        Node::Call { symbol, .. } => terms.call(symbol, changed)?,
         Node::Is { constructor, of } => {
             let changed = renamed(terms, of, map, targets, /*@ Ghost(rho), @*/ below.child())?;
             /*@ proof { lemma_renamed_list(rho, seq![start.tm(of)], seq![terms.tm(changed)]); } @*/
@@ -2876,7 +2956,7 @@ fn renamed(
                     assert(vs[n] == start.tm(vars@[n])->Var_0);
                 }
                 @*/
-                let var = vars[at];
+                let var = id_at(vars.as_slice(), at);
                 if targets.contains(&var) {
                     return Err(Why::SideConditionFails);
                 }
@@ -2940,75 +3020,6 @@ fn renamed(
             terms.quantified(quantifier, new_vars, changed)?
         }
     })
-}
-
-/// Each of these, renamed.
-fn renamed_all(
-    terms: &mut Terms,
-    args: &[TermId],
-    map: &BTreeMap<TermId, TermId>,
-    targets: &BTreeSet<TermId>,
-    /*@ Ghost(rho): Ghost<Map<V, V>>, @*/
-    below: &Below,
-) -> Result<Vec<TermId>, Why> /*@ named made @*/
-/*@
-    requires
-        old(terms).well(),
-        old(terms).all_held(args@),
-        renaming_says(*old(terms), map@, targets@, rho),
-    ensures
-        final(terms).well(),
-        old(terms).keeps(final(terms)),
-        made matches Ok(changed) ==> final(terms).all_held(changed@)
-            && lean::renamed_list(rho, old(terms).tms(args@)) == Some(final(terms).tms(changed@)),
-    decreases
-        below.levels() + 1, 0nat,
-@*/ {
-    /*@ let ghost start = *terms; let ghost ts = start.tms(args@); @*/
-    let mut changed: Vec<TermId> = Vec::new();
-    let mut at: usize = 0;
-    while at < args.len()
-    /*@
-        invariant
-            terms.well(),
-            start == *old(terms),
-            start.well(),
-            start.keeps(&*terms),
-            start.all_held(args@),
-            ts == start.tms(args@),
-            renaming_says(*terms, map@, targets@, rho),
-            0 <= at <= args@.len(),
-            changed@.len() == at,
-            forall|k: int| 0 <= k < at ==> terms.holds(#[trigger] changed@[k]) && lean::renamed(rho, ts[k]) == Some(terms.tm(changed@[k])),
-        decreases args@.len() - at,
-    @*/
-    {
-        /*@ let ghost mid = *terms; let ghost was = changed@; proof { assert(start.holds(args@[at as int])); assert(ts[at as int] == start.tm(args@[at as int])); } @*/
-        let one = renamed(terms, args[at], map, targets, /*@ Ghost(rho), @*/ below.child())?;
-        changed.push(one);
-        at = at.saturating_add(1);
-        /*@
-        proof {
-            lemma_renaming_grows(mid, *terms, map@, targets@, rho);
-            assert forall|k: int| 0 <= k < at implies terms.holds(#[trigger] changed@[k]) && lean::renamed(rho, ts[k]) == Some(terms.tm(changed@[k])) by {
-                if k < at - 1 {
-                    assert(changed@[k] == was[k]);
-                    assert(mid.holds(was[k]));
-                }
-            }
-        }
-        @*/
-    }
-    /*@
-    proof {
-        let rs = terms.tms(changed@);
-        assert forall|i: int| 0 <= i < ts.len() implies lean::renamed(rho, #[trigger] ts[i]) == Some(rs[i]) by {
-            assert(rs[i] == terms.tm(changed@[i]));
-        }
-        lemma_renamed_list(rho, ts, rs);
-    }
-    @*/
-    Ok(changed)
 }
 
 /*@
@@ -3127,8 +3138,8 @@ fn alpha_equiv(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named
             assert(before.holds(to@[n]));
         }
         @*/
-        let old_var = from[at];
-        let new_var = to[at];
+        let old_var = id_at(from, at);
+        let new_var = id_at(to, at);
         let both_vars =
             matches!(terms.node(old_var)?, Node::Var { .. }) && matches!(terms.node(new_var)?, Node::Var { .. });
         if !both_vars || terms.sort_of(old_var)? != terms.sort_of(new_var)? || !targets.insert(new_var) {
@@ -3356,7 +3367,7 @@ fn quant_var_elim_eq(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@
         if items.is_empty() {
             (body, FALSE)
         } else {
-            let first = items[0];
+            let first = id_at(items, 0);
             let mut rest: Vec<TermId> = Vec::new();
             let mut at: usize = 1;
             /*@
@@ -3371,7 +3382,7 @@ fn quant_var_elim_eq(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@
                 decreases items@.len() - at,
             @*/
             {
-                rest.push(items[at]);
+                rest.push(id_at(items, at));
                 at = at.saturating_add(1);
                 /*@ proof { assert(rest@ =~= items@.skip(1).take(at - 1)); } @*/
             }
@@ -3508,7 +3519,11 @@ fn quant_miniscope_and(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /
             before.lemma_tms_kept(&mid, vars@);
         }
         @*/
-        let one = terms.quantified(Quantifier::Forall, Terms::list_of(vars.as_slice()), items[at])?;
+        let one = terms.quantified(
+            Quantifier::Forall,
+            Terms::list_of(vars.as_slice()),
+            id_at(items.as_slice(), at),
+        )?;
         parts.push(one);
         at = at.saturating_add(1);
         /*@
@@ -3609,8 +3624,8 @@ fn quant_unused_vars(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@
             lemma_filter_take(vs, lean::free_in(f), n);
         }
         @*/
-        if terms.is_free_in(vars[at], body)? {
-            used.push(vars[at]);
+        if terms.is_free_in(id_at(vars.as_slice(), at), body)? {
+            used.push(id_at(vars.as_slice(), at));
             /*@
             proof {
                 assert(has_free(vs[n], f));
@@ -3669,7 +3684,10 @@ fn selectors_of(terms: &Terms, constructor: NameId) -> Result<Vec<NameId>, Why> 
             decreases selectors@.len() - at,
         @*/
         {
-            names.push(selectors[at]);
+            let Some(selector) = selectors.as_slice().get(at) else {
+                return Err(Why::SideConditionFails);
+            };
+            names.push(*selector);
             at = at.saturating_add(1);
             /*@ proof { assert(names@ =~= selectors@.take(at as int)); } @*/
         }
@@ -3736,7 +3754,10 @@ fn dt_split(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named ma
         decreases found@.len() - at_name,
     @*/
     {
-        constructors.push(found[at_name]);
+        let Some(name) = found.get(at_name) else {
+            return Err(Why::SideConditionFails);
+        };
+        constructors.push(*name);
         at_name = at_name.saturating_add(1);
         /*@ proof { assert(constructors@ =~= found@.take(at_name as int)); } @*/
     }
@@ -3767,7 +3788,10 @@ fn dt_split(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named ma
     @*/
     {
         /*@ let ghost n = at as int; let ghost mid = *terms; let ghost was = testers@; @*/
-        let one = terms.is_built_by(constructors[at], *term)?;
+        let Some(constructor) = constructors.as_slice().get(at) else {
+            return Err(Why::SideConditionFails);
+        };
+        let one = terms.is_built_by(*constructor, *term)?;
         testers.push(one);
         at = at.saturating_add(1);
         /*@
@@ -3850,7 +3874,10 @@ fn dt_inst(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named mad
         @*/
         let one = Terms::list_of(&[of]);
         /*@ proof { assert(mid.tms(one@) =~= seq![x]); assert(one@[0] == of); } @*/
-        let field = terms.call(selectors[at], one)?;
+        let Some(selector) = selectors.as_slice().get(at) else {
+            return Err(Why::SideConditionFails);
+        };
+        let field = terms.call(*selector, one)?;
         fields.push(field);
         at = at.saturating_add(1);
         /*@
@@ -3908,7 +3935,7 @@ fn dt_collapse_selector(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> 
     };
     let selectors = selectors_of(terms, constructor)?;
     let mut at: usize = 0;
-    while at < selectors.len() && selectors[at] != selector
+    while at < selectors.len() && !is_name_at(selectors.as_slice(), at, selector)
     /*@
         invariant
             0 <= at <= selectors@.len(),
@@ -3917,7 +3944,7 @@ fn dt_collapse_selector(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> 
     {
         at = at.saturating_add(1);
     }
-    if at == selectors.len() || at >= fields.len() || fields[at] != right {
+    if at == selectors.len() || at >= fields.len() || id_at(fields.as_slice(), at) != right {
         return Err(Why::SideConditionFails);
     }
     /*@
@@ -4040,7 +4067,7 @@ fn dt_cons_eq(terms: &mut Terms, args: &[Arg]) -> Result<TermId, Why> /*@ named 
             assert(ys[n] == before.tm(right_fields@[n]));
         }
         @*/
-        let one = terms.equals(left_fields[at], right_fields[at])?;
+        let one = terms.equals(id_at(left_fields.as_slice(), at), id_at(right_fields.as_slice(), at))?;
         pairs.push(one);
         at = at.saturating_add(1);
         /*@

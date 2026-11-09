@@ -4,6 +4,9 @@
 # the real loader on fixture bundles: one spec and exactly the modules it names loads, and a second rules file, a
 # second spec, CSDL, TOML, Cedar, a missing module and an unnamed module are each refused for their reason, as
 # are a template from outside the bundle and one pasted with no prefix, whose names take the app's own.
+#
+# It prints what is not yet: serve decoding stored IR with the IR crate's one decoder, which waits on S-IR-03's
+# encoder of the whole `App`.
 # covers = ["S-IR-01"]
 # route = "structure"
 set -euo pipefail

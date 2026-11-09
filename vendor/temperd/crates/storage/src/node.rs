@@ -148,6 +148,12 @@ impl Node {
             storage: Storage::new(process, config),
         }
     }
+    /// Turn on what the actor machine's seam asks of ownership.
+    #[must_use]
+    pub fn with_seam(mut self) -> Self {
+        self.ownership = self.ownership.with_seam();
+        self
+    }
     #[must_use]
     pub const fn process(&self) -> Process {
         self.ownership.process()
@@ -356,7 +362,9 @@ impl Node {
             OwnerEffect::LeaseReady
             | OwnerEffect::Route { .. }
             | OwnerEffect::Release { .. }
-            | OwnerEffect::GaveUp { .. } => {}
+            | OwnerEffect::GaveUp { .. }
+            | OwnerEffect::Rechecked { .. }
+            | OwnerEffect::Lost(_) => {}
         }
         out.push(Output::Owner(effect));
     }

@@ -9,7 +9,7 @@ index ab81f5b..f98b61a 100644
          let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
 -        txn.put(&log_key(position), &commit.to_row()?)?;
 +        txn.put(&crate::log::record_log_key(request.record.as_str(), position), &commit.to_row()?)?;
-         Ok(reply)
+         store_rows_of(position, txn)?;
 diff --git a/crates/temper-kernel/src/log.rs b/crates/temper-kernel/src/log.rs
 index 2f0398b..1494fa8 100644
 --- a/crates/temper-kernel/src/log.rs
@@ -25,4 +25,4 @@ index 2f0398b..1494fa8 100644
 +    format!("commit/{record}/{position:020}").into_bytes()
 +}
  
- impl From<InputError> for MachineError {
+ /// Every commit row of this actor's log, in position order, as this transaction sees them.

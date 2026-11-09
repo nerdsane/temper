@@ -2,6 +2,8 @@
 //! context. The runtime gives one handler at a time, the transaction, the fence and the timers.
 #![forbid(unsafe_code)]
 
+pub mod door;
+pub mod node;
 pub mod scope;
 
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
@@ -52,7 +54,10 @@ impl Txn for HandlerTxn<'_> {
         self.ctx.delete(key).map_err(MachineError)
     }
     fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
-        self.ctx.list_page(prefix, start, most).map_err(MachineError)
+        self.ctx
+            .list_page(prefix, start, most)
+            .map(|page| page.rows)
+            .map_err(MachineError)
     }
     /// A name a machine writes is bare, and the handle says what it sits under.
     fn send(&mut self, to: &str, id: u64, body: Vec<u8>) {
@@ -82,7 +87,18 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             machine.serves(given.held(&actor.app()));
         }
         machine.start(&mut txn).map_err(|e| e.0)?;
+        let running = txn.scope.clone().ok();
+        machine
+            .recovered(running.as_ref(), &mut txn)
+            .map_err(|why| why.word().to_owned())?;
         Ok(Self(machine))
+    }
+    /// What this start's read through the read door came to, which is what its node reports it by.
+    fn said_at_start(&self) -> Vec<u8> {
+        match self.0.read_at_start() {
+            Ok(read) => vec![read.said()],
+            Err(why) => why.word().as_bytes().to_vec(),
+        }
     }
     async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         self.0.handle(&message, &mut HandlerTxn::new(ctx)).map_err(|e| e.0)

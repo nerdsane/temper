@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# What the Temper library lets an action write comes to what it says: through the real loader and the real step, a
+# What the Temper library lets an action write comes to what it says: through the real loader and the real step, each
+# closed operator gives the answer worked out by hand, or the rule it says, and one with no such answer fails this; a
 # block of `and` and `or` in a guard, a definition in front of a value, a map's `put` and `setBy`, a view's `field`
 # and an `if` over two next records each give the record worked out by hand. A spec nested past a limit, in a sum, a
 # call, definitions, record types or the helpers a value inlines, is refused for that limit, however deep it goes, and
