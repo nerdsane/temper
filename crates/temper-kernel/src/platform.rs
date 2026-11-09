@@ -1227,7 +1227,7 @@ impl Asked<'_> {
             (field::READABLE_NAME, readable.clone()),
             (field::INSTALLING_OWNER, owner),
             (field::IMPORTED_BY, Value::List(Vec::new())),
-            (field::ACTORS, Value::Text(String::from(key.scope_prefix()))),
+            (field::ACTORS, Value::Text(String::from(key.scope_prefix()).into())),
         ])?;
         let writes = vec![
             written(fact::APP, id_of(&app.as_value_text())?, fields)?,
