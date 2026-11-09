@@ -70,6 +70,8 @@ struct Asking {
     sent_ms: u64,
     /// Not before this, once it has heard its attempts failed.
     again_ms: u64,
+    /// What it was last told of an attempt.
+    last_told: Option<String>,
 }
 
 /// Many clients over an app's moves, around a scenario's checks.
@@ -147,6 +149,21 @@ impl<A: Asks, S> Clients<A, S> {
         self.again.is_empty() && self.clients.iter().all(Option::is_none)
     }
 
+    /// What clients are waiting to hear of, to say in a failure: each ask's actor, how many attempts it has
+    /// made and what it was last told.
+    #[must_use]
+    pub fn waiting(&self) -> Vec<String> {
+        let asking = self.clients.iter().flatten();
+        asking
+            .map(|asking| {
+                format!(
+                    "{} after {} attempts, {} still out, last told {:?}",
+                    asking.request.actor, asking.attempts, asking.out, asking.last_told
+                )
+            })
+            .collect()
+    }
+
     /// The next attempt of an ask already begun, if one is due. A client whose attempts have all ended waits out
     /// its backoff, and one with an attempt out waits out its patience.
     fn next_attempt(&mut self, rng: &mut Schedule) -> Option<Request> {
@@ -183,6 +200,7 @@ impl<A: Asks, S> Clients<A, S> {
             out: 1,
             sent_ms: self.now_ms,
             again_ms: 0,
+            last_told: None,
         });
         request
     }
@@ -211,7 +229,7 @@ impl<A: Asks, S> Clients<A, S> {
     }
 
     /// A caller heard how an attempt ended: its reply, or nothing if it failed.
-    fn heard_of(&mut self, actor: &str, body: &[u8], reply: Option<&[u8]>) {
+    fn heard_of(&mut self, actor: &str, body: &[u8], reply: Option<&[u8]>, told: Option<&str>) {
         let Some(at) = self.asked_by.get(body).copied() else {
             self.tally.late_answers += u64::from(reply.is_some());
             return;
@@ -220,6 +238,7 @@ impl<A: Asks, S> Clients<A, S> {
             return;
         };
         asking.out = asking.out.saturating_sub(1);
+        asking.last_told = told.map(str::to_owned);
         match reply {
             // A takeover may have aimed it at another actor, which says nothing of the one it asked.
             Some(reply) if actor == asking.request.actor => {
@@ -246,19 +265,20 @@ impl<A: Asks + Debug, S: Scenario> Scenario for Clients<A, S> {
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         self.now_ms = world.elapsed_ms();
         match event {
-            Event::Answered { actor, body, reply, .. } => self.heard_of(actor, body, Some(reply)),
+            Event::Answered { actor, body, reply, .. } => self.heard_of(actor, body, Some(reply), None),
             Event::NotAnswered {
                 actor,
                 body,
                 may_have_run,
                 told,
+                error,
                 ..
             } => {
                 let failed = matches!(told, SendError::Handler(_));
                 self.tally.failed += u64::from(failed);
                 self.tally.lost += u64::from(*may_have_run);
                 self.tally.never_ran += u64::from(!failed && !*may_have_run);
-                self.heard_of(actor, body, None);
+                self.heard_of(actor, body, None, Some(error));
             }
             _ => {}
         }
