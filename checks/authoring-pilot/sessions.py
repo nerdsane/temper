@@ -16,7 +16,7 @@ verdicts from real solvers, and a try passes when admission stops it only at the
 bundle with a rule can get. Its rows are named `<app>+rules`.
 
 This never runs on the gate: sessions cost money and differ from run to run. `report` is what the gate runs, on the rows they
-left, and it is never red over a number (B-15's default).
+left, and it is never red over a number (B-15's default). What it says reaches the gate's output, and `SHOWN` says how.
 """
 
 import argparse
@@ -38,6 +38,11 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 APPS = ["pages", "orders", "leave"]
 SKINS = ["quint", "toml"]
+# What the ratchet has a row for, in each skin: each app from the description alone, then with what must hold.
+ROWS = [*APPS, *(f"{app}+rules" for app in APPS)]
+# What `temper-v2` keeps of a check that passes is a line opening with these words, so this is how a number reaches the gate's
+# output: this check's numbers are Sesh's to judge, from sessions that ran elsewhere. No record keeps them.
+SHOWN = "judged elsewhere: authoring-pilot: "
 # How many tries a session gets, after which it counts as failed, at this many tries and one more.
 MOST_TRIES = 12
 # Replies with no app in them don't count as tries, and a session stops at this many turns all the same.
@@ -49,6 +54,9 @@ RUNS = HERE / "runs"
 # that step lands they stop being said, and a bundle has to be admitted or refused for a reason of its own.
 NOT_LANDED = "the evolution check against stored records: it has not landed, so this step can't run"
 ADMITTED = "admission: admitted "
+# What a session with rules is told of a file with none, which admission takes as it takes the plain set's, so that dropping
+# the rules can't count as passing them.
+NO_RULES = "This file declares no rule, and the description says what must always hold: declare it as rules."
 
 ASKED = """You write apps from plain descriptions. You have no tools and nobody to ask: decide whatever a description leaves
 open, and don't ask questions. Reply with whole files only, each in a fenced block whose opening line is ```file=<name>, as
@@ -160,17 +168,22 @@ class Quint:
         if first.startswith("admission: will not run") or not first.startswith("admission: "):
             raise SystemExit(f"admit gave no verdict: {done.stdout}{done.stderr}")
         read = next((line for line in lines if line.startswith("moves=")), None)
-        share = None
+        share, rules = None, 0
         if read:
             counted = dict(part.split("=") for part in read.split())
             moves, with_modules = int(counted["moves"]), int(counted["moves_with_modules"])
             share = (moves - with_modules) / moves if moves else None
+            rules = int(counted["rules"])
         passed = first.startswith(ADMITTED) or (self.rules and NOT_LANDED in first)
+        if self.rules and passed and rules == 0:
+            passed, words = False, f"{words}\n{NO_RULES}"
         return dict(passed=passed, classes=[] if passed else quint_classes(words), said=words, share=share)
 
 
 def quint_classes(words):
     """A refusal's class: its typed reason, the kind of loader check, or the step that stopped it."""
+    if NO_RULES in words:
+        return ["no_rules"]
     reason = re.search(r"reason: (\w+)(?:\((\w+))?", words)
     if reason:
         return [f"{reason.group(1)}:{reason.group(2)}" if reason.group(2) else reason.group(1)]
@@ -345,7 +358,8 @@ def run(options):
 
 
 def row(sessions):
-    """One app and skin's numbers. A session that failed counts at its most tries and one more, so a median can't hide it."""
+    """One app and skin's numbers. A session that failed counts at its most tries and one more, and a median can still hide
+    it, so `passed` is kept beside the median and `report` watches each of them."""
     passed = [s for s in sessions if s["passed"]]
     classes = sorted({name for s in sessions for name in s["classes"]})
     shares = [s["share"] for s in passed if s["share"] is not None]
@@ -392,44 +406,90 @@ def read_rows(path):
         if line.startswith("#"):
             continue
         words = line.split()
-        if len(words) >= 2 and words[0] in ("margin", "sessions_per_app"):
+        if len(words) >= 2 and words[0] in SETTINGS:
             settings[words[0]] = float(words[1])
         elif len(words) > 2:
             rows[(words[0], words[1])] = dict(word.split("=", 1) for word in words[2:])
     return rows, settings
 
 
+def share_of(numbers):
+    """A row's share with no module: a row where no session passed has none, and `passed` says that."""
+    return None if numbers["no_module_percent"] == "none" else float(numbers["no_module_percent"])
+
+
+# What a row is watched for: what it's called, what it comes to in a row, which way is worse, and the ratchet's setting for how
+# far past the row a run has to be to go to Sesh.
+WATCHED = [
+    ("median tries", lambda numbers: float(numbers["tries"]), 1, "margin"),
+    ("sessions passed, in percent", lambda numbers: 100 * float(numbers["passed"]) / float(numbers["sessions"]), -1, "margin_passed"),
+    ("refusal classes", lambda numbers: float(numbers["classes"]), 1, "margin_classes"),
+    ("percent of moves with no module", share_of, -1, "margin_no_module"),
+]
+SETTINGS = ("sessions_per_app", *(setting for _, _, _, setting in WATCHED))
+KEPT = ("sessions", "passed", "tries", "classes", "no_module_percent")
+
+
+def whole(numbers, settings):
+    """Does this row hold every number, over the stated sessions at least?"""
+    return all(key in numbers for key in KEPT) and float(numbers["sessions"]) >= settings["sessions_per_app"]
+
+
+def compared(app, kept, now, where, settings):
+    """What one run says of its row: each measure past the margin goes to Sesh, and a run of fewer sessions than the ratchet
+    states says nothing of a rise. One that did better says its row is behind, as no row should be: it only improves."""
+    if not whole(now, settings):
+        return [
+            f"{app}: {where} has {now.get('sessions', 'no')} sessions, and a rise is read over "
+            f"{settings['sessions_per_app']:g}, so it says nothing of one"
+        ]
+    said = []
+    for name, read, worse, setting in WATCHED:
+        before, after = read(kept), read(now)
+        if before is None or after is None:
+            continue
+        if (after - before) * worse > settings[setting]:
+            said.append(
+                f"for Sesh: {app}: {name} went from {before:.3g} to {after:.3g} in {where}, past the stated margin of "
+                f"{settings[setting]:g} over {settings['sessions_per_app']:g} sessions"
+            )
+        elif (after - before) * worse < 0:
+            said.append(f"{app}: {name} is {after:.3g} in {where}, better than the ratchet's {before:.3g}, and its row has not moved")
+    return said
+
+
 def report(_options):
-    """What the gate prints beside its result. A rise past the margin goes to Sesh, and a number is never red: only a row that
-    is gone is."""
+    """What the gate shows beside its result, each line under the prefix it keeps of a check that passes: a rise past the margin
+    goes to Sesh, and a number is never red. A row or a setting that is gone is, since nothing can be read against it."""
     if not RATCHET.exists():
         print(f"authoring-pilot: {RATCHET.name} is not there, so nothing has been measured")
         return 1
     ratchet, settings = read_rows(RATCHET)
-    missing = [f"{app} {skin}" for app in APPS for skin in SKINS if (app, skin) not in ratchet]
+    gone = [setting for setting in SETTINGS if setting not in settings]
+    if gone:
+        print("authoring-pilot: the ratchet does not state " + ", ".join(gone))
+        return 1
+    missing = [f"{app} {skin}" for app in ROWS for skin in SKINS if not whole(ratchet.get((app, skin), {}), settings)]
     if missing:
-        print("authoring-pilot: the ratchet has no row for " + ", ".join(missing))
+        print("authoring-pilot: the ratchet has no whole row for " + ", ".join(missing))
         return 1
     # A run's name starts with its date, so the last holds the latest of each row it measured.
     latest = {}
     for path in sorted(RUNS.glob("*.txt")):
         rows = read_rows(path)[0]
         latest.update({key: (numbers, path.name) for key, numbers in rows.items()})
-    margin = settings.get("margin", 0)
-    for app in sorted({app for app, _ in ratchet}, key=lambda name: (name.endswith("+rules"), name)):
+    for app in ROWS:
         kept, baseline = ratchet[(app, "quint")], ratchet[(app, "toml")]
+        share = "no passing session to read a share from" if share_of(kept) is None else f"{kept['no_module_percent']}% with no module"
         print(
-            f"authoring-pilot: {app}: Quint {kept['tries']} tries ({kept['passed']}/{kept['sessions']} sessions passed), "
-            f"{kept['classes']} refusal classes, {kept['no_module_percent']}% with no module; "
+            f"{SHOWN}{app}: Quint {kept['tries']} tries ({kept['passed']}/{kept['sessions']} sessions passed), "
+            f"{kept['classes']} refusal classes, {share}; "
             f"v1 TOML {baseline['tries']} tries ({baseline['passed']}/{baseline['sessions']}), {baseline['classes']} classes"
         )
         now, where = latest.get((app, "quint"), (None, None))
-        if now and float(now["tries"]) > float(kept["tries"]) + margin:
-            print(
-                f"authoring-pilot: for Sesh: {app} now takes {now['tries']} tries in {where}, "
-                f"past the ratchet's {kept['tries']} by more than {margin:g}"
-            )
-    print("authoring-pilot: these numbers are reported beside the gate, and none of them is red (B-15's default)")
+        for line in compared(app, kept, now, where, settings) if now else []:
+            print(f"{SHOWN}{line}")
+    print(f"{SHOWN}these numbers come from sessions run by hand, not from this gate, and none of them is red (B-15's default)")
     return 0
 
 

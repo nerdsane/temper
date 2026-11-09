@@ -291,6 +291,116 @@ fn settle(bucket: &mut MemoryBucket, core: &mut Ownership, now: Now, event: Even
     notices
 }
 
+/// One process's start, claim, handoff and give-up, in which the `nth` PUT of `key` is answered with
+/// `answer` and not applied. Returns everything it sent and reported, and whether that PUT came.
+fn with_one_answer(key: &str, nth: usize, answer: &Response) -> (Vec<String>, bool) {
+    struct Run<'a> {
+        bucket: MemoryBucket,
+        core: Ownership,
+        target: (&'a str, usize),
+        answer: &'a Response,
+        heard: bool,
+        trace: Vec<String>,
+    }
+    impl Run<'_> {
+        fn step(&mut self, event: Event) -> Vec<Effect> {
+            let mut queue = vec![event];
+            let mut notices = vec![];
+            while let Some(event) = queue.pop() {
+                for effect in self.core.step(Now::default(), event) {
+                    self.trace.push(match &effect {
+                        Effect::Send(request) => format!("{:?}", request.operation),
+                        other => format!("{other:?}"),
+                    });
+                    let Effect::Send(Request { id, operation }) = effect else {
+                        notices.push(effect);
+                        continue;
+                    };
+                    let aimed = matches!(operation, Operation::Put { .. })
+                        && operation.key() == self.target.0;
+                    let response = if aimed && self.target.1 == 0 && !self.heard {
+                        self.heard = true;
+                        self.answer.clone()
+                    } else {
+                        if aimed && !self.heard {
+                            self.target.1 -= 1;
+                        }
+                        self.bucket.execute(&operation)
+                    };
+                    queue.push(Event::Completed(id, response));
+                }
+            }
+            notices
+        }
+    }
+    let mut run = Run {
+        bucket: MemoryBucket::default(),
+        core: Ownership::new(Process { node: 1, boot: 1 }, "a"),
+        target: (key, nth),
+        answer,
+        heard: false,
+        trace: vec![],
+    };
+    run.step(Event::Start);
+    let notices = run.step(Event::Claim(A.into()));
+    if let Some(Effect::Restore(activation)) = notices.first().cloned() {
+        run.step(Event::Restored {
+            activation: activation.clone(),
+            txid: 0,
+        });
+        run.step(Event::Durable {
+            activation: activation.clone(),
+            txid: 0,
+        });
+        run.step(Event::Handoff(activation));
+    }
+    let record = run.bucket.execute(&Operation::get(owner_key(A)));
+    if let Ok(Some((owner, etag))) = record.object::<Owner>() {
+        run.step(Event::GiveUp {
+            actor: A.into(),
+            etag,
+            epoch: owner.epoch,
+        });
+    }
+    (run.trace, run.heard)
+}
+
+// The compiler does not see a `_` arm taking `Contended` where `Conflict` has its own, so this compares
+// them on every write of these paths.
+#[test]
+fn a_409_does_what_a_conflict_does_on_claims_handoffs_give_ups_leases_and_probes() {
+    let probes = "probes/1/1";
+    let owner = owner_key(A);
+    let lease = lease_key(1);
+    let places = [
+        (probes, 0),
+        (probes, 1),
+        (probes, 2),
+        (probes, 3),
+        (lease.as_str(), 0),
+        (owner.as_str(), 0),
+        (owner.as_str(), 1),
+        (owner.as_str(), 2),
+    ];
+    for (key, nth) in places {
+        let conflict = with_one_answer(key, nth, &Response::Conflict);
+        assert!(conflict.1, "no PUT {nth} of {key}: {:?}", conflict.0);
+        assert_eq!(
+            with_one_answer(key, nth, &Response::Contended),
+            conflict,
+            "PUT {nth} of {key}"
+        );
+    }
+    // A `Failed` takes another path on these, so the comparison above can tell.
+    for nth in 0..3 {
+        assert_ne!(
+            with_one_answer(&owner, nth, &Response::Failed("unknown".into())),
+            with_one_answer(&owner, nth, &Response::Contended),
+            "PUT {nth} of the owner record"
+        );
+    }
+}
+
 // A handoff must not give the actor up while a change is not durable, or while
 // a reply has not passed its check. The harness's executor never asks that
 // early, so this drives the core directly.

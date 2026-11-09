@@ -17,15 +17,16 @@ Everything that decides anything is a pure step: `(state, input) -> (state, effe
 | Checking | Loader checks, explorer, obligation builder, the small proof checker, the verdict, the policy sheet | `temper-check` |
 | Actor machine | Decide and fold for one actor: commits with keys and receipts, dedup, timers, messages, claims, the calls journal, grants; the kernel-run actors (control, registry, index). Pure over a small transaction interface. The log's one schema, sealing and the key table's decisions live here too; a shell moves the table's bytes | `temper-kernel` |
 | Host | Runs the actor machine on the runtime: maps its transaction interface onto the runtime's handler context; apps, pointers, node start | `temper-host` |
-| Runtime | Ownership, leases, takeover, one handler at a time, SQLite per actor, change files on a bucket, reply gate, messaging, timers, its simulated bucket, disk and network. A pinned copy in `vendor/` | `vendor/temperd` |
+| Runtime | Ownership, leases, takeover, one handler at a time, SQLite per actor, change files on a bucket, reply gate, messaging, timers and the pace each app's overdue ones keep on a node, its simulated bucket, disk and network. A pinned copy in `vendor/` | `vendor/temperd` |
 | API | Pure request handling: routes, OData subset, tokens, policy request, offered moves, typed refusals. HTTP framing lives in the shell | `temper-api` |
 | Door | The one way out: destinations, redirects, secrets, keys | `temper-egress` |
-| Modules | The WASM host | `temper-wasm` |
+| Modules | The WASM host, with no compiler: it runs what admission compiled, through the one crate that may use `unsafe` to load it | `temper-wasm`, `temper-module-load` |
 | Policy | Evaluates the IR's typed policy with Cedar | `temper-policy` |
 | I/O | The only crate that touches files, environment, processes or clocks | `temper-io` |
 | Simulator | Seeded scheduler over the runtime's real engine and its simulated bucket, disk, network and clock. Runs real v2 actors on real nodes | `temper-sim` |
 | Serve | The serving binary. Links no solver or verifier | `temper-serve` |
 | Admission | The install gate binary. Pipes SMT-LIB text to solvers, runs Verus and rustc | `temper-admission` |
+| Module compiler | Compiles a module for the engine a node runs it on, a program in a workspace of its own, so no feature in the root workspace can bring a compiler into serving | `tools/module-compile` |
 
 Core crates: `temper-ir`, `temper-step`, `temper-check`, `temper-kernel`, `temper-quint`, `temper-quint-parser`. They are no_std with alloc and declare no features. Beyond each other, a core crate may use only the outside no_std crates on its `uses` line in `checks/crates.txt`. So they can be built for a target with no operating system, and proved with Verus except for what those crates do.
 
@@ -55,7 +56,7 @@ The scenarios also cover the node part. They count in the ledger only at a green
 - `temper-check` depends on no runtime, store or serving crate.
 - Node and the JVM run only in the build and the gate.
 - A kernel binary ships only through `checks/release-integrity/release.rs`, which stamps what it was built from into it (`temper_ir::built_from`). No crate reads its commit while compiling.
-- Kernel crates, which mean v2's own crates and exclude `vendor/temperd`, forbid unsafe code and lint suppressions. The pinned runtime is held by the conformance kit, C-13 and B-13, and named in C-12's trusted base.
+- Kernel crates, which mean v2's own crates and exclude `vendor/temperd`, forbid unsafe code and lint suppressions, but for the one call in `temper-module-load`, which `checks/49-one-unsafe-call` holds as it is. The pinned runtime is held by the conformance kit, C-13 and B-13, and named in C-12's trusted base.
 - Every limit is one typed value with a unit and a reason.
 
 ## Names

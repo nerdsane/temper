@@ -5,8 +5,9 @@
 //! fixture could not get as far as asking.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, exit};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -24,10 +25,16 @@ use temper_kernel::module_call::{DeclaredInputs, Given};
 use temper_wasm::values::{DidNotCross, from_val, label_of, to_val};
 use temper_wasm::{CallReport, FailedCall, LoadedModule, ModuleHost};
 
+#[path = "compiled.rs"]
+mod compiled;
 #[path = "world.rs"]
 mod world;
 
+use compiled::Compiler;
 use world::{A_NOTE, A_RECORD, NOTE, THE_MODULE, WHO, World, app, contract, id, name, the_platform};
+
+/// The program that compiles, since a node's engine has no compiler.
+static COMPILER: OnceLock<Compiler> = OnceLock::new();
 
 /// How long this whole check may take before it says that something ran past every limit, which is how a limit that went
 /// missing shows: this takes seconds with them all in place.
@@ -353,7 +360,9 @@ fn memory(amount: u64) -> BundleLimit {
 fn load(host: &ModuleHost, module: &ModuleContract, text: &str, limits: Vec<BundleLimit>) -> Result<LoadedModule, MachineError> {
     let mut with_limits = app();
     with_limits.limits = limits;
-    host.load(&with_limits, module, text.as_bytes())
+    let compiler = COMPILER.get().ok_or_else(|| MachineError("no compiler to ask".to_owned()))?;
+    let artefact = compiler.compile(text.as_bytes());
+    host.load(&with_limits, module, &artefact.named, &artefact.bytes)
         .map_err(|refused| MachineError(format!("a fixture module did not load: {refused:?}")))
 }
 
@@ -808,10 +817,13 @@ fn run(target: &str, built: &str, broken: &mut Vec<String>) -> Result<(), Machin
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
-    let [_, target, built] = args.as_slice() else {
-        eprintln!("49-module-host: usage: calls <target> <built>");
+    let [_, target, built, program] = args.as_slice() else {
+        eprintln!("49-module-host: usage: calls <target> <built> <the program that compiles>");
         return ExitCode::from(2);
     };
+    if COMPILER.set(Compiler::new(PathBuf::from(program), Path::new(built))).is_err() {
+        return ExitCode::from(2);
+    }
     thread::spawn(|| {
         thread::sleep(STUCK_AFTER);
         eprintln!("49-module-host: a call ran past every limit it has");
