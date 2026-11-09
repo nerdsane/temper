@@ -77,7 +77,7 @@ pub fn claim_id(parts: ClaimParts<'_>) -> ClaimId {
     put_bytes(&parts.slot.0, &mut fed);
     parts.epoch.encode(&mut fed);
     parts.position.encode(&mut fed);
-    ClaimId(sha256(&fed).hex())
+    ClaimId::of_digest(sha256(&fed).hex())
 }
 
 /// The key of one kernel commit about one claim: what makes it (`b'c'`, `b'a'`, `b'b'` or `b'r'`, the model's
@@ -85,7 +85,7 @@ pub fn claim_id(parts: ClaimParts<'_>) -> ClaimId {
 /// with its own form's kind, and this kind is not it, so the two never meet.
 pub(crate) fn claim_commit_key(making: u8, claim: &ClaimId) -> CommitKey {
     let mut fed = alloc::vec![b'u', making];
-    put_text(&claim.0, &mut fed);
+    put_text(claim.as_str(), &mut fed);
     CommitKey::Kernel(sha256(&fed).0.to_vec())
 }
 
@@ -117,22 +117,22 @@ pub fn created_id(parent: Option<&OpaqueId>, given: Option<&OpaqueId>, principal
     }
     put_text(key, &mut fed);
     let own = sha256(&fed).hex();
-    OpaqueId::new(match parent {
-        Some(parent) => format!("{}.{own}", parent.as_str()),
-        None => own,
-    })
+    match parent {
+        Some(parent) => OpaqueId::of_child(parent, &own),
+        None => OpaqueId::new(own),
+    }
 }
 
 /// The actor a record's id names: the root's id, taken from the right by as many parts as the type's declared
 /// parents say, so a root's id may hold dots and an own part may not.
 pub fn actor_of_record(app: &App, record: &Name, id: &OpaqueId) -> OpaqueId {
-    let mut root = id.as_str();
+    let mut root = id.clone();
     let mut parent = app.record(record).and_then(|declared| declared.parent.as_ref());
-    while let (Some(above), Some((rest, _))) = (parent, root.rsplit_once('.')) {
-        root = rest;
+    while let (Some(above), Some(up)) = (parent, root.parent_of_child()) {
+        root = up;
         parent = app.record(above).and_then(|declared| declared.parent.as_ref());
     }
-    OpaqueId::new(String::from(root))
+    root
 }
 
 /// What a claiming task asks a holder actor. Its attempt's number comes back on a taken answer.
@@ -150,7 +150,7 @@ pub struct ClaimRequest {
 impl ClaimRequest {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = alloc::vec![b'h'];
-        put_text(&self.claim.0, &mut out);
+        put_text(self.claim.as_str(), &mut out);
         put_text(&self.claiming, &mut out);
         put_text(&self.holder, &mut out);
         put_bytes(&self.slot.0, &mut out);
@@ -167,7 +167,7 @@ impl ClaimRequest {
             .into());
         };
         let asked = Self {
-            claim: ClaimId(reader.text()?),
+            claim: ClaimId::of_digest(reader.text()?),
             claiming: reader.text()?,
             holder: reader.text()?,
             slot: Slot(reader.bytes()?),
@@ -242,7 +242,7 @@ impl GrantedMove {
         put_bytes(&self.request.to_bytes()?, &mut out);
         put_count(self.grants.len(), &mut out);
         for grant in &self.grants {
-            put_text(&grant.0, &mut out);
+            put_text(grant.as_str(), &mut out);
         }
         Ok(out)
     }
@@ -258,7 +258,7 @@ impl GrantedMove {
         let request = MoveRequest::from_bytes(&reader.bytes()?)?;
         let mut grants = Vec::new();
         for _ in 0..reader.number()? {
-            grants.push(ClaimId(reader.text()?));
+            grants.push(ClaimId::of_digest(reader.text()?));
         }
         reader.finished()?;
         Ok(Self { request, grants })
@@ -277,7 +277,7 @@ pub struct ClaimCheck {
 impl ClaimCheck {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = alloc::vec![b'q'];
-        put_text(&self.claim.0, &mut out);
+        put_text(self.claim.as_str(), &mut out);
         put_text(&self.holder, &mut out);
         out
     }
@@ -291,7 +291,7 @@ impl ClaimCheck {
             .into());
         };
         let asked = Self {
-            claim: ClaimId(reader.text()?),
+            claim: ClaimId::of_digest(reader.text()?),
             holder: reader.text()?,
         };
         reader.finished()?;
@@ -310,7 +310,7 @@ pub struct ClaimRuling {
 impl ClaimRuling {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = alloc::vec![b'v'];
-        put_text(&self.claim.0, &mut out);
+        put_text(self.claim.as_str(), &mut out);
         out.push(u8::from(self.bound));
         out
     }
@@ -324,7 +324,7 @@ impl ClaimRuling {
             .into());
         };
         let ruled = Self {
-            claim: ClaimId(reader.text()?),
+            claim: ClaimId::of_digest(reader.text()?),
             bound: reader.present()?,
         };
         reader.finished()?;
@@ -342,13 +342,13 @@ pub(crate) struct ClaimWake {
 impl ClaimWake {
     /// The name of this claim's wake-up: one per claim, so a stream of claims never pushes another's check back.
     pub(crate) fn name(&self) -> String {
-        format!("claim-{}", self.claim.0)
+        format!("claim-{}", self.claim.as_str())
     }
 
     pub(crate) fn to_bytes(&self) -> Vec<u8> {
         // A first byte no timer's move starts with.
         let mut out = alloc::vec![b'w'];
-        put_text(&self.claim.0, &mut out);
+        put_text(self.claim.as_str(), &mut out);
         put_text(&self.holder, &mut out);
         out
     }
@@ -361,7 +361,7 @@ impl ClaimWake {
         let mut reader = Reader::over(payload);
         reader.byte()?;
         let wake = Self {
-            claim: ClaimId(reader.text()?),
+            claim: ClaimId::of_digest(reader.text()?),
             holder: reader.text()?,
         };
         reader.finished()?;
@@ -399,17 +399,17 @@ impl ClaimFact {
         match self {
             Self::Claimed { claim, claiming, slot } => {
                 out.push(b'c');
-                put_text(&claim.0, out);
+                put_text(claim.as_str(), out);
                 put_text(claiming, out);
                 put_bytes(&slot.0, out);
             }
             Self::Bound { claim } => {
                 out.push(b'b');
-                put_text(&claim.0, out);
+                put_text(claim.as_str(), out);
             }
             Self::Released { claim } => {
                 out.push(b'r');
-                put_text(&claim.0, out);
+                put_text(claim.as_str(), out);
             }
             Self::GivenUp { slot, by } => {
                 out.push(b'g');
@@ -418,11 +418,11 @@ impl ClaimFact {
             }
             Self::Carried { claim } => {
                 out.push(b'k');
-                put_text(&claim.0, out);
+                put_text(claim.as_str(), out);
             }
             Self::Abandoned { claim } => {
                 out.push(b'a');
-                put_text(&claim.0, out);
+                put_text(claim.as_str(), out);
             }
         }
     }
@@ -430,25 +430,25 @@ impl ClaimFact {
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
         Ok(match reader.byte()? {
             b'c' => Self::Claimed {
-                claim: ClaimId(reader.text()?),
+                claim: ClaimId::of_digest(reader.text()?),
                 claiming: reader.text()?,
                 slot: Slot(reader.bytes()?),
             },
             b'b' => Self::Bound {
-                claim: ClaimId(reader.text()?),
+                claim: ClaimId::of_digest(reader.text()?),
             },
             b'r' => Self::Released {
-                claim: ClaimId(reader.text()?),
+                claim: ClaimId::of_digest(reader.text()?),
             },
             b'g' => Self::GivenUp {
                 slot: Slot(reader.bytes()?),
                 by: reader.text()?,
             },
             b'k' => Self::Carried {
-                claim: ClaimId(reader.text()?),
+                claim: ClaimId::of_digest(reader.text()?),
             },
             b'a' => Self::Abandoned {
-                claim: ClaimId(reader.text()?),
+                claim: ClaimId::of_digest(reader.text()?),
             },
             _ => {
                 return Err(InputError::Malformed {
@@ -582,7 +582,7 @@ impl ClaimsSoFar {
 
 /// One value of one unique key.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct KeyedValue {
+pub(crate) struct KeyedSlot {
     pub(crate) holder: String,
     pub(crate) record: Name,
     pub(crate) key: Name,
@@ -593,9 +593,9 @@ pub(crate) struct KeyedValue {
 #[derive(Debug, Default)]
 pub(crate) struct KeyChanges {
     /// The values it gives a record that did not hold them, which need a claim.
-    pub(crate) gives: Vec<KeyedValue>,
+    pub(crate) gives: Vec<KeyedSlot>,
     /// The values a record held and no longer does.
-    pub(crate) gives_up: Vec<KeyedValue>,
+    pub(crate) gives_up: Vec<KeyedSlot>,
     /// A key this move would give two of its records one value of, and the second of them.
     pub(crate) twice: Option<(Name, OpaqueId)>,
 }
@@ -618,7 +618,7 @@ const GIVEN_UP_SLOT: &str = "slot";
 
 /// The message a commit that gives up this value carries to its holder actor (S-WORK-05): no action of an app's, so
 /// it has no path to take and no app can send one, since no app may declare a kernel commit's action.
-pub(crate) fn give_up_message(given: &KeyedValue) -> Result<Planned<Value>, MachineError> {
+pub(crate) fn give_up_message(given: &KeyedSlot) -> Result<Planned<Value>, MachineError> {
     let slot = String::from_utf8(given.slot.0.clone())
         .map_err(|_| MachineError(String::from("a slot that is no digest's text")))?;
     Ok(Planned::Message {
@@ -679,7 +679,7 @@ pub(crate) fn key_changes(
             if now == old {
                 continue;
             }
-            let value = |slot| KeyedValue {
+            let value = |slot| KeyedSlot {
                 holder: registry_actor(&one.record, &alternate.name),
                 record: one.record.clone(),
                 key: alternate.name.clone(),

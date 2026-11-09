@@ -353,7 +353,18 @@ impl KernelMove {
 /// (S-COMMIT-04), so a resend is the same claim, a new attempt a new one, and a grant for one slot is never taken
 /// for a move on another.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ClaimId(pub String);
+pub struct ClaimId(String);
+
+impl ClaimId {
+    /// The claim this digest's text names.
+    pub(crate) const fn of_digest(text: String) -> Self {
+        Self(text)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 /// What a holder actor keeps one claim on: a value of a unique key, only sealed as the record's field is.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -496,7 +507,7 @@ impl RefusedFor {
                 position.encode(out);
                 put_count(claims.len(), out);
                 for one in claims {
-                    put_text(&one.claim.0, out);
+                    put_text(one.claim.as_str(), out);
                     put_text(&one.holder, out);
                     put_text(one.record.as_str(), out);
                     put_text(one.key.as_str(), out);
@@ -560,7 +571,7 @@ impl RefusedFor {
                 let mut claims = Vec::new();
                 for _ in 0..reader.number()? {
                     claims.push(NeededClaim {
-                        claim: ClaimId(reader.text()?),
+                        claim: ClaimId::of_digest(reader.text()?),
                         holder: reader.text()?,
                         record: reader.name()?,
                         key: reader.name()?,

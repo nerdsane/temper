@@ -709,6 +709,12 @@ fn show_refusal(reason: &RefusedFor, turn: &dyn Fn(&str) -> String) -> String {
         RefusedFor::NoKey => "no key".to_string(),
         RefusedFor::KeyConflict => "key conflict".to_string(),
         RefusedFor::RecordMoved => "record moved".to_string(),
+        RefusedFor::NeedsClaims { position, claims, .. } => {
+            let keys: Vec<String> = claims.iter().map(|one| turn(one.key.as_str())).collect();
+            format!("needs claims at {position} on {keys:?}")
+        }
+        RefusedFor::KeyHeld { key, .. } => format!("key {} held", turn(key.as_str())),
+        RefusedFor::DispatchTransient => "dispatch transient".to_string(),
     }
 }
 

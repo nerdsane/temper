@@ -97,7 +97,26 @@ pub struct OpaqueId(String);
 
 /*~ } ~*/
 
+/// What stands between a parent's id and a child's own part.
+const CHILD_PART: char = '.';
+
 impl OpaqueId {
+    /// A child's id: its parent's, then its own part, as a request names it (S-COMMIT-04). This and the next are the
+    /// wire's one form of a child's id, and the only reading of an id.
+    pub fn of_child(parent: &Self, own: &str) -> Self {
+        let mut text = parent.0.clone();
+        text.push(CHILD_PART);
+        text.push_str(own);
+        Self(text)
+    }
+
+    /// The id of the parent this child's id names, read from the right, so a root's id may hold what stands between
+    /// the parts and an own part may not. An id with no parts names none.
+    pub fn parent_of_child(&self) -> Option<Self> {
+        let at = self.0.rfind(CHILD_PART)?;
+        self.0.get(..at).map(|parent| Self(String::from(parent)))
+    }
+
     pub fn new(id: String) -> Self {
         Self(id)
     }
