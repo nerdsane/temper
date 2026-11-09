@@ -21,21 +21,33 @@ use temper_ir::limits::{
 };
 use temper_ir::values::{Type, Value};
 use temper_kernel::module_call::{CallLimits, DeclaredInputs};
-use wasmtime::component::{Component, InstancePre, Linker, Val, WasmList};
-use wasmtime::{Config, Engine, ResourceLimiter, Store, StoreContextMut, Trap};
+use temper_module_load::{NotLoaded, load_what_was_named};
+use wasmtime::component::{InstancePre, Linker, Val, WasmList};
+use wasmtime::{Config, Engine, ModuleVersionStrategy, ResourceLimiter, Store, StoreContextMut, Trap};
 
 use crate::imports::{DEBUG_MESSAGE, ImportRefused};
 
 /// What a component exports for the kernel to call.
 pub const THE_CALL: &str = "call";
 
+/// What an artefact is compiled for, written into each one and compared when a node loads it, so a node refuses what any
+/// other engine made. It says the engine's version, which `=36.0.20` in this crate's manifest and in
+/// `tools/module-compile`'s pins, and `checks/49-one-unsafe-call` holds these three and both locks to the same one. The
+/// number moves whenever what the two engines share or what only the compiler reads changes, so old artefacts stop loading.
+pub const ENGINE_PIN: &str = "temper-v2 engine 1 on wasmtime 36.0.20";
+/// The one machine a module is compiled for. Naming it turns off guessing at the processor of the machine that compiles, so
+/// one module compiles to one artefact wherever it does (S-MODULE-03), and no node's processor can be short of what it needs.
+const ENGINE_TARGET: &str = "x86_64-unknown-linux-gnu";
+
 /// Why a host could not be made, a component not read, or not linked. Each is a refusal of the module, never a call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadRefused {
     /// The engine would not take these settings.
     Engine(String),
-    /// These bytes are not a component the engine can compile.
-    NotAComponent(String),
+    /// These bytes are not what the verdict named by hash, so nothing read them.
+    NotWhatWasNamed,
+    /// They are, and this engine refused them: another engine made them, or they are no module it can read.
+    WrongEngine(String),
     /// It imports what no module may (S-MODULE-01).
     Import(ImportRefused),
     /// Its imports passed, and this host has no function for one of them, as for a calling module's door.
@@ -187,6 +199,25 @@ impl DeadlineClock {
     }
 }
 
+/// What the engine that compiles a module at admission and the engine that runs it on a node must agree on: its units are
+/// deterministic, since it charges instructions, and it takes no SIMD, relaxed or not, which on this target would need
+/// processor features the compiler is told of only by an `unsafe` setting. So the same call on the same module runs the same
+/// on any node. The compiler's engine adds what only a compiler reads, NaN canonicalisation among it.
+pub fn engine_settings() -> Result<Config, LoadRefused> {
+    let refused = |error: wasmtime::Error| LoadRefused::Engine(error.to_string());
+    let mut settings = Config::new();
+    settings
+        .consume_fuel(true)
+        .epoch_interruption(true)
+        .wasm_relaxed_simd(false)
+        .wasm_simd(false)
+        .module_version(ModuleVersionStrategy::Custom(ENGINE_PIN.to_owned()))
+        .map_err(refused)?
+        .target(ENGINE_TARGET)
+        .map_err(refused)?;
+    Ok(settings)
+}
+
 /// The one engine and the one linker. What a module may import is the same for every app.
 pub struct ModuleHost {
     engine: Engine,
@@ -194,17 +225,10 @@ pub struct ModuleHost {
 }
 
 impl ModuleHost {
-    /// An engine whose units are deterministic: it charges instructions, canonicalises NaNs and takes no relaxed SIMD,
-    /// so the same call on the same module runs the same on any node.
+    /// An engine that runs what admission compiled, and has no compiler to compile anything else (`no-serve`).
     pub fn new() -> Result<Self, LoadRefused> {
         let refused = |error: wasmtime::Error| LoadRefused::Engine(error.to_string());
-        let mut config = Config::new();
-        config
-            .consume_fuel(true)
-            .epoch_interruption(true)
-            .cranelift_nan_canonicalization(true)
-            .wasm_relaxed_simd(false);
-        let engine = Engine::new(&config).map_err(refused)?;
+        let engine = Engine::new(&engine_settings()?).map_err(refused)?;
         let mut linker = Linker::new(&engine);
         linker.root().func_wrap(DEBUG_MESSAGE, debug_message).map_err(refused)?;
         Ok(Self { engine, linker })
@@ -217,18 +241,21 @@ impl ModuleHost {
         }
     }
 
-    /// Reads a component and holds it to what its contract's form may import. This is all admission needs of a
-    /// module's imports, and nothing is run.
-    pub fn read(&self, contract: &ModuleContract, component: &[u8]) -> Result<Component, LoadRefused> {
-        let read = Component::new(&self.engine, component)
-            .map_err(|error| LoadRefused::NotAComponent(format!("{error:?}")))?;
+    /// A module ready to call, under what its app's bundle gives it and never past the ceilings, from what admission
+    /// compiled, if that is exactly what `named` names, this engine can run it, and its contract's form may import what it
+    /// does. A verdict's hash goes in `named`, so a node runs nothing no verdict named.
+    pub fn load(
+        &self,
+        app: &App,
+        contract: &ModuleContract,
+        named: &[u8; 32],
+        artefact: &[u8],
+    ) -> Result<LoadedModule, LoadRefused> {
+        let read = load_what_was_named(&self.engine, named, artefact).map_err(|not_loaded| match not_loaded {
+            NotLoaded::NotWhatWasNamed => LoadRefused::NotWhatWasNamed,
+            NotLoaded::EngineRefused(why) => LoadRefused::WrongEngine(why),
+        })?;
         imports::allowed(&self.engine, &contract.form, &read).map_err(LoadRefused::Import)?;
-        Ok(read)
-    }
-
-    /// A module ready to call, under what its app's bundle gives it and never past the ceilings.
-    pub fn load(&self, app: &App, contract: &ModuleContract, component: &[u8]) -> Result<LoadedModule, LoadRefused> {
-        let read = self.read(contract, component)?;
         let pre = self
             .linker
             .instantiate_pre(&read)

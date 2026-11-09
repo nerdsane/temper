@@ -19,8 +19,8 @@ Each new model has a `README.md` saying what it leaves out and how the code is t
 | Calls, with calling modules' runs | `on-host/calls`, `calls` | E-1 to E-6, decision 29's rules, L-5. X-3 fails, on purpose: F3 | `75`, `76` | Race models |
 | Barrier for moves and for reads, on one flat adoption per node | `barrier`, for a store that fences | BR-0 to BR-2s, L-7 | BASELINE only | None here |
 | Barrier on a host that fences at the reply | `barrier-on-host` | No move written after the answer under old rules commits, no reply and no read under old rules after it, each change answered, S-CLUSTER-01's one-node guard | `73`, `76` | `plant-round`, `plants/C-11/answer-once-the-up-nodes-acked.patch` |
-| Index actor and hash chain | `index-chain` | R-1 to R-6, F-1, F-2, T-0 to T-3 | None: `check_all.sh` by hand | `--without=<rule>` |
-| Isolation | `isolation` | 14 promises and 6 direct invariants on two tenants of two apps, no faults | None: `run.sh` by hand | 58 removed rules |
+| Index actor and hash chain | `index-chain` | R-1 to R-6, F-1, F-2, T-0 to T-3 | `79`, at its smaller sizes; `check_all.sh` for the rest | `--without=<rule>`, 14 of 18 pinned by `79` |
+| Isolation | `isolation` | 14 promises and 6 direct invariants on two tenants of two apps, no faults | `79`, at 3 moves; `run.sh` at 4 | 58 rules out, pinned by `79` |
 | Log and timers in Quint, with TLC | `kernel/quint` | The same properties, for comparison (`COMPARISON.md`) | None: `check_all.sh` by hand | Removed rules |
 | Kernel proof for any size | `kernel/verus/on-host`, and `kernel/verus` for a store that fences | Each actor's safety core, messages at most once, one holder per unique value, one spend per use, calls out only after confirmation, compaction's rule | `74`, `77`, `78` | `kernel_on_host_plants.py`, `plants/C-11` |
 | Trace tie | `trace-tie` | The trace check's copy of the protocol against the log model, both ways | `72` | `71` |
@@ -29,6 +29,8 @@ Each new model has a `README.md` saying what it leaves out and how the code is t
 | **Grants** (new) | `grants` | Who may change the owners and give the role, what an approval is bound to, what a node may decide under | `79` | 19 rules out |
 | **Module run** (new) | `module-run` | A run's journal past what `calls` holds: a request that differs, most calls, a claim per call, cancel, erasure, a removed destination, a late outcome | `79` | 12 rules out |
 | **Pending work** (new) | `pending-work` | S-WORK-17's retry, cancel and fail, racing what they name | `79` | 9 rules out |
+| **Effect slots** (new) | `effect-slots` | One in flight per record, each record's in log order, a child's own slot. One finding | `79` | 4 rules out |
+| **Other apps** (new) | `other-apps` | S-WORK-06's two ends with faults: the sender's refusal, the receiver's schema and door, a deleted sender | `79` | 8 rules out |
 | **Chain bound** (new) | `chain-bound` | S-WORK-16's count, walked back from causes | `79` | 7 rules out |
 | **Stream** (new) | `stream` | The stream, a wait, a page of history and a preview, each decided when it goes | `79` | 12 rules out |
 | **Upload** (new) | `upload` | S-READ-08's naming, move and sweep. One finding, pinned failing | `79` | 8 rules out |
@@ -44,7 +46,7 @@ Each new model has a `README.md` saying what it leaves out and how the code is t
 
 `79` is `checks/79-models-of-the-rest`. `checks/48-explorer-search`, `49-lean-*` and `49-core-proofs` hold the explorer and the core's code: those are proofs under `proofs/` and not models here, and they answer other rows.
 
-Three gaps in how the models themselves are run: `index-chain`, `isolation` and the Quint models are checked by no gate script, so nothing fails if one stops holding. Bringing them under `79` needs only a row each and their run time said; `isolation` at 4 moves took 79 s on 8 threads.
+The Quint models are checked by no gate script, so nothing fails if one stops holding: `COMPARISON.md` is what they're for, and C-11's default keeps them as they are. `barrier` and the older folders of `messages`, `claims` and `calls` run under `on-host` and `BASELINE.md` only.
 
 ## Rows that need a model
 
@@ -66,7 +68,7 @@ Every row with route `proven` is here, and every row whose promise is about orde
 | S-LOG-02 | dst | `log` SC-5r, proof | Confirmed survives any one node's loss, and a later owner's snapshot can confirm | None the model can reach |
 | S-LOG-03 | dst | `index-chain` R-1 to R-3 | A row is its log at its position, positions forward, a minimum position honoured | Snapshots and caches other than the index |
 | S-LOG-06 | dst | Each of the above assumes its facts | | Its kit tests the runtime: models take the facts as given, which is why no model can catch a runtime that breaks one |
-| S-LOG-07 | qa | `index-chain` T-0 to T-3 | A tamper shows against a kept head, anchors name every actor | No gate script runs it |
+| S-LOG-07 | qa | `index-chain` T-0 to T-3 | A tamper shows against a kept head, anchors name every actor | QA reads it live |
 | S-LOG-08 | dst | `erasure`, `restore-cut` | No reply holds the value after the answer, the key's object gone first, a read on its way holding up the drop, a restore destroying each listed key | What's sealed under it, the 90 days, index tokens |
 | S-LOG-10 | proven | Proof, by `checks/77-proof-on-host-keeps-compaction`; race models under `log`; `compaction` | The rule for any size, and to a size the columnar copy's order, the window and the wake-up | **No check names S-LOG-10**, so its row isn't counted. **A reading for Sesh** in `compaction`'s README: an entry stays in the log for its whole window |
 | S-LOG-11 | dst | `platform`, `claims` by shape | A rotation's barrier, a decision naming what it read, a pair across tenants, ids | One commit per step: the fence is `claims`' |
@@ -75,8 +77,8 @@ Every row with route `proven` is here, and every row whose promise is about orde
 | S-WORK-03 | dst | `timers` L-3, proof `theorem_a_delivered_timer_ends` | Fires or gives up | Quarantine's exception, firing through a deploy and through compaction |
 | S-WORK-04 | dst | `stream` | A wait decided at the position it returns | Its cost, which is a budget: zero commits, reads and wake-ups |
 | S-WORK-05 | proven | `messages` M-1 to M-5, L-4, proof `each_message_is_decided_at_most_once` | At most once, in order, refusal committed, outcome back | Batches and pipelined writes (`RESULTS.md`, not covered) |
-| S-WORK-06 | dst | `messages` at `o0` (M-6), `isolation` | Reaches only by a message, refused at the sender when deleted, decided by the receiver | The two aren't joined: `isolation` has no faults, and `messages` no aliases or deletes |
-| S-WORK-07 | dst | `calls` E-1 to E-6, proof | After confirmation, stored key, at most once, query before resend, each ends | **Open:** X-3, a second effect can start before an earlier one ends (F3, for Sesh). Backoff, bound and decoding are in no model |
+| S-WORK-06 | dst | `other-apps`, `messages` at `o0` (M-6), `isolation` | Reaches only by a message, refused at the sender when deleted, checked against what it serves now, decided by the receiver's door, a refusal committed, a deleted sender's outcome counted | A pinned contract, foreign ids and a re-pointed alias, which only `isolation`'s walk has, with no faults |
+| S-WORK-07 | dst | `calls` E-1 to E-6, proof, `effect-slots` | After confirmation, stored key, at most once, query before resend, each ends; one in flight per record, each record's in log order, a child's own slot | **Open:** X-3 in `calls` (F3, for Sesh), and `effect-slots` says what the code does. **`main` holds one slot per log, not per record: finding below.** Backoff, bound, decoding and turns across destinations are in no model |
 | S-WORK-09 | dst | `timers`, `messages`, `calls`, `chain-bound` | Each follow-on ends in a journaled outcome, none dropped at the bound | Budgets and the count by cause |
 | S-WORK-12 | proven | None: `checks/48-explorer-follow-ons`, `49-lean-explorer` | Delivery as `may_go_next` says | The search is proof's, not a model's |
 | S-WORK-15 | dst | `timers`, `messages`, `calls`, by their shape | Sent only from what is confirmed | A caller hanging up is DST's |
@@ -120,7 +122,7 @@ Every row with route `proven` is here, and every row whose promise is about orde
 | S-EVOLVE-15 | dst | `conversion` | No move, fire or intent but its release, an intent refused naming Quarantine, an outcome held, a release to a valid state | A hold on the app, by S-EVOLVE-15's default; a run's pause |
 | S-OBSERVE-03 | dst | `telemetry` | One event per confirmed commit, re-sent under its id, with no commit of its own and no delay to a move, an outage losing none | What's in it |
 | S-OBSERVE-07 | dst | `refusal-counts` | One commit a period, each key once, only a crash loses a count | Causes, and a refusal from another tenant |
-| C-11 | proven | Every model above | This page | A row names held reasons in `promises/held.txt`: an independent plant round on the `on-host` models and on these new ones |
+| C-11 | proven | Every model above | This page | `promises/held.txt` holds this row. An independent plant round on the `on-host` models and on these new ones is still owed |
 | C-12 | proven | None: `checks/49-core-proofs`, `49-lean-*` | The core's code | Its own not-yet list |
 | B-01 | budget | `log` SC-5r, proof | No confirmed move lost, by design | The number is the simulator's |
 
@@ -136,14 +138,15 @@ A model is a design. These are the only ways the program is held to one, and mos
 
 | Tie | What it is | Which models | What it can't see |
 |---|---|---|---|
+| A walk of the real code | `models/board-tie` compiles `board`'s own source with `temper-kernel`, and walks its control steps against the real `ServedMachine`, in `79`. Each must agree on whether a row was written, what the pointer names and how each admission stands | `board`: `only_an_admitted_bundle_deploys`, `a_deploy_commits_only_from_its_parent`, `a_start_with_no_end_ends_unknown` | The rest of `board`, whose code isn't on `main`. It's no scenario and draws no faults. Tried with those guards taken out of `control.rs`, and of the model: each fails it |
 | The trace check | `crates/temper-sim/src/protocol.rs` judges each step the program takes, and `checks/72` walks it against the log model's own source | `log`, by `models/trace-tie` | `scenarios/sim/trace_check/README.md:51`: G-DEDUP, G-FP, G-FRESH, G-CP, G-WAKE, `fold` and `Request`'s answers aren't judged yet. `dst-one-path` owns that |
 | One check over proof, model and program | `checks/49-a-fire-applies-once`, `49-messages-between-actors` and `49-log-checked-at-its-position` each run the proof, the model and a scenario of the real machine, for one row | `timers`, `on-host/messages`, the proof | That the scenario and the model mean the same rule: a reader's. It's what `S-WORK-02`, `S-WORK-05` and `S-LOG-01` have. The new models' `proven` rows should go this way when their code lands |
 | A scenario named for the rule | `checks/models-of-the-rest/ties.txt` names the scenario on `main` that holds a rule, and `79` fails if either name stops standing | 14 rules of the new models | The check reads names, and what's in the scenario is the reader's |
 | Named in the README | The README names the code each rule stands for, on `main` or on the branch that brings it | All the new ones | Only a reader can check it |
 
-So nothing today walks any model but `log` against the program, and each new model's README says what it has. These five stand on code on `main` or close to it, so they're where a walk is worth writing first: `board`'s `Control::deploy` and `pointer_moves`, `policy-first`'s `door` against `MoveMachine::policy_first`, `grants`' `fold` against `grants_in` and `owners_in`, `stream`'s pages against `history.rs`, and `platform`'s bindings against `claim_pair`.
+So only `log` and three rules of `board` are walked against the program, and each new model's README says what it has. These stand on code on `main` or close to it, so they're where the next walks are worth writing: `policy-first`'s `door` against `MoveMachine::policy_first`, `grants`' `fold` against `grants_in` and `owners_in`, `board`'s row against `temper_host::pointers`, `stream`'s pages against `history.rs`, and `platform`'s bindings against `claim_pair`.
 
-Of the new models' rules (151 in all), 14 have a scenario named. The rest have no scenario on `main` because the code isn't: their units are in each README. **That's the biggest gap on this page**, and only those units close it.
+Of the new models' rules (163 in all), three are walked and 14 have a scenario named. The rest have none named, most because their code isn't on `main` yet: each README says which unit brings it. **That's the biggest gap on this page**, and only those units close it.
 
 ## What the models found
 
@@ -151,12 +154,13 @@ Of the new models' rules (151 in all), 14 have a scenario named. The rest have n
 |---|---|---|
 | `board` F-1 | On a real node a handler can read the old row after the drain has read what is open, and land under the old bundle after the answer. `temper-serve`'s turn reads open work, then writes the row, on its own thread. The simulator's driver can't show it | The `deploy-board` unit: small |
 | `board` F-2 | Under the simulator's driver a stale reply can clear what the node wants, so its row stays behind. A real node can't reach it, since it waits for each ask, so the two drivers differ | The `deploy-board` unit: small |
+| `effect-slots` | `EffectsSoFar` keeps one effect in flight per log, where S-WORK-07's default gives a child record its own slot, so on `main` a child waits behind its parent's stuck call. `docs/NOT-WIRED.md` had this open pending a model: without `each_record_has_its_own_slot` is what `main` does, and `a_stuck_call_delays_only_its_own_record` fails | The `outside-effects` unit, with a scenario |
 | `upload` F-1 | A committed upload's bytes can be swept if its move to its name hasn't run within the window, as for an actor failed or held that long | Sesh: a SPEC change, three ways out in the README |
 | `compaction`'s reading | S-LOG-10's "history from the log or the columnar copy" and "read only by the operator's tool" fit only if an entry stays in the log for its whole window. The model takes that | Sesh: a reading |
 | `permitted-follow-ons`' reading | An admitted bundle needs a declared path for a follow-on refused at fire time, since a grant can go first | Sesh: a reading |
 
 ## What ran
 
-On 9 November 2026, on a workspace, each at the commit its `RESULTS.md` names. `checks/79-models-of-the-rest` ran on all 17 new models' 46 sizes with their 151 rules taken out in turn, and took 5 min 11 s of wall clock (3 min 48 s of CPU) on a machine sharing its 16 cores at load 60 or more, its first build included. That is what it adds to a gate run. Larger sizes than the check's ran where a README says. No plant agent has tried the new models, so each rule's removal is the author's own, as the older models' first rounds were: C-11's row stays held for that, and `promises/held.txt` is unchanged by this.
+On 9 November 2026, on a workspace, each at the commit its `RESULTS.md` names. `checks/79-models-of-the-rest` ran on all 19 new models, on `index-chain` and on `isolation`: 59 sizes, with the new models' 163 rules, `index-chain`'s 14 and `isolation`'s 58 taken out, and walked `board` against the real control actor. All of it took 8 min 30 s of wall clock (7 min 34 s of CPU) on a machine sharing its 16 cores at load 60 or more, with the models' builds cached from a run before. That is what it adds to a gate run. Larger sizes than the check's ran where a README says. No plant agent has tried the new models, so each rule's removal is the author's own, as the older models' first rounds were: C-11's row stays held for that, and `promises/held.txt` is unchanged by this.
 
-Not run: an independent plant round; `index-chain`, `isolation` and the Quint models, which no gate script runs and this work didn't touch; `barrier` for a store that fences, whose results stand from `BASELINE.md`. The Verus proof wasn't changed.
+Not run: an independent plant round; the Quint models, which this work didn't touch; `index-chain`'s `actors` and `full` sizes and four of its rules, which take a minute or more each; `barrier` for a store that fences, whose results stand from `BASELINE.md`. The Verus proof wasn't changed.

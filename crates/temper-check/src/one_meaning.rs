@@ -98,6 +98,10 @@ fn read_follow_on(reader: &mut Evaluator<'_>, planned: &Planned<TermId>) -> Resu
             input: reader.read(*input)?,
             paths: paths.clone(),
         },
+        Planned::GiveUp { to, slot } => Planned::GiveUp {
+            to: reader.read(*to)?,
+            slot: slot.clone(),
+        },
         Planned::Grant {
             gives,
             holder,
