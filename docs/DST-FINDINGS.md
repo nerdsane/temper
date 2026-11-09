@@ -60,6 +60,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Scenario:** `corrupted_disk_keeps_answered_writes` seed 35 at first, now seed 0 and every seed tried.
 - **Found at:** 5adc6e27.
 - **Wrong:** the next snapshot carries the bad byte to the bucket, which then holds what its owner never committed. Before the audit compared every row, a later restore lacked a write that was answered. A byte changed in the log file has no scenario of its own: the capture runs again and again with no time passing, so a reply waiting on it never leaves.
+- **Seen again:** `a_fire_is_decided_under_every_fault` with this fault on, 4 of 160 seeds (seed 2 first), each ending "a drive was still going after 20000 steps". On seed 2 each step was node 2's capture of `fire-forbidden` at txid 11, run again under a new job with no time passing. With every other fault on and a full disk among them, 120 of 120 seeds passed, and a full disk landed on 33 of 40 counted. So that scenario takes a full disk in and says in its name that it leaves this out.
 - **Seed 115:** this same failure. A timer branch pinned it there when seed 35 stopped showing the old message, and a merge replaced that with a pin on every seed.
 - **Where:** the pinned runtime.
 - **Fixed:** open.
