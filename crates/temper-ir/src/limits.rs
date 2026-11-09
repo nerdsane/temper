@@ -578,6 +578,22 @@ pub const BYTES_PER_EXPLORED_STATE: Limit<Bytes> = Limit::new(
     Reason::Spec("B-04: bytes per explored state below v1's 12.7 KB"),
 );
 
+/// How many things of one kind a search keeps of its own working before it forgets them and starts again: what it read,
+/// and what a rule or the step said. Forgetting one costs only the time to work it out again, so this is only what a
+/// search may hold of the machine it runs on.
+pub const WORKING_A_SEARCH_KEEPS: Limit<Count> = Limit::new(
+    "things of one kind a search keeps of its own working",
+    Count(1_048_576),
+    Reason::Resource("memory on the machine a search runs on, at some hundred bytes each"),
+);
+
+/// How many tables a search splits what the step said into, so that its threads rarely wait for each other.
+pub const WORKING_SHARDS: Limit<Count> = Limit::new(
+    "tables holding a search's working",
+    Count(32),
+    Reason::Resource("threads on the machine a search runs on, of which this is about as many"),
+);
+
 /// How many decimal digits a position of a log is written in, in its row's key: as many as a `u64` can have, so that
 /// every key has one length and a store lists them in the order of their positions.
 pub const POSITION_DIGITS: Limit<Count> = Limit::new(
