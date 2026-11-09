@@ -44,6 +44,7 @@ pub use crate::commit::PlatformPosition as LogPosition;
 use crate::commit::{
     CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, blamed_on_a_row, commit_time_after,
 };
+use crate::dedup::params_digest;
 use crate::facts::{
     AgentKinds, Audience, Binding, Fact, IssuerUrl, KeySet, NodeCertificate, Person, ReadableName, Registered,
     SealedSubject, line_in,
@@ -347,6 +348,8 @@ pub enum PlatformRefusal {
     StaleVersion {
         current: u64,
     },
+    /// Its key is another write's on this log: another action, params or principal (S-COMMIT-03).
+    KeyConflict,
 }
 
 impl PlatformRefusal {
@@ -366,6 +369,7 @@ impl PlatformRefusal {
                 out.push(b'v');
                 write_u64(*current, out);
             }
+            Self::KeyConflict => out.push(b'k'),
         }
         Ok(())
     }
@@ -382,6 +386,7 @@ impl PlatformRefusal {
             b'v' => Self::StaleVersion {
                 current: reader.number()?,
             },
+            b'k' => Self::KeyConflict,
             _ => {
                 return Err(InputError::Malformed {
                     reading: "why a platform log refused",
@@ -1519,6 +1524,18 @@ impl Asked<'_> {
         ]))
     }
 
+    /// What a request comes to under a key another commit of this log holds, from what it would come to under a key of
+    /// its own (S-COMMIT-03). A read is answered, since it commits nothing. Whoever may not ask this hears what a key
+    /// of its own would tell it, so the key tells them nothing of what it was used for. Whoever may hears that the key
+    /// is another write's, and nothing commits.
+    fn under_a_used_key(&self, decided: Result<Decided, PlatformRefusal>) -> Result<Decided, PlatformRefusal> {
+        match decided {
+            Ok(Decided::Found(fact)) => Ok(Decided::Found(fact)),
+            Err(reason) if reason == PlatformRefusal::NotAllowed || self.may_go_on().is_err() => Err(reason),
+            Ok(Decided::Moved { .. }) | Err(_) => Err(PlatformRefusal::KeyConflict),
+        }
+    }
+
     /// May this ask at all? Every read and every move of this log passes here first. A deleted tenant's last commit
     /// still says which keys to destroy.
     fn may_go_on(&self) -> Result<(), PlatformRefusal> {
@@ -1837,7 +1854,9 @@ impl ActorMachine for PlatformMachine {
     }
 
     /// One delivery of a request: what its first delivery committed, if one did, or else one decision, on this
-    /// log as this transaction sees it, that commits one row or writes nothing.
+    /// log as this transaction sees it, that commits one row or writes nothing. A delivery is the first's again only
+    /// with its key, its action, the digest of its input and its principal; its key with any of them different is a
+    /// typed conflict (S-COMMIT-03), so a key is in at most one row of this log.
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         if let Some(app) = self.of_an_app() {
             return app.handle(request, txn);
@@ -1847,8 +1866,11 @@ impl ActorMachine for PlatformMachine {
         let key = format!("{}", request.key);
         let facts = Facts::fold(txn)?;
         let word = Name::parse(request.action.word())?;
-        if let Some(first) = facts.receipts.get(&CommitKey::Caller(key.clone()))
+        let record = OpaqueId::parse(fact::PLATFORM_ISSUER)?;
+        let used = facts.receipts.get(&CommitKey::Caller(key.clone()));
+        if let Some(first) = used
             && first.action == word
+            && first.params_digest == params_digest(&record, &request.input)?
             && first.principal == request.principal
         {
             return PlatformReply::Applied {
@@ -1866,7 +1888,11 @@ impl ActorMachine for PlatformMachine {
             who: Standing::of(&request, &facts),
             epoch: txn.epoch(),
         };
-        let reply = match asked.decide() {
+        let decided = match used {
+            Some(_) => asked.under_a_used_key(asked.decide()),
+            None => asked.decide(),
+        };
+        let reply = match decided {
             Err(reason) => PlatformReply::Refused { reason, read },
             Ok(Decided::Found(fact)) => PlatformReply::Found { read, fact },
             Ok(Decided::Moved {
@@ -1875,10 +1901,11 @@ impl ActorMachine for PlatformMachine {
                 made,
             }) => {
                 read.extend(also_read);
+                // The commit keeps a digest of the input, and not the input.
                 let commit = MoveRequest {
                     action: word,
-                    record: OpaqueId::parse(fact::PLATFORM_ISSUER)?,
-                    input: Vec::new(),
+                    record,
+                    input: request.input.clone(),
                     principal: request.principal.clone(),
                     key,
                     trace_context: Vec::new(),
