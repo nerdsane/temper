@@ -30,13 +30,14 @@
 //! the kernel-run actors behind unique keys and grants, policy, a Quarantine's hold, and the moves that retry,
 //! cancel or fail pending work.
 
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::collections::BTreeMap;
 use std::fmt::{self, Debug, Formatter};
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::Arc;
 
+use temper_io::shared::{Once, Shared};
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, OutcomePaths, Sources};
@@ -413,7 +414,7 @@ trait Writes: Sized + 'static {
     fn put(&self, out: &mut Vec<u8>);
     fn put_renamed(&self, renaming: &Renaming, out: &mut Vec<u8>);
     /// The parts of this kind a search has met, by the bytes they write as.
-    fn met(met: &Met) -> &Mutex<ByBytes<Part<Self>>>;
+    fn met(met: &Met) -> &Shared<ByBytes<Part<Self>>>;
 }
 
 /// A table by a key's bytes, in no order anything reads, as many parts of a search ask it far more often than they add
@@ -483,16 +484,16 @@ impl<V> ByBytes<V> {
 /// time, and nothing in it changes what a state is.
 #[derive(Default)]
 struct Met {
-    names: Mutex<ByBytes<Name>>,
-    ids: Mutex<ByBytes<OpaqueId>>,
-    rows: Mutex<ByBytes<Arc<Row>>>,
-    records: Mutex<ByBytes<Part<Records>>>,
-    lanes: Mutex<ByBytes<Part<Lanes>>>,
-    timers: Mutex<ByBytes<Part<Timers>>>,
-    answers: Mutex<ByBytes<Part<Vec<AnswerRow>>>>,
+    names: Shared<ByBytes<Name>>,
+    ids: Shared<ByBytes<OpaqueId>>,
+    rows: Shared<ByBytes<Arc<Row>>>,
+    records: Shared<ByBytes<Part<Records>>>,
+    lanes: Shared<ByBytes<Part<Lanes>>>,
+    timers: Shared<ByBytes<Part<Timers>>>,
+    answers: Shared<ByBytes<Part<Vec<AnswerRow>>>>,
     /// Every renaming asked of a state, so that a part can keep what it writes as under each by its number, and the last
     /// one asked, since a search asks them in one order.
-    renamings: RwLock<Vec<Renaming>>,
+    renamings: Shared<Vec<Renaming>>,
     last_renaming: AtomicUsize,
     numbers: AtomicU64,
 }
@@ -505,25 +506,31 @@ impl Met {
 
     fn renaming_number(&self, renaming: &Renaming) -> usize {
         let next = self.last_renaming.load(Ordering::Relaxed).saturating_add(1);
-        if let Ok(known) = self.renamings.read() {
+        let number = self.renamings.with(|known| {
             if known.get(next).is_some_and(|same| same == renaming) {
-                self.last_renaming.store(next, Ordering::Relaxed);
                 return next;
             }
-            if let Some(number) = known.iter().position(|same| same == renaming) {
-                self.last_renaming.store(number, Ordering::Relaxed);
-                return number;
-            }
-        }
-        let Ok(mut known) = self.renamings.write() else {
-            return usize::MAX;
-        };
-        let number = known.iter().position(|same| same == renaming).unwrap_or_else(|| {
-            known.push(renaming.clone());
-            known.len().saturating_sub(1)
+            known.iter().position(|same| same == renaming).unwrap_or_else(|| {
+                known.push(renaming.clone());
+                known.len().saturating_sub(1)
+            })
         });
         self.last_renaming.store(number, Ordering::Relaxed);
         number
+    }
+}
+
+/// What is kept under this key in the shard it falls in, if any is.
+fn kept_under<V: Clone>(shards: &[Shared<ByBytes<V>>], key: &[u8]) -> Option<V> {
+    let shard = shards.get(hash_of(key).checked_rem(shards.len())?)?;
+    shard.with(|kept| kept.get(key).cloned())
+}
+
+/// Keeps this under this key, in the shard it falls in.
+fn keep_under<V>(shards: &[Shared<ByBytes<V>>], key: &[u8], value: V, most: usize) {
+    let shard = hash_of(key).checked_rem(shards.len()).and_then(|at| shards.get(at));
+    if let Some(shard) = shard {
+        shard.with(|kept| kept.insert(key, value, most));
     }
 }
 
@@ -537,23 +544,23 @@ struct Part<T> {
 
 struct Held<T> {
     value: T,
-    plain: OnceLock<Vec<u8>>,
+    plain: Once<Vec<u8>>,
     /// The part met first with these bytes, if this is not it: it says what they are under each renaming.
-    first_met: OnceLock<Option<Part<T>>>,
+    first_met: Once<Option<Part<T>>>,
     /// The number this first-met part goes by.
-    number: OnceLock<u64>,
+    number: Once<u64>,
     /// What it writes as under each renaming asked for, by that renaming's number (`renaming_number`).
-    renamed: Mutex<Vec<(usize, Vec<u8>)>>,
+    renamed: Shared<Vec<(usize, Vec<u8>)>>,
 }
 
 impl<T> Held<T> {
     fn of(value: T) -> Self {
         Self {
             value,
-            plain: OnceLock::new(),
-            first_met: OnceLock::new(),
-            number: OnceLock::new(),
-            renamed: Mutex::new(Vec::new()),
+            plain: Once::default(),
+            first_met: Once::default(),
+            number: Once::default(),
+            renamed: Shared::default(),
         }
     }
 }
@@ -612,10 +619,10 @@ impl<T: Clone> Part<T> {
     /// What a move changes, on a copy if another state holds this.
     fn write(&mut self) -> &mut T {
         let held = Arc::make_mut(&mut self.held);
-        held.plain = OnceLock::new();
-        held.first_met = OnceLock::new();
-        held.number = OnceLock::new();
-        held.renamed = Mutex::new(Vec::new());
+        held.plain = Once::default();
+        held.first_met = Once::default();
+        held.number = Once::default();
+        held.renamed = Shared::default();
         &mut held.value
     }
 }
@@ -639,15 +646,14 @@ impl<T: Writes> Part<T> {
     /// many moves come to the same part.
     fn first_met(&self, met: &Met) -> &Self {
         let first = self.held.first_met.get_or_init(|| {
-            let Ok(mut parts) = T::met(met).lock() else {
-                return None;
-            };
-            let plain = self.plain_bytes();
-            if let Some(found) = parts.get(plain) {
-                return (!Arc::ptr_eq(&found.held, &self.held)).then(|| found.clone());
-            }
-            parts.insert(plain, self.clone(), PARTS_KEPT);
-            None
+            T::met(met).with(|parts| {
+                let plain = self.plain_bytes();
+                if let Some(found) = parts.get(plain) {
+                    return (!Arc::ptr_eq(&found.held, &self.held)).then(|| found.clone());
+                }
+                parts.insert(plain, self.clone(), PARTS_KEPT);
+                None
+            })
         });
         first.as_ref().unwrap_or(self)
     }
@@ -664,20 +670,16 @@ impl<T: Writes> Part<T> {
             return;
         }
         let first = self.first_met(met);
-        let Ok(mut kept) = first.held.renamed.lock() else {
+        first.held.renamed.with(|kept| {
+            if let Some((_, bytes)) = kept.iter().find(|(asked, _)| *asked == number) {
+                put_piece(bytes, out);
+                return;
+            }
             let mut bytes = Vec::new();
             first.held.value.put_renamed(renaming, &mut bytes);
             put_piece(&bytes, out);
-            return;
-        };
-        if let Some((_, bytes)) = kept.iter().find(|(asked, _)| *asked == number) {
-            put_piece(bytes, out);
-            return;
-        }
-        let mut bytes = Vec::new();
-        first.held.value.put_renamed(renaming, &mut bytes);
-        put_piece(&bytes, out);
-        kept.push((number, bytes));
+            kept.push((number, bytes));
+        });
     }
 }
 
@@ -1130,15 +1132,15 @@ fn search_time() -> Time {
 /// An app's transition table, as the search and the reference checkers drive it.
 pub struct AppOnTheStep {
     /// What each rule said of each set of records seen, by rule and those records' bytes (`rule_at`).
-    read_rules: Vec<Mutex<ByBytes<RuleAt>>>,
+    read_rules: Vec<Shared<ByBytes<RuleAt>>>,
     /// What the instance a search is on offers of each action.
-    offered: Mutex<Option<Arc<Offered>>>,
+    offered: Shared<Option<Arc<Offered>>>,
     /// What a move leaves of records and of what is pending (`records_after`, `pending_after`).
-    after_records: Vec<Mutex<ByBytes<Part<Records>>>>,
-    after_pending: Vec<Mutex<ByBytes<Option<Pending>>>>,
+    after_records: Vec<Shared<ByBytes<Part<Records>>>>,
+    after_pending: Vec<Shared<ByBytes<Option<Pending>>>>,
     met: Met,
     /// What each move came to, by what the step reads of it (`run_step`), in shards so that workers rarely wait.
-    runs: Vec<Mutex<ByBytes<Ran>>>,
+    runs: Vec<Shared<ByBytes<Ran>>>,
     table: TransitionTable,
     facts: AppFacts<Pick>,
     principal: Principal,
@@ -1241,11 +1243,11 @@ impl AppOnTheStep {
         let principal = Principal::verified(CallerKind::Person, OpaqueId::new(SEARCH_PRINCIPAL.to_string()), None);
         let facts = facts_of(&app, &principal);
         Self {
-            read_rules: facts.rules.iter().map(|_| Mutex::default()).collect(),
-            offered: Mutex::new(None),
-            runs: (0..RUN_SHARDS).map(|_| Mutex::default()).collect(),
-            after_records: (0..RUN_SHARDS).map(|_| Mutex::default()).collect(),
-            after_pending: (0..RUN_SHARDS).map(|_| Mutex::default()).collect(),
+            read_rules: facts.rules.iter().map(|_| Shared::default()).collect(),
+            offered: Shared::new(None),
+            runs: (0..RUN_SHARDS).map(|_| Shared::default()).collect(),
+            after_records: (0..RUN_SHARDS).map(|_| Shared::default()).collect(),
+            after_pending: (0..RUN_SHARDS).map(|_| Shared::default()).collect(),
             met: Met::default(),
             table: TransitionTable::new(app),
             facts,
@@ -1389,19 +1391,11 @@ impl AppOnTheStep {
                 }
             }
         }
-        let shard = key.iter().fold(0_usize, |sum, byte| {
-            sum.wrapping_mul(31).wrapping_add(usize::from(*byte))
-        }) % RUN_SHARDS;
-        let shard = self.runs.get(shard);
-        if let Some(kept) = shard.and_then(|shard| shard.lock().ok())
-            && let Some(ran) = kept.get(&key)
-        {
-            return ran.clone();
+        if let Some(ran) = kept_under(&self.runs, &key) {
+            return ran;
         }
         let ran = self.run_fresh(state, declared, action, record, input, cause);
-        if let Some(mut kept) = shard.and_then(|shard| shard.lock().ok()) {
-            kept.insert(&key, ran.clone(), RUNS_KEPT);
-        }
+        keep_under(&self.runs, &key, ran.clone(), RUNS_KEPT);
         ran
     }
 
@@ -1458,12 +1452,8 @@ impl AppOnTheStep {
         let (first, second) = key.split_at_mut(8);
         first.copy_from_slice(&records.number(&self.met).to_le_bytes());
         second.copy_from_slice(&moved.number.to_le_bytes());
-        let shard = hash_of(&key) % RUN_SHARDS;
-        let shard = self.after_records.get(shard);
-        if let Some(kept) = shard.and_then(|shard| shard.lock().ok())
-            && let Some(after) = kept.get(&key)
-        {
-            return after.clone();
+        if let Some(after) = kept_under(&self.after_records, &key) {
+            return after;
         }
         let mut after = records.clone();
         for (of_type, id, fields) in &moved.written {
@@ -1471,9 +1461,7 @@ impl AppOnTheStep {
             rows.insert(id.clone(), Arc::clone(fields));
         }
         let after = after.first_met(&self.met).clone();
-        if let Some(mut kept) = shard.and_then(|shard| shard.lock().ok()) {
-            kept.insert(&key, after.clone(), RUNS_KEPT);
-        }
+        keep_under(&self.after_records, &key, after.clone(), RUNS_KEPT);
         after
     }
 
@@ -1494,11 +1482,8 @@ impl AppOnTheStep {
             None => key.push(3),
         }
         put_move(one_move, &mut key);
-        let shard = self.after_pending.get(hash_of(&key) % RUN_SHARDS);
-        if let Some(kept) = shard.and_then(|shard| shard.lock().ok())
-            && let Some(after) = kept.get(&key)
-        {
-            return after.clone();
+        if let Some(after) = kept_under(&self.after_pending, &key) {
+            return after;
         }
         let after = self
             .work_out_pending(state, one_move, ran)
@@ -1509,9 +1494,7 @@ impl AppOnTheStep {
                     answers.first_met(&self.met).clone(),
                 )
             });
-        if let Some(mut kept) = shard.and_then(|shard| shard.lock().ok()) {
-            kept.insert(&key, after.clone(), RUNS_KEPT);
-        }
+        keep_under(&self.after_pending, &key, after.clone(), RUNS_KEPT);
         after
     }
 
@@ -1727,11 +1710,11 @@ impl AppOnTheStep {
 
     /// What this instance offers of each action, whatever the state, worked out once for the instance a search is on.
     fn offered_on(&self, instance: &Instance<Pick>) -> Arc<Offered> {
-        if let Ok(kept) = self.offered.lock()
-            && let Some(offered) = kept.as_ref()
-            && offered.instance == *instance
-        {
-            return Arc::clone(offered);
+        let kept = self
+            .offered
+            .with(|kept| kept.as_ref().filter(|one| one.instance == *instance).map(Arc::clone));
+        if let Some(offered) = kept {
+            return offered;
         }
         let mut actions = Vec::new();
         for (place, action) in self.app().actions.iter().enumerate() {
@@ -1762,9 +1745,7 @@ impl AppOnTheStep {
             instance: instance.clone(),
             actions,
         });
-        if let Ok(mut kept) = self.offered.lock() {
-            *kept = Some(Arc::clone(&offered));
-        }
+        self.offered.with(|kept| *kept = Some(Arc::clone(&offered)));
         offered
     }
 
@@ -2026,15 +2007,11 @@ impl ExploreStep for AppOnTheStep {
             return self.rule_on_records(rule, state);
         };
         let key = state.records.plain_bytes();
-        if let Ok(read) = kept.lock()
-            && let Some(said) = read.get(key)
-        {
-            return *said;
+        if let Some(said) = kept.with(|read| read.get(key).copied()) {
+            return said;
         }
         let said = self.rule_on_records(rule, state);
-        if let Ok(mut read) = kept.lock() {
-            read.insert(key, said, RULE_READS_KEPT);
-        }
+        kept.with(|read| read.insert(key, said, RULE_READS_KEPT));
         said
     }
 
@@ -2469,7 +2446,7 @@ fn put_state_renamed(met: &Met, state: &AppState, renaming: &Renaming, out: &mut
 }
 
 impl Writes for Records {
-    fn met(met: &Met) -> &Mutex<ByBytes<Part<Self>>> {
+    fn met(met: &Met) -> &Shared<ByBytes<Part<Self>>> {
         &met.records
     }
 
@@ -2510,7 +2487,7 @@ impl Writes for Records {
 }
 
 impl Writes for Lanes {
-    fn met(met: &Met) -> &Mutex<ByBytes<Part<Self>>> {
+    fn met(met: &Met) -> &Shared<ByBytes<Part<Self>>> {
         &met.lanes
     }
 
@@ -2553,7 +2530,7 @@ impl Writes for Lanes {
 }
 
 impl Writes for Timers {
-    fn met(met: &Met) -> &Mutex<ByBytes<Part<Self>>> {
+    fn met(met: &Met) -> &Shared<ByBytes<Part<Self>>> {
         &met.timers
     }
 
@@ -2586,7 +2563,7 @@ impl Writes for Timers {
 }
 
 impl Writes for Vec<AnswerRow> {
-    fn met(met: &Met) -> &Mutex<ByBytes<Part<Self>>> {
+    fn met(met: &Met) -> &Shared<ByBytes<Part<Self>>> {
         &met.answers
     }
 
@@ -2619,7 +2596,7 @@ const PARTS_KEPT: usize = 1 << 14;
 fn read_part<T: Writes>(reader: &mut Reader<'_>, read: fn(&mut Reader<'_>) -> Option<T>) -> Option<Part<T>> {
     let met = reader.met;
     let piece = reader.piece()?;
-    if let Some(part) = T::met(met).lock().ok().and_then(|parts| parts.get(piece).cloned()) {
+    if let Some(part) = T::met(met).with(|parts| parts.get(piece).cloned()) {
         return Some(part);
     }
     let mut inside = Reader { bytes: piece, met };
@@ -2631,9 +2608,7 @@ fn read_part<T: Writes>(reader: &mut Reader<'_>, read: fn(&mut Reader<'_>) -> Op
     if part.plain_bytes() != piece {
         return None;
     }
-    if let Ok(mut parts) = T::met(met).lock() {
-        parts.insert(piece, part.clone(), PARTS_KEPT);
-    }
+    T::met(met).with(|parts| parts.insert(piece, part.clone(), PARTS_KEPT));
     Some(part)
 }
 
@@ -2701,25 +2676,27 @@ impl<'a> Reader<'a> {
     /// of the last one is the same name, and a state holds few names many times.
     fn name(&mut self) -> Option<Name> {
         let piece = self.piece()?;
-        let mut names = self.met.names.lock().ok()?;
-        if let Some(name) = names.get(piece) {
-            return Some(name.clone());
-        }
-        let name = Name::parse(core::str::from_utf8(piece).ok()?).ok()?;
-        names.insert(piece, name.clone(), WORDS_KEPT);
-        Some(name)
+        self.met.names.with(|names| {
+            if let Some(name) = names.get(piece) {
+                return Some(name.clone());
+            }
+            let name = Name::parse(core::str::from_utf8(piece).ok()?).ok()?;
+            names.insert(piece, name.clone(), WORDS_KEPT);
+            Some(name)
+        })
     }
 
     /// An id, as `name` reads a name.
     fn id(&mut self) -> Option<OpaqueId> {
         let piece = self.piece()?;
-        let mut ids = self.met.ids.lock().ok()?;
-        if let Some(id) = ids.get(piece) {
-            return Some(id.clone());
-        }
-        let id = OpaqueId::new(core::str::from_utf8(piece).ok()?.to_string());
-        ids.insert(piece, id.clone(), WORDS_KEPT);
-        Some(id)
+        self.met.ids.with(|ids| {
+            if let Some(id) = ids.get(piece) {
+                return Some(id.clone());
+            }
+            let id = OpaqueId::new(core::str::from_utf8(piece).ok()?.to_string());
+            ids.insert(piece, id.clone(), WORDS_KEPT);
+            Some(id)
+        })
     }
 
     fn optional_name(&mut self) -> Option<Option<Name>> {
@@ -2830,8 +2807,8 @@ impl<'a> Reader<'a> {
     /// A row, read once for all the states a search reads it in, as `name` reads a name.
     fn row(&mut self) -> Option<Arc<Row>> {
         let piece = self.piece()?;
-        if let Some(row) = self.met.rows.lock().ok()?.get(piece) {
-            return Some(Arc::clone(row));
+        if let Some(row) = self.met.rows.with(|rows| rows.get(piece).map(Arc::clone)) {
+            return Some(row);
         }
         let mut reader = Reader {
             bytes: piece,
@@ -2846,7 +2823,9 @@ impl<'a> Reader<'a> {
         if row.bytes != piece {
             return None;
         }
-        self.met.rows.lock().ok()?.insert(piece, Arc::clone(&row), ROWS_KEPT);
+        self.met
+            .rows
+            .with(|rows| rows.insert(piece, Arc::clone(&row), ROWS_KEPT));
         Some(row)
     }
 
