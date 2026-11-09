@@ -9,7 +9,7 @@
 //! deploys a new version waits on a node taking up the pointer (`RED.md`).
 use std::collections::BTreeSet;
 
-use super::notes::{PAST_ANY_LEASE_MS, app, caller, move_body, name, stopped, under_faults};
+use super::notes::{PAST_ANY_LEASE_MS, app, move_body, name, stopped, under_faults};
 use crate::Ending;
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
@@ -174,11 +174,20 @@ fn ask(
         sim.pass(PAST_ANY_LEASE_MS, &up, checks)?;
     }
     if let Some(reply) = checks.reply.take() {
-        return MoveReply::from_bytes(&reply)
-            .map_err(|why| stopped(sim, seed, format!("{called} on {actor} got a reply that does not read: {why:?}")));
+        return MoveReply::from_bytes(&reply).map_err(|why| {
+            stopped(
+                sim,
+                seed,
+                format!("{called} on {actor} got a reply that does not read: {why:?}"),
+            )
+        });
     }
     let said = checks.not_answered.take().unwrap_or_else(|| "nothing".to_owned());
-    Err(stopped(sim, seed, format!("{called} on {actor} was asked and said {said}")))
+    Err(stopped(
+        sim,
+        seed,
+        format!("{called} on {actor} was asked and said {said}"),
+    ))
 }
 
 fn applies(
