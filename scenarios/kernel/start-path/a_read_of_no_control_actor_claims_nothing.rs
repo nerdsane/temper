@@ -7,7 +7,9 @@
 //! bytes are nothing to an ordinary actor with no files, and they claim that one no more. A first move, a proposal,
 //! goes through and claims as ever, and the pointer of a control actor with files is read from its log. The door says
 //! the same with the seed's faults going on around it.
-use super::starting::{CONTROL_POSITION, Heard, Run, actor_of, app, app_prefix, move_of, on_the_seam, scripted, the_agent};
+use super::starting::{
+    CONTROL_POSITION, Heard, Run, actor_of, app, app_prefix, move_of, on_the_seam, scripted, the_agent,
+};
 use crate::Ending;
 use temper_kernel::commit::Serving;
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest};
