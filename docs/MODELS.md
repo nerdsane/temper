@@ -25,7 +25,7 @@ Each new model has a `README.md` saying what it leaves out and how the code is t
 | Kernel proof for any size | `kernel/verus/on-host`, and `kernel/verus` for a store that fences | Each actor's safety core, messages at most once, one holder per unique value, one spend per use, calls out only after confirmation, compaction's rule | `74`, `77`, `78` | `kernel_on_host_plants.py`, `plants/C-11` |
 | Trace tie | `trace-tie` | The trace check's copy of the protocol against the log model, both ways | `72` | `71` |
 | **Policy first** (new) | `kernel/stateright/policy-first` | What a caller hears, and in what order: decision 99, a repeat, a used key, a task's first ask | `79` | 13 rules out |
-| **Board** (new) | `board` | One node's swap and drain under `ctx.board()`, and an older life. Two findings | `79` | 13 rules out |
+| **Board** (new) | `board` | One node's swap and drain under `ctx.board()`, and an older life. Four findings | `79` | 13 rules out |
 | **Grants** (new) | `grants` | Who may change the owners and give the role, what an approval is bound to, what a node may decide under | `79` | 19 rules out |
 | **Module run** (new) | `module-run` | A run's journal past what `calls` holds: a request that differs, most calls, a claim per call, cancel, erasure, a removed destination, a late outcome | `79` | 12 rules out |
 | **Pending work** (new) | `pending-work` | S-WORK-17's retry, cancel and fail, racing what they name | `79` | 9 rules out |
@@ -152,8 +152,10 @@ Of the new models' rules (163 in all), three are walked and 14 have a scenario n
 
 | Where | What | Who |
 |---|---|---|
-| `board` F-1 | On a real node a handler can read the old row after the drain has read what is open, and land under the old bundle after the answer. `temper-serve`'s turn reads open work, then writes the row, on its own thread. The simulator's driver can't show it | The `deploy-board` unit: small |
-| `board` F-2 | Under the simulator's driver a stale reply can clear what the node wants, so its row stays behind. A real node can't reach it, since it waits for each ask, so the two drivers differ | The `deploy-board` unit: small |
+| `board` F-1 | On a real node a handler can read the old row after the drain has read what is open, and land under the old bundle after the answer. `temper-serve`'s turn reads open work, then writes the row, on its own thread. The simulator's driver can't show it | Fixed in `temper_host::pointers`, and `models/board-row-tie` holds it |
+| `board` F-2 | Under the simulator's driver a stale reply can clear what the node wants, so its row stays behind. A real node can't reach it, since it waits for each ask, so the two drivers differ | Fixed in `temper_host::pointers`, and `models/board-row-tie` holds it |
+| `board` F-3 | The code settles an older life only when asked for an answer, in every life, and looks again only when asked again. The model's first life is settled from its start. So the code's barrier passes later than the model's, never sooner | The `deploy-board` unit, in the model: small |
+| `board` F-4 | The code's control actor tells its node the head on every request, and the model's node hears only a deploy, an ask for an answer and a waiting start. So the code's node reads its pointer sooner | The `deploy-board` unit, in the model: small |
 | `effect-slots` | `EffectsSoFar` keeps one effect in flight per log, where S-WORK-07's default gives a child record its own slot, so on `main` a child waits behind its parent's stuck call. `docs/NOT-WIRED.md` had this open pending a model: without `each_record_has_its_own_slot` is what `main` does, and `a_stuck_call_delays_only_its_own_record` fails | The `outside-effects` unit, with a scenario |
 | `upload` F-1 | A committed upload's bytes can be swept if its move to its name hasn't run within the window, as for an actor failed or held that long | Sesh: a SPEC change, three ways out in the README |
 | `compaction`'s reading | S-LOG-10's "history from the log or the columnar copy" and "read only by the operator's tool" fit only if an entry stays in the log for its whole window. The model takes that | Sesh: a reading |
