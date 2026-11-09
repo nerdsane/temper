@@ -135,28 +135,14 @@ pub fn fixture_against_the_key(
 ) -> Result<Vec<String>, String> {
     let lines = key_lines(key);
     fs::write(dir.join("temper.qnt"), library).map_err(|e| e.to_string())?;
-    let (module, tests) = test_module(&lines, broken_rule);
+    let (module, tests_of_lines) = test_module(&lines, broken_rule);
     let file = dir.join("fixture_key.qnt");
     fs::write(&file, format!("{spec}{module}")).map_err(|e| e.to_string())?;
-    let output = Command::new("quint")
-        .current_dir(dir)
-        .args([
-            "test",
-            "--backend=typescript",
-            "--main=key_runs",
-            "--match=^line_",
-            "--max-samples=1",
-            "--seed=1",
-            "--verbosity=3",
-            "fixture_key.qnt",
-        ])
-        .output()
-        .map_err(|e| format!("quint: {e}"))?;
-    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    let said = tests(dir, "fixture_key.qnt", "key_runs", "^line_")?;
     let mut broken = Vec::new();
-    for index in tests {
+    for index in tests_of_lines {
         let test = format!("line_{index}");
-        if !said.contains(&format!("ok {test} ")) {
+        if !said.passed.contains(&test) {
             let line = &lines[index];
             broken.push(format!(
                 "line {index} of the key, {}: Quint did not read it as the key does",
@@ -164,14 +150,52 @@ pub fn fixture_against_the_key(
             ));
         }
     }
-    if !output.status.success() && broken.is_empty() {
-        return Err(format!(
-            "quint test stopped: {}{}",
-            said,
-            String::from_utf8_lossy(&output.stderr)
-        ));
+    if !said.succeeded && broken.is_empty() {
+        return Err(format!("quint test stopped: {}", said.output));
     }
     Ok(broken)
+}
+
+/// What one `quint test` said.
+pub struct TestsSaid {
+    pub passed: BTreeSet<String>,
+    pub succeeded: bool,
+    pub output: String,
+}
+
+/// Runs a file's tests on the TypeScript backend. A file Quint could not read runs no test, which is no failure of a test.
+pub fn tests(dir: &Path, file: &str, main: &str, matching: &str) -> Result<TestsSaid, String> {
+    let output = Command::new("quint")
+        .current_dir(dir)
+        .args([
+            "test",
+            "--backend=typescript",
+            &format!("--main={main}"),
+            &format!("--match={matching}"),
+            "--max-samples=1",
+            "--seed=1",
+            "--verbosity=3",
+            file,
+        ])
+        .output()
+        .map_err(|e| format!("quint: {e}"))?;
+    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    let everything = format!("{said}{}", String::from_utf8_lossy(&output.stderr));
+    if !output.status.success() && !said.contains(" passing") && !said.contains(" failed") {
+        return Err(format!("quint test could not read {file}: {everything}"));
+    }
+    let mut passed = BTreeSet::new();
+    for line in said.lines() {
+        let mut words = line.split_whitespace();
+        if words.next() == Some("ok") {
+            passed.extend(words.next().map(str::to_owned));
+        }
+    }
+    Ok(TestsSaid {
+        passed,
+        succeeded: output.status.success(),
+        output: everything,
+    })
 }
 
 fn number(json: &Json) -> Option<i128> {
