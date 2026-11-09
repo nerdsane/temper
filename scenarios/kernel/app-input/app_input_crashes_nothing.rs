@@ -17,12 +17,12 @@
 //! stack overflow, and either ends the gate's run of it.
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::orders::{
+use crate::Ending;
+use crate::kernel_commit_core::orders::{
     LogRule, LogView, Orders, Watching, applied, ask, body_of, log_on, move_of, name, request_of, script_then_faults,
     stopped, under_faults,
 };
-use crate::Ending;
-use temper_check::loader::{BundleFile, load};
+use temper_check::loader::{BundleFile, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, RECURSION};
 use temper_ir::values::Value;
@@ -49,11 +49,46 @@ const FAR_PAST: [usize; 3] = [1, 64, 50_000];
 const MOST_SPOILT: usize = 16;
 const MOST_RANDOM: usize = 256;
 
-const SPEC: &str = include_str!("../../../checks/quint-skin/shop/shop.qnt");
-const SCORE: &str = include_str!("../../../checks/quint-skin/shop/score.rs");
-const CHARGE: &str = include_str!("../../../checks/quint-skin/shop/charge.rs");
+/// An app the loader takes, once the generator has written its marked part.
+const SPEC: &str = r#"module counter_record {
+  import temper.* from "./temper"
+
+  type CounterId = Id
+  type Phase = Counting | Stopped
+  type Row = { phase: Phase, count: int }
+  type Msg = NoMsgs
+  type Ask = NoAsks
+  type StartIn = { from_count: int }
+  type BumpIn = { amount: int }
+
+  pure val record: RecordDecl = { name: "Counter", status: "phase" }
+  pure val moves: List[MoveDecl[Phase]] = [
+    { name: "start", from: FirstMove },
+    { name: "bump", from: Statuses([Counting]) },
+  ]
+
+  pure def start_guard(i: StartIn, c: Ctx): bool = require(i.from_count >= 0, "A count starts at zero or more.")
+  pure def start_apply(i: StartIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { phase: Counting, count: i.from_count }, follow: [] }
+  pure def bump_guard(t: Row, i: BumpIn, c: Ctx): bool = require(i.amount > 0, "A bump adds something.")
+  pure def bump_apply(t: Row, i: BumpIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, count: t.count + i.amount }, follow: [] }
+
+  // temper:generated begin
+  // temper:generated end
+}
+
+module counter {
+  import temper.* from "./temper"
+  import counter_record as counter_record
+
+  pure val statements: List[Statement] = [
+    { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Counter", moves: ["start", "bump"] }), when: Always },
+  ]
+  // temper:generated begin
+  // temper:generated end
+}
+"#;
 /// Where a deep definition goes in that spec.
-const FIRST_MODULE: &str = "module item_record {\n";
+const FIRST_MODULE: &str = "module counter_record {\n";
 
 fn deepest_read() -> usize {
     usize::try_from(RECURSION.value().0).expect("the kernel's depth is a small number")
@@ -206,17 +241,15 @@ fn every_reader_takes(bytes: &[u8]) {
     read_outcome(TARGET, CallEnded::Replied(bytes));
 }
 
-fn bundle(spec: &str) -> Vec<BundleFile> {
-    [("shop.qnt", spec), ("score.rs", SCORE), ("charge.rs", CHARGE)]
-        .map(|(path, text)| BundleFile {
-            path: path.to_owned(),
-            text: text.to_owned(),
-        })
-        .to_vec()
+fn bundle(spec: &str) -> [BundleFile; 1] {
+    [BundleFile {
+        path: "counter.qnt".to_owned(),
+        text: spec.to_owned(),
+    }]
 }
 
 /// A definition that opens and closes this many levels of one of the forms that nest, in the spec it goes in.
-fn deep_spec(levels: usize, rng: &mut Schedule) -> String {
+fn deep_spec(spec: &str, levels: usize, rng: &mut Schedule) -> String {
     let form = [
         ("pure val deep = ", "(", "1", ")"),
         ("pure val deep = ", "[", "1", "]"),
@@ -233,7 +266,7 @@ fn deep_spec(levels: usize, rng: &mut Schedule) -> String {
         close.repeat(levels)
     };
     let deep = format!("{FIRST_MODULE}  {head}{}{middle}{close}\n", open.repeat(levels));
-    SPEC.replacen(FIRST_MODULE, &deep, 1)
+    spec.replacen(FIRST_MODULE, &deep, 1)
 }
 
 /// The loader takes the whole form before and after, the same, and whatever came between it refused or took.
@@ -241,19 +274,20 @@ fn bad_bundles(rng: &mut Schedule) -> Result<(), String> {
     let ceilings = Ceilings {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
-    let whole = load(&bundle(SPEC), &ceilings).map_err(|why| format!("the whole form is refused: {why:?}"))?;
+    let spec = generate_marked_part(SPEC).map_err(|why| format!("the whole form has no marked part: {why:?}"))?;
+    let whole = load(&bundle(&spec), &ceilings).map_err(|why| format!("the whole form is refused: {why:?}"))?;
     for _ in 0..BAD_BUNDLES {
         if rng.choose(2) == 0 {
             let levels = deepest_read() + FAR_PAST[rng.choose(FAR_PAST.len())];
-            if load(&bundle(&deep_spec(levels, rng)), &ceilings).is_ok() {
+            if load(&bundle(&deep_spec(&spec, levels, rng)), &ceilings).is_ok() {
                 return Err(format!("the loader took a spec {levels} levels deep"));
             }
         } else {
-            let spec = String::from_utf8_lossy(&spoilt(SPEC.as_bytes(), rng)).into_owned();
-            drop(load(&bundle(&spec), &ceilings));
+            let spoilt = String::from_utf8_lossy(&spoilt(spec.as_bytes(), rng)).into_owned();
+            drop(load(&bundle(&spoilt), &ceilings));
         }
     }
-    let again = load(&bundle(SPEC), &ceilings).map_err(|why| format!("the whole form is refused after: {why:?}"))?;
+    let again = load(&bundle(&spec), &ceilings).map_err(|why| format!("the whole form is refused after: {why:?}"))?;
     if again != whole {
         return Err("the whole form reads another way after what the loader was handed".to_owned());
     }
