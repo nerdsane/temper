@@ -84,6 +84,8 @@ pub enum Reason {
     /// An assignment outside the generated part, a partial one included.
     AuthoredAssignment,
     AnyInsideAnAction,
+    /// Quint's `all { }` anywhere but the generated wrapper, a guard or helper's included: Quint takes it there, and
+    /// the skin keeps it for the wrapper's actions, so a guard joins its conditions with `and { }`.
     AllOutsideTheWrapper,
     NondetOutsideTheWrapper,
     OneOfOutsideTheWrapper,
@@ -213,6 +215,15 @@ pub enum Reason {
     NotATable,
     /// A function passed where only a literal lambda or a helper's name can go.
     FunctionNotLiteral,
+}
+
+impl Reason {
+    /// What the author writes instead, where the reason's name alone would leave them guessing: Quint takes these
+    /// forms, and the skin does not.
+    pub fn instead(self) -> Option<&'static str> {
+        matches!(self, Self::AllOutsideTheWrapper)
+            .then_some("join a guard's or a helper's conditions with `and { }`: `all { }` is the generated wrapper's")
+    }
 }
 
 impl From<LimitReached> for Reason {

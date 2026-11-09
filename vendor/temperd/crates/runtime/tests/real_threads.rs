@@ -147,7 +147,7 @@ impl Actor for Kv {
             at_hook: (ctx.now_ms(), shared_number(ctx)),
         })
     }
-    async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
+    async fn handle(&mut self, _: &(), message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         let ask: Ask = serde_json::from_slice(&message).map_err(|e| e.to_string())?;
         match ask {
             Ask::Put { key, value } => ctx.put(key.as_bytes(), &value)?,
@@ -197,7 +197,7 @@ impl Actor for Kv {
         }
         Ok(vec![])
     }
-    async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
+    async fn on_timer(&mut self, _: &(), ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let (to, id): (String, u64) =
             serde_json::from_slice(&timer.payload).map_err(|e| e.to_string())?;
         if ctx.now_ms() < timer.deadline_ms {

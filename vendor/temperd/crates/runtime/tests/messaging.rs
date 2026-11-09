@@ -123,7 +123,7 @@ impl Actor for Worker {
             .or_insert(0) += 1;
         Ok(Self)
     }
-    async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
+    async fn on_timer(&mut self, _: &(), ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let id = u64::from_be_bytes(timer.payload.try_into().unwrap());
         *FIRED.lock().unwrap().entry(id).or_insert(0) += 1;
         // A node in a process of its own says so in a file the test reads.
@@ -138,7 +138,7 @@ impl Actor for Worker {
         }
         Ok(())
     }
-    async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
+    async fn handle(&mut self, _: &(), message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         match serde_json::from_slice(&message).map_err(|e| e.to_string())? {
             Ask::Run {
                 id,

@@ -439,6 +439,8 @@ pub struct View {
     pub running: Option<MessageId>,
     pub cancelled: bool,
     pub tickets: Vec<MessageId>,
+    /// Every outcome waiting behind its ownership check, a run's with no caller among them.
+    pub held: usize,
     pub in_flight: usize,
     pub log_frames: u64,
     pub log_resettable: bool,
@@ -612,6 +614,7 @@ impl Execution {
             running: s.run.as_ref().and_then(|r| r.message),
             cancelled: s.run.as_ref().is_some_and(|r| r.cancelled),
             tickets: s.tickets.values().filter_map(|t| t.message).collect(),
+            held: s.tickets.len(),
             in_flight: s.in_flight.len(),
             log_frames: s.log_frames,
             log_resettable: s.log_resettable,

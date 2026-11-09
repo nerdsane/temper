@@ -20,14 +20,15 @@ The bucket answers what the runtime asks of one, and the node's start probes the
 
 Each of these is real as far as it goes, and none is a stand-in. `docs/NOT-WIRED.md` says who thickens each.
 
-- **The bundle is given at start.** A node serves what its program was started with (`Actor::Given`), one bundle per app, with no swap. So the node starts once to make the app, and again told of it. A deploy moves the app's pointer in the control log and no node follows it, so `POST /apps/<id>/bundles` answers `"nodes_confirmed":false`: `AnswerOf` says `Waiting` of every deploy. The node's pointer waits on Sesh's ruling on `ctx.board()`.
+- **One node's answer.** A running node learns an app from what admission wrote for it under `--stores`, with no restart, and `POST /apps/<id>/bundles` answers `"nodes_confirmed":true` once this node has adopted it. That says what this node knows: beyond one node the barrier waits on `cluster-and-barrier`. A new version over a deployed one is still refused at the route, `new_version_not_checked_yet`, until the evolution check lands, so this run deploys a first version and no second.
 - **A bundle's hash is over its spec's text.** The node links no loader and no skin, and decodes the verdict's bytes through the IR's one decoder. But S-EVOLVE-08 wants the lowered IR inside the hash, and what binds the IR here is that it sits inside the verdict that names the hash. Moving it into the hash needs what proposes a bundle to send canonical bytes, since a route can't lower a spec, and `checks/49-bundle-hash` and `checks/44-admission-out-of-serve` hold today's hash.
 - **Plain HTTP on loopback.** No TLS: that needs a `uses` line and a linter row only Sesh can approve.
-- **One node, and nothing between actors.** No Messaging, so what a handler sends leaves no node, and no follow-on or outside effect runs. So this says nothing of temperd's transport: the failing real-gRPC tests of `temperd-runtime --test messaging` run a code path this node does not, and no handler here failed to start.
+- **One node, and nothing between actors.** No Messaging, so what a handler sends leaves no node, and no follow-on or outside effect runs. So this says nothing of temperd's transport: the failing real-gRPC tests of `temperd-runtime --test messaging` run a code path this node does not, and no handler here failed to start. Since then a node takes part in Messaging, and a handler's message reaches its receiver: `docs/used-as-a-user/wire-way-in.md` says what ran. An outside effect still runs nowhere.
 - **One door per cold ask.** A request for an actor with no files lists the bucket through `Node::has_files` and is answered at `at_the_door` with no claim. A listing has the bucket client's own timeouts, and a node forgets past 65,536 actors it has seen files of, which costs each one listing more.
+- **What a node finds as it runs.** It reads and decodes a bundle's verdicts from disk for each activation and each description, with nothing kept between them, and its turn at its apps' pointers runs on one thread on a clock of 50 ms, so a control actor that answers slowly holds up every app's turn on that node.
 - **Open files.** A node holds files open for each actor: under a shell's default of 1,024, `temper-v2-wt/temperd-tests`' run saw a real node's store fail at about 75 actors, and at the pin a message then went unanswered for 60 s, undiagnosed. No program of v2's may raise the limit, so `temper-serve` says at start what it has (`node: Max open files ...`), and `tools/first-run/run.sh` asks for all the shell allows. Nothing here ran near it: this run holds five actors.
 - **What an operator names.** Each app by its key prefix, bundle's hash and verdicts directory on the command line; the root key and the bucket's keys as files, with nothing rotating them. A request's nonce is a digest of the root key, the boot's clock and a count, not a random draw.
-- **The app.** No rule was proven. A bundle with a rule stops at the gate's rules step today.
+- **The app.** No rule was proven in this run. An app with rules and no modules is admitted now, with the vacuity and seed checks named as not run (decision 115): `docs/used-as-a-user/admit-with-rules.md` takes one to a real node by `tools/first-run/with-rules.sh`.
 
 ## A role on a real node
 
@@ -53,7 +54,7 @@ Run by `checks/44-serve-runs` on `workspace-temper-v2-5`, 9 November 2026, about
 | `checks/crates.txt` | `crate temper-serve kernel` becomes `crate temper-serve kernel runtime` | What runs a node depends on the pinned runtime |
 | `vendor/temperd/determinism/linter/src/structure.rs` | `("temper-serve", KERNEL)` becomes `("temper-serve", SERVE)`, a new row: `NoWorld(&[IO_FAILURE_KIND])`, `ListedReach(&[IO_CRATE, "temperd_runtime::node", "temperd_s3::PlainSettings"])` | `KERNEL` reaches neither the I/O crate, whose `arguments` `SERVE_MAY_NAME` already lets it name, nor the runtime. The row's world stays closed: threads, channels and the clock are in `temperd_runtime::node` |
 | `checks/admission-binary/structure.rs` | `SERVE_MAY_NAME` gains `"listen"` | Nothing it names takes a connection |
-| `checks/48-scope` | `door_uses` gains an arm for `crates/temper-serve/src/main.rs`: its import of `mint_running`, and a call of it | `NodeBundles::hold` takes a handle, the door is the only way to one, and a node's program has to hold a bundle before any actor runs. The name comes from the operator's command line, and no request or record picks it |
+| `checks/48-scope` | `door_uses` gains an arm for `crates/temper-serve/src/bin/temper-serve.rs`: its import of `mint_running`, and a call of it | `NodeBundles::hold` takes a handle, the door is the only way to one, and a node's program has to hold a bundle before any actor runs. The name comes from the operator's command line, and no request or record picks it |
 
 And one that is no line: `checks/44-serve-runs` runs the real program on a real bucket, and needs docker and the bucket's image, pinned by its digest, on whichever machine runs it. On the gate's `workspace-temper-v2`, docker 29.9.2-2 is there and that digest pulls, and `checks/61-no-unrun-code` runs it side by side with the rest. It exits 2 where it can't run.
 
@@ -82,6 +83,85 @@ docker run -d --name temper-first-run-s3 --user "$(id -u):$(id -g)" -p 127.0.0.1
 
 ```bash
 tools/first-run/run.sh <run directory> http://127.0.0.1:18333 <bucket> <file of the bucket's keys>
+```
+
+## A deploy on a running node, as it printed
+
+`tools/first-run/run.sh` again, at `e3f1cd30` on `work/deploy-board` (main merged in, so the checker key is the one main fixed), on `workspace-temper-v2-3` on 9 November 2026 at about 18:55 UTC, with the load at 93 on 16 threads. The node was started with `--stores` and no `--app`. Admission wrote its verdict while the node ran, and `POST /apps/<id>/bundles` deployed to that same process with no restart. It answered `"nodes_confirmed":true` once this node had adopted the bundle, and the next move ran under it. Two things after that are not this work. The two `POST /grants` answered 422 `bad_grant`, so `cara` is still refused. And the later life stopped at its start with `S3 startup conditional-write probe failed: Create was told Failed("deadline elapsed")`, which is finding 62 under that load. So this run shows nothing of a restart.
+
+```text
+e3f1cd30 Merge branch 'main' of https://github.com/nerdsane/temper-v2 into work/deploy-board
+$ temper-serve --listen :40657 --bucket-endpoint http://127.0.0.1:37852 --bucket run --data /tmp/tmp.BjJk3wiFnL/run/data --stores /tmp/tmp.BjJk3wiFnL/run/stores   # pid 3404250
+$ curl -X POST http://127.0.0.1:40657/tenants  # as platform
+200 {"tenant":"eaca29d548843eae4646f3be4859ff31","log":"teaca29d548843eae4646f3be4859ff31-platform"}
+$ curl -X POST http://127.0.0.1:40657/tenants/eaca29d548843eae4646f3be4859ff31/issuers  # as platform
+200 {"position":0}
+$ curl -X POST http://127.0.0.1:40657/tenants  # as platform
+200 {"tenant":"6f575988fc751ff919085bfa62d6c733","log":"t6f575988fc751ff919085bfa62d6c733-platform"}
+$ curl -X POST http://127.0.0.1:40657/tenants/6f575988fc751ff919085bfa62d6c733/issuers  # as platform
+200 {"position":0}
+$ curl -X POST http://127.0.0.1:40657/apps  # as ann
+200 {"app":"6f975a03c365100fee98037f396bc42","position":1}
+$ curl -X POST http://127.0.0.1:40657/apps  # as ann
+200 {"app":"ede208a4adf2cf6fe88350b08f783444","position":3}
+$ temper-admission --bundle docs/first-run/spec.qnt --store /tmp/tmp.BjJk3wiFnL/run/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-
+admission: admitted b1a967773897e7a79b12f687858c010240a50e76746ef19a77501ed96ec1066b: /tmp/tmp.BjJk3wiFnL/run/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/b1a967773897e7a79b12f687858c010240a50e76746ef19a77501ed96ec1066b/1-1-6-0-3.verdict
+exit 0
+$ curl -X POST http://127.0.0.1:40657/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.write  # as ann
+422 {"code":"no_bundle"}
+$ curl -X POST http://127.0.0.1:40657/apps/6f975a03c365100fee98037f396bc42/bundles  # as ann
+200 {"bundle":"b1a967773897e7a79b12f687858c010240a50e76746ef19a77501ed96ec1066b","position":3,"nodes_confirmed":true}
+$ curl -X POST http://127.0.0.1:40657/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.write  # as ann
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":0,"chain_head":"","bundle":"b1a967773897e7a79b12f687858c010240a50e76746ef19a77501ed96ec1066b","mark":"recorded"}
+$ curl -X GET http://127.0.0.1:40657/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')  # as ann
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":0,"chain_head":"d37415c0cd65f60cf1419ee149f168d0b0d7bebcb262e082233ab34961308659","bundle":"b1a967773897e7a79b12f687858c010240a50e76746ef19a77501ed96ec1066b","fields":{"says":"written over real http","phase":"Open","created":1794250579473,"updated":1794250579473}}
+$ curl -X GET http://127.0.0.1:40657/apps/6f975a03c365100fee98037f396bc42/$metadata  # as ann
+200 <?xml version="1.0" encoding="utf-8"?><edmx:Edmx Version="4.01" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx"><edmx:DataServices><Schema Namespace="6f975a03c365100fee98037f396bc42" Alias="App" xmlns="http://docs.oasis-open.org/odata/ns/edm"><EntityType Name="Note"><Key><PropertyRef Name="id"/></Key><Property Name="id" Type="Edm.String" Nullable="false"/><Property Name="phase" Type="Edm.String"/><Property Name="says" Type="Edm.String"/></EntityType><Action Name="write" IsBound="true"><Parameter Name="bindingParameter" Type="App.Note"/><Parameter Name="says" Type="Edm.String"/></Acti
+$ curl -X POST http://127.0.0.1:40657/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend  # as agent
+403 {"code":"not_allowed","refused_by":{"kind":"no_statement"},"would_pass":{"kind":"callers","who":[{"kind":"caller","name":"person","on_condition":false}]},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the app's policy, where no statement permits it; a person would pass. No decision would change this."}
+$ curl -X GET http://127.0.0.1:40657/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')  # as agent
+403 {"code":"not_allowed","refused_by":{"kind":"no_statement"},"would_pass":{"kind":"callers","who":[{"kind":"caller","name":"person","on_condition":false}]},"how_to_ask":{"kind":"no_decision_helps"},"words":"Refused by the app's policy, where no statement permits it; a person would pass. No decision would change this."}
+$ curl -X POST http://127.0.0.1:40657/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend  # as bea
+404 {"code":"no_such"}
+$ curl -X POST http://127.0.0.1:40657/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend  # as platform
+403 {"code":"not_allowed"}
+$ curl -X POST http://127.0.0.1:40657/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend  # as none
+401 {"code":"no_credential"}
+$ curl -X GET http://127.0.0.1:40657/apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')  # as ann
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first","position":0,"chain_head":"d37415c0cd65f60cf1419ee149f168d0b0d7bebcb262e082233ab34961308659","bundle":"b1a967773897e7a79b12f687858c010240a50e76746ef19a77501ed96ec1066b","fields":{"says":"written over real http","phase":"Open","created":1794250579473,"updated":1794250579473}}
+$ curl -X POST http://127.0.0.1:40657/apps/6f975a03c365100fee98037f396bc42/tdata/Note('second')/App.write  # as ann
+200 {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-second","position":0,"chain_head":"","bundle":"b1a967773897e7a79b12f687858c010240a50e76746ef19a77501ed96ec1066b","mark":"recorded"}
+$ curl -X POST http://127.0.0.1:40657/apps/6f975a03c365100fee98037f396bc42/tdata/Note('second')/App.close  # as cara
+403 {"code":"not_allowed","refused_by":{"kind":"no_statement"},"would_pass":{"kind":"callers","who":[{"kind":"role","name":"closer","on_condition":false}]},"how_to_ask":{"kind":"file_decision","post_to":"decisions","body":{"action":"close","record":"second"}},"words":"Refused by the app's policy, where no statement permits it; a holder of the role closer, by a grant would pass. To ask, file a pending decision on a move of close on second."}
+$ curl -X POST http://127.0.0.1:40657/apps/6f975a03c365100fee98037f396bc42/grants  # as ann
+422 {"code":"bad_grant"}
+$ curl -X POST http://127.0.0.1:40657/apps/6f975a03c365100fee98037f396bc42/grants  # as ann
+422 {"code":"bad_grant"}
+$ curl -X POST http://127.0.0.1:40657/apps/6f975a03c365100fee98037f396bc42/tdata/Note('second')/App.close  # as cara
+403 {"code":"not_allowed","refused_by":{"kind":"no_statement"},"would_pass":{"kind":"callers","who":[{"kind":"role","name":"closer","on_condition":false}]},"how_to_ask":{"kind":"file_decision","post_to":"decisions","body":{"action":"close","record":"second"}},"words":"Refused by the app's policy, where no statement permits it; a holder of the role closer, by a grant would pass. To ask, file a pending decision on a move of close on second."}
+$ kill -9 3404250
+$ temper-serve --listen :40657 --bucket-endpoint http://127.0.0.1:37852 --bucket run --data /tmp/tmp.BjJk3wiFnL/run/data --stores /tmp/tmp.BjJk3wiFnL/run/stores --app teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42- b1a967773897e7a79b12f687858c010240a50e76746ef19a77501ed96ec1066b /tmp/tmp.BjJk3wiFnL/run/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/b1a967773897e7a79b12f687858c010240a50e76746ef19a77501ed96ec1066b --app teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444- b1a967773897e7a79b12f687858c010240a50e76746ef19a77501ed96ec
+the node exited
+serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-first said Refused { reason: PolicyRefused }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend 403
+serve: GET /apps/6f975a03c365100fee98037f396bc42/tdata/Note('first') 403
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend 404
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend 403
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note('first')/App.amend 401
+serve: GET /apps/6f975a03c365100fee98037f396bc42/tdata/Note('first') 200
+serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-second said Applied { position: 0 }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note('second')/App.write 200
+serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-second said Refused { reason: PolicyRefused }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note('second')/App.close 403
+serve: POST /apps/6f975a03c365100fee98037f396bc42/grants 422
+serve: POST /apps/6f975a03c365100fee98037f396bc42/grants 422
+serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Note-second said Refused { reason: PolicyRefused }
+serve: POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note('second')/App.close 403
+serve: not built by a release, so this is a development build
+serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42- serves b1a967773897e7a79b12f687858c010240a50e76746ef19a77501ed96ec1066b, as a verdict holds it
+serve: no verdict lets this node load b1a967773897e7a79b12f687858c010240a50e76746ef19a77501ed96ec1066b, so it serves teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444- nothing
+node: Max open files 524288 524288 files
+node: stopped: S3 startup conditional-write probe failed: Create was told Failed("deadline elapsed")
 ```
 
 ## The run, as it printed

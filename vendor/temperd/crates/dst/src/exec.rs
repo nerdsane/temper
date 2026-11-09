@@ -242,7 +242,7 @@ impl Actor for TestActor {
 
     /// A firing leaves a row saying so, in its own transaction, and a failing one leaves a row
     /// that its rollback has to undo.
-    async fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
+    async fn on_timer(&mut self, _: &(), ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let payload: TimerPayload =
             serde_json::from_slice(&timer.payload).map_err(|e| e.to_string())?;
         if timer.attempt < payload.fail {
@@ -266,7 +266,7 @@ impl Actor for TestActor {
         Ok(())
     }
 
-    async fn handle(&mut self, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
+    async fn handle(&mut self, _: &(), message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         let Body { id, ops } = serde_json::from_slice(&message).map_err(|e| e.to_string())?;
         let mut mismatch = false;
         for op in ops {
@@ -934,10 +934,12 @@ impl<A: SimActor> Cluster<A> {
     }
     // ---- What a journal looks at ----
 
-    pub(super) fn task_actor(&self, node: u64, work: u64) -> Option<String> {
+    /// The actor this future is for.
+    #[must_use]
+    pub fn task_actor(&self, node: u64, work: u64) -> Option<String> {
         self.task_actor_name(node, work)
     }
-    /// The actor a live future belongs to.
+    /// The actor a live future belongs to, by upstream's name for it.
     #[must_use]
     pub fn task_actor_name(&self, node: u64, work: u64) -> Option<String> {
         Some(self.nodes.get(&node)?.exec.tasks.get(&work)?.actor.clone())
@@ -1737,6 +1739,7 @@ impl<A: SimActor> Cluster<A> {
                                 slot.clone(),
                                 now_ms,
                                 shared,
+                                h.board.clone(),
                             ),
                         ));
                         h.exec.tasks.insert(
@@ -1962,8 +1965,9 @@ impl<A: SimActor> Cluster<A> {
             slot.clone(),
             h.now().wall_ms,
             h.shared.clone(),
+            h.board.clone(),
         );
-        let future = Box::pin(run::start(instance, message.body, ctx));
+        let future = Box::pin(run::start(instance, h.given.clone(), message.body, ctx));
         h.exec.tasks.insert(
             work,
             Task {
@@ -2078,6 +2082,7 @@ impl<A: SimActor> Cluster<A> {
                 }
                 let future = Box::pin(run::fire(
                     instance,
+                    h.given.clone(),
                     row.clone(),
                     // The time that made this timer due, as production gives it.
                     Ctx::handler(
@@ -2086,6 +2091,7 @@ impl<A: SimActor> Cluster<A> {
                         slot.clone(),
                         now_ms,
                         h.shared.clone(),
+                        h.board.clone(),
                     ),
                 ));
                 h.exec.tasks.insert(

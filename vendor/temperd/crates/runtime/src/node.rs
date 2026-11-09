@@ -8,26 +8,31 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::{Future, poll_fn};
 use std::io;
+use std::net::TcpListener;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
+use temperd_execution::Config;
 use temperd_execution::actor::Actor;
-use temperd_execution::{Config, Message, Outcome, RefuseReason};
+use temperd_messaging::SendError;
+use temperd_messaging::retry::send_with_budget;
 use temperd_ownership::store::{Operation, Response};
-use temperd_ownership::{Now, Process};
+use temperd_ownership::{Now, Owner, Process, actor_prefix, owner_key};
 use temperd_s3::{Bucket, PlainSettings};
 use temperd_storage::names::list_prefix;
-use tokio::runtime::{Builder, Runtime as Tokio};
+use tokio::runtime::Handle;
 
-use crate::{Event, Options, Runtime, Threads, spawn};
+use crate::{Event, MessagingOptions, Options, Runtime, Threads, Tls, spawn};
 
 /// How long one ask waits, its goes again included. A taken-over actor's lease has to run out first.
 const ASK_WITHIN_MS: u64 = 60_000;
-/// How long a refused ask waits before it goes again.
-const ASK_AGAIN_MS: u64 = 200;
+/// How long past that an ask's caller waits to hear so, for the core to end what is out.
+const HEAR_ITS_END_MS: u64 = 5_000;
+/// How long a thread that holds a wait's steps waits before it looks again.
+const TURN_AGAIN_MS: u64 = 200;
 
 /// How many actors a node remembers seeing a file of, so a warm request pays for no listing. Past this it forgets them
 /// all, and each costs one listing more.
@@ -44,6 +49,19 @@ pub struct NodeSettings {
     pub bucket_keys: PlainSettings,
     /// How often this node, if it is the elected scanner, lists what is due.
     pub scan_ms: u64,
+    /// How it takes part in Messaging, which carries what an actor's handler sends, to whichever node holds its receiver.
+    pub messaging: NodeMessaging,
+}
+
+/// How a node reaches the others and they it: over mutual TLS, under its operator's own authority.
+#[derive(Clone, Debug)]
+pub struct NodeMessaging {
+    /// Where it takes their calls, which its lease tells them. A port alone is that port on loopback.
+    pub listen: String,
+    /// The PEM files that prove it: the operator's authority, the only one it trusts, and its own certificate and key.
+    pub authority: Vec<u8>,
+    pub certificate: Vec<u8>,
+    pub key: Vec<u8>,
 }
 
 /// How an ask ended.
@@ -57,6 +75,36 @@ pub enum Asked {
     NeverRan,
     /// The node lost sight of it, so a handler may have run.
     MayHaveRun,
+}
+
+/// What is open on one actor of a node, as its execution says.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OpenWork {
+    /// The messages running or held behind their check.
+    pub messages: Vec<u64>,
+    /// A run with no caller is running or held.
+    pub no_caller: bool,
+}
+
+/// How an actor stands in the bucket, as far as an older life of its holder goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// No owner record names a holder, so it was handed off clean.
+    Clean,
+    /// This life holds it, and its first snapshot is stored.
+    Stored,
+    /// This life holds it, and its first snapshot is on its way.
+    Claimed,
+    /// A holder other than this life is named, or the bucket did not say.
+    Older,
+}
+
+/// The path of this under that directory, for what a program keeps beside its node.
+#[must_use]
+pub fn file_under(directory: &str, names: &[&str]) -> String {
+    let mut path = std::path::PathBuf::from(directory);
+    path.extend(names);
+    path.to_string_lossy().into_owned()
 }
 
 /// One value any thread of a program may read, as its last writer left it, and a clone is the same one.
@@ -83,13 +131,14 @@ impl<T: Clone> Latest<T> {
     pub fn write(&self, value: T) {
         *held(&self.0) = Some(value);
     }
+    /// Reads and writes it as one step, so no other thread's write comes between.
+    pub fn change<R>(&self, change: impl FnOnce(&mut Option<T>) -> R) -> R {
+        change(&mut held(&self.0))
+    }
 }
 
 /// What came of one send.
-enum Heard {
-    Ended(Outcome),
-    Refused(RefuseReason),
-}
+type Heard = Result<Vec<u8>, SendError>;
 
 type Waiting = Arc<Mutex<BTreeMap<u64, Sender<Heard>>>>;
 
@@ -145,8 +194,10 @@ struct Running<A: Actor> {
     /// What its actors' code starts with, which a door reads as well.
     given: Arc<A::Given>,
     bucket: Bucket,
-    /// What a door's listing waits on, on the thread that asks.
-    listing: Tokio,
+    /// The node's own pool, where a door's listing runs while the thread that asks waits. A runtime of
+    /// its own here, on the same client, left a connection it opened with nobody to drive it once the
+    /// listing was over, and the node's next bucket call that took it never heard back.
+    listing: Handle,
     /// The actors this node has seen a file of. A file stays, so these need no listing.
     with_files: Mutex<BTreeSet<String>>,
 }
@@ -161,16 +212,16 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
                     let _ = tell.send(Told::Commit(Confirmed { actor, epoch }));
                 }
             }
-            Event::Reply { message, outcome } => {
-                if let Some(asker) = held(waiting).remove(&message) {
-                    let _ = asker.send(Heard::Ended(outcome));
+            Event::Finished { call, result } => {
+                if let Some(asker) = held(waiting).remove(&call) {
+                    let _ = asker.send(result);
                 }
             }
-            Event::Refuse { message, reason } => {
-                if let Some(asker) = held(waiting).remove(&message) {
-                    let _ = asker.send(Heard::Refused(reason));
-                }
-            }
+            Event::DeliveryEnded {
+                from,
+                message,
+                result: Err(why),
+            } => eprintln!("node: message {message} from {from} ended: {why:?}"),
             Event::Stopped(reason) => {
                 eprintln!("node: stopped: {reason}");
                 std::process::exit(1);
@@ -186,10 +237,19 @@ fn hear_events(events: &Receiver<Event>, waiting: &Waiting, telling: &Telling) {
             Event::StartEnded { .. }
             | Event::LeaseReady
             | Event::HandedOff(_)
+            | Event::Reply { .. }
+            | Event::Refuse { .. }
             | Event::Deliver { .. }
-            | Event::Finished { .. }
             | Event::DeliveryEnded { .. } => {}
         }
+    }
+}
+
+/// Messaging's port, as its operator named it. A port alone is on loopback.
+fn bound(listen: &str) -> io::Result<TcpListener> {
+    match listen.strip_prefix(':') {
+        Some(port) => TcpListener::bind(format!("127.0.0.1:{port}")),
+        None => TcpListener::bind(listen),
     }
 }
 
@@ -215,12 +275,13 @@ impl<A: Actor> Node<A> {
         say_open_files();
         let mut execution = Config::of_a_node();
         execution.timers.scan_ms = settings.scan_ms;
+        let listener = bound(&settings.messaging.listen)?;
         let options = Options {
             process: Process {
                 node: settings.node,
                 boot: Now::sample().wall_ms,
             },
-            address: format!("node-{}", settings.node),
+            address: listener.local_addr()?.to_string(),
             root: settings.root,
             execution,
             storage: temperd_storage::Config::default(),
@@ -234,7 +295,21 @@ impl<A: Actor> Node<A> {
             Some(&settings.bucket_endpoint),
         );
         let given = Arc::new(given);
-        let mut runtime = Runtime::start_with(options, bucket.clone(), given.clone())?;
+        let messaging = MessagingOptions::new(
+            listener,
+            Tls {
+                authority: settings.messaging.authority,
+                certificate: settings.messaging.certificate,
+                key: settings.messaging.key,
+            },
+        );
+        let mut runtime = Runtime::start_with_given_and_messaging(
+            options,
+            bucket.clone(),
+            given.clone(),
+            messaging,
+        )?;
+        let listing = runtime.control_handle();
         let events = runtime
             .take_events()
             .ok_or_else(|| io::Error::other("a new node's events were taken"))?;
@@ -251,7 +326,7 @@ impl<A: Actor> Node<A> {
             next: AtomicU64::new(1),
             given,
             bucket,
-            listing: Builder::new_current_thread().enable_all().build()?,
+            listing,
             with_files: Mutex::new(BTreeSet::new()),
         })))
     }
@@ -308,51 +383,182 @@ impl<A: Actor> Node<A> {
         Ok(())
     }
 
-    /// Sends this to this actor, and goes on sending it while it is refused, until it ends or its
-    /// time is up.
+    /// Sends this to this actor, wherever it is, and the core goes on sending it while what stops it can clear up,
+    /// until it ends or its time is up.
     pub fn ask(&self, actor: &str, body: &[u8]) -> Asked {
-        let until = Now::sample().mono_ms.saturating_add(ASK_WITHIN_MS);
-        loop {
-            let left = until.saturating_sub(Now::sample().mono_ms);
-            match self.send_once(actor, body, left) {
-                Ok(Heard::Ended(Outcome::Ok(reply))) => return Asked::Replied(reply),
-                Ok(Heard::Ended(Outcome::HandlerError(why))) => {
-                    eprintln!("node: a handler of {actor} failed: {why}");
-                    return Asked::HandlerFailed;
-                }
-                Ok(Heard::Ended(Outcome::Unknown(why))) => {
-                    eprintln!("node: the end of an ask of {actor} is unknown: {why}");
-                    return Asked::MayHaveRun;
-                }
-                Ok(Heard::Refused(reason)) => {
-                    if Now::sample().mono_ms >= until {
-                        eprintln!("node: an ask of {actor} was still refused: {reason:?}");
-                        return Asked::NeverRan;
-                    }
-                    Self::wait_ms(ASK_AGAIN_MS);
-                }
-                Err(()) => return Asked::MayHaveRun,
+        let call = self.0.next.fetch_add(1, Ordering::Relaxed);
+        let (asker, ended) = mpsc::channel();
+        held(&self.0.waiting).insert(call, asker);
+        held(&self.0.runtime).call(send_with_budget(
+            call,
+            actor,
+            body.to_vec(),
+            None,
+            ASK_WITHIN_MS,
+        ));
+        let within = ASK_WITHIN_MS.saturating_add(HEAR_ITS_END_MS);
+        match ended.recv_timeout(Duration::from_millis(within)) {
+            Ok(Ok(reply)) => Asked::Replied(reply),
+            Ok(Err(SendError::Handler(why))) => {
+                eprintln!("node: a handler of {actor} failed: {why}");
+                Asked::HandlerFailed
+            }
+            Ok(Err(SendError::NeverRan(why))) => {
+                eprintln!("node: an ask of {actor} never ran: {why:?}");
+                Asked::NeverRan
+            }
+            Ok(Err(SendError::Unknown(why))) => {
+                eprintln!("node: the end of an ask of {actor} is unknown: {why}");
+                Asked::MayHaveRun
+            }
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+                held(&self.0.waiting).remove(&call);
+                Asked::MayHaveRun
             }
         }
     }
 
-    /// One send, and how it ended, or nothing if no end came in this long.
-    fn send_once(&self, actor: &str, body: &[u8], within_ms: u64) -> Result<Heard, ()> {
-        let id = self.0.next.fetch_add(1, Ordering::Relaxed);
-        let (asker, ended) = mpsc::channel();
-        held(&self.0.waiting).insert(id, asker);
-        held(&self.0.runtime).send(Message {
-            id,
-            actor: actor.to_owned(),
-            body: body.to_vec(),
-            limit_ms: None,
-            may_wait_for_room: true,
-        });
-        match ended.recv_timeout(Duration::from_millis(within_ms)) {
-            Ok(heard) => Ok(heard),
-            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
-                held(&self.0.waiting).remove(&id);
-                Err(())
+    /// Runs `work` for as long as this node does, on a thread of its own, this long after each time it ends.
+    pub fn keep_running(
+        &self,
+        every_ms: u64,
+        mut work: impl FnMut(&Self) + Send + 'static,
+    ) -> io::Result<()> {
+        let node = self.clone();
+        spawn::thread("node-turns".to_owned(), move || {
+            loop {
+                work(&node);
+                Self::wait_ms(every_ms);
+            }
+        })?;
+        Ok(())
+    }
+
+    /// Every row this life of the node has on its board.
+    #[must_use]
+    pub fn board_rows(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
+        held(&self.0.runtime).board().rows()
+    }
+
+    /// What this life of the node has on its board under this key.
+    #[must_use]
+    pub fn board_get(&self, key: &[u8]) -> Option<Vec<u8>> {
+        held(&self.0.runtime).board().get(key)
+    }
+
+    /// Whatever drives this node writes this on its board.
+    pub fn board_put(&self, key: &[u8], value: &[u8]) {
+        held(&self.0.runtime).board().put(key, value);
+    }
+
+    /// Whatever drives this node takes this off its board, which wakes what waits on it.
+    pub fn board_remove(&self, key: &[u8]) {
+        held(&self.0.runtime).board().remove(key);
+    }
+
+    /// Loads this actor, with no message.
+    pub fn load(&self, actor: &str) {
+        held(&self.0.runtime).load(actor.to_owned());
+    }
+
+    /// What is open on this actor now.
+    #[must_use]
+    pub fn open_work(&self, actor: &str) -> OpenWork {
+        self.view_of(actor).map_or_else(OpenWork::default, |view| {
+            let held_with_a_caller = view.tickets.len();
+            OpenWork {
+                messages: view.running.into_iter().chain(view.tickets).collect(),
+                no_caller: view.running_timer || view.held > held_with_a_caller,
+            }
+        })
+    }
+
+    /// The actors this node holds whose names start with this.
+    #[must_use]
+    pub fn held_under(&self, start: &str) -> Vec<String> {
+        let views = self.views();
+        views
+            .into_keys()
+            .filter(|actor| actor.starts_with(start))
+            .collect()
+    }
+
+    /// The actors the bucket has an owner record for, whose names start with this. A listing that failed
+    /// names none, and so settles nothing for whoever asked it to wait for them: see [`Self::standing`].
+    #[must_use]
+    pub fn stored_under(&self, start: &str) -> Vec<String> {
+        let keys = self.listed(&actor_prefix(start));
+        let names = keys
+            .iter()
+            .filter_map(|key| key.strip_prefix("actors/")?.strip_suffix("/owner.json"));
+        names.map(str::to_owned).collect()
+    }
+
+    /// How this actor stands in the bucket. A read that said nothing reads as a holder still to be claimed.
+    #[must_use]
+    pub fn standing(&self, actor: &str) -> Standing {
+        let asked = self.of_bucket(Operation::get(owner_key(actor)));
+        let Some(read) = asked.map(Response::object::<Owner>) else {
+            return Standing::Older;
+        };
+        let owner = match read {
+            Ok(Some((owner, _))) => owner,
+            Ok(None) => return Standing::Clean,
+            Err(_) => return Standing::Older,
+        };
+        if owner.holder.is_none() {
+            return Standing::Clean;
+        }
+        let holds = self.view_of(actor).and_then(|view| view.activation);
+        if !holds.is_some_and(|held| held.epoch == owner.epoch) {
+            return Standing::Older;
+        }
+        let epoch_files = format!("{}/e{}/", actor_prefix(actor), owner.epoch);
+        if self
+            .listed(&epoch_files)
+            .iter()
+            .any(|key| key.ends_with(".snapshot"))
+        {
+            Standing::Stored
+        } else {
+            Standing::Claimed
+        }
+    }
+
+    fn views(&self) -> BTreeMap<String, temperd_execution::core::View> {
+        let hears = held(&self.0.runtime).look();
+        hears
+            .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
+            .unwrap_or_default()
+    }
+
+    fn view_of(&self, actor: &str) -> Option<temperd_execution::core::View> {
+        self.views().remove(actor)
+    }
+
+    fn of_bucket(&self, operation: Operation) -> Option<Response> {
+        let hears = held(&self.0.runtime).of_bucket(operation);
+        hears
+            .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
+            .ok()
+    }
+
+    /// Every key under this, page by page, as far as the bucket answers.
+    fn listed(&self, prefix: &str) -> Vec<String> {
+        let mut keys = Vec::new();
+        let mut token = None;
+        loop {
+            let asked = Operation::List {
+                prefix: prefix.to_owned(),
+                token: token.take(),
+            };
+            let Some(Response::Listed { keys: page, next }) = self.of_bucket(asked) else {
+                return keys;
+            };
+            keys.extend(page);
+            match next {
+                Some(more) => token = Some(more),
+                None => return keys,
             }
         }
     }
@@ -428,6 +634,6 @@ pub fn run_here<T>(mut work: Pin<Box<dyn Future<Output = T> + Send>>) -> T {
         if let Poll::Ready(done) = work.as_mut().poll(&mut turn) {
             return done;
         }
-        std::thread::sleep(Duration::from_millis(ASK_AGAIN_MS));
+        std::thread::sleep(Duration::from_millis(TURN_AGAIN_MS));
     }
 }

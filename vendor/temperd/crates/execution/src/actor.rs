@@ -2,7 +2,14 @@
 //!
 //! Bytes go in and bytes come out. The typed `Handler<M>` API goes on top of this later.
 use crate::{FirePace, Firing, MessageId, Outgoing, TimerChange};
-use std::{any::Any, fmt, future::Future, sync::Arc};
+use std::{
+    any::Any,
+    collections::BTreeMap,
+    fmt,
+    future::Future,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    task::Waker,
+};
 use temperd_storage::{
     db::{Page, Txn},
     failure::{Failure, FailureKind},
@@ -51,23 +58,34 @@ pub trait Actor: Send + Sized + 'static {
     /// take effect together, and only if this returns `Ok`.
     fn handle(
         &mut self,
+        given: &Self::Given,
         message: Vec<u8>,
         ctx: &mut Ctx,
     ) -> impl Future<Output = Result<Vec<u8>>> + Send;
     /// Run a due timer. An error rolls its changes back and spends a retry. The timer runs at
     /// least once, so it may run again after a crash.
-    fn on_timer(&mut self, ctx: &mut Ctx, timer: Timer) -> impl Future<Output = Result> + Send {
+    fn on_timer(
+        &mut self,
+        given: &Self::Given,
+        ctx: &mut Ctx,
+        timer: Timer,
+    ) -> impl Future<Output = Result> + Send {
         async move {
-            let _ = (ctx, timer);
+            let _ = (given, ctx, timer);
             Err("this actor has no timer handler".to_owned())
         }
     }
     /// A timer has spent its retries, and this is the actor's word of it, at least once. A row under
     /// `GAVE_UP_PREFIX` names the timer until the actor calls [`Ctx::forget_give_up`]. An error rolls
     /// its changes back, and this runs again after the backoff, since nothing has ended the timer yet.
-    fn on_give_up(&mut self, ctx: &mut Ctx, timer: Timer) -> impl Future<Output = Result> + Send {
+    fn on_give_up(
+        &mut self,
+        given: &Self::Given,
+        ctx: &mut Ctx,
+        timer: Timer,
+    ) -> impl Future<Output = Result> + Send {
         async move {
-            let _ = (ctx, timer);
+            let _ = (given, ctx, timer);
             Ok(())
         }
     }
@@ -87,6 +105,57 @@ pub struct Timer {
     /// How many times this timer has failed so far.
     pub attempt: u32,
     pub payload: Vec<u8>,
+}
+
+/// One row of a [`NodeBoard`].
+pub type BoardRow = (Vec<u8>, Vec<u8>);
+
+/// What one life of a node keeps for the code of its actors, and for whatever drives that node. It is
+/// outside every transaction and dies with the process, so nothing on it is durable, and each boot
+/// starts with an empty one. The runtime holds it and never reads it.
+#[derive(Debug, Default)]
+pub struct NodeBoard {
+    held: Mutex<BoardHeld>,
+}
+
+#[derive(Debug, Default)]
+struct BoardHeld {
+    rows: BTreeMap<Vec<u8>, Vec<u8>>,
+    waiting: Vec<Waker>,
+}
+
+impl NodeBoard {
+    fn held(&self) -> MutexGuard<'_, BoardHeld> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    #[must_use]
+    pub fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.held().rows.get(key).cloned()
+    }
+    pub fn put(&self, key: &[u8], value: &[u8]) {
+        self.held().rows.insert(key.to_vec(), value.to_vec());
+    }
+    /// Takes this row away, and wakes whatever waits on the board to look again.
+    pub fn remove(&self, key: &[u8]) {
+        let woken = {
+            let mut held = self.held();
+            held.rows.remove(key);
+            std::mem::take(&mut held.waiting)
+        };
+        woken.into_iter().for_each(Waker::wake);
+    }
+    /// Every row, in key order.
+    #[must_use]
+    pub fn rows(&self) -> Vec<BoardRow> {
+        let held = self.held();
+        let rows = held.rows.iter();
+        rows.map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    }
+    /// Wakes this the next time a row is taken away.
+    pub fn wake_me(&self, waker: &Waker) {
+        self.held().waiting.push(waker.clone());
+    }
 }
 
 /// How a handler reaches its actor's database and other actors.
@@ -112,6 +181,7 @@ pub struct Ctx {
     slot: Arc<Slot>,
     now_ms: u64,
     shared: Shared,
+    board: Arc<NodeBoard>,
     sends: Vec<Outgoing>,
     read_only: bool,
     change: Option<TimerChange>,
@@ -131,6 +201,7 @@ impl Ctx {
         slot: Arc<Slot>,
         now_ms: u64,
         shared: Shared,
+        board: Arc<NodeBoard>,
     ) -> Self {
         Self {
             actor,
@@ -138,6 +209,7 @@ impl Ctx {
             slot,
             now_ms,
             shared,
+            board,
             sends: vec![],
             read_only: false,
             change: None,
@@ -153,6 +225,7 @@ impl Ctx {
         slot: Arc<Slot>,
         now_ms: u64,
         shared: Shared,
+        board: Arc<NodeBoard>,
     ) -> Self {
         Self {
             actor,
@@ -160,6 +233,7 @@ impl Ctx {
             slot,
             now_ms,
             shared,
+            board,
             sends: vec![],
             read_only: true,
             change: None,
@@ -185,6 +259,11 @@ impl Ctx {
     #[must_use]
     pub const fn shared(&self) -> &Shared {
         &self.shared
+    }
+    /// What this life of the node keeps for its actors' code.
+    #[must_use]
+    pub fn board(&self) -> &NodeBoard {
+        &self.board
     }
     /// What the last failure of its store came to, if one has failed this handler or hook.
     #[must_use]

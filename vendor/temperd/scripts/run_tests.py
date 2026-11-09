@@ -35,7 +35,7 @@ CRATES = """temperd-probe temperd-ownership temperd-storage temperd-simdisk temp
 temperd-s3 temperd-loopback temperd-runtime temperd-messaging temperd-timers temperd temperd-testing""".split()
 # Test files whose tests use real threads and real time, by crate.
 TIMED = {
-    "temperd-runtime": {"real_threads", "messaging", "tonic_behaviour", "node_start"},
+    "temperd-runtime": {"real_threads", "messaging", "tonic_behaviour", "node_start", "node_listing"},
     "temperd": {"transfer", "real_threads", "design_example"},
     "temperd-testing": {"outside"},
 }

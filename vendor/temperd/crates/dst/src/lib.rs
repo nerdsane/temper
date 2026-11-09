@@ -48,7 +48,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use temper_sdk::determinism::{Clock, Config, scope};
-use temperd_execution::actor::Shared;
+use temperd_execution::actor::{Actor, BoardRow, NodeBoard, Shared};
 use temperd_execution::engine::{Engine, Input as EngineInput};
 use temperd_messaging::router::{Input as RouterInput, Router};
 use temperd_ownership::store::{Operation, Response};
@@ -486,6 +486,8 @@ struct Host<A: SimActor> {
     clock: Arc<NodeClock>,
     /// What this node's program started its actors' code with.
     given: Arc<A::Given>,
+    /// What this life of the node keeps for its actors' code.
+    board: Arc<NodeBoard>,
     paused: bool,
     /// The test actor's log as of its last commit here, read from the real database.
     views: BTreeMap<String, Vec<u64>>,
@@ -796,6 +798,14 @@ impl<A: SimActor> Cluster<A> {
     pub fn start_node_with(&mut self, node: u64, given: Arc<A::Given>) {
         self.given_to.insert(node, given);
     }
+    /// What this node's life, once booted, starts its actors' code with, which its door reads too.
+    #[must_use]
+    pub fn given_of(&self, node: u64) -> Arc<A::Given> {
+        self.given_to
+            .get(&node)
+            .cloned()
+            .unwrap_or_else(|| self.given.clone())
+    }
     /// How many processes this node has had.
     #[must_use]
     pub fn boots(&self, node: u64) -> u64 {
@@ -980,7 +990,8 @@ impl<A: SimActor> Cluster<A> {
     }
     /// The bucket's copy of this actor's change files rots, and its owner record stays. Says how many files did.
     pub fn rot_stored_files(&mut self, actor: &str) -> usize {
-        let prefix = actor_prefix(actor);
+        // Under the actor's own folder: an actor whose name starts with this one's is another actor.
+        let prefix = format!("{}/", actor_prefix(actor));
         self.bucket
             .rot(&prefix, |key| replay::parse_file_key(key).is_some())
     }
@@ -1146,14 +1157,58 @@ impl<A: SimActor> Cluster<A> {
         let rows = h.local.slot(actor)?.call(true, |txn| txn.timers())?;
         Ok(Some(rows.into_iter().map(|row| row.name).collect()))
     }
-    /// Every object the bucket holds for this actor.
+    /// Every object the bucket holds for this actor, under its own folder: an actor whose name starts with this
+    /// one's is another actor.
     #[must_use]
     pub fn stored_keys(&self, actor: &str) -> Vec<String> {
-        let prefix = actor_prefix(actor);
+        let prefix = format!("{}/", actor_prefix(actor));
         self.bucket
             .under(&prefix)
             .map(|(key, _)| key.to_owned())
             .collect()
+    }
+    /// The first page of a listing under this prefix, as the bucket answers a request for it now. What a node's door
+    /// reads before anything claims an actor (`temperd_runtime::node::Node::has_files`).
+    #[must_use]
+    pub fn first_page(&self, prefix: &str) -> Response {
+        self.bucket.list_page(prefix, None)
+    }
+    /// The actors whose names start with this, that the bucket has an owner record for.
+    #[must_use]
+    pub fn actors_under(&self, start: &str) -> Vec<String> {
+        let start = actor_prefix(start);
+        let keys = self.bucket.under(&start).map(|(key, _)| key);
+        let names = keys.filter_map(|key| key.strip_prefix("actors/")?.strip_suffix("/owner.json"));
+        names.map(str::to_owned).collect()
+    }
+    /// Every row this life of the node has on its board.
+    #[must_use]
+    pub fn board_rows(&self, node: u64) -> Vec<BoardRow> {
+        self.nodes
+            .get(&node)
+            .map_or_else(Vec::new, |h| h.board.rows())
+    }
+    /// What this life of the node has on its board under this key.
+    #[must_use]
+    pub fn board_get(&self, node: u64, key: &[u8]) -> Option<Vec<u8>> {
+        self.nodes.get(&node).and_then(|h| h.board.get(key))
+    }
+    /// Whether this life of the node has this row on its board.
+    #[must_use]
+    pub fn board_has(&self, node: u64, key: &[u8]) -> bool {
+        self.board_get(node, key).is_some()
+    }
+    /// Whatever drives a node writes this on its board.
+    pub fn board_put(&self, node: u64, key: &[u8], value: &[u8]) {
+        if let Some(h) = self.nodes.get(&node) {
+            h.board.put(key, value);
+        }
+    }
+    /// Whatever drives a node takes this off its board.
+    pub fn board_remove(&self, node: u64, key: &[u8]) {
+        if let Some(h) = self.nodes.get(&node) {
+            h.board.remove(key);
+        }
     }
     /// Who the bucket's owner record names for this actor now.
     #[must_use]
@@ -1926,6 +1981,7 @@ impl<A: SimActor> Cluster<A> {
                     .get(&node)
                     .cloned()
                     .unwrap_or_else(|| self.given.clone()),
+                board: Arc::default(),
                 paused: false,
                 views: BTreeMap::new(),
                 running: BTreeMap::new(),
