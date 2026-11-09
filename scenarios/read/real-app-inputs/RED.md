@@ -141,3 +141,14 @@ scenario=an_input_option_takes_what_it_holds seed=3 commit=7d92da68fd6a14caad157
 
 - A key typed `User` given as a person's subject, for the door to turn into an id (S-AUTH-01's default). The route holds no types and the machine holds no identity key. It is in `docs/NOT-WIRED.md`.
 - A real bundle swap. `a_repeat_is_read_as_it_was_sent` has a host load another table at each actor's next start, through `MoveTable`, the seam a node's bundles come through, since no running node follows the pointer yet.
+
+## Red, for what a read gives back, a first move with no id and a refused page
+
+These three are new, at a commit with none of their code. `a_read_gives_what_a_move_takes` fails on a read's form, since a read's answer went by the table, which knows no kept text form. `a_create_with_no_id_gets_one_by_its_key` fails on its route, which took every id from its path. `a_refused_page_says_why` fails on what a refused page said: a code, and nothing of why.
+
+scenario=a_read_gives_what_a_move_takes seed=0 commit=42c60fffc8b254d2b075a36c9f80c0512ee399e2 assertion=a read of it: total reads as Some(Number(Int { negative: false, magnitude: [1, 142, 233, 15, 246, 195, 115, 224, 238, 78, 63, 10, 210] })), and should read as "123456789012345678901234567890"
+scenario=a_read_gives_what_a_move_takes seed=1 commit=42c60fffc8b254d2b075a36c9f80c0512ee399e2 assertion=a read of it: total reads as Some(Number(Int { negative: false, magnitude: [1, 142, 233, 15, 246, 195, 115, 224, 238, 78, 63, 10, 210] })), and should read as "123456789012345678901234567890"
+scenario=a_create_with_no_id_gets_one_by_its_key seed=0 commit=42c60fffc8b254d2b075a36c9f80c0512ee399e2 assertion=a first move that names no id should have gone through, and got 404 {"code":"undeclared_route","names":"POST /apps/6f975a03c365100fee98037f396bc42/tdata/Note/App.write"}
+scenario=a_create_with_no_id_gets_one_by_its_key seed=1 commit=42c60fffc8b254d2b075a36c9f80c0512ee399e2 assertion=a first move that names no id should have gone through, and got 404 {"code":"undeclared_route","names":"POST /apps/d43f9971da3f83f9f2c9332a15d2328c/tdata/Note/App.write"}
+scenario=a_refused_page_says_why seed=0 commit=42c60fffc8b254d2b075a36c9f80c0512ee399e2 assertion=a refused page says no refused_by: 403 {"code":"not_allowed"}
+scenario=a_refused_page_says_why seed=1 commit=42c60fffc8b254d2b075a36c9f80c0512ee399e2 assertion=a refused page says no refused_by: 403 {"code":"not_allowed"}
