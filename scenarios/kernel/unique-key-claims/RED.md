@@ -51,3 +51,7 @@ scenario=a_value_given_up_goes_by_the_kernels_own_follow_on seed=0 commit=98a2ae
 The scenario as it now stands draws the seed's faults once the give-up is in its commit. So it took a new red: at the commit below the kernel leaves a message of no kind of its own in the give-up's place. The commit after this line puts the give-up back byte for byte.
 
 scenario=a_value_given_up_goes_by_the_kernels_own_follow_on seed=0 commit=784d2306d2b83d06855364f865d8f8e96003ce36 assertion=transition 199: the commit at 1 gave up one value and holds [Message { action: Name("Account"), to: Id { record: Name("Account"), id: OpaqueId(registry-Account-email, 22) }, input: {}, paths: OutcomePaths { applied: None, failed: None, unknown: None, refused: None } }]
+
+The scenario then brought both logs back with a read once the faults end, since a log no node has loaded has none to read. So it took a new red, the same way, at the commit below. The commit after this line puts the give-up back byte for byte.
+
+scenario=a_value_given_up_goes_by_the_kernels_own_follow_on seed=0 commit=19051e5b88bd18ecc37526f907666f0e92a085d0 assertion=transition 199: the commit at 1 gave up one value and holds [Message { action: Name("Account"), to: Id { record: Name("Account"), id: OpaqueId(registry-Account-email, 22) }, input: {}, paths: OutcomePaths { applied: None, failed: None, unknown: None, refused: None } }]
