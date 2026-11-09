@@ -2,6 +2,14 @@
 
 S-LOG-06's kit. Each failure below is the line `temper-v2 dst` printed on a clean tree at the commit it names. Seeds run under the condition `Condition::of_seed` draws: seed mod 6 gives torn reads and writes (0), crashes mid-append (1), faults through recovery (2), a full disk (3), a slow store (4) and a slow network (5).
 
+## Out of main until they pass as written
+
+Three scenarios stay out of main's list and tree for now, each at the commit its lines below name, because each fails as written on main with S-TENANT-01 and C-10 in, and no change outside a scenario can make it pass:
+
+- `kit_send_to_another_apps_actor`: its machine sends to `app-two/inbox`, and the host's `Txn::send` takes a bare name under the sender's own scope, so that name can't be served. S-LOG-06 asks for a send to another app's actor and the seam has no way to write one.
+- `kit_list_reads_one_page`: `fill` writes `row/` keys with no `pair/`, in a run whose other actors write both, which the C-10 library reads as half a commit.
+- `kit_failed_timer_run_commits_nothing`: `done` asks only that the timer ran, so a run can end with its setting's commit in and its answer not back, which then reads as nothing tested. It fails this way on seeds under the gate's count.
+
 ## The kit as it stands
 
 These are the first failures of the kit as it stands at 6af748bd, the commit that moved its sample machines into the host's sample folder, `scenarios/host/conformance/`. The determinism lint refuses a machine that is not the real one anywhere else, and the entry's scenarios need a machine that asks the seam for one thing at a time, so they stay sample machines. That moved a file every kit scenario shares, and main was merged in just before it, so every line further down this file needed this new one.

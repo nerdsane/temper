@@ -50,6 +50,9 @@ mod kit_unload_or_pin;
 #[path = "../conformance/kit_timer_runs.rs"]
 mod timer_runs;
 
+/// What `kit_failed_timer_run_commits_nothing` reads, kept for when that scenario comes back (`RED.md`).
+const _: &[u8] = timer_runs::FAILED_RUN_TIMER_ROWS;
+
 pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "kit_handler_sees_its_holders_earlier_writes",
