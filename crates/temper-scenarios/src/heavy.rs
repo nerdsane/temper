@@ -35,6 +35,10 @@ const LOOK: &str = "Look";
 /// What the harness says once a host has delivered a timer of a scenario's choosing.
 const A_CHOSEN_DELIVERY: &str = "a host delivered a timer of its own choosing";
 
+/// The bucket a heavy run has, in times its usual ceiling: about 120 requests a simulated second (DST findings 50). Past
+/// this the nodes stop no more, and it is still far under what a real bucket serves.
+pub const BUCKET_CEILING: u64 = 4;
+
 /// One seed's run, from the first ask to the last look at what it left.
 pub struct RunShape {
     pub options: Options,

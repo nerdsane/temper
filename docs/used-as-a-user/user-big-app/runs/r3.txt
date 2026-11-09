@@ -1,0 +1,33 @@
+bucket up on http://127.0.0.1:19433
+node life 1 up in 3.50s, pid 3832378
+$ POST /tenants  # as platform body {}
+200 (0.06s) {"tenant":"eaca29d548843eae4646f3be4859ff31","log":"teaca29d548843eae4646f3be4859ff31-platform"}
+$ POST /tenants/eaca29d548843eae4646f3be4859ff31/issuers  # as platform body {"issuer":"https://site.shop.invalid/","audience":"shop","keys":[{"kid":"k1","crv":"P-256","x":"0c2606db896909820297e3217e8e793e49e74d1ef3b044c43e59ddb36ef52d2d","y":"7b292bcd21712da49ff0075d6d194338ae5e74cb041ed7cc4a155b9289cba0a2"}],"signs_people_in":true}
+200 (2.39s) {"position":0}
+$ POST /apps  # as owner body {"readable_name":"spoke and chain"}
+200 (0.20s) {"app":"6f975a03c365100fee98037f396bc42","position":1}
+admission: admitted cd23a9a95f7028fd2d1f32304ccf1390584c00f0e94a284fb26757c2dd3797f8: /home/user/user-big-app/runs/r3/stores/teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-/cd23a9a95f7028fd2d1f32304ccf1390584c00f0e94a284fb26757c2dd3797f8/1-1-5-0-3.verdict
+admission took 3.58s
+node life 2 up in 3.50s, pid 3833155
+$ POST /apps/6f975a03c365100fee98037f396bc42/bundles  # as owner, the file shop-no-rules.qnt
+200 (0.20s) {"bundle":"cd23a9a95f7028fd2d1f32304ccf1390584c00f0e94a284fb26757c2dd3797f8","position":3,"nodes_confirmed":false}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Customer('asha')/App.sign_up  # as owner body {"email":"asha@shop.invalid","name":"Asha"}
+200 (2.48s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Customer-asha","position":0,"chain_head":"","bundle":"cd23a9a95f7028fd2d1f32304ccf1390584c00f0e94a284fb26757c2dd3797f8","mark":"recorded"}
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i1')/App.raise_it  # as owner body {"job":"j1","customer":"asha","amount":4200,"reference":"inv-1","terms":3000}
+200 (0.14s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i1","position":0,"chain_head":"","bundle":"cd23a9a95f7028fd2d1f32304ccf1390584c00f0e94a284fb26757c2dd3797f8","mark":"recorded"}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i1')/$history  # as owner 
+200 (0.08s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i1","position":0,"bundle":"cd23a9a95f7028fd2d1f32304ccf1390584c00f0e94a284fb26757c2dd3797f8","moves":[{"position":0,"action":"raise_it","time":1794245368050,"fields":{"job":"j1","terms":3000,"amount":4200,"status":"Raised","created":1794245368050,"updated":1794245368050,"customer":"asha","unsettled":false,"charge_ref":"inv-1"}}],"next":null,"reach":{"since":1794245368050,"oldest":0},"end_of_window":false}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i1')  # as owner 
+200 (0.12s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i1","position":0,"chain_head":"b74c81beef9691738999f89c5b2553e9e5e9b244ed867d5073c29825dc2be54c","bundle":"cd23a9a95f7028fd2d1f32304ccf1390584c00f0e94a284fb26757c2dd3797f8","fields":{"job":"j1","terms":3000,"amount":4200,"status":"Raised","created":1794245368050,"updated":1794245368050,"customer":"asha","unsettled":false,"charge_ref":"inv-1"}}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i1')  # as owner 
+200 (0.09s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i1","position":1,"chain_head":"d284100f732cf93432aa249e25c886697f69b7d47069ebfae6537d815091624d","bundle":"cd23a9a95f7028fd2d1f32304ccf1390584c00f0e94a284fb26757c2dd3797f8","fields":{"job":"j1","terms":3000,"amount":4200,"status":"Raised","created":1794245368050,"updated":1794245368050,"customer":"asha","unsettled":false,"charge_ref":"inv-1"}}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i1')/$history  # as owner 
+200 (0.07s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i1","position":1,"bundle":"cd23a9a95f7028fd2d1f32304ccf1390584c00f0e94a284fb26757c2dd3797f8","moves":[{"position":0,"action":"raise_it","time":1794245368050,"fields":{"job":"j1","terms":3000,"amount":4200,"status":"Raised","created":1794245368050,"updated":1794245368050,"customer":"asha","unsettled":false,"charge_ref":"inv-1"}}],"next":null,"reach":{"since":1794245368050,"oldest":0},"end_of_window":false}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Invoice('i1')  # as owner 
+200 (0.11s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i1","position":1,"chain_head":"d284100f732cf93432aa249e25c886697f69b7d47069ebfae6537d815091624d","bundle":"cd23a9a95f7028fd2d1f32304ccf1390584c00f0e94a284fb26757c2dd3797f8","fields":{"job":"j1","terms":3000,"amount":4200,"status":"Raised","created":1794245368050,"updated":1794245368050,"customer":"asha","unsettled":false,"charge_ref":"inv-1"}}
+---- the same on a job, whose timer is seven days: nothing should move
+$ POST /apps/6f975a03c365100fee98037f396bc42/tdata/Job('j1')/App.quote  # as owner body {"customer":"asha","part":"p","mechanic":"m","count":1,"labour":1}
+200 (0.16s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Job-j1","position":0,"chain_head":"","bundle":"cd23a9a95f7028fd2d1f32304ccf1390584c00f0e94a284fb26757c2dd3797f8","mark":"recorded"}
+$ GET /apps/6f975a03c365100fee98037f396bc42/tdata/Job('j1')/$history  # as owner 
+200 (0.10s) {"actor":"teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Job-j1","position":0,"bundle":"cd23a9a95f7028fd2d1f32304ccf1390584c00f0e94a284fb26757c2dd3797f8","moves":[{"position":0,"action":"quote","time":1794245398006,"fields":{"part":"p","count":1,"labour":1,"status":"Quoted","created":1794245398006,"updated":1794245398006,"customer":"asha","mechanic":"m","written_by":"0532d46de38628cdc77beb05900528ffb86c757eb5189065647995f41f527554","bench_mismatch":false}}],"next":null,"reach":{"since":1794245398006,"oldest":0},"end_of_window":false}
+15:serve: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Invoice-i1 said Applied { position: 0 }
