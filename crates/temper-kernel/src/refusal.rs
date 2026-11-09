@@ -147,17 +147,18 @@ pub(crate) fn may_ask(caller: &Principal) -> bool {
 }
 
 impl Asked {
-    pub(crate) fn put(&self, out: &mut Vec<u8>) {
+    pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::Move { action } => {
                 out.push(b'm');
-                put_text(action.as_str(), out);
+                put_text(action.as_str(), out)?;
             }
             Self::Read { record } => {
                 out.push(b'r');
-                put_text(record.as_str(), out);
+                put_text(record.as_str(), out)?;
             }
         }
+        Ok(())
     }
 
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
@@ -181,7 +182,7 @@ const fn malformed(reading: &'static str) -> InputError {
 }
 
 impl InputProblem {
-    fn put(&self, out: &mut Vec<u8>) {
+    fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::Undeclared => out.push(b'u'),
             Self::ServerDerived => out.push(b's'),
@@ -191,9 +192,10 @@ impl InputProblem {
             Self::NoServerValue => out.push(b'n'),
             Self::PastALimit { resource } => {
                 out.push(b'l');
-                put_text(resource, out);
+                put_text(resource, out)?;
             }
         }
+        Ok(())
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
@@ -225,7 +227,7 @@ impl InputProblem {
 }
 
 impl RefusedBy {
-    fn put(&self, out: &mut Vec<u8>) {
+    fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::Guard {
                 action,
@@ -233,70 +235,71 @@ impl RefusedBy {
                 printed,
             } => {
                 out.push(b'g');
-                put_text(action.as_str(), out);
-                put_text(&sentence.0, out);
-                put_text(printed, out);
+                put_text(action.as_str(), out)?;
+                put_text(sentence.0.as_str(), out)?;
+                put_text(printed, out)?;
             }
             Self::Statement { name } => {
                 out.push(b's');
-                put_text(name, out);
+                put_text(name, out)?;
             }
             Self::NoStatement => out.push(b'n'),
             Self::Rule { rule, sentence } => {
                 out.push(b'r');
-                put_text(rule.as_str(), out);
-                put_text(&sentence.0, out);
+                put_text(rule.as_str(), out)?;
+                put_text(sentence.0.as_str(), out)?;
             }
             Self::Sources { action } => {
                 out.push(b'o');
-                put_text(action.as_str(), out);
+                put_text(action.as_str(), out)?;
             }
             Self::Input { action, key, problem } => {
                 out.push(b'i');
-                put_text(action.as_str(), out);
-                put_text(key, out);
-                problem.put(out);
+                put_text(action.as_str(), out)?;
+                put_text(key, out)?;
+                problem.put(out)?;
             }
             Self::Effect { action, effect } => {
                 out.push(b'e');
-                put_text(action.as_str(), out);
-                put_text(effect.as_str(), out);
+                put_text(action.as_str(), out)?;
+                put_text(effect.as_str(), out)?;
             }
             Self::Undeclared { action } => {
                 out.push(b'u');
-                put_text(action.as_str(), out);
+                put_text(action.as_str(), out)?;
             }
             Self::KeyHeld { key, by } => {
                 out.push(b'h');
-                put_text(key.as_str(), out);
+                put_text(key.as_str(), out)?;
                 match by {
                     Some(by) => {
                         out.push(1);
-                        put_text(by.as_str(), out);
+                        put_text(by.as_str(), out)?;
                     }
                     None => out.push(0),
                 }
             }
             Self::CouldNotRun { action } => {
                 out.push(b'c');
-                put_text(action.as_str(), out);
+                put_text(action.as_str(), out)?;
             }
             Self::Request => out.push(b'q'),
         }
+        Ok(())
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
         Ok(match reader.byte()? {
             b'g' => Self::Guard {
                 action: reader.name()?,
-                sentence: Sentence(reader.text()?),
+                sentence: Sentence(reader.read()?),
                 printed: reader.text()?,
             },
             b's' => Self::Statement { name: reader.text()? },
             b'n' => Self::NoStatement,
             b'r' => Self::Rule {
                 rule: reader.name()?,
-                sentence: Sentence(reader.text()?),
+                sentence: Sentence(reader.read()?),
             },
             b'o' => Self::Sources { action: reader.name()? },
             b'i' => Self::Input {
@@ -347,27 +350,28 @@ impl RefusedBy {
     }
 }
 
-fn put_who(who: &Who, out: &mut Vec<u8>) {
+fn put_who(who: &Who, out: &mut Vec<u8>) -> Result<(), InputError> {
     match who {
         Who::Caller(kind) => out.extend([b'c', kind_tag(*kind)]),
         Who::AgentOfKind(kind) => {
             out.push(b'a');
-            put_text(kind.as_str(), out);
+            put_text(kind.as_str(), out)?;
         }
         Who::Group(group) => {
             out.push(b'g');
-            put_text(group.0.as_str(), out);
+            put_text(group.0.as_str(), out)?;
         }
         Who::Role(role) => {
             out.push(b'r');
-            put_text(role.0.as_str(), out);
+            put_text(role.0.as_str(), out)?;
         }
         Who::ImportedApp(alias) => {
             out.push(b'i');
-            put_text(alias.as_str(), out);
+            put_text(alias.as_str(), out)?;
         }
         Who::Owners => out.push(b'o'),
     }
+    Ok(())
 }
 
 fn read_who(reader: &mut Reader<'_>) -> Result<Who, InputError> {
@@ -431,11 +435,12 @@ impl Passes {
     }
 }
 
-fn put_names(names: &[Name], out: &mut Vec<u8>) {
+fn put_names(names: &[Name], out: &mut Vec<u8>) -> Result<(), InputError> {
     put_count(names.len(), out);
     for name in names {
-        put_text(name.as_str(), out);
+        put_text(name.as_str(), out)?;
     }
+    Ok(())
 }
 
 fn joined(parts: &[String]) -> String {
@@ -443,19 +448,19 @@ fn joined(parts: &[String]) -> String {
 }
 
 impl WouldPass {
-    fn put(&self, out: &mut Vec<u8>) {
+    fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::Callers { who } => {
                 out.push(b'c');
                 put_count(who.len(), out);
                 for one in who {
-                    put_who(&one.who, out);
+                    put_who(&one.who, out)?;
                     out.push(u8::from(one.on_condition));
                 }
             }
             Self::Statuses { statuses } => {
                 out.push(b's');
-                put_names(statuses, out);
+                put_names(statuses, out)?;
             }
             Self::AnotherState => out.push(b'o'),
             Self::AnotherValueOfTheKey => out.push(b'v'),
@@ -468,6 +473,7 @@ impl WouldPass {
             Self::TheRecordAsItStands => out.push(b'r'),
             Self::Nothing => out.push(b'n'),
         }
+        Ok(())
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
@@ -528,15 +534,16 @@ impl WouldPass {
 }
 
 impl HowToAsk {
-    fn put(&self, out: &mut Vec<u8>) {
+    fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
             Self::FileDecision { asked, record } => {
                 out.push(b'f');
-                asked.put(out);
-                put_text(record.as_str(), out);
+                asked.put(out)?;
+                put_text(record.as_str(), out)?;
             }
             Self::NoDecisionHelps => out.push(b'n'),
         }
+        Ok(())
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
@@ -575,10 +582,11 @@ impl TypedRefusal {
         )
     }
 
-    pub(crate) fn put(&self, out: &mut Vec<u8>) {
-        self.refused_by.put(out);
-        self.would_pass.put(out);
-        self.how_to_ask.put(out);
+    pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        self.refused_by.put(out)?;
+        self.would_pass.put(out)?;
+        self.how_to_ask.put(out)?;
+        Ok(())
     }
 
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
@@ -601,14 +609,15 @@ impl TypedRefusal {
 }
 
 /// A refusal's place in a reply: whether there is one, and then it.
-pub(crate) fn put_told(told: Option<&TypedRefusal>, out: &mut Vec<u8>) {
+pub(crate) fn put_told(told: Option<&TypedRefusal>, out: &mut Vec<u8>) -> Result<(), InputError> {
     match told {
         Some(told) => {
             out.push(1);
-            told.put(out);
+            told.put(out)?;
         }
         None => out.push(0),
     }
+    Ok(())
 }
 
 pub(crate) fn read_told(reader: &mut Reader<'_>) -> Result<Option<TypedRefusal>, InputError> {
@@ -793,6 +802,7 @@ pub(crate) fn of_move(
         RefusedFor::UndeclaredAction => {
             by_a_declaration(RefusedBy::Undeclared { action: action.clone() }, WouldPass::Nothing)
         }
+        RefusedFor::InvalidId => by_a_declaration(RefusedBy::Request, WouldPass::Nothing),
         RefusedFor::BadInput { .. } => match input {
             Some(input) => of_input(action, input),
             None => by_a_declaration(RefusedBy::Request, WouldPass::InputItsSchemaTakes),
@@ -828,7 +838,7 @@ pub(crate) fn of_move(
             by_a_declaration(
                 RefusedBy::Rule {
                     rule: rule.clone(),
-                    sentence: declared_rule.map_or_else(|| Sentence(String::new()), |one| one.sentence.clone()),
+                    sentence: declared_rule.map_or_else(|| Sentence(String::new().into()), |one| one.sentence.clone()),
                 },
                 WouldPass::Nothing,
             )

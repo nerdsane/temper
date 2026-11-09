@@ -4,7 +4,6 @@
 //! the prover reads directly, and the guard and effects read only the records of the action's own
 //! actor. An action reaches anything else by a follow-on, a later move or a call after the commit.
 
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::kinds::Sentence;
@@ -12,7 +11,11 @@ use crate::kinds::expr::Expr;
 use crate::kinds::message::AppMessage;
 use crate::kinds::policy::Grantable;
 use crate::schema::InputSchema;
+use crate::sorted::SortedMap;
 use crate::values::Name;
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 /*~ data { ~*/
 
@@ -65,7 +68,7 @@ pub enum Effect {
     Spawn {
         record: Name,
         id: Expr,
-        fields: BTreeMap<Name, Expr>,
+        fields: SortedMap<Name, Expr>,
     },
 }
 
@@ -86,20 +89,20 @@ pub enum FollowOn {
     Intent {
         action: Name,
         on: Target,
-        input: BTreeMap<Name, Expr>,
+        input: SortedMap<Name, Expr>,
     },
     /// A change to another actor of this app (S-WORK-05).
     Message {
         action: Name,
         to: Expr,
-        input: BTreeMap<Name, Expr>,
+        input: SortedMap<Name, Expr>,
         paths: OutcomePaths,
     },
     /// A message to another app (S-WORK-06).
     ToOtherApp(AppMessage),
     ArmTimer {
         timer: Name,
-        input: BTreeMap<Name, Expr>,
+        input: SortedMap<Name, Expr>,
     },
     CancelTimer {
         timer: Name,
@@ -158,6 +161,7 @@ impl Clone for OutcomePaths {
 }
 
 /*~ } ~*/
+//@ } // verus!
 
 impl OutcomePaths {
     pub fn named(&self) -> impl Iterator<Item = &Name> {
@@ -166,6 +170,8 @@ impl OutcomePaths {
             .flatten()
     }
 }
+
+//@ verus! {
 
 /*~ data { ~*/
 
@@ -183,3 +189,4 @@ pub struct GrantChange {
 }
 
 /*~ } ~*/
+//@ } // verus!

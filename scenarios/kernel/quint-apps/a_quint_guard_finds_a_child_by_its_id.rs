@@ -18,13 +18,13 @@ const PARCEL: &str = "labelled-parcel";
 const NEW_LABEL: &str = "It is a new label.";
 
 fn part(part: &str) -> Vec<(String, Value)> {
-    vec![("part".to_owned(), Value::Text(part.to_owned()))]
+    vec![("part".to_owned(), Value::Text(part.into()))]
 }
 
 fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), Failure> {
     let booked = vec![
         ("weight".to_owned(), Value::Int(Int::from_i128(5))),
-        ("note".to_owned(), Value::Text("fragile".to_owned())),
+        ("note".to_owned(), Value::Text("fragile".into())),
         ("insured".to_owned(), Value::Bool(false)),
     ];
     let book = scripted(PARCEL, "book", booked, "script-book");
@@ -37,7 +37,7 @@ fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), 
     match ask(sim, run, seed, &again)? {
         MoveReply::Refused {
             reason: RefusedFor::Guard { sentence },
-        } if sentence.0 == NEW_LABEL => {}
+        } if sentence.0 == NEW_LABEL.into() => {}
         other => {
             return Err(stopped(
                 sim,

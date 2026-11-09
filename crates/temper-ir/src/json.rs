@@ -38,6 +38,7 @@ use crate::kinds::App;
 use crate::kinds::principal::{CallerKind, Principal};
 use crate::kinds::record::Field;
 use crate::limits::{Bytes, DepthLeft, RECURSION};
+use crate::sorted::{SortedMap, SortedSet};
 use crate::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 
 /// One JSON value. An object is a list, since a body can repeat a key and that is for the table to refuse.
@@ -109,7 +110,7 @@ pub fn to_json(value: &Value, depth: DepthLeft) -> Result<Json, LimitReached> {
     Ok(match value {
         Value::Bool(held) => Json::Bool(*held),
         Value::Int(number) | Value::Milliseconds(number) | Value::Time(Time(number)) => Json::Number(number.clone()),
-        Value::Text(text) => Json::Text(text.clone()),
+        Value::Text(text) => Json::Text(text.as_str().to_string()),
         Value::Blob(blob) => blob_form(blob),
         Value::Record(fields) => {
             let mut made = Vec::new();
@@ -185,7 +186,7 @@ fn milliseconds(number: Int) -> Result<Value, JsonRefusal> {
     Ok(Value::Milliseconds(number))
 }
 
-fn record_from(fields: &BTreeMap<Name, Type>, json: &Json, depth: DepthLeft) -> Result<Value, JsonRefusal> {
+fn record_from(fields: &SortedMap<Name, Type>, json: &Json, depth: DepthLeft) -> Result<Value, JsonRefusal> {
     let below = depth.deeper().map_err(JsonRefusal::Limit)?;
     let Json::Object(given) = json else {
         return Err(JsonRefusal::NotOfItsType);
@@ -203,10 +204,10 @@ fn record_from(fields: &BTreeMap<Name, Type>, json: &Json, depth: DepthLeft) -> 
     if let Some(name) = fields.keys().find(|name| !made.contains_key(*name)) {
         return Err(JsonRefusal::MissingKey(name.clone()));
     }
-    Ok(Value::Record(made))
+    Ok(Value::Record(SortedMap::of_within(made, &below)))
 }
 
-fn sum_from(variants: &BTreeMap<Name, Option<Type>>, json: &Json, depth: DepthLeft) -> Result<Value, JsonRefusal> {
+fn sum_from(variants: &SortedMap<Name, Option<Type>>, json: &Json, depth: DepthLeft) -> Result<Value, JsonRefusal> {
     let below = depth.deeper().map_err(JsonRefusal::Limit)?;
     let (key, payload) = match json {
         Json::Text(text) => (text, None),
@@ -245,7 +246,7 @@ fn map_from(key_type: &Type, value_type: &Type, json: &Json, depth: DepthLeft) -
             return Err(JsonRefusal::Repeated);
         }
     }
-    Ok(Value::Map(made))
+    Ok(Value::Map(SortedMap::of_within(made, &below)))
 }
 
 /// The value of this type a JSON form is, by the table, or why it is none.
@@ -259,7 +260,7 @@ pub fn from_json(json: &Json, expected: &Type, depth: DepthLeft) -> Result<Value
             }
         },
         Type::Int => Value::Int(number_of(json)?.clone()),
-        Type::Text => Value::Text(text_of(json)?.to_string()),
+        Type::Text => Value::Text(text_of(json)?.into()),
         Type::Time => Value::Time(Time(number_of(json)?.clone())),
         Type::Milliseconds => milliseconds(number_of(json)?.clone())?,
         Type::Blob | Type::Principal => return Err(JsonRefusal::OnlyTheKernelGives),
@@ -278,7 +279,7 @@ pub fn from_json(json: &Json, expected: &Type, depth: DepthLeft) -> Result<Value
                     return Err(JsonRefusal::Repeated);
                 }
             }
-            Value::Set(made)
+            Value::Set(SortedSet::of_within(made, &below))
         }
         Type::Map(key, value) => map_from(key, value, json, below.child())?,
         Type::Sum(variants) => sum_from(variants, json, below.child())?,

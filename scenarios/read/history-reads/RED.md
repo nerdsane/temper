@@ -22,3 +22,7 @@ What these scenarios read SPEC to mean, where its words leave a choice. Each is 
 - `HistoryPage::end_of_window` is there when moves of this record lie past the edge between where the page began and its first move: on a first page with older moves gone, on a page asked with a cursor from before the edge, and on a page with no moves when all of them are gone. It is not on a page of a log wholly inside the window, or on a page after the edge's. When all of a record's moves are gone it is still a page, not absent.
 - `HistoryReach::oldest` is the record's oldest move inside the window, and `since` is any time after the last move past the edge and no later than that oldest move.
 - `HistoryPage::next` is there only if moves up to the decided position wait, and never past that position.
+
+These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
+
+scenario=a_page_shows_what_the_door_lets_through seed=0 commit=401efc9e46664ede165883dd05f60e279a2e23fb assertion=transition 76: a move a script needs on order-1 was told Some(Refused { reason: NoKey, reflects: Reflects { actor: "order-1", position: None } })

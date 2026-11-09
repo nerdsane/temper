@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{DepthLeft, RECURSION};
+use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use wasmtime::component::Val;
 
@@ -97,7 +98,7 @@ pub fn to_val(value: &Value, depth: DepthLeft) -> Result<Val, DidNotCross> {
             let count = int_to_i64(int).and_then(|held| u64::try_from(held).ok());
             Val::U64(count.ok_or(DidNotCross::NotItsType)?)
         }
-        Value::Text(text) => Val::String(text.clone()),
+        Value::Text(text) => Val::String(text.as_str().to_owned()),
         Value::Blob(blob) => Val::Record(vec![
             (
                 "hash".to_owned(),
@@ -162,7 +163,7 @@ fn items_of(val: &Val) -> Result<&[Val], DidNotCross> {
     Ok(items)
 }
 
-fn record_of(val: &Val, fields: &BTreeMap<Name, Type>, depth: temper_ir::limits::Below) -> Result<Value, DidNotCross> {
+fn record_of(val: &Val, fields: &SortedMap<Name, Type>, depth: temper_ir::limits::Below) -> Result<Value, DidNotCross> {
     let Val::Record(crossing) = val else {
         return Err(DidNotCross::NotItsType);
     };
@@ -178,12 +179,12 @@ fn record_of(val: &Val, fields: &BTreeMap<Name, Type>, depth: temper_ir::limits:
             .ok_or(DidNotCross::NotItsType)?;
         made.insert(name.clone(), from_val(&held.1, field_type, depth.child())?);
     }
-    Ok(Value::Record(made))
+    Ok(Value::Record(made.into()))
 }
 
 fn sum_of(
     val: &Val,
-    variants: &BTreeMap<Name, Option<Type>>,
+    variants: &SortedMap<Name, Option<Type>>,
     depth: temper_ir::limits::Below,
 ) -> Result<Value, DidNotCross> {
     let Val::Variant(label, crossing) = val else {
@@ -231,7 +232,7 @@ pub fn from_val(val: &Val, expected: &Type, depth: DepthLeft) -> Result<Value, D
             };
             Value::Milliseconds(Int::from_i128(i128::from(*held)))
         }
-        Type::Text => Value::Text(text_of(val)?.to_owned()),
+        Type::Text => Value::Text(text_of(val)?.into()),
         Type::Blob | Type::Principal => return Err(DidNotCross::NotItsType),
         Type::Record(fields) => record_of(val, fields, below)?,
         Type::List(item) => {
@@ -248,7 +249,7 @@ pub fn from_val(val: &Val, expected: &Type, depth: DepthLeft) -> Result<Value, D
                     return Err(DidNotCross::NotItsType);
                 }
             }
-            Value::Set(made)
+            Value::Set(made.into())
         }
         Type::Map(key, held_type) => {
             let mut made = BTreeMap::new();
@@ -267,7 +268,7 @@ pub fn from_val(val: &Val, expected: &Type, depth: DepthLeft) -> Result<Value, D
                     return Err(DidNotCross::NotItsType);
                 }
             }
-            Value::Map(made)
+            Value::Map(made.into())
         }
         Type::Sum(variants) => sum_of(val, variants, below)?,
         Type::Id(record) => Value::Id {
