@@ -17,10 +17,11 @@ use temper_ir::values::OpaqueId;
 use temper_kernel::commit::{MachineFrom, MoveReply, RefusedFor};
 use temper_kernel::outcome::{CallEnded, FailureCode, ReadOutcome, ReadRequest, read_outcome};
 use temper_kernel::policy::MakesDoors;
-use temper_kernel::scope::{InputError, RunningScope};
-use temper_kernel::served::HeldBundle;
-use temper_kernel::start::{ReadAnswer, StartFailure};
-use temper_kernel::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
+use temper_kernel::overdue::OverduePace;
+use temper_kernel::scope::{ActorScope, InputError, RunningScope, ScopeHandle};
+use temper_kernel::served::FindsTables;
+use temper_kernel::start::{ReadAnswer, StartFailure, StartRead};
+use temper_kernel::{ActorMachine, DueTimer, MachineError, MakesMachine, OnNode, Txn};
 use temper_sim::{Event, Failure, NodeView, Request, Scenario, Schedule, Sim, Step, World};
 
 const NOTE: &str = "note-doorless";
@@ -47,8 +48,30 @@ impl ActorMachine for Forgets {
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         self.0.runs_in(running)
     }
-    fn serves(&mut self, bundle: Option<&HeldBundle>) {
-        self.0.serves(bundle);
+    fn serves(&mut self, given: &impl FindsTables, actor: &ScopeHandle<ActorScope>) {
+        self.0.serves(given, actor);
+    }
+    fn can_serve(&mut self, txn: &mut impl OnNode) -> bool {
+        self.0.can_serve(txn)
+    }
+    /// What may hand a door again, so once the door is gone this follows nothing, as an app with one bundle does.
+    fn follow_the_pointer(
+        &mut self,
+        row: Option<&[u8]>,
+        given: &impl FindsTables,
+        doors: &impl MakesDoors,
+        running: Option<&RunningScope>,
+    ) -> Result<(), MachineError> {
+        if FORGETS.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        self.0.follow_the_pointer(row, given, doors, running)
+    }
+    fn keeps_overdue_to(&mut self, pace: OverduePace) {
+        self.0.keeps_overdue_to(pace);
+    }
+    fn overdue_pace(&self) -> Option<&OverduePace> {
+        self.0.overdue_pace()
     }
     fn answers_through(&mut self, doors: &impl MakesDoors, running: &RunningScope) {
         if !FORGETS.load(Ordering::Relaxed) {
@@ -64,6 +87,12 @@ impl ActorMachine for Forgets {
     fn read_at_start(&self) -> Result<ReadAnswer, StartFailure> {
         self.0.read_at_start()
     }
+    fn started_on(&mut self, read: StartRead) {
+        self.0.started_on(read);
+    }
+    fn read_by_start(&self) -> StartRead {
+        self.0.read_by_start()
+    }
     fn told_on_nothing(
         &mut self,
         running: Option<&RunningScope>,
@@ -74,6 +103,14 @@ impl ActorMachine for Forgets {
     }
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         self.0.handle(request, txn)
+    }
+    fn handle_on_node(
+        &mut self,
+        request: &[u8],
+        given: &impl FindsTables,
+        txn: &mut impl OnNode,
+    ) -> Option<Result<Vec<u8>, MachineError>> {
+        self.0.handle_on_node(request, given, txn)
     }
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
         self.0.on_timer(timer, txn)
