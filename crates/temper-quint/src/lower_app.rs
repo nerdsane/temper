@@ -1756,9 +1756,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                 input: value_of_field(self, "input")?.expr,
                 paths: self.read_paths(module, self.literal_field(module, payload, "paths")?)?,
             },
-            "GiveGrant" | "TakeGrant" => {
-                FollowOn::Grant(self.read_grant(module, form == "GiveGrant", payload, env, below.child())?)
-            }
+            "GiveGrant" | "TakeGrant" => FollowOn::Grant(Box::new(self.read_grant(
+                module,
+                form == "GiveGrant",
+                payload,
+                env,
+                below.child(),
+            )?)),
             _ => {
                 return self
                     .lowering
