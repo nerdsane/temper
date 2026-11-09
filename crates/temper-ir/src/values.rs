@@ -288,11 +288,8 @@ pub struct OpaqueId(Text, Option<usize>);
 
 /*~ } ~*/
 
-/// What stands between a parent's id and a child's own part (S-COMMIT-04).
-const CHILD_PART: u8 = b'.';
-
-/// Where the last child part of an id's text stands, if it holds one, read from the right, so a root's id may hold what
-/// stands between the parts and an own part may not.
+/// Where the last child part of an id's text stands, if it holds one: the `.` between a parent's id and a child's own
+/// part (S-COMMIT-04), read from the right, so a root's id may hold one and an own part may not.
 fn last_child_part(text: &[u8]) -> Option<usize> {
     let mut at = text.len();
     while at > 0
@@ -301,7 +298,7 @@ fn last_child_part(text: &[u8]) -> Option<usize> {
     {
         at = at.saturating_sub(1);
         if let Some(byte) = text.get(at) {
-            if *byte == CHILD_PART {
+            if *byte == b'.' {
                 return Some(at);
             }
         }
@@ -596,7 +593,7 @@ impl OpaqueId {
     /// wire's one form of a child's id, and the only reading of an id.
     pub fn of_child(parent: &Self, own: &str) -> Self {
         let mut text = String::from(parent.0.as_str());
-        text.push(char::from(CHILD_PART));
+        text.push('.');
         text.push_str(own);
         Self::new(text)
     }
