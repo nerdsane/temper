@@ -1777,7 +1777,7 @@ impl MoveMachine {
 
 /// Every commit of this actor's log, as the transaction sees it.
 pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, MachineError> {
-    let rows = txn.list(LOG_PREFIX, b"", usize::MAX)?;
+    let rows = commit_rows(txn)?;
     rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect()
 }
 
