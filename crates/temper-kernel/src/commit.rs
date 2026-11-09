@@ -1388,7 +1388,9 @@ impl MoveMachine {
     /// Does the app's policy let this move go on?
     fn ask_policy(&self, one: &Move, action: &Action, records: &ActorRecords, moved: &Moved) -> Result<(), RefusedFor> {
         let Some(under) = &self.door else {
-            return Ok(());
+            return Err(RefusedFor::EngineError {
+                why: String::from("no host has handed this machine a policy door"),
+            });
         };
         let request = PolicyRequest::for_move(one, action, records, moved, &under.authority);
         match under.door.decide(&request) {
