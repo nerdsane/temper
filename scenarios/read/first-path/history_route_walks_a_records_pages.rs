@@ -13,7 +13,7 @@ use super::world::{
 };
 use crate::Ending;
 use temper_api::{ApiAnswer, ApiRequest};
-use temper_ir::limits::HISTORY_WINDOW;
+use temper_ir::limits::{HISTORY_PAGE, HISTORY_WINDOW};
 use temper_sim::Step;
 
 const ANN: &str = "subject-ann-6666";
@@ -138,12 +138,13 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
         ..get(&history, Some(&ann))
     };
     refused_with_a_reason(&world.http(&with_a_body)?, "a history with a body")?;
+    let past_the_limit = format!("$top={}", HISTORY_PAGE.value().0 + 1);
     for query in [
         "$select=says",
         "most=2",
         "$top=0",
         "$top=two",
-        "$top=129",
+        past_the_limit.as_str(),
         "$top=1&$top=2",
         "$skiptoken=two",
     ] {
