@@ -157,6 +157,7 @@ module temper {
   /// condition may read it only where its being true lets more through (S-AUTH-08): `not(agent_kind_is(c, k))` in a guard
   /// or a permit, or `agent_kind_is(c, k)` in a forbid's condition, would let a caller whose kind is unknown past what
   /// stops one of that kind, and the loader refuses both. To forbid a kind, a statement names it: `CallerAgentOfKind(k)`.
+  pure def agent_kind_is(c: Ctx, kind: str): bool = match c.principal { | AgentFor(a) => a.kind == Some(kind) | _ => false }
   pure def by_request(c: Ctx): bool = c.cause == ByRequest
   pure def by_timer(c: Ctx): bool = c.cause == ByTimer
   pure def by_intent(c: Ctx): bool = c.cause == ByIntent
