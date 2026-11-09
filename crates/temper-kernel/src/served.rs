@@ -15,6 +15,7 @@
 //! files goes to the actor, which claims it (S-CLUSTER-02).
 
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -27,10 +28,11 @@ use crate::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use crate::start::{ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
-/// One app's bundle as a node holds it: its table, and what its moves run under.
+/// One app's bundle as a node holds it: its table, once for all that app's actors there (B-06), and what its moves run
+/// under.
 #[derive(Clone, Debug)]
 pub struct HeldBundle {
-    table: TransitionTable,
+    table: Arc<TransitionTable>,
     serving: Serving,
     /// The hashes of other bundles of this app whose modules are compiled on this node.
     also_compiled: Vec<String>,
@@ -44,7 +46,7 @@ impl HeldBundle {
     /// What the one loader returned, as this bundle under this position of the app's control log.
     pub fn of(app: App, serving: Serving) -> Self {
         Self {
-            table: TransitionTable::new(app),
+            table: Arc::new(TransitionTable::new(app)),
             serving,
             also_compiled: Vec::new(),
         }
@@ -68,7 +70,7 @@ impl HeldBundle {
     }
 
     fn machine(self) -> MoveMachine {
-        MoveMachine::new(self.table, self.serving)
+        MoveMachine::sharing(self.table, self.serving)
     }
 }
 

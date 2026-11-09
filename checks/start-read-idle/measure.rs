@@ -21,14 +21,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use temper_ir::kinds::action::{Action, Effect, FollowOn, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Sources, Target};
+use temper_ir::kinds::door::{Destination, Door, Endpoint, Reach, Scheme};
 use temper_ir::kinds::expr::{BinaryOp, Expr};
 use temper_ir::kinds::policy::{ActionRef, Decision, Policy, ReadFields, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::App;
-use temper_ir::limits::{ACTOR_IDLE_PERIOD, LOG_TAIL_COMMITS};
+use temper_ir::limits::{ACTOR_IDLE_PERIOD, LOG_TAIL_COMMITS, Milliseconds};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Type, Value};
 use temper_kernel::commit::{MachineFrom, MoveReply, MoveRequest, MoveTable, Serving};
@@ -38,7 +39,8 @@ use temper_kernel::scope::mint_running;
 use temper_kernel::served::HeldBundle;
 use temper_kernel::start::StartRead;
 use temper_kernel::{ActorMachine, MachineError, Row, Txn};
-use temper_sim::{BucketWork, Event, Failure, Options, Scenario, Sim, Step, World};
+use temper_sim::outside::{Answer, Outside, Turn};
+use temper_sim::{BucketWork, Event, Failure, Options, OutsideWork, Scenario, Sim, Step, World};
 use temper_step::TransitionTable;
 
 /// The seeds measured. Each is one schedule, and the numbers are the worst of them.
@@ -54,6 +56,16 @@ const SLOW_DRIVE_READ_BYTES_PER_S: u64 = 13_000_000;
 /// The slow-network profile's worst charge for a remote round trip (section 16). B-06 is not measured on it, so it is
 /// shown and decides nothing.
 const SLOW_NETWORK_TRIP_MS: u64 = 215;
+/// An idle cluster's trips to the bucket per minute, three nodes' lease renewals and timer scans counted: B-07's first
+/// number, the worst seed's first measurement. It only tightens.
+const IDLE_TRIPS_PER_MINUTE: u64 = 193;
+/// The bytes a node holds of a small app whose actors are all idle, across a cluster of three: B-07's first number,
+/// below v1's 90 to 100 MB per app process. A little over its first measurement, 21,789, since the IR's own types
+/// may grow without an idle app holding more of what it touched, and it only tightens.
+const IDLE_APP_BYTES: u64 = 32 * 1_024;
+/// How many times a far side says it is busy, each wait twice the last from a second, so that a retry waits far past an
+/// idle actor's unload.
+const BUSY_TURNS: usize = 6;
 /// How long an idle stretch goes.
 const STRETCH_MS: u64 = 10 * 60 * 1_000;
 /// How the fixture's sizes go up.
@@ -499,7 +511,8 @@ fn idle_stretch(seed: u64, count: u64, unloaded: bool) -> Done<Idle> {
         run.moved(from, actor, "Hold", vec![])?;
         run.moved(from, actor, "Note", vec![])?;
     }
-    run.pass(4 * IDLE_MS)?;
+    // The stated idle period, past what is left of the last commits' work on their way to the bucket.
+    run.pass(ACTOR_IDLE_PERIOD.value().0)?;
     for actor in &actors {
         if unloaded != run.heard.unloaded.contains(actor) {
             return Err(format!("{actor} was to be unloaded {unloaded} and has not gone that way"));
@@ -697,10 +710,193 @@ fn memory(broken: &mut Vec<String>) -> Done<()> {
             "B-07: a machine keeps {many} bytes after 201 moves and {few} after 3, so what it keeps grows with the records it touched"
         ));
     }
+    if few >= bundle_bytes {
+        broken.push(format!(
+            "B-06: a machine keeps {few} bytes and its app's bundle takes {bundle_bytes}, so each machine holds its own copy, and a node should hold one per app"
+        ));
+    }
+    let across_the_cluster = bundle_bytes * NODES.len() as u64;
+    if across_the_cluster > IDLE_APP_BYTES {
+        broken.push(format!(
+            "B-07: an idle app holds {across_the_cluster} bytes across the cluster, past {IDLE_APP_BYTES}"
+        ));
+    }
+    Ok(())
+}
+
+// ---- What a node keeps loaded ----
+
+/// What pays: a payment asks a far side once, and its outcome is a move of its own.
+#[derive(Debug)]
+struct PaymentsApp;
+
+impl MoveTable for PaymentsApp {
+    fn table() -> TransitionTable {
+        TransitionTable::new(payments())
+    }
+    fn serving() -> Serving {
+        Serving {
+            bundle: "bundle-of-payments".to_owned(),
+            control_position: 1,
+        }
+    }
+}
+
+const FAR_HOST: &str = "far.declared.example";
+const FAR_TARGET: &str = "/v1/charge";
+
+fn far_door() -> Door {
+    Door::Destination(Destination {
+        name: name("far"),
+        deadline: Milliseconds(120_000),
+        honours_keys: true,
+        may_carry_personal_data: false,
+        keeps_keys_for: None,
+        status_query: None,
+        at_most_once: false,
+        reach: Reach::Endpoint(Endpoint {
+            scheme: Scheme::Http,
+            host: FAR_HOST.to_owned(),
+            port: 80,
+            path_prefix: "/v1/".to_owned(),
+            streamed: None,
+        }),
+    })
+}
+
+fn payments() -> App {
+    let live = || Sources::Statuses(vec![name("Live")]);
+    let text = |value: &str| Value::Text(value.to_owned());
+    let call = FollowOn::OutsideCall {
+        destination: name("far"),
+        request: Expr::Literal(Value::Record(BTreeMap::from([
+            (name("method"), text("POST")),
+            (name("path"), text("charge")),
+            (name("body"), text("{}")),
+        ]))),
+        paths: OutcomePaths {
+            applied: Some(name("Settle")),
+            failed: Some(name("Settle")),
+            unknown: Some(name("Settle")),
+            refused: Some(name("Settle")),
+        },
+    };
+    let becomes = |status: &str| {
+        vec![Effect::Set {
+            on: Target::This,
+            field: name("status"),
+            value: to(status),
+        }]
+    };
+    let mut pay = action("Pay", Sources::Absent, vec![], becomes("Live"), vec![call]);
+    pay.record = name("Payment");
+    let mut settle = action("Settle", live(), vec![], becomes("Done"), vec![]);
+    settle.record = name("Payment");
+    let actions = vec![pay, settle];
+    let moves = Statement {
+        decision: Decision::Permit,
+        who: Who::Caller(CallerKind::AgentForPerson),
+        what: What::Moves {
+            record: RecordRef(name("Payment")),
+            actions: actions.iter().map(|one| ActionRef(one.name.clone())).collect(),
+        },
+        condition: None,
+    };
+    App {
+        records: vec![record("Payment", None)],
+        policy: Policy {
+            groups: vec![],
+            roles: vec![],
+            statements: vec![moves],
+        },
+        actions,
+        rules: vec![],
+        timers: vec![],
+        imports: vec![],
+        doors: vec![far_door()],
+        module_contracts: vec![],
+        converters: vec![],
+        limits: vec![],
+    }
+}
+
+/// A node unloads an actor only when nothing is pending but its armings: while a far side is busy and the retry waits,
+/// far longer than its idle period, the actor stays, and once its effect has its outcome it goes (S-CLUSTER-06).
+fn pending_keeps_it_loaded(seed: u64, broken: &mut Vec<String>) -> Done<()> {
+    const PAYMENT: &str = "payment-1";
+    let world = Outside::new(seed);
+    world.end_seeded_faults();
+    let far = std::net::IpAddr::V4(std::net::Ipv4Addr::new(93, 184, 216, 40));
+    world.name(FAR_HOST, vec![vec![far]]);
+    let mut turns = vec![Turn::Answer(Answer::plain(503, "")); BUSY_TURNS];
+    turns.push(Turn::Answer(Answer::plain(200, "{}")));
+    world.turns(far, FAR_TARGET, turns);
+    let options = Options {
+        nodes: NODES.to_vec(),
+        faults: vec![],
+        idle_ms: IDLE_MS,
+        outside: Some(OutsideWork {
+            world: world.clone(),
+            doors: vec![far_door()],
+        }),
+        ..Options::default()
+    };
+    let mut heard = Heard::default();
+    let mut sim = Sim::<MachineFrom<PaymentsApp>>::start(seed, options, &mut heard).map_err(said)?;
+    let body = MoveRequest {
+        action: name("Pay"),
+        record: OpaqueId::new(PAYMENT.to_owned()),
+        input: vec![],
+        principal: the_agent(),
+        key: "pay-1".to_owned(),
+        trace_context: vec![],
+        platform_positions: vec![],
+    }
+    .to_bytes()
+    .map_err(|why| format!("{why:?}"))?;
+    sim.call(1, PAYMENT, &body, &mut heard).map_err(said)?;
+    sim.drive(&mut heard, |_| true, |_| false).map_err(said)?;
+    let mut waited_ms = 0;
+    while world.heard().len() <= BUSY_TURNS {
+        if waited_ms > STRETCH_MS {
+            return Err(format!("the far side heard {} attempts in {waited_ms} ms", world.heard().len()));
+        }
+        if heard.unloaded.contains(PAYMENT) {
+            broken.push(format!(
+                "S-CLUSTER-06: seed {seed}: a node unloaded an actor after {} attempts with its effect pending",
+                world.heard().len()
+            ));
+            return Ok(());
+        }
+        sim.pass(IDLE_MS / 5, &NODES, &mut heard).map_err(said)?;
+        waited_ms += IDLE_MS / 5;
+    }
+    println!("pending, seed {seed}: the actor stayed loaded through {} attempts over {waited_ms} ms", world.heard().len());
+    sim.pass(4 * IDLE_MS, &NODES, &mut heard).map_err(said)?;
+    if !heard.unloaded.contains(PAYMENT) {
+        broken.push(format!(
+            "S-CLUSTER-06: seed {seed}: an actor with nothing left pending did not unload in {} ms, with its idle period {IDLE_MS} ms",
+            4 * IDLE_MS
+        ));
+    }
     Ok(())
 }
 
 // ---- What decides ----
+
+/// What these three entries promise and this can't measure yet, each with what it waits on. `promises/held.txt` holds
+/// the rows until they are gone.
+const NOT_YET: [&str; 9] = [
+    "S-CLUSTER-06: overdue fires released at B-10's stated rate, which B-10's unit states",
+    "S-CLUSTER-06: pending intents, messages and runs keep an actor loaded: only outside effects exist to pend yet",
+    "S-CLUSTER-06: a control actor stays loaded while a change it committed is unanswered: no change is answered yet (deploy-one-node)",
+    "B-06: installing a new version refuses no read and keeps reads within the warm budget: no node adopts a deploy yet (deploy-one-node)",
+    "B-06: the time from a commit to its index row: no index actor yet (S-READ-04)",
+    "B-06: machine code generated at a start: no module runs yet",
+    "B-06, B-07: the confirming-bucket profile: no real run has set its charge, so slow-drive measures alone (B-03)",
+    "B-07: resident memory in a soak of the real binary after a burst or an install: no serving binary on main yet",
+    "B-07: every kernel cache within its declared bytes: no kernel crate holds a cache yet",
+];
 
 /// Whether the second number is within what the digits of a position or a time allow of the first.
 const fn about_the_same(first: u64, second: u64) -> bool {
@@ -821,6 +1017,16 @@ fn idling(seed: u64, broken: &mut Vec<String>) -> Done<()> {
                 "B-07: seed {seed}: an idle cluster's work grew with its actors: {few:?} and then {many:?}"
             ));
         }
+        let per_minute = many.nodes.trips() * 60_000 / STRETCH_MS;
+        println!(
+            "idle, seed {seed}: the cluster makes {per_minute} trips to the bucket a minute, {} bytes written",
+            many.nodes.bytes_written * 60_000 / STRETCH_MS
+        );
+        if per_minute > IDLE_TRIPS_PER_MINUTE {
+            broken.push(format!(
+                "B-07: seed {seed}: an idle cluster makes {per_minute} trips to the bucket a minute, past {IDLE_TRIPS_PER_MINUTE}"
+            ));
+        }
     }
     Ok(())
 }
@@ -831,11 +1037,22 @@ fn check(broken: &mut Vec<String>) -> Done<()> {
         ACTOR_IDLE_PERIOD.value().0,
         LOG_TAIL_COMMITS.value().0
     );
+    if temper_sim::idle_ms_on_plain_settings() != ACTOR_IDLE_PERIOD.value().0 {
+        broken.push(format!(
+            "B-07: a node on plain settings keeps an idle actor {} ms and the stated period is {} ms",
+            temper_sim::idle_ms_on_plain_settings(),
+            ACTOR_IDLE_PERIOD.value().0
+        ));
+    }
     memory(broken)?;
     for seed in SEEDS {
         starts(seed, broken)?;
         idling(seed, broken)?;
         one_due_among_many(seed, OTHERS * TIMES, broken)?;
+        pending_keeps_it_loaded(seed, broken)?;
+    }
+    for line in NOT_YET {
+        println!("not yet: {line}");
     }
     Ok(())
 }

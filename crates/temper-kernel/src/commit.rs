@@ -42,6 +42,7 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
@@ -1363,7 +1364,8 @@ impl core::fmt::Debug for BundleOf {
 /// Decide and fold for an actor of an app's records: each request one move, each move one commit row.
 #[derive(Debug)]
 pub struct MoveMachine {
-    table: TransitionTable,
+    /// Shared with every other machine of its app on this node, which holds the bundle once (B-06).
+    table: Arc<TransitionTable>,
     serving: Serving,
     door: Option<UnderPolicy>,
     watch: Option<Box<dyn MoveWatch>>,
@@ -1374,7 +1376,12 @@ pub struct MoveMachine {
 }
 
 impl MoveMachine {
-    pub const fn new(table: TransitionTable, serving: Serving) -> Self {
+    pub fn new(table: TransitionTable, serving: Serving) -> Self {
+        Self::sharing(Arc::new(table), serving)
+    }
+
+    /// A machine of an app its node already holds.
+    pub(crate) fn sharing(table: Arc<TransitionTable>, serving: Serving) -> Self {
         Self {
             table,
             serving,
@@ -1474,7 +1481,8 @@ impl MoveMachine {
     pub(crate) fn load_bundle(&mut self, running: Option<&RunningScope>) -> Result<(), StartFailure> {
         if let (Some(bundle_of), Some(RunningScope::Actor(actor))) = (&self.bundle_of, running) {
             let app = actor.scope().app_scope().app();
-            self.table = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
+            let loaded = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
+            self.table = Arc::new(loaded);
         }
         Ok(())
     }

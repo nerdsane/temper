@@ -235,6 +235,8 @@ pub enum Step {
     FreeDisk(u64),
     /// This node keeps this actor loaded, however long it is idle, until it lets it go.
     Pin(u64, String),
+    /// This node stops keeping this actor loaded, and its idle time starts now.
+    Unpin(u64, String),
     /// This node lets this actor go as soon as it has nothing to do.
     LetGo(u64, String),
     /// The machine on this node has adopted this change for this app. Its memory of that outlives
@@ -1574,6 +1576,7 @@ impl<A: Actor> Cluster<A> {
             Step::NoRoom(n, for_ms) => self.fill_disk(n, for_ms),
             Step::FreeDisk(n) => self.free_disk(n),
             Step::Pin(n, actor) => self.engine_step(n, EngineInput::Pin { actor }),
+            Step::Unpin(n, actor) => self.engine_step(n, EngineInput::Unpin { actor }),
             Step::LetGo(n, actor) => self.engine_step(n, EngineInput::LetGo { actor }),
             Step::Adopt { node, app, change } => {
                 self.adopted

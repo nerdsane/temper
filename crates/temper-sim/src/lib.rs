@@ -469,6 +469,12 @@ pub const LAST_PLANTED_STEP: &str = "the last planted step";
 /// How a run says every step of a plant was allowed.
 pub const PLANTED_STEPS_WENT_THROUGH: &str = "the planted steps all went through";
 
+/// How long an idle actor stays loaded on a node on plain settings, as the runtime has it.
+#[must_use]
+pub fn idle_ms_on_plain_settings() -> u64 {
+    temperd_execution::Config::default().idle_ms
+}
+
 /// What the bucket was asked of one key, or of one prefix's listing, counted at the I/O boundary as each request reaches
 /// it (section 16's deterministic work counters).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2368,6 +2374,11 @@ impl<M: MakesMachine> Sim<M> {
                 if self.cluster.booted(node) && !self.cluster.paused(node) {
                     let asks = self.outside_work.turn(node, self.cluster.elapsed_ms());
                     asked.extend(asks.into_iter().map(|ask| (node, ask)));
+                    for (actor, keep) in self.outside_work.kept(node) {
+                        let actor = runtime_name(&actor);
+                        let step = if keep { Step::Pin(node, actor) } else { Step::Unpin(node, actor) };
+                        self.take_alone(step, scenario)?;
+                    }
                 }
             }
             if asked.is_empty() {
