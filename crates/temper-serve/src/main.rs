@@ -25,14 +25,14 @@ use temper_egress::client::Client;
 use temper_egress::vault::Vault;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::pointers::{Asked as AskedOfActor, NodeFacts, NodeWork, OpenWork, Pointers, Standing};
-use temper_host::{BundleStore, Given, Hosted};
+use temper_host::{BundleStore, FollowsGrants, Given, Hosted};
 use temper_io::listen::{Reading, take_requests};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::{bundle_hash, sha256};
 use temper_ir::kinds::App;
-use temper_ir::limits::{BOOT_ASK_AGAIN, Count, DepthLeft, RECURSION, WAKE_SCAN_EVERY};
+use temper_ir::limits::{BOOT_ASK_AGAIN, Count, DepthLeft, POINTER_TURN_EVERY, RECURSION, WAKE_SCAN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load, verdicts_among};
@@ -58,8 +58,6 @@ use temperd_s3::PlainSettings;
 const REGION: &str = "us-east-1";
 /// The curve an issuer's key is on.
 const CURVE: &str = "P-256";
-/// How long this node waits between its turns at its apps' pointers.
-const POINTERS_EVERY_MS: u64 = 50;
 
 /// Why this program did not serve.
 enum WillNotServe {
@@ -323,6 +321,50 @@ impl HeldGrants for GrantsHere {
     }
 }
 
+/// What this life of the node follows of the grants of each app it finds as it runs, by its control actor's name: an
+/// app's control actor that has committed anything has a place here, which a machine of that app decides under.
+#[derive(Clone, Debug, Default)]
+struct LearnedGrants(Latest<Vec<(String, GrantsHere)>>);
+
+impl LearnedGrants {
+    /// What this life keeps of the grants of the app of this control actor, from now on if it kept nothing yet.
+    fn of_control(&self, control: &str) -> GrantsHere {
+        self.0.change(|all| {
+            let all = all.get_or_insert_with(Vec::new);
+            if let Some((_, here)) = all.iter().find(|(name, _)| name == control) {
+                return here.clone();
+            }
+            let here = GrantsHere::default();
+            all.push((control.to_owned(), here.clone()));
+            here
+        })
+    }
+
+    /// Each app this follows, as a following of its control actor.
+    fn followed(&self) -> Vec<FollowedGrants> {
+        let all = self.0.read().unwrap_or_default();
+        all.into_iter()
+            .map(|(control, here)| FollowedGrants::of(control, Box::new(here)))
+            .collect()
+    }
+
+    /// Those whose control actor this life has not yet heard from.
+    fn unheard(&self) -> Vec<FollowedGrants> {
+        let all = self.0.read().unwrap_or_default();
+        let unheard = all.into_iter().filter(|(_, here)| here.adopted().is_none());
+        unheard
+            .map(|(control, here)| FollowedGrants::of(control, Box::new(here)))
+            .collect()
+    }
+}
+
+impl FollowsGrants for LearnedGrants {
+    fn of_app(&self, app: &ScopeHandle<AppScope>) -> Option<Box<dyn HeldGrants>> {
+        let control = format!("{}{CONTROL_ACTOR}", app.app_key_prefix());
+        Some(Box::new(self.of_control(&control)))
+    }
+}
+
 /// The bundles this node starts with. An app is named by the operator's command line, and no request or record picks
 /// its scope: what the runtime would call its control actor is what the one door mints from.
 fn bundles_of(
@@ -383,7 +425,7 @@ fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, one: &FollowedGrants, body
 fn follow_grants(
     node: &Node<Hosted<PlatformMachine>>,
     followed: &[FollowedGrants],
-    told: Vec<FollowedGrants>,
+    (told, learned): (Vec<FollowedGrants>, Option<LearnedGrants>),
 ) -> Result<(), WillNotServe> {
     for one in followed {
         if let Some(body) = one.ask() {
@@ -400,8 +442,26 @@ fn follow_grants(
                 adopt_grants(&on_this_node, one, &body);
             }
         }
+        // An app this node finds as it runs: what its control actor commits is what it decides under, from the first.
+        let started_with = told.iter().any(|one| one.control() == commit.actor);
+        if let Some(learned) = learned
+            .as_ref()
+            .filter(|_| !started_with && is_a_control_actor(&commit.actor))
+        {
+            learned.of_control(&commit.actor);
+            for one in learned.followed().iter().filter(|one| one.control() == commit.actor) {
+                if let Some(body) = one.ask() {
+                    adopt_grants(&on_this_node, one, &body);
+                }
+            }
+        }
     };
     node.run_off_handlers(hear_commits).map_err(|_| WillNotServe::Node)
+}
+
+/// Is this the name of an app's control actor?
+fn is_a_control_actor(actor: &str) -> bool {
+    matches!(mint_running(actor), Ok(RunningScope::Actor(held)) if held.scope().actor().as_str() == CONTROL_ACTOR)
 }
 
 /// The node, the API and what its answers are made with: everything a connection needs.
@@ -414,6 +474,8 @@ struct Shell {
     vault: Option<Arc<Vault<RootKey>>>,
     /// What this node holds of each app's grants that a machine may be waiting on.
     followed: Vec<FollowedGrants>,
+    /// What it follows of the grants of each app it found as it ran.
+    learned: Option<LearnedGrants>,
     /// What makes each request's nonce its own: a digest of the root key's file, this boot, and how many came before it.
     seed: KeyBytes,
     boot: u64,
@@ -465,6 +527,11 @@ impl Shell {
         for one in &self.followed {
             if let Some(body) = one.next_ask(Node::<Hosted<PlatformMachine>>::now_ms()) {
                 adopt_grants(&self.node, one, &body);
+            }
+        }
+        for one in self.learned.iter().flat_map(LearnedGrants::unheard) {
+            if let Some(body) = one.ask() {
+                adopt_grants(&self.node, &one, &body);
             }
         }
         let mut turn = self
@@ -650,7 +717,7 @@ impl NodeFacts for OnThisNode<'_> {
 fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>) -> Result<(), WillNotServe> {
     let mut pointers = Pointers::default();
     let mut replies: Vec<(AskedOfActor, Option<Vec<u8>>)> = Vec::new();
-    node.keep_running(POINTERS_EVERY_MS, move |node| {
+    node.keep_running(POINTER_TURN_EVERY.value().0, move |node| {
         let board = node.board_rows();
         if board.is_empty() && replies.is_empty() {
             return;
@@ -719,11 +786,16 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let mut api = Api::new(KeyMaterial::from_bytes(seed));
     let (bundles, followed) = bundles_of(&settings.apps, &settings.overdue_fires, &mut api)?;
     let mut given = Given::from(bundles);
+    let mut learned = None;
     if let Some(stores) = &settings.stores {
-        given = given.finding_others_in(BundleStore {
-            at: stores.clone(),
-            read: stored_in,
-        });
+        let following = LearnedGrants::default();
+        given = given
+            .finding_others_in(BundleStore {
+                at: stores.clone(),
+                read: stored_in,
+            })
+            .following_grants_by(Box::new(following.clone()));
+        learned = Some(following);
         api.find_others_in(Box::new(AdmissionStores(stores.clone())));
     }
     let node = Node::start(
@@ -748,6 +820,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         stores: settings.stores,
         vault,
         followed,
+        learned: learned.clone(),
         seed,
         boot,
         requests: AtomicU64::new(0),
@@ -759,7 +832,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         },
     );
     let told = shell.followed.iter().map(FollowedGrants::again).collect();
-    follow_grants(&shell.node, &shell.followed, told)?;
+    follow_grants(&shell.node, &shell.followed, (told, learned))?;
     say(&format!("serve: listening on {}", settings.listen));
     let reading = |held: &[u8]| match frame(held) {
         Framing::More => Reading::More,
