@@ -324,7 +324,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code: what `vendor/temperd/crates/runtime/src/node.rs` starts a node on.
 - **Fixed:** this push. `Config::waits_for_its_lease`, on in `Config::of_a_node`, holds what comes in until the node has its lease, as the seam does. It leaves the seam off on a real node, where a lapsed lease ends the process, which `checks/44-serve-runs` holds, and it is one line to take back if the lead turns the seam on there.
 
-## 55. A log the kernel runs committed whatever a caller sent it
+## 60. A log the kernel runs committed whatever a caller sent it
 
 - **Scenario:** `caller_text_stops_at_its_type` seed 1, and `a_proposal_holds_only_bundle_hashes` seed 1.
 - **Found at:** 4a47a500, on seeds 1 to 3 of each.
@@ -340,13 +340,21 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code.
 - **Fixed:** c900235f, on that branch: the first answer says it too.
 
-## 57. A commit kept a caller's key and trace context as whatever came
+## 59. A commit kept a caller's key and trace context as whatever came
 
 - **Scenario:** `a_key_and_a_trace_stop_at_their_types` seed 1, and `a_control_key_stops_at_its_type` seed 1.
 - **Found at:** c2c12bb48, on seeds 1 to 3 of each.
 - **Wrong:** A key of any bytes within its bound went in a commit, so one with line ends or a control character did, and a control actor took any at all. A trace context was any bytes. So what a caller pasted there reached the log untyped, against S-DOOR-09 and C-03.
 - **Where:** our code, `crates/temper-kernel/src/commit.rs` and `control.rs`.
 - **Fixed:** this push. A key is a `CallerKey` and a trace context a `TraceContext`, each in `crates/temper-kernel/src/facts.rs`, read at the commit line itself, and `checks/44-secret-type` holds that.
+
+## 57. Admission refused every bundle: this release's key named a checker that no longer ran
+
+- **Scenario:** none: this is the admission program itself, which the simulator doesn't run. Used as a user, `temper-admission --bundle docs/first-run/spec.qnt --store <dir>` with its pinned tools, `docs/used-as-a-user/user-breaker.md`.
+- **Found at:** 1aaa8c75.
+- **Wrong:** it said `admission: will not run: the proof checker is not the one this release's key names`, of every bundle, `docs/first-run/spec.qnt` among them, so no new app could be served on main. `checks/44-serve-runs` and `tools/first-run/run.sh` stop here too. The checker moved to `small-checker-4` (074c4c924) and `small-checker-5` (7cf0dd7fb) with new rules, while `THIS_RELEASE` stayed at 3 and the table's old hash. FIRST-RUN's run at 9f228485 has neither move. `checks/44-admission-no-modes` holds the pair, but `checks/admission-binary/fixtures.rs` adds what it finds to a check already red on another line, and the gate that runs it was hours behind.
+- **Where:** our code: `PROOF_CHECKER_VERSION` in `crates/temper-ir/src/limits.rs` and `PROOF_CHECKER_TABLE` in `crates/temper-ir/src/verdict_record.rs`.
+- **Fixed:** this push: the key names `small-checker-5` and its table, and `CHECKER_RELEASES` has the new row. The next rule added to the table stops admission again until its author moves the key with it.
 
 # Part 2: bugs in the DST harness itself
 

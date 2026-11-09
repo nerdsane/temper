@@ -2206,27 +2206,20 @@ impl AppOnTheStep {
 
 // ---- a state's bytes ----
 
-/// How many bits of a count each of its bytes holds.
-const SEVEN_BITS: u32 = 7;
-
 /// A count, in as few bytes as it needs, seven bits to a byte, the high ones first and each byte but the last with its
 /// top bit set. It has one form, so that one state has one set of bytes, and stored states are the search's memory.
 fn put_count(count: usize, out: &mut Vec<u8>) {
-    let count = place_number(count);
-    let mut shift = 0;
-    while let Some(higher) = shift_up(shift).filter(|higher| count.checked_shr(*higher).unwrap_or(0) != 0) {
-        shift = higher;
+    let start = out.len();
+    let mut left = place_number(count);
+    out.push(u8::try_from(left & 0x7f).unwrap_or(0));
+    left >>= 7;
+    while left != 0 {
+        out.push(u8::try_from(left & 0x7f).unwrap_or(0) | 0x80);
+        left >>= 7;
     }
-    while shift != 0 {
-        out.push(u8::try_from(count.checked_shr(shift).unwrap_or(0) & 0x7f).unwrap_or(0) | 0x80);
-        shift = shift.saturating_sub(SEVEN_BITS);
+    if let Some(written) = out.get_mut(start..) {
+        written.reverse();
     }
-    out.push(u8::try_from(count & 0x7f).unwrap_or(0));
-}
-
-/// Seven bits further along a count, if that is still in it.
-fn shift_up(shift: u32) -> Option<u32> {
-    shift.checked_add(SEVEN_BITS).filter(|higher| *higher < u64::BITS)
 }
 
 /// Room for this many bytes, if there is any: a list with none still grows as it is written.

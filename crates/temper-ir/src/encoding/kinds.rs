@@ -13,7 +13,7 @@ use crate::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, 
 use crate::kinds::converter::Converter;
 use crate::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
-    Verifier,
+    Verifier, VerifierKind,
 };
 use crate::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, UnaryOp};
 use crate::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
@@ -928,26 +928,26 @@ impl Canonical for AppMessage {
 }
 
 impl Parts2 for Verifier {
-    type A = Name;
+    type A = VerifierKind;
     type B = Name;
-    //@ open spec fn a(&self) -> Name { self.name }
+    //@ open spec fn a(&self) -> VerifierKind { self.kind }
     //@ open spec fn b(&self) -> Name { self.key }
 
-    fn parts(&self) -> (&Name, &Name) {
-        (&self.name, &self.key)
+    fn parts(&self) -> (&VerifierKind, &Name) {
+        (&self.kind, &self.key)
     }
 
-    fn of(a: Name, b: Name) -> Self {
-        Self { name: a, key: b }
+    fn of(a: VerifierKind, b: Name) -> Self {
+        Self { kind: a, key: b }
     }
 }
 
 impl Canonical for Verifier {
-    //@ open spec fn encoded(&self) -> Seq<u8> { fields2(self.name, self.key) }
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields2(self.kind, self.key) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.key.is_value((levels - 2) as nat)
+    //@     levels > 1 && self.kind.is_value((levels - 2) as nat) && self.key.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.key.same_as(&other.key) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.kind.same_as(&other.kind) && self.key.same_as(&other.key) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
         write_parts2(self, out, spent(depth.deeper())?.child())
@@ -3655,6 +3655,31 @@ impl Canonical for Scheme {
             b'\x00' => Scheme::Http,
             b'\x01' => Scheme::Https,
             _ => return Err(InputError::Malformed { reading: "a scheme" }),
+        };
+        Ok((value, next))
+    }
+}
+
+impl Canonical for VerifierKind {
+    //@ open spec fn encoded(&self) -> Seq<u8> { seq![match *self { VerifierKind::RequestSignature => 0u8 }] }
+    //@ open spec fn is_value(&self, levels: nat) -> bool { true }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { *self == *other }
+
+    fn encode(&self, out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
+        out.push(match self {
+            VerifierKind::RequestSignature => b'\x00',
+        });
+        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
+        Ok(())
+    }
+
+    fn decode(input: &[u8], at: usize, _depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        //@ broadcast use lemma_holds_at_tag;
+        let (tag, next) = read_byte(input, at)?;
+        //@ proof { lemma_byte_form(input@, at as int); }
+        let value = match tag {
+            b'\x00' => VerifierKind::RequestSignature,
+            _ => return Err(InputError::Malformed { reading: "a verifier" }),
         };
         Ok((value, next))
     }

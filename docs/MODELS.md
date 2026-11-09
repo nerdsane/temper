@@ -122,7 +122,7 @@ Every row with route `proven` is here, and every row whose promise is about orde
 | S-EVOLVE-15 | dst | `conversion` | No move, fire or intent but its release, an intent refused naming Quarantine, an outcome held, a release to a valid state | A hold on the app, by S-EVOLVE-15's default; a run's pause |
 | S-OBSERVE-03 | dst | `telemetry` | One event per confirmed commit, re-sent under its id, with no commit of its own and no delay to a move, an outage losing none | What's in it |
 | S-OBSERVE-07 | dst | `refusal-counts` | One commit a period, each key once, only a crash loses a count | Causes, and a refusal from another tenant |
-| C-11 | proven | Every model above | This page | A row names held reasons in `promises/held.txt`: an independent plant round on the `on-host` models and on these new ones |
+| C-11 | proven | Every model above | This page | `promises/held.txt` holds this row. An independent plant round on the `on-host` models and on these new ones is still owed |
 | C-12 | proven | None: `checks/49-core-proofs`, `49-lean-*` | The core's code | Its own not-yet list |
 | B-01 | budget | `log` SC-5r, proof | No confirmed move lost, by design | The number is the simulator's |
 
@@ -146,7 +146,7 @@ A model is a design. These are the only ways the program is held to one, and mos
 
 So only `log` and three rules of `board` are walked against the program, and each new model's README says what it has. These stand on code on `main` or close to it, so they're where the next walks are worth writing: `policy-first`'s `door` against `MoveMachine::policy_first`, `grants`' `fold` against `grants_in` and `owners_in`, `board`'s row against `temper_host::pointers`, `stream`'s pages against `history.rs`, and `platform`'s bindings against `claim_pair`.
 
-Of the new models' rules (163 in all), three are walked and 14 have a scenario named. The rest have no scenario on `main` because the code isn't: their units are in each README. **That's the biggest gap on this page**, and only those units close it.
+Of the new models' rules (163 in all), three are walked and 14 have a scenario named. The rest have none named, most because their code isn't on `main` yet: each README says which unit brings it. **That's the biggest gap on this page**, and only those units close it.
 
 ## What the models found
 
@@ -161,6 +161,6 @@ Of the new models' rules (163 in all), three are walked and 14 have a scenario n
 
 ## What ran
 
-On 9 November 2026, on a workspace, each at the commit its `RESULTS.md` names. `checks/79-models-of-the-rest` ran on all 19 new models, on `index-chain` and on `isolation`: 59 sizes, with the new models' 163 rules, `index-chain`'s 14 and `isolation`'s 58 taken out, and walked `board` against the real control actor. All of it took 8 min 30 s of wall clock (7 min 34 s of CPU) on a machine sharing its 16 cores at load 60 or more, with the models' builds cached from a run before. That is what it adds to a gate run. Larger sizes than the check's ran where a README says. No plant agent has tried the new models, so each rule's removal is the author's own, as the older models' first rounds were: C-11's row stays held for that, and `promises/held.txt` is unchanged by this.
+On 9 November 2026, on a workspace, each at the commit its `RESULTS.md` names. `checks/79-models-of-the-rest` ran on all 19 new models, on `index-chain` and on `isolation`: 59 sizes, with the new models' 163 rules, `index-chain`'s 14 and `isolation`'s 58 taken out, and walked `board` against the real control actor. All of it passed at `254e2c6bb`, in 9 min 29 s of wall clock (8 min 56 s of CPU) on a shared workspace, with the models and `temper-kernel` built from cold there. That is about what it adds to a gate run. Larger sizes than the check's ran where a README says. No plant agent has tried the new models, so each rule's removal is the author's own, as the older models' first rounds were: C-11's row stays held for that, and `promises/held.txt` is unchanged by this.
 
 Not run: an independent plant round; the Quint models, which this work didn't touch; `index-chain`'s `actors` and `full` sizes and four of its rules, which take a minute or more each; `barrier` for a store that fences, whose results stand from `BASELINE.md`. The Verus proof wasn't changed.
