@@ -71,7 +71,7 @@ const POLICY: &[Rule] = &[
 const MODULE_HOST: &[Rule] = &[
     NoTests,
     NoWorld(&[]),
-    ListedReach(&["anyhow", "wasmtime"]),
+    ListedReach(&["anyhow", "wasmtime", "wasmtime_environ::trap_encoding::Trap"]),
     NoSuppression,
     NoPanic,
 ];
