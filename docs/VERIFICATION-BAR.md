@@ -28,6 +28,34 @@ To run them again:
 
 ### What ran, on one core and on eight
 
+**On a workspace, loaded host.** workspace-temper-v2-8, 16 CPUs, a Xeon at 2.5 GHz with about half the laptop's speed on one core,
+22:18 to 22:30 UTC on 9 November, held from new runs while older ones finished, so its 1-minute load was 3.5 to 8.6 throughout. Each
+cell is the least of 3 runs, in seconds, with the load at that run's start beside it; every run reached the states below. Main's search
+is main at the time (one thread), "many-core" is `explorer-speed`'s search at d3dd7393b, not on main, and every binary was built on a
+workspace. TLC's times include starting its JVM; tla-ts's are its own.
+
+| | `registry:8` | `shop:3:3` | `shop:4:2` | `calls:3:3` |
+|---|---|---|---|---|
+| main, 1 thread | 0.433 (8.6) | 1.991 (5.7) | 9.08 (6.3) | 6.79 (7.2) |
+| Stateright, 1 | 0.606 (7.2) | 1.989 (5.4) | 8.95 (6.6) | 5.75 (7.7) |
+| TLC, 1 worker | 3.27 (7.2) | 1.92 (5.2) | 5.37 (5.6) | 22.0 (4.7) |
+| tpp, 1 | 0.909 (8.1) | 0.433 (6.2) | 1.78 (5.4) | 8.79 (3.8) |
+| tla-ts, 1 | 1.96 (6.8) | 1.41 (4.9) | 5.42 (5.7) | 28.9 (3.5) |
+| many-core, 8 threads | 0.143 (8.6) | 0.983 (7.0) | 4.42 (5.4) | 3.24 (5.5) |
+| many-core, 16 | 0.168 (8.6) | 0.858 (5.4) | 3.74 (5.7) | 3.17 (5.2) |
+| Stateright, 8 | 0.430 (7.2) | 0.846 (5.2) | 3.73 (6.0) | 2.22 (7.3) |
+| Stateright, 16 | 0.465 (7.3) | 0.682 (5.2) | 3.03 (6.2) | 2.92 (7.2) |
+| TLC, 8 | 1.68 (7.7) | 1.35 (4.9) | 2.43 (5.5) | 6.62 (4.2) |
+| TLC, 16 | 1.69 (7.7) | 1.33 (5.1) | 2.24 (5.0) | 5.45 (4.9) |
+| tpp, 8 | 0.160 (7.7) | 0.099 (5.7) | 0.353 (4.4) | 1.60 (3.5) |
+| tpp, 16 | 0.172 (7.3) | 0.104 (5.1) | 0.398 (5.0) | 1.75 (4.6) |
+| tla-ts, 8 | 1.23 (7.0) | 1.07 (4.9) | 1.91 (5.5) | 5.92 (3.9) |
+| tla-ts, 16 | 1.76 (7.3) | 1.42 (5.1) | 2.60 (5.0) | 6.14 (5.5) |
+
+On one core main's search beats Stateright on `registry:8` by 29%, ties it on `shop`, and loses `calls:3:3` by 18%; it beats TLC and
+tla-ts on `registry:8` and `calls:3:3` and loses `shop:4:2` to both by 1.7 times; tpp beats it on `registry:8` and both `shop` shapes, by
+4.6 and 5.1 times on `shop`, and ours beats tpp on `calls:3:3`. On many cores tpp wins every shape.
+
 Each row is one search under one rule across records, all reaching the same number of distinct states, by the same depth.
 `shop` runs through the real step, with the rule read by the real interpreter, and `registry` and `calls` are step functions
 written by hand. TLC, tpp and tla-ts read a TLA+ module of their own, and `shop` is read from `shop_exact.tla`.

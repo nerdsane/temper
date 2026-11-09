@@ -15,6 +15,7 @@ use temper_egress::secret::door::send_with_key;
 use temper_egress::secret::inbound::{matches, presented};
 use temper_io::net::NetError;
 use temper_ir::errors::InputError;
+use temper_ir::kinds::door::KeyPlace;
 use temper_ir::limits::{EFFECT_FIRST_RESEND_WAIT, REPLY_THROUGH_THE_DOOR};
 use temper_ir::values::Name;
 
@@ -215,7 +216,11 @@ fn main() -> ExitCode {
     let got = body_of(&finished(send_with_key(
         &client,
         &plain_get(&keyed),
-        ("authorization", "Bearer "),
+        &KeyPlace::HeaderOf {
+            destination: Name::parse("far").expect("a plain name"),
+            header: "authorization".into(),
+            prefix: "Bearer ".into(),
+        },
         &key,
         BOUNDS,
     )));
