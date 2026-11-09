@@ -387,19 +387,21 @@ pub fn of_the_record(condition: &Expr) -> OfTheRecord {
                 said.reads_it |= *key == RESOURCE && matches!(**of, CedarForm::Context);
                 pending.push(of);
             }
-            CedarForm::IsCaller(one, _) | CedarForm::Not(one) | CedarForm::Negate(one) => pending.push(one),
-            CedarForm::Two(_, one, other) => pending.extend([&**one, &**other]),
+            CedarForm::IsCaller(one, ..) | CedarForm::Not(one) | CedarForm::Negate(one) => pending.push(one),
+            CedarForm::Two(_op, one, other) => pending.extend([&**one, &**other]),
             CedarForm::If(condition, then, otherwise) => pending.extend([&**condition, &**then, &**otherwise]),
-            CedarForm::And(items) | CedarForm::Or(items) | CedarForm::Set(items) => pending.extend(items),
-            CedarForm::Record(pairs) => pending.extend(pairs.iter().map(|(_, part)| part)),
-            CedarForm::Literal(_)
-            | CedarForm::Text(_)
-            | CedarForm::Truth(_)
-            | CedarForm::Cause(_)
+            CedarForm::And(each_part) | CedarForm::Or(each_part) | CedarForm::Set(each_part) => {
+                pending.extend(each_part);
+            }
+            CedarForm::Record(keyed_parts) => pending.extend(keyed_parts.iter().map(|(_, part)| part)),
+            CedarForm::Literal(..)
+            | CedarForm::Text(..)
+            | CedarForm::Truth(..)
+            | CedarForm::Cause(..)
             | CedarForm::Principal
             | CedarForm::Resource
             | CedarForm::Context
-            | CedarForm::AgentOfKind(_)
+            | CedarForm::AgentOfKind(..)
             | CedarForm::AgentOfNoKnownKind => {}
         }
     }
