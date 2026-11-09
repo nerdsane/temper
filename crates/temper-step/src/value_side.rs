@@ -151,6 +151,21 @@ pub open spec fn copies_are_the_term<T: Clone>() -> bool {
     forall|one: T, copy: T| #[trigger] vstd::pervasive::cloned(one, copy) ==> one == copy
 }
 
+/// Two terms compare as equal exactly when they are one term.
+pub open spec fn comparing_is_being_one<T: PartialEq>() -> bool {
+    forall|one: T, other: T, same: bool| #[trigger] call_ensures(T::eq, (&one, &other), same) ==> same == (one == other)
+}
+
+/// All a proof takes of what the step runs over, and `docs/TRUSTED-BASE.md` says why.
+pub open spec fn terms_behave<T: Clone + PartialEq>() -> bool {
+    copies_are_the_term::<T>() && comparing_is_being_one::<T>()
+}
+
+/// That, of what this side runs over.
+pub open spec fn side_terms_behave<S: ValueSide>() -> bool {
+    terms_behave::<S::Term>()
+}
+
 /// An operation did what it says: what it gave, if anything, is what the move's answers say, and they stay the
 /// same answers.
 pub open spec fn gave<T>(
@@ -174,6 +189,11 @@ pub trait ValueSide: Sized {
     /// and of the move. A proof of what an expression means is over these, so it holds of what the step runs over,
     /// whatever each operation computes. `docs/TRUSTED-BASE.md` says what is not proved of them yet.
     closed spec fn answers(&self) -> spec_fn(Asked<Self::Term>) -> Option<Self::Term> {
+        vstd::pervasive::arbitrary()
+    }
+
+    /// Whether a path may go on past this condition.
+    closed spec fn goes_on(condition: Self::Term) -> bool {
         vstd::pervasive::arbitrary()
     }
 
@@ -223,8 +243,12 @@ pub trait ValueSide: Sized {
 
     // ---- how a run goes on ----
 
-    fn may_go_on(&mut self, condition: &Self::Term) -> Step<bool>
-/*@ ensures final(self).answers() == old(self).answers(), @*/;
+    fn may_go_on(&mut self, condition: &Self::Term) -> Step<bool> /*@ named goes @*/
+    /*@
+        ensures
+            final(self).answers() == old(self).answers(),
+            goes matches Ok(goes) ==> goes == Self::goes_on(*condition),
+    @*/;
     fn choose<Then: FnOnce(&mut Self) -> Step<Self::Term>, Otherwise: FnOnce(&mut Self) -> Step<Self::Term>>(
         &mut self,
         condition: &Self::Term,
