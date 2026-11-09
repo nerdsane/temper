@@ -299,21 +299,21 @@ proof fn how_a_name_reads(set: Seq<u8>, id: Seq<u8>)
         door_name(set, id).len() >= set.len() + 2,
         door_name(set, id).take(set.len() as int) == set,
         door_name(set, id)[set.len() as int] == b'-',
-        (door_name(set, id)[set.len() + 1] == b'-') == !is_plain_id(id),
-        is_plain_id(id) ==> door_name(set, id).skip(set.len() + 1) == id,
-        !is_plain_id(id) ==> door_name(set, id).skip(set.len() + 2) == hex_of(id),
+        (door_name(set, id)[set.len() as int + 1] == b'-') == !is_plain_id(id),
+        is_plain_id(id) ==> door_name(set, id).skip(set.len() as int + 1) == id,
+        !is_plain_id(id) ==> door_name(set, id).skip(set.len() as int + 2) == hex_of(id),
 {
     let name = door_name(set, id);
     if is_plain_id(id) {
         assert(name.take(set.len() as int) =~= set);
-        assert(name.skip(set.len() + 1) =~= id);
+        assert(name.skip(set.len() as int + 1) =~= id);
         assert(name[set.len() as int] == b'-');
-        assert(name[set.len() + 1] == id[0]);
+        assert(name[set.len() as int + 1] == id[0]);
     } else {
         assert(name.take(set.len() as int) =~= set);
-        assert(name.skip(set.len() + 2) =~= hex_of(id));
+        assert(name.skip(set.len() as int + 2) =~= hex_of(id));
         assert(name[set.len() as int] == b'-');
-        assert(name[set.len() + 1] == b'-');
+        assert(name[set.len() as int + 1] == b'-');
     }
 }
 
@@ -384,11 +384,11 @@ pub proof fn every_name_is_an_actor_id(set: Seq<u8>, id: Seq<u8>)
             assert(name.take(set.len() as int)[at] == set[at]);
         } else if at == set.len() {
         } else if is_plain_id(id) {
-            assert(name.skip(set.len() + 1)[at - set.len() - 1] == id[at - set.len() - 1]);
+            assert(name.skip(set.len() as int + 1)[at - set.len() - 1] == id[at - set.len() - 1]);
         } else if at == set.len() + 1 {
         } else {
             let place = at - set.len() - 2;
-            assert(name.skip(set.len() + 2)[place] == hex_of(id)[place]);
+            assert(name.skip(set.len() as int + 2)[place] == hex_of(id)[place]);
             nibbles_of(id[place / 2], 0, 0);
             a_digit_reads_back(id[place / 2] >> 4u8);
             a_digit_reads_back(id[place / 2] & 15u8);
