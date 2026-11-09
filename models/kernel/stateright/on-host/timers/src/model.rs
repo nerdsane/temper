@@ -13,13 +13,9 @@
 //! README.md names what is left out. Each step's doc comment names the protocol step it
 //! implements, and each named check (G-...) is marked where it is made.
 
+pub use host_store::{Epoch, Key, Node, Role, Spot};
 use std::collections::BTreeSet;
 
-pub type Node = u8;
-pub type Epoch = u8;
-pub type Key = u8;
-/// A write's place in its epoch's area. The `Snap` fills spot 0.
-pub type Spot = u8;
 /// A clock reading: true time plus a node's offset, so it can be below zero.
 pub type Time = i8;
 /// An arming's id (3.1): the position of the move that armed it in the restored list.
@@ -76,59 +72,15 @@ fn due_of(live: &[(ArmingId, Time)], arming: ArmingId) -> Option<Time> {
     live.iter().find(|(id, _)| *id == arming).map(|(_, due)| *due)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Body {
-    Snap(Vec<Record>),
-    Write(Record),
-}
+pub type Body = host_store::Body<Record>;
+pub type Part = host_store::Part<Record>;
+pub type Area = host_store::Area<Record>;
+pub type Store = host_store::Store<Record>;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Part {
-    pub epoch: Epoch,
-    pub spot: Spot,
-    pub body: Body,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Area {
-    pub snap: Option<Vec<Record>>,
-    pub writes: Vec<Record>,
-}
-
-/// The store (3.3): the epoch record, and one area per epoch that takes any epoch's write.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Store {
-    pub epoch: Epoch,
-    pub owner: Option<Node>,
-    pub areas: Vec<Area>,
-}
-
-impl Store {
-    /// `restore(a)` (4.9): the list in the `Snap` that starts the highest epoch's area that
-    /// starts with one, followed by the rest of that area.
-    pub fn restore(&self) -> Vec<Record> {
-        for area in self.areas.iter().rev() {
-            if let Some(list) = &area.snap {
-                return list.iter().chain(&area.writes).copied().collect();
-            }
-        }
-        vec![]
+impl host_store::Written for Record {
+    fn is_same_write(&self, other: &Record) -> bool {
+        self.action == other.action && self.by == other.by
     }
-
-    pub fn holds(&self, part: &Part) -> bool {
-        let area = &self.areas[part.epoch as usize];
-        match &part.body {
-            Body::Snap(list) => area.snap.as_ref() == Some(list),
-            Body::Write(r) => area.writes.get(part.spot as usize - 1).is_some_and(|w| w.action == r.action && w.by == r.by),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Role {
-    Follower,
-    Recovering,
-    Holder,
 }
 
 /// One node's memory (3.4). `timer` is the host's timer row as this node runs it: lost on a

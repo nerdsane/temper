@@ -49,7 +49,7 @@ use crate::outside::OutsideChange;
 pub use crate::presentation::is_a_key_set;
 use crate::scope::{RunningScope, ScopeHandle, mint_drawn_app, mint_drawn_tenant};
 use crate::served::{HeldBundle, ServedMachine};
-use crate::start::{ReadAnswer, StartFailure};
+use crate::start::{NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, Txn};
 
 /// The actor the cluster's platform log is the log of.
@@ -1417,12 +1417,35 @@ impl Default for PlatformMachine {
         Self {
             running: None,
             read_at_start: Ok(ReadAnswer::Absent),
-            apps: ServedMachine::default(),
+            apps: ServedMachine::empty(),
         }
     }
 }
 
 impl PlatformMachine {
+    /// What this log says to a request that writes nothing, which a start asks with no bytes on the way. One that
+    /// would move says so as no read.
+    fn what_a_read_finds(
+        &self,
+        request: &PlatformRequest,
+        txn: &mut impl Txn,
+    ) -> Result<Result<Fields, PlatformRefusal>, MachineError> {
+        let log = self.log()?;
+        let facts = Facts::fold(txn)?;
+        let asked = Asked {
+            request,
+            log,
+            facts: &facts,
+            who: Standing::of(request, &facts),
+            epoch: txn.epoch(),
+        };
+        match asked.decide() {
+            Err(reason) => Ok(Err(reason)),
+            Ok(Decided::Found(fact)) => Ok(Ok(fact)),
+            Ok(Decided::Moved { .. }) => Err(MachineError(String::from("a read would move this log"))),
+        }
+    }
+
     /// A node's machine whose actors of apps are served by this, whatever its node was started with.
     pub(crate) fn beside(apps: ServedMachine) -> Self {
         Self {
@@ -1460,6 +1483,8 @@ pub(crate) fn key_named(what: &str) -> u64 {
 }
 
 impl ActorMachine for PlatformMachine {
+    const STARTS_ON_ITS_FIRST_SNAPSHOT: bool = true;
+
     /// The one machine that runs in no scope, since the cluster's log belongs to no tenant and no app.
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         self.running = running.ok();
@@ -1479,18 +1504,11 @@ impl ActorMachine for PlatformMachine {
             principal: Principal::verified(CallerKind::Platform, OpaqueId::new(String::from("platform")), None),
             verified_under: None,
         };
-        let body = read.to_bytes().map_err(|_| StartFailure::RecoveryFailed)?;
-        self.read_at_start = match self.handle(&body, txn) {
+        self.read_at_start = match self.what_a_read_finds(&read, txn) {
             Err(why) => read_that_did_not_answer(&why, txn)?,
-            Ok(reply) => match PlatformReply::from_bytes(&reply) {
-                Ok(PlatformReply::Found { .. }) => Ok(ReadAnswer::Found),
-                Ok(PlatformReply::Refused {
-                    reason: PlatformRefusal::NoSuch,
-                    ..
-                }) => Ok(ReadAnswer::Absent),
-                Ok(PlatformReply::Refused { .. }) => Ok(ReadAnswer::Refused),
-                Ok(PlatformReply::Applied { .. }) | Err(_) => return Err(StartFailure::RecoveryFailed),
-            },
+            Ok(Ok(_)) => Ok(ReadAnswer::Found),
+            Ok(Err(PlatformRefusal::NoSuch)) => Ok(ReadAnswer::Absent),
+            Ok(Err(_)) => Ok(ReadAnswer::Refused),
         };
         Ok(())
     }
@@ -1502,13 +1520,15 @@ impl ActorMachine for PlatformMachine {
         }
     }
 
-    /// A platform log's request goes to its log, which is the one place that can say. What the door knows here is the
-    /// request alone, and a platform log's reads no other actor.
+    /// An app's actor is its app's to say. A platform log answers for itself, the one way it decides anything, on no
+    /// rows: what leaves nothing is its answer, and what tried to leave something goes to the log, which claims as ever.
     fn told_on_nothing(&mut self, request: &[u8], now_ms: u64) -> Result<Option<Vec<u8>>, MachineError> {
-        if PlatformRequest::from_bytes(request).is_ok() {
-            return Ok(None);
+        if let Some(app) = self.of_an_app() {
+            return app.told_on_nothing(request, now_ms);
         }
-        self.apps.told_on_nothing(request, now_ms)
+        let mut nothing = NothingStored { now_ms, wrote: false };
+        let reply = self.handle(request, &mut nothing)?;
+        Ok((!nothing.wrote).then_some(reply))
     }
 
     fn serves(&mut self, bundle: Option<&HeldBundle>) {

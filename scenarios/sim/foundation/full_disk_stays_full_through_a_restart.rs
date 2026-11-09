@@ -12,7 +12,7 @@ use super::fault_list::{Look, look};
 use crate::Ending;
 use temper_sim::{FaultKind, Options};
 
-const SEEDS: u64 = 8;
+const SEEDS: u64 = 16;
 pub const ACTORS_EACH: usize = 4;
 
 pub fn options() -> Options {
