@@ -993,10 +993,6 @@ impl Messaging {
                         self.reached.hit(Probe::LeaseNamesAnotherNode);
                         Found::Failed
                     }
-                    Ok(Some((lease, _))) if lease.expires_ms > now.wall_ms => Found::Named {
-                        node,
-                        address: lease.address,
-                    },
                     Ok(_) => {
                         self.reached.hit(Probe::OwnerLeaseLapsed);
                         Found::Free { own: None }
