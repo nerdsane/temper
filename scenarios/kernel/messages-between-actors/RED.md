@@ -55,3 +55,8 @@ scenario=messages_land_in_their_senders_log_order seed=0 commit=0996f493171c8f83
 These scenarios' own files changed for one reason: the IR's text and maps became what S-IR-03's proof can read, so `.to_owned()` became `.into()` and the like, with nothing asserted changed. A changed file needs a new red, so each ran again at the commit below with the kernel put back to unfinished: no move commits, no read finds anything, and no platform log answers.
 
 scenario=messages_land_in_their_senders_log_order seed=0 commit=401efc9e46664ede165883dd05f60e279a2e23fb assertion=transition 170: Stick on k-together never reached its log: it holds []
+
+The builder of unique keys found a message went to an actor named by its receiver's id alone, and came back to one named by the sender's, when the door names an actor `<Set>-<id>`. So a record a message made or moved was one the door could not read. `a_message_reaches_the_name_the_door_gives_its_receiver` holds that, and at the commit below it fails on its own assertion on four seeds of four, through `ws-run`.
+
+scenario=a_message_reaches_the_name_the_door_gives_its_receiver seed=1 commit=18bdfa73b7f3335cda09aae7e299d81c619085f2 assertion=transition 1684: a message went to an actor named by its id alone, d-ready, whose log holds ["Receive"], and the door reads Depot-d-ready
+
