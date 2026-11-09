@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 use temper_ir::kinds::App;
 use temper_step::TransitionTable;
 
-use crate::commit::{MoveMachine, MoveReply, RefusedFor, Serving};
+use crate::commit::{MoveMachine, Serving};
 use crate::control::{NodeHolds, is_control_actor, read_of_its_log, run_control};
 use crate::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use crate::start::{ReadAnswer, StartFailure};
@@ -136,11 +136,7 @@ impl ActorMachine for ServedMachine {
             let nothing = NodeHolds::nothing();
             return run_control(self.holds.as_ref().unwrap_or(&nothing), request, txn);
         }
-        let _ = request;
-        let reason = RefusedFor::CouldNotRun {
-            why: String::from("a node does not serve what it holds yet"),
-        };
-        Ok(MoveReply::Refused { reason }.to_bytes(None))
+        self.moves()?.handle(request, txn)
     }
 
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
