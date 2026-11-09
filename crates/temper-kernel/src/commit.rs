@@ -2121,18 +2121,22 @@ impl MoveMachine {
     /// What this bundle reads a sent move's body as, if its path names the record its action moves and each key is of
     /// the type its action declares (S-IR-06). A set no action of this name moves makes no move, whatever its path says,
     /// so an action under another set's name is one that set does not declare (S-COMMIT-04).
-    fn read_sent(&self, sent: &SentMove) -> Result<Vec<(String, Value)>, Unread> {
+    fn read_sent(&self, sent: &SentMove) -> Result<Vec<(String, Value)>, Box<Unread>> {
         let app = self.table.app();
         let declared = app.action(&sent.action).filter(|action| action.record == sent.set);
-        let declared = declared.ok_or(Unread {
-            reason: RefusedFor::UndeclaredAction,
-            input: None,
-        })?;
-        input_from_json(app, declared, &sent.input).map_err(|why| Unread {
-            reason: RefusedFor::BadInput {
-                why: format!("{why:?}"),
-            },
-            input: Some(why),
+        let Some(declared) = declared else {
+            return Err(Box::new(Unread {
+                reason: RefusedFor::UndeclaredAction,
+                input: None,
+            }));
+        };
+        input_from_json(app, declared, &sent.input).map_err(|why| {
+            Box::new(Unread {
+                reason: RefusedFor::BadInput {
+                    why: format!("{why:?}"),
+                },
+                input: Some(why),
+            })
         })
     }
 
