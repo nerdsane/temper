@@ -6,7 +6,7 @@ A failure counts here when a scenario fails on code that already exists. A red b
 
 - **Scenario:** with the seed on record. Seeds move when a schedule changes.
 - **Found at:** the earliest commit on record. "First listed" means the commit that first wrote it in `scenarios/host/conformance/KNOWN-FAILING.md`.
-- **Where:** our code, the pinned runtime (`vendor/temperd`), or the simulator (`crates/temper-sim` and the harness under `vendor/temperd/crates/dst`).
+- **Where:** our code, the pinned runtime (`vendor/temperd`), or the simulator (`crates/temper-sim`, and the harness and simulated disk under `vendor/temperd/crates/dst` and `simdisk`).
 - **Fixed:** the commit, or "open". A fix on a branch is named as one, because it is not on main until it lands.
 
 This record starts from what was written down by 9 November, so some details are missing, and it says so where they are.
@@ -139,6 +139,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** a storm on two nodes booted a third that nothing looked after, so one left shutting down kept the scanner's record and its actors for good.
 - **Where:** the simulator, in the harness's storm.
 - **Fixed:** e3fd89f4, on branch `unit/timer-wake-land`. This storm is not on main.
+
+## 17. A simulated disk kept shared memory after its directory was removed
+
+- **Scenario:** `answers_name_their_actor_and_position` seed 90.
+- **Found at:** 855f8714, which moved that seed's schedule onto it.
+- **Wrong:** a connection that couldn't finish closing on a full disk left its `-shm` behind, keyed by path. Every database later restored under that name on that node read it and failed with a disk I/O error, so the actor could not load there again. A real disk removes `-shm` with the directory.
+- **Where:** the simulator, in the simulated disk.
+- **Fixed:** ec833cf7.
 
 ## Not sure
 
