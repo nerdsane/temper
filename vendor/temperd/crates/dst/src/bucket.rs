@@ -54,6 +54,14 @@ impl MemoryBucket {
             .filter(move |(key, _)| key.starts_with(prefix))
             .map(|(key, (_, bytes))| (key.as_str(), bytes.as_slice()))
     }
+    /// One page of a listing, as [`Self::execute`] answers it, for a reader that only looks: a door's listing.
+    #[must_use]
+    pub fn list_page(&self, prefix: &str, token: Option<&str>) -> Response {
+        if prefix.len() > KEY_MOST {
+            return key_too_long();
+        }
+        self.list_hiding(prefix, token, &[])
+    }
     pub fn execute(&mut self, op: &Operation) -> Response {
         let named = match op {
             Operation::Get { key } | Operation::Put { key, .. } | Operation::Delete { key } => key,
