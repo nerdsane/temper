@@ -29,7 +29,6 @@ use temper_ir::values::{Name, OpaqueId, Type, Value};
 use temper_kernel::commit::{MachineFrom, MoveMachine, MoveReply, MoveRequest, MoveTable, RefusedFor, Serving};
 use temper_kernel::outcome::{CallEnded, FailureCode, ReadOutcome, ReadRequest, read_outcome};
 use temper_kernel::policy::{Authority, HeldGrant, PolicyDoor};
-use temper_kernel::scope::mint_running;
 use temper_kernel::{ActorMachine, MachineError, MakesMachine, Row, Txn};
 use temper_policy::{CedarDoor, machine_for};
 use temper_step::TransitionTable;
@@ -446,10 +445,7 @@ fn run_reads(broken: &mut Vec<String>) -> Result<(), MachineError> {
 
 /// A machine made the way a node makes one is under its table's door.
 fn run_served(broken: &mut Vec<String>) -> Result<(), MachineError> {
-    // A node's machine is told which actor it runs as before it serves one, as the host tells it at each activation.
-    let mut machine = MachineFrom::<Served>::machine();
-    machine.runs_in(mint_running(&format!("t{:032x}-a{:032x}-{ACTOR}", 1, 1)))?;
-    let mut world = World::of(machine);
+    let mut world = World::of(MachineFrom::<Served>::machine());
     world.made(OPEN, "ann", owner_input("ann"))?;
     let clerks = world.read(ORDER, ACTOR, "clerk")?;
     if fields_of(&clerks) != Some(vec![TITLE.to_owned()]) {
