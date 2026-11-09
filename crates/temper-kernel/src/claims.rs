@@ -717,7 +717,7 @@ pub enum TaskStep {
 }
 
 /// What a task last asked, which is what it reads a reply as.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Asked {
     /// The actor, with no grants.
     Actor,
@@ -735,7 +735,7 @@ enum Asked {
 
 /// The node-local task of one move that may need claims, as a pure step. A shell moves its bytes, so it dies with
 /// its node, and the claim it held is settled by its claiming actor.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClaimedMove {
     actor: String,
     request: MoveRequest,

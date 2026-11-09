@@ -30,6 +30,7 @@ use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::caller::{
     ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_read,
 };
+use temper_kernel::claims::{ClaimedMove, TaskStep};
 use temper_kernel::commit::{MoveReply, MoveRequest, PlatformPosition};
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest};
 use temper_kernel::outcome::{CallEnded, WriteOutcome, write_outcome};
@@ -82,11 +83,13 @@ pub struct ApiAnswer {
     pub body: Vec<u8>,
 }
 
-/// One thing to ask of one actor on the way to an answer, sent as these bytes to the actor by this name.
+/// One thing to ask of one actor on the way to an answer, sent as these bytes to the actor by this name, once this long
+/// has passed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asking {
     pub actor: String,
     pub body: Vec<u8>,
+    pub wait_ms: u64,
     at: Box<At>,
 }
 
@@ -212,10 +215,18 @@ enum At {
         moving: Box<Moving>,
         actors: String,
     },
-    Moving {
-        actor: String,
-        bundle: String,
-    },
+    Moving(Box<MoveTask>),
+}
+
+/// A move on its actor, as the node-local task that claims what it has to first and then commits it (S-COMMIT-04).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MoveTask {
+    task: ClaimedMove,
+    /// What every actor of its app is called under.
+    actors: String,
+    /// What its caller's receipt names.
+    actor: String,
+    bundle: String,
 }
 
 /// A move on its way to its actor.
@@ -234,6 +245,7 @@ fn asking(actor: String, body: Vec<u8>, at: At) -> Turn {
     Turn::Ask(Asking {
         actor,
         body,
+        wait_ms: 0,
         at: Box::new(at),
     })
 }
@@ -630,8 +642,10 @@ impl Api {
             At::Deploying { proposing } => Self::heard_deploy(control_reply(reply), proposing),
             At::DeployAnswer { proposing } => Self::heard_deploy_answer(control_reply(reply), &proposing),
             At::AppToMove { moving } => Self::heard_app_to_move(platform_reply(reply), moving),
-            At::PointerOfMove { moving, actors } => Self::heard_pointer_of_move(control_reply(reply), moving, &actors),
-            At::Moving { actor, bundle } => Self::heard_move(reply, &actor, &bundle),
+            At::PointerOfMove { moving, actors } => {
+                Self::heard_pointer_of_move(control_reply(reply), moving, &actors, now_ms)
+            }
+            At::Moving(moving) => Self::heard_of_task(reply, *moving),
         }
     }
 
@@ -886,14 +900,14 @@ impl Api {
     }
 
     /// With no deploy yet, no move has anything to run under.
-    fn heard_pointer_of_move(reply: Option<ControlReply>, moving: Box<Moving>, actors: &str) -> Turn {
+    fn heard_pointer_of_move(reply: Option<ControlReply>, moving: Box<Moving>, actors: &str, now_ms: u64) -> Turn {
         let Some(ControlReply::Pointer { bundle, position }) = reply else {
             return done(unavailable());
         };
         if position == 0 {
             return done(refused(Status::Refused, "no_bundle"));
         }
-        let actor = format!("{actors}{}", moving.actor.as_str());
+        let bare = moving.actor.clone();
         let Moving {
             principal,
             read,
@@ -912,9 +926,42 @@ impl Api {
             trace_context: Vec::new(),
             platform_positions: read,
         };
-        match asked.to_bytes() {
-            Ok(body) => asking(actor.clone(), body, At::Moving { actor, bundle }),
-            Err(_) => done(unavailable()),
+        // A clock's reading tells one attempt from this node's others, which is all an attempt's number is for.
+        let Ok((task, first)) = ClaimedMove::start(bare.as_str(), asked, now_ms) else {
+            return done(unavailable());
+        };
+        let moving = MoveTask {
+            task,
+            actors: actors.to_owned(),
+            actor: format!("{actors}{}", bare.as_str()),
+            bundle,
+        };
+        Self::next_of_task(first, moving)
+    }
+
+    /// The task hears how what it asked ended. A reply it can't read is what any caller hears of such a reply.
+    fn heard_of_task(reply: Option<&[u8]>, mut moving: MoveTask) -> Turn {
+        let step = match reply {
+            Some(bytes) => match moving.task.heard(bytes) {
+                Ok(step) => step,
+                Err(_) => return Self::heard_move(reply, &moving.actor, &moving.bundle),
+            },
+            None => moving.task.not_heard(),
+        };
+        Self::next_of_task(step, moving)
+    }
+
+    /// What the task does next: asks an actor of this app, or ends, and that answers the caller.
+    fn next_of_task(step: TaskStep, moving: MoveTask) -> Turn {
+        match step {
+            TaskStep::Ask { actor, body, after_ms } => Turn::Ask(Asking {
+                actor: format!("{}{actor}", moving.actors),
+                body,
+                wait_ms: after_ms,
+                at: Box::new(At::Moving(Box::new(moving))),
+            }),
+            TaskStep::Answer(reply) => Self::heard_move(Some(&reply.to_bytes(None)), &moving.actor, &moving.bundle),
+            TaskStep::NoAnswer => Self::heard_move(None, &moving.actor, &moving.bundle),
         }
     }
 
