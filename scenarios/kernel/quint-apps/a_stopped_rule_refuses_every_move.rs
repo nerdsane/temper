@@ -1,0 +1,276 @@
+//! covers = ["S-VERIFY-06"]
+//! route = "dst"
+//!
+//! A rule inside one actor that its search stopped short of and no proof shows reads as runtime-enforced, and that is
+//! only safe if nothing can get past the check it generates. So the app here has two rules that are false, past where a
+//! search's budget lets it go, and the machine is what stands in the way. Taken to the edge by moves one at a time, a
+//! request, a follow-on the kernel delivers and a timer's fire are each refused naming the rule, on the real machine.
+//! The seed's workload then runs under its faults over that same record, every node dies and comes back, and the same
+//! moves are refused again. On every log of every node, read here from the fields a commit wrote and with no generated
+//! check, no commit ever leaves a count at the edge or a count that fell.
+use super::running::{COMMITS_IN_A_RUN, Run, STEPS, ask, committed, committed_at_least, ended, started, stopped};
+use super::table_workload::scripted;
+use super::texts::TALLIES;
+use crate::Ending;
+use std::collections::BTreeMap;
+use temper_check::checker::verdict::{Assumes, Exploration, Facts, ProofOutcome, Reach, RuleKind, Verdict, verdict_of};
+use temper_ir::values::{Name, Value};
+use temper_kernel::commit::{CommitRecord, MoveReply, RefusedFor};
+use temper_kernel::log::LOG_PREFIX;
+use temper_kernel::served::ServedMachine;
+use temper_sim::{Failure, NodeView, Sim, Step};
+
+const TALLY: &str = "edge-tally";
+const STAYS_LOW: &str = "count_stays_low";
+const NEVER_FALLS: &str = "count_never_falls";
+/// Its first rule's edge. No search inside a rule's budget comes near it.
+const EDGE: i128 = 64;
+/// Past the bell's wait, which is 40 seconds.
+const PAST_THE_BELL_MS: u64 = 45_000;
+/// Past a follow-on's delivery.
+const PAST_A_DELIVERY_MS: u64 = 5_000;
+
+/// Each script's key is its own.
+#[derive(Default)]
+struct Keys(u64);
+
+impl Keys {
+    fn next(&mut self) -> String {
+        self.0 += 1;
+        format!("script-{}", self.0)
+    }
+}
+
+/// What its verdict is: its search stopped on a budget with no run, and the solver found only a model of its question.
+fn verdict_of_a_stopped_rule() -> Result<(), String> {
+    let verdict = verdict_of(&Facts {
+        kind: RuleKind::Safety,
+        reach: Reach::OneActor,
+        exploration: Exploration::StoppedOnABudget,
+        proof: ProofOutcome::SolverFoundAModel,
+        assumes: Assumes::OnlyWhatTheKernelDoes,
+    });
+    if verdict == Verdict::RuntimeEnforced {
+        Ok(())
+    } else {
+        Err(format!(
+            "a one-actor rule its search stopped short of, with no proof, should be runtime-enforced, and it is {verdict:?}"
+        ))
+    }
+}
+
+fn up_nodes(sim: &Sim<ServedMachine>) -> Vec<u64> {
+    sim.world().nodes().iter().map(NodeView::id).collect()
+}
+
+fn must_commit(
+    sim: &mut Sim<ServedMachine>,
+    run: &mut Run,
+    seed: u64,
+    keys: &mut Keys,
+    action: &str,
+) -> Result<u64, Failure> {
+    let request = scripted(TALLY, action, vec![], &keys.next());
+    let reply = ask(sim, run, seed, &request)?;
+    committed(sim, seed, action, &reply)
+}
+
+fn must_be_broken(
+    sim: &mut Sim<ServedMachine>,
+    run: &mut Run,
+    seed: u64,
+    keys: &mut Keys,
+    action: &str,
+    rule: &str,
+) -> Result<(), Failure> {
+    let request = scripted(TALLY, action, vec![], &keys.next());
+    match ask(sim, run, seed, &request)? {
+        MoveReply::Refused {
+            reason: RefusedFor::RuleBroken { rule: broke, .. },
+        } if broke.as_str() == rule => Ok(()),
+        other => Err(stopped(
+            sim,
+            seed,
+            format!("{action} would break {rule}, and it answered {other:?}"),
+        )),
+    }
+}
+
+/// The commits of this log, as the first node that can read it has them.
+fn log_of(sim: &Sim<ServedMachine>, actor: &str) -> Result<Vec<CommitRecord>, String> {
+    let world = sim.world();
+    let nodes = world.nodes();
+    for node in &nodes {
+        if let Some(rows) = node.rows(actor, LOG_PREFIX)? {
+            return rows
+                .iter()
+                .map(|(_, row)| {
+                    CommitRecord::from_row(row).map_err(|why| format!("{actor}: a row does not read: {why:?}"))
+                })
+                .collect();
+        }
+    }
+    Ok(Vec::new())
+}
+
+/// How many commits of this action this log holds that its rule refused, naming the rule, with nothing written.
+fn refused_commits(sim: &Sim<ServedMachine>, seed: u64, action: &str, rule: &str) -> Result<usize, Failure> {
+    let log = log_of(sim, TALLY).map_err(|why| stopped(sim, seed, why))?;
+    let refused = log.iter().filter(|commit| {
+        commit.action.as_str() == action
+            && matches!(&commit.refused, Some(RefusedFor::RuleBroken { rule: broke, .. }) if broke.as_str() == rule)
+    });
+    let refused: Vec<&CommitRecord> = refused.collect();
+    if refused.iter().any(|commit| !commit.written.is_empty()) {
+        return Err(stopped(
+            sim,
+            seed,
+            format!("a commit of {action} the rule refused wrote a record"),
+        ));
+    }
+    Ok(refused.len())
+}
+
+fn count_of(fields: &BTreeMap<Name, Value>) -> Option<i128> {
+    let Some(Value::Int(count)) = fields.get(&Name::parse("count").ok()?) else {
+        return None;
+    };
+    let total = count
+        .magnitude()
+        .iter()
+        .fold(0_i128, |total, byte| total * 256 + i128::from(*byte));
+    Some(if count.is_negative() { -total } else { total })
+}
+
+/// On every log of every node that can read one, what each commit wrote, with no generated check: nothing at the edge,
+/// and nothing lower than its record held.
+fn no_commit_broke_a_rule(sim: &Sim<ServedMachine>, seed: u64) -> Result<u64, Failure> {
+    let mut read = 0;
+    for node in sim.world().nodes() {
+        for actor in node.actors() {
+            let Some(rows) = node.rows(&actor, LOG_PREFIX).map_err(|why| stopped(sim, seed, why))? else {
+                continue;
+            };
+            let mut held: Option<i128> = None;
+            for (_, row) in &rows {
+                let commit = CommitRecord::from_row(row)
+                    .map_err(|why| stopped(sim, seed, format!("{actor}: a row does not read: {why:?}")))?;
+                for written in &commit.written {
+                    let Some(count) = count_of(&written.fields) else {
+                        continue;
+                    };
+                    read += 1;
+                    if count >= EDGE {
+                        return Err(stopped(
+                            sim,
+                            seed,
+                            format!("{actor}: {} left a count of {count}", commit.action.as_str()),
+                        ));
+                    }
+                    if held.is_some_and(|was| count < was) {
+                        return Err(stopped(
+                            sim,
+                            seed,
+                            format!(
+                                "{actor}: {} took a count from {held:?} to {count}",
+                                commit.action.as_str()
+                            ),
+                        ));
+                    }
+                    held = Some(count);
+                }
+            }
+        }
+    }
+    Ok(read)
+}
+
+/// Each way a move comes, refused at the edge. A request hears why. What the kernel moves leaves a commit that says.
+fn every_way_is_refused(
+    sim: &mut Sim<ServedMachine>,
+    run: &mut Run,
+    seed: u64,
+    keys: &mut Keys,
+) -> Result<(), Failure> {
+    must_be_broken(sim, run, seed, keys, "add", STAYS_LOW)?;
+    must_be_broken(sim, run, seed, keys, "take_back", NEVER_FALLS)?;
+
+    let delivered_before = refused_commits(sim, seed, "add", STAYS_LOW)?;
+    must_commit(sim, run, seed, keys, "add_later")?;
+    let up = up_nodes(sim);
+    sim.pass(PAST_A_DELIVERY_MS, &up, run)?;
+    if refused_commits(sim, seed, "add", STAYS_LOW)? <= delivered_before {
+        return Err(stopped(
+            sim,
+            seed,
+            "a follow-on that would break the rule was delivered, and no commit of it says the rule refused it"
+                .to_owned(),
+        ));
+    }
+
+    let rung_before = refused_commits(sim, seed, "ring", STAYS_LOW)?;
+    must_commit(sim, run, seed, keys, "arm")?;
+    let up = up_nodes(sim);
+    sim.pass(PAST_THE_BELL_MS, &up, run)?;
+    if refused_commits(sim, seed, "ring", STAYS_LOW)? <= rung_before {
+        return Err(stopped(
+            sim,
+            seed,
+            "a fire that would break the rule came due, and no commit of it says the rule refused it".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn every_node_dies_and_comes_back(sim: &mut Sim<ServedMachine>, run: &mut Run) -> Result<(), Failure> {
+    run.finish();
+    sim.run(run)?;
+    for node in up_nodes(sim) {
+        sim.apply(Step::Crash(node), run)?;
+    }
+    sim.quiet(run)
+}
+
+fn script(sim: &mut Sim<ServedMachine>, run: &mut Run, seed: u64) -> Result<(), Failure> {
+    let mut keys = Keys::default();
+    must_commit(sim, run, seed, &mut keys, "open")?;
+    for _ in 1..EDGE {
+        must_commit(sim, run, seed, &mut keys, "add")?;
+    }
+    every_way_is_refused(sim, run, seed, &mut keys)?;
+    no_commit_broke_a_rule(sim, seed)?;
+
+    let by_script = run.checks.seen.refusals_by_rules;
+    sim.run(run)?;
+    no_commit_broke_a_rule(sim, seed)?;
+    if run.checks.seen.refusals_by_rules <= by_script {
+        return Err(stopped(
+            sim,
+            seed,
+            format!(
+                "under faults no client's move was refused by a rule: {} answered as applied, {} refused, {} not answered",
+                run.checks.seen.answered_applied, run.checks.seen.answered_refused, run.checks.seen.not_answered
+            ),
+        ));
+    }
+
+    every_node_dies_and_comes_back(sim, run)?;
+    every_way_is_refused(sim, run, seed, &mut keys)?;
+    let read = no_commit_broke_a_rule(sim, seed)?;
+    if read == 0 {
+        return Err(stopped(sim, seed, "no node's log held a count".to_owned()));
+    }
+    Ok(())
+}
+
+pub fn run(seed: u64) -> Ending {
+    if let Err(why) = verdict_of_a_stopped_rule() {
+        return Ending::failed(String::new(), why);
+    }
+    let (mut sim, mut run) = match started(seed, TALLIES, STEPS) {
+        Ok(started) => started,
+        Err(ending) => return ending,
+    };
+    let went = script(&mut sim, &mut run, seed);
+    ended(&sim, went.err(), committed_at_least(&run.checks, COMMITS_IN_A_RUN))
+}
