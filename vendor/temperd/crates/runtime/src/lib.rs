@@ -123,6 +123,12 @@ pub enum Event {
         actor: String,
         reason: String,
     },
+    /// A commit of this actor, which this node holds under this epoch, passed its ownership check with its files in
+    /// the bucket. Told only with `Config::seam` or `Config::tell_commits`.
+    Confirmed {
+        actor: String,
+        epoch: u64,
+    },
     /// A call this node's code made through Messaging has ended.
     Finished {
         call: u64,
@@ -759,8 +765,8 @@ impl<A: Actor> Executor<A> {
             Output::Owner(temperd_ownership::Effect::HandedOff(activation)) => {
                 let _ = self.to_owner.send(Event::HandedOff(activation.actor));
             }
-            // A wake loops back: this node loads the actor itself, and if another node owns it the
-            // router sends it there. The entry stays, so a later scan sends the wake again.
+            // Only a node with no Messaging comes here, and it has nobody to send a wake to, so this
+            // node loads the actor itself. On a node with Messaging, `Router` sends it to the owner.
             Output::Wake { actor, entry } => {
                 let _ = self.to_core.send(Msg::Input(Input::Wake { actor, entry }));
             }
@@ -777,6 +783,12 @@ impl<A: Actor> Executor<A> {
                     reason,
                 });
             }
+            Output::Confirmed { activation, .. } => {
+                let _ = self.to_owner.send(Event::Confirmed {
+                    actor: activation.actor,
+                    epoch: activation.epoch,
+                });
+            }
             Output::Owner(_)
             | Output::Notice(_)
             | Output::Held { .. }
@@ -785,8 +797,7 @@ impl<A: Actor> Executor<A> {
             | Output::WakeMoved { .. }
             | Output::EntryTaken { .. }
             | Output::PointerWanted { .. }
-            | Output::StartHook { .. }
-            | Output::Confirmed { .. } => {}
+            | Output::StartHook { .. } => {}
         }
     }
 

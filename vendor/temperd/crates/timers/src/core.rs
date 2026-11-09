@@ -71,6 +71,12 @@ pub enum Event {
     },
     /// The node refused to load the actor. The entry stays, and a later scan tries again.
     LoadRefused(String),
+    /// A wake for this entry never left this node, so it has not failed and owes no backoff. The next
+    /// scan sends it as if for the first time. An entry waiting out a backoff beside it does not stand
+    /// in its way then, as it would if the two came due together on every scan.
+    WakeNotSent {
+        entry: String,
+    },
     /// Run one scan now, regardless of time.
     ScanNow,
 }
@@ -357,6 +363,9 @@ impl Timers {
             Event::LoadRefused(actor) => {
                 self.reached.hit(Probe::LoadRefused);
                 self.waiting_wakes.remove(&actor);
+            }
+            Event::WakeNotSent { entry } => {
+                self.rewakes.remove(&entry);
             }
             Event::ScanNow => self.start_listing(now),
         }
