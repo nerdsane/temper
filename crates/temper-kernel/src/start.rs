@@ -106,6 +106,17 @@ pub enum StartFailure {
     RecoveryFailed,
 }
 
+/// What the runtime says a failure of an actor's store comes to, in a type of its own, as a host hands it on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreSaid {
+    /// A stored file does not read as one.
+    FileUnreadable,
+    /// Its disk has no room, or failed under SQLite.
+    DiskRefused,
+    /// Anything else, or nothing.
+    Other,
+}
+
 impl StartFailure {
     /// How a hook says this as its error, which is the one thing the runtime carries of one.
     pub const fn word(self) -> &'static str {
@@ -118,18 +129,19 @@ impl StartFailure {
         }
     }
 
-    /// Why a start whose store said these failed, none of which is a word a start's status can hold. A disk that has
-    /// no room says so.
-    pub(crate) fn of_store(said: &[&MachineError]) -> Self {
-        if said.iter().any(|why| store_is_out_of_room(&why.0)) {
-            Self::StoreCannotWrite
-        } else {
-            Self::RecoveryFailed
+    /// Why a start whose store said this failed. Only a file that doesn't read as one says anything of what the actor
+    /// holds. A disk that failed doesn't.
+    pub const fn of_store(said: StoreSaid) -> Self {
+        match said {
+            StoreSaid::FileUnreadable => Self::CorruptRecord,
+            StoreSaid::DiskRefused => Self::StoreCannotWrite,
+            StoreSaid::Other => Self::RecoveryFailed,
         }
     }
 
     /// Why a hook that ended with this error failed: the word its machine said, or a panic, whose message the runtime
-    /// starts with that word. Anything else is its store's, or the hook being cancelled, which say nothing of the actor.
+    /// starts with that word. Anything else says nothing of the actor, and what its store's failure comes to is never
+    /// read from its words.
     pub fn of_hook(error: &str) -> Self {
         let every = [
             Self::CorruptRecord,
@@ -143,19 +155,7 @@ impl StartFailure {
         if error.starts_with(Self::Panicked.word()) {
             return Self::Panicked;
         }
-        Self::of_store(&[&MachineError(String::from(error))])
-    }
-
-    /// Why a start whose store gave up on it failed, as the runtime words that. Only a file that doesn't read as one
-    /// says anything of what the actor holds. A disk that failed doesn't.
-    fn of_stored_files(reason: &str) -> Self {
-        if reason.starts_with(STORED_FILE_UNREADABLE) {
-            Self::CorruptRecord
-        } else if store_is_out_of_room(reason) {
-            Self::StoreCannotWrite
-        } else {
-            Self::RecoveryFailed
-        }
+        Self::RecoveryFailed
     }
 }
 
@@ -314,9 +314,9 @@ impl NodeStarts {
             .insert(String::from(actor), StartEnded::Failed { epoch, why });
     }
 
-    /// This actor's store gave up on it here, under this epoch, for this reason as the runtime words it.
-    pub fn store_failed(&mut self, actor: &str, epoch: u64, reason: &str) {
-        let why = StartFailure::of_stored_files(reason);
+    /// This actor's store gave up on it here, under this epoch, and this is what the runtime says that comes to.
+    pub fn store_failed(&mut self, actor: &str, epoch: u64, said: StoreSaid) {
+        let why = StartFailure::of_store(said);
         self.ended
             .insert(String::from(actor), StartEnded::Failed { epoch, why });
     }
@@ -381,17 +381,6 @@ impl NodeStarts {
             self.reports.push(report);
         }
     }
-}
-
-/// How the runtime starts its reason when a restore met a stored file that doesn't read as one.
-const STORED_FILE_UNREADABLE: &str = "a stored file does not read";
-
-/// Whether what a store said means it has no room, in the words a file system and SQLite use for that.
-fn store_is_out_of_room(reason: &str) -> bool {
-    let reason = reason.to_ascii_lowercase();
-    ["no space", "disk is full", "disk i/o", "full"]
-        .iter()
-        .any(|word| reason.contains(word))
 }
 
 /// What a node asks the cluster's log when it boots (S-CLUSTER-02). It reads what the log holds of the platform

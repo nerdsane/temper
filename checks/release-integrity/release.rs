@@ -1038,20 +1038,11 @@ fn build_stamp_and_try(root: &Path, commit: &str, content: &str, broken: &mut Ve
         (work.join("tree-a"), work.join("target-a")),
         (work.join("deeper/tree-b"), work.join("target-b")),
     ];
-    for (tree, _) in &places {
+    // One after the other, since a memory-limited box holds one release build's largest crates at a time.
+    for (tree, target) in &places {
         copy_tree(root, tree)?;
+        build(tree, target)?;
     }
-    let builds = thread::scope(|scope| {
-        let running: Vec<_> = places
-            .iter()
-            .map(|(tree, target)| scope.spawn(|| build(tree, target)))
-            .collect();
-        running
-            .into_iter()
-            .map(|one| one.join().map_err(|_| "a build panicked".to_string())?)
-            .collect::<Vec<_>>()
-    });
-    builds.into_iter().collect::<Result<Vec<()>>>()?;
     let out = fresh_dir(&work.join("out"))?;
     let mut built = Vec::new();
     for program in SHIPPED {
