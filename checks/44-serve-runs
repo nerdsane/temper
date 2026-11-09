@@ -53,18 +53,39 @@ FIRST_RUN_PORT=$((40000 + RANDOM % 20000)) tools/first-run/run.sh "$work/run" "$
 log=$work/run/out/node.log
 
 # Tenant, issuer, tenant, issuer, two apps; a move with no bundle, a bundle, a move, a read and its $metadata; an agent's move and read,
-# another tenant's person, the platform and no credential; a read; a note, a person with no grant refused a move only a
-# role permits, an owner refused making an owner of someone with no identity record, an owner giving that role and the
-# person's move; after kill -9 a read, a move and a read; two notes, the
-# same person's move under the same grant, the owner taking it, and the person's move refused; and the app with no
+# what that agent hears of a first move on that record and on one never written, and a read of that one; another
+# tenant's person, the platform and no credential; a read; a note, a person with no grant refused a move only a
+# role permits and a first move only an owner or that role makes, an owner refused making an owner of someone with no
+# identity record, an owner giving that role, the person's move and her first move; after kill -9 a read, a move and a
+# read; two notes, the
+# same person's move under the same grant, the owner taking it, and the person's move and first move refused, then the
+# same of a note
+# already closed and of one never written; and the app with no
 # verdict: its bundle, and a move.
-want="200 200 200 200 200 200 422 200 200 200 200 403 403 404 403 401 200 200 403 422 200 200 200 200 200 200 200 200 200 403 503 422 "
+want="200 200 200 200 200 200 422 200 200 200 200 403 403 403 403 403 404 403 401 200 200 403 403 422 200 200 200 200 200 200 200 200 200 200 403 403 403 403 503 422 "
 said="$(sed -n 's/^\([0-9][0-9][0-9]\) .*/\1/p' "$work/printed" | tr '\n' ' ')"
 [ "$said" = "$want" ] || wrong "the answers came to $said, and should be $want"
 [ "$(grep -c '"says":"written over real http"' "$work/printed")" = 3 ] || wrong "a record did not read back, before and after kill -9"
 grep -q '"says":"amended by a later life"' "$work/printed" || wrong "a later life's move did not read back"
+# A role's first move, given by the owner, goes through the node's door (DST finding 70).
+grep -A1 -F "Note('fifth')/App.write  # as cara" "$work/printed" | grep -q '^200 ' ||
+    wrong "a person given a role was refused that role's first move"
+# A caller with no permit hears one answer, whatever the record has come to (Sesh, decision 99): the same bytes but the
+# id it sent, which its refusal names back to it, in how to ask and in the words.
+answers_to() {
+    grep -A1 -F "$1" "$work/printed" | grep -E '^[0-9]{3} ' |
+        sed -E "s/\b(first|second|third|fourth|never-written)\b/ID/g" | sort -u
+}
+for of in "/App.write  # as agent" "/App.close  # as cara"; do
+    [ "$(answers_to "$of" | grep -c '^403 ')" = 1 ] || wrong "with no permit, $of heard more than one refusal: $(answers_to "$of")"
+done
+for word in record_exists no_such_record wrong_status; do
+    answers_to "# as agent" | grep -q "$word" && wrong "an agent with no permit heard $word"
+done
 grep -A1 'metadata  # as ann' "$work/printed" | grep -q '"Note"\|Name="Note"' || wrong "an app's description does not name its record"
 grep -q '^admission: admitted ' "$work/printed" || wrong "admission did not admit a bundle with no rules"
+grep -q '"nodes_confirmed":true' "$work/printed" || wrong "a running node took up a deploy, and its answer did not say so"
+[ "$(grep -c 'listening on' "$log")" = 2 ] || wrong "a node restarted to learn an app"
 grep -q 'said Refused { reason: PolicyRefused }' "$log" || wrong "the agent's move was not the policy door's to refuse"
 [ "$(grep -c 'no verdict lets this node load' "$log")" = 2 ] || wrong "a node loaded an app with no verdict"
 grep -q 'code":"admission_unknown"' "$work/printed" || wrong "an app with no verdict was not told so"
