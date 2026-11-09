@@ -141,10 +141,597 @@ pub fn actor_of_record(app: &App, record: &Name, id: &OpaqueId) -> OpaqueId {
 }
 
 /// What the door calls the actor of a root record: its set, which no id holds a name's place in, so no two records of
-/// different sets share an actor and no id names an actor the kernel runs, and then its id.
+/// different sets share an actor and no id names an actor the kernel runs, and then its id (decision 135). An id of
+/// letters, digits, `-` and `_` that doesn't start with `-` follows one `-` as it is, which is the name the door gave
+/// it before; any other follows `--` as its bytes in lowercase hex, which no kept id starts with. So any id S-IR-05
+/// calls valid names an actor, no two ids name one, and the name turns back into its id ([`id_at_the_door`]). This is
+/// the one way from a set and an id to an actor's name: the route, the kernel's claims and its sends all call it.
 pub fn name_at_the_door(set: &Name, id: &str) -> String {
-    format!("{}-{id}", set.as_str())
+    // A set is a name and an id is text, and what goes between them or stands for the id is ASCII, so this is text.
+    String::from_utf8(door_name_of(set.as_str().as_bytes(), id.as_bytes())).unwrap_or_default()
 }
+
+/// The id of the record of this set whose actor the door calls this, or nothing if the door calls no actor of it so.
+pub fn id_at_the_door(set: &Name, actor: &str) -> Option<String> {
+    String::from_utf8(id_named(set.as_str().as_bytes(), actor.as_bytes())?).ok()
+}
+
+/*@ verus! { @*/
+
+/*@
+/// A byte an id keeps in its actor's name as it is: an ASCII letter or digit, `-` or `_`, which is what an actor's id
+/// takes.
+pub open spec fn kept_byte(byte: u8) -> bool {
+    (b'a' <= byte <= b'z') || (b'A' <= byte <= b'Z') || (b'0' <= byte <= b'9') || byte == b'-' || byte == b'_'
+}
+
+/// An id the door names as it is: not empty, not starting with `-`, and of kept bytes alone.
+pub open spec fn is_plain_id(id: Seq<u8>) -> bool {
+    &&& id.len() > 0
+    &&& id[0] != b'-'
+    &&& forall|at: int| 0 <= at < id.len() ==> kept_byte(#[trigger] id[at])
+}
+
+/// The lowercase hex digit of a number below sixteen.
+pub open spec fn hex_digit(nibble: u8) -> u8 {
+    if nibble < 10 { (b'0' + nibble) as u8 } else { (b'a' + nibble - 10) as u8 }
+}
+
+/// What a lowercase hex digit stands for, and nothing for any other byte.
+pub open spec fn hex_value(digit: u8) -> Option<u8> {
+    if b'0' <= digit <= b'9' {
+        Some((digit - b'0') as u8)
+    } else if b'a' <= digit <= b'f' {
+        Some((digit - b'a' + 10) as u8)
+    } else {
+        None
+    }
+}
+
+/// Each byte as two lowercase hex digits, the high one first.
+pub open spec fn hex_of(bytes: Seq<u8>) -> Seq<u8> {
+    Seq::new(
+        (2 * bytes.len()) as nat,
+        |at: int| if at % 2 == 0 { hex_digit(bytes[at / 2] >> 4u8) } else { hex_digit(bytes[at / 2] & 15u8) },
+    )
+}
+
+/// What the door calls the actor of the record of this set and this id (decision 135).
+pub open spec fn door_name(set: Seq<u8>, id: Seq<u8>) -> Seq<u8> {
+    if is_plain_id(id) {
+        set + seq![b'-'] + id
+    } else {
+        set + seq![b'-', b'-'] + hex_of(id)
+    }
+}
+
+/// A set's name holds no `-`: a name is a letter or `_`, then letters, digits and `_` (S-IR-05, `Name::parse`).
+pub open spec fn has_no_dash(set: Seq<u8>) -> bool {
+    forall|at: int| 0 <= at < set.len() ==> #[trigger] set[at] != b'-'
+}
+
+/// A nibble's digit says the nibble back, and is a letter or a digit.
+proof fn a_digit_reads_back(nibble: u8)
+    requires
+        nibble < 16,
+    ensures
+        hex_value(hex_digit(nibble)) == Some(nibble),
+        kept_byte(hex_digit(nibble)),
+{
+}
+
+/// A digit that says a nibble is that nibble's digit.
+proof fn a_value_writes_back(digit: u8, value: u8)
+    requires
+        hex_value(digit) == Some(value),
+    ensures
+        value < 16,
+        hex_digit(value) == digit,
+{
+}
+
+/// A byte's two nibbles, and the byte made of two nibbles.
+proof fn nibbles_of(byte: u8, high: u8, low: u8)
+    requires
+        high < 16,
+        low < 16,
+    ensures
+        byte >> 4u8 < 16,
+        byte & 15u8 < 16,
+        ((high << 4u8) | low) >> 4u8 == high,
+        ((high << 4u8) | low) & 15u8 == low,
+{
+    assert(byte >> 4u8 < 16) by (bit_vector);
+    assert(byte & 15u8 < 16) by (bit_vector);
+    assert(((high << 4u8) | low) >> 4u8 == high) by (bit_vector)
+        requires
+            high < 16,
+            low < 16,
+    ;
+    assert(((high << 4u8) | low) & 15u8 == low) by (bit_vector)
+        requires
+            high < 16,
+            low < 16,
+    ;
+}
+
+/// Two bytes with the same nibbles are one byte.
+proof fn one_byte_of_its_nibbles(one: u8, other: u8)
+    requires
+        one >> 4u8 == other >> 4u8,
+        one & 15u8 == other & 15u8,
+    ensures
+        one == other,
+{
+    assert(one == other) by (bit_vector)
+        requires
+            one >> 4u8 == other >> 4u8,
+            one & 15u8 == other & 15u8,
+    ;
+}
+
+/// Hex says one list of bytes one way.
+proof fn one_hex_one_list(one: Seq<u8>, other: Seq<u8>)
+    requires
+        hex_of(one) == hex_of(other),
+    ensures
+        one == other,
+{
+    assert(hex_of(one).len() == 2 * one.len());
+    assert(hex_of(other).len() == 2 * other.len());
+    assert forall|at: int| 0 <= at < one.len() implies one[at] == other[at] by {
+        nibbles_of(one[at], 0, 0);
+        nibbles_of(other[at], 0, 0);
+        assert(hex_of(one)[2 * at] == hex_of(other)[2 * at]);
+        assert(hex_of(one)[2 * at + 1] == hex_of(other)[2 * at + 1]);
+        a_digit_reads_back(one[at] >> 4u8);
+        a_digit_reads_back(other[at] >> 4u8);
+        a_digit_reads_back(one[at] & 15u8);
+        a_digit_reads_back(other[at] & 15u8);
+        one_byte_of_its_nibbles(one[at], other[at]);
+    }
+    assert(one =~= other);
+}
+
+/// How a door's name is laid out: the set, a `-`, and then the id as it is or a `-` and its hex.
+proof fn how_a_name_reads(set: Seq<u8>, id: Seq<u8>)
+    ensures
+        door_name(set, id).len() >= set.len() + 2,
+        door_name(set, id).take(set.len() as int) == set,
+        door_name(set, id)[set.len() as int] == b'-',
+        (door_name(set, id)[set.len() + 1] == b'-') == !is_plain_id(id),
+        is_plain_id(id) ==> door_name(set, id).skip(set.len() + 1) == id,
+        !is_plain_id(id) ==> door_name(set, id).skip(set.len() + 2) == hex_of(id),
+{
+    let name = door_name(set, id);
+    if is_plain_id(id) {
+        assert(name.take(set.len() as int) =~= set);
+        assert(name.skip(set.len() + 1) =~= id);
+        assert(name[set.len() as int] == b'-');
+        assert(name[set.len() + 1] == id[0]);
+    } else {
+        assert(name.take(set.len() as int) =~= set);
+        assert(name.skip(set.len() + 2) =~= hex_of(id));
+        assert(name[set.len() as int] == b'-');
+        assert(name[set.len() + 1] == b'-');
+    }
+}
+
+/// Under one set, one name is one id's.
+pub proof fn one_set_one_name(set: Seq<u8>, id: Seq<u8>, other: Seq<u8>)
+    requires
+        door_name(set, id) == door_name(set, other),
+    ensures
+        id == other,
+{
+    how_a_name_reads(set, id);
+    how_a_name_reads(set, other);
+    if is_plain_id(id) {
+        assert(is_plain_id(other));
+    } else {
+        assert(!is_plain_id(other));
+        one_hex_one_list(id, other);
+    }
+}
+
+/// One name, one record: no two sets and ids the door names alike, since no set holds a `-` (decision 135). With the
+/// round trip `id_named` promises, the name gives back both its set and its id.
+pub proof fn one_name_one_record(set: Seq<u8>, id: Seq<u8>, other_set: Seq<u8>, other_id: Seq<u8>)
+    requires
+        has_no_dash(set),
+        has_no_dash(other_set),
+        door_name(set, id) == door_name(other_set, other_id),
+    ensures
+        set == other_set,
+        id == other_id,
+{
+    let name = door_name(set, id);
+    how_a_name_reads(set, id);
+    how_a_name_reads(other_set, other_id);
+    if set.len() < other_set.len() {
+        assert(name.take(other_set.len() as int)[set.len() as int] == other_set[set.len() as int]);
+        assert(false);
+    }
+    if other_set.len() < set.len() {
+        assert(name.take(set.len() as int)[other_set.len() as int] == set[other_set.len() as int]);
+        assert(false);
+    }
+    assert(set =~= other_set);
+    one_set_one_name(set, id, other_id);
+}
+
+/// An id the door named before decision 135 keeps its name: its set, `-` and the id, as `format!("{set}-{id}")` wrote.
+pub proof fn a_plain_id_keeps_its_name(set: Seq<u8>, id: Seq<u8>)
+    requires
+        is_plain_id(id),
+    ensures
+        door_name(set, id) == set + seq![b'-'] + id,
+{
+}
+
+/// Every name the door gives of a set's name is an actor's id: not empty, and of kept bytes alone.
+pub proof fn every_name_is_an_actor_id(set: Seq<u8>, id: Seq<u8>)
+    requires
+        forall|at: int| 0 <= at < set.len() ==> kept_byte(#[trigger] set[at]),
+    ensures
+        door_name(set, id).len() > 0,
+        forall|at: int| 0 <= at < door_name(set, id).len() ==> kept_byte(#[trigger] door_name(set, id)[at]),
+{
+    let name = door_name(set, id);
+    how_a_name_reads(set, id);
+    assert forall|at: int| 0 <= at < name.len() implies kept_byte(#[trigger] name[at]) by {
+        if at < set.len() {
+            assert(name.take(set.len() as int)[at] == set[at]);
+        } else if at == set.len() {
+        } else if is_plain_id(id) {
+            assert(name.skip(set.len() + 1)[at - set.len() - 1] == id[at - set.len() - 1]);
+        } else if at == set.len() + 1 {
+        } else {
+            let place = at - set.len() - 2;
+            assert(name.skip(set.len() + 2)[place] == hex_of(id)[place]);
+            nibbles_of(id[place / 2], 0, 0);
+            a_digit_reads_back(id[place / 2] >> 4u8);
+            a_digit_reads_back(id[place / 2] & 15u8);
+        }
+    }
+}
+@*/
+
+/// Whether a byte stays as it is in an actor's name.
+fn is_kept(byte: u8) -> bool /*@ named kept @*/
+/*@ ensures kept == kept_byte(byte), @*/
+{
+    matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_')
+}
+
+/// Whether the door names this id as it is.
+fn is_plain(id: &[u8]) -> bool /*@ named plain @*/
+/*@ ensures plain == is_plain_id(id@), @*/
+{
+    let length = id.len();
+    let mut at: usize = 0;
+    while at < length
+    /*@
+        invariant
+            length == id@.len(),
+            at <= length,
+            at > 0 ==> id@[0] != b'-',
+            forall|before: int| 0 <= before < at ==> kept_byte(#[trigger] id@[before]),
+        decreases length - at,
+    @*/
+    {
+        let byte = match id.get(at) {
+            Some(byte) => *byte,
+            None => return false,
+        };
+        if !is_kept(byte) || (at == 0 && byte == b'-') {
+            return false;
+        }
+        at = at.saturating_add(1);
+    }
+    length > 0
+}
+
+/// The lowercase hex digit of a number below sixteen.
+fn hex_digit_of(nibble: u8) -> u8 /*@ named digit @*/
+/*@
+    requires nibble < 16,
+    ensures digit == hex_digit(nibble),
+@*/
+{
+    if nibble < 10 {
+        b'0'.wrapping_add(nibble)
+    } else {
+        b'a'.wrapping_add(nibble.wrapping_sub(10))
+    }
+}
+
+/// What the door calls the actor of the record of this set and this id, as bytes.
+fn door_name_of(set: &[u8], id: &[u8]) -> Vec<u8> /*@ named name @*/
+/*@ ensures name@ == door_name(set@, id@), @*/
+{
+    let plain = is_plain(id);
+    let mut name = Vec::new();
+    let mut at: usize = 0;
+    while at < set.len()
+    /*@
+        invariant
+            at <= set@.len(),
+            name@ =~= set@.take(at as int),
+        decreases set@.len() - at,
+    @*/
+    {
+        if let Some(byte) = set.get(at) {
+            name.push(*byte);
+        }
+        /*@ proof { assert(set@.take(at + 1) =~= set@.take(at as int).push(set@[at as int])); } @*/
+        at = at.saturating_add(1);
+    }
+    /*@ proof { assert(set@.take(set@.len() as int) =~= set@); } @*/
+    name.push(b'-');
+    if !plain {
+        name.push(b'-');
+    }
+    /*@ let ghost head = name@; @*/
+    let mut at: usize = 0;
+    while at < id.len()
+    /*@
+        invariant
+            at <= id@.len(),
+            plain == is_plain_id(id@),
+            plain ==> head =~= set@ + seq![b'-'],
+            !plain ==> head =~= set@ + seq![b'-', b'-'],
+            plain ==> name@ =~= head + id@.take(at as int),
+            !plain ==> name@ =~= head + hex_of(id@.take(at as int)),
+        decreases id@.len() - at,
+    @*/
+    {
+        /*@ let ghost before = id@.take(at as int); @*/
+        if let Some(byte) = id.get(at) {
+            if plain {
+                name.push(*byte);
+            } else {
+                /*@ proof { nibbles_of(*byte, 0, 0); } @*/
+                name.push(hex_digit_of(*byte >> 4u8));
+                name.push(hex_digit_of(*byte & 0x0fu8));
+            }
+            /*@
+            proof {
+                let now = id@.take(at + 1);
+                assert(now =~= before.push(*byte));
+                if !plain {
+                    assert(hex_of(now) =~= hex_of(before) + seq![hex_digit(*byte >> 4u8), hex_digit(*byte & 15u8)]);
+                }
+            }
+            @*/
+        }
+        at = at.saturating_add(1);
+    }
+    /*@ proof { assert(id@.take(id@.len() as int) =~= id@); } @*/
+    name
+}
+
+/// The id whose actor the door calls this, under this set: what [`door_name_of`] turns back from, and nothing when no
+/// id's actor is called so. One name is one id's, so this gives back the very id that named it.
+fn id_named(set: &[u8], name: &[u8]) -> Option<Vec<u8>> /*@ named found @*/
+/*@
+    ensures
+        found matches Some(id) ==> door_name(set@, id@) == name@,
+        found is None ==> forall|id: Seq<u8>| #[trigger] door_name(set@, id) != name@,
+        forall|id: Seq<u8>| #[trigger] door_name(set@, id) == name@ ==> (found matches Some(back) && back@ == id),
+@*/
+{
+    let (set_length, length) = (set.len(), name.len());
+    let start = set_length.saturating_add(1);
+    if length <= start {
+        /*@
+        proof {
+            assert forall|id: Seq<u8>| #[trigger] door_name(set@, id) != name@ by { how_a_name_reads(set@, id); }
+        }
+        @*/
+        return None;
+    }
+    let mut at: usize = 0;
+    while at < set_length
+    /*@
+        invariant
+            set_length == set@.len(),
+            length == name@.len(),
+            set_length < length,
+            at <= set_length,
+            forall|before: int| 0 <= before < at ==> #[trigger] name@[before] == set@[before],
+        decreases set_length - at,
+    @*/
+    {
+        let same = match (name.get(at), set.get(at)) {
+            (Some(one), Some(other)) => *one == *other,
+            _ => false,
+        };
+        if !same {
+            /*@
+            proof {
+                assert forall|id: Seq<u8>| #[trigger] door_name(set@, id) != name@ by {
+                    how_a_name_reads(set@, id);
+                    assert(door_name(set@, id).take(set@.len() as int)[at as int] == set@[at as int]);
+                }
+            }
+            @*/
+            return None;
+        }
+        at = at.saturating_add(1);
+    }
+    /*@ proof { assert(name@.take(set@.len() as int) =~= set@); } @*/
+    match name.get(set_length) {
+        Some(b'-') => {}
+        _ => {
+            /*@ proof { assert forall|id: Seq<u8>| #[trigger] door_name(set@, id) != name@ by { how_a_name_reads(set@, id); } } @*/
+            return None;
+        }
+    }
+    let hex = matches!(name.get(start), Some(b'-'));
+    let mut id = Vec::new();
+    if hex {
+        let first = start.saturating_add(1);
+        /*@ let ghost part = name@.skip(first as int); @*/
+        let mut at = first;
+        while at < length
+        /*@
+            invariant
+                set_length == set@.len(),
+                length == name@.len(),
+                start == set_length + 1,
+                first == start + 1,
+                first <= at <= length,
+                name@.take(set_length as int) == set@,
+                name@[set_length as int] == b'-',
+                name@[start as int] == b'-',
+                part == name@.skip(first as int),
+                at == first + 2 * id@.len(),
+                hex_of(id@) =~= part.take(at - first),
+            decreases length - at,
+        @*/
+        {
+            let next = at.saturating_add(1);
+            let (high, low) = match (name.get(at), name.get(next)) {
+                (Some(high), Some(low)) => (*high, *low),
+                _ => {
+                    /*@
+                    proof {
+                        assert forall|other: Seq<u8>| #[trigger] door_name(set@, other) != name@ by {
+                            how_a_name_reads(set@, other);
+                            if door_name(set@, other) == name@ {
+                                assert(hex_of(other).len() == part.len());
+                            }
+                        }
+                    }
+                    @*/
+                    return None;
+                }
+            };
+            // What each of the two lowercase hex digits stands for.
+            let high_value = match high {
+                b'0'..=b'9' => Some(high.wrapping_sub(b'0')),
+                b'a'..=b'f' => Some(high.wrapping_sub(b'a').wrapping_add(10)),
+                _ => None,
+            };
+            let low_value = match low {
+                b'0'..=b'9' => Some(low.wrapping_sub(b'0')),
+                b'a'..=b'f' => Some(low.wrapping_sub(b'a').wrapping_add(10)),
+                _ => None,
+            };
+            /*@ proof { assert(high_value == hex_value(high)); assert(low_value == hex_value(low)); } @*/
+            let (high_value, low_value) = match (high_value, low_value) {
+                (Some(high_value), Some(low_value)) => (high_value, low_value),
+                _ => {
+                    /*@
+                    proof {
+                        assert forall|other: Seq<u8>| #[trigger] door_name(set@, other) != name@ by {
+                            how_a_name_reads(set@, other);
+                            if door_name(set@, other) == name@ {
+                                let pair = (at - first) / 2;
+                                assert(hex_of(other) == part);
+                                assert(pair < other.len());
+                                assert(part[2 * pair] == name@[at as int]);
+                                assert(part[2 * pair + 1] == name@[next as int]);
+                                nibbles_of(other[pair], 0, 0);
+                                a_digit_reads_back(other[pair] >> 4u8);
+                                a_digit_reads_back(other[pair] & 15u8);
+                            }
+                        }
+                    }
+                    @*/
+                    return None;
+                }
+            };
+            /*@ let ghost before = id@; @*/
+            /*@ proof { a_value_writes_back(high, high_value); a_value_writes_back(low, low_value); nibbles_of(0, high_value, low_value); } @*/
+            id.push((high_value << 4u8) | low_value);
+            /*@
+            proof {
+                let made = (high_value << 4u8) | low_value;
+                assert(id@ =~= before.push(made));
+                assert(hex_of(id@) =~= hex_of(before) + seq![hex_digit(made >> 4u8), hex_digit(made & 15u8)]);
+                assert(part.take(next + 1 - first) =~= part.take(at - first) + seq![name@[at as int], name@[next as int]]);
+            }
+            @*/
+            at = next.saturating_add(1);
+        }
+        /*@ proof { assert(part.take(length - first) =~= part); } @*/
+        if is_plain(id.as_slice()) {
+            /*@
+            proof {
+                assert forall|other: Seq<u8>| #[trigger] door_name(set@, other) != name@ by {
+                    how_a_name_reads(set@, other);
+                    if door_name(set@, other) == name@ {
+                        one_hex_one_list(other, id@);
+                    }
+                }
+            }
+            @*/
+            return None;
+        }
+        /*@
+        proof {
+            how_a_name_reads(set@, id@);
+            assert(name@ =~= set@ + seq![b'-', b'-'] + part);
+            assert(door_name(set@, id@) == name@);
+        }
+        @*/
+    } else {
+        /*@ let ghost rest = name@.skip(start as int); @*/
+        let mut at = start;
+        while at < length
+        /*@
+            invariant
+                set_length == set@.len(),
+                length == name@.len(),
+                start == set_length + 1,
+                start <= at <= length,
+                start < length,
+                name@.take(set_length as int) == set@,
+                name@[set_length as int] == b'-',
+                name@[start as int] != b'-',
+                rest == name@.skip(start as int),
+                id@ =~= rest.take(at - start),
+            decreases length - at,
+        @*/
+        {
+            if let Some(byte) = name.get(at) {
+                id.push(*byte);
+            }
+            /*@ proof { assert(rest.take(at + 1 - start) =~= rest.take(at - start).push(name@[at as int])); } @*/
+            at = at.saturating_add(1);
+        }
+        /*@ proof { assert(rest.take(length - start) =~= rest); } @*/
+        if !is_plain(id.as_slice()) {
+            /*@
+            proof {
+                assert forall|other: Seq<u8>| #[trigger] door_name(set@, other) != name@ by {
+                    how_a_name_reads(set@, other);
+                }
+            }
+            @*/
+            return None;
+        }
+        /*@
+        proof {
+            how_a_name_reads(set@, id@);
+            assert(name@ =~= set@ + seq![b'-'] + rest);
+            assert(door_name(set@, id@) == name@);
+        }
+        @*/
+    }
+    /*@
+    proof {
+        assert forall|other: Seq<u8>| #[trigger] door_name(set@, other) == name@ implies id@ == other by {
+            one_set_one_name(set@, other, id@);
+        }
+    }
+    @*/
+    Some(id)
+}
+
+/*@ } @*/
 
 /// Whether an actor of this bare name is the one this record's id names: by the root's id, or by what the door calls it.
 pub(crate) fn is_actor_of(me: &str, app: &App, record: &Name, id: &OpaqueId) -> bool {
@@ -164,11 +751,10 @@ pub(crate) fn name_to_send_to(me: &str, own_id: &str, app: &App, record: &Name, 
     }
 }
 
-/// The id of the record of this set that an actor of this bare name holds, whichever way it was named. A conflict asks it
-/// by this id, and names it so.
+/// The id of the record of this set that an actor of this bare name holds, whichever way it was named: what the door's
+/// name turns back into, or else the name itself, which is the root's id. A conflict asks it by this id, and names it so.
 fn id_held_by(set: &Name, actor: &str) -> OpaqueId {
-    let door = name_at_the_door(set, "");
-    OpaqueId::new(String::from(actor.strip_prefix(door.as_str()).unwrap_or(actor)))
+    OpaqueId::new(id_at_the_door(set, actor).unwrap_or_else(|| String::from(actor)))
 }
 
 /// What a claiming task asks a holder actor. Its attempt's number comes back on a taken answer.
