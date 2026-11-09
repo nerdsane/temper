@@ -42,6 +42,18 @@ pub enum FailureCode {
 /*@ } @*/
 
 impl FailureCode {
+    /// What an answer calls this code.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Store => "store",
+            Self::Runtime => "runtime",
+            Self::PolicyEngine => "policy_engine",
+            Self::Module => "module",
+            Self::ReadRefused => "read_refused",
+        }
+    }
+
     /// The one sentence an answer gives for this code.
     pub const fn sentence(self) -> &'static str {
         match self {
@@ -111,6 +123,24 @@ pub enum CallEnded<'a> {
     NeverRan,
     /// The runtime blocked the reply or lost sight of it, so a handler may have run.
     MayHaveRun,
+}
+
+impl<'a> CallEnded<'a> {
+    /// What its handler replied, if it did.
+    #[must_use]
+    pub const fn reply(self) -> Option<&'a [u8]> {
+        match self {
+            Self::Replied(reply) => Some(reply),
+            Self::HandlerFailed | Self::NeverRan | Self::MayHaveRun => None,
+        }
+    }
+}
+
+impl<'a> From<Option<&'a [u8]>> for CallEnded<'a> {
+    /// A reply, or for one who heard none and knows no more of it, what may have run.
+    fn from(reply: Option<&'a [u8]>) -> Self {
+        reply.map_or(Self::MayHaveRun, Self::Replied)
+    }
 }
 
 /*@ } @*/

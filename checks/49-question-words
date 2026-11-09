@@ -7,6 +7,8 @@
 # Exit 1 means a question is wrong, and exit 2 means this could not run.
 # covers = ["C-12"]
 # route = "proven"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/question-words", "crate:temper-ir", "crate:temper-step", "crate:temper-check", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
 set -uo pipefail
 solvers="${TEMPER_V2_SOLVERS:-}"
 z3="$solvers/z3"

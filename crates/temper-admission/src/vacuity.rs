@@ -1,0 +1,114 @@
+//! The install gate's last step as admission runs it: the vacuity and seed checks (S-VERIFY-10).
+//!
+//! A rule no action can affect and an action no state within the explorer's bounds enables refuse a bundle, the
+//! refusal printing that search's bounds; both read only the app and the explorer over the one step, as the rules'
+//! step does (`temper_check::vacuity`). Then the seed program, `temper-seeds`, runs the bundle on the kernel's own
+//! simulator, with every fault on, on each seed of the fixed set, as a tool the lock pins by admission's own source
+//! tree: a seed that fails, an answer that is not whole, and a program that crashes or can't run each refuse it.
+//!
+//! What it does not do yet, in `docs/NOT-WIRED.md`: take a witness an author or a solver gives for an action the
+//! search did not find enabled; ask a solver whether any state of a rule's types could break it; shrink a failing seed
+//! past the transition it failed at; and run a bundle's modules, whose runs need module answers on the simulator.
+
+use temper_check::explorer::Budget;
+use temper_check::gate::bundle_hash;
+use temper_check::vacuity::{FAULTS_NOT_RUN, SeedAnswer, actions_never_enabled, rules_nothing_affects};
+use temper_io::run_with_input;
+use temper_ir::kinds::App;
+use temper_ir::kinds::action::FollowOn;
+
+use crate::explore_app::AppOnTheStep;
+
+/// Where the seed program is: the path the lock compared, in the field its row names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeedTools {
+    pub seeds: String,
+}
+
+/// What the vacuity checks found: the lines the verdict's basis gets, or why the bundle is refused.
+pub fn vacuity_of(app: &App) -> Result<Vec<String>, String> {
+    if let Some(vacuous) = rules_nothing_affects(app).first() {
+        return Err(format!(
+            "rule {} is vacuous: no action can affect it, since it reads only {}, which no action changes",
+            vacuous.rule, vacuous.reads
+        ));
+    }
+    let moves: Vec<usize> = app
+        .actions
+        .iter()
+        .map(|action| {
+            app.records
+                .iter()
+                .position(|record| record.name == action.record)
+                .unwrap_or(usize::MAX)
+        })
+        .collect();
+    let step = AppOnTheStep::new(app.clone());
+    let enabling = actions_never_enabled(&step, &Budget::CALIBRATED, &moves);
+    if let Some(never) = enabling.never_enabled.first() {
+        return Err(format!(
+            "action {} has no enabling state within the explorer's bounds, and no witness was given: {}",
+            never.action,
+            never.search.join("; ")
+        ));
+    }
+    let mut lines = vec![format!(
+        "vacuity: each of {} rules reads what some move writes, and each of {} actions is enabled",
+        app.rules.len(),
+        app.actions.len()
+    )];
+    lines.extend(enabling.searched.iter().map(|search| format!("vacuity: {search}")));
+    Ok(lines)
+}
+
+/// What the seed program said of this bundle: the lines the verdict's basis gets, or why the bundle is refused. It is
+/// told nothing but the bundle, and a run that ends any way but passing or failing a seed is one that could not run.
+pub fn seeds_of(app: &App, bundle: &[u8], tools: &SeedTools) -> Result<Vec<String>, String> {
+    let calls_out = |follow_on: &FollowOn| matches!(follow_on, FollowOn::OutsideCall { .. });
+    if let Some(action) = app
+        .actions
+        .iter()
+        .find(|action| action.follow_ons.iter().any(calls_out))
+    {
+        return Err(format!(
+            "the seed checks can't run it: action {} makes an outside call, and the seed set does not yet give its runs an \
+             outside world, so no seed could show that call failing, timing out or coming back unknown",
+            action.name.as_str()
+        ));
+    }
+    let Ok(text) = core::str::from_utf8(bundle) else {
+        return Err("the bundle is not text, so no seed could run it".to_string());
+    };
+    let finished = run_with_input(&tools.seeds, &[], text)
+        .map_err(|failure| format!("the seed program could not run: {} ({})", failure.doing, failure.kind))?;
+    if !matches!(finished.code, Some(0 | 1)) {
+        let said = finished
+            .output
+            .lines()
+            .chain(finished.errors.lines())
+            .last()
+            .unwrap_or_default();
+        return Err(format!(
+            "the seed program could not run: it ended with {:?}: {said}",
+            finished.code
+        ));
+    }
+    let answer = SeedAnswer::read(&finished.output).map_err(|why| format!("the seed program gave no answer: {why}"))?;
+    if let Some(why) = answer.refusal(&bundle_hash(bundle)) {
+        return Err(why);
+    }
+    if finished.code != Some(0) {
+        return Err("the seed program said a seed failed, and its answer names none".to_string());
+    }
+    let mut lines: Vec<String> = answer
+        .lines()
+        .into_iter()
+        .map(|line| format!("seeds: {line}"))
+        .collect();
+    lines.extend(
+        FAULTS_NOT_RUN
+            .iter()
+            .map(|fault| format!("seeds: a fault not run: {fault}")),
+    );
+    Ok(lines)
+}

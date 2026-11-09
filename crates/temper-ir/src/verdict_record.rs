@@ -177,6 +177,9 @@ pub struct VerdictRecord {
     /// What this verdict admits, as the IR's canonical bytes of the one loader's `App`, which is what a node decodes and
     /// serves, so it serves only what a verdict named (S-EVOLVE-08). A verdict that admits nothing has none.
     pub stored: Option<Vec<u8>>,
+    /// What this verdict lets a node run of each module, by the hash of what admission compiled, so a node loads nothing
+    /// else (C-15). Each is `<the module's name> <that hash, in hex>`.
+    pub modules: Vec<String>,
 }
 
 /// `value` from `<word> <value>`.
@@ -251,6 +254,7 @@ impl VerdictRecord {
             ("step-not-run", &basis.steps_not_run),
             ("sheet", &self.sheet),
             ("published", &self.published),
+            ("module", &self.modules),
         ];
         for (word, values) in lists {
             for value in values {
@@ -302,6 +306,7 @@ impl VerdictRecord {
             sheet: Vec::new(),
             published: Vec::new(),
             stored: None,
+            modules: Vec::new(),
         };
         let mut whole = false;
         for line in lines {
@@ -339,6 +344,7 @@ impl VerdictRecord {
                 "step-not-run" => basis.steps_not_run.push(value.to_string()),
                 "sheet" => record.sheet.push(value.to_string()),
                 "published" => record.published.push(value.to_string()),
+                "module" => record.modules.push(value.to_string()),
                 "stored" => record.stored = Some(bytes_of_hex(value)?),
                 _ => return None,
             }
