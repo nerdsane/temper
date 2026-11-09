@@ -1,10 +1,11 @@
 //! Timer: the one timer kind, cron and wait included (S-IR-04). Nothing arms on entry: an action arms
 //! one by a follow-on in its commit, and its fire is a separate later move.
 
-use alloc::string::String;
-
 use crate::kinds::expr::Expr;
-use crate::values::Name;
+use crate::values::{Name, Text};
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 /*~ data { ~*/
 
@@ -23,7 +24,8 @@ pub enum TimerWhen {
     /// A delay: a count of milliseconds, read when it is armed.
     Wait { after: Expr },
     /// A schedule, whose next time is a pure function over pinned time-zone rules.
-    Cron { schedule: String, zone: String },
+    Cron { schedule: Text, zone: Text },
 }
 
 /*~ } ~*/
+//@ } // verus!

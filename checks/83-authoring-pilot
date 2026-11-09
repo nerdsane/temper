@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Agents can write the artifact. Scripted fresh-agent sessions wrote three apps as Quint bundles from a plain description each,
+# and the same three as v1 TOML the same way: `checks/authoring-pilot/sessions.py`, which costs money and differs from run to
+# run, so it never runs here. Their numbers are in `checks/authoring-pilot/ratchet.txt`, and this prints them beside the gate:
+# for each app the tries to a passing admission, the refusal classes met on the way and the share of moves with no logic in
+# modules. A rise past the stated margin over the stated sessions is printed for Sesh, and no number is ever red (B-15's default).
+#
+# What can be red: the three bundles those sessions wrote must still be admitted, through the real generator and the real
+# admission, so a parser change that refuses a construct they use fails this. And a corpus that shrank is a promise kept by
+# testing less of it, so three bundles and a row for each app in each skin must be there. Exit 1 means a bundle is no longer
+# admitted or a row is gone, and exit 2 means this could not run.
+# covers = ["B-15"]
+# route = "qa"
+set -uo pipefail
+status=0
+bundles=0
+for spec in checks/authoring-pilot/apps/*/spec.qnt; do
+    [ -f "$spec" ] || continue
+    bundles=$((bundles + 1))
+    app="$(basename "$(dirname "$spec")")"
+    said="$(checks/authoring-pilot/admit <"$spec")" || { echo "authoring-pilot: $app: admission could not run"; exit 2; }
+    first="${said%%$'\n'*}"
+    case "$first" in
+        "admission: admitted "*) echo "authoring-pilot: $app: admitted" ;;
+        "admission: will not run"*) echo "authoring-pilot: $first"; exit 2 ;;
+        *) echo "authoring-pilot: $app is no longer admitted: $first"; status=1 ;;
+    esac
+done
+if [ "$bundles" -ne 3 ]; then
+    echo "authoring-pilot: $bundles pilot bundles, and there are three"
+    status=1
+fi
+python3 -I checks/authoring-pilot/sessions.py report || status=1
+exit "$status"

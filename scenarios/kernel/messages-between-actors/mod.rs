@@ -2,6 +2,7 @@
 //! (S-WORK-15), on the real machine through the simulator.
 use crate::Entry;
 
+mod a_message_reaches_the_name_the_door_gives_its_receiver;
 mod an_intent_that_cannot_run_yet_is_not_lost;
 mod every_follow_on_ends_once_under_faults;
 mod failed_receiver_is_never_a_refusal;
@@ -16,6 +17,10 @@ mod stalled_reader_delays_no_follow_on;
 mod work_outlives_the_caller_who_hung_up;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_message_reaches_the_name_the_door_gives_its_receiver",
+        run: a_message_reaches_the_name_the_door_gives_its_receiver::run,
+    },
     Entry {
         name: "refusal_behind_a_success_is_journaled",
         run: refusal_behind_a_success_is_journaled::run,

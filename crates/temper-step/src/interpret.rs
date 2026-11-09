@@ -25,6 +25,7 @@ use temper_ir::kinds::policy::Grantable;
 use temper_ir::kinds::record::{Record, Stamp};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::limits::{Below, DepthLeft};
+use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, Value};
 
 use crate::value_side::{Step, StepError, ValueSide};
@@ -367,20 +368,37 @@ spec fn entries_upto<S: ValueSide>(
     }
 }
 
+/// What each of the first `count` fields of a record means, if each means something.
+spec fn fields_upto<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    fields: Seq<(Name, Expr)>,
+    frame: Frame<'_, S::Term>,
+    below: nat,
+    count: nat,
+) -> Option<Map<Name, S::Term>>
+    decreases below, count,
+{
+    if count == 0 || count > fields.len() {
+        Some(Map::empty())
+    } else {
+        let field = fields[count - 1];
+        match (fields_upto::<S>(answers, fields, frame, below, (count - 1) as nat), means::<S>(answers, field.1, frame, below)) {
+            (Some(before), Some(value)) => Some(before.insert(field.0, value)),
+            _ => None,
+        }
+    }
+}
+
 /// What each field of a record means, if each means something.
 pub closed spec fn fields_mean<S: ValueSide>(
     answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
-    fields: Map<Name, Expr>,
+    fields: Seq<(Name, Expr)>,
     frame: Frame<'_, S::Term>,
     below: nat,
 ) -> Option<Map<Name, S::Term>>
-    decreases below, 1nat,
+    decreases below, fields.len() + 1,
 {
-    if forall|name: Name| #[trigger] fields.contains_key(name) ==> means::<S>(answers, fields[name], frame, below) is Some {
-        Some(Map::new(fields.dom(), |name: Name| means::<S>(answers, fields[name], frame, below).unwrap()))
-    } else {
-        None
-    }
+    fields_upto::<S>(answers, fields, frame, below, fields.len())
 }
 
 /// What this arm's body means for a value it takes, holding that value's payload if the arm binds one.
@@ -635,36 +653,6 @@ pub closed spec fn means<S: ValueSide>(
             },
         }
     }
-}
-@*/
-
-/*@
-/// A walk of all of a record's fields that held what each means has made what they mean, as one map.
-proof fn lemma_what_each_field_means<S: ValueSide>(
-    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
-    fields: Map<Name, Expr>,
-    frame: Frame<'_, S::Term>,
-    below: nat,
-    all: Seq<(&Name, &Expr)>,
-    made: Map<Name, S::Term>,
-)
-    requires
-        forall|name: Name| #[trigger] fields.contains_key(name) ==> all.contains((&name, &fields[name])),
-        forall|at: int| 0 <= at < all.len() ==> fields.contains_key(*all[at].0) && fields[*all[at].0] == *all[at].1,
-        forall|name: Name| #[trigger] made.contains_key(name) <==> exists|at: int| 0 <= at < all.len() && *all[at].0 == name,
-        forall|at: int| 0 <= at < all.len() ==> means::<S>(answers, *all[at].1, frame, below) == Some(made[*all[at].0]),
-    ensures
-        fields_mean::<S>(answers, fields, frame, below) == Some(made),
-{
-    let meant = Map::new(fields.dom(), |name: Name| means::<S>(answers, fields[name], frame, below).unwrap());
-    assert forall|name: Name| #[trigger] fields.contains_key(name)
-        implies means::<S>(answers, fields[name], frame, below) is Some
-            && means::<S>(answers, fields[name], frame, below) == Some(made[name])
-            && made.contains_key(name) by {
-        let at = choose|at: int| 0 <= at < all.len() && all[at] == (&name, &fields[name]);
-        assert(*all[at].0 == name);
-    }
-    assert(made =~= meant);
 }
 @*/
 
@@ -1132,9 +1120,8 @@ pub fn evaluate<S: ValueSide>(
         }
         Expr::MakeRecord(fields) => {
             let mut made = BTreeMap::new();
-            let walk = fields.iter();
-            /*@ let ghost all = walk.remaining(); @*/
-            for (name, value) in /*@ it: @*/ walk
+            let entries = fields.entries();
+            for entry in /*@ it: @*/ entries.iter()
             /*@
                 invariant
                     names_are_ordered(),
@@ -1143,28 +1130,15 @@ pub fn evaluate<S: ValueSide>(
                     levels == depth.levels(),
                     (*side).answers() == answers,
                     answers == old(side).answers(),
-                    it.seq() == all,
-                    all.len() == fields@.dom().len(),
-                    forall|at: int| 0 <= at < all.len()
-                        ==> fields@.contains_key(*all[at].0) && fields@[*all[at].0] == *all[at].1,
-                    forall|name: Name| #[trigger] fields@.contains_key(name) ==> all.contains((&name, &fields@[name])),
-                    forall|name: Name| #[trigger] made@.contains_key(name)
-                        <==> exists|at: int| 0 <= at < it.index@ && *all[at].0 == name,
-                    forall|at: int| 0 <= at < it.index@
-                        ==> means::<S>(answers, *all[at].1, *frame, below.levels()) == Some(made@[*all[at].0]),
+                    entries@ == fields@,
+                    fields_upto::<S>(answers, fields@, *frame, below.levels(), it.index@ as nat) == Some(made@),
             @*/
             {
-                let meant = evaluate(side, value, frame, below.child())?;
-                made.insert(name.clone(), meant);
-                /*@
-                proof {
-                    let at = it.index@ as int;
-                    assert(*all[at].0 == *name);
-                    assert(*all[at].1 == *value);
-                }
-                @*/
+                let meant = evaluate(side, &entry.1, frame, below.child())?;
+                made.insert(entry.0.clone(), meant);
+                /*@ proof { assert(fields@[it.index@ as int] == *entry); } @*/
             }
-            /*@ proof { lemma_what_each_field_means::<S>(answers, fields@, *frame, below.levels(), all, made@); } @*/
+            /*@ proof { assert(fields_mean::<S>(answers, fields@, *frame, below.levels()) == Some(made@)); } @*/
             side.make_record(made)
         }
         Expr::With { of, field, value } => {
@@ -1344,7 +1318,7 @@ pub fn evaluate<S: ValueSide>(
                 made.push(evaluate(side, item, frame, below.child())?);
                 /*@ proof { assert(values@[it.index@ as int] == *item); } @*/
             }
-            side.format(template.as_str(), made)
+            side.format(template, made)
         }
         Expr::CronNext { timer, after } => {
             let after = evaluate(side, after, frame, below.child())?;
@@ -1367,7 +1341,7 @@ pub fn evaluate<S: ValueSide>(
 /// What each field of a record means, under its name.
 pub(crate) fn fields_of<S: ValueSide>(
     side: &mut S,
-    fields: &BTreeMap<Name, Expr>,
+    fields: &SortedMap<Name, Expr>,
     frame: &Frame<'_, S::Term>,
     below: &Below,
 ) -> Step<BTreeMap<Name, S::Term>> /*@ named made @*/
@@ -1382,38 +1356,23 @@ pub(crate) fn fields_of<S: ValueSide>(
 {
     /*@ let ghost answers = side.answers(); @*/
     let mut made = BTreeMap::new();
-    let walk = fields.iter();
-    /*@ let ghost all = walk.remaining(); @*/
-    for (name, value) in /*@ it: @*/ walk
+    let entries = fields.entries();
+    for entry in /*@ it: @*/ entries.iter()
     /*@
         invariant
             names_are_ordered(),
             copies_are_the_term::<S::Term>(),
             (*side).answers() == answers,
             answers == old(side).answers(),
-            it.seq() == all,
-            all.len() == fields@.dom().len(),
-            forall|at: int| 0 <= at < all.len()
-                ==> fields@.contains_key(*all[at].0) && fields@[*all[at].0] == *all[at].1,
-            forall|name: Name| #[trigger] fields@.contains_key(name) ==> all.contains((&name, &fields@[name])),
-            forall|name: Name| #[trigger] made@.contains_key(name)
-                <==> exists|at: int| 0 <= at < it.index@ && *all[at].0 == name,
-            forall|at: int| 0 <= at < it.index@
-                ==> means::<S>(answers, *all[at].1, *frame, below.levels()) == Some(made@[*all[at].0]),
+            entries@ == fields@,
+            fields_upto::<S>(answers, fields@, *frame, below.levels(), it.index@ as nat) == Some(made@),
     @*/
     {
-        /*@ let ghost before = made@; @*/
-        let meant = evaluate(side, value, frame, below.child())?;
-        made.insert(name.clone(), meant);
-        /*@
-        proof {
-            let at = it.index@ as int;
-            assert(*all[at].0 == *name);
-            assert(*all[at].1 == *value);
-        }
-        @*/
+        let meant = evaluate(side, &entry.1, frame, below.child())?;
+        made.insert(entry.0.clone(), meant);
+        /*@ proof { assert(fields@[it.index@ as int] == *entry); } @*/
     }
-    /*@ proof { lemma_what_each_field_means::<S>(answers, fields@, *frame, below.levels(), all, made@); } @*/
+    /*@ proof { assert(fields_mean::<S>(answers, fields@, *frame, below.levels()) == Some(made@)); } @*/
     Ok(made)
 }
 
@@ -1522,7 +1481,7 @@ fn cron_next<S: ValueSide>(side: &mut S, timer: &Timer, after: &S::Term) -> Step
 @*/
 {
     match &timer.when {
-        TimerWhen::Cron { schedule, zone } => side.cron_next(schedule.as_str(), zone.as_str(), after),
+        TimerWhen::Cron { schedule, zone } => side.cron_next(schedule, zone, after),
         TimerWhen::Wait { .. } => Err(StepError::NotDeclared(timer.name.clone())),
     }
 }
@@ -2201,7 +2160,7 @@ pub closed spec fn decides_as<S: ValueSide>(
             let frame = frame_of_move(app, before, this, id);
             &&& guard_stops::<S>(answers, action.guard@, frame, levels, action.guard@.len()) matches Some(stopped)
             &&& match stopped {
-                Some(sentence) => decided == Decided::Refused(Refusal::Guard { sentence }),
+                Some(sentence) => decided matches Decided::Refused(Refusal::Guard { sentence: said }) && said.0@ == sentence.0@,
                 None => {
                     &&& answers(Asked::Now) matches Some(now)
                     &&& own_row::<S>(answers, record, this, now) matches Some(own)
@@ -2624,7 +2583,7 @@ pub fn transition<S: ValueSide>(
             let sentence = require.sentence.clone();
             /*@
             proof {
-                assert(sentence == require.sentence);
+                assert(sentence.0@ == require.sentence.0@);
                 assert(decides_as::<S>(answers, *app, *action, *before, *given_id, depth.levels(), Decided::Refused(Refusal::Guard { sentence })));
             }
             @*/
@@ -2967,7 +2926,7 @@ fn timer_due<S: ValueSide>(
             let after = evaluate(side, after, &frame, depth.child())?;
             side.time_plus(&now, &after)
         }
-        TimerWhen::Cron { schedule, zone } => side.cron_next(schedule.as_str(), zone.as_str(), &now),
+        TimerWhen::Cron { schedule, zone } => side.cron_next(schedule, zone, &now),
     }
 }
 

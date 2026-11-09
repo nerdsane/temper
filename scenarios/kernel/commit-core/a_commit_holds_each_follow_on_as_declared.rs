@@ -198,7 +198,7 @@ impl LogRule for AsDeclared {
         let action = ACTIONS[rng.choose(ACTIONS.len())];
         let account = ACCOUNTS[rng.choose(ACCOUNTS.len())];
         let keys = match action {
-            "Tell" => vec![("amount", int(7)), ("part", Value::Text("p".to_owned()))],
+            "Tell" => vec![("amount", int(7)), ("part", Value::Text("p".into()))],
             "Rearm" | "ArmAndDrop" => vec![("amount", int(5))],
             _ => vec![],
         };
@@ -280,11 +280,7 @@ fn script(run: &mut Run) -> Result<(), Failure> {
         ));
     }
     // Everything a message and an intent can lose.
-    commits(
-        run,
-        "Tell",
-        vec![("amount", int(7)), ("part", Value::Text("p".to_owned()))],
-    )?;
+    commits(run, "Tell", vec![("amount", int(7)), ("part", Value::Text("p".into()))])?;
     Ok(())
 }
 

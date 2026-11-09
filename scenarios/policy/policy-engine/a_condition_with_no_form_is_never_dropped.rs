@@ -114,7 +114,7 @@ fn the_operators() -> Vec<(&'static str, Expr)> {
         (
             "Format",
             Expr::Format {
-                template: "at {}".to_owned(),
+                template: "at {}".into(),
                 values: vec![*input()],
             },
         ),

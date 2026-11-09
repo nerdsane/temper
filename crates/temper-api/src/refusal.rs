@@ -111,6 +111,7 @@ pub fn of_platform(reason: &PlatformRefusal) -> ApiAnswer {
 fn code_of_move(reason: &RefusedFor) -> (Status, &'static str, Option<&str>) {
     match reason {
         RefusedFor::UndeclaredAction => (Status::NotFound, "undeclared_action", None),
+        RefusedFor::InvalidId => (Status::Malformed, "invalid_id", None),
         RefusedFor::BadInput { why } => (Status::Malformed, "bad_input", Some(why)),
         RefusedFor::RecordExists => (Status::Conflict, "record_exists", None),
         RefusedFor::NoSuchRecord => (Status::NotFound, "no_such_record", None),
@@ -150,13 +151,12 @@ pub fn of_move(reason: &RefusedFor, told: Option<&TypedRefusal>) -> ApiAnswer {
     let mut fields = vec![("code", quoted(code))];
     fields.extend(why.map(|why| ("why", quoted(why))));
     // The task read the holder under the caller's own door, so it names one only if the caller may read it.
-    let held = match reason {
-        RefusedFor::KeyHeld { key, by } => {
-            fields.push(("key", quoted(key.as_str())));
-            fields.extend(by.as_ref().map(|by| ("by", quoted(by.as_str()))));
-            told.is_none().then(|| TypedRefusal::of_key_held(key, by.as_ref()))
-        }
-        _ => None,
+    let held = if let RefusedFor::KeyHeld { key, by } = reason {
+        fields.push(("key", quoted(key.as_str())));
+        fields.extend(by.as_ref().map(|by| ("by", quoted(by.as_str()))));
+        told.is_none().then(|| TypedRefusal::of_key_held(key, by.as_ref()))
+    } else {
+        None
     };
     telling(status, fields, told.or(held.as_ref()))
 }

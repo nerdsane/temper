@@ -114,7 +114,7 @@ fn record(called: &str, statuses: &[&str], time_field: &str) -> Record {
         name: name(called),
         fields: vec![field("status", sum), field(time_field, Type::Time)],
         status: name("status"),
-        status_sentences: BTreeMap::new(),
+        status_sentences: Default::default(),
         superstates: vec![],
         alternate_ids: vec![],
         parent: None,
@@ -138,7 +138,7 @@ fn action(called: &str, of: &str, sources: Sources, effects: Vec<Effect>, follow
 fn arm(timer: &str) -> FollowOn {
     FollowOn::ArmTimer {
         timer: name(timer),
-        input: BTreeMap::new(),
+        input: Default::default(),
     }
 }
 
@@ -146,7 +146,7 @@ fn intent(called: &str) -> FollowOn {
     FollowOn::Intent {
         action: name(called),
         on: Target::This,
-        input: BTreeMap::new(),
+        input: Default::default(),
     }
 }
 
@@ -158,7 +158,7 @@ fn tell(called: &str, depot: &str) -> FollowOn {
             record: name("Depot"),
             id: OpaqueId::new(depot.to_owned()),
         }),
-        input: BTreeMap::new(),
+        input: Default::default(),
         paths: OutcomePaths {
             applied: Some(name("Received")),
             failed: None,

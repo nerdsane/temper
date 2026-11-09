@@ -16,6 +16,7 @@ use temper_ir::kinds::expr::{CalendarPart, Expr};
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::limits::{Below, DepthLeft, RECURSION};
 use temper_ir::schema::{CheckedInput, InputSchema, ServerValues};
+use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 
 use crate::interpret::{Decided, Frame, Planned, Refusal, Tables, Transition, evaluate, transition};
@@ -95,7 +96,7 @@ impl ActorRecords {
         let mut tables = self.tables.clone();
         for declared in app.records.iter() {
             if app.same_group(&declared.name, record) && !tables.contains_key(&declared.name) {
-                tables.insert(declared.name.clone(), Value::Map(BTreeMap::new()));
+                tables.insert(declared.name.clone(), Value::Map(SortedMap::new()));
             }
         }
         tables
@@ -114,29 +115,34 @@ impl ActorRecords {
         let table = self
             .tables
             .entry(record.clone())
-            .or_insert_with(|| Value::Map(BTreeMap::new()));
+            .or_insert_with(|| Value::Map(SortedMap::new()));
         if let Value::Map(rows) = table {
-            rows.insert(id_value(record, id), Value::Record(fields));
+            rows.insert(id_value(record, id), Value::Record(fields.into_iter().collect()));
         }
         self
     }
 
     /// One record's fields, its stamps among them, if it is there.
-    pub fn record(&self, record: &Name, id: &OpaqueId) -> Option<&BTreeMap<Name, Value>> {
+    pub fn record(&self, record: &Name, id: &OpaqueId) -> Option<BTreeMap<Name, Value>> {
         let Value::Map(rows) = self.tables.get(record)? else {
             return None;
         };
         let Value::Record(fields) = rows.get(&id_value(record, id))? else {
             return None;
         };
-        Some(fields)
+        Some(
+            fields
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+        )
     }
 
     /// The ids of every stored record of this type.
     pub fn ids_of(&self, record: &Name) -> impl Iterator<Item = &OpaqueId> {
         let table = self.tables.get(record).into_iter();
         let rows = table.flat_map(|table| if let Value::Map(rows) = table { Some(rows) } else { None });
-        rows.flat_map(BTreeMap::keys)
+        rows.flat_map(SortedMap::keys)
             .filter_map(|key| if let Value::Id { id, .. } = key { Some(id) } else { None })
     }
 }

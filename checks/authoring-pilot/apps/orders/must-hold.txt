@@ -1,0 +1,1 @@
+These must always hold: an order's total is never below 0, and its count of lines is never below 0.

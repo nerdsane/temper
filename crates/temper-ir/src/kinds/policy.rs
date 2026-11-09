@@ -9,6 +9,9 @@ use alloc::vec::Vec;
 use crate::kinds::expr::Expr;
 use crate::kinds::principal::CallerKind;
 use crate::values::Name;
+//@ use vstd::prelude::*;
+
+//@ verus! {
 
 /*~ data { ~*/
 
@@ -112,6 +115,8 @@ pub enum AppPart {
 
 /*~ } ~*/
 
+//@ } // verus!
+
 impl AppPart {
     /// What a refusal calls this part. Nothing keys on it.
     pub fn name(self) -> Name {
@@ -123,6 +128,8 @@ impl AppPart {
         })
     }
 }
+
+//@ verus! {
 
 /*~ verus! { ~*/
 
@@ -159,3 +166,4 @@ impl Clone for Grantable {
 }
 
 /*~ } ~*/
+//@ } // verus!
