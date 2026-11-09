@@ -19,7 +19,13 @@ const ORDER_ACTOR: &str = "Order-o-sent";
 const DEPOT_ACTOR: &str = "Depot-d-ready";
 
 /// This action on the record with this id, as the door asks it of the actor it names.
-fn asked(sim: &mut Sim<Parcels>, checks: &mut Watching, seed: u64, to: (u64, &str), on: (&str, &str)) -> Result<u64, Failure> {
+fn asked(
+    sim: &mut Sim<Parcels>,
+    checks: &mut Watching,
+    seed: u64,
+    to: (u64, &str),
+    on: (&str, &str),
+) -> Result<u64, Failure> {
     let (action, record) = on;
     let request = MoveRequest {
         action: name(action),
@@ -66,14 +72,22 @@ fn script(sim: &mut Sim<Parcels>, checks: &mut Watching, seed: u64) -> Result<()
     let log = checks.seen(ORDER_ACTOR);
     let ended: Vec<_> = outcomes_of(log, shipped, 2)
         .iter()
-        .map(|commit| (commit.action.clone(), commit.message_outcome.as_ref().map(|one| one.ended.clone())))
+        .map(|commit| {
+            (
+                commit.action.clone(),
+                commit.message_outcome.as_ref().map(|one| one.ended.clone()),
+            )
+        })
         .collect();
     let on_its_path = matches!(&ended[..], [(path, Some(MessageEnded::Applied))] if *path == name("Received"));
     if !on_its_path {
         return Err(stopped(
             sim,
             seed,
-            format!("{ORDER_ACTOR}'s message was applied, and its log says {ended:?}: {:?}", actions_of(log)),
+            format!(
+                "{ORDER_ACTOR}'s message was applied, and its log says {ended:?}: {:?}",
+                actions_of(log)
+            ),
         ));
     }
     Ok(())

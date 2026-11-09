@@ -54,10 +54,7 @@ fn script(run: &mut Run) -> Result<(), Failure> {
         ));
     }
     let losers_log = run.log(&actor_of(loser))?;
-    if losers_log
-        .iter()
-        .any(|commit| email_written(commit, loser).is_some())
-    {
+    if losers_log.iter().any(|commit| email_written(commit, loser).is_some()) {
         return run.stop(format!("{loser} lost its create and has a record"));
     }
     let actors = [actor_of(LEFT), actor_of(RIGHT), actor_of(LATER)];
