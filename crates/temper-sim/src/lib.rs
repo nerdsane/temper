@@ -431,6 +431,11 @@ pub struct Options {
     /// Keep count of what the bucket is asked, by the key it is asked of ([`Sim::bucket_work`]), for a run that measures
     /// a budget.
     pub count_bucket: bool,
+    /// How many times its usual ceiling the bucket serves at. Time moves per transition and the bucket serves one
+    /// request a pick, so by default it serves about 30 a simulated second however many wait, and a request's wait grows
+    /// with the queue, which a real bucket's doesn't (DST findings 50). Each ordinary move of time is divided by this,
+    /// but for one that waits out a stalled holder's lease. 1 by default, which is the schedule every other scenario runs.
+    pub bucket_ceiling: u64,
     /// How many ordinary moves come between two draws for a fault, in or out of a recovery, for a workload
     /// that needs more done between them. No kind and no weight changes, and a draw lands as it always did, so
     /// what a run spends on its work is all this moves. None by default.
@@ -503,6 +508,7 @@ impl Default for Options {
             seam: false,
             waits_for_its_lease: false,
             count_bucket: false,
+            bucket_ceiling: 1,
             work_between_faults: 0,
         }
     }
@@ -541,6 +547,7 @@ impl Debug for Options {
             .field("outside", &self.outside.is_some())
             .field("bundle", &self.bundle.is_some())
             .field("apps", &self.apps.len())
+            .field("bucket_ceiling", &self.bucket_ceiling)
             .field("overdue_fires", &self.overdue_fires)
             .field("steps_between_whole_looks", &self.steps_between_whole_looks)
             .field("work_between_faults", &self.work_between_faults)
@@ -2179,7 +2186,16 @@ impl<M: MakesMachine> Sim<M> {
                 let widest = usize::try_from(widest.max(1)).unwrap_or(usize::MAX);
                 vec![Step::Advance(1 + self.fault.choose(widest) as u64)]
             }
-            Move::Advance => vec![Step::Advance(50 + self.fault.choose(300) as u64)],
+            Move::Advance => {
+                let by = 50 + self.fault.choose(300) as u64;
+                // A stalled holder's lease is waited out by the clock, whatever the bucket serves.
+                let ceiling = if self.stalled_since.is_empty() {
+                    self.options.bucket_ceiling.max(1)
+                } else {
+                    1
+                };
+                vec![Step::Advance((by / ceiling).max(1))]
+            }
             Move::Request => self.request_steps(scenario),
             Move::Revive => self.revive_steps(),
             Move::Resume => self

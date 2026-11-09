@@ -81,6 +81,14 @@ scenario=an_admitting_verdict_holds_what_a_node_serves seed=1 commit=bb684bd937d
 
 scenario=an_admitting_verdict_holds_what_a_node_serves seed=1 commit=96fd03c18c56677eb6afbbbbb331ceb04d100b8d assertion=transition 90: note-1: write was refused for EngineError { why: "no host has handed this machine a policy door" } on the log at None, and the step says otherwise
 
+`a_stopped_rule_refuses_every_move` runs on a branch beside main, for Sesh's answer on a rule its search stopped short of: with the machine as it stands and `verdict_of` not yet changed, it stops at the verdict that makes such a rule runtime-enforced.
+
+scenario=a_stopped_rule_refuses_every_move seed=1 commit=8ccf933f7417b802b422aa4b90e5929a325fd5eb assertion=a one-actor rule its search stopped short of, with no proof, should be runtime-enforced, and it is Rejected(NotYetProven)
+
+The same scenario took another actor's message, so its file changed and it took a new red, the machine put back to where a message ran no checks. A commit a message left at the rule's edge is what stopped it.
+
+scenario=a_stopped_rule_refuses_every_move seed=1 commit=9a49ed568728e65b0a9a04adad84d1bac66d75b8 assertion=transition 1321: edge-tally on node 1, at 68: add at 68 leaves the rule count_stays_low broken
+
 Sesh, decision 99: policy decides first. `watching.rs`, the judge these share, now asks the real door first, by the kernel's own `asked_first`, then the step and the door, as the machine must. The lead's word for this is decision 106. At the commit below the machine still runs the step first, so a caller with no permit hears the step's refusal where the judge says the policy's, on every seed tried.
 
 scenario=a_quint_move_is_what_the_step_says seed=0 commit=52a72530d8cfa0d489d9ecfe9489993ae6d11052 assertion=transition 918: parcel-7: scan was refused for NoSuchRecord on the log at None, and the step says otherwise
