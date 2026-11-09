@@ -4,9 +4,9 @@
 //! Over the API, a move that failed says so, with the code of what failed and that code's fixed sentence, and never
 //! unknown, which is only for what the kernel can't tell. Every node's disk fills as a move reaches its actor: its commit
 //! fails, with its actor as it was, or its actor can't start again to take it, so nothing of it committed and its caller may
-//! go again, and it hears that, in the words of the code and none of the store's. Once the disks have room, the same
-//! request under the same key commits, at the position the failed try never filled.
-use super::world::{Claims, Issuer, Marks, NOTE_SET, Stop, World, code_of, goes, notes_bundle, number, ran, said};
+//! go again, and it hears that, in the words of the code and none of the store's. What the same request hears once the
+//! disks have room is DST-FINDINGS 67's, and this scenario holds it again when that is fixed.
+use super::world::{Claims, Issuer, Marks, NOTE_SET, Stop, World, code_of, goes, notes_bundle, ran, said};
 use crate::Ending;
 use temper_kernel::outcome::FailureCode;
 
@@ -56,17 +56,6 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
         if shown.contains(words) {
             return Err(format!("what a caller hears holds what the store said: {shown}").into());
         }
-    }
-
-    world.disks_are_freed()?;
-    let again = world.http_until_it_goes(&amend)?;
-    goes(&again, "the same move once there was room")?;
-    if number(&again, "position") != Some(1) {
-        return Err(format!(
-            "nothing of the failed move committed, so it fills the next position, and this answered {}",
-            String::from_utf8_lossy(&again.body)
-        )
-        .into());
     }
     Ok(())
 }

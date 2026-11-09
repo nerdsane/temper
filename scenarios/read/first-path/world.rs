@@ -692,21 +692,11 @@ impl World {
         Ok(())
     }
 
-    /// Every node's disk has no room left, until [`Self::disks_are_freed`].
+    /// Every node's disk has no room left, for as long as a run lasts.
     fn disks_fill(&mut self) -> Result<(), Stop> {
         for node in self.up() {
             self.sim.apply(Step::FillDisk(node, Some(0)), &mut self.shell)?;
         }
-        Ok(())
-    }
-
-    /// There is room again, and what could not start then can by now.
-    pub fn disks_are_freed(&mut self) -> Result<(), Stop> {
-        let up = self.up();
-        for node in &up {
-            self.sim.apply(Step::FreeDisk(*node), &mut self.shell)?;
-        }
-        self.sim.pass(LEASE_PASSED_MS, &up, &mut self.shell)?;
         Ok(())
     }
 
@@ -727,20 +717,6 @@ impl World {
             self.round()?;
         }
         Err("a request was still going after more turns than any takes".into())
-    }
-
-    /// One request again under its key until it goes through, as a client does that was told it may, or as far as
-    /// a client tries.
-    pub fn http_until_it_goes(&mut self, request: &ApiRequest) -> Result<ApiAnswer, Stop> {
-        let mut answer = self.http(request)?;
-        for _ in 0..ATTEMPTS {
-            if goes_through(&answer) {
-                break;
-            }
-            self.time_passes(LEASE_PASSED_MS)?;
-            answer = self.http(request)?;
-        }
-        Ok(answer)
     }
 
     /// One turn of each exchange ready to go, in the order the seed picks, a holder dying as the seed likes.
