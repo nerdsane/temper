@@ -5,6 +5,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::fs::File;
 use std::io::Read;
 use std::os::fd::{FromRawFd, RawFd};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use stateright::{Checker, Model, Property};
@@ -556,6 +557,93 @@ pub fn compare_instructions(log: &mut Log) -> Result<(), String> {
         "shown, and it gates nothing: Stateright on the registry written by hand for it, with no step function: {} \
          instructions per generated state, {written_states} states",
         per_generated(written, written_generated as u64),
+    );
+    Ok(())
+}
+
+/// One side of that measure and nothing else, as a process of its own, for a tool outside it to count: it prints how
+/// many states each side generated and reached.
+pub fn one_side_of_the_count(side: &str) -> Result<(), String> {
+    let instance = count_instance();
+    let (generated, states) = match side {
+        "ours" => {
+            let report = search(&Registry, &instance, None, Shortcut::None, &no_limits()).report;
+            (report.generated, report.states)
+        }
+        "stateright" => {
+            let (generated, states) = reference::run_only(Registry, &instance);
+            (generated as u64, states as u64)
+        }
+        // What a process costs that does neither, as the counter here sees all of a process.
+        "neither" => (0, 0),
+        other => return Err(format!("no side of the count called {other}")),
+    };
+    println!("{generated} {states}");
+    Ok(())
+}
+
+/// Is there a valgrind to count with, where there is no hardware counter?
+pub fn has_valgrind() -> bool {
+    Command::new("valgrind")
+        .arg("--version")
+        .output()
+        .is_ok_and(|ran| ran.status.success())
+}
+
+/// What one side executes under valgrind, read as it reads a program: its count is of instructions it decodes, one by
+/// one, so that it needs no hardware, and with no cache to model it takes seconds.
+fn counted_by_valgrind(side: &str, scratch: &str) -> Result<(u64, u64, u64), String> {
+    let program = std::env::current_exe().map_err(|e| format!("this program: {e}"))?;
+    let said = format!("{scratch}/valgrind-{side}.log");
+    let ran = Command::new("valgrind")
+        .args(["--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null"])
+        .arg(format!("--log-file={said}"))
+        .arg(&program)
+        .args(["one-side-of-the-count", side])
+        .output()
+        .map_err(|e| format!("valgrind: {e}"))?;
+    if !ran.status.success() {
+        return Err(format!("valgrind on {side}: {}", String::from_utf8_lossy(&ran.stderr)));
+    }
+    let printed = String::from_utf8_lossy(&ran.stdout).into_owned();
+    let mut numbers = printed.split_whitespace().map(str::parse::<u64>);
+    let (Some(Ok(generated)), Some(Ok(states))) = (numbers.next(), numbers.next()) else {
+        return Err(format!("{side} printed {printed}"));
+    };
+    let log = std::fs::read_to_string(&said).map_err(|e| format!("{said}: {e}"))?;
+    let refs = log.lines().find_map(|line| {
+        line.split_once("I refs:")
+            .map(|(_, count)| count.trim().replace(',', ""))
+    });
+    let instructions = refs
+        .and_then(|count| count.parse().ok())
+        .ok_or_else(|| format!("{said} says no count"))?;
+    Ok((instructions, generated, states))
+}
+
+/// The same measure where only valgrind can count: each side in its own process, past what a process costs that does
+/// neither. It reads the registry's 4,203 and 5,486 where the laptop's counter reads 4,213 and 5,462, and the same on every
+/// run, as `docs/VERIFICATION-BAR.md` says.
+pub fn compare_by_valgrind(scratch: &str, log: &mut Log) -> Result<(), String> {
+    let (nothing, ..) = counted_by_valgrind("neither", scratch)?;
+    let (ours, our_generated, our_states) = counted_by_valgrind("ours", scratch)?;
+    let (theirs, their_generated, their_states) = counted_by_valgrind("stateright", scratch)?;
+    let per_generated = |instructions: u64, generated: u64| instructions.saturating_sub(nothing) / generated.max(1);
+    let (our_rate, their_rate) = (
+        per_generated(ours, our_generated),
+        per_generated(theirs, their_generated),
+    );
+    log.check(
+        our_states == their_states,
+        format!(
+            "the registry with {RECORDS_FOR_THE_COUNT} records: the explorer and Stateright reach {our_states} and {their_states} states"
+        ),
+    );
+    log.check(
+        our_rate < their_rate,
+        format!(
+            "by valgrind, the explorer's {our_rate} instructions per generated state, on {our_generated}, beat Stateright's {their_rate}, on {their_generated}"
+        ),
     );
     Ok(())
 }

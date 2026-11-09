@@ -49,6 +49,8 @@ fn main() -> ExitCode {
         ["search", scratch] => search_checks::run(&tools(scratch), &mut log),
         ["follow-ons", solvers, scratch] => follow_ons::run(&tools(scratch), solvers, scratch, &mut log),
         ["instructions", _] => budget::compare_instructions(&mut log),
+        ["one-side-of-the-count", side] => budget::one_side_of_the_count(side),
+        ["instructions-by-valgrind", scratch] => budget::compare_by_valgrind(scratch, &mut log),
         ["proof-budget", solvers, scratch] => b04::run(solvers, scratch, &mut log),
         ["calibrate", solvers, scratch] => b04::calibrate(solvers, scratch),
         ["lean-agreement", _] => lean_agreement::run(&mut log),

@@ -5,14 +5,16 @@
 //!
 //! A record is not a term here: it stays a map from each field to that field's term, so a move's next record
 //! is one term per field, as `termsAfter` in `proofs/lean/translation/Translation/Questions.lean` has it. A
-//! record type's stored rows are functions of an id: `f_<type>_<field>` for a field and `p_<type>` for being
-//! there. So one question covers any number of records. Every name comes from the app with a prefix on it,
-//! which keeps it from what a solver holds as its own: a field called `mod` is `f_<type>.mod` here.
+//! record type's stored rows are functions of an id: `f_` then its type's name and the field's for a field, and
+//! `p_<type>` for being there. So one question covers any number of records. Every name comes from the app with a
+//! prefix on it, which keeps it from what a solver holds as its own: a field called `mod` of `T` is `f_1T3mod` here.
 //!
-//! One word means one thing, or a proof could confuse two. An app's names hold letters, digits and underscores, so a
-//! `.` is what stands between two of them: `f_a_b.c` and `f_a.b_c` are two fields' functions, and `f_t.a.b` is field `b`
-//! of field `a` where `f_t.a_b` is field `a_b`. What goes by a hash, a literal's text and a type, is held beside its
-//! word, and a second thing under a word already taken is not written: it is left unknown, or the step stops.
+//! One word means one thing, or a proof could confuse two. An app's names hold letters, digits and underscores, so
+//! nothing a name holds can stand between two of them. Each is written as its count of letters and then its letters
+//! (`word_with`), as the IR's own encoding writes a name, and a name never starts with a digit, so a word reads back
+//! one way: `f_1a3b_c` and `f_3a_b1c` are two fields' functions, and `f_1t1a1b` is field `b` of field `a` where
+//! `f_1t3a_b` is field `a_b`. What goes by a hash, a literal's text and a type, is held beside its word, and a second
+//! thing under a word already taken is not written: it is left unknown, or the step stops.
 //!
 //! What the language has no form for is [`Term::Unknown`], which stands for some value of the right type and
 //! says nothing of which. A condition that is unknown is left out of what a question may assume, and that can
@@ -517,6 +519,14 @@ fn short_hash(text: &str) -> String {
     hex.chars().take(short).collect()
 }
 
+/// A word, with one more name after it: the name's count of letters, then its letters, as the IR's own encoding writes
+/// a name. A name never starts with a digit, so each count ends where its name starts and two lists of names are two
+/// words: `f_1T3a_b` is field `a_b` of `T`, where `f_1T1a1b` is field `b` of field `a`.
+fn word_with(word: &str, part: &Name) -> String {
+    let letters = part.as_str();
+    format!("{word}{}{letters}", letters.len())
+}
+
 /// One type as text, each form its own.
 fn type_text(ty: &Type, depth: DepthLeft) -> Step<String> {
     let below = depth.deeper().map_err(StepError::Limit)?;
@@ -942,7 +952,7 @@ impl<'a> OnSortedTerms<'a> {
         if let Type::Record(fields) = ty {
             let mut made = BTreeMap::new();
             for (field, field_type) in fields {
-                let part = format!("{name}.{}", field.as_str());
+                let part = word_with(name, field);
                 made.insert(field.clone(), self.given(&part, args, field_type, below.child())?);
             }
             return Ok(Term::Record(made));
@@ -995,15 +1005,15 @@ impl<'a> OnSortedTerms<'a> {
     fn base_row(&mut self, record: &Record, id: &Written) -> Step<Term> {
         let mut made = BTreeMap::new();
         for field in &record.fields {
-            let name = format!("f_{}.{}", record.name.as_str(), field.name.as_str());
+            let name = word_with(&word_with("f_", &record.name), &field.name);
             made.insert(
                 field.name.clone(),
                 self.given(&name, &[id], &field.ty, DepthLeft::of(RECURSION))?,
             );
         }
         for stamp in STAMP_NAMES {
-            let name = format!("f_{}.{stamp}", record.name.as_str());
             let stamp_name = Name::parse(stamp).map_err(|_| StepError::WrongType { operation: "a stamp" })?;
+            let name = word_with(&word_with("f_", &record.name), &stamp_name);
             made.insert(
                 stamp_name,
                 self.given(&name, &[id], &Type::Time, DepthLeft::of(RECURSION))?,
@@ -1459,7 +1469,7 @@ impl ValueSide for OnSortedTerms<'_> {
             InputSource::Server(ServerSource::Principal) => self.principal(),
             InputSource::Server(ServerSource::ActingFor) => self.acting_for(),
             InputSource::Caller | InputSource::Server(ServerSource::StoredBytes) => {
-                let name = format!("i_{}.{}", action.name.as_str(), key.as_str());
+                let name = word_with(&word_with("i_", &action.name), key);
                 self.given(&name, &[], &declared.ty, DepthLeft::of(RECURSION))
             }
         }
@@ -1490,7 +1500,7 @@ impl ValueSide for OnSortedTerms<'_> {
     }
 
     fn agent_kind_is(&mut self, kind: &Name) -> Step<Term> {
-        let text = format!("k_agent_kind_is.{}", kind.as_str());
+        let text = word_with("k_agent_kind_is_", kind);
         Ok(Term::Written(self.applied(&text, &[], &Sort::Bool)))
     }
 
