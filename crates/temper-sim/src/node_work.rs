@@ -4,6 +4,7 @@
 //! stalled, dies with its node, and starts again when the node boots.
 
 use std::collections::BTreeMap;
+use std::fmt::{self, Debug};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Waker};
 
@@ -90,6 +91,13 @@ pub(crate) struct NodesWork {
     on: BTreeMap<u64, OnNode>,
     /// Which node's ticket each ask's call answers.
     calls: BTreeMap<u64, (u64, u64)>,
+}
+
+impl Debug for NodesWork {
+    /// Which nodes have work, as what it holds is futures.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.on.keys()).finish()
+    }
 }
 
 impl NodesWork {
