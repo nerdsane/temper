@@ -717,7 +717,7 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** the simulator, in the vendored harness's audit, which e2f2b16b didn't change.
 - **Fixed:** open, for Sesh, since a fix changes what a check accepts. On branch `scratch/pace-audit`, 1bb6f546: the core says for itself when the pace let a message by (`View::let_by_pace`), and the audit allows that turn and no other. 03525ac9 plants a starved timer with no pace behind it (`plants/S-WORK-03/messages-always-go-ahead-of-a-due-timer.patch`), which the audit must still fail. The scenario's load stays as it is.
 
-## 79. The simulator's door counted another actor's files as its own
+## 81. The simulator's door counted another actor's files as its own
 
 - **Scenario:** `a_door_lists_its_own_actors_files_alone` seed 0.
 - **Found at:** 4812b81e, by an audit of the simulated outside world against the real one.
