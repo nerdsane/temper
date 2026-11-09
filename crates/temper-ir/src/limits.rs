@@ -578,6 +578,14 @@ pub const BYTES_PER_EXPLORED_STATE: Limit<Bytes> = Limit::new(
     Reason::Spec("B-04: bytes per explored state below v1's 12.7 KB"),
 );
 
+/// How many decimal digits a position of a log is written in, in its row's key: as many as a `u64` can have, so that
+/// every key has one length and a store lists them in the order of their positions.
+pub const POSITION_DIGITS: Limit<Count> = Limit::new(
+    "decimal digits of a log's position in its row's key",
+    Count(20),
+    Reason::Resource("the decimal digits of the largest position a u64 holds"),
+);
+
 /// How many renamings of a state the search tries to find its one canonical form. It takes as many as
 /// the types' records can be ordered in, three records in each of three types here. A rule that needs
 /// more leaves the types past this unrenamed, which only costs states, and its report prints which.
