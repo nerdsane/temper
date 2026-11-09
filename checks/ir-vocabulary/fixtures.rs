@@ -7,7 +7,8 @@
 //! not as what the Quint skin lowers, because most of its breaks are IR the skin would never write: a
 //! check that holds only against a skin's mistake has nothing else to show it works. So `through_the_skin`
 //! holds the join: what the skin lowers reaches these same checks through the one loader, each refused as
-//! itself, and the forms this file reads as IR come out of the skin as that IR.
+//! itself, and the forms this file reads as IR come out of the skin as that IR, each destination, route, key
+//! handle, statement, grant, path, contract, converter, limit and import compared with what the file writes.
 //!
 //! The script builds this file against the real crates and runs it.
 
@@ -726,10 +727,19 @@ fn whole_app() -> App {
                 name: name("hook"),
                 path: "/hooks/pay".to_string(),
                 verifier: Verifier {
-                    name: name("signature"),
+                    name: name("hmac"),
                     key: name("hook_key"),
                 },
                 action: name("Pay"),
+            }),
+            Door::Route(Route {
+                name: name("closing_hook"),
+                path: "/hooks/close".to_string(),
+                verifier: Verifier {
+                    name: name("hmac"),
+                    key: name("hook_key"),
+                },
+                action: name("Close"),
             }),
             Door::KeyHandle(KeyHandle {
                 name: name("hook_key"),
@@ -904,6 +914,14 @@ fn the_rule<'a>(app: &'a mut App, rule_name: &str) -> &'a mut Rule {
         .iter_mut()
         .find(|rule| rule.name == wanted)
         .expect("the fixture declares this rule")
+}
+
+/// The fixture's first route, which is its first door.
+fn the_route(app: &mut App) -> &mut Route {
+    match &mut app.doors[0] {
+        Door::Route(route) => route,
+        _ => unreachable!("the fixture's first door is a route"),
+    }
 }
 
 fn the_destination<'a>(app: &'a mut App, destination_name: &str) -> &'a mut Destination {
@@ -2733,6 +2751,72 @@ fn other_kind_breaks() -> Vec<Break> {
             },
             kind: Kind::Door,
             problem: Problem::WrongKindOfDoor(name("payments")),
+        },
+        Break {
+            what: "a verifier the kernel does not ship",
+            change: |app| the_route(app).verifier.name = name("no_such_verifier"),
+            kind: Kind::Door,
+            problem: Problem::VerifierNotShipped(name("no_such_verifier")),
+        },
+        Break {
+            what: "a route's path with no slash at its start",
+            change: |app| the_route(app).path = "no/slash".to_string(),
+            kind: Kind::Door,
+            problem: Problem::RoutePathNotPlain,
+        },
+        Break {
+            what: "a route's path that goes up",
+            change: |app| the_route(app).path = "/hooks/../pay".to_string(),
+            kind: Kind::Door,
+            problem: Problem::RoutePathNotPlain,
+        },
+        Break {
+            what: "a route's path that stays where it is",
+            change: |app| the_route(app).path = "/hooks/./pay".to_string(),
+            kind: Kind::Door,
+            problem: Problem::RoutePathNotPlain,
+        },
+        Break {
+            what: "a route's path with a query",
+            change: |app| the_route(app).path = "/hooks/pay?q=1".to_string(),
+            kind: Kind::Door,
+            problem: Problem::RoutePathNotPlain,
+        },
+        Break {
+            what: "a route's path with a fragment",
+            change: |app| the_route(app).path = "/hooks/pay#x".to_string(),
+            kind: Kind::Door,
+            problem: Problem::RoutePathNotPlain,
+        },
+        Break {
+            what: "a route's path with a backslash",
+            change: |app| the_route(app).path = "/hooks\\pay".to_string(),
+            kind: Kind::Door,
+            problem: Problem::RoutePathNotPlain,
+        },
+        Break {
+            what: "every shape of a route's path at once",
+            change: |app| the_route(app).path = "no/slash/../?q=1#x".to_string(),
+            kind: Kind::Door,
+            problem: Problem::RoutePathNotPlain,
+        },
+        Break {
+            what: "no route's path at all",
+            change: |app| the_route(app).path = String::new(),
+            kind: Kind::Door,
+            problem: Problem::RoutePathNotPlain,
+        },
+        Break {
+            what: "two routes on one path, running two actions",
+            change: |app| the_route(app).path = "/hooks/close".to_string(),
+            kind: Kind::Door,
+            problem: Problem::TwoRoutesOnOnePath(name("hook")),
+        },
+        Break {
+            what: "two routes on two spellings of one path",
+            change: |app| the_route(app).path = "/hooks//close/".to_string(),
+            kind: Kind::Door,
+            problem: Problem::TwoRoutesOnOnePath(name("hook")),
         },
         Break {
             what: "a destination with no deadline",
@@ -5144,10 +5228,35 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
         },
     ];
     match load(&bundle, &CEILINGS) {
-        Ok(admitted) => lowered_marks(&admitted.ir, broken),
+        Ok(admitted) => {
+            lowered_marks(&admitted.ir, broken);
+            as_the_file_writes(&admitted.ir, broken);
+        }
         Err(refusal) => broken.push(format!("the whole form was refused through the one loader: {refusal:?}")),
     }
-    let cases: [(&str, &str, &str, Kind, Problem); 7] = [
+    as_each_form_writes(&spec, &score, &charge, broken);
+    let cases: [(&str, &str, &str, Kind, Problem); 10] = [
+        (
+            "a route's verifier the kernel does not ship",
+            "verifier: \"hmac\"",
+            "verifier: \"no_such_verifier\"",
+            Kind::Door,
+            Problem::VerifierNotShipped(name("no_such_verifier")),
+        ),
+        (
+            "a route's path that says more than a path",
+            "path: \"/hooks/paid\"",
+            "path: \"no/slash/../?q=1#x\"",
+            Kind::Door,
+            Problem::RoutePathNotPlain,
+        ),
+        (
+            "two routes on one path, running two actions",
+            "RouteDoor({ name: \"paid_hook\",",
+            "RouteDoor({ name: \"other_hook\", path: \"/hooks/paid\", verifier: \"hmac\", key: \"hook_key\", move: \"close\" }),\n    RouteDoor({ name: \"paid_hook\",",
+            Kind::Door,
+            Problem::TwoRoutesOnOnePath(name("other_hook")),
+        ),
         (
             "a superstate of an undeclared status",
             "Superstate({ name: \"Live\", statuses: [\"Open\", \"Paid\"] })",
@@ -5212,6 +5321,500 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
         }
     }
     Ok(())
+}
+
+/// One thing the skin lowered, against what the file writes, which is written out here by hand.
+fn same_as_written<T: PartialEq + std::fmt::Debug>(what: &str, lowered: &T, written: &T, broken: &mut Vec<String>) {
+    if lowered != written {
+        broken.push(format!(
+            "{what} did not come through the skin as written: it is written {written:?}, and lowered to {lowered:?}"
+        ));
+    }
+}
+
+fn hook_door() -> Door {
+    Door::Route(Route {
+        name: name("paid_hook"),
+        path: "/hooks/paid".to_string(),
+        verifier: Verifier {
+            name: name("hmac"),
+            key: name("hook_key"),
+        },
+        action: name("remind"),
+    })
+}
+
+/// A destination, as `shop.qnt` writes `stream_out`, with what its other destinations write in its place.
+fn stream_out() -> Destination {
+    Destination {
+        name: name("stream_out"),
+        deadline: Milliseconds(5_000),
+        honours_keys: false,
+        may_carry_personal_data: true,
+        keeps_keys_for: None,
+        status_query: None,
+        at_most_once: true,
+        reach: Reach::Endpoint(Endpoint {
+            scheme: Scheme::Http,
+            host: "local.example.com".to_string(),
+            port: 8080,
+            path_prefix: "/".to_string(),
+            streamed: Some(StreamDecoder::TextDeltasInNewlineDelimitedJson),
+        }),
+    }
+}
+
+fn outcome_paths(applied: &str, failed: &str, unknown: &str, refused: &str) -> OutcomePaths {
+    OutcomePaths {
+        applied: Some(name(applied)),
+        failed: Some(name(failed)),
+        unknown: Some(name(unknown)),
+        refused: Some(name(refused)),
+    }
+}
+
+/// What `shop.qnt` writes as `pay`'s follow-ons, with these paths where it names its one set of them.
+fn pay_follow_ons(paths: &OutcomePaths, gives: Grantable, scope: Option<Expr>) -> Vec<FollowOn> {
+    let amount_key = || -> BTreeMap<Name, Expr> { [(name("amount"), input("amount"))].into() };
+    let asks = |variant: &str, fields: BTreeMap<Name, Expr>| Expr::Variant {
+        name: name(variant),
+        payload: Some(Box::new(Expr::MakeRecord(fields))),
+    };
+    vec![
+        FollowOn::Intent {
+            action: name("close"),
+            on: Target::This,
+            input: BTreeMap::new(),
+        },
+        FollowOn::Intent {
+            action: name("change_item"),
+            on: Target::Child {
+                record: name("Item"),
+                id: binary(BinaryOp::ChildId, Expr::This, Expr::Literal(Value::Text("first".to_string()))),
+            },
+            input: [(name("quantity"), number(1))].into(),
+        },
+        FollowOn::Message {
+            action: name("greet"),
+            to: this_field("Order", "customer"),
+            input: [(name("note"), Expr::Literal(Value::Text("thanks".to_string())))].into(),
+            paths: paths.clone(),
+        },
+        FollowOn::ToOtherApp(AppMessage {
+            alias: name("billing"),
+            action: name("invoice"),
+            foreign_id: None,
+            input: amount_key(),
+            paths: paths.clone(),
+        }),
+        FollowOn::ArmTimer {
+            timer: name("by_field"),
+            input: BTreeMap::new(),
+        },
+        FollowOn::CancelTimer { timer: name("nightly") },
+        FollowOn::OutsideCall {
+            destination: name("payments"),
+            request: asks("AskCharge", amount_key()),
+            paths: paths.clone(),
+        },
+        FollowOn::ModuleCall {
+            module: name("score"),
+            input: asks("AskScore", [(name("total"), this_field("Order", "total"))].into()),
+            paths: paths.clone(),
+        },
+        FollowOn::Grant(GrantChange {
+            gives: true,
+            holder: this_field("Order", "owner"),
+            what: gives,
+            scope,
+            expiry: Some(Expr::Context(Context::Now)),
+            budget: None,
+            paths: paths.clone(),
+        }),
+        FollowOn::Grant(GrantChange {
+            gives: false,
+            holder: this_field("Order", "owner"),
+            what: Grantable::KeyUse {
+                module: name("charge"),
+                destination: name("payments"),
+            },
+            scope: None,
+            expiry: None,
+            budget: Some(number(3)),
+            paths: OutcomePaths::default(),
+        }),
+    ]
+}
+
+/// Lower-case hex, as the file writes a hash.
+fn bytes_of(hex: &str) -> Vec<u8> {
+    hex.as_bytes()
+        .chunks(2)
+        .map(|pair| {
+            let pair = std::str::from_utf8(pair).expect("a fixture's hash is text");
+            u8::from_str_radix(pair, 16).expect("a fixture's hash is hex")
+        })
+        .collect()
+}
+
+fn module_contracts_as_written(score_constraint_never_fails: bool) -> Vec<ModuleContract> {
+    vec![
+        ModuleContract {
+            name: name("score"),
+            source_hash: bytes_of("ef218e2c7f7e82ecd358a2accece9fb2a2cf8485fb72c7e599f417bb80563c00"),
+            form: ModuleForm::Pure,
+            input: Type::Record([(name("total"), Type::Int)].into()),
+            answer: Type::Int,
+            constraints: vec![Constraint {
+                answer: name("answer"),
+                holds: binary(BinaryOp::GreaterOrEqual, Expr::Bound(name("answer")), number(0)),
+                must_never_fail: score_constraint_never_fails,
+            }],
+        },
+        ModuleContract {
+            name: name("charge"),
+            source_hash: bytes_of("88d5e5b5f7de85c285e4da62c4ec4234d69497e91fd90f4d8119b91a135b0c0b"),
+            form: ModuleForm::Calling {
+                destinations: vec![name("payments")],
+            },
+            input: Type::Record([(name("amount"), Type::Int)].into()),
+            answer: Type::Bool,
+            constraints: Vec::new(),
+        },
+    ]
+}
+
+/// Every statement of `shop.qnt`, in its order.
+fn statements_as_written() -> Vec<Statement> {
+    let statement = |decision: Decision, who: Who, what: What, condition: Option<Expr>| Statement {
+        decision,
+        who,
+        what,
+        condition,
+    };
+    let moves = |record: &str, actions: &[&str]| What::Moves {
+        record: RecordRef(name(record)),
+        actions: actions.iter().map(|action| ActionRef(name(action))).collect(),
+    };
+    let staff = || Who::Group(GroupRef(name("staff")));
+    let manager = || Who::Role(RoleRef(name("manager")));
+    let owner_only = binary(
+        BinaryOp::Equal,
+        Expr::Unary(UnaryOp::PersonOf, Box::new(Expr::Context(Context::Principal))),
+        this_field("Order", "owner"),
+    );
+    vec![
+        statement(Decision::Permit, Who::Caller(CallerKind::Person), moves("Order", &["OpenOrder"]), None),
+        statement(
+            Decision::Permit,
+            Who::Caller(CallerKind::AgentForPerson),
+            moves("Order", &["pay"]),
+            Some(owner_only),
+        ),
+        statement(
+            Decision::Permit,
+            staff(),
+            What::Reads {
+                record: RecordRef(name("Order")),
+                fields: ReadFields::All,
+            },
+            None,
+        ),
+        statement(
+            Decision::Permit,
+            manager(),
+            What::Reads {
+                record: RecordRef(name("Order")),
+                fields: ReadFields::Only(vec![name("total"), name("code")]),
+            },
+            None,
+        ),
+        statement(
+            Decision::Permit,
+            Who::ImportedApp(name("partner")),
+            moves("Customer", &["greet"]),
+            None,
+        ),
+        statement(Decision::Forbid, Who::Caller(CallerKind::Anonymous), moves("Order", &["close"]), None),
+        statement(Decision::Permit, Who::Caller(CallerKind::App), moves("Customer", &["greet"]), None),
+        statement(Decision::Permit, Who::Caller(CallerKind::Platform), moves("Customer", &["join"]), None),
+        statement(Decision::Permit, Who::Owners, What::ReadsOfApp(AppPart::Grants), None),
+        statement(Decision::Permit, staff(), What::ReadsOfApp(AppPart::EventStream), None),
+        statement(Decision::Permit, manager(), What::ReadsOfApp(AppPart::PendingWork), None),
+        statement(Decision::Permit, Who::Owners, What::ReadsOfApp(AppPart::VaultKeys), None),
+    ]
+}
+
+/// What `shop.qnt`'s `order_from_old` writes, field by field.
+fn converter_fields_as_written() -> BTreeMap<Name, Expr> {
+    let nothing = || Expr::Literal(Value::Text(String::new()));
+    let of_the_old = |field: &str| this_field("Order", field);
+    [
+        ("status", status("Opened")),
+        ("shipping", status("NotShipped")),
+        ("last_status", status("Opened")),
+        ("total", of_the_old("amount")),
+        ("code", nothing()),
+        ("owner", of_the_old("owner")),
+        ("email", status(ERASED_VALUE)),
+        ("summary", nothing()),
+        ("customer", of_the_old("customer")),
+        ("notes", Expr::Many(ManyOp::MakeList, Vec::new())),
+        ("note_owners", Expr::Many(ManyOp::MakeList, Vec::new())),
+        ("guest_phone", nothing()),
+        ("access_code", nothing()),
+        ("due", of_the_old("due")),
+        ("wait", Expr::Literal(Value::Milliseconds(Milliseconds(1_000)))),
+        ("tags", Expr::Many(ManyOp::MakeSet, Vec::new())),
+        ("counts", Expr::MakeMap(Vec::new())),
+        ("settled_with", status("None")),
+    ]
+    .into_iter()
+    .map(|(field, value)| (name(field), value))
+    .collect()
+}
+
+/// Each destination, route, key handle, statement, grant, path, contract, converter, limit and import of
+/// `shop.qnt`, whole, as the file writes it, so that a mark the skin drops or a form it lowers to another shows here.
+/// All of it is written out by hand from the file and none of it from what the skin gives.
+fn as_the_file_writes(ir: &App, broken: &mut Vec<String>) {
+    let doors = [
+        Door::KeyHandle(KeyHandle {
+            name: name("hook_key"),
+            place: KeyPlace::Header("x-signature".to_string()),
+        }),
+        Door::KeyHandle(KeyHandle {
+            name: name("query_key"),
+            place: KeyPlace::QueryParameter("key".to_string()),
+        }),
+        hook_door(),
+        Door::Destination(Destination {
+            name: name("payments"),
+            deadline: Milliseconds(5_000),
+            honours_keys: true,
+            may_carry_personal_data: false,
+            keeps_keys_for: Some(Milliseconds(86_400_000)),
+            status_query: Some(StatusQuery {
+                path: "/v1/status".to_string(),
+            }),
+            at_most_once: false,
+            reach: Reach::Endpoint(Endpoint {
+                scheme: Scheme::Https,
+                host: "pay.example.com".to_string(),
+                port: 443,
+                path_prefix: "/v1/".to_string(),
+                streamed: None,
+            }),
+        }),
+        Door::Destination(stream_out()),
+        Door::Destination(Destination {
+            name: name("calendar"),
+            deadline: Milliseconds(500),
+            honours_keys: true,
+            may_carry_personal_data: true,
+            keeps_keys_for: None,
+            status_query: None,
+            at_most_once: false,
+            reach: Reach::ConnectionService {
+                service: name("google"),
+                tool: name("add_event"),
+            },
+        }),
+    ];
+    for door in &doors {
+        let declared = door.name().and_then(|door_name| ir.door(door_name));
+        same_as_written(&format!("the door {:?}", door.name()), &declared, &Some(door), broken);
+    }
+    let named: Vec<&Name> = ir.doors.iter().filter_map(Door::name).collect();
+    let written: Vec<&Name> = doors.iter().filter_map(Door::name).collect();
+    same_as_written("the doors' names", &named, &written, broken);
+    // Only what its target does not honour is labelled, and the label is read from the mark.
+    let may_repeat: Vec<&str> = ir
+        .doors
+        .iter()
+        .filter_map(|door| match door {
+            Door::Destination(destination) if destination.may_repeat() => Some(destination.name.as_str()),
+            Door::Route(_) | Door::KeyHandle(_) | Door::Destination(_) | Door::Mark(_) => None,
+        })
+        .collect();
+    same_as_written("what may repeat", &may_repeat, &vec!["stream_out"], broken);
+
+    same_as_written("the groups", &ir.policy.groups, &vec![name("staff")], broken);
+    same_as_written("the roles", &ir.policy.roles, &vec![name("manager")], broken);
+    same_as_written("the statements", &ir.policy.statements, &statements_as_written(), broken);
+
+    let settled = outcome_paths("settled", "settled", "settled", "settled");
+    let staff = Grantable::Group(GroupRef(name("staff")));
+    let pay = ir.action(&name("pay")).map(|pay| &pay.follow_ons);
+    same_as_written("pay's follow-ons", &pay, &Some(&pay_follow_ons(&settled, staff, None)), broken);
+
+    same_as_written(
+        "the module contracts",
+        &ir.module_contracts,
+        &module_contracts_as_written(false),
+        broken,
+    );
+
+    same_as_written(
+        "the converters",
+        &ir.converters,
+        &vec![Converter {
+            record: name("Order"),
+            from_version: vec![0x00, 0xff],
+            fields: converter_fields_as_written(),
+        }],
+        broken,
+    );
+
+    same_as_written(
+        "the limits",
+        &ir.limits,
+        &vec![
+            BundleLimit::ModuleFuel {
+                module: name("score"),
+                fuel: Count(1_000),
+            },
+            BundleLimit::ModuleMemory {
+                module: name("score"),
+                memory: Bytes(65_536),
+            },
+            BundleLimit::ModuleCalls {
+                module: name("charge"),
+                calls: Count(3),
+            },
+            BundleLimit::ChainBound { follow_ons: Count(10) },
+            BundleLimit::BlobSize {
+                record: name("Item"),
+                field: name("file"),
+                size: Bytes(1_024),
+            },
+        ],
+        broken,
+    );
+
+    let optional_text = Type::Sum([(name("Some"), Some(Type::Text)), (name("None"), None)].into());
+    same_as_written(
+        "the imports",
+        &ir.imports,
+        &vec![
+            Import {
+                alias: name("billing"),
+                app_id: OpaqueId::new("app-billing".to_string()),
+                contract: PinnedContract {
+                    inputs: vec![PublishedInput {
+                        action: name("invoice"),
+                        keys: vec![
+                            PublishedKey {
+                                name: name("amount"),
+                                ty: Type::Int,
+                                personal: false,
+                            },
+                            PublishedKey {
+                                name: name("who"),
+                                ty: optional_text,
+                                personal: true,
+                            },
+                        ],
+                    }],
+                },
+            },
+            Import {
+                alias: name("partner"),
+                app_id: OpaqueId::new("app-partner".to_string()),
+                contract: PinnedContract { inputs: Vec::new() },
+            },
+        ],
+        broken,
+    );
+}
+
+/// What the file writes only one way, written another way, so that each form the file does not use, and each of
+/// the four paths apart from the others, shows what it lowers to.
+fn as_each_form_writes(spec: &str, score: &str, charge: &str, broken: &mut Vec<String>) {
+    let loads = |from: &str, to: &str| -> Option<App> {
+        let bundle = [
+            BundleFile {
+                path: "shop.qnt".to_string(),
+                text: spec.replacen(from, to, 1),
+            },
+            BundleFile {
+                path: "score.rs".to_string(),
+                text: score.to_string(),
+            },
+            BundleFile {
+                path: "charge.rs".to_string(),
+                text: charge.to_string(),
+            },
+        ];
+        spec.contains(from)
+            .then(|| load(&bundle, &CEILINGS).ok().map(|admitted| admitted.ir))
+            .flatten()
+    };
+    let settled = outcome_paths("settled", "settled", "settled", "settled");
+    let staff = || Grantable::Group(GroupRef(name("staff")));
+    let grants = [
+        ("what: GrantGroup(\"staff\")", "what: GrantRole(\"manager\")", Grantable::Role(RoleRef(name("manager")))),
+        (
+            "what: GrantGroup(\"staff\")",
+            "what: GrantClass(\"irreversible\")",
+            Grantable::ConsequenceClass(name("irreversible")),
+        ),
+        ("what: GrantGroup(\"staff\")", "what: GrantOwnership", Grantable::Ownership),
+        ("what: GrantGroup(\"staff\")", "what: GrantApprover", Grantable::Approver),
+    ];
+    for (from, to, what) in grants {
+        match loads(from, to) {
+            Some(ir) => {
+                let pay = ir.action(&name("pay")).map(|pay| &pay.follow_ons);
+                same_as_written(to, &pay, &Some(&pay_follow_ons(&settled, what, None)), broken);
+            }
+            None => broken.push(format!("changing {from:?} to {to:?} no longer loads")),
+        }
+    }
+    // A grant's scope, which the file leaves out of both of its grants.
+    let scoped_from = "what: GrantGroup(\"staff\"), scope: None";
+    let scoped_to = "what: GrantGroup(\"staff\"), scope: Some(v.self.code)";
+    match loads(scoped_from, scoped_to) {
+        Some(ir) => {
+            let pay = ir.action(&name("pay")).map(|pay| &pay.follow_ons);
+            let written = pay_follow_ons(&settled, staff(), Some(this_field("Order", "code")));
+            same_as_written(scoped_to, &pay, &Some(&written), broken);
+        }
+        None => broken.push(format!("changing {scoped_from:?} to {scoped_to:?} no longer loads")),
+    }
+    // Each path by itself, so that two swapped show.
+    let one_path = "applied: Some(\"settled\"), failed: Some(\"settled\"), unknown: Some(\"settled\"), refused: Some(\"settled\"),";
+    let four_paths = "applied: Some(\"settled\"), failed: Some(\"close\"), unknown: Some(\"remind\"), refused: Some(\"pay\"),";
+    match loads(one_path, four_paths) {
+        Some(ir) => {
+            let pay = ir.action(&name("pay")).map(|pay| &pay.follow_ons);
+            let written = pay_follow_ons(&outcome_paths("settled", "close", "remind", "pay"), staff(), None);
+            same_as_written(four_paths, &pay, &Some(&written), broken);
+        }
+        None => broken.push(format!("changing {one_path:?} to {four_paths:?} no longer loads")),
+    }
+    let (sse_from, sse_to) = ("DeltasInNewlineJson", "DeltasInServerSentEvents");
+    match loads(sse_from, sse_to) {
+        Some(ir) => {
+            let stream = Door::Destination(Destination {
+                reach: Reach::Endpoint(Endpoint {
+                    scheme: Scheme::Http,
+                    host: "local.example.com".to_string(),
+                    port: 8080,
+                    path_prefix: "/".to_string(),
+                    streamed: Some(StreamDecoder::TextDeltasInServerSentEvents),
+                }),
+                ..stream_out()
+            });
+            same_as_written(sse_to, &ir.door(&name("stream_out")), &Some(&stream), broken);
+        }
+        None => broken.push(format!("changing {sse_from:?} to {sse_to:?} no longer loads")),
+    }
+    let (never_from, never_to) = ("must_never_fail: false", "must_never_fail: true");
+    match loads(never_from, never_to) {
+        Some(ir) => same_as_written(never_to, &ir.module_contracts, &module_contracts_as_written(true), broken),
+        None => broken.push(format!("changing {never_from:?} to {never_to:?} no longer loads")),
+    }
 }
 
 /// The forms this file reads as IR, as the skin lowers them: every mark, each with what it says, on what it
