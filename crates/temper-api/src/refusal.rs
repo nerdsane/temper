@@ -4,12 +4,15 @@
 
 use temper_ir::kinds::policy::Who;
 use temper_ir::kinds::principal::CallerKind;
+use temper_ir::limits::{Amount, Limit, Unit};
 use temper_ir::values::Name;
 use temper_kernel::caller::CallerRefusal;
 use temper_kernel::commit::RefusedFor;
 use temper_kernel::control::ControlRefusal;
 use temper_kernel::platform::PlatformRefusal;
-use temper_kernel::refusal::{Asked, HowToAsk, InputProblem, LetThrough, RefusedBy, TypedRefusal, WouldLetThrough};
+use temper_kernel::refusal::{
+    Asked, HowToAsk, InputProblem, LetThrough, LimitSetBy, RefusedBy, TypedRefusal, WouldLetThrough,
+};
 
 use crate::ApiAnswer;
 use crate::json::{object, quoted, written_list, written_object};
@@ -87,6 +90,14 @@ pub fn refused(status: Status, code: &str) -> ApiAnswer {
 /// A refusal with this typed code, naming what it refused, which may be the caller's own text, shown back to that caller.
 pub fn refused_naming(status: Status, code: &str, names: &str) -> ApiAnswer {
     answer(status, &[("code", quoted(code)), ("names", quoted(names))])
+}
+
+/// A refusal of a request past this limit, with this typed code, naming what went past it if the request named it, and
+/// the limit in its own words as a refusal's fields (S-POLICY-06, C-04).
+pub fn refused_past<A: Amount>(status: Status, code: &str, names: Option<&str>, limit: Limit<A>) -> ApiAnswer {
+    let mut fields = vec![("code", quoted(code))];
+    fields.extend(names.map(|names| ("names", quoted(names))));
+    telling(status, fields, Some(&TypedRefusal::of_limit(limit)))
 }
 
 /// A refusal with this typed code and what the kernel said of it, in its own fixed words.
@@ -286,6 +297,36 @@ fn refused_by(by: &RefusedBy) -> String {
         }
         RefusedBy::CouldNotRun { action } => of_kind("could_not_run", &[("action", named(action))]),
         RefusedBy::Request => of_kind("request", &[]),
+        RefusedBy::Limit {
+            resource,
+            unit,
+            most,
+            set_by,
+        } => {
+            let (set_kind, words) = match set_by {
+                LimitSetBy::Resource(words) => ("resource", words),
+                LimitSetBy::Attack(words) => ("attack", words),
+                LimitSetBy::Spec(words) => ("spec", words),
+            };
+            of_kind(
+                "limit",
+                &[
+                    ("resource", quoted(resource)),
+                    ("unit", quoted(unit_word(*unit))),
+                    ("most", most.to_string()),
+                    ("set_by", of_kind(set_kind, &[("words", quoted(words))])),
+                ],
+            )
+        }
+    }
+}
+
+const fn unit_word(unit: Unit) -> &'static str {
+    match unit {
+        Unit::Bytes => "bytes",
+        Unit::Milliseconds => "milliseconds",
+        Unit::Count => "count",
+        Unit::Levels => "levels",
     }
 }
 
@@ -323,6 +364,7 @@ fn would_pass(pass: &WouldLetThrough) -> String {
         WouldLetThrough::AKey => of_kind("a_key", &[]),
         WouldLetThrough::AnotherKey => of_kind("another_key", &[]),
         WouldLetThrough::TheRecordAsItStands => of_kind("the_record_as_it_stands", &[]),
+        WouldLetThrough::WithinTheLimit => of_kind("within_the_limit", &[]),
         WouldLetThrough::Nothing => of_kind("nothing", &[]),
     }
 }
