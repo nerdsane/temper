@@ -228,3 +228,7 @@ scenario=a_door_lists_its_own_actors_files_alone seed=0 commit=4812b81e05d2e7f88
 Again with the scenario as rustfmt writes it, at a commit that takes the fix out. The commit after next puts it back:
 
 scenario=a_door_lists_its_own_actors_files_alone seed=0 commit=80db15dfca409b095165afbd57e8af9bf2e849f6 assertion=transition 110: a read on alone, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }, StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
+
+Again with each neighbour made before the faults' stretches, at a commit that takes the fix out. The commit after next puts it back:
+
+scenario=a_door_lists_its_own_actors_files_alone seed=0 commit=334152254353594f7305beac7694e58c46ac2835 assertion=transition 110: a read on alone, which has no files, left owner epoch Some(1), files [StoredFile { epoch: 1, txid: 1, snapshot: true }, StoredFile { epoch: 1, txid: 2, snapshot: false }, StoredFile { epoch: 1, txid: 1, snapshot: true }], a claim true, a handler true
