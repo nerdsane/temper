@@ -1,12 +1,12 @@
 # Results of the chain-bound model
 
-Run on a the upstream team workspace at commit `96acf22f`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
+Run on a workspace at commit `013c9cc71`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
 
 ## Searches
 
 | Arguments | States | Generated | Depth | Seconds | Properties | Witnesses not reached |
 |---|---:|---:|---:|---:|---|---|
-| `--size=default` | 282,444 | 302,675 | 13 | 1.6 | 4 hold | `a_copy_comes_after_it_was_decided` |
+| `--size=default` | 282,444 | 302,675 | 13 | 2.4 | 4 hold | `a_copy_comes_after_it_was_decided` |
 | `--size=small` | 38,648 | 92,975 | 12 | 0.3 | 4 hold | `a_chain_of_sent_calls_runs_past_the_bound` |
 
 ## Each rule taken out

@@ -1,0 +1,1334 @@
+//! What ships is what was built and tested (C-13): the one way a kernel binary is released, and the checks on the way.
+//!
+//! - `tree`: every package's licence is on the list, no built binary or module is in the tree or in its history, what
+//!   builds a binary is pinned by digest, and nothing but `release` can publish.
+//! - `build`: the rehearsal. The kernel binaries built twice, at two paths, with the locked set and the pinned toolchain,
+//!   come out byte for byte the same, and each, stamped, says what it was built from and is tried.
+//! - `advisories`: no package in either lock has a security advisory, unless Sesh approved an exception.
+//! - `release <directory>`: all of it for a commit the gate landed on main, from a clean checkout of it on the machine
+//!   holding the gate's results, leaving there the binaries and a manifest of their hashes.
+//!
+//! No step publishes: until Sesh answers (SPEC C-13), no public release exists, the pinned runtime stays in the private
+//! repo, and so there is nothing to sign yet. What a publish would sign is the manifest's build hash.
+//!
+//! This file is a program of its own, built with plain `rustc` by `checks/84-release-integrity`. Exit 0 means all holds,
+//! exit 1 that a promise is broken, and exit 2 that this could not tell, which a machine with no network or no pinned
+//! tools can't.
+
+#[path = "../../tools/temper-v2/src/json.rs"]
+mod json;
+#[path = "../../tools/temper-v2/src/toml.rs"]
+mod toml;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::env;
+use std::fs;
+use std::io::{Read, Write};
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::thread;
+
+use json::Json;
+
+type Result<T> = std::result::Result<T, String>;
+
+/// The licences C-13 allows, as their SPDX names say them.
+const ALLOWED: [&str; 8] = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+];
+/// C-13's one reading: this counts as Apache-2.0, for this package and what it pulls in, and for no other package.
+const ALLOWED_WITH: (&str, &str) = ("Apache-2.0", "LLVM-exception");
+const THE_ONE_READING_IS_FOR: &str = "wasmtime";
+/// What is in the kernel's dependency set, and what the pinned runtime carries (cleared the same way).
+const MANIFESTS: [&str; 2] = ["Cargo.toml", "vendor/temperd/Cargo.toml"];
+const LOCKS: [&str; 2] = ["Cargo.lock", "vendor/temperd/Cargo.lock"];
+/// Where the words of a copyleft licence would show a crate was vendored whatever its manifest says.
+const COPYLEFT_WORDS: [&str; 3] = [
+    "GNU GENERAL PUBLIC LICENSE",
+    "GNU AFFERO GENERAL PUBLIC",
+    "GNU LESSER GENERAL PUBLIC",
+];
+
+/// The names no built thing should have.
+const BUILT_EXTENSIONS: [&str; 13] = [
+    "wasm", "cwasm", "rlib", "rmeta", "a", "o", "so", "dylib", "dll", "exe", "lib", "jar", "class",
+];
+/// How built things and what could carry one start.
+const BUILT_STARTS: [(&[u8], &str); 14] = [
+    (b"\x7fELF", "an ELF program or library"),
+    (b"\x00\x61\x73\x6d", "a WebAssembly module"),
+    (b"!<arch>\n", "an object archive"),
+    (b"\xfe\xed\xfa\xce", "a Mach-O program"),
+    (b"\xfe\xed\xfa\xcf", "a Mach-O program"),
+    (b"\xce\xfa\xed\xfe", "a Mach-O program"),
+    (b"\xcf\xfa\xed\xfe", "a Mach-O program"),
+    (b"\xca\xfe\xba\xbe", "a Mach-O or Java binary"),
+    (b"MZ\x90\0", "a Windows program"),
+    (b"\x1f\x8b", "a gzip archive"),
+    (b"PK\x03\x04", "a zip archive"),
+    (b"\xfd7zXZ\0", "an xz archive"),
+    (b"\x28\xb5\x2f\xfd", "a zstd archive"),
+    (b"BZh9", "a bzip2 archive"),
+];
+/// A module's first bytes written out in text, each split so this file holds none of them whole.
+const MODULE_IN_BASE64: &str = concat!("AGF", "zbQ");
+/// The same, in text with no spaces and in lower case.
+const MODULE_IN_TEXT: [&str; 5] = [
+    concat!("0061", "736d"),
+    concat!("\\", "0asm"),
+    concat!("\\", "x00asm"),
+    concat!("0x00,", "0x61,0x73,0x6d"),
+    concat!("[0,", "97,115,109"),
+];
+
+/// Files that hosted machines run, none of which the gate would stand behind.
+const HOSTED: [&str; 7] = [
+    ".github/workflows/",
+    ".gitlab-ci",
+    ".circleci/",
+    ".travis.yml",
+    "Jenkinsfile",
+    "azure-pipelines",
+    ".buildkite/",
+];
+/// Two words on one line that publish something.
+const PUBLISHING: [(&str, &str); 5] = [
+    ("cargo", "publish"),
+    ("gh", "release"),
+    ("docker", "push"),
+    ("npm", "publish"),
+    ("twine", "upload"),
+];
+/// What speaks of publishing and can't do it, or is this program.
+const NOT_READ_FOR_PUBLISHING: [&str; 7] = [
+    "checks/",
+    "tools/",
+    "plants/",
+    "docs/",
+    "promises/",
+    ".claude/",
+    "AGENTS.md",
+];
+
+/// The kernel binaries that ship, each its own package's program of that name.
+const ADMISSION: &str = "temper-admission";
+const SHIPPED: [&str; 2] = [ADMISSION, "temper-serve"];
+const STAMP_MARK: &[u8] = b"TEMPER-V2-BUILT-FROM:";
+const STAMP_ROOM: usize = 146;
+/// What admission must have to judge a bundle, and the app `checks/44-admission-no-modes` tries it on.
+const ADMISSION_TOOLS: [&str; 4] = ["cvc5", "z3", "verus", "rustc"];
+const VERUS: &str = "verus-0.2026.10.26/verus-x86-linux/verus";
+const AN_APP: &str = "checks/admission-binary/app.qnt";
+const WRITE_APP: &str = "checks/release-integrity/write_app.rs";
+const FIRST_STEP: &str = "parse and type-check into canonical IR";
+
+const TOOL_LOCK: &str = "crates/temper-admission/src/tool_lock.rs";
+const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
+
+const ADVISORY_DB: &str = "https://github.com/RustSec/advisory-db";
+/// One RUSTSEC id a line, then where Sesh approved it. A line needs Sesh's words.
+const EXCEPTIONS: &str = "checks/release-integrity/advisory-exceptions.txt";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let outcome = match args[..] {
+        ["tree"] => whole_tree(Path::new(".")),
+        ["build"] => rehearsal(Path::new(".")),
+        ["advisories"] => advisories(Path::new(".")),
+        ["release", directory] => release(Path::new("."), Path::new(directory)),
+        _ => Err("usage: release tree | build | advisories | release <directory>".to_string()),
+    };
+    match outcome {
+        Ok(broken) if broken.is_empty() => ExitCode::SUCCESS,
+        Ok(broken) => {
+            for line in broken {
+                println!("release-integrity: {line}");
+            }
+            ExitCode::FAILURE
+        }
+        Err(message) => {
+            eprintln!("release-integrity: {message}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+// ---- running things ----
+
+/// What a command printed, if it succeeded. A failed command is no answer.
+fn ran(command: &mut Command, what: &str) -> Result<Vec<u8>> {
+    let out = command
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("{what}: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("{what}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    Ok(out.stdout)
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<String> {
+    let out = ran(
+        Command::new("git").arg("-C").arg(root).args(args),
+        &format!("git {}", args.join(" ")),
+    )?;
+    Ok(String::from_utf8_lossy(&out).trim().to_string())
+}
+
+fn sha256_of(path: &Path) -> Result<String> {
+    let out = ran(Command::new("sha256sum").arg(path), "sha256sum")?;
+    let said = String::from_utf8_lossy(&out);
+    said.split(' ')
+        .next()
+        .map(str::to_string)
+        .filter(|hash| hash.len() == 64)
+        .ok_or(format!("sha256sum said {said}"))
+}
+
+/// Every file in this tree as it stands, committed or not, so a patch in the tree is read too.
+fn files_here(root: &Path) -> Result<Vec<String>> {
+    let out = git(root, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?;
+    let mut files: Vec<String> = out
+        .split('\0')
+        .filter(|file| !file.is_empty())
+        .map(str::to_string)
+        .collect();
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
+/// A place for what this makes, which goes with the build output and is kept between runs.
+fn scratch(root: &Path) -> Result<PathBuf> {
+    let parent = env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
+    let work = parent.join("release-integrity");
+    fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+    work.canonicalize().map_err(|e| e.to_string())
+}
+
+// ---- the tree ----
+
+fn whole_tree(root: &Path) -> Result<Vec<String>> {
+    let mut broken = Vec::new();
+    let mut unknown = None;
+    let parts: [fn(&Path) -> Result<Vec<String>>; 4] = [licences, built_things, pins, ways_to_publish];
+    for part in parts {
+        match part(root) {
+            Ok(found) => broken.extend(found),
+            Err(message) => unknown = unknown.or(Some(message)),
+        }
+    }
+    match unknown {
+        Some(message) if broken.is_empty() => Err(message),
+        _ => Ok(broken),
+    }
+}
+
+// ---- licences ----
+
+fn metadata(root: &Path, manifest: &str) -> Result<Json> {
+    let out = ran(
+        Command::new("cargo")
+            .args(["metadata", "--locked", "--format-version", "1", "--manifest-path"])
+            .arg(root.join(manifest)),
+        &format!("cargo metadata of {manifest}"),
+    )?;
+    Json::parse(&String::from_utf8_lossy(&out)).map_err(|e| format!("cargo metadata of {manifest}: {e}"))
+}
+
+/// A package's id and everything it depends on, from cargo's own graph.
+fn pulled_in_by(metadata: &Json, name: &str) -> BTreeSet<String> {
+    let depends: BTreeMap<&str, &[Json]> = metadata
+        .get("resolve")
+        .get("nodes")
+        .arr()
+        .iter()
+        .map(|node| (node.get("id").str().unwrap_or_default(), node.get("dependencies").arr()))
+        .collect();
+    let by_name = |package: &&Json| package.get("name").str() == Some(name);
+    let mut waiting: Vec<&str> = metadata
+        .get("packages")
+        .arr()
+        .iter()
+        .filter(by_name)
+        .filter_map(|package| package.get("id").str())
+        .collect();
+    let mut seen = BTreeSet::new();
+    while let Some(id) = waiting.pop() {
+        if seen.insert(id.to_string()) {
+            waiting.extend(
+                depends
+                    .get(id)
+                    .into_iter()
+                    .flat_map(|deps| deps.iter())
+                    .filter_map(Json::str),
+            );
+        }
+    }
+    seen
+}
+
+/// Does an SPDX expression leave a way to take this package under the list? `/` is an old spelling of OR.
+fn cleared(expression: &str, one_reading: bool) -> bool {
+    let spaced = expression.replace('(', " ( ").replace(')', " ) ").replace('/', " OR ");
+    let words: Vec<&str> = spaced.split_whitespace().collect();
+    let mut reader = Expression {
+        words: &words,
+        at: 0,
+        one_reading,
+    };
+    reader.either().filter(|_| reader.at == words.len()).unwrap_or(false)
+}
+
+/// `either := both (OR both)*`, `both := one (AND one)*`, `one := ( either ) | name [WITH name]`. Anything else reads as
+/// nothing, so it is not cleared.
+struct Expression<'a> {
+    words: &'a [&'a str],
+    at: usize,
+    one_reading: bool,
+}
+
+impl Expression<'_> {
+    fn next_is(&mut self, word: &str) -> bool {
+        let found = self.words.get(self.at) == Some(&word);
+        self.at += usize::from(found);
+        found
+    }
+
+    fn either(&mut self) -> Option<bool> {
+        let mut holds = self.both()?;
+        while self.next_is("OR") {
+            holds |= self.both()?;
+        }
+        Some(holds)
+    }
+
+    fn both(&mut self) -> Option<bool> {
+        let mut holds = self.one()?;
+        while self.next_is("AND") {
+            holds &= self.one()?;
+        }
+        Some(holds)
+    }
+
+    fn one(&mut self) -> Option<bool> {
+        if self.next_is("(") {
+            let holds = self.either()?;
+            return self.next_is(")").then_some(holds);
+        }
+        let name = *self.words.get(self.at)?;
+        self.at += 1;
+        if self.next_is("WITH") {
+            let exception = *self.words.get(self.at)?;
+            self.at += 1;
+            return Some(self.one_reading && (name, exception) == ALLOWED_WITH);
+        }
+        Some(ALLOWED.contains(&name))
+    }
+}
+
+/// Every package in the kernel's set and the pinned runtime's, and any manifest under `crates/` or `vendor/` neither
+/// links, since a vendored crate is in the repo whatever depends on it.
+fn licences(root: &Path) -> Result<Vec<String>> {
+    let mut broken = Vec::new();
+    let mut read = BTreeSet::new();
+    for manifest in MANIFESTS {
+        let metadata = metadata(root, manifest)?;
+        let under = pulled_in_by(&metadata, THE_ONE_READING_IS_FOR);
+        for package in metadata.get("packages").arr() {
+            let (name, version) = (
+                package.get("name").str().unwrap_or("?"),
+                package.get("version").str().unwrap_or("?"),
+            );
+            let id = package.get("id").str().unwrap_or_default();
+            read.insert(package.get("manifest_path").str().unwrap_or_default().to_string());
+            match package.get("license").str() {
+                Some(licence) if cleared(licence, under.contains(id)) => {}
+                Some(licence) => broken.push(format!(
+                    "{name} {version} is licensed {licence}, which is not on C-13's list"
+                )),
+                None => broken.push(format!(
+                    "{name} {version} names no licence, so it is not on C-13's list"
+                )),
+            }
+        }
+    }
+    let here = root.canonicalize().map_err(|e| e.to_string())?;
+    for file in files_here(root)? {
+        let in_scope = file.starts_with("vendor/") || file.starts_with("crates/");
+        if !in_scope {
+            continue;
+        }
+        let path = root.join(&file);
+        if file.ends_with("Cargo.toml") && !read.contains(here.join(&file).to_string_lossy().as_ref()) {
+            let text = fs::read_to_string(&path).map_err(|e| format!("{file}: {e}"))?;
+            let entries = toml::entries(&text).map_err(|e| format!("{file}: {e}"))?;
+            for (key, value) in entries {
+                let bad = match key.as_str() {
+                    "package.license" => !cleared(&value, false),
+                    "package.license-file" => true,
+                    _ => false,
+                };
+                if bad {
+                    broken.push(format!("{file} says {key} = {value}, which is not on C-13's list"));
+                }
+            }
+        }
+        if !path.is_file() {
+            continue;
+        }
+        let bytes = fs::read(&path).map_err(|e| format!("{file}: {e}"))?;
+        let holds = |words: &&&str| bytes.windows(words.len()).any(|window| window == words.as_bytes());
+        if let Some(words) = COPYLEFT_WORDS.iter().find(holds) {
+            broken.push(format!(
+                "{file} holds the words {words:?}, and no copyleft crate may enter"
+            ));
+        }
+    }
+    Ok(broken)
+}
+
+// ---- no built thing in the repo ----
+
+/// What makes these bytes a built thing, if anything does. Text that holds a module's first bytes counts: a build can
+/// be committed as a literal as well as a file.
+fn built_kind(path: &str, bytes: &[u8]) -> Option<String> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if let Some((_, extension)) = name.rsplit_once('.') {
+        if BUILT_EXTENSIONS.contains(&extension) {
+            return Some(format!("a .{extension} file"));
+        }
+    }
+    if let Some((_, kind)) = BUILT_STARTS.iter().find(|(start, _)| bytes.starts_with(start)) {
+        return Some((*kind).to_string());
+    }
+    let holds = |text: &[u8], needle: &str| text.windows(needle.len()).any(|window| window == needle.as_bytes());
+    if holds(bytes, MODULE_IN_BASE64) {
+        return Some("a WebAssembly module in base64".to_string());
+    }
+    let squeezed: Vec<u8> = bytes
+        .iter()
+        .filter(|byte| !byte.is_ascii_whitespace())
+        .map(u8::to_ascii_lowercase)
+        .collect();
+    MODULE_IN_TEXT
+        .iter()
+        .find(|needle| holds(&squeezed, needle))
+        .map(|needle| format!("a WebAssembly module written out as {needle}"))
+}
+
+/// Every file in the tree as it stands, and every file in the history behind it, since "ever" means history too.
+fn built_things(root: &Path) -> Result<Vec<String>> {
+    let mut broken = BTreeSet::new();
+    for file in files_here(root)? {
+        let path = root.join(&file);
+        if !path.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
+            continue;
+        }
+        let bytes = fs::read(&path).map_err(|e| format!("{file}: {e}"))?;
+        if let Some(kind) = built_kind(&file, &bytes) {
+            broken.insert(format!("{file} is {kind}, and no built binary or module is committed"));
+        }
+    }
+    for (commit_path, bytes) in blobs_in_history(root)? {
+        if let Some(kind) = built_kind(&commit_path, &bytes) {
+            broken.insert(format!(
+                "{commit_path}, in this history, is {kind}, and no built binary or module is ever committed"
+            ));
+        }
+    }
+    Ok(broken.into_iter().collect())
+}
+
+fn blobs_in_history(root: &Path) -> Result<Vec<(String, Vec<u8>)>> {
+    let listed = git(root, &["rev-list", "--objects", "HEAD"])?;
+    let objects: Vec<(String, String)> = listed
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter(|(_, path)| !path.is_empty())
+        .map(|(id, path)| (id.to_string(), path.to_string()))
+        .collect();
+    let mut batch = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("git cat-file: {e}"))?;
+    let (Some(mut input), Some(mut output)) = (batch.stdin.take(), batch.stdout.take()) else {
+        return Err("git cat-file gave no pipes".to_string());
+    };
+    let ids: Vec<String> = objects.iter().map(|(id, _)| id.clone()).collect();
+    let feeder = thread::spawn(move || {
+        for id in ids {
+            if writeln!(input, "{id}").is_err() {
+                return;
+            }
+        }
+    });
+    let mut all = Vec::new();
+    output.read_to_end(&mut all).map_err(|e| format!("git cat-file: {e}"))?;
+    feeder.join().map_err(|_| "feeding git cat-file failed".to_string())?;
+    let status = batch.wait().map_err(|e| format!("git cat-file: {e}"))?;
+    if !status.success() {
+        return Err(format!("git cat-file: {status}"));
+    }
+    let mut blobs = Vec::new();
+    let mut rest = &all[..];
+    for (id, path) in objects {
+        let end = rest
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .ok_or("git cat-file ended early")?;
+        let header = String::from_utf8_lossy(&rest[..end]).to_string();
+        let words: Vec<&str> = header.split(' ').collect();
+        let [said_id, kind, size] = words[..] else {
+            return Err(format!("git cat-file said {header}"));
+        };
+        if said_id != id {
+            return Err(format!("git cat-file answered {said_id} for {id}"));
+        }
+        let size: usize = size.parse().map_err(|_| format!("git cat-file said {header}"))?;
+        let body = rest.get(end + 1..end + 1 + size).ok_or("git cat-file ended early")?;
+        if kind == "blob" {
+            blobs.push((path, body.to_vec()));
+        }
+        rest = rest.get(end + 2 + size..).ok_or("git cat-file ended early")?;
+    }
+    Ok(blobs)
+}
+
+// ---- pins ----
+
+/// The lock's rows: name, version and sha256, in the order the source says them.
+fn lock_rows(root: &Path) -> Result<BTreeMap<String, (String, String)>> {
+    let path = root.join(TOOL_LOCK);
+    let text = fs::read_to_string(&path).map_err(|e| format!("{TOOL_LOCK}: {e}"))?;
+    let (_, rows) = text.split_once("pub const LOCK").ok_or("the tool lock has no LOCK")?;
+    let (rows, _) = rows.split_once("];").ok_or("the tool lock's LOCK does not end")?;
+    let literals: Vec<&str> = rows.split('"').skip(1).step_by(2).collect();
+    let in_threes = literals.chunks_exact(3);
+    if literals.len() % 3 != 0 || literals.is_empty() {
+        return Err(format!("the tool lock's LOCK holds {} literals", literals.len()));
+    }
+    Ok(in_threes
+        .map(|row| (row[0].to_string(), (row[1].to_string(), row[2].to_string())))
+        .collect())
+}
+
+/// Where the tool the lock names is, as this tree's toolchain and this machine resolve it.
+fn tool_here(root: &Path, tool: &str) -> Result<PathBuf> {
+    let toolchain = |name: &str| -> Result<PathBuf> {
+        let out = ran(
+            Command::new("rustup").args(["which", name]).current_dir(root),
+            "rustup which",
+        )?;
+        Ok(PathBuf::from(String::from_utf8_lossy(&out).trim()))
+    };
+    match tool {
+        "rustc" | "cargo" => toolchain(tool),
+        "rust-lld" => {
+            let rustc = toolchain("rustc")?;
+            let said = ran(Command::new(&rustc).arg("-vV"), "rustc -vV")?;
+            let said = String::from_utf8_lossy(&said).to_string();
+            let host = said
+                .lines()
+                .find_map(|line| line.strip_prefix("host: "))
+                .ok_or("rustc names no host")?;
+            let sysroot = ran(
+                Command::new(&rustc).args(["--print", "sysroot"]),
+                "rustc --print sysroot",
+            )?;
+            let sysroot = String::from_utf8_lossy(&sysroot).trim().to_string();
+            Ok(Path::new(&sysroot).join("lib/rustlib").join(host).join("bin/rust-lld"))
+        }
+        "cc" => {
+            let path = env::var_os("PATH").unwrap_or_default();
+            let found = env::split_paths(&path)
+                .map(|dir| dir.join("cc"))
+                .find(|file| file.is_file());
+            found
+                .ok_or("no cc on the search path")?
+                .canonicalize()
+                .map_err(|e| e.to_string())
+        }
+        other => Err(format!("{other} is no tool that builds a binary")),
+    }
+}
+
+fn one_tool(
+    root: &Path,
+    rows: &BTreeMap<String, (String, String)>,
+    tool: &str,
+    broken: &mut Vec<String>,
+) -> Result<()> {
+    let Some((_, sha256)) = rows.get(tool) else {
+        broken.push(format!("{TOOL_LOCK} pins no {tool}, which builds what ships"));
+        return Ok(());
+    };
+    let path = tool_here(root, tool)?;
+    let here = sha256_of(&path)?;
+    if here != *sha256 {
+        broken.push(format!(
+            "{tool} at {} is sha256 {here}, and the lock pins {sha256}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// The toolchain as the lock pins it; each outside package by its checksum; each image by a digest.
+fn pins(root: &Path) -> Result<Vec<String>> {
+    let mut broken = Vec::new();
+    let rows = lock_rows(root)?;
+    let toolchain =
+        fs::read_to_string(root.join("rust-toolchain.toml")).map_err(|e| format!("rust-toolchain.toml: {e}"))?;
+    let entries = toml::entries(&toolchain)?;
+    let channel = entries
+        .iter()
+        .find(|(key, _)| key == "toolchain.channel")
+        .map(|(_, value)| value.as_str());
+    let exact = |text: &str| text.split('.').count() == 3 && text.split('.').all(|part| part.parse::<u32>().is_ok());
+    match channel {
+        Some(channel) if !exact(channel) => {
+            broken.push(format!("the toolchain is {channel}, which names no one release"))
+        }
+        Some(channel) => {
+            for tool in ["rustc", "cargo", "rust-lld"] {
+                if rows.get(tool).is_some_and(|(version, _)| version != channel) {
+                    broken.push(format!(
+                        "the toolchain is {channel}, and the lock pins {tool} at another version"
+                    ));
+                }
+            }
+        }
+        None => broken.push("rust-toolchain.toml names no channel".to_string()),
+    }
+    for tool in ["rustc", "cargo", "rust-lld"] {
+        one_tool(root, &rows, tool, &mut broken)?;
+    }
+    for lock in LOCKS {
+        let text = fs::read_to_string(root.join(lock)).map_err(|e| format!("{lock}: {e}"))?;
+        for entry in text.split("[[package]]").skip(1) {
+            let field = |key: &str| {
+                entry
+                    .lines()
+                    .find_map(|line| line.strip_prefix(key))
+                    .map(|value| value.trim_matches('"'))
+            };
+            let name = field("name = ").unwrap_or("?");
+            let (source, checksum) = (field("source = "), field("checksum = "));
+            let pinned = match source {
+                None => true,
+                Some(CRATES_IO) => checksum.is_some_and(|sum| sum.len() == 64),
+                Some(other) => {
+                    other.starts_with("git+") && other.rsplit_once('#').is_some_and(|(_, rev)| rev.len() == 40)
+                }
+            };
+            if !pinned {
+                broken.push(format!("{lock} holds {name} from {source:?} with no digest"));
+            }
+        }
+    }
+    for file in files_here(root)? {
+        let name = file.rsplit('/').next().unwrap_or(&file).to_ascii_lowercase();
+        let is_image_file =
+            name.starts_with("dockerfile") || name.starts_with("containerfile") || name.ends_with(".dockerfile");
+        let may_name_an_image = name.ends_with(".yml") || name.ends_with(".yaml");
+        if !is_image_file && !may_name_an_image {
+            continue;
+        }
+        let text = fs::read_to_string(root.join(&file)).unwrap_or_default();
+        for line in text.lines() {
+            let line = line.trim_start();
+            let names_one = if is_image_file {
+                line.to_ascii_uppercase().starts_with("FROM ")
+            } else {
+                line.starts_with("image:")
+            };
+            if names_one && !line.contains("@sha256:") {
+                broken.push(format!("{file} names an image by no digest: {line}"));
+            }
+        }
+    }
+    Ok(broken)
+}
+
+// ---- ways to publish ----
+
+/// Was this commit landed by the gate? A green gate's record is written only for main's tip, and that is the only record
+/// taken, so a `check` of someone's tree does not count, nor does a commit main doesn't hold. Why not, if not.
+fn landed(root: &Path, results: &Path, main: &str, commit: &str) -> std::result::Result<(), String> {
+    let record = fs::read_to_string(results.join(commit)).map_err(|_| format!("{commit} has no gate record here"))?;
+    let lines: Vec<&str> = record.lines().collect();
+    if !lines.contains(&format!("commit={commit}").as_str()) {
+        return Err(format!("the record for {commit} is another commit's"));
+    }
+    if !lines.contains(&"gate=true") {
+        return Err(format!("{commit} was checked, and not by the gate"));
+    }
+    if !lines.contains(&"ok=true") {
+        return Err(format!("the gate was not green at {commit}"));
+    }
+    git(root, &["merge-base", "--is-ancestor", commit, main]).map_err(|_| format!("main does not hold {commit}"))?;
+    Ok(())
+}
+
+/// `landed` on what a real history gives: a commit with a green record on main, and each way of not being one.
+fn landed_refuses(root: &Path) -> Result<Vec<String>> {
+    let mut broken = Vec::new();
+    let head = git(root, &["rev-parse", "HEAD"])?;
+    let Ok(parent) = git(root, &["rev-parse", "HEAD^"]) else {
+        return Err("this history has only one commit, so a landing can't be tried".to_string());
+    };
+    let results = scratch(root)?.join("results");
+    fs::remove_dir_all(&results).ok();
+    fs::create_dir_all(&results).map_err(|e| e.to_string())?;
+    let record = |commit: &str, ok: bool, gate: bool| -> Result<()> {
+        let text = format!("commit={commit}\ntime=1\nok={ok}\ngate={gate}\n");
+        fs::write(results.join(commit), text).map_err(|e| e.to_string())
+    };
+    let mut says = |what: &str, wanted: bool, answer: std::result::Result<(), String>| {
+        if answer.is_ok() != wanted {
+            broken.push(format!(
+                "a release is {} when {what}: {answer:?}",
+                if wanted { "refused" } else { "allowed" }
+            ));
+        }
+    };
+    says(
+        "no gate ran at the commit",
+        false,
+        landed(root, &results, &head, &parent),
+    );
+    record(&parent, true, true)?;
+    says(
+        "the gate was green and main holds the commit",
+        true,
+        landed(root, &results, &head, &parent),
+    );
+    says(
+        "main does not hold the commit",
+        false,
+        landed(root, &results, &parent, &head),
+    );
+    record(&head, true, true)?;
+    says(
+        "main does not hold the commit, whatever its record",
+        false,
+        landed(root, &results, &parent, &head),
+    );
+    record(&parent, false, true)?;
+    says(
+        "the gate was red at the commit",
+        false,
+        landed(root, &results, &head, &parent),
+    );
+    record(&parent, true, false)?;
+    says(
+        "the commit was checked by no gate",
+        false,
+        landed(root, &results, &head, &parent),
+    );
+    fs::write(results.join(&parent), format!("commit={head}\nok=true\ngate=true\n")).map_err(|e| e.to_string())?;
+    says(
+        "the record is another commit's",
+        false,
+        landed(root, &results, &head, &parent),
+    );
+    Ok(broken)
+}
+
+/// Nothing but `release` could publish: no hosted workflow, no command in a script or a crate, no package cargo would
+/// send, and `release` itself takes only a commit the gate landed.
+fn ways_to_publish(root: &Path) -> Result<Vec<String>> {
+    let mut broken = landed_refuses(root)?;
+    for file in files_here(root)? {
+        if HOSTED.iter().any(|hosted| file.starts_with(hosted)) {
+            broken.push(format!(
+                "{file} is run by a hosted machine, and a release runs only from what the gate landed"
+            ));
+        }
+        if NOT_READ_FOR_PUBLISHING.iter().any(|spoken| file.starts_with(spoken)) || file.ends_with(".md") {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(root.join(&file)) else {
+            continue;
+        };
+        for line in text.lines() {
+            let words: Vec<&str> = line.split(|c: char| !c.is_alphanumeric()).collect();
+            if PUBLISHING
+                .iter()
+                .any(|(first, second)| words.contains(first) && words.contains(second))
+            {
+                broken.push(format!(
+                    "{file} publishes outside what the gate landed: {}",
+                    line.trim()
+                ));
+            }
+        }
+    }
+    let here = root.canonicalize().map_err(|e| e.to_string())?;
+    for manifest in MANIFESTS {
+        for package in metadata(root, manifest)?.get("packages").arr() {
+            let in_the_repo = package.get("source").str().is_none()
+                && package
+                    .get("manifest_path")
+                    .str()
+                    .is_some_and(|path| Path::new(path).starts_with(&here));
+            let never = matches!(package.get("publish"), Json::Arr(registries) if registries.is_empty());
+            if in_the_repo && !never {
+                let name = package.get("name").str().unwrap_or("?");
+                broken.push(format!(
+                    "{name} can be sent to a registry: its manifest needs publish = false"
+                ));
+            }
+        }
+    }
+    Ok(broken)
+}
+
+// ---- the build ----
+
+/// One kernel binary, built, stamped and tried.
+struct Built {
+    program: String,
+    build: String,
+    shipped: String,
+    path: PathBuf,
+}
+
+/// The source's content hash: the git tree of the files as they stand, in an index of its own.
+fn content_hash(root: &Path, work: &Path) -> Result<String> {
+    let index = work.join("index");
+    fs::remove_file(&index).ok();
+    let in_own_index = |args: &[&str]| -> Result<String> {
+        let out = ran(
+            Command::new("git")
+                .arg("-C")
+                .arg(root)
+                .args(args)
+                .env("GIT_INDEX_FILE", &index),
+            "git, for the content hash",
+        )?;
+        Ok(String::from_utf8_lossy(&out).trim().to_string())
+    };
+    in_own_index(&["add", "--all", "--force", "--", ".", ":(exclude,top)target"])?;
+    let tree = in_own_index(&["write-tree"]);
+    fs::remove_file(&index).ok();
+    tree
+}
+
+/// A copy of the tree as it stands, at this path, since a build must not depend on where it was made. It keeps each
+/// file's time, so what is built here stays fresh until a commit changes it.
+fn copy_tree(root: &Path, to: &Path) -> Result<()> {
+    if to.exists() {
+        fs::remove_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    }
+    for file in files_here(root)? {
+        let (from, into) = (root.join(&file), to.join(&file));
+        let Ok(meta) = from.symlink_metadata() else { continue };
+        if let Some(parent) = into.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        if meta.is_symlink() {
+            let link = fs::read_link(&from).map_err(|e| e.to_string())?;
+            symlink(link, &into).map_err(|e| e.to_string())?;
+        } else if meta.is_file() {
+            fs::copy(&from, &into).map_err(|e| format!("{file}: {e}"))?;
+            let modified = meta.modified().map_err(|e| format!("{file}: {e}"))?;
+            let copied = fs::File::options()
+                .write(true)
+                .open(&into)
+                .map_err(|e| format!("{file}: {e}"))?;
+            copied.set_modified(modified).map_err(|e| format!("{file}: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// A release build of these programs: the locked set, the toolchain the tree pins, and nothing of this machine's paths
+/// or environment in the bytes.
+fn build(tree: &Path, target: &Path) -> Result<()> {
+    let home = env::var_os("HOME").ok_or("HOME is not set")?;
+    let cargo_home = env::var_os("CARGO_HOME").map_or_else(|| Path::new(&home).join(".cargo"), PathBuf::from);
+    let prefixes = [(tree, "/temper"), (target, "/target"), (cargo_home.as_path(), "/cargo")]
+        .map(|(path, as_named)| format!("{}={as_named}", path.display()));
+    let rust_flags: Vec<String> = prefixes
+        .iter()
+        .map(|prefix| format!("--remap-path-prefix={prefix}"))
+        .collect();
+    let c_flags: Vec<String> = prefixes
+        .iter()
+        .map(|prefix| format!("-ffile-prefix-map={prefix}"))
+        .collect();
+    let mut command = Command::new("cargo");
+    command.args(["build", "-q", "--release", "--locked"]);
+    for program in SHIPPED {
+        command.args(["-p", program, "--bin", program]);
+    }
+    command.current_dir(tree).env_clear();
+    for name in [
+        "PATH",
+        "HOME",
+        "CARGO_HOME",
+        "RUSTUP_HOME",
+        "CARGO_BUILD_JOBS",
+        "TMPDIR",
+    ] {
+        if let Some(value) = env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    let flags = |all: &[String]| all.join(" ");
+    command
+        .env("CARGO_TARGET_DIR", target)
+        .env("CARGO_INCREMENTAL", "0")
+        .env("RUSTFLAGS", flags(&rust_flags))
+        .env("CFLAGS", flags(&c_flags))
+        .env("CXXFLAGS", flags(&c_flags))
+        .env("SOURCE_DATE_EPOCH", "0")
+        .env("TZ", "UTC")
+        .env("LC_ALL", "C");
+    ran(&mut command, "the release build").map(|_| ())
+}
+
+/// Where the blanks of the stamp start, if these bytes hold exactly one.
+fn stamp_place(bytes: &[u8]) -> std::result::Result<Option<usize>, String> {
+    let blank = [STAMP_MARK, &[b' '; STAMP_ROOM]].concat();
+    let places: Vec<usize> = bytes
+        .windows(blank.len())
+        .enumerate()
+        .filter(|(_, window)| *window == blank.as_slice())
+        .map(|(at, _)| at)
+        .collect();
+    match places[..] {
+        [] => Ok(None),
+        [one] => Ok(Some(one + STAMP_MARK.len())),
+        _ => Err(format!("{} stamps", places.len())),
+    }
+}
+
+/// The search path a run of admission needs, with each tool found as `checks/44-admission-no-modes` finds it.
+fn tools_for_admission(work: &Path) -> Result<PathBuf> {
+    let dir = work.join("tools");
+    if dir.exists() {
+        fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+    }
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let home = PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?);
+    let path = env::var_os("PATH").unwrap_or_default();
+    let solvers = env::var_os("TEMPER_V2_SOLVERS").map_or_else(|| home.join("opt/solvers"), PathBuf::from);
+    for tool in ADMISSION_TOOLS {
+        let mut candidates = vec![];
+        match tool {
+            "cvc5" | "z3" => candidates.push(solvers.join(tool)),
+            "verus" => candidates.extend([home.join("opt").join(VERUS), home.join(".local/opt").join(VERUS)]),
+            _ => {}
+        }
+        candidates.extend(env::split_paths(&path).map(|dir| dir.join(tool)));
+        let found = if tool == "rustc" {
+            let out = ran(Command::new("rustup").args(["which", "rustc"]), "rustup which rustc")?;
+            Some(PathBuf::from(String::from_utf8_lossy(&out).trim()))
+        } else {
+            candidates.into_iter().find(|file| file.is_file())
+        };
+        let found = found.ok_or(format!("no {tool} here, so admission can't be tried"))?;
+        symlink(found, dir.join(tool)).map_err(|e| e.to_string())?;
+    }
+    Ok(dir)
+}
+
+/// A bundle the loader takes: an app with its marked part from the real generator, built from what this build built.
+fn a_bundle_the_loader_takes(root: &Path, target: &Path, work: &Path) -> Result<PathBuf> {
+    let deps = target.join("release/deps");
+    let newest = fs::read_dir(&deps)
+        .map_err(|e| format!("{}: {e}", deps.display()))?
+        .filter_map(|entry| entry.ok().map(|one| one.path()))
+        .filter(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with("libtemper_check-") && name.ends_with(".rlib")
+        })
+        .max_by_key(|path| fs::metadata(path).and_then(|meta| meta.modified()).ok())
+        .ok_or("this build holds no temper-check")?;
+    let writer = work.join("write_app");
+    ran(
+        Command::new("rustc")
+            .args(["--edition", "2024", "--cap-lints", "allow", "-o"])
+            .arg(&writer)
+            .arg("-L")
+            .arg(format!("dependency={}", deps.display()))
+            .arg("--extern")
+            .arg(format!("temper_check={}", newest.display()))
+            .arg(root.join(WRITE_APP))
+            .current_dir(root),
+        "building what writes the app",
+    )?;
+    let bundle = work.join("bundle.qnt");
+    ran(
+        Command::new(&writer).arg(root.join(AN_APP)).arg(&bundle),
+        "writing the app's marked part",
+    )?;
+    Ok(bundle)
+}
+
+/// The built program tried as it will ship: admission judges a bundle the loader takes, with no environment, in an empty
+/// directory, and comes past the first step.
+fn try_admission(root: &Path, program: &Path, target: &Path, work: &Path, broken: &mut Vec<String>) -> Result<()> {
+    let tools = tools_for_admission(work)?;
+    let empty = fresh_dir(&work.join("empty"))?;
+    let bundle = a_bundle_the_loader_takes(root, target, work)?;
+    let store = work.join("store");
+    if store.exists() {
+        fs::remove_dir_all(&store).map_err(|e| e.to_string())?;
+    }
+    let out = Command::new(program)
+        .arg("--bundle")
+        .arg(&bundle)
+        .arg("--store")
+        .arg(&store)
+        .env_clear()
+        .env("PATH", &tools)
+        .current_dir(&empty)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("running {}: {e}", program.display()))?;
+    let told = String::from_utf8_lossy(&out.stdout).to_string();
+    let lines: Vec<&str> = told.lines().collect();
+    match lines.last() {
+        Some(last) if last.contains("will not run") => {
+            return Err(format!(
+                "the release's admission would not run with what this machine holds: {last}"
+            ));
+        }
+        Some(last) if last.contains(FIRST_STEP) => broken.push(format!(
+            "the release's admission stopped at its first step, so this tried only that: {last}"
+        )),
+        Some(last) if last.starts_with("admission: admitted") || last.starts_with("admission: refused") => {}
+        other => broken.push(format!("the release's admission gave no verdict: {other:?}")),
+    }
+    if fs::read_dir(&store).map_or(true, |mut written| written.next().is_none()) {
+        broken.push("the release's admission journaled nothing".to_string());
+    }
+    Ok(())
+}
+
+fn fresh_dir(path: &Path) -> Result<PathBuf> {
+    if path.exists() {
+        fs::remove_dir_all(path).map_err(|e| e.to_string())?;
+    }
+    fs::create_dir_all(path).map_err(|e| e.to_string())?;
+    Ok(path.to_path_buf())
+}
+
+/// Each kernel binary this tree holds, built twice and compared, then stamped with this commit and tried.
+fn build_stamp_and_try(root: &Path, commit: &str, content: &str, broken: &mut Vec<String>) -> Result<Vec<Built>> {
+    let work = scratch(root)?;
+    let places = [
+        (work.join("tree-a"), work.join("target-a")),
+        (work.join("deeper/tree-b"), work.join("target-b")),
+    ];
+    for (tree, _) in &places {
+        copy_tree(root, tree)?;
+    }
+    let builds = thread::scope(|scope| {
+        let running: Vec<_> = places
+            .iter()
+            .map(|(tree, target)| scope.spawn(|| build(tree, target)))
+            .collect();
+        running
+            .into_iter()
+            .map(|one| one.join().map_err(|_| "a build panicked".to_string())?)
+            .collect::<Vec<_>>()
+    });
+    builds.into_iter().collect::<Result<Vec<()>>>()?;
+    let out = fresh_dir(&work.join("out"))?;
+    let mut built = Vec::new();
+    for program in SHIPPED {
+        let one = places[0].1.join("release").join(program);
+        let other = places[1].1.join("release").join(program);
+        let bytes = fs::read(&one).map_err(|e| format!("{}: {e}", one.display()))?;
+        if bytes != fs::read(&other).map_err(|e| format!("{}: {e}", other.display()))? {
+            broken.push(format!(
+                "{program} built twice from one tree gave two binaries: sha256 {} and {}",
+                sha256_of(&one)?,
+                sha256_of(&other)?
+            ));
+            continue;
+        }
+        let build_hash = sha256_of(&one)?;
+        let Some(place) = stamp_place(&bytes).map_err(|e| format!("{program} holds {e}"))? else {
+            broken.push(format!(
+                "{program} holds no stamp, so it can't say what it was built from"
+            ));
+            continue;
+        };
+        let words = format!("{commit} {content} {build_hash}");
+        if words.len() != STAMP_ROOM {
+            return Err(format!("{words} does not fill the stamp"));
+        }
+        let mut stamped = bytes;
+        stamped[place..place + STAMP_ROOM].copy_from_slice(words.as_bytes());
+        let path = out.join(program);
+        fs::write(&path, &stamped).map_err(|e| format!("{}: {e}", path.display()))?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+
+        // It says what it was stamped with, from no environment and an empty directory. Admission has no modes, so it
+        // says so when told nothing, and temper-serve when asked.
+        let said = format!("built from commit {commit}, content {content}, build {build_hash}");
+        let empty = fresh_dir(&work.join("empty"))?;
+        let run = Command::new(&path)
+            .args(if program == ADMISSION {
+                None
+            } else {
+                Some("--built-from")
+            })
+            .env_clear()
+            .current_dir(&empty)
+            .stdin(Stdio::null())
+            .output();
+        let run = run.map_err(|e| format!("{program}: {e}"))?;
+        let told = String::from_utf8_lossy(&run.stdout).to_string();
+        if told.lines().next().is_none_or(|first| !first.contains(&said)) {
+            broken.push(format!("{program} was stamped and does not say so: {told}"));
+        }
+        if program == ADMISSION {
+            try_admission(root, &path, &places[0].1, &work, broken)?;
+        }
+        built.push(Built {
+            program: program.to_string(),
+            build: build_hash,
+            shipped: sha256_of(&path)?,
+            path,
+        });
+    }
+    Ok(built)
+}
+
+fn rehearsal(root: &Path) -> Result<Vec<String>> {
+    let work = scratch(root)?;
+    let commit = git(root, &["rev-parse", "HEAD"])?;
+    let content = content_hash(root, &work)?;
+    let mut broken = Vec::new();
+    let built = build_stamp_and_try(root, &commit, &content, &mut broken)?;
+    for one in &built {
+        println!(
+            "release-integrity: {} rebuilds to one build, {}, and says so",
+            one.program, one.build
+        );
+    }
+    Ok(broken)
+}
+
+// ---- advisories ----
+
+/// A version as numbers. A pre-release reads as its release, which is how the lock's few read here.
+fn numbers(version: &str) -> Vec<u64> {
+    let plain = version.split(['-', '+']).next().unwrap_or(version);
+    plain.split('.').map(|part| part.parse().unwrap_or(0)).collect()
+}
+
+/// Does this version meet one comparison of a version requirement, as the advisory database writes them?
+fn meets(version: &[u64], comparison: &str) -> bool {
+    let comparison = comparison.trim();
+    let (operator, wanted) = [">=", "<=", ">", "<", "=", "^", "~"]
+        .iter()
+        .find_map(|operator| comparison.strip_prefix(operator).map(|rest| (*operator, rest.trim())))
+        .unwrap_or(("^", comparison));
+    let wanted = numbers(wanted);
+    let padded = |numbers: &[u64]| -> [u64; 3] { [0, 1, 2].map(|at| numbers.get(at).copied().unwrap_or(0)) };
+    let (have, full) = (padded(version), padded(&wanted));
+    // The first number that may not change: a caret's first non-zero one, a tilde's minor if named.
+    let same_up_to = |places: usize| have[..places] == full[..places];
+    match operator {
+        ">=" => have >= full,
+        "<=" => have <= full,
+        ">" => have > full,
+        "<" => have < full,
+        "=" => same_up_to(wanted.len().min(3)),
+        "~" => have >= full && same_up_to(wanted.len().min(2)),
+        _ => {
+            let places = full
+                .iter()
+                .position(|number| *number != 0)
+                .map_or(wanted.len().min(3), |at| (at + 1).min(wanted.len().max(1)));
+            have >= full && same_up_to(places)
+        }
+    }
+}
+
+/// Does this version meet a requirement, its comparisons separated by commas?
+fn meets_all(version: &[u64], requirement: &str) -> bool {
+    requirement.split(',').all(|comparison| meets(version, comparison))
+}
+
+/// The database as it stands today: an old copy can't say nothing is wrong today.
+fn advisory_database(root: &Path) -> Result<PathBuf> {
+    let held = scratch(root)?.join("advisory-db");
+    if held.join(".git").exists() {
+        git(&held, &["fetch", "--quiet", "--depth", "1", "origin", "HEAD"])?;
+        git(&held, &["reset", "--quiet", "--hard", "FETCH_HEAD"])?;
+    } else {
+        let parent = held.parent().ok_or("the database has no place")?;
+        git(
+            parent,
+            &["clone", "--quiet", "--depth", "1", ADVISORY_DB, "advisory-db"],
+        )?;
+    }
+    Ok(held)
+}
+
+/// A vulnerability in a package in either lock, read directly from the RustSec database. An informational advisory, as
+/// `cargo audit` counts them, is said and is no finding.
+fn advisories(root: &Path) -> Result<Vec<String>> {
+    let database = advisory_database(root)?;
+    let exceptions = fs::read_to_string(root.join(EXCEPTIONS)).map_err(|e| format!("{EXCEPTIONS}: {e}"))?;
+    let approved: BTreeSet<&str> = exceptions
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    let mut packages = BTreeSet::new();
+    for lock in LOCKS {
+        let text = fs::read_to_string(root.join(lock)).map_err(|e| format!("{lock}: {e}"))?;
+        for entry in text.split("[[package]]").skip(1) {
+            let field = |key: &str| {
+                entry
+                    .lines()
+                    .find_map(|line| line.strip_prefix(key))
+                    .map(|value| value.trim_matches('"').to_string())
+            };
+            if field("source = ").is_some() {
+                packages.insert((
+                    field("name = ").unwrap_or_default(),
+                    field("version = ").unwrap_or_default(),
+                    lock,
+                ));
+            }
+        }
+    }
+    if packages.is_empty() {
+        return Err("the locks hold no package, so nothing was read".to_string());
+    }
+    let mut read = 0;
+    let mut broken = Vec::new();
+    for (name, version, lock) in &packages {
+        let Ok(files) = fs::read_dir(database.join("crates").join(name)) else {
+            continue;
+        };
+        for file in files {
+            let path = file.map_err(|e| e.to_string())?.path();
+            let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let mut parts = text.split("```");
+            let front = parts
+                .nth(1)
+                .and_then(|fenced| fenced.strip_prefix("toml"))
+                .ok_or(format!("{} has no front matter", path.display()))?;
+            let title = parts
+                .next()
+                .and_then(|rest| rest.lines().find_map(|line| line.strip_prefix("# ")))
+                .unwrap_or("no title");
+            let entries = toml::entries(front).map_err(|e| format!("{}: {e}", path.display()))?;
+            read += 1;
+            let values = |key: &'static str| {
+                entries
+                    .iter()
+                    .filter(move |(found, _)| found == key)
+                    .map(|(_, value)| value.as_str())
+            };
+            let id = values("advisory.id").next().unwrap_or("an advisory");
+            let locked = numbers(version);
+            let fixed = values("versions.patched")
+                .chain(values("versions.unaffected"))
+                .any(|requirement| meets_all(&locked, requirement));
+            if fixed || values("advisory.withdrawn").next().is_some() {
+                continue;
+            }
+            if let Some(kind) = values("advisory.informational").next() {
+                println!("release-integrity: informational, {kind}: {id}: {name} {version}");
+            } else if approved.contains(id) {
+                println!("release-integrity: approved by Sesh: {id}: {name} {version}");
+            } else {
+                broken.push(format!("{id}: {name} {version} in {lock}: {title}"));
+            }
+        }
+    }
+    if read == 0 {
+        return Err("no advisory in the database names a package here, so it read nothing".to_string());
+    }
+    println!(
+        "release-integrity: {} packages against {read} advisories on them",
+        packages.len()
+    );
+    Ok(broken)
+}
+
+// ---- the release ----
+
+/// Everything, from a clean checkout of a commit the gate landed. It leaves the binaries and their manifest.
+fn release(root: &Path, into: &Path) -> Result<Vec<String>> {
+    let work = scratch(root)?;
+    git(
+        root,
+        &[
+            "fetch",
+            "--quiet",
+            "origin",
+            "+refs/heads/main:refs/remotes/origin/main",
+        ],
+    )?;
+    let commit = git(root, &["rev-parse", "HEAD"])?;
+    let main = git(root, &["rev-parse", "refs/remotes/origin/main"])?;
+    let content = content_hash(root, &work)?;
+    if content != git(root, &["rev-parse", "HEAD^{tree}"])? {
+        return Ok(vec![format!(
+            "the files here are not commit {commit}, so they can't be released"
+        )]);
+    }
+    let common = PathBuf::from(git(root, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?);
+    let results = common.join("temper-v2/results");
+    if let Err(why) = landed(root, &results, &main, &commit) {
+        return Ok(vec![format!(
+            "a release runs only from a commit the gate landed on main: {why}"
+        )]);
+    }
+    let mut broken = whole_tree(root)?;
+    broken.extend(advisories(root)?);
+    let rows = lock_rows(root)?;
+    one_tool(root, &rows, "cc", &mut broken)?;
+    if !broken.is_empty() {
+        return Ok(broken);
+    }
+    let built = build_stamp_and_try(root, &commit, &content, &mut broken)?;
+    if !broken.is_empty() {
+        return Ok(broken);
+    }
+    fs::create_dir_all(into).map_err(|e| format!("{}: {e}", into.display()))?;
+    let rustc = rows.get("rustc").ok_or("the lock pins no rustc")?;
+    let mut manifest = format!(
+        "commit {commit}\ncontent {content}\nlock {}\nrustc {} {}\n",
+        sha256_of(&root.join(LOCKS[0]))?,
+        rustc.0,
+        rustc.1
+    );
+    for one in built {
+        fs::copy(&one.path, into.join(&one.program)).map_err(|e| format!("{}: {e}", one.program))?;
+        manifest.push_str(&format!(
+            "binary {} build {} shipped {}\n",
+            one.program, one.build, one.shipped
+        ));
+    }
+    fs::write(into.join("MANIFEST"), &manifest).map_err(|e| e.to_string())?;
+    print!("{manifest}");
+    Ok(Vec::new())
+}
