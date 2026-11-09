@@ -146,6 +146,7 @@ fn lease_until(node: u64, loaded_actors: usize, expires_ms: u64) -> Response {
             holder: Process { node, boot: 1 },
             revision: 1,
             expires_ms,
+            revoked: false,
         })
         .unwrap(),
     }
