@@ -1065,11 +1065,7 @@ impl<G: FindsTables> Control<'_, G> {
                 reason: ControlRefusal::Caller,
             });
         }
-        let none = BundleHash::parse(&"0".repeat(64));
-        let (Some(hash), Some(built_on)) = (
-            BundleHash::parse(bundle).or(none),
-            Parent::parse(parent).or(none.map(Parent::Bundle)),
-        ) else {
+        let (Some(hash), Some(built_on)) = (BundleHash::parse(bundle), Parent::parse(parent)) else {
             return Ok(ControlReply::Refused {
                 reason: ControlRefusal::NotABundle,
             });
