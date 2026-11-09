@@ -63,6 +63,7 @@ use crate::effects::{
     WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text, effect_step_key,
     put_effects, read_effects,
 };
+use crate::history::{HistoryRequest, history_page};
 use crate::log::{
     Reader, commit_rows, log_key, put_bytes, put_count, put_position, put_schema_version, put_text, read_follow_on,
     read_optional, read_position, read_value, write_follow_on, write_optional, write_value,
@@ -2181,6 +2182,7 @@ impl ActorMachine for MoveMachine {
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         match request.first() {
             Some(b'r') => self.run_read(&ReadRequest::from_bytes(request)?, txn),
+            Some(b'h') => history_page(&HistoryRequest::from_bytes(request)?, txn),
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
                 Ok(reply.to_bytes(None))
