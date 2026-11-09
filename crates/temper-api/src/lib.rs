@@ -53,7 +53,7 @@ use temper_kernel::asked::{AskedAnswer, AskedMove};
 use temper_kernel::caller::{
     ActsIn, Arrival, CallerDoor, CallerRefusal, Verification, VerifiedCaller, Verifying, VerifyingAsk, platform_read,
 };
-use temper_kernel::claims::{ClaimedMove, TaskStep};
+use temper_kernel::claims::{ClaimedMove, TaskStep, actor_at_the_door};
 use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, PlatformPosition, RefusedFor};
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::history::{HistoryCursor, HistoryOutcome, HistoryPage, HistoryRequest, history_outcome};
@@ -1311,6 +1311,13 @@ impl Api {
                 };
                 Self::ask_log(&log, &asked, at)
             }
+            // An id no record can have asks no store, and is no outage (S-IR-05): nothing holds it, and no first move makes it.
+            Job::Move { ref record, .. } if OpaqueId::parse(record).is_err() => {
+                done(refused(Status::Malformed, "invalid_id"))
+            }
+            Job::Read { ref record, .. } if OpaqueId::parse(record).is_err() => {
+                done(refused(Status::NotFound, "no_such_record"))
+            }
             Job::Move {
                 app,
                 actor,
@@ -1459,9 +1466,9 @@ impl Api {
             At::PointerToServe { serving } => self.heard_pointer_to_serve(control_reply(reply), &serving),
             At::AppToAuthorize { authorizing } => Self::heard_app_to_authorize(platform_reply(reply), authorizing),
             At::PointerToAuthorize { authorizing, actors } => {
-                Self::heard_pointer_to_authorize(control_reply(reply), authorizing, actors)
+                self.heard_pointer_to_authorize(control_reply(reply), authorizing, actors)
             }
-            At::Authorizing { authorizing, actors } => Self::heard_authorizing(reply, authorizing, actors),
+            At::Authorizing { authorizing, actors } => self.heard_authorizing(reply, authorizing, actors),
             At::ProposalToRead { proposal } => Self::heard_proposal_to_read(platform_reply(reply), proposal),
             At::Proposal => Self::heard_proposal(control_reply(reply)),
             At::AppNamed { rest } => Self::heard_app_named(platform_reply(reply), &rest),
@@ -1837,6 +1844,16 @@ impl Api {
         is_internal(&app.policy, &moving.action).then_some("internal_action")
     }
 
+    /// The actor a record of this set and id is in, under the version serving. A set's parents are that version's to say, and
+    /// a child of an entity group is in its root's actor (S-COMMIT-04), so a program that holds no IR for it has only what the
+    /// path says.
+    fn actor_serving(&self, bundle: &str, set: &Name, record: &str, by_its_path: &ActorId) -> ActorId {
+        self.held
+            .get(bundle)
+            .and_then(|held| ActorId::new(&actor_at_the_door(&held.app, set, &OpaqueId::new(record.to_owned()))).ok())
+            .unwrap_or_else(|| by_its_path.clone())
+    }
+
     /// With no deploy yet, no move has anything to run under.
     fn heard_pointer_of_move(
         &self,
@@ -1849,7 +1866,7 @@ impl Api {
             Ok(pointer) => pointer,
             Err(turn) => return turn,
         };
-        let bare = moving.actor.clone();
+        let bare = self.actor_serving(&bundle, &moving.set, &moving.record, &moving.actor);
         let actor = format!("{actors}{}", bare.as_str());
         let by_version = self.refused_by_version(&bundle, &moving);
         let Moving {
@@ -1964,7 +1981,8 @@ impl Api {
             let answered = Self::of_a_read(refusal, reading.pinned.as_deref(), &bundle);
             return done(under_bundle(answered, &bundle));
         }
-        let actor = format!("{actors}{}", reading.actor.as_str());
+        let bare = self.actor_serving(&bundle, &reading.set, &reading.record, &reading.actor);
+        let actor = format!("{actors}{}", bare.as_str());
         let Reading {
             principal,
             set,
@@ -2240,6 +2258,7 @@ impl Api {
     }
 
     fn heard_pointer_to_authorize(
+        &self,
         reply: Option<ControlReply>,
         mut authorizing: Box<Authorizing>,
         actors: String,
@@ -2248,12 +2267,12 @@ impl Api {
             Ok((bundle, _)) => authorizing.bundle = bundle,
             Err(turn) => return turn,
         }
-        Self::authorize_next(authorizing, actors)
+        self.authorize_next(authorizing, actors)
     }
 
     /// The next move asked about goes to its actor. Once all have, the caller hears them in the order it asked, and who it
     /// is, since it may ask only about itself.
-    fn authorize_next(mut authorizing: Box<Authorizing>, actors: String) -> Turn {
+    fn authorize_next(&self, mut authorizing: Box<Authorizing>, actors: String) -> Turn {
         let Some(asked) = authorizing.moves.get(authorizing.next) else {
             let answers = json_array(authorizing.answers.iter().cloned());
             return done(under_bundle(
@@ -2276,7 +2295,8 @@ impl Api {
             trace_context: Vec::new(),
             platform_positions: authorizing.read.clone(),
         };
-        let actor = format!("{actors}{}", asked.actor.as_str());
+        let bare = self.actor_serving(&authorizing.bundle, &asked.set, &asked.id, &asked.actor);
+        let actor = format!("{actors}{}", bare.as_str());
         let asked = AskedMove {
             request,
             repeat_only: false,
@@ -2292,7 +2312,7 @@ impl Api {
 
     /// One answer, as what its actor said of the move, for the move it asked about. An actor that said nothing is no
     /// verdict on it.
-    fn heard_authorizing(reply: Option<&[u8]>, mut authorizing: Box<Authorizing>, actors: String) -> Turn {
+    fn heard_authorizing(&self, reply: Option<&[u8]>, mut authorizing: Box<Authorizing>, actors: String) -> Turn {
         let asked = authorizing.next.checked_sub(1).and_then(|at| authorizing.moves.get(at));
         let Some(asked) = asked else {
             return done(unavailable());
@@ -2321,7 +2341,7 @@ impl Api {
         authorizing
             .answers
             .push(String::from_utf8_lossy(&object(&fields)).into_owned());
-        Self::authorize_next(authorizing, actors)
+        self.authorize_next(authorizing, actors)
     }
 
     fn heard_proposal_to_read(reply: Option<PlatformReply>, proposal: u64) -> Turn {
