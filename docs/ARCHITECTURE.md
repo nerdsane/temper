@@ -14,7 +14,7 @@ Everything that decides anything is a pure step: `(state, input) -> (state, effe
 | Quint skin | Our own parser for the accepted subset. Lowers to the IR. Refuses anything else | `temper-quint-parser` (text to tree), `temper-quint` (lowering) |
 | IR | Closed kinds and value types, canonical encoding, content hash. The transition table lives here: per action, its source statuses, guard, effects and follow-ons | `temper-ir` |
 | Step | The one interpreter of the table, written once over a value trait. Values for the runtime, simulator and explorer; solver terms for the prover | `temper-step` |
-| Checking | Loader checks, explorer, obligation builder, the small proof checker, the verdict | `temper-check` |
+| Checking | Loader checks, explorer, obligation builder, the small proof checker, the verdict, the policy sheet | `temper-check` |
 | Actor machine | Decide and fold for one actor: commits with keys and receipts, dedup, timers, messages, claims, the calls journal, grants; the kernel-run actors (control, registry, index). Pure over a small transaction interface. The log's one schema, sealing and the key table's decisions live here too; a shell moves the table's bytes | `temper-kernel` |
 | Host | Runs the actor machine on the runtime: maps its transaction interface onto the runtime's handler context; apps, pointers, node start | `temper-host` |
 | Runtime | Ownership, leases, takeover, one handler at a time, SQLite per actor, change files on a bucket, reply gate, messaging, timers, its simulated bucket, disk and network. A pinned copy in `vendor/` | `vendor/temperd` |
