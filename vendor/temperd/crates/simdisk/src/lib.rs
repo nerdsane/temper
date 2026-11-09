@@ -356,12 +356,18 @@ impl SimDisk {
             },
         );
     }
-    /// Remove every file whose path starts with `prefix`.
+    /// Remove every file whose path starts with `prefix`, and the shared memory beside each. On a real
+    /// disk that memory is a file in the same directory, and it is still there when a database's last
+    /// close could not checkpoint: a new database must not read the old one's wal-index.
     pub fn remove_all(&self, prefix: &str) {
-        self.inner
-            .lock()
-            .files
-            .retain(|path, _| !path.starts_with(prefix));
+        let mut state = self.inner.lock();
+        state.files.retain(|path, _| !path.starts_with(prefix));
+        let (gone, kept) = std::mem::take(&mut state.shm)
+            .into_iter()
+            .partition::<BTreeMap<_, _>, _>(|(path, _)| path.starts_with(prefix));
+        state.shm = kept;
+        // A handle still open on one of these files may hold pointers into its memory.
+        state.retired.extend(gone.into_values());
     }
     /// Every file's path, in order.
     #[must_use]
