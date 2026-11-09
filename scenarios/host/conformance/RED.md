@@ -89,3 +89,8 @@ The same again at the commit below, once a file the timer scenarios share took r
 
 scenario=timer_give_up_is_recorded seed=0 commit=6fce4e936fbb32c9c2a8adcc6490c97341977a2a assertion=a timer gave up and its actor holds no record of it
 scenario=timer_give_up_is_recorded seed=373 commit=6fce4e936fbb32c9c2a8adcc6490c97341977a2a assertion=a timer gave up and its actor holds no record of it
+
+The same again at the commit below, past main's change to the scenarios crate, with the same record held back.
+
+scenario=timer_give_up_is_recorded seed=0 commit=485191b8242aec18c771ac05a6ef7a563e48af83 assertion=a timer gave up and its actor holds no record of it
+scenario=timer_give_up_is_recorded seed=373 commit=485191b8242aec18c771ac05a6ef7a563e48af83 assertion=a timer gave up and its actor holds no record of it
