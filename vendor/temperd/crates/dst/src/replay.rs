@@ -502,7 +502,7 @@ pub fn read_timers(mut image: Vec<u8>) -> Result<TimerImage> {
     };
     let mut rows = c
         .prepare(
-            "SELECT name, deadline_ms, payload, retries_left, attempt, generation
+            "SELECT name, deadline_ms, payload, retries_left, attempt, generation, gave_up
              FROM _temperd_timers ORDER BY deadline_ms, name",
         )
         .map_err(text)?;
@@ -515,6 +515,7 @@ pub fn read_timers(mut image: Vec<u8>) -> Result<TimerImage> {
                 retries_left: r.get::<_, i64>(3)? as u32,
                 attempt: r.get::<_, i64>(4)? as u32,
                 generation: r.get::<_, i64>(5)? as u64,
+                gave_up: r.get::<_, i64>(6)? != 0,
             })
         })
         .map_err(text)?;
