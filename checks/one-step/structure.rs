@@ -11,8 +11,10 @@
 //!   Any other crate names none. To compute a next record from an effect, a program has to name one.
 //! - The IR defines these kinds, and in it only their definitions, what the compiler derives for them and
 //!   `Expr::parts`, which walks an expression's children, name them.
-//! - The step's `transition` and `evaluate` are named only in `temper-step` and the obligation builder.
-//!   Anything else that took next records from them, over a side of its own, would run no rule.
+//! - The step's `transition` and `evaluate`, and `Evaluates::evaluated`, which is `evaluate` as a method, are
+//!   named only in `temper-step` and the obligation builder, and a kernel crate's bodies reach them nowhere
+//!   else, however the name got there. Anything else that took next records from them, over a side of its
+//!   own, would run no rule.
 //! - What holds next records and generated checks has no public way in: each program under
 //!   `must-not-compile/` must be refused by the compiler for privacy, and for nothing else.
 //! - No two blocks of kernel code are one syntax tree once names and literals are set aside, `self` and
@@ -33,15 +35,20 @@
 //! `no-waits`:
 //! - `temper-step` depends only on the IR.
 //! - The core has no coroutine and names nothing of futures, tasks, pinning, atomics or spinning.
-//! - `temper-step` and the IR, the only crates whose types it can take, hold no trait object and no function
-//!   pointer, so no handle can be carried in. The program `step_takes_only_data.rs` holds the type of `step`
-//!   itself and of all it takes, and a function pointer is plain data to it, so this is what refuses one.
+//! - `temper-step` and the IR, the only crates whose types it can take, and `temper-kernel`, the machine that
+//!   runs it, hold no trait object and no function pointer, so no handle can be carried in. The program
+//!   `step_takes_only_data.rs` holds the type of `step` itself and of all it takes, and a function pointer is
+//!   plain data to it, so this is what refuses one.
+//! - `Txn` holds what section 0 says a transaction is and nothing else, so a machine in a move has nothing
+//!   to ask the host beyond its own rows. A method with a default body counts: it builds with every host
+//!   as it stands, and any host can answer it from outside.
 //!
 //! What this can't see: a second interpreter that names none of those kinds, which can only read them
 //! through their `Debug` text, a block copied with its shape changed, a macro in the IR that writes a
-//! function called what a derive writes, and a write that goes round the transaction to the runtime's own,
-//! which `checks/49-one-log-schema` refuses. The script's fixtures and S-VERIFY-05's differential are what
-//! catch a meaning that changed.
+//! function called what a derive writes, a write that goes round the transaction to the runtime's own,
+//! which `checks/49-one-log-schema` refuses, a crate outside the kernel that calls `evaluated` under a glob
+//! import, and what a host does behind one of `Txn`'s methods. The script's fixtures and S-VERIFY-05's
+//! differential are what catch a meaning that changed.
 //!
 //! The script builds this file alone, as a program. Exit 1 is a broken rule and exit 2 means the check
 //! could not run, as in `reading.rs`.
@@ -87,8 +94,13 @@ const KERNEL: &str = "temper-kernel";
 const LOG_KEYS: [&str; 2] = ["log::log_key", "log::LOG_PREFIX"];
 /// What makes a commit row's value, as a run says it.
 const LOG_VALUE: &str = "CommitRecord::to_row";
-/// The step's two functions, as they sit in `temper-step`.
-const STEP_FUNCTIONS: [&str; 2] = ["interpret::transition", "interpret::evaluate"];
+/// The step's two functions, as they sit in `temper-step`, with `evaluate` as a method and the trait it is on.
+const STEP_FUNCTIONS: [&str; 4] = [
+    "interpret::transition",
+    "interpret::evaluate",
+    "interpret::Evaluates",
+    "interpret::Evaluates::evaluated",
+];
 /// Where the transaction declares what writes to the store, as it sits in `temper-kernel`.
 const PUT: &str = "Txn::put";
 const SEAM_WRITES: [&str; 2] = [PUT, "Txn::delete"];
@@ -267,11 +279,11 @@ fn into_crate<'a>(line: &'a str, krate: &str) -> Option<&'a str> {
     after.split(')').next()
 }
 
-/// The function in `temper-kernel` this line of a body calls or takes as a value, as the compiler resolved
-/// it: `Txn::put`. Whatever a function's type goes on to name of its arguments is no part of it.
-fn kernel_function<'a>(line: &'a str) -> Option<&'a str> {
+/// The function in this crate this line of a body calls or takes as a value, as the compiler resolved it:
+/// `Txn::put`. Whatever a function's type goes on to name of its arguments is no part of it.
+fn function_in<'a>(line: &'a str, krate: &str) -> Option<&'a str> {
     let (_, named) = line.strip_prefix("ty: FnDef(DefId(")?.split_once(" ~ ")?;
-    let (_, path) = named.strip_prefix("temper_kernel[")?.split_once("]::")?;
+    let (_, path) = named.strip_prefix(krate)?.strip_prefix('[')?.split_once("]::")?;
     path.split(')').next()
 }
 
@@ -303,12 +315,15 @@ fn one_owner(built: &Path) -> Result<Vec<String>> {
             continue;
         }
         let bodies = read_dump(&ws, krate, BODIES, built, &mut |place| {
-            let Some(path) = kernel_function(place.line) else {
-                return;
+            let found = if let Some(path) = function_in(place.line, "temper_kernel") {
+                seen.read_body(krate, place, path);
+                let why = if is_log_value(path) { second_log_writer(krate, place) } else { second_store_write(place, path) };
+                why.map(|why| (path, why))
+            } else {
+                // A method call names no path in the item dump, and only here says what it reaches.
+                function_in(place.line, "temper_step").and_then(|path| Some((path, past_the_rules(krate, place, path)?)))
             };
-            seen.read_body(krate, place, path);
-            let why = if is_log_value(path) { second_log_writer(krate, place) } else { second_store_write(place, path) };
-            if let Some(why) = why {
+            if let Some((path, why)) = found {
                 let finding = format!("{}: {}: {}: {why}", krate.name, place.owner, path);
                 if !broken.contains(&finding) {
                     broken.push(finding);
@@ -629,6 +644,9 @@ fn who_calls_the_skin(ws: &Workspace) -> Result<Vec<String>> {
 
 /// What can hold a wait, or wait, as it sits in `core`.
 const WAITING_THINGS: [&str; 5] = ["::future::", "::task::", "::pin::", "::sync::atomic::", "::hint::spin_loop"];
+/// The transaction as SPEC's section 0 lists it: `now`, `epoch`, get, put, delete, list, send, set timer and
+/// cancel timer.
+const TXN_ITEMS: [&str; 9] = ["now", "epoch", "get", "put", "delete", "list", "send", "set_timer", "cancel_timer"];
 
 fn no_waits(built: &Path) -> Result<Vec<String>> {
     let ws = workspace()?;
@@ -646,11 +664,16 @@ fn no_waits(built: &Path) -> Result<Vec<String>> {
         }
     }
     let mut step_functions = 0;
+    let mut txn_items = BTreeSet::new();
     for krate in ws.crates.iter().filter(|krate| krate.is_core()) {
         let is_step = krate.name == STEP;
-        // All the step can take is in these two, since it depends on nothing else.
-        let can_reach_the_step = is_step || krate.name == IR;
+        let is_kernel = krate.name == KERNEL;
+        // All the step can take is in these two, since it depends on nothing else, and the machine runs it.
+        let can_reach_the_step = is_step || krate.name == IR || is_kernel;
         let functions = read_dump(&ws, krate, ITEMS, built, &mut |place| {
+            if is_kernel && let Some(item) = txn_item(place.line) {
+                txn_items.insert(item.to_string());
+            }
             let mut found = Vec::new();
             if place.line.starts_with("kind: Coroutine(") {
                 found.push("a coroutine: nothing in the core suspends");
@@ -680,7 +703,27 @@ fn no_waits(built: &Path) -> Result<Vec<String>> {
     if step_functions == 0 {
         return Err(format!("the compiler's dump of {STEP} holds no function, so this read nothing"));
     }
+    for item in &txn_items {
+        if !TXN_ITEMS.contains(&item.as_str()) {
+            broken.push(format!(
+                "Txn::{item}: SPEC's section 0 lists what a transaction does, and this is more, which a host can answer from outside during a move"
+            ));
+        }
+    }
+    for item in TXN_ITEMS {
+        if !txn_items.contains(item) {
+            broken.push(format!("Txn has no {item}, and this rule holds it to SPEC's section 0 by that name"));
+        }
+    }
     Ok(broken)
+}
+
+/// What this line of the item dump opens on `Txn`, if it opens something: `put` out of
+/// `DefId(0:7 ~ temper_kernel[a6f6]::Txn::put) => OwnerNodes {`. Each item of a trait opens as its own, a
+/// method, a constant or a type alike. An item inside one of them is part of that one.
+fn txn_item(line: &str) -> Option<&str> {
+    let path = local_path(line.strip_suffix("=> OwnerNodes {")?)?;
+    path.strip_prefix("Txn::")?.split("::").next()
 }
 
 /// Does this line name something at this path in `core`?
