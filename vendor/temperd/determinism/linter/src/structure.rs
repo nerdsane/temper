@@ -66,15 +66,6 @@ const POLICY: &[Rule] = &[
     NoSuppression,
     NoPanic,
 ];
-/// The module host: it decides nothing a move reads, and asks wasmtime, the one engine it may call (S-MODULE-05), whose
-/// failures are this error type.
-const MODULE_HOST: &[Rule] = &[
-    NoTests,
-    NoWorld(&[]),
-    ListedReach(&["anyhow", "wasmtime", "wasmtime_environ::trap_encoding::Trap"]),
-    NoSuppression,
-    NoPanic,
-];
 /// The crate that decides, and alone touches the operating system or the network.
 const KERNEL_WITH_IO: &[Rule] = &[NoTests, ListedReach(&[]), NoSuppression, NoPanic];
 /// A crate that decides, and goes out only through that crate, whose failures say which
@@ -205,7 +196,7 @@ static CRATES: &[(&str, &[Rule])] = &[
     ("temper-quint-parser", KERNEL),
     ("temper-host", HOST),
     ("temper-api", KERNEL),
-    ("temper-wasm", MODULE_HOST),
+    ("temper-wasm", KERNEL),
     ("temper-policy", POLICY),
     ("temper-serve", KERNEL),
     ("temper-admission", ADMISSION),
