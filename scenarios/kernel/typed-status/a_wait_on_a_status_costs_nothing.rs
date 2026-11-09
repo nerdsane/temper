@@ -95,14 +95,16 @@ fn script(world: &mut World, seed: u64) -> Result<(), Stop> {
     let ready = woken(world, wait, &path)?;
     ready.is_in_state("ready", "a wait answered by its control actor loading")?;
 
-    // The whole list waits the same way.
+    // The whole list waits the same way. Making an app is a move of its control actor, which takes its maker as its
+    // first owner (S-POLICY-09), so the new app is ready in the list the wait is answered with.
     let list = world.status()?;
     let wait = waits(world, "/status", &list.version()?)?;
     let fresh: App = world.app_by(&tenant, &ann, "fresh")?;
     let moved = woken(world, wait, "/status")?;
-    moved
-        .app(&fresh)?
-        .is_in_state("asleep", "a new app in the list a wait was answered with")?;
+    moved.app(&fresh)?.is_in_state(
+        "ready",
+        "a new app, whose control actor took its first owner, in the list a wait was answered with",
+    )?;
 
     // A credential that runs out while it waits is refused when the wait next reads, as it would be anywhere else.
     let list = world.status()?;
