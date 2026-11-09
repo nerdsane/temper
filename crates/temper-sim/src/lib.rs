@@ -1237,6 +1237,10 @@ impl<M: MakesMachine> Sim<M> {
                 self.take(Step::Resume(node), scenario)?;
             }
         }
+        // A node a roll was draining exits now, since only the schedule's own moves take the roll's.
+        if let Some(node) = self.roll_draining() {
+            self.take(Step::Crash(node), scenario)?;
+        }
         // A node that stopped is replaced, and then it is down like any other. One with a request still out counts
         // as stopped only once that lands, which may be only now a cut has healed, so look again after time passes.
         for _ in 0..QUIET_ROUNDS {

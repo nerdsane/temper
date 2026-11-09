@@ -110,6 +110,12 @@ impl<M: MakesMachine> Sim<M> {
         matches!(at, Some((n, Stage::Draining { .. })) if n == node)
     }
 
+    /// The node the roll is draining now, if it is draining one.
+    pub(super) fn roll_draining(&self) -> Option<u64> {
+        let (node, stage) = self.roll.as_ref()?.at?;
+        matches!(stage, Stage::Draining { .. }).then_some(node)
+    }
+
     pub(super) fn note_shutdown(&mut self, node: u64) {
         let span = usize::try_from(MOST_GRACE_MS - LEAST_GRACE_MS).unwrap_or(usize::MAX);
         let until_ms = self.cluster.elapsed_ms() + LEAST_GRACE_MS + self.fault.choose(span) as u64;
