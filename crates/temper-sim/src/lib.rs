@@ -476,6 +476,12 @@ fn is_a_move_on_its_own_actor(request: &Request) -> bool {
     MoveRequest::from_bytes(&request.body).is_ok_and(|asked| asked.record.as_str() == request.actor)
 }
 
+/// Does this request name its actor whole, as the runtime holds it? Its sender aimed it at that actor, so a takeover's
+/// fault can't aim it at another, whose log would take a move meant for this one.
+fn names_its_actor_whole(request: &Request) -> bool {
+    runtime_name(&request.actor) == request.actor
+}
+
 /// Something a scenario hears of, as it happens.
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -2130,7 +2136,7 @@ impl<M: MakesMachine> Sim<M> {
             && let Some(request) = scenario.next_request(&mut self.work)
         {
             let epoch = self.cluster.owner_of(&actor).map(|owner| owner.epoch);
-            let request = if is_a_move_on_its_own_actor(&request) {
+            let request = if is_a_move_on_its_own_actor(&request) || names_its_actor_whole(&request) {
                 request
             } else {
                 Request {
