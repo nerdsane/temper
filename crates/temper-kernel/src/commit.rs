@@ -25,7 +25,7 @@
 //! (S-WORK-03). A machine is made with the app's transition table, and a host makes one through
 //! [`MachineFrom`], which a [`MoveTable`] tells which table and bundle to serve.
 //!
-//! What other units build on this: a read asks no policy yet (S-READ-01), a key dedups nothing yet
+//! What other units build on this: a key dedups nothing yet
 //! (S-COMMIT-03), a commit holds no claim yet
 //! (S-COMMIT-04), nothing delivers a follow-on yet (S-WORK-05), of the follow-ons only a timer's fire reaches
 //! the machine from the host, and a refused kernel move takes no declared path, is charged no budget and keeps
@@ -56,6 +56,7 @@ use crate::log::{
 use crate::outcome::{ReadReply, ReadRequest};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::policy::{Authority, PolicyAnswer, PolicyDoor, PolicyRequest};
+use crate::read::{AuthorizedRead, GuardRead, ReadAt, StoredRecord, UnderPolicy, guard_may_read};
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 
 /*@ data { @*/
@@ -978,6 +979,23 @@ impl LogSoFar {
     fn last_position(&self) -> Option<u64> {
         self.next_position.checked_sub(1)
     }
+
+    /// This record's value at the last position, which is all the read door takes (S-READ-01).
+    fn stored(&self, record: &Name, id: &OpaqueId) -> Option<StoredRecord> {
+        Some(StoredRecord {
+            record: record.clone(),
+            id: id.clone(),
+            position: self.last_position()?,
+            fields: self.records.record(record, id)?.clone(),
+        })
+    }
+
+    /// Every record of this type at the last position, but the one this names.
+    fn others_of_type(&self, table: &Name, own_type: &Name, own: &OpaqueId) -> Vec<StoredRecord> {
+        let ids = self.records.ids_of(table);
+        let others = ids.filter(|id| table != own_type || *id != own);
+        others.filter_map(|id| self.stored(table, id)).collect()
+    }
 }
 
 /// Each record a move wrote, as the move left it.
@@ -1137,13 +1155,6 @@ pub struct MoveMachine {
     door: Option<UnderPolicy>,
 }
 
-/// The door a machine's moves pass through, and the grants it reads.
-#[derive(Debug)]
-struct UnderPolicy {
-    door: Box<dyn PolicyDoor>,
-    authority: Authority,
-}
-
 impl MoveMachine {
     pub const fn new(table: TransitionTable, serving: Serving) -> Self {
         Self {
@@ -1158,6 +1169,22 @@ impl MoveMachine {
     pub fn under_policy(mut self, door: Box<dyn PolicyDoor>, authority: Authority) -> Self {
         self.door = Some(UnderPolicy { door, authority });
         self
+    }
+
+    /// Does the read door let this move's principal read what its guard reads of the other records of this actor? It
+    /// asks before the guard runs, so a false guard can't say anything of a record this caller may not read
+    /// (S-READ-01).
+    fn guard_reads(&self, declared: &Action, one: &Move, log: &LogSoFar) -> Result<(), RefusedFor> {
+        let others = |table: &Name| log.others_of_type(table, &declared.record, &one.record);
+        let at = ReadAt {
+            cause: one.cause,
+            now: &one.now,
+        };
+        match guard_may_read(&declared.guard, others, &one.principal, at, self.door.as_ref()) {
+            GuardRead::Allowed => Ok(()),
+            GuardRead::Refused => Err(RefusedFor::PolicyRefused),
+            GuardRead::Undecided { why } => Err(RefusedFor::EngineError { why }),
+        }
     }
 
     /// Does the app's policy let this move go on?
@@ -1200,8 +1227,9 @@ impl MoveMachine {
         request: &MoveRequest,
         cause: Cause,
         now: &Time,
-        records: &ActorRecords,
+        log: &LogSoFar,
     ) -> Result<Moved, RefusedFor> {
+        let records = &log.records;
         let Some(declared) = self.table.app().action(&request.action) else {
             return Err(RefusedFor::UndeclaredAction);
         };
@@ -1224,6 +1252,7 @@ impl MoveMachine {
             principal: request.principal.clone(),
             cause,
         };
+        self.guard_reads(declared, &one, log)?;
         match step(&self.table, records, &one) {
             StepOutcome::Refused(refused) => Err(refused.refusal.into()),
             StepOutcome::Applied(moved) => match timer_changes(moved.follow_ons()) {
@@ -1290,7 +1319,7 @@ impl MoveMachine {
         let mut stored = Stored::at(log.commit_time(txn.now()), log.next_due());
         stored.fired = fired.cloned();
         stored.caused_by = caused_by;
-        match self.decide(request, cause, &stored.commit_time, &log.records) {
+        match self.decide(request, cause, &stored.commit_time, &log) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => return Ok((MoveReply::Refused { reason }, decided_on)),
             Err(reason) => stored.refused = Some(reason),
@@ -1321,16 +1350,22 @@ impl MoveMachine {
     }
 
     /// One read, of the log as this transaction sees it, which it leaves as it found it. Absent comes only from
-    /// a fold that read every row, so no error is ever said as absent (S-COMMIT-02).
+    /// a fold that read every row, so no error is ever said as absent (S-COMMIT-02). A record leaves only through the
+    /// one door, decided for this caller on the value this fold holds (S-READ-01).
     fn run_read(&self, request: &ReadRequest, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
-        let position = log.last_position();
-        let reply = match (log.records.record(&request.record, &request.id), position) {
-            (Some(fields), Some(position)) => ReadReply::Found {
-                fields: fields.clone(),
-                position,
+        let reply = match log.stored(&request.record, &request.id) {
+            Some(stored) => {
+                let now = log.commit_time(txn.now());
+                let at = ReadAt {
+                    cause: Cause::Request,
+                    now: &now,
+                };
+                ReadReply::of(AuthorizedRead::mint(stored, &request.principal, at, self.door.as_ref()))
+            }
+            None => ReadReply::Absent {
+                position: log.last_position(),
             },
-            _ => ReadReply::Absent { position },
         };
         reply.to_bytes()
     }

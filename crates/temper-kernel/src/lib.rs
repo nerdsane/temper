@@ -22,6 +22,7 @@ pub mod outcome;
 pub mod outside;
 pub mod platform;
 pub mod policy;
+pub mod read;
 pub mod read_models;
 pub mod scope;
 pub mod seal;
