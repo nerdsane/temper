@@ -15,7 +15,7 @@ use core::net::IpAddr;
 use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::kinds::door::{self, Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach};
 use temper_ir::limits::{Count, DESTINATION_DEADLINE_CEILING, REDIRECTS_A_CALL_FOLLOWS, REPLY_THROUGH_THE_DOOR};
-use temper_ir::values::{Name, Value};
+use temper_ir::values::{Int, Name, Value};
 
 use crate::client::{
     Addresses, Bounds, Client, ClientError, ConnectRefused, Method, ParseRefused, Reply, Request, Scheme, Target,
@@ -145,8 +145,12 @@ impl Refused {
     /// cause's [`RefusedFor::word`] as a `Value::Text`, then `hop` as a `Value::Int`, and nothing else. None
     /// if the effect declares no such path.
     pub fn next_move(&self, paths: &OutcomePaths) -> Option<NextMove> {
-        let _unfinished = (self.hop, &paths.refused);
-        None
+        let action = paths.refused.clone()?;
+        let input = vec![
+            ("cause".to_owned(), Value::Text(self.cause.word().to_owned().into())),
+            ("hop".to_owned(), Value::Int(Int::from_i128(i128::from(self.hop)))),
+        ];
+        Some(NextMove { action, input })
     }
 }
 
