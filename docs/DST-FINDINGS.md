@@ -524,6 +524,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** our code, `crates/temper-kernel/src/commit.rs`.
 - **Fixed:** 57f27606, policy first's merge. There `policy_first` reads the input before it asks the door, and the hold comes after both, as in the step. All 65 seeds pass at f69445b1, and the 16 sampled at 57f27606 pass too. Not run: these six scenarios at 200 seeds on main's tip.
 
+## 95. A call that failed was told as unknown
+
+- **Scenario:** `a_failed_commit_says_what_failed` seed 0, every node's disk filling as a first move is about to reach its actor.
+- **Found at:** cfe28386, and again at e6b7545b once main had moved.
+- **Wrong:** a first move whose commit the store refused was answered `503 {"code":"unknown"}`, which S-COMMIT-02 keeps for what the kernel can't tell, though nothing of it had committed and the runtime said so. `Api::heard` read only a reply, and `temper-serve` gave it a reply or none, so a handler that failed, and a call no handler ran, read as a reply that never came. No answer said what failed.
+- **Where:** our code: `Api::heard` and the routes behind it in `crates/temper-api/src/lib.rs`, and `reply_of` in `crates/temper-serve/src/main.rs`, now `src/bin/temper-serve.rs`.
+- **Fixed:** this push: `temper-serve`'s `ended_of` hands the API how each ask ended, and a failure is answered `503` with `"failed"` naming its code and `"words"` that code's one sentence. A reply the vault could not carry out is still unknown.
+
 # Part 2: bugs in the DST harness itself
 
 ## 87. The chain's floor met a seed that drew no fault that brings a holder back
@@ -798,6 +806,14 @@ This record starts from what was written down by 9 November, so some details are
 - **Wrong:** `start_after_snapshot: !sim.options.seam` ran a holder's start hook, and then callers' handlers, with its first snapshot still on its way, for any machine on the seam. No node of ours asks for that: S-CLUSTER-03 says the first snapshot comes first. So a run with the seam on never saw what a real machine's start does.
 - **Where:** the simulator.
 - **Fixed:** this push. A machine says what it starts on, `ActorMachine::STARTS_ON_ITS_FIRST_SNAPSHOT`, and all of ours say so. S-LOG-06's kit keeps its sample machine, which does not, since `kit_restore_starts_from_a_first_snapshot` stages that window on purpose. It passes both before and after.
+
+## 96. Once every node's disk had room again, the platform logs never ran again
+
+- **Scenario:** `a_failed_commit_says_what_failed` as it stood at 27aa5363, before its retry came out, seeds 0, 1 and 2: every node's disk fills (`Step::FillDisk(node, Some(0))`) as a move is about to reach its actor, every node gets its room back (`Step::FreeDisk`), 25 simulated seconds pass, and the same request goes again under its key, up to five times with 25 s between.
+- **Found at:** 27aa5363, on all three seeds. Seed 0 again at f616b093, with what each ask heard printed, on a scratch commit never pushed (dd65ff2a).
+- **Wrong:** once the disks had room, the first ask of the tenant's platform log ended `NeverRan` on each of its four tries, and so did every ask of `cluster-platform` after the one that answered just after the disks were freed. That went on for the 450 simulated seconds the scenario waited, so every request was answered `503 {"code":"unavailable"}` and the app could not be used again. Which `NeverRan` it was was not printed.
+- **Where:** not looked into: the pinned runtime's start or store after a full disk, or the simulated disk, whose finding 17 was of this kind.
+- **Fixed:** open. `a_failed_commit_says_what_failed` holds only what the failed move is told until it is, and its retry is at 27aa5363.
 
 ## Not sure
 

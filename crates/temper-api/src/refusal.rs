@@ -9,6 +9,7 @@ use temper_ir::values::Name;
 use temper_kernel::caller::CallerRefusal;
 use temper_kernel::commit::RefusedFor;
 use temper_kernel::control::ControlRefusal;
+use temper_kernel::outcome::FailureCode;
 use temper_kernel::platform::PlatformRefusal;
 use temper_kernel::refusal::{
     Asked, HowToAsk, InputProblem, LetThrough, LimitSetBy, RefusedBy, TypedRefusal, WouldLetThrough,
@@ -108,6 +109,19 @@ pub fn refused_for(status: Status, code: &str, why: &str) -> ApiAnswer {
 /// That nothing can say yet, which is no verdict on what was asked (S-AUTH-02).
 pub fn unavailable() -> ApiAnswer {
     refused(Status::Unavailable, "unavailable")
+}
+
+/// What a call failed on, in that code's one sentence and none of what failed: nothing of it committed, so it may be
+/// asked again (S-COMMIT-02).
+pub fn failed(code: FailureCode) -> ApiAnswer {
+    answer(
+        Status::Unavailable,
+        &[
+            ("code", quoted("unavailable")),
+            ("failed", quoted(code.word())),
+            ("words", quoted(code.sentence())),
+        ],
+    )
 }
 
 /// What a caller hears of a credential the door refused.
