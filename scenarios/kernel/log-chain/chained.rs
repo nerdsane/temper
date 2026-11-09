@@ -16,7 +16,7 @@ use temper_ir::limits::POLICY_WORK;
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Name, OpaqueId, Type};
 use temper_kernel::MakesMachine;
-use temper_kernel::chain::{CommitRange, Link, Verdict, links_from_reply, verify};
+use temper_kernel::chain::{CommitRange, Link, Verdict, chain_head, links_from_reply, verify};
 use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest};
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::outcome::{CallEnded, ReadOutcome, ReadRequest, chain_head_named, read_outcome};
@@ -173,6 +173,19 @@ pub struct Reached {
     pub tails_replaced: u64,
 }
 
+/// Which log a walk is of, which says what it can be held to.
+#[derive(Clone, Copy, Debug)]
+enum Seen {
+    /// The log of the holder its owner record names, or a whole read with the faults over. All that any caller was told
+    /// has to be there, since nothing was told until it was safe in the bucket.
+    OfItsOwner,
+    /// A node's own copy, once another holder has taken the actor. Its tail may hold what no caller was told, which the
+    /// next holder never saw, so it is held to the chain alone.
+    OfAFormerHolder,
+    /// What a holder gave a caller while others were being answered: a head told since may be past its end.
+    InAnAnswer,
+}
+
 /// The rules of a log's chain, wherever it shows, and the workload that gives it something to hold.
 #[derive(Debug, Default)]
 pub struct Chained {
@@ -184,9 +197,9 @@ pub struct Chained {
     /// Moves sent, to send one again.
     sent: Vec<(String, Vec<u8>)>,
     next_key: u64,
-    /// Views to read again, at the next chance, and which of those a holder's restore has just given it.
+    /// Views to read again, at the next chance, and the epoch each node last held each actor under.
     unread: BTreeSet<(u64, String)>,
-    restored: BTreeSet<(u64, String)>,
+    held_under: BTreeMap<(u64, String), u64>,
     /// What each log's last view showed at each position, by node, to see a tail replaced.
     shown: BTreeMap<(String, u64), Vec<u8>>,
     /// The reply to a last look's ask.
@@ -231,17 +244,22 @@ impl Chained {
         heads.map(|(at, head)| (*at, head.clone())).collect()
     }
 
-    /// What a walk of a log against every head kept of it may come to.
-    fn walked(&self, actor: &str, links: &[Link], whole: bool, seen_as: &str) -> Result<(), String> {
+    /// What a walk of a log comes to. Every entry names the head of the one before it on any view at all, and only a log
+    /// that may be held to what callers were told is held to their heads: see [`Seen`].
+    fn walked(&self, actor: &str, links: &[Link], seen: Seen, seen_as: &str) -> Result<(), String> {
         if let Some(first) = links.first()
             && first.position == 0
             && !first.previous.is_empty()
         {
             return Err(format!("{seen_as}: {actor}'s first entry names a previous hash"));
         }
-        match verify(links, &self.kept_of(actor)) {
+        let kept = match seen {
+            Seen::OfAFormerHolder => Vec::new(),
+            Seen::OfItsOwner | Seen::InAnAnswer => self.kept_of(actor),
+        };
+        match verify(links, &kept) {
             Verdict::Holds => Ok(()),
-            Verdict::Shorter(_) if !whole => Ok(()),
+            Verdict::Shorter(_) if matches!(seen, Seen::InAnAnswer) => Ok(()),
             verdict => Err(format!("{seen_as}: {actor}'s log came to {verdict:?}")),
         }
     }
@@ -301,7 +319,7 @@ impl Chained {
         match (self.owners_ranges.contains(body), links) {
             (true, Some(links)) => {
                 self.reached.ranges += 1;
-                self.walked(actor, &links, false, "a range an owner read")
+                self.walked(actor, &links, Seen::InAnAnswer, "a range an owner read")
             }
             (true, None) => Err(format!("a range of {actor} refused its owner")),
             (false, Some(_)) => Err(format!("a range of {actor} answered someone who owns nothing")),
@@ -398,12 +416,13 @@ impl Scenario for Chained {
     fn heard(&mut self, event: &Event, _: &World<'_>) -> Result<(), String> {
         match event {
             Event::Answered { actor, body, reply, .. } => self.heard_an_answer(actor, body, reply)?,
-            Event::Finished { node, actor, .. } => {
+            Event::Finished { node, actor, epoch, .. } => {
                 self.unread.insert((*node, actor.clone()));
+                self.held_under.insert((*node, actor.clone()), *epoch);
             }
-            Event::Restored { node, actor, .. } => {
+            Event::Restored { node, actor, epoch, .. } => {
                 self.unread.insert((*node, actor.clone()));
-                self.restored.insert((*node, actor.clone()));
+                self.held_under.insert((*node, actor.clone()), *epoch);
                 if self.kept.contains_key(actor) {
                     self.reached.restores_with_a_head += 1;
                 }
@@ -412,30 +431,35 @@ impl Scenario for Chained {
         }
         Ok(())
     }
-    fn in_node(&mut self, node: &NodeView<'_>) -> Result<(), String> {
-        for actor in node.actors() {
-            let here = (node.id(), actor.clone());
-            if !self.unread.contains(&here) {
-                continue;
-            }
-            let Some(rows) = node.rows(&actor, LOG_PREFIX)? else {
-                continue;
-            };
-            self.unread.remove(&here);
-            let seen_as = format!("node {}", node.id());
-            let links = links_of(&rows).map_err(|why| format!("{seen_as}, {actor}: {why}"))?;
-            // A new holder has all that was confirmed, since every head kept was: a restore that comes up short of one
-            // lost what a caller was told. A view that has merely not been read since says no such thing.
-            let whole = self.restored.remove(&here);
-            self.walked(&actor, &links, whole, &seen_as)?;
-            self.reached.walks += 1;
-            for link in &links {
-                let shows = temper_kernel::chain::chain_head(&link.previous, &link.sealed);
-                let at = (actor.clone(), link.position);
-                if self.shown.get(&at).is_some_and(|before| *before != shows) {
-                    self.reached.tails_replaced += 1;
+    fn across_nodes(&mut self, world: &World<'_>) -> Result<(), String> {
+        for node in world.nodes() {
+            for actor in node.actors() {
+                let here = (node.id(), actor.clone());
+                if !self.unread.contains(&here) {
+                    continue;
                 }
-                self.shown.insert(at, shows);
+                let Some(rows) = node.rows(&actor, LOG_PREFIX)? else {
+                    continue;
+                };
+                self.unread.remove(&here);
+                let seen_as = format!("node {}", node.id());
+                let links = links_of(&rows).map_err(|why| format!("{seen_as}, {actor}: {why}"))?;
+                let owner = world.owner_epoch(&actor);
+                let seen = if owner.is_some() && owner == self.held_under.get(&here).copied() {
+                    Seen::OfItsOwner
+                } else {
+                    Seen::OfAFormerHolder
+                };
+                self.walked(&actor, &links, seen, &seen_as)?;
+                self.reached.walks += 1;
+                for link in &links {
+                    let shows = chain_head(&link.previous, &link.sealed);
+                    let at = (actor.clone(), link.position);
+                    if self.shown.get(&at).is_some_and(|before| *before != shows) {
+                        self.reached.tails_replaced += 1;
+                    }
+                    self.shown.insert(at, shows);
+                }
             }
         }
         Ok(())
@@ -511,7 +535,7 @@ impl Chained {
                 };
                 links.extend(page);
             }
-            self.walked(actor, &links, true, "an owner's tool, after the faults")
+            self.walked(actor, &links, Seen::OfItsOwner, "an owner's tool, after the faults")
                 .map_err(|why| stopped(sim, seed, why))?;
         }
         Ok(())

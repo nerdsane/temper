@@ -4,8 +4,9 @@
 //! An actor's log is a hash chain, and it stays one under the seed's faults, from a run's first step through every
 //! recovery. On each node's view of each log, as each run ends and each restore gives a holder its rows, every entry names
 //! the head of the one before it, as the function an owner's tool runs reads them. A takeover over a lost tail may put
-//! another entry at a position nobody was told of, and the chain goes on from what the new holder found. A new holder's log
-//! reaches every head a caller was told, and when the faults are over an owner's whole read of each log walks to the end.
+//! another entry at a position nobody was told of, and the chain goes on from what the new holder found. The holder its
+//! owner record names has every head a caller was told, a former holder's copy is held to the chain alone, and when the
+//! faults are over an owner's whole read of each log walks to the end.
 use super::chained::{Reached, a_run};
 use crate::Ending;
 

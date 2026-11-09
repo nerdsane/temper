@@ -3,9 +3,8 @@
 //!
 //! A head an answer names is the head the log holds at the position that answer says it reflects, under the seed's faults:
 //! a receipt and a repeat of it name one head, a read names the head of the position it reflects, a refusal names none, and
-//! each is held against what every node's log shows, a holder's after each restore among them, and what an owner's whole
-//! read shows once the faults are over. Every answer is what a caller was told, whichever node's run gave it. A range
-//! answers its owner, and nobody else, whichever node holds the log by then.
+//! each is held against the log of the holder its owner record names, whichever holder gave it, and what an owner's whole
+//! read shows once the faults are over. A range answers its owner, and nobody else, whichever node holds the log by then.
 use super::chained::{Items, Reached, a_run};
 use crate::Ending;
 use temper_sim::Sim;
