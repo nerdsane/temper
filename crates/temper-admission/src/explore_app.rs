@@ -30,11 +30,13 @@
 //! the kernel-run actors behind unique keys and grants, policy, a Quarantine's hold, and the moves that retry,
 //! cancel or fail pending work.
 
-use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::{self, Debug, Formatter};
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex};
+use std::ops::Deref;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::thread::LocalKey;
 
 use temper_ir::errors::LimitReached;
 use temper_ir::kinds::App;
@@ -407,16 +409,203 @@ fn names_a_record(value: &Value, depth: DepthLeft) -> bool {
 /// One type's records, each row shared with every other state that holds it.
 type Rows = BTreeMap<OpaqueId, Arc<Row>>;
 
+/// What a part of a state writes as, with no renaming and under one.
+trait Writes: Sized + 'static {
+    fn put(&self, out: &mut Vec<u8>);
+    fn put_renamed(&self, renaming: &Renaming, out: &mut Vec<u8>);
+    /// The parts of this kind this thread has met, by the bytes they write as.
+    fn met() -> &'static LocalKey<RefCell<HashMap<Box<[u8]>, Part<Self>>>>;
+}
+
+/// One part of a state, shared with every state that holds the same one, with the bytes it writes as, worked out once
+/// and kept under each renaming they are asked for. A search makes far more states than it makes parts: most moves
+/// change one part of a state, and most parts come back. A part compares and prints as what it holds, so none of this
+/// is any of what a state is.
+struct Part<T> {
+    held: Arc<Held<T>>,
+}
+
+struct Held<T> {
+    value: T,
+    plain: OnceLock<Vec<u8>>,
+    /// The part met first with these bytes, if this is not it: it says what they are under each renaming.
+    first_met: OnceLock<Option<Part<T>>>,
+    /// What it writes as under each renaming asked for, by that renaming's number (`renaming_number`).
+    renamed: Mutex<Vec<(usize, Vec<u8>)>>,
+}
+
+impl<T> Held<T> {
+    fn of(value: T) -> Self {
+        Self {
+            value,
+            plain: OnceLock::new(),
+            first_met: OnceLock::new(),
+            renamed: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl<T: Clone> Clone for Held<T> {
+    fn clone(&self) -> Self {
+        Self::of(self.value.clone())
+    }
+}
+
+impl<T> Clone for Part<T> {
+    fn clone(&self) -> Self {
+        Self {
+            held: Arc::clone(&self.held),
+        }
+    }
+}
+
+impl<T: Default> Default for Part<T> {
+    fn default() -> Self {
+        Self::of(T::default())
+    }
+}
+
+impl<T: Debug> Debug for Part<T> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.held.value.fmt(f)
+    }
+}
+
+impl<T: PartialEq> PartialEq for Part<T> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.held, &other.held) || self.held.value == other.held.value
+    }
+}
+
+impl<T: Eq> Eq for Part<T> {}
+
+impl<T> Deref for Part<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.held.value
+    }
+}
+
+impl<T> Part<T> {
+    fn of(value: T) -> Self {
+        Self {
+            held: Arc::new(Held::of(value)),
+        }
+    }
+}
+
+impl<T: Clone> Part<T> {
+    /// What a move changes, on a copy if another state holds this.
+    fn write(&mut self) -> &mut T {
+        let held = Arc::make_mut(&mut self.held);
+        held.plain = OnceLock::new();
+        held.first_met = OnceLock::new();
+        held.renamed = Mutex::new(Vec::new());
+        &mut held.value
+    }
+}
+
+impl<T: Writes> Part<T> {
+    fn plain_bytes(&self) -> &[u8] {
+        self.held.plain.get_or_init(|| {
+            let mut bytes = Vec::new();
+            self.held.value.put(&mut bytes);
+            bytes
+        })
+    }
+
+    /// Writes this as a piece of its own, so that what reads it can find its end and has only to look it up.
+    fn put_piece(&self, out: &mut Vec<u8>) {
+        put_piece(self.plain_bytes(), out);
+    }
+
+    /// The one part with these bytes that holds what they are under a renaming, so that it is worked out once, however
+    /// many moves come to the same part. A part that two threads met is worked out by each, and says the same.
+    fn first_met(&self) -> &Self {
+        let first = self.held.first_met.get_or_init(|| {
+            T::met().with_borrow_mut(|parts| {
+                let plain = self.plain_bytes();
+                if let Some(found) = parts.get(plain) {
+                    return (!Arc::ptr_eq(&found.held, &self.held)).then(|| found.clone());
+                }
+                if parts.len() >= PARTS_KEPT {
+                    parts.clear();
+                }
+                parts.insert(plain.into(), self.clone());
+                None
+            })
+        });
+        first.as_ref().unwrap_or(self)
+    }
+
+    fn put_piece_renamed(&self, number: usize, renaming: &Renaming, out: &mut Vec<u8>) {
+        // Nothing here to rename, which is most timers and answers.
+        if matches!(self.plain_bytes(), [0]) {
+            put_piece(&[0], out);
+            return;
+        }
+        let first = self.first_met();
+        let Ok(mut kept) = first.held.renamed.lock() else {
+            let mut bytes = Vec::new();
+            first.held.value.put_renamed(renaming, &mut bytes);
+            put_piece(&bytes, out);
+            return;
+        };
+        if let Some((_, bytes)) = kept.iter().find(|(asked, _)| *asked == number) {
+            put_piece(bytes, out);
+            return;
+        }
+        let mut bytes = Vec::new();
+        first.held.value.put_renamed(renaming, &mut bytes);
+        put_piece(&bytes, out);
+        kept.push((number, bytes));
+    }
+}
+
+/// Every renaming any search here has asked of a state, so that a part can keep what it writes as under each by its
+/// number. A thread's search asks them in one order, so it looks at the one after the last it asked first.
+static RENAMINGS: RwLock<Vec<Renaming>> = RwLock::new(Vec::new());
+
+thread_local! {
+    static LAST_RENAMING: Cell<usize> = const { Cell::new(0) };
+}
+
+fn renaming_number(renaming: &Renaming) -> usize {
+    let next = LAST_RENAMING.get().saturating_add(1);
+    if let Ok(known) = RENAMINGS.read() {
+        if known.get(next).is_some_and(|same| same == renaming) {
+            LAST_RENAMING.set(next);
+            return next;
+        }
+        if let Some(number) = known.iter().position(|same| same == renaming) {
+            LAST_RENAMING.set(number);
+            return number;
+        }
+    }
+    let Ok(mut known) = RENAMINGS.write() else {
+        return usize::MAX;
+    };
+    let number = known.iter().position(|same| same == renaming).unwrap_or_else(|| {
+        known.push(renaming.clone());
+        known.len().saturating_sub(1)
+    });
+    LAST_RENAMING.set(number);
+    number
+}
+
+type Records = BTreeMap<Name, Rows>;
+type Lanes = BTreeMap<Lane, Vec<QueuedRow>>;
+type Timers = BTreeMap<(Actor, Name), TimerRow>;
+
 /// Every actor's records and all that their commits left pending.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AppState {
-    // Each part is shared with the state it came from until a move writes it, as a search makes far more states than
-    // it changes parts of. They compare, print and write out as what they hold, so this is no part of what a state is.
-    records: Arc<BTreeMap<Name, Rows>>,
-    lanes: Arc<BTreeMap<Lane, Vec<QueuedRow>>>,
-    timers: Arc<BTreeMap<(Actor, Name), TimerRow>>,
+    records: Part<Records>,
+    lanes: Part<Lanes>,
+    timers: Part<Timers>,
     /// In their order, since nothing orders one against another.
-    answers: Arc<Vec<AnswerRow>>,
+    answers: Part<Vec<AnswerRow>>,
     /// The rule a generated check refused the last move for.
     broke: Option<u64>,
 }
@@ -429,7 +618,7 @@ impl AppState {
 
     /// The rows waiting on each lane, oldest first.
     pub fn lanes(&self) -> &BTreeMap<Lane, Vec<QueuedRow>> {
-        &self.lanes
+        &self.lanes.held.value
     }
 
     /// Each timer's one live arming.
@@ -854,11 +1043,11 @@ fn search_time() -> Time {
 /// An app's transition table, as the search and the reference checkers drive it.
 pub struct AppOnTheStep {
     /// What each rule said of each set of records seen, by rule and those records' bytes (`rule_at`).
-    read_rules: Mutex<BTreeMap<(usize, Vec<u8>), RuleAt>>,
+    read_rules: Vec<Mutex<HashMap<Vec<u8>, RuleAt>>>,
     /// What the instance a search is on offers of each action.
     offered: Mutex<Option<Arc<Offered>>>,
     /// What each move came to, by what the step reads of it (`run_step`), in shards so that workers rarely wait.
-    runs: Vec<Mutex<BTreeMap<Vec<u8>, Ran>>>,
+    runs: Vec<Mutex<HashMap<Vec<u8>, Ran>>>,
     table: TransitionTable,
     facts: AppFacts<Pick>,
     principal: Principal,
@@ -924,9 +1113,9 @@ impl AppOnTheStep {
         let principal = Principal::verified(CallerKind::Person, OpaqueId::new(SEARCH_PRINCIPAL.to_string()), None);
         let facts = facts_of(&app, &principal);
         Self {
-            read_rules: Mutex::new(BTreeMap::new()),
+            read_rules: facts.rules.iter().map(|_| Mutex::new(HashMap::new())).collect(),
             offered: Mutex::new(None),
-            runs: (0..RUN_SHARDS).map(|_| Mutex::new(BTreeMap::new())).collect(),
+            runs: (0..RUN_SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
             table: TransitionTable::new(app),
             facts,
             principal,
@@ -1138,7 +1327,7 @@ impl AppOnTheStep {
     fn apply(&self, state: &mut AppState, moved: &Applied, action: &Name, record: &OpaqueId, delivered: Delivered<'_>) {
         state.broke = None;
         for (of_type, id, fields) in &moved.written {
-            let rows = Arc::make_mut(&mut state.records).entry(of_type.clone()).or_default();
+            let rows = state.records.write().entry(of_type.clone()).or_default();
             rows.insert(id.clone(), Arc::clone(fields));
         }
         let Some(of_type) = self.record_of(action) else {
@@ -1224,23 +1413,23 @@ impl AppOnTheStep {
                 if let Delivered::Fire(fired) = delivered {
                     row.arming = fired.same_timer(&row) && !fired.arming;
                 }
-                Arc::make_mut(&mut state.timers).insert((actor.clone(), timer.clone()), row);
+                state.timers.write().insert((actor.clone(), timer.clone()), row);
             }
             Planned::CancelTimer { timer } => {
-                Arc::make_mut(&mut state.timers).remove(&(actor.clone(), timer.clone()));
+                state.timers.write().remove(&(actor.clone(), timer.clone()));
             }
             Planned::OutsideCall { paths, .. } => {
-                let answers = Arc::make_mut(&mut state.answers);
+                let answers = state.answers.write();
                 answers.push(answer_row(action, record, Cause::EffectAnswer, paths));
                 answers.sort();
             }
             Planned::ModuleCall { paths, .. } => {
-                let answers = Arc::make_mut(&mut state.answers);
+                let answers = state.answers.write();
                 answers.push(answer_row(action, record, Cause::ModuleAnswer, paths));
                 answers.sort();
             }
             Planned::ToOtherApp { paths, .. } | Planned::Grant { paths, .. } => {
-                let answers = Arc::make_mut(&mut state.answers);
+                let answers = state.answers.write();
                 answers.push(answer_row(action, record, Cause::Message, paths));
                 answers.sort();
             }
@@ -1428,7 +1617,7 @@ fn push_queued(state: &mut AppState, lane: Lane, mut row: QueuedRow, delivered: 
         } == row;
         row.arming = is_next && !from.arming;
     }
-    Arc::make_mut(&mut state.lanes).entry(lane).or_default().push(row);
+    state.lanes.write().entry(lane).or_default().push(row);
 }
 
 impl ExploreStep for AppOnTheStep {
@@ -1544,7 +1733,7 @@ impl ExploreStep for AppOnTheStep {
                 Some(Ran::Refused) | None => return None,
             },
             AppMove::Deliver { lane, row } => {
-                let lanes = Arc::make_mut(&mut next.lanes);
+                let lanes = next.lanes.write();
                 let rows = lanes.get_mut(lane)?;
                 let oldest = rows.iter().position(|pending| pending == row)?;
                 rows.remove(oldest);
@@ -1555,7 +1744,7 @@ impl ExploreStep for AppOnTheStep {
             }
             AppMove::Fire { actor, row } => {
                 let key = (actor.clone(), row.timer.clone());
-                if Arc::make_mut(&mut next.timers).remove(&key).as_ref() != Some(row) {
+                if next.timers.write().remove(&key).as_ref() != Some(row) {
                     return None;
                 }
                 let fires = self.app().timer(&row.timer)?.fires.clone();
@@ -1576,7 +1765,7 @@ impl ExploreStep for AppOnTheStep {
             }
             AppMove::Answer { row, path, input } => {
                 let waiting = next.answers.iter().position(|pending| pending == row)?;
-                Arc::make_mut(&mut next.answers).remove(waiting);
+                next.answers.write().remove(waiting);
                 let Some(path) = path else {
                     return Some(next);
                 };
@@ -1624,20 +1813,21 @@ impl ExploreStep for AppOnTheStep {
         // What a rule reads is the records alone, and every move has one time and one principal, so what it says of
         // one set of records it says of each state that holds them. Most states of a search differ only in what is
         // pending, and reading a rule costs far more than looking this up.
-        let mut key = Vec::new();
-        put_records(state, &mut key);
-        let key = (rule, key);
-        if let Ok(read) = self.read_rules.lock()
-            && let Some(said) = read.get(&key)
+        let Some(kept) = self.read_rules.get(rule) else {
+            return self.rule_on_records(rule, state);
+        };
+        let key = state.records.plain_bytes();
+        if let Ok(read) = kept.lock()
+            && let Some(said) = read.get(key)
         {
             return *said;
         }
         let said = self.rule_on_records(rule, state);
-        if let Ok(mut read) = self.read_rules.lock() {
+        if let Ok(mut read) = kept.lock() {
             if read.len() >= RULE_READS_KEPT {
                 read.clear();
             }
-            read.insert(key, said);
+            read.insert(key.to_vec(), said);
         }
         said
     }
@@ -1927,41 +2117,11 @@ fn put_answer(row: &AnswerRow, out: &mut Vec<u8>) {
     out.push(u8::from(row.may_end_here));
 }
 
-fn put_records(state: &AppState, out: &mut Vec<u8>) {
-    put_count(state.records.len(), out);
-    for (record, rows) in state.records.iter() {
-        put_name(record, out);
-        put_count(rows.len(), out);
-        for (id, row) in rows {
-            put_id(id, out);
-            put_piece(&row.bytes, out);
-        }
-    }
-}
-
 fn put_state(state: &AppState, out: &mut Vec<u8>) {
-    put_records(state, out);
-    put_count(state.lanes.len(), out);
-    for (lane, rows) in state.lanes.iter() {
-        put_actor(&lane.from, out);
-        put_actor(&lane.to, out);
-        put_count(rows.len(), out);
-        for row in rows {
-            put_queued(row, out);
-        }
-    }
-    put_count(state.timers.len(), out);
-    for ((actor, timer), row) in state.timers.iter() {
-        put_actor(actor, out);
-        put_name(timer, out);
-        put_id(&row.record, out);
-        put_fields(&row.input, out);
-        out.push(u8::from(row.arming));
-    }
-    put_count(state.answers.len(), out);
-    for row in state.answers.iter() {
-        put_answer(row, out);
-    }
+    state.records.put_piece(out);
+    state.lanes.put_piece(out);
+    state.timers.put_piece(out);
+    state.answers.put_piece(out);
     put_broke(state, out);
 }
 
@@ -2094,78 +2254,191 @@ fn put_queued_renamed(row: &QueuedRow, renaming: &Renaming, out: &mut Vec<u8>) {
 /// What `put_state` writes of this state as the renaming sends it, in the order its renamed ids sort, with no copy of
 /// the state: a search asks this of every state it reaches, once for each renaming.
 fn put_state_renamed(state: &AppState, renaming: &Renaming, out: &mut Vec<u8>) {
-    put_count(state.records.len(), out);
-    for (record, rows) in state.records.iter() {
-        put_name(record, out);
-        put_count(rows.len(), out);
-        let mut renamed: Vec<(RenamedId, &Row)> = rows
-            .iter()
-            .map(|(id, row)| (RenamedId::of(id, renaming), row.as_ref()))
-            .collect();
-        renamed.sort_by(|one, other| one.0.cmp(&other.0));
-        for (id, row) in renamed {
-            put_piece(id.bytes(), out);
-            if row.names_a_record {
-                let mut bytes = Vec::new();
-                put_fields_renamed(&row.fields, renaming, &mut bytes);
-                put_piece(&bytes, out);
-            } else {
+    let number = renaming_number(renaming);
+    state.records.put_piece_renamed(number, renaming, out);
+    state.lanes.put_piece_renamed(number, renaming, out);
+    state.timers.put_piece_renamed(number, renaming, out);
+    state.answers.put_piece_renamed(number, renaming, out);
+    put_broke(state, out);
+}
+
+impl Writes for Records {
+    fn met() -> &'static LocalKey<RefCell<HashMap<Box<[u8]>, Part<Self>>>> {
+        &READ_RECORDS
+    }
+
+    fn put(&self, out: &mut Vec<u8>) {
+        put_count(self.len(), out);
+        for (record, rows) in self {
+            put_name(record, out);
+            put_count(rows.len(), out);
+            for (id, row) in rows {
+                put_id(id, out);
                 put_piece(&row.bytes, out);
             }
         }
     }
-    put_count(state.lanes.len(), out);
-    let mut lanes: Vec<(&Name, RenamedId, &Name, RenamedId, &Vec<QueuedRow>)> = state
-        .lanes
-        .iter()
-        .map(|(lane, rows)| {
-            (
-                &lane.from.record,
-                RenamedId::of(&lane.from.id, renaming),
-                &lane.to.record,
-                RenamedId::of(&lane.to.id, renaming),
-                rows,
-            )
-        })
-        .collect();
-    lanes.sort_by(|one, other| (one.0, &one.1, one.2, &one.3).cmp(&(other.0, &other.1, other.2, &other.3)));
-    for (from_record, from_id, to_record, to_id, rows) in lanes {
-        put_actor_renamed(from_record, &from_id, out);
-        put_actor_renamed(to_record, &to_id, out);
-        put_count(rows.len(), out);
-        for row in rows {
-            put_queued_renamed(row, renaming, out);
+
+    fn put_renamed(&self, renaming: &Renaming, out: &mut Vec<u8>) {
+        put_count(self.len(), out);
+        for (record, rows) in self {
+            put_name(record, out);
+            put_count(rows.len(), out);
+            let mut renamed: Vec<(RenamedId, &Row)> = rows
+                .iter()
+                .map(|(id, row)| (RenamedId::of(id, renaming), row.as_ref()))
+                .collect();
+            renamed.sort_by(|one, other| one.0.cmp(&other.0));
+            for (id, row) in renamed {
+                put_piece(id.bytes(), out);
+                if row.names_a_record {
+                    let mut bytes = Vec::new();
+                    put_fields_renamed(&row.fields, renaming, &mut bytes);
+                    put_piece(&bytes, out);
+                } else {
+                    put_piece(&row.bytes, out);
+                }
+            }
         }
     }
-    put_count(state.timers.len(), out);
-    let mut timers: Vec<(&Name, RenamedId, &Name, &TimerRow)> = state
-        .timers
-        .iter()
-        .map(|((actor, timer), row)| (&actor.record, RenamedId::of(&actor.id, renaming), timer, row))
-        .collect();
-    timers.sort_by(|one, other| (one.0, &one.1, one.2).cmp(&(other.0, &other.1, other.2)));
-    for (actor_record, actor_id, timer, row) in timers {
-        put_actor_renamed(actor_record, &actor_id, out);
-        put_name(timer, out);
-        put_renamed_id(&row.record, renaming, out);
-        put_fields_renamed(&row.input, renaming, out);
-        out.push(u8::from(row.arming));
+}
+
+impl Writes for Lanes {
+    fn met() -> &'static LocalKey<RefCell<HashMap<Box<[u8]>, Part<Self>>>> {
+        &READ_LANES
     }
-    put_count(state.answers.len(), out);
-    if !state.answers.is_empty() {
-        let mut answers: Vec<AnswerRow> = state.answers.iter().map(|row| renamed_answer(row, renaming)).collect();
-        answers.sort();
-        for row in &answers {
+
+    fn put(&self, out: &mut Vec<u8>) {
+        put_count(self.len(), out);
+        for (lane, rows) in self {
+            put_actor(&lane.from, out);
+            put_actor(&lane.to, out);
+            put_count(rows.len(), out);
+            for row in rows {
+                put_queued(row, out);
+            }
+        }
+    }
+
+    fn put_renamed(&self, renaming: &Renaming, out: &mut Vec<u8>) {
+        put_count(self.len(), out);
+        let mut lanes: Vec<(&Name, RenamedId, &Name, RenamedId, &Vec<QueuedRow>)> = self
+            .iter()
+            .map(|(lane, rows)| {
+                (
+                    &lane.from.record,
+                    RenamedId::of(&lane.from.id, renaming),
+                    &lane.to.record,
+                    RenamedId::of(&lane.to.id, renaming),
+                    rows,
+                )
+            })
+            .collect();
+        lanes.sort_by(|one, other| (one.0, &one.1, one.2, &one.3).cmp(&(other.0, &other.1, other.2, &other.3)));
+        for (from_record, from_id, to_record, to_id, rows) in lanes {
+            put_actor_renamed(from_record, &from_id, out);
+            put_actor_renamed(to_record, &to_id, out);
+            put_count(rows.len(), out);
+            for row in rows {
+                put_queued_renamed(row, renaming, out);
+            }
+        }
+    }
+}
+
+impl Writes for Timers {
+    fn met() -> &'static LocalKey<RefCell<HashMap<Box<[u8]>, Part<Self>>>> {
+        &READ_TIMERS
+    }
+
+    fn put(&self, out: &mut Vec<u8>) {
+        put_count(self.len(), out);
+        for ((actor, timer), row) in self {
+            put_actor(actor, out);
+            put_name(timer, out);
+            put_id(&row.record, out);
+            put_fields(&row.input, out);
+            out.push(u8::from(row.arming));
+        }
+    }
+
+    fn put_renamed(&self, renaming: &Renaming, out: &mut Vec<u8>) {
+        put_count(self.len(), out);
+        let mut timers: Vec<(&Name, RenamedId, &Name, &TimerRow)> = self
+            .iter()
+            .map(|((actor, timer), row)| (&actor.record, RenamedId::of(&actor.id, renaming), timer, row))
+            .collect();
+        timers.sort_by(|one, other| (one.0, &one.1, one.2).cmp(&(other.0, &other.1, other.2)));
+        for (actor_record, actor_id, timer, row) in timers {
+            put_actor_renamed(actor_record, &actor_id, out);
+            put_name(timer, out);
+            put_renamed_id(&row.record, renaming, out);
+            put_fields_renamed(&row.input, renaming, out);
+            out.push(u8::from(row.arming));
+        }
+    }
+}
+
+impl Writes for Vec<AnswerRow> {
+    fn met() -> &'static LocalKey<RefCell<HashMap<Box<[u8]>, Part<Self>>>> {
+        &READ_ANSWERS
+    }
+
+    fn put(&self, out: &mut Vec<u8>) {
+        put_count(self.len(), out);
+        for row in self {
             put_answer(row, out);
         }
     }
-    put_broke(state, out);
+
+    fn put_renamed(&self, renaming: &Renaming, out: &mut Vec<u8>) {
+        put_count(self.len(), out);
+        if !self.is_empty() {
+            let mut answers: Vec<AnswerRow> = self.iter().map(|row| renamed_answer(row, renaming)).collect();
+            answers.sort();
+            for row in &answers {
+                put_answer(row, out);
+            }
+        }
+    }
 }
 
 thread_local! {
     static READ_NAMES: RefCell<BTreeMap<Box<[u8]>, Name>> = const { RefCell::new(BTreeMap::new()) };
     static READ_IDS: RefCell<BTreeMap<Box<[u8]>, OpaqueId>> = const { RefCell::new(BTreeMap::new()) };
     static READ_ROWS: RefCell<BTreeMap<Box<[u8]>, Arc<Row>>> = const { RefCell::new(BTreeMap::new()) };
+    static READ_RECORDS: RefCell<HashMap<Box<[u8]>, Part<Records>>> = RefCell::new(HashMap::new());
+    static READ_LANES: RefCell<HashMap<Box<[u8]>, Part<Lanes>>> = RefCell::new(HashMap::new());
+    static READ_TIMERS: RefCell<HashMap<Box<[u8]>, Part<Timers>>> = RefCell::new(HashMap::new());
+    static READ_ANSWERS: RefCell<HashMap<Box<[u8]>, Part<Vec<AnswerRow>>>> = RefCell::new(HashMap::new());
+}
+
+/// How many of each part of a state a thread keeps from what it read. It only costs time to forget one.
+const PARTS_KEPT: usize = 1 << 14;
+
+/// One part of a state as a piece of its own: looked up if it has been read, and if not read and written again, as only
+/// the bytes a part writes as may stand for it.
+fn read_part<T: Writes>(reader: &mut Reader<'_>, read: fn(&mut Reader<'_>) -> Option<T>) -> Option<Part<T>> {
+    let piece = reader.piece()?;
+    if let Some(part) = T::met().with_borrow(|parts| parts.get(piece).cloned()) {
+        return Some(part);
+    }
+    let mut inside = Reader { bytes: piece };
+    let value = read(&mut inside)?;
+    if !inside.bytes.is_empty() {
+        return None;
+    }
+    let part = Part::of(value);
+    if part.plain_bytes() != piece {
+        return None;
+    }
+    T::met().with_borrow_mut(|parts| {
+        if parts.len() >= PARTS_KEPT {
+            parts.clear();
+        }
+        parts.insert(piece.into(), part.clone());
+    });
+    Some(part)
 }
 
 /// How many names and how many ids a thread keeps from what it read. It only costs time to forget one.
@@ -2437,7 +2710,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn read_state(reader: &mut Reader<'_>) -> Option<AppState> {
+fn read_records(reader: &mut Reader<'_>) -> Option<Records> {
     let mut records = BTreeMap::new();
     for _ in 0..reader.next_count()? {
         let record = reader.name()?;
@@ -2448,10 +2721,11 @@ fn read_state(reader: &mut Reader<'_>) -> Option<AppState> {
         }
         records.insert(record, rows);
     }
+    Some(records)
+}
+
+fn read_lanes(reader: &mut Reader<'_>) -> Option<Lanes> {
     let mut lanes = BTreeMap::new();
-    let mut timers = BTreeMap::new();
-    let mut answers = Vec::new();
-    let mut broke = None;
     for _ in 0..reader.next_count()? {
         let lane = Lane {
             from: reader.actor()?,
@@ -2463,6 +2737,11 @@ fn read_state(reader: &mut Reader<'_>) -> Option<AppState> {
         }
         lanes.insert(lane, rows);
     }
+    Some(lanes)
+}
+
+fn read_timers(reader: &mut Reader<'_>) -> Option<Timers> {
+    let mut timers = BTreeMap::new();
     for _ in 0..reader.next_count()? {
         let actor = reader.actor()?;
         let timer = reader.name()?;
@@ -2474,17 +2753,28 @@ fn read_state(reader: &mut Reader<'_>) -> Option<AppState> {
         };
         timers.insert((actor, timer), row);
     }
+    Some(timers)
+}
+
+fn read_answers(reader: &mut Reader<'_>) -> Option<Vec<AnswerRow>> {
+    let mut answers = Vec::new();
     for _ in 0..reader.next_count()? {
         answers.push(reader.answer()?);
     }
-    if reader.flag()? {
-        broke = Some(reader.number()?);
-    }
+    Some(answers)
+}
+
+fn read_state(reader: &mut Reader<'_>) -> Option<AppState> {
+    let records = read_part(reader, read_records)?;
+    let lanes = read_part(reader, read_lanes)?;
+    let timers = read_part(reader, read_timers)?;
+    let answers = read_part(reader, read_answers)?;
+    let broke = if reader.flag()? { Some(reader.number()?) } else { None };
     Some(AppState {
-        records: Arc::new(records),
-        lanes: Arc::new(lanes),
-        timers: Arc::new(timers),
-        answers: Arc::new(answers),
+        records,
+        lanes,
+        timers,
+        answers,
         broke,
     })
 }
