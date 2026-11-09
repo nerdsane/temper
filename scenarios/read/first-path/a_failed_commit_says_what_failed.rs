@@ -5,7 +5,8 @@
 //! unknown, which is only for what the kernel can't tell. Every node's disk fills as a move reaches its actor: its commit
 //! fails, with its actor as it was, or its actor can't start again to take it, so nothing of it committed and its caller may
 //! go again, and it hears that, in the words of the code and none of the store's. What the same request hears once the
-//! disks have room is DST-FINDINGS 67's, and this scenario holds it again when that is fixed.
+//! disks have room is in DST-FINDINGS, "Once every node's disk had room again, the platform logs never ran again", and
+//! this scenario holds it again when that is fixed.
 use super::world::{Claims, Issuer, Marks, NOTE_SET, Stop, World, code_of, goes, notes_bundle, ran, said};
 use crate::Ending;
 use temper_kernel::outcome::FailureCode;
