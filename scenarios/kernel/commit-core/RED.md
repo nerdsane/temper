@@ -144,3 +144,7 @@ scenario=a_repeat_must_ask_what_its_first_asked seed=0 commit=245c02bea957d940a0
 The store's failure says the runtime's sentence.
 
 scenario=a_failure_says_its_own_sentence seed=0 commit=245c02bea957d940a0e57e483a6eba54fb28b4db assertion=transition 52: Store says "the runtime could not answer", which names no store
+
+`answers_hold_under_heavy_load` again at the commit below, once it also held each order's real log, read by a look that a check let go, and with the driver put back to unfinished as before. It failed on its floor. A later commit puts the driver back.
+
+scenario=answers_hold_under_heavy_load seed=0 commit=3dd5cb99e8857aec5f36995b6318911e8ee43b4f assertion=over 3 seeds under faults callers were answered 146 times over 3 runs, under its floor of 190 a run: Shown { runs: 3, answered: 146, answered_on_a_repeat: 0, attempts_lost: 4777, receipts: 148, repeats_replayed: 4, restores_checked: 196, killed_in_recovery: 302, harm: 3456, harm_in_recovery: 2759, fires: 0, give_ups: 0, ended_with_nothing_asking: 0, chosen_deliveries: 0, real_rows: 187, longest_real_log: 11, stops: 515, lease_ms: 40000, transitions: 77274, elapsed_ms: 7872010 }
