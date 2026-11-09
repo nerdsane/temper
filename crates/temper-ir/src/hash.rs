@@ -124,25 +124,30 @@ pub fn sha256(bytes: &[u8]) -> Hash {
 }
 
 fn one_block(state: [u32; START.len()], block: &[u8; BLOCK_BYTES]) -> [u32; START.len()] {
-    // The last 16 words of the schedule, the word a round takes being the first of them.
-    let mut last = [0u32; 16];
-    for (place, word) in last.iter_mut().zip(block.as_chunks::<{ size_of::<u32>() }>().0) {
+    let mut schedule = [0u32; ROUNDS.len()];
+    for (place, word) in schedule.iter_mut().zip(block.as_chunks::<{ size_of::<u32>() }>().0) {
         *place = u32::from_be_bytes(*word);
     }
+    // Each word past the block's is made from the words 16, 15, 7 and 2 places back.
+    let mut made = BLOCK_BYTES / size_of::<u32>();
+    while let Some((before, after)) = schedule.split_at_mut_checked(made) {
+        let Some(place) = after.first_mut() else { break };
+        if let [.., w16, w15, _, _, _, _, _, _, _, w7, _, _, _, _, w2, _] = *before {
+            let small0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
+            let small1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
+            *place = w16.wrapping_add(small0).wrapping_add(w7).wrapping_add(small1);
+        }
+        made = made.saturating_add(1);
+    }
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
-    for constant in &ROUNDS {
-        let [w16, w15, w14, w13, w12, w11, w10, w9, w8, w7, w6, w5, w4, w3, w2, w1] = last;
-        let small0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
-        let small1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
-        let next = w16.wrapping_add(small0).wrapping_add(w7).wrapping_add(small1);
-        last = [w15, w14, w13, w12, w11, w10, w9, w8, w7, w6, w5, w4, w3, w2, w1, next];
+    for (constant, scheduled) in ROUNDS.iter().zip(schedule) {
         let big1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
         let choice = (e & f) ^ (!e & g);
         let first = h
             .wrapping_add(big1)
             .wrapping_add(choice)
             .wrapping_add(*constant)
-            .wrapping_add(w16);
+            .wrapping_add(scheduled);
         let big0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
         let majority = (a & b) ^ (a & c) ^ (b & c);
         let second = big0.wrapping_add(majority);

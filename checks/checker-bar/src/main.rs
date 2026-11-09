@@ -14,7 +14,8 @@ use std::thread;
 use std::time::Instant;
 
 use temper_check::checker::text::read_question;
-use temper_check::checker::{Refusal, check};
+use temper_check::checker::{Refusal, ThisChecker, Trace, check, check_by};
+use temper_ir::limits::Count;
 use temper_step::terms::Terms;
 
 struct Case<'a> {
@@ -36,7 +37,10 @@ fn cases(pack: &str) -> Vec<Case<'_>> {
 
 /// One word for each case, in the pack's order, however many threads took them.
 fn verdicts(cases: &[Case<'_>], threads: usize) -> Vec<Result<(), Refusal>> {
-    let one = |case: &Case<'_>| check(case.question, case.proof, &[]).map(|_| ());
+    let checker = ThisChecker::worked_out();
+    let one = |case: &Case<'_>| {
+        check_by(checker, case.question, case.proof, &[], &mut Trace::default(), Count(u64::MAX)).map(|_| ())
+    };
     if threads <= 1 {
         return cases.iter().map(one).collect();
     }

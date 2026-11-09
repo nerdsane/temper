@@ -245,9 +245,33 @@ pub fn check_within(
     trace: &mut Trace,
     most_steps: Count,
 ) -> Result<Acceptance, Refusal> {
+    check_by(ThisChecker::worked_out(), question, proof, lemmas, trace, most_steps)
+}
+
+/// Which checker this is, worked out once, for whoever checks many proofs: `this_checker` hashes the whole table, which
+/// costs more than checking a small proof does. Only this file can make one, so it is always the truth.
+#[derive(Clone, Copy)]
+pub struct ThisChecker(CheckerId);
+
+impl ThisChecker {
+    pub fn worked_out() -> Self {
+        Self(this_checker())
+    }
+}
+
+/// `check_within`, as a checker that knows which it is.
+pub fn check_by(
+    checker: ThisChecker,
+    question: &str,
+    proof: &str,
+    lemmas: &[Lemma<'_>],
+    trace: &mut Trace,
+    most_steps: Count,
+) -> Result<Acceptance, Refusal> {
+    let hashing = BySha256 { checker: checker.0 };
     let outside = GivenLemmas {
         lemmas,
-        hashing: &BySha256,
+        hashing: &hashing,
     };
     let Trace {
         terms,
@@ -264,12 +288,14 @@ pub fn check_within(
     Ok(Acceptance {
         token: earned.token,
         obligation: sha256(earned.canonical.as_bytes()),
-        checker: this_checker(),
+        checker: checker.0,
     })
 }
 
 /// What the proof of `GivenLemmas` doesn't read: SHA-256 and which checker this is.
-struct BySha256;
+struct BySha256 {
+    checker: CheckerId,
+}
 
 impl Hashing for BySha256 {
     fn hash(&self, text: &str) -> Hash {
@@ -281,7 +307,7 @@ impl Hashing for BySha256 {
     }
 
     fn checker(&self) -> CheckerId {
-        this_checker()
+        self.checker
     }
 }
 
