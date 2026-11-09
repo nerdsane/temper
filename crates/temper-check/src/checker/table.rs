@@ -11,7 +11,8 @@
 //!   of any length or a polynomial's normal form, with its statement in words.
 //!
 //! A schema's variable kinds are `Bool`, `Int`, `Any` (any one sort, which the row's terms must fit, and
-//! `Array`, `Index` and `Element` are this too) and `List` (a list of Booleans). A `List` variable's value
+//! `Element` is this too), `Array` (a map), `Index` (a sort that keys a map) and `List` (a list of Booleans). A
+//! `List` variable's value
 //! is the operator's own list, or its identity for none (`true` under `and`, `false` under `or`), and it
 //! spreads into the list it is written in. `singleton_elim` takes a list of one back to its one item.
 //!
@@ -20,6 +21,8 @@
 //! refused as unknown, and the verdict is true but not yet proven.
 
 use super::hash::{Hash, sha256};
+
+/*@ verus! { @*/
 
 /// The computed rules, each one named by a row below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +71,8 @@ pub enum Computed {
     DtConsEqClash,
     Lemma,
 }
+
+/*@ } @*/
 
 /// How a row's rule is applied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

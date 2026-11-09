@@ -88,12 +88,9 @@ pub fn form_of<'a>(expr: &'a Expr, depth: DepthLeft) -> CedarForm<'a> {
     let form = |part: &'a Expr| form_of(part, below.child());
     let boxed = |part: &'a Expr| Box::new(form(part));
     // A statement's own record is under the request's resource, and only there.
-    let holder = |of: &'a Expr| {
-        if matches!(of, Expr::This) {
-            in_context(RESOURCE)
-        } else {
-            form(of)
-        }
+    let holder = |of: &'a Expr| match form(of) {
+        CedarForm::Resource => in_context(RESOURCE),
+        other => other,
     };
     match expr {
         Expr::Literal(value) => CedarForm::Literal(value),
