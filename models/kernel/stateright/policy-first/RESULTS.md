@@ -1,12 +1,13 @@
 # Results of the policy-first model
 
-Run on a workspace at commit `e8618871a`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
+The first runs were on a workspace at commit `e8618871a`, 9 November 2026, with 6 threads, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` pins each word and each state count.
 
 ## Searches
 
 | Arguments | States | Generated | Depth | Seconds | Properties | Witnesses not reached |
 |---|---:|---:|---:|---:|---|---|
-| `--size=default` | 13,209 | 71,911 | 8 | 2.4 | 11 hold | none |
+| `--size=default`, at `e8618871a` | 13,209 | 71,911 | 8 | 2.4 | 11 hold | none |
+| `--size=default`, three keys and the pin as S-READ-03 reads it, at `cb5d2c1c2` | 147,630 | | | 19.2, 4 threads on a machine at load 100 | 11 hold | none of 9 |
 
 ## Each rule taken out
 
@@ -29,3 +30,41 @@ Each is the shortest run, one thread, at the size named. The README says what ea
 | `default` | `a_refused_read_tells_nothing` | 0 | 1 |
 
 13 rules taken out, 0 not as required.
+
+## The walk against the real code
+
+`models/policy-first-tie` walks this model against the real machine a node makes for an app's actor under its real Cedar door (its README says how). Run on workspace-temper-v2-7, at load about 100 on 16 cores, on 9 November 2026.
+
+**Finding, in the model: a pin on a log with no commit.** The first walk that ran, at `ee0b4dfb9`, stopped on seed 2 at the first step:
+
+```
+policy-first-tie: default seed 2: Request { caller: Member, act: Open, input: ForMember, key: Some(1), if_match: Some(0) }: the model says IfMatch { at: 0 } and the machine (Applied { position: 0 }, Some(0))
+```
+
+The model called a pin stale whenever it wasn't the log's last position, so a pin of 0 on an empty log was stale. S-READ-03 says a write is a conflict when "its record has moved past that position", and a record no commit wrote has moved past nothing, which is what `run_write` does. So the model was wrong, and `moved_past` now says a pin is stale only once its record's last commit is past it, in `door` and in `props.rs`'s reading. With that, a fresh write could no longer meet a stale pin at these sizes: two keys, each committing once, are both used by the time the record has moved twice, and the walk reached 0 stale pins in 12,000 steps. So the model has a third key, and a witness, `a_member_is_told_its_pin_is_stale`, that it's reached. The default size went from 13,209 states to 147,630, and every property still holds and every rule is still needed (13 races, 0 not as required). `checks/models-of-the-rest/results.txt` says the same.
+
+**The walk at `cb5d2c1c2`:**
+
+```
+policy-first-tie: 40 walks at each of 2 sizes, 2400 steps, 240 commits (17 asked first), and on the states reached 695 receipts, 2962 key conflicts, 66 stale pins, 8695 policy refusals, 6541 engine errors, 163 records not there and 9600 reads, the model and the machine at one on each
+```
+
+and with each rule out of the model, the first disagreement:
+
+| Rule out | Where the walks found the two apart |
+|---|---|
+| `policy_decides_before_the_step` | a member's `Close` with the deep input on nothing: the model says `NotFound { at: 0 }`, the machine an engine error |
+| `a_conflict_goes_only_to_who_may_move` | a member's undeclared action under a used key: the model says `KeyConflict`, the machine `UndeclaredAction` |
+| `a_repeat_comes_before_the_policy` | seed 12, a member's repeat of its `Open` after its grant went: the model says `PolicyRefused`, the machine `Replayed { position: 0 }` |
+| `a_repeat_comes_before_if_match` | a pinned request on a record that moved twice: the model says `IfMatch { at: 2 }`, the machine an engine error, decided first |
+| `a_refusal_names_no_position` | the owner's `Reopen`: the model says `PolicyRefused { at: Some(1) }`, and the caller hears no position |
+| `a_statement_of_nothing_holds_nothing` | seed 2, an anonymous caller's `Close` on nothing: the model says `NotFound { at: 0 }`, the machine `PolicyRefused` |
+| `a_first_move_is_asked_of_what_it_would_make` | the owner's `Open` for the member on a record it owns: the model goes on to `KeyConflict`, the machine says `PolicyRefused` |
+| `a_permit_is_decided_again_at_its_commit` | seed 7, a member's asked `Open` committed after its grant went: the model commits it, the machine refuses it |
+| `a_refusal_writes_nothing` | the owner's `Open` for the member, refused: the model writes a row, the machine none |
+| `an_engine_error_never_permits` | a member's `Close` with the deep input: the model says `NotFound`, the machine an engine error |
+| `a_read_is_refused_the_same_on_nothing` | the owner's read of nothing: the model says `Absent { at: 0 }`, the machine refuses it |
+
+Taken out, `a_receipt_shows_what_may_be_read_now` and `one_decision_waits_per_caller` left the two at one, as the tie's README says: a receipt on `main` has no body, and a pending decision is the control actor's. So they aren't in `walks.txt`.
+
+The whole run, the walks and the eleven without, took 62 s of CPU (5 min of wall clock at that load).

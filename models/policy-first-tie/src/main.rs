@@ -46,7 +46,7 @@ const BUDGET: u64 = 400;
 const DEEP: usize = 600;
 /// What the walks must reach at the least: commits, commits a task asked first, receipts, key conflicts, stale pins, policy
 /// refusals, engine errors and records not there. About a third of what they reached when this was written, on these seeds.
-const FLOOR: [usize; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
+const FLOOR: [usize; 8] = [80, 5, 230, 990, 22, 2900, 2180, 54];
 
 /// The transaction, at the seam: the rows a holder has, at the epoch it holds. It's what the runtime gives a handler, in memory.
 #[derive(Clone, Default, PartialEq)]
