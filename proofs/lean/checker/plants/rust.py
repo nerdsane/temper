@@ -99,9 +99,9 @@ PLANTS = [
     ("ite-branches-any",T,"if self.sort_of(*condition)? == BOOL && self.sort_of(*otherwise)? == sort {","if self.sort_of(*condition)? == BOOL && { let _ = otherwise; true } {"),
     ("eq-any-sorts",T,"                if left == right {\n","                if { let _ = (left, right); true } {\n"),
     ("select-any-index",T,"if self.sort_of(*index)? == *index_sort {","if { let _ = (index, index_sort); true } {"),
-    ("question-may-say-var",X,"[Sexp::Word(\"var\"), Sexp::Word(name), sort] if !self.in_question => {","[Sexp::Word(\"var\"), Sexp::Word(name), sort] => {"),
-    ("question-may-purify",X,"[Sexp::Word(\"purify\"), of] if !self.in_question => {","[Sexp::Word(\"purify\"), of] => {"),
-    ("question-may-witness",X,"[Sexp::Word(\"witness\"), of, Sexp::Word(index)] if !self.in_question => {","[Sexp::Word(\"witness\"), of, Sexp::Word(index)] => {"),
+    ("question-may-say-var",X,"[Sexp::Word(word), Sexp::Word(name), sort] if *word == \"var\" && !self.in_question => {","[Sexp::Word(word), Sexp::Word(name), sort] if *word == \"var\" => {"),
+    ("question-may-purify",X,"[Sexp::Word(word), of] if *word == \"purify\" && !self.in_question => {","[Sexp::Word(word), of] if *word == \"purify\" => {"),
+    ("question-may-witness",X,"[Sexp::Word(word), of, Sexp::Word(index)] if *word == \"witness\" && !self.in_question => {","[Sexp::Word(word), of, Sexp::Word(index)] if *word == \"witness\" => {"),
     ("reserved-free",X,"    if is_reserved(name) {\n        return Err(Why::ReservedName);\n    }\n","    let _ = (name, is_reserved(name));\n"),
     ("row-var-rebinds",S,"                    if *bound != term {\n                        return Err(Why::DoesNotMatch);\n                    }\n","                    let _ = bound;\n"),
     ("row-literal-matches-all",S,"            if literal == term {\n                Ok(())\n            } else {\n                Err(Why::DoesNotMatch)\n            }","            let _ = (literal, term);\n            Ok(())"),
@@ -134,21 +134,15 @@ PLANTS = [
     ("skolem-intro-other",A,"    let of = *of;\n    Ok(terms.equals(*purified, of)?)","    let of = *of;\n    let _ = of;\n    Ok(terms.equals(*purified, *purified)?)"),
     ("mult-pos-condition-negative",AR,"let sign = if positive { Op::Gt } else { Op::Lt };","let sign = if positive { Op::Ge } else { Op::Lt };"),
     ("sum-ub-eq-any",AR,"} else if !(*op == Op::Le || *op == Op::Eq) {","} else if !(*op == Op::Le || *op == Op::Eq || *op == Op::Ge) {"),
-    ("question-facts-any-sort",X,"                if reader.terms.sort_of(fact)? != temper_step::terms::BOOL {\n                    return Err(Why::Term(temper_step::terms::TermError::IllSorted));\n                }\n",""),
+    ("question-facts-any-sort",X,"        let sort = terms.sort_of(fact_read)?;\n        let of_bool = sort == BOOL;\n        if !of_bool {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n",""),
     ("suppose-any-sort",J,"        if self.terms.sort_of(supposed)? != BOOL {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n",""),
     ("lemma-any-checker",M,"sha256(canonical.as_bytes()) == lemma.accepted.obligation && lemma.accepted.checker == this_checker()","sha256(canonical.as_bytes()) == lemma.accepted.obligation"),
-    ("datatype-redeclare-any",T,"        if let Some(existing) = self.constructors.get(&datatype)\n            && *existing != names\n        {\n            return Err(TermError::DeclaredTwice);\n        }\n",""),
-    ("declare-any-twice",T,"            return if *existing == symbol {\n                Ok(())\n            } else {\n                Err(TermError::DeclaredTwice)\n            };","            return Ok(());"),
+    ("datatype-redeclare-any",T,"        let held = self.constructors.get(&datatype);\n        let clashes = match held {\n            Some(existing) => !same_list(existing.as_slice(), names.as_slice()),\n            None => false,\n        };\n        if clashes {\n            return Err(TermError::DeclaredTwice);\n        }\n        if held.is_none() {\n            self.constructors.insert(datatype, names);\n        }\n","        self.constructors.insert(datatype, names);\n"),
+    ("declare-any-twice",T,"            return if existing.same(&symbol) {\n                Ok(())\n            } else {\n                Err(TermError::DeclaredTwice)\n            };\n","            return Ok(());\n"),
     ("tester-any-sort",T,"            *datatype == self.sort_of(of)?\n","            { let _ = datatype; true }\n"),
     # ---- A signature Lean can't say, or that has no model ----
-    ("a-selector-said-twice", T, """                if !names.insert(field.selector.as_str()) {
-                    return Err(TermError::BadDatatype);
-                }
-""", ""),
-    ("a-constructor-said-twice", T, """            if !names.insert(constructor.name.as_str()) {
-                return Err(TermError::BadDatatype);
-            }
-""", ""),
+    ("a-selector-said-twice",T,"                let selector: &str = field.selector.as_str();\n                if !names.insert(selector) {\n                    return Err(TermError::BadDatatype);\n                }\n",""),
+    ("a-constructor-said-twice",T,"            let constructor_name: &str = constructor.name.as_str();\n            if !names.insert(constructor_name) {\n                return Err(TermError::BadDatatype);\n            }\n",""),
     ("a-datatype-with-no-finite-value", T, """        if has_a_value {
             Ok(())
         } else {
@@ -157,14 +151,10 @@ PLANTS = [
 """, """        let _ = has_a_value;
         Ok(())
 """),
-    ("a-map-has-a-value-with-no-element", T, "SortNode::Array { element, .. } => sort = *element,",
-     "SortNode::Array { .. } => return Ok(true),"),
+    ("a-map-has-a-value-with-no-element",T,"                SortNode::Array { element, .. } => {\n                    /*@ proof { assert(self.node_fits(self.sorts@[at.0 as int], at.0 as int)); } @*/\n                    at = *element;\n                }\n","                SortNode::Array { .. } => return Ok(true),\n"),
     ("a-map-keyed-by-a-map", T, "SortNode::Array { .. } => return Err(TermError::KeyHoldsAMap),",
      "SortNode::Array { .. } => {}"),
-    ("a-key-holding-a-map-in-a-record", T, """                        if let Some(Symbol::Constructor { fields, .. }) = self.symbols.get(name) {
-                            waiting.extend(fields.iter().copied());
-                        }
-""", "                        let _ = name;\n"),
+    ("a-key-holding-a-map-in-a-record",T,"                                waiting.push(*field);\n","                                let _ = field;\n"),
     ("a-datatype-keying-a-map-by-itself", T, "let held = self.constructors.get(&sort).ok_or(TermError::KeyHoldsAMap)?;",
      "let Some(held) = self.constructors.get(&sort) else { continue };"),
     ("a-sort-named-as-a-builtin", X, """    if is_builtin_sort(name) {
@@ -178,39 +168,29 @@ PLANTS = [
     ("a-name-past-a-number-is-a-name", X, "        || is_number_of_any_size(word)\n", ""),
     ("a-step-concludes-what-is-no-formula",J,"is no conclusion, as Lean's checker has it.\n        if self.terms.sort_of(concluded)? != BOOL {\n            return Err(Why::Term(TermError::IllSorted));\n        }\n        Ok(concluded)","is no conclusion, as Lean's checker has it.\n        Ok(concluded)"),
     # What a solver reads otherwise, or refuses.
-    ("a-bar-is-a-letter", X, '"~!@$%^&*_-+=<>.?/".contains(c)', '"~!@$%^&*_-+=<>.?/|".contains(c)'),
-    ("a-question-holds-any-word", X, "    refuse_words_a_solver_reads_otherwise(&commands)?;\n",
-     "    let _ = refuse_words_a_solver_reads_otherwise;\n"),
-    ("a-numeral-may-lead-with-a-zero", X, ' && (unsigned == "0" || !unsigned.starts_with(\'0\'))', ""),
+    ("a-bar-is-a-letter",X,"                | b'?'\n                | b'/',\n","                | b'?'\n                | b'/'\n                | b'|',\n"),
+    ("a-question-holds-any-word",X,"        refuse_words_a_solver_reads_otherwise(command, DepthLeft::of(top))?;\n","        let _ = (refuse_words_a_solver_reads_otherwise, command);\n"),
+    ("a-numeral-may-lead-with-a-zero",X,"        return only_digits_from(bytes, from)\n            && (!matches!(bytes.get(from), Some(b'0')) || from.saturating_add(1) == bytes.len());\n","        return only_digits_from(bytes, from);\n"),
     ("a-question-holds-any-character", X, "    if !is_plain_text(text) {\n        return Err(Why::Unsupported);\n    }\n",
      "    let _ = is_plain_text;\n"),
     ("a-no-break-space-is-plain", X, "matches!(c, ' '..='~' | '\\n' | '\\t')", "matches!(c, ' '..='~' | '\\n' | '\\t' | '\\u{a0}')"),
-    ("a-question-says-a-name-twice", X, """    if said.insert(name) {
-        Ok(())
-    } else {
-        Err(Why::Term(temper_step::terms::TermError::DeclaredTwice))
-    }
-""", "    said.insert(name);\n    Ok(())\n"),
-    ("a-question-says-a-sort-twice", X, "                said_once(&mut sorts_said, name)?;\n                terms.declare_sort(name)?;\n",
-     "                terms.declare_sort(name)?;\n"),
-    ("a-question-says-a-datatype-twice", X, "                said_once(&mut sorts_said, name)?;\n                declare_datatype(",
-     "                declare_datatype("),
-    ("let-is-a-name", X, '                | "let"\n', ""),
-    ("a-dot-is-a-letter", X, "        || word.starts_with('.')\n", ""),
-    ("a-solvers-sort-is-a-name", X, '            | "RoundingMode"\n', ""),
-    ("a-call-of-nothing", X, "if self.in_question && arguments.is_empty() {", "if false && arguments.is_empty() {"),
-    ("a-binder-hides-no-call", X, "if self.in_question && scope.iter().any(|(name, _)| *name == head) {",
-     "if false && scope.iter().any(|(name, _)| *name == head) {"),
-    ("a-question-may-write-is", X, '[Sexp::Word("is"), Sexp::Word(constructor), of] if !self.in_question => {',
-     '[Sexp::Word("is"), Sexp::Word(constructor), of] => {'),
+    ("a-question-says-a-name-twice",X,"    if said.insert(name) {\n        Ok(())\n    } else {\n        Err(Why::Term(TermError::DeclaredTwice))\n    }\n","    said.insert(name);\n    Ok(())\n"),
+    ("a-question-says-a-sort-twice",X,"            said_once(sorts_said, name)?;\n            let declared = terms.declare_sort(name);\n","            let declared = terms.declare_sort(name);\n"),
+    ("a-question-says-a-datatype-twice",X,"        said_once(sorts_said, name)?;\n        let declared = declare_datatype(top, terms, name, constructors.as_slice());\n","        let declared = declare_datatype(top, terms, name, constructors.as_slice());\n"),
+    ("let-is-a-name",X,"        || word == \"let\"\n",""),
+    ("a-dot-is-a-letter",X,"        || starts_with(word, \".\")\n",""),
+    ("a-solvers-sort-is-a-name",X,"        || word == \"RoundingMode\"\n",""),
+    ("a-call-of-nothing",X,"if self.in_question && items.get(1).is_none() {","if false && items.get(1).is_none() {"),
+    ("a-binder-hides-no-call",X,"        if self.in_question {\n            for bound in /*@ one: @*/ scope.iter()\n","        if false {\n            for bound in /*@ one: @*/ scope.iter()\n"),
+    ("a-question-may-write-is",X,"[Sexp::Word(word), Sexp::Word(constructor), of] if *word == \"is\" && !self.in_question => {","[Sexp::Word(word), Sexp::Word(constructor), of] if *word == \"is\" => {"),
     # A constructor or selector named as a solver's own function, whose reading a solver doesn't share.
     ("a-constructor-may-be-a-solvers-function", X, "        refuse_datatype_name(constructor_name)?;\n",
      "        refuse_reserved(constructor_name)?;\n"),
     ("a-selector-may-be-a-solvers-function", X, "            refuse_datatype_name(selector)?;\n",
      "            refuse_reserved(selector)?;\n"),
-    ("is-dash-is-a-name", X, '        "is-",\n', ""),
-    ("a-solvers-family-is-a-name", X, '        "str.",\n', ""),
-    ("abs-is-a-name", X, '                | "abs"\n', ""),
+    ("is-dash-is-a-name",X,"    starts_with(word, \"is-\")\n        || starts_with(word, \"bv\")\n","    starts_with(word, \"bv\")\n"),
+    ("a-solvers-family-is-a-name",X,"        || starts_with(word, \"str.\")\n",""),
+    ("abs-is-a-name",X,"        || word == \"abs\"\n",""),
 ]
 
 GATE = "crates/temper-admission/src/bin/proof_gate.rs"
