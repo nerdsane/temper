@@ -221,12 +221,8 @@ impl Reason {
     /// What the author writes instead, where the reason's name alone would leave them guessing: Quint takes these
     /// forms, and the skin does not.
     pub fn instead(self) -> Option<&'static str> {
-        match self {
-            Self::AllOutsideTheWrapper => {
-                Some("join a guard's or a helper's conditions with `and { }`: `all { }` is the generated wrapper's")
-            }
-            _ => None,
-        }
+        matches!(self, Self::AllOutsideTheWrapper)
+            .then_some("join a guard's or a helper's conditions with `and { }`: `all { }` is the generated wrapper's")
     }
 }
 
