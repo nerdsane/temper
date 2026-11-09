@@ -860,6 +860,8 @@ fn arm_a_fire(cause: Cause, rows: &mut Rows) -> Result<(), MachineError> {
         refused: None,
         fired: None,
         caused_by: None,
+        asked_effects: Vec::new(),
+        effect_journal: Vec::new(),
     };
     rows.put(&log_key(position), &arming.to_row()?)
 }

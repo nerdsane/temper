@@ -16,7 +16,7 @@ use std::task::Context;
 
 use temper_egress::door::EgressDoor;
 use temper_egress::effects::{ask_status, send_attempt};
-use temper_ir::limits::{Count, EFFECT_ASK_TRIES, Milliseconds};
+use temper_ir::limits::{Count, EFFECT_JOURNAL_ASKS, Milliseconds};
 use temper_kernel::effects::{EffectAsk, EffectWork, GoAhead, Working};
 
 /// An ask that found no answer. What it did is not known, so nothing reads it as having happened or not.
@@ -110,7 +110,7 @@ async fn ask_again(seam: &dyn NodeSeam, actor: &str, asked: &EffectAsk) -> Resul
     loop {
         let said = seam.ask(actor, body.clone()).await;
         tries = tries.saturating_add(1);
-        if said.is_ok() || EFFECT_ASK_TRIES.within(Count(tries)).is_err() {
+        if said.is_ok() || EFFECT_JOURNAL_ASKS.within(Count(tries)).is_err() {
             return said;
         }
     }
