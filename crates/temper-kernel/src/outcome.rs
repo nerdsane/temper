@@ -168,11 +168,11 @@ pub fn read_outcome(actor: &str, ended: CallEnded<'_>) -> ReadOutcome {
     };
     match ended {
         CallEnded::Replied(reply) => match HeardRead::from_bytes(reply) {
-            Ok(HeardRead::Found { fields, position }) => ReadOutcome::Found {
+            Ok(HeardRead::Found { fields, position, .. }) => ReadOutcome::Found {
                 fields,
                 reflects: reflects(Some(position)),
             },
-            Ok(HeardRead::Absent { position }) => ReadOutcome::Absent {
+            Ok(HeardRead::Absent { position, .. }) => ReadOutcome::Absent {
                 reflects: reflects(position),
             },
             Ok(HeardRead::Refused { .. }) => failed(FailureCode::ReadRefused),
@@ -193,6 +193,21 @@ pub fn heard_refusal(ended: CallEnded<'_>) -> Option<TypedRefusal> {
     match HeardRead::from_bytes(reply) {
         Ok(HeardRead::Refused { told }) => told,
         _ => MoveReply::told_in(reply).ok().flatten(),
+    }
+}
+
+/// The chain head a receipt or a read names, at the position it reflects, if it names one (S-LOG-07). A refusal and a
+/// refused read name none, and neither does a log that holds nothing yet.
+pub fn chain_head_named(ended: CallEnded<'_>) -> Option<Vec<u8>> {
+    let CallEnded::Replied(reply) = ended else {
+        return None;
+    };
+    if let Ok(head) = MoveReply::head_named(reply) {
+        return head;
+    }
+    match HeardRead::from_bytes(reply) {
+        Ok(HeardRead::Found { chain_head, .. } | HeardRead::Absent { chain_head, .. }) => chain_head,
+        Ok(HeardRead::Refused { .. } | HeardRead::Undecided) | Err(_) => None,
     }
 }
 
@@ -240,6 +255,11 @@ impl ReadReply {
         }
         Ok(out)
     }
+
+    /// Does this reply say how far its log has come? A refused read names no position, so it names no chain head either.
+    pub(crate) const fn says_where_it_reads(&self) -> bool {
+        matches!(self, Self::Found(_) | Self::Absent { .. })
+    }
 }
 
 /// A read's reply as its caller's side hears it.
@@ -247,14 +267,25 @@ enum HeardRead {
     Found {
         fields: BTreeMap<Name, Value>,
         position: u64,
+        chain_head: Option<Vec<u8>>,
     },
     Absent {
         position: Option<u64>,
+        chain_head: Option<Vec<u8>>,
     },
     Refused {
         told: Option<TypedRefusal>,
     },
     Undecided,
+}
+
+/// The chain head that ends a reply saying how far a log has come, if the reply has one and the log holds anything.
+fn head_at_end(reader: &mut Reader<'_>) -> Result<Option<Vec<u8>>, MachineError> {
+    if reader.finished().is_ok() {
+        return Ok(None);
+    }
+    let head = reader.bytes()?;
+    Ok((!head.is_empty()).then_some(head))
 }
 
 impl HeardRead {
@@ -270,10 +301,12 @@ impl HeardRead {
                 Self::Found {
                     fields: fields.into_entries().into_iter().collect(),
                     position,
+                    chain_head: head_at_end(&mut reader)?,
                 }
             }
             b'n' => Self::Absent {
                 position: read_position(&mut reader)?,
+                chain_head: head_at_end(&mut reader)?,
             },
             b'x' => Self::Refused {
                 told: read_told(&mut reader)?,
