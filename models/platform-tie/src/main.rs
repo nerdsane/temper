@@ -2,8 +2,8 @@
 //! and each tenant's, each on the one machine a host runs for it (`PlatformMachine`), over rows in memory at the seam (`Txn`),
 //! asked as the door asks them, and a node's first start as `NodeStarts` asks it. The model and the machine must agree at each
 //! step on whether it wrote, which tenant holds the pair and which has it bound, whether an id is new, what a vault's
-//! compare-and-set says, whether the platform issuer is recorded, and the position a read names. Then each rule
-//! `checks/models-of-the-rest/walks.txt` names for this is taken out of the model in turn, and some walk must differ.
+//! compare-and-set says, whether the platform issuer is recorded, and the position a read names. Then each rule it's handed,
+//! as `checks/models-of-the-rest/walks.txt` names them, is taken out of the model in turn, and some walk must differ.
 //! `README.md` says what this reaches and what it doesn't.
 #[path = "../../kernel/stateright/platform/src/model.rs"]
 mod model;
@@ -27,8 +27,6 @@ use temper_kernel::{ActorMachine, MachineError, Row, Txn};
 const WALKS: u64 = 300;
 const LONGEST_WALK: usize = 60;
 const SIZES: [&str; 6] = ["default", "claims", "rotation", "ids", "boots", "vault"];
-/// Which rules this holds the code to: each, taken out of the model, must make some walk differ from the machine.
-const WALKS_TXT: &str = include_str!("../../../checks/models-of-the-rest/walks.txt");
 /// The one pair the model's tenants claim.
 const ISSUER: &str = "https://shared.example";
 const AUDIENCE: &str = "records";
@@ -600,29 +598,21 @@ fn walk(size: &str, seed: u64, without: Option<&'static str>, reached: &mut Reac
     Ok(())
 }
 
-/// The rules `walks.txt` says this walk holds the code to, each one of the model's.
-fn named_in_walks() -> Result<Vec<&'static str>, String> {
-    let row = WALKS_TXT
-        .lines()
-        .find(|line| line.split('|').next().map(str::trim) == Some("platform-tie"))
-        .ok_or("checks/models-of-the-rest/walks.txt has no row for platform-tie")?;
-    let named = row.split('|').nth(2).ok_or("checks/models-of-the-rest/walks.txt's row for platform-tie names no rule")?;
-    let rule = |word: &str| model::RULES.iter().find(|rule| rule.name == word).map(|rule| rule.name).ok_or(format!("{word} is no rule of the platform model"));
-    named.split_whitespace().map(rule).collect()
-}
-
 fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() != Some("walk") {
-        eprintln!("usage: platform-tie walk");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) != Some("walk") {
+        eprintln!("usage: platform-tie walk [rule ...]");
         return ExitCode::from(2);
     }
-    let named = match named_in_walks() {
-        Ok(named) => named,
-        Err(why) => {
-            println!("platform-tie: {why}");
-            return ExitCode::from(2);
-        }
-    };
+    // The rules this is handed are each one of the model's, as `checks/models-of-the-rest/walks.txt` names them.
+    let mut named = vec![];
+    for word in &args[1..] {
+        let Some(rule) = model::RULES.iter().find(|rule| rule.name == word.as_str()) else {
+            println!("platform-tie: {word} is no rule of the model");
+            return ExitCode::from(1);
+        };
+        named.push(rule.name);
+    }
     let mut reached = Reached::default();
     for size in SIZES {
         for seed in 1..=WALKS {
@@ -644,7 +634,7 @@ fn main() -> ExitCode {
     for &rule in &named {
         let differs = SIZES.iter().find_map(|size| (1..=WALKS).find_map(|seed| walk(size, seed, Some(rule), &mut Reached::default()).err()));
         match differs {
-            Some(why) => eprintln!("platform-tie: without {rule}: {why}"),
+            Some(why) => println!("platform-tie: without {rule}: {}", why.lines().next().unwrap_or_default()),
             None => {
                 println!("platform-tie: with {rule} taken out of the model, every walk agrees with the machine, so this doesn't walk it");
                 return ExitCode::from(1);

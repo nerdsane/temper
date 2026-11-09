@@ -2,7 +2,7 @@
 
 `src/main.rs` compiles the platform model's own `model.rs` and `props.rs` with `temper-kernel`, takes seeded walks of the model's steps, and asks each step of the real logs: the cluster's and one per tenant, each the machine a host runs for it, `PlatformMachine`, over rows in memory at the seam (`Txn`), asked as the door asks them. A boot is a real `NodeStarts`, asking the cluster's log until it has nothing more to ask. At each step the two must agree on whether it wrote, which tenant holds the pair and which has it bound, whether an app's id is new or one given before, what a vault's compare-and-set says, whether the platform issuer is recorded, and whether a read names the position of each log it read. If the model's types or the machine's change, it stops compiling, and that fails `checks/79-models-of-the-rest` too.
 
-It holds `a_pair_is_claimed_from_the_clusters_log`, `a_decision_names_what_it_read`, `an_id_is_never_reused`, `a_first_start_records_once` and `a_vault_key_is_written_by_compare_and_set`, the rules `checks/models-of-the-rest/walks.txt` names for it, which it reads when it builds. Once its walks agree, it walks again with each of those taken out of the model in turn, and some walk must then differ from the machine, or it exits 1 saying the rule isn't walked. It's not a scenario, draws no faults of the simulator's and proves nothing about a node: `a_pair_is_bound_in_one_tenant`, `first_start_records_the_platform_issuer_once` and `ids_are_the_kernels_and_never_come_back` are what hold the real logs under faults.
+It holds `a_pair_is_claimed_from_the_clusters_log`, `a_decision_names_what_it_read`, `an_id_is_never_reused`, `a_first_start_records_once` and `a_vault_key_is_written_by_compare_and_set`, the rules `checks/models-of-the-rest/walks.txt` names for it, which the check hands it as `platform-tie walk <rules>`. Once its walks agree, it walks again with each of those taken out of the model in turn, and some walk must then differ from the machine, or it exits 1 saying the rule isn't walked. It's not a scenario, draws no faults of the simulator's and proves nothing about a node: `a_pair_is_bound_in_one_tenant`, `first_start_records_the_platform_issuer_once` and `ids_are_the_kernels_and_never_come_back` are what hold the real logs under faults.
 
 ## How each step is asked
 
@@ -30,7 +30,7 @@ Before a walk, the cluster's log makes each tenant, and each has its own pair cl
 
 Walks that reached too little fail too: fewer than 200 claims refused while another tenant held the pair, 100 bindings, 1,000 reads by the door, 200 apps made after a delete, 200 boots after the first, or 10 stale vault writes. The walks are seeded, so the same commit reaches the same counts. On 9 November the 1,800 walks took 108,000 steps and reached 784, 492, 6,765, 1,085, 600 and 39 of those.
 
-From the model, on each run: with each rule taken out, the first walk that differs, as the walk prints it on stderr:
+From the model, on each run: with each rule taken out, the first walk that differs, as the walk prints it:
 
 | Rule taken out of the model | Where a walk first differs |
 |---|---|
